@@ -9,8 +9,8 @@ import { LoadState, Row } from "./row";
 
 type CoreCollection = "pages" | "calendar_events";
 const CORE_COLLECTIONS: { collection: CoreCollection; label: string; body: string }[] = [
-  { collection: "pages", label: "Note bodies",
-    body: "Bodies are encrypted on this device; titles stay readable to the server. The server can no longer search inside notes or export them as a zip, and publishing a note sends its text from this device." },
+  { collection: "pages", label: "Notes",
+    body: "Titles and bodies are encrypted on this device. The server still sees each note's tags, category, date, icon, folder and when it changed. The server can no longer search inside notes or export them as a zip, and publishing a note sends its text from this device." },
   { collection: "calendar_events", label: "Calendar event text",
     body: "Titles, locations and meeting links of events made in Aquamarine are encrypted on this device; times stay readable. Events from connected calendars stay as they are." }
 ];

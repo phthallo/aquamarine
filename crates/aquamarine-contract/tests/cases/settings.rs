@@ -19,6 +19,14 @@ pub const CASES: &[Case] = &[
     case("settings/members-and-invitations", members),
     case("settings/members-managed-by-admins-only", members_managers),
     case("settings/members-owner-stays", members_owner),
+    case(
+        "settings/workspace-settings-managed-by-admins-only",
+        settings_managers,
+    ),
+    case(
+        "settings/scoped-tokens-cannot-manage-devices",
+        settings_scoped_devices,
+    ),
     case("settings/invitations-check-the-address", invitations),
     case("settings/invitations-mail-the-address", invitation_mail),
     case("settings/passkeys", passkeys),
@@ -471,6 +479,63 @@ fn members_managers(env: &Env) -> Outcome {
     .status(201)
 }
 
+fn settings_managers(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (_, ana, _, ana_token) = env.identity("ana", Some("Ana"))?;
+    env.member(ws.account_id, ana.expect("a user"), 0)?;
+    let account = ws.account();
+    let as_ana = |method: &str, path: &str, body: Value| {
+        env.call(
+            method,
+            path,
+            Some(&ana_token),
+            Some(&account),
+            Body::Json(&body),
+        )
+    };
+    let hook = json!({ "url": "https://hooks.example.test/x", "events": ["task.created"] });
+    as_ana("POST", "/settings/webhooks", hook)?.refused(403, ADMINS_ONLY)?;
+    as_ana(
+        "PATCH",
+        "/settings/ask",
+        json!({ "ai_api_key": "sk-member" }),
+    )?
+    .refused(403, ADMINS_ONLY)?;
+    let extension = json!({ "name": "Recipes", "version": "1", "tools": [] });
+    as_ana("PUT", "/extensions/recipes", extension)?.refused(403, ADMINS_ONLY)?;
+    as_ana(
+        "POST",
+        "/settings/connections",
+        json!({ "provider": "slack" }),
+    )?
+    .refused(403, ADMINS_ONLY)?;
+    let prefs = json!({ "preferences": { "custom_css": "body{}", "theme": "dark" } });
+    as_ana("PATCH", "/me", prefs)?.status(200)?;
+    let me = ws.get("/me")?;
+    me.same("/account/preferences/custom_css", json!(""))?;
+    me.same("/account/preferences/theme", json!("dark"))?;
+    ws.get("/settings/webhooks")?.same("", json!([]))?;
+    ws.get("/extensions")?.same("", json!([]))
+}
+
+fn settings_scoped_devices(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let scoped = ws.scoped(&["read:settings", "write:settings"])?;
+    let account = ws.account();
+    let as_scoped = |method: &str, path: &str| {
+        env.call(method, path, Some(&scoped), Some(&account), Body::None)
+    };
+    as_scoped("GET", "/settings/passkeys")?
+        .refused(403, "this token cannot use settings/passkeys")?;
+    as_scoped("GET", "/settings/devices")?
+        .refused(403, "this token cannot use settings/devices")?;
+    let spare = ws.create("/settings/devices", json!({ "name": "Old phone" }))?;
+    as_scoped("DELETE", &format!("/settings/devices/{spare}"))?
+        .refused(403, "this needs a signed-in device, not a scoped token")?;
+    ws.delete(&format!("/settings/devices/{spare}"))?
+        .status(204)
+}
+
 fn members_owner(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let owner = ws.get("/settings/members")?;
@@ -481,8 +546,6 @@ fn members_owner(env: &Env) -> Outcome {
         .status(404)
 }
 
-/// An address is stripped and lowercased; one that belongs to someone with
-/// an account adds them as a member instead of inviting them.
 /// The invited address gets a message naming the workspace, escaped in the
 /// HTML part, with a sign-in link that fills in the address.
 fn invitation_mail(env: &Env) -> Outcome {
@@ -496,13 +559,14 @@ fn invitation_mail(env: &Env) -> Outcome {
         ("recipient", sent.to.contains(&address)),
         (
             "subject",
-            sent.subject == "You were added to Kim's workspace on Aquamarine",
+            sent.subject == "You're invited to Kim's workspace on Aquamarine",
         ),
         (
             "text",
             sent.text
-                .contains("You were added to the workspace Kim's workspace.")
-                && sent.text.contains(&format!("{link}\n")),
+                .contains("You were invited to the workspace Kim's workspace.")
+                && sent.text.contains(&format!("{link}\n"))
+                && sent.text.contains("choose Join under Workspaces."),
         ),
         (
             "html",
@@ -518,6 +582,9 @@ fn invitation_mail(env: &Env) -> Outcome {
     }
 }
 
+/// An address is stripped and lowercased. Someone who already has a
+/// profile is invited too, and joins only by accepting with a full session;
+/// a scoped token or another person cannot accept for them.
 fn invitations(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let address = format!("Zoe-{}@Contract.TEST", Uuid::new_v4().simple());
@@ -533,20 +600,105 @@ fn invitations(env: &Env) -> Outcome {
     ws.post("/settings/invitations", json!({ "email_address": "nope" }))?
         .refused(422, "That email address does not look right.")?;
     ws.post("/settings/invitations", json!({}))?.status(400)?;
-    let (_, _, ana_email, _) = env.identity("ana", Some("Ana"))?;
-    let added = ws.post(
+    let (_, ana, ana_email, ana_token) = env.identity("ana", Some("Ana"))?;
+    let ana_account = env
+        .account("Ana's workspace", ana.ok_or("a user")?)?
+        .to_string();
+    let invited = ws.post(
         "/settings/invitations",
         json!({ "email_address": ana_email.to_uppercase() }),
     )?;
-    added.status(201)?;
-    if added.pluck("/members", "role") != vec![json!("owner"), json!("member")] {
-        return Err(format!("members: {:?}", added.pluck("/members", "role")));
+    invited.status(201)?;
+    if invited.pluck("/members", "role") != vec![json!("owner")] {
+        return Err(format!("members: {:?}", invited.pluck("/members", "role")));
     }
-    added.same("/members/1/email_address", json!(ana_email))?;
-    if added.pluck("/invitations", "email_address") != vec![json!(address.to_lowercase())] {
-        return Err(format!("invitations: {:?}", added.at("/invitations")));
+    let pending = invited.pluck("/invitations", "email_address");
+    if pending != vec![json!(address.to_lowercase()), json!(ana_email)] {
+        return Err(format!("invitations: {pending:?}"));
     }
-    Ok(())
+    let me = env.call(
+        "GET",
+        "/me",
+        Some(&ana_token),
+        Some(&ana_account),
+        Body::None,
+    )?;
+    me.same("/invitations/0/account_name", json!("Kim's workspace"))?;
+    let invitation = me
+        .at("/invitations/0/id")
+        .as_str()
+        .ok_or("no invitation in /me")?
+        .to_string();
+    let accept = format!("/invitations/{invitation}/accept");
+    let scoped = ws.scoped(&["write:workspace"])?;
+    env.call("POST", &accept, Some(&scoped), None, Body::Json(&json!({})))?
+        .refused(403, "this token cannot use invitations")?;
+    env.call(
+        "POST",
+        &accept,
+        Some(&ws.token),
+        None,
+        Body::Json(&json!({})),
+    )?
+    .status(404)?;
+    let joined = env.call(
+        "POST",
+        &accept,
+        Some(&ana_token),
+        None,
+        Body::Json(&json!({})),
+    )?;
+    joined.same("", json!({ "id": ws.account(), "name": "Kim's workspace" }))?;
+    env.call(
+        "POST",
+        &accept,
+        Some(&ana_token),
+        None,
+        Body::Json(&json!({})),
+    )?
+    .status(404)?;
+    let members = ws.get("/settings/members")?;
+    members.same("/members/1/email_address", json!(ana_email))?;
+    env.call(
+        "GET",
+        "/me",
+        Some(&ana_token),
+        Some(&ana_account),
+        Body::None,
+    )?
+    .same("/invitations", json!([]))?;
+    // Inviting a member again sends nothing new.
+    ws.post(
+        "/settings/invitations",
+        json!({ "email_address": ana_email }),
+    )?
+    .same("/invitations/1", Value::Null)?;
+
+    let (_, cy, cy_email, cy_token) = env.identity("cy", Some("Cy"))?;
+    let cy_account = env
+        .account("Cy's workspace", cy.ok_or("a user")?)?
+        .to_string();
+    ws.post(
+        "/settings/invitations",
+        json!({ "email_address": cy_email }),
+    )?
+    .status(201)?;
+    let me = env.call("GET", "/me", Some(&cy_token), Some(&cy_account), Body::None)?;
+    let invitation = me
+        .at("/invitations/0/id")
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    env.call(
+        "DELETE",
+        &format!("/invitations/{invitation}"),
+        Some(&cy_token),
+        None,
+        Body::None,
+    )?
+    .status(204)?;
+    ws.get("/settings/members")?
+        .same("/invitations/1", Value::Null)
 }
 
 /// Asks for creation options and answers them with `ceremony` changed by

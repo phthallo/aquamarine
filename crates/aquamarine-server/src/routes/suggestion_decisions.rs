@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use super::pages::json_response;
 use super::sealed;
-use crate::auth::{Controller, Ctx, Rule};
+use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, time};
 
@@ -32,6 +32,7 @@ impl Controller for SuggestionDecisionsController {
     const READ: Rule = Rule::All(&["read:notes"]);
     const WRITE: Rule = Rule::All(&["write:notes"]);
     const KEY_TOKENS: bool = true;
+    const STORAGE: Storage = Storage::Sealed;
 }
 
 type DecisionCtx = Ctx<SuggestionDecisionsController>;

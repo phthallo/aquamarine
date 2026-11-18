@@ -42,13 +42,18 @@ async function init() {
   });
 }
 
+// Plain http only to this machine: anywhere else the token would cross the
+// network unencrypted.
 function cleanServer() {
   const value = $("server").value.trim().replace(/\/+$/, "");
   try {
-    return new URL(value).origin ? value : "";
+    const url = new URL(value);
+    if (url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))) return value;
   } catch {
-    return "";
+    // Not an address yet.
   }
+  if (value) setStatus("Use the server's https:// address; plain http works only for localhost.", "error");
+  return "";
 }
 
 async function allowServer(server) {

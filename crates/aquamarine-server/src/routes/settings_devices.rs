@@ -28,7 +28,9 @@ pub struct DevicesController;
 
 impl Controller for DevicesController {
     const PATH: &'static str = "settings/devices";
-    const READ: Rule = Rule::All(&["read:settings"]);
+    /// A scoped token may mint a narrower one, but not list or sign out
+    /// other devices.
+    const READ: Rule = Rule::Refused;
     const WRITE: Rule = Rule::All(&["write:settings"]);
 }
 
@@ -233,7 +235,7 @@ async fn create(
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10) RETURNING {COLUMNS}"
     ))
     .bind(session.identity_id)
-    .bind(&token)
+    .bind(crate::auth::token_digest(&token))
     .bind(kind)
     .bind(&name)
     .bind(&details.user_agent)
@@ -398,7 +400,7 @@ async fn create_key_token(
          RETURNING {COLUMNS}"
     ))
     .bind(identity)
-    .bind(&token)
+    .bind(crate::auth::token_digest(&token))
     .bind(&name)
     .bind(&details.user_agent)
     .bind(&details.ip_address)
@@ -474,6 +476,11 @@ async fn destroy(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
+    if !ctx.session.full() {
+        return Err(ApiError::forbidden(
+            "this needs a signed-in device, not a scoped token",
+        ));
+    }
     let id = Uuid::parse_str(&id).map_err(|_| ApiError::not_found())?;
     let mut tx = state.pool.begin().await?;
     let found: Option<Uuid> =

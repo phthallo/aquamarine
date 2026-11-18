@@ -6,7 +6,8 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::http::Request;
+use axum::http::{HeaderValue, Request, header};
+use axum::response::Response;
 use axum::routing::get;
 use sqlx::PgPool;
 use tower_http::trace::TraceLayer;
@@ -119,6 +120,7 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key) -> Router {
             routes::published::custom_domain,
         ))
         .layer(axum::middleware::from_fn(cors::cors))
+        .layer(axum::middleware::from_fn(hsts))
         // Method and path only: a query string can carry a token.
         .layer(TraceLayer::new_for_http().make_span_with(|request: &Request<_>| {
             let id = request
@@ -126,10 +128,41 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key) -> Router {
                 .get("x-request-id")
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or_default();
-            tracing::info_span!("request", method = %request.method(), path = %request.uri().path(), request_id = %id)
+            let path = logged_path(request.uri().path());
+            tracing::info_span!("request", method = %request.method(), path = %path, request_id = %id)
         }))
         // Outside the trace layer, so its span has the id.
         .layer(axum::middleware::from_fn(version::request_id))
+}
+
+/// The path as logged: a sign-in link's code signs its holder in.
+fn logged_path(path: &str) -> &str {
+    if path.starts_with("/session/magic_link/") && path != "/session/magic_link/new" {
+        "/session/magic_link/[FILTERED]"
+    } else {
+        path
+    }
+}
+
+/// Strict-Transport-Security for the app's own https host. The proxy
+/// terminates TLS, so there is no redirect (`assume_ssl`). A day and no
+/// `includeSubDomains`, so a browser forgets it quickly if https breaks
+/// and other hosts under this domain are not pinned. Publishing domains
+/// get none.
+async fn hsts(request: Request<axum::body::Body>, next: axum::middleware::Next) -> Response {
+    let own_host = request
+        .headers()
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|h| h.split(':').next() == Some(site::host().as_str()));
+    let mut response = next.run(request).await;
+    if own_host && site::origin().starts_with("https:") {
+        response.headers_mut().insert(
+            header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=86400"),
+        );
+    }
+    response
 }
 
 /// Settings from the environment. `DATABASE_URL` holds a password, so this
@@ -201,6 +234,24 @@ fn database_url(var: impl Fn(&str) -> Option<String>) -> Result<String, String> 
     }
     url.set_path(&name);
     Ok(url.into())
+}
+
+#[cfg(test)]
+mod logged_path_tests {
+    use super::logged_path;
+
+    #[test]
+    fn sign_in_codes_are_filtered() {
+        assert_eq!(
+            logged_path("/session/magic_link/ABC123"),
+            "/session/magic_link/[FILTERED]"
+        );
+        assert_eq!(
+            logged_path("/session/magic_link/new"),
+            "/session/magic_link/new"
+        );
+        assert_eq!(logged_path("/api/v1/pages"), "/api/v1/pages");
+    }
 }
 
 #[cfg(test)]

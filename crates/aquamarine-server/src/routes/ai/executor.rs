@@ -18,6 +18,7 @@ use crate::auth::Session;
 use crate::changes::Changes;
 use crate::params::{self, Params};
 use crate::routes::calendar;
+use crate::routes::pages::publications::Publisher;
 use crate::routes::pages::{announce, archive_page, restore_page, save_page};
 use crate::routes::sealed;
 use crate::routes::tasks::{self, Ws};
@@ -53,6 +54,7 @@ pub(super) async fn apply(
     action: &Action,
     ws: &Ws,
     sealed: Option<SealedEvent>,
+    by: &Publisher<'_>,
 ) -> Result<Events, Failure> {
     if action.status != "proposed" {
         return Err(Failure::Refused(format!(
@@ -64,7 +66,41 @@ pub(super) async fn apply(
         apply_remote(conn, action).await?;
         return Ok(Events::new(ws.account_id));
     }
+    if matches!(action.tool.as_str(), "notes_publish" | "notes_unpublish") {
+        return apply_publication(conn, action, by).await;
+    }
     Ok(apply_workspace(conn, action, ws, sealed, None).await?.0)
+}
+
+/// A publication is not in the change list, so it has no undo record.
+async fn apply_publication(
+    conn: &mut PgConnection,
+    action: &Action,
+    by: &Publisher<'_>,
+) -> Result<Events, Failure> {
+    let args = action.arguments.as_object().cloned().unwrap_or_default();
+    sqlx::query("SAVEPOINT executor")
+        .execute(&mut *conn)
+        .await?;
+    match workspace::change_publication(conn, by, &action.tool, &args).await {
+        Ok((body, events)) => {
+            sqlx::query("RELEASE SAVEPOINT executor")
+                .execute(&mut *conn)
+                .await?;
+            finish(conn, action.id, "applied", Some(body), None, None).await?;
+            Ok(events)
+        }
+        Err(error) if error.status().is_client_error() => {
+            sqlx::query("ROLLBACK TO SAVEPOINT executor")
+                .execute(&mut *conn)
+                .await?;
+            let reply = workspace::reply(Err(error))?;
+            let message: String = reply.text.chars().take(500).collect();
+            finish(conn, action.id, "failed", None, None, Some(&message)).await?;
+            Ok(Events::new(by.account_id))
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// `apply!` of an MCP client's change, which is never remote, with the

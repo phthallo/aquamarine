@@ -20,7 +20,7 @@ use super::sessions::{self, github};
 use crate::browser::{self, Browser, esc, html, redirect};
 use crate::params::{self, Params};
 use crate::webauthn::{self, Refusal, RelyingParty};
-use crate::{ApiError, AppState, auth, time, token, zones};
+use crate::{ApiError, AppState, auth, time, zones};
 
 type Answer = Result<Response, ApiError>;
 
@@ -36,6 +36,7 @@ pub fn router() -> Router<AppState> {
             post(github_create).get(github_show).delete(github_destroy),
         )
         .route("/session/github/start", get(github_start))
+        .route("/session/github/confirm", post(github_confirm))
         .route("/session/passkey/options", post(passkey_options))
         .route("/session/passkey", post(passkey_create))
         .route("/profile/new", get(profile_new))
@@ -221,42 +222,46 @@ async fn destroy(
 
 /// `GET /session/magic_link/new`.
 async fn magic_link_new(mut b: Browser, params: Result<Params, ApiError>) -> Response {
-    let r = async {
-        let email = params?.text("email");
-        let body = format!(
-            r#"<h1>Check your email</h1>
+    let r = async { Ok(code_form(&mut b, &params?.text("email"), "")) }.await;
+    b.finish(r)
+}
+
+/// `GET /session/magic_link/{code}`, the link in the email. It fills in the
+/// form instead of signing in, so a mail scanner opening the link does not
+/// use up the code and a link from someone else cannot sign this browser
+/// into their account.
+async fn magic_link_show(
+    mut b: Browser,
+    Path(code): Path<String>,
+    params: Result<Params, ApiError>,
+) -> Response {
+    let r = async { Ok(code_form(&mut b, &params?.text("email"), &code)) }.await;
+    b.finish(r)
+}
+
+/// sessions/magic_links/new.html.erb.
+fn code_form(b: &mut Browser, email: &str, code: &str) -> Response {
+    let body = format!(
+        r#"<h1>Check your email</h1>
 <p class="muted" style="margin-top:4px">The code sent to {email} works for 15 minutes.</p>
 <form class="stack tight" style="margin-top:16px" action="/session/magic_link" accept-charset="UTF-8" method="post">{csrf}
   <input value="{email}" autocomplete="off" type="hidden" name="email" id="email" />
   <div class="field">
     <label for="code">Code</label>
-    <input required="required" autofocus="autofocus" autocomplete="one-time-code" inputmode="text" pattern="[A-Za-z0-9]{{8}}" style="font-family:var(--font-mono);font-size:20px;letter-spacing:0.2em;text-transform:uppercase" type="text" name="code" id="code" />
+    <input{value} required="required" autofocus="autofocus" autocomplete="one-time-code" inputmode="text" pattern="[A-Za-z0-9]{{8}}" style="font-family:var(--font-mono);font-size:20px;letter-spacing:0.2em;text-transform:uppercase" type="text" name="code" id="code" />
   </div>
   <button name="button" type="submit" class="btn-primary">Sign in</button>
 </form>
 <p style="margin-top:16px"><a href="/session/new">Use a different email</a></p>"#,
-            email = esc(&email),
-            csrf = b.csrf_field(),
-        );
-        Ok(html(b.page("Enter the code", None, &body)))
-    }
-    .await;
-    b.finish(r)
-}
-
-/// `GET /session/magic_link/{code}`, the link in the email.
-async fn magic_link_show(
-    mut b: Browser,
-    State(state): State<AppState>,
-    Path(code): Path<String>,
-    params: Result<Params, ApiError>,
-) -> Response {
-    let r = async {
-        let params = params?;
-        redeem(&mut b, &state, &code, &params).await
-    }
-    .await;
-    b.finish(r)
+        email = esc(email),
+        value = if code.is_empty() {
+            String::new()
+        } else {
+            format!(r#" value="{}""#, esc(code))
+        },
+        csrf = b.csrf_field(),
+    );
+    html(b.page("Enter the code", None, &body))
 }
 
 /// `POST /session/magic_link` with a typed code.
@@ -273,16 +278,17 @@ async fn magic_link_create(
         if let Some(refused) = limited(&state, &b, MAGIC_LINKS) {
             return Ok(refused);
         }
-        redeem(&mut b, &state, &params.text("code"), &params).await
+        redeem(&mut b, &state, &params).await
     }
     .await;
     b.finish(r)
 }
 
-/// `MagicLinksController#authenticate`.
-async fn redeem(b: &mut Browser, state: &AppState, code: &str, params: &Params) -> Answer {
+/// `MagicLinksController#create`.
+async fn redeem(b: &mut Browser, state: &AppState, params: &Params) -> Answer {
     let mut tx = state.pool.begin().await?;
-    if let Some(identity) = sessions::redeem_magic_link(&mut tx, code).await? {
+    let (code, email) = (params.text("code"), params.text("email"));
+    if let Some(identity) = sessions::redeem_magic_link(&mut tx, &code, &email).await? {
         b.start_session(&mut tx, identity).await?;
         tx.commit().await?;
         return Ok(redirect(&b.after_sign_in_path()));
@@ -341,10 +347,7 @@ async fn github_start(
         }
         let code = params.text("code");
         if find_pending(&state, &code).await?.is_none() {
-            b.flash(
-                "alert",
-                "That sign-in has expired. Start again from the app.",
-            );
+            b.flash("alert", PENDING_EXPIRED);
             return Ok(redirect("/session/new"));
         }
         let Some(credentials) = github::credentials() else {
@@ -456,14 +459,21 @@ async fn github_callback(
         Err(message) => return Ok(Err(message)),
     };
     let mut tx = state.pool.begin().await?;
-    if let Some((pending, device_name)) = pending {
+    if let Some((pending, _)) = pending {
         let identity = match sessions::identity_for(&mut tx, &account).await? {
             Ok(identity) => identity,
             Err(message) => return Ok(Err(message)),
         };
-        complete_pending(&mut tx, b, *pending, device_name.as_deref(), identity).await?;
         tx.commit().await?;
-        return Ok(Ok(html(handoff(b, None))));
+        // Anyone can start a pending sign-in and send its link to someone
+        // else, so the person approves the named device before it gets a
+        // token.
+        let Some(page) = confirm_page(b, state, *pending).await? else {
+            return Ok(Err(PENDING_EXPIRED.into()));
+        };
+        b.set("github_confirm_pending", pending.to_string());
+        b.set("github_confirm_identity", identity.to_string());
+        return Ok(Ok(html(page)));
     }
     if let Some(session) = &b.signed_in {
         let identity = session.identity_id;
@@ -484,34 +494,123 @@ async fn github_callback(
     Ok(Ok(redirect(&b.after_sign_in_path())))
 }
 
-/// `PendingSignIn#complete!`: a device session the polling client collects.
+/// sessions/githubs/confirm.html.erb, for a pending sign-in nobody has
+/// approved yet.
+async fn confirm_page(
+    b: &mut Browser,
+    state: &AppState,
+    pending: Uuid,
+) -> Result<Option<String>, ApiError> {
+    let row: Option<(Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT device_name, ip_address FROM pending_sign_ins \
+         WHERE id = $1 AND expires_at > $2 AND identity_id IS NULL",
+    )
+    .bind(pending)
+    .bind(time::now())
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((device, ip)) = row else {
+        return Ok(None);
+    };
+    let device = device.filter(|d| !params::blank(d));
+    let from = ip
+        .filter(|ip| !params::blank(ip))
+        .map(|ip| format!(" from {}", esc(&ip)))
+        .unwrap_or_default();
+    let button = |label: &str, class: &str, approve: bool, csrf: &str| {
+        format!(
+            r#"<form method="post" action="/session/github/confirm">{}<button class="{class}" type="submit">{label}</button>{csrf}</form>"#,
+            if approve {
+                r#"<input type="hidden" name="approve" value="1">"#
+            } else {
+                ""
+            }
+        )
+    };
+    let csrf = b.csrf_field();
+    let body = format!(
+        r#"<h1>Sign in {}?</h1>
+<p class="muted">A device asked to sign in to Aquamarine as you{from}. Only continue if you started this sign-in yourself.</p>
+<div class="stack tight" style="margin-top:16px">
+{}
+{}
+</div>"#,
+        device.as_deref().map_or_else(|| "a device".into(), esc),
+        button("Sign in this device", "btn-primary", true, &csrf),
+        button("Cancel", "btn", false, &csrf),
+    );
+    Ok(Some(b.page("Sign in", None, &body)))
+}
+
+const PENDING_EXPIRED: &str = "That sign-in has expired. Start again from the app.";
+
+/// `POST /session/github/confirm`: approves or cancels the device sign-in
+/// the callback showed.
+async fn github_confirm(
+    mut b: Browser,
+    State(state): State<AppState>,
+    params: Result<Params, ApiError>,
+) -> Response {
+    let r = async {
+        let params = params?;
+        if let Some(refused) = b.csrf_refusal(Some(&params)) {
+            return Ok(refused);
+        }
+        if let Some(refused) = limited(&state, &b, GITHUBS) {
+            return Ok(refused);
+        }
+        let parse = |value: Option<String>| value.and_then(|v| Uuid::parse_str(&v).ok());
+        let pending = parse(b.take("github_confirm_pending"));
+        let identity = parse(b.take("github_confirm_identity"));
+        let mut tx = state.pool.begin().await?;
+        let found: Option<Uuid> = match (pending, identity) {
+            (Some(pending), Some(identity)) => {
+                sqlx::query_scalar(
+                    "SELECT p.id FROM pending_sign_ins p JOIN identities i ON i.id = $2 \
+                     WHERE p.id = $1 AND p.expires_at > $3 AND p.identity_id IS NULL FOR UPDATE OF p",
+                )
+                .bind(pending)
+                .bind(identity)
+                .bind(time::now())
+                .fetch_optional(&mut *tx)
+                .await?
+            }
+            _ => None,
+        };
+        let (Some(pending), Some(identity)) = (found, identity) else {
+            b.flash("alert", PENDING_EXPIRED);
+            return Ok(redirect("/session/new"));
+        };
+        if params.text("approve") == "1" {
+            complete_pending(&mut tx, pending, identity).await?;
+            tx.commit().await?;
+            return Ok(html(handoff(&mut b, None)));
+        }
+        let cancelled = "The sign-in was cancelled in the browser.";
+        sqlx::query("UPDATE pending_sign_ins SET error = $2, updated_at = $3 WHERE id = $1")
+            .bind(pending)
+            .bind(cancelled)
+            .bind(time::now())
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(html(handoff(&mut b, Some(cancelled))))
+    }
+    .await;
+    b.finish(r)
+}
+
+/// `PendingSignIn#complete!`: the identity the polling client gets a
+/// device session for.
 async fn complete_pending(
     conn: &mut PgConnection,
-    b: &Browser,
     pending: Uuid,
-    device_name: Option<&str>,
     identity: Uuid,
 ) -> Result<(), ApiError> {
-    let name = device_name
-        .filter(|n| !params::blank(n))
-        .unwrap_or("Device");
-    let now = time::now();
-    let session: Uuid = sqlx::query_scalar(
-        "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, created_at, updated_at) \
-         VALUES ($1, $2, 'device', $3, $4, $5, $6, $6) RETURNING id",
-    )
-    .bind(identity)
-    .bind(token::secure_token(36)?)
-    .bind(name)
-    .bind(&b.user_agent)
-    .bind(b.ip.map(|ip| ip.to_string()))
-    .bind(now)
-    .fetch_one(&mut *conn)
-    .await?;
-    sqlx::query("UPDATE pending_sign_ins SET session_id = $2, updated_at = $3 WHERE id = $1")
+    sqlx::query("UPDATE pending_sign_ins SET identity_id = $2, updated_at = $3 WHERE id = $1")
         .bind(pending)
-        .bind(session)
-        .bind(now)
+        .bind(identity)
+        .bind(time::now())
         .execute(&mut *conn)
         .await?;
     Ok(())

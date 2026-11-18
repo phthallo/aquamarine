@@ -8,12 +8,57 @@ mod keys;
 mod memory;
 mod session_token;
 
+use tauri::{plugin::TauriPlugin, Runtime, Url};
+use tauri_plugin_fs::FsExt;
+use tauri_plugin_opener::OpenerExt;
+
+// The webview never leaves the app: a link to anywhere else is opened in
+// the system browser by the frontend, and a navigation that slips past it
+// is refused. `about:` covers extension frames, which load from srcdoc.
+fn app_origin(url: &Url) -> bool {
+    match url.scheme() {
+        "tauri" | "about" => true,
+        "http" | "https" => {
+            url.host_str() == Some("tauri.localhost")
+                || (cfg!(debug_assertions)
+                    && url.host_str() == Some("localhost")
+                    && url.port() == Some(1420))
+        }
+        _ => false,
+    }
+}
+
+fn navigation_guard<R: Runtime>() -> TauriPlugin<R> {
+    tauri::plugin::Builder::new("navigation-guard")
+        .on_navigation(|_, url| app_origin(url))
+        .build()
+}
+
+// Shows the workspace folder in the file manager. Only a folder the person
+// picked (and so is in the fs scope) opens, so the webview cannot have the
+// system open an arbitrary file.
+#[tauri::command]
+fn open_workspace_folder<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    path: std::path::PathBuf,
+) -> Result<(), String> {
+    if !path.is_dir() || !app.fs_scope().is_allowed(&path) {
+        return Err("only the workspace folder can be opened".into());
+    }
+    app.opener()
+        .open_path(path.to_string_lossy(), None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     memory::harden();
     tauri::Builder::default()
+        .plugin(navigation_guard())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
+        // Keeps the folders picked in a dialog allowed after a restart.
+        .plugin(tauri_plugin_persisted_scope::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             device_key::init(app.handle());
@@ -21,6 +66,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            open_workspace_folder,
             device_key::device_key_public,
             device_key::device_key_create,
             device_key::device_key_import,

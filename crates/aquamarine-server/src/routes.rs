@@ -1,6 +1,6 @@
 //! The routes ported so far; docs/server-routes.md lists the rest.
 use aquamarine_core::api::AccountRef;
-use aquamarine_core::api::workspace::{Account, Me, User};
+use aquamarine_core::api::workspace::{Account, Me, PendingInvitation, User};
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -39,7 +39,7 @@ pub mod published;
 pub mod publishing_domains;
 mod records;
 pub mod routines;
-mod sealed;
+pub(crate) mod sealed;
 pub mod sessions;
 pub mod settings_ask;
 pub mod settings_devices;
@@ -60,6 +60,29 @@ pub async fn health() -> StatusCode {
 
 pub async fn not_found() -> ApiError {
     ApiError::not_found()
+}
+
+/// `Membership#manager?`: an admin or the owner.
+pub(crate) async fn is_manager<C>(conn: &mut PgConnection, ctx: &Ctx<C>) -> Result<bool, ApiError> {
+    let role: Option<i32> =
+        sqlx::query_scalar("SELECT role FROM memberships WHERE user_id = $1 AND account_id = $2")
+            .bind(ctx.user.id)
+            .bind(ctx.account.id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    Ok(matches!(role, Some(1 | 2)))
+}
+
+/// `BaseController#require_manager`, for workspace-wide settings.
+pub(crate) async fn require_manager<C>(
+    conn: &mut PgConnection,
+    ctx: &Ctx<C>,
+) -> Result<(), ApiError> {
+    if is_manager(conn, ctx).await? {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden("Only workspace admins can do that."))
+    }
 }
 
 pub struct MeController;
@@ -88,8 +111,13 @@ pub async fn update_me(
     params: Params,
 ) -> Result<Json<Me>, ApiError> {
     let account = ctx.account.id;
-    let raw = onboarding::preference_params(&params);
+    let mut raw = onboarding::preference_params(&params);
     let mut tx = state.pool.begin().await?;
+    // Custom CSS styles every member's app, so only an admin sets it.
+    if !is_manager(&mut tx, &ctx).await? {
+        raw.remove("custom_css");
+        raw.remove("custom_css_in_extensions");
+    }
     let before = onboarding::load(&mut tx, account).await?;
     let mut after = before.clone();
     for (key, shape) in preferences::shapes() {
@@ -135,6 +163,24 @@ async fn me_payload(
         })
     })
     .collect::<Result<Vec<_>, sqlx::Error>>()?;
+    let invitations = sqlx::query(
+        "SELECT i.id, a.name FROM invitations i JOIN accounts a ON a.id = i.account_id \
+         WHERE i.accepted_at IS NULL AND i.email_address = $1 AND NOT EXISTS \
+         (SELECT 1 FROM memberships m WHERE m.account_id = i.account_id AND m.user_id = $2) \
+         ORDER BY i.created_at, i.id",
+    )
+    .bind(&ctx.email_address)
+    .bind(ctx.user.id)
+    .fetch_all(&mut *conn)
+    .await?
+    .iter()
+    .map(|row| {
+        Ok(PendingInvitation {
+            id: row.try_get::<uuid::Uuid, _>("id")?.to_string(),
+            account_name: row.try_get("name")?,
+        })
+    })
+    .collect::<Result<Vec<_>, sqlx::Error>>()?;
     let cursor: Option<i64> =
         sqlx::query_scalar("SELECT max(id) FROM changes WHERE account_id = $1")
             .bind(ctx.account.id)
@@ -166,6 +212,7 @@ async fn me_payload(
             preferences: preferences::all(prefs),
         },
         accounts,
+        invitations,
         cursor: cursor.unwrap_or(0),
         tag_colors,
     })

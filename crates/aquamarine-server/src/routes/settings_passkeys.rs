@@ -27,8 +27,8 @@ pub struct PasskeysController;
 
 impl Controller for PasskeysController {
     const PATH: &'static str = "settings/passkeys";
-    const READ: Rule = Rule::All(&["read:settings"]);
-    const WRITE: Rule = Rule::All(&["write:settings"]);
+    const READ: Rule = Rule::Refused;
+    const WRITE: Rule = Rule::Refused;
 }
 
 pub fn router() -> Router<AppState> {

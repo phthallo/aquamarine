@@ -94,7 +94,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
       <Show when={error()}><div class="empty">{error()}</div></Show>
       <Show when={answer()}>{(a) => (
         <>
-          <article class="prose ask-answer" innerHTML={render(a().answer)} />
+          <article class="prose ask-answer" innerHTML={render(a().answer, { remoteImages: "drop" })} />
           <Show when={a().sources.length}>
             <section class="section">
               <h2>From</h2>

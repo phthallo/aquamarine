@@ -34,6 +34,10 @@ const PERMANENT: Duration = Duration::from_secs(631_138_519);
 const CSRF_LEN: usize = 32;
 const IV_LEN: usize = 12;
 const TAG_LEN: usize = 16;
+/// The policy for server-rendered pages (sign-in, settings, docs).
+const DEFAULT_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+     img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; \
+     base-uri 'self'; frame-ancestors 'none'";
 
 /// The first value of cookie `name`, unescaped as Rack reads it.
 pub fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -448,12 +452,20 @@ impl Browser {
     }
 
     /// `start_new_session_for`: a browser session for the identity and the
-    /// signed cookie that carries its token.
+    /// signed cookie that carries its token. The cookie session starts over,
+    /// keeping only `return_to`, so nothing planted in it before sign-in
+    /// carries over.
     pub async fn start_session(
         &mut self,
         conn: &mut sqlx::PgConnection,
         identity: Uuid,
     ) -> Result<(), ApiError> {
+        let return_to = self.data.remove("return_to");
+        self.data.clear();
+        if let Some(return_to) = return_to {
+            self.data.insert("return_to".into(), return_to);
+        }
+        self.changed = true;
         let token = token::secure_token(36)?;
         let now = time::now();
         sqlx::query(
@@ -461,7 +473,7 @@ impl Browser {
              VALUES ($1, $2, 'browser', $3, $4, $5, $5)",
         )
         .bind(identity)
-        .bind(&token)
+        .bind(crate::auth::token_digest(&token))
         .bind(&self.user_agent)
         .bind(self.ip.map(|ip| ip.to_string()))
         .bind(now)
@@ -594,6 +606,14 @@ impl Browser {
             ("referrer-policy", "strict-origin-when-cross-origin"),
         ] {
             headers.insert(name, HeaderValue::from_static(value));
+        }
+        // The web app, the site and published pages set their own. No
+        // form-action: OAuth starts are forms that redirect to the provider.
+        if !headers.contains_key(header::CONTENT_SECURITY_POLICY) {
+            headers.insert(
+                header::CONTENT_SECURITY_POLICY,
+                HeaderValue::from_static(DEFAULT_POLICY),
+            );
         }
         response
     }

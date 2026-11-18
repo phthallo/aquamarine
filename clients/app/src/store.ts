@@ -1,4 +1,4 @@
-import { Api, ApiError, type SignInResult } from "./api";
+import { Api, ApiError, secureAddress, type SignInResult } from "./api";
 import type { Account, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
 import type { AutoplanPlacement, ImportResult, OnboardingStep, OnboardingUpdate, PagePublication, Publication, PublicationSettings } from "./types";
 import { isoDate, setDateFormat } from "./format";
@@ -315,6 +315,7 @@ export class Store extends EventTarget {
   // methods it offers. Throws ApiError when it is not reachable.
   async setServer(url: string) {
     const clean = url.trim().replace(/\/+$/, "");
+    if (!secureAddress(clean)) throw new ApiError(0, "Use the server's https:// address; plain http works only for localhost.");
     const info = await new Api({ server: clean, fetch: this.fetchFn }).serverInfo();
     if (info?.name !== "Aquamarine") throw new ApiError(0, "That address is not an Aquamarine server.");
     const methods = info.sign_in || {};
@@ -333,8 +334,8 @@ export class Store extends EventTarget {
 
   requestCode(email: string) { return this.api.requestCode(email); }
 
-  async redeemCode(code: string) {
-    await this.finishSignIn(await this.api.redeemCode(code, this.deviceName));
+  async redeemCode(email: string, code: string) {
+    await this.finishSignIn(await this.api.redeemCode(email, code, this.deviceName));
   }
 
   githubDeviceCode() { return this.api.githubDeviceCode(); }
@@ -372,6 +373,18 @@ export class Store extends EventTarget {
     const result = await this.api.createProfile(name, timezone);
     this.write("needs_profile", false);
     this.takeAccounts(result);
+  }
+
+  async acceptInvitation(id: string) {
+    const account = await this.api.acceptInvitation(id);
+    this.accounts = [...this.accounts, account];
+    this.switchWorkspace(account.id);
+  }
+
+  async declineInvitation(id: string) {
+    await this.api.declineInvitation(id);
+    if (this.me) this.me = { ...this.me, invitations: (this.me.invitations || []).filter((i) => i.id !== id) };
+    this.changed();
   }
 
   async createWorkspace(name: string) {

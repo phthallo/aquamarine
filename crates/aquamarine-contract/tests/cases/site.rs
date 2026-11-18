@@ -311,15 +311,15 @@ fn web_app(env: &Env) -> Outcome {
     let first = kim.get(&app)?;
     page(&first)?;
     web_app_policy(&first)?;
-    let tokens = web_app_tokens(env, ws.identity_id)?;
-    let [token] = tokens.as_slice() else {
-        return Err(format!(
-            "expected one Web app session, found {}",
-            tokens.len()
-        ));
-    };
-    if *token == ws.token {
+    let token = boot(&first)?["token"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    if token == ws.token {
         return Err("the page should hand over its own device token".into());
+    }
+    if web_app_tokens(env, ws.identity_id)? != [aquamarine_contract::token_digest(&token)] {
+        return Err("expected one Web app session, stored as the token's digest".into());
     }
     let server = std::env::var("CONTRACT_BASE_URL").map_err(|e| e.to_string())?;
     let expected = json!({
@@ -356,6 +356,43 @@ fn web_app(env: &Env) -> Outcome {
     }
     if web_app_tokens(env, ws.identity_id)?.len() != 1 {
         return Err("a reload made a second Web app session".into());
+    }
+
+    // Another signed-in session of the same person gets a token of its own,
+    // and signing that session out ends the token it was handed.
+    let mut laptop = Browser::new(env);
+    let laptop_session = env.session(ws.identity_id, None, None)?;
+    laptop.bearer = Some(laptop_session.clone());
+    let theirs = boot(&laptop.get(&app)?)?["token"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    if theirs == token || web_app_tokens(env, ws.identity_id)?.len() != 2 {
+        return Err("each signed-in session should get its own Web app token".into());
+    }
+    env.call(
+        "DELETE",
+        "/session",
+        Some(&laptop_session),
+        None,
+        aquamarine_contract::Body::None,
+    )?
+    .status(204)?;
+    env.call(
+        "GET",
+        "/me",
+        Some(&theirs),
+        None,
+        aquamarine_contract::Body::None,
+    )?
+    .refused(401, "unauthenticated")?;
+
+    // A scoped token cannot trade itself for the page's full token.
+    let mut scoped = Browser::new(env);
+    scoped.bearer = Some(env.session(ws.identity_id, Some(&["read:notes"]), None)?);
+    status(&scoped.get(&app)?, 401)?;
+    if web_app_tokens(env, ws.identity_id)?.len() != 1 {
+        return Err("a scoped token was handed a Web app session".into());
     }
 
     let (_, other_user, _, _) = env.identity("site", Some("Sam"))?;

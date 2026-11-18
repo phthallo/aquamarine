@@ -20,7 +20,7 @@ import { SETTINGS_TABS, confirmSignOut } from "./settings";
 import { checkServerVersion, copyDiagnostics, updateAvailable, versionsTitle } from "./settings/about";
 import { Bug } from "lucide-solid";
 import { confirmLeave } from "./confirm";
-import { reloadApp } from "../platform";
+import { inTauri, openExternal, reloadApp } from "../platform";
 import { screenFor } from "./routes";
 import { currentRoute } from "../merged_routes";
 import { projectEditor } from "./projects";
@@ -283,7 +283,20 @@ export function Shell(props: { store: Store }) {
     if (opener.open({ path: link.getAttribute("href")!.slice(2) }, () => {})) e.preventDefault();
   }
 
+  // The desktop webview refuses to leave the app, so a link elsewhere (in a
+  // note, a model's reply or a published page's preview) opens in the
+  // system browser. Runs last, after handlers that take a click themselves.
+  function externalClick(e: MouseEvent) {
+    const link = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[href]") : null;
+    if (!link || e.defaultPrevented || !inTauri()) return;
+    const url = new URL(link.href, location.href);
+    if (url.origin === location.origin || !/^(https?|mailto):$/.test(url.protocol)) return;
+    e.preventDefault();
+    void attempt(() => openExternal(url.href));
+  }
+
   const onHashChange = () => navigate();
+  document.addEventListener("click", externalClick);
   window.addEventListener("mousedown", pressStart, true);
   window.addEventListener("click", clickStart, true);
   window.addEventListener("click", clickEnd);
@@ -307,6 +320,7 @@ export function Shell(props: { store: Store }) {
     window.removeEventListener("click", clickStart, true);
     window.removeEventListener("click", clickEnd);
     document.removeEventListener("click", linkClick, true);
+    document.removeEventListener("click", externalClick);
     window.removeEventListener("hashchange", onHashChange);
     document.removeEventListener("keydown", keydown);
     document.removeEventListener("click", tagClick, true);
@@ -420,6 +434,7 @@ export function Shell(props: { store: Store }) {
           <button class="workspace" onClick={() => setMenuOpen(true)} title="Switch workspace">
             <Logo size={18} />
             <span class="name">{store().workspaceName || "Workspace"}</span>
+            <Show when={store().me?.invitations?.length}><span class="invite-dot" role="img" aria-label="Pending invitation" /></Show>
             <span class="caret">▾</span>
           </button>
           <button class="tool" onClick={() => setPaletteOpen(true)} title={`Search and commands (${keyLabel(paletteKeys())})`} aria-label="Search and commands" {...draggable({ type: "route", route: "search" }, "Search")}><Search size={16} /></button>
@@ -489,6 +504,13 @@ export function Shell(props: { store: Store }) {
               </button>
             )}</For>
           </div>
+          <For each={store().me?.invitations || []}>{(invite) => (
+            <div class="workspace-invitation">
+              <span class="name">{invite.account_name}<span class="hint">Invitation</span></span>
+              <Button size="sm" onClick={async () => { setMenuOpen(false); if (await confirmLeave(s, "Switch")) void attempt(() => s.acceptInvitation(invite.id)); }}>Join</Button>
+              <Button size="sm" variant="ghost" onClick={() => void attempt(() => s.declineInvitation(invite.id))}>Decline</Button>
+            </div>
+          )}</For>
           <div class="row">
             <Button variant="outline" onClick={() => { setMenuOpen(false); setNewWorkspaceOpen(true); }}>New workspace</Button>
           </div>

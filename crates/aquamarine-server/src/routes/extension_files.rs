@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::extension_records::{require_extension_data_scope, uuid_text};
 use super::extensions;
-use crate::auth::{Controller, Ctx, Rule, read_verb};
+use crate::auth::{Controller, Ctx, Rule, Storage, read_verb};
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, time};
 
@@ -29,6 +29,8 @@ impl Controller for ExtensionFilesController {
     const READ: Rule = Rule::Own;
     const WRITE: Rule = Rule::Own;
     const KEY_TOKENS: bool = true;
+    // The device sends only ciphertext.
+    const STORAGE: Storage = Storage::Sealed;
 }
 
 pub fn router() -> Router<AppState> {

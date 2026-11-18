@@ -34,11 +34,83 @@ impl Controller for AccountsController {
     const WRITE: Rule = Rule::All(&["write:workspace"]);
 }
 
+/// Invitations to other workspaces waiting for the signed-in person. No
+/// scoped token joins a workspace.
+pub struct PendingInvitationsController;
+
+impl Controller for PendingInvitationsController {
+    const PATH: &'static str = "invitations";
+    const READ: Rule = Rule::Refused;
+    const WRITE: Rule = Rule::Refused;
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/profile", post(create_profile))
         .route("/accounts", post(create))
         .route("/accounts/{id}", delete(destroy))
+        .route("/invitations/{id}", delete(decline_invitation))
+        .route("/invitations/{id}/accept", post(accept_invitation))
+}
+
+/// `POST /invitations/:id/accept`: joins the workspace of a pending
+/// invitation sent to the caller's address.
+async fn accept_invitation(
+    ctx: Signed<PendingInvitationsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    let user = ctx
+        .user
+        .ok_or_else(|| ApiError::forbidden("profile incomplete"))?;
+    let id = Uuid::parse_str(&id).map_err(|_| ApiError::not_found())?;
+    let mut tx = state.pool.begin().await?;
+    let now = time::now();
+    let account: Uuid = sqlx::query_scalar(
+        "UPDATE invitations SET accepted_at = $3, updated_at = $3 \
+         WHERE id = $1 AND email_address = $2 AND accepted_at IS NULL RETURNING account_id",
+    )
+    .bind(id)
+    .bind(&ctx.email_address)
+    .bind(now)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    add_member(&mut tx, account, user.id, MEMBER).await?;
+    let name: String = sqlx::query_scalar("SELECT name FROM accounts WHERE id = $1")
+        .bind(account)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Json(AccountRef {
+        id: account.to_string(),
+        name,
+    })
+    .into_response())
+}
+
+/// `DELETE /invitations/:id`: declines a pending invitation sent to the
+/// caller's address.
+async fn decline_invitation(
+    ctx: Signed<PendingInvitationsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    if ctx.user.is_none() {
+        return Err(ApiError::forbidden("profile incomplete"));
+    }
+    let id = Uuid::parse_str(&id).map_err(|_| ApiError::not_found())?;
+    let deleted = sqlx::query(
+        "DELETE FROM invitations WHERE id = $1 AND email_address = $2 AND accepted_at IS NULL",
+    )
+    .bind(id)
+    .bind(&ctx.email_address)
+    .execute(&state.pool)
+    .await?;
+    if deleted.rows_affected() == 0 {
+        return Err(ApiError::not_found());
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 const OWNER: i32 = 2;

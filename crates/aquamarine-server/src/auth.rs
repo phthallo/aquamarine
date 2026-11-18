@@ -18,10 +18,11 @@ use chrono::{NaiveDateTime, TimeDelta, Utc};
 use chrono_tz::Tz;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use crate::key_ring::TokenSecret;
+use crate::routes::sealed;
 use crate::{ApiError, AppState, preferences, time};
 
 /// `ApiScope::READ`, in `ApiScope::FAMILIES` order.
@@ -94,6 +95,16 @@ pub trait Controller {
     /// Whether a key-carrying (aqm_) token reaches it
     /// (`Session::KEY_TOKEN_CONTROLLERS`).
     const KEY_TOKENS: bool = false;
+    const STORAGE: Storage = Storage::Plain;
+}
+
+/// How a controller's writes keep their text, for [`refuse_plain_copy`].
+pub enum Storage {
+    Plain,
+    /// End-to-end encrypted, or checked by the controller itself.
+    Sealed,
+    /// Encrypted while this core collection is.
+    SealedWhen(&'static str),
 }
 
 /// Counts failed aqm_ token checks per address (`TokenThrottle`), in
@@ -185,6 +196,8 @@ pub struct Session {
     last_used_ip: Option<String>,
     /// An aqm_ token's secret, which opens the keys it carries.
     secret: Option<TokenSecret>,
+    /// The plain token this request signed in with.
+    presented: Option<String>,
 }
 
 impl Session {
@@ -230,6 +243,20 @@ impl Session {
     fn expired(&self, now: NaiveDateTime) -> bool {
         self.expires_at.is_some_and(|at| at <= now)
             || (self.kind == "browser" && self.created_at < now - BROWSER_LIFETIME)
+    }
+
+    /// When this session stops working, if it ever does.
+    pub(crate) fn ends_at(&self) -> Option<NaiveDateTime> {
+        let lifetime = (self.kind == "browser").then(|| self.created_at + BROWSER_LIFETIME);
+        match (self.expires_at, lifetime) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// The plain token this request signed in with, for a plain token.
+    pub(crate) fn presented(&self) -> Option<&str> {
+        self.presented.as_deref()
     }
 
     /// A token without a scope list has every scope.
@@ -283,6 +310,9 @@ impl<C: Controller> FromRequestParts<AppState> for Ctx<C> {
             .await?
             .ok_or_else(|| ApiError::forbidden("no workspace"))?;
         require_scope::<C>(&session, &parts.method)?;
+        if matches!(parts.method, Method::POST | Method::PUT | Method::PATCH) {
+            refuse_plain_copy::<C>(&state.pool, &session, account.id).await?;
+        }
 
         let zone = time::zone(
             preferences::get(&account.preferences, "timezone")
@@ -353,9 +383,10 @@ impl FromRequestParts<AppState> for Visitor {
 
 /// `Authentication#resume_session` for the browser controllers under
 /// `ApplicationController`: a plain bearer token, else the signed
-/// `session_token` cookie. The web app sends both, and its own device
-/// session is the one that marks its requests. An aqm_ token is ignored
-/// there without being counted, as Rails does.
+/// `session_token` cookie. A request that sends a bearer token is signed in
+/// by that token alone, so a scoped, extension or key token is never
+/// widened to the cookie the browser sends along. An aqm_ token signs in
+/// nowhere here, and is not counted as a failed check.
 pub(crate) async fn browser_session(
     parts: &Parts,
     state: &AppState,
@@ -366,11 +397,12 @@ pub(crate) async fn browser_session(
         .get("authorization")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .filter(|t| !t.is_empty() && !t.starts_with("aqm_"));
-    if let Some(token) = bearer
-        && let Some(session) = resume(&state.pool, token, ip.as_deref()).await?
-    {
-        return Ok(Some(session));
+        .filter(|t| !t.is_empty());
+    if let Some(token) = bearer {
+        if token.starts_with("aqm_") {
+            return Ok(None);
+        }
+        return resume(&state.pool, token, ip.as_deref()).await;
     }
     let Some(token) = crate::browser::signed_session_token(&parts.headers) else {
         return Ok(None);
@@ -522,23 +554,30 @@ fn session_from(row: &sqlx::postgres::PgRow) -> Result<Session, sqlx::Error> {
         last_used_at: row.try_get("last_used_at")?,
         last_used_ip: row.try_get("last_used_ip")?,
         secret: None,
+        presented: None,
     })
+}
+
+/// What `sessions.token` stores for a plain token: its SHA-256, in hex.
+pub(crate) fn token_digest(token: &str) -> String {
+    hex(&Sha256::digest(token.as_bytes()))
 }
 
 /// `Session.resume` for a plain token. A key-carrying session answers only
 /// to its aqm_ token.
 async fn resume(pool: &PgPool, token: &str, ip: Option<&str>) -> Result<Option<Session>, ApiError> {
     let row = sqlx::query(&format!("SELECT {SESSION_COLUMNS} WHERE token = $1"))
-        .bind(token)
+        .bind(token_digest(token))
         .fetch_optional(pool)
         .await?;
     let Some(row) = row else { return Ok(None) };
-    let session = session_from(&row)?;
+    let mut session = session_from(&row)?;
     let now = Utc::now().naive_utc();
     if session.key_token() || session.expired(now) {
         return Ok(None);
     }
     mark_used(pool, &session, ip, now).await?;
+    session.presented = Some(token.to_string());
     Ok(Some(session))
 }
 
@@ -671,6 +710,57 @@ pub(crate) async fn workspace_for(
         preferences: row.try_get("preferences")?,
         onboarded_at: row.try_get("onboarded_at")?,
     }))
+}
+
+/// The app hands decrypted notes to an extension with read:notes, and a
+/// token that carries keys reads them on the server. Neither may then write
+/// into a store the server holds as plain text.
+async fn refuse_plain_copy<C: Controller>(
+    pool: &PgPool,
+    session: &Session,
+    account: Uuid,
+) -> Result<(), ApiError> {
+    let when = match C::STORAGE {
+        Storage::Sealed => return Ok(()),
+        Storage::Plain => None,
+        Storage::SealedWhen(collection) => Some(collection),
+    };
+    if session.full() || !session.allows("read:notes") {
+        return Ok(());
+    }
+    let mut conn = pool.acquire().await?;
+    if !reads_decrypted_notes(&mut conn, session, account).await? {
+        return Ok(());
+    }
+    if let Some(collection) = when
+        && sealed::current_version(&mut conn, account, collection)
+            .await?
+            .is_some()
+    {
+        return Ok(());
+    }
+    Err(ApiError::forbidden(
+        "notes are end-to-end encrypted, so this token writes only to encrypted data",
+    ))
+}
+
+/// Whether this token can read note text while the workspace's notes are
+/// end-to-end encrypted: an extension's token with read:notes, or an aqm_
+/// token with it.
+pub(crate) async fn reads_decrypted_notes(
+    conn: &mut PgConnection,
+    session: &Session,
+    account: Uuid,
+) -> Result<bool, ApiError> {
+    if session.full()
+        || !(session.kind == "extension" || session.key_token())
+        || !session.allows("read:notes")
+    {
+        return Ok(false);
+    }
+    Ok(sealed::current_version(conn, account, "pages")
+        .await?
+        .is_some())
 }
 
 /// `Api::V1::BaseController#require_scope`.

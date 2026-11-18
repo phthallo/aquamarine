@@ -236,7 +236,7 @@ call("session_github_web", "POST", "/session/github/web", token: nil, body: { de
 call("session_github_web_token", "POST", "/session/github/web/token", token: nil, body: { code: "NOPE" })
 call("session_code", "POST", "/session/code", token: nil, body: { email_address: "kim@example.com" })
 link = identity.magic_links.create!
-call("session_create", "POST", "/session", token: nil, body: { code: link.code, device_name: "Phone" })
+call("session_create", "POST", "/session", token: nil, body: { code: link.code, email_address: identity.email_address, device_name: "Phone" })
 newcomer = Identity.create!(email_address: "new@example.com")
 newcomer_token = newcomer.sessions.create!(kind: "device", name: "New").token
 call("profile_create", "POST", "/profile", token: newcomer_token, body: { name: "Noor", timezone: "Europe/London" })

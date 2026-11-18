@@ -113,11 +113,23 @@ pub struct Me {
     pub user: User,
     pub account: Account,
     pub accounts: Vec<AccountRef>,
+    /// Pending invitations to workspaces the user is not in yet.
+    #[serde(default)]
+    pub invitations: Vec<PendingInvitation>,
     /// The newest change feed id; a client that starts from here has seen
     /// everything before it.
     pub cursor: i64,
     /// Tag name to color, for tags not "gray".
     pub tag_colors: Map<String, Value>,
+}
+
+/// An entry of `Me::invitations`, accepted with
+/// `POST /invitations/{id}/accept` and declined with
+/// `DELETE /invitations/{id}`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct PendingInvitation {
+    pub id: String,
+    pub account_name: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

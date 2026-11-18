@@ -173,6 +173,7 @@ async fn create(
     State(state): State<AppState>,
     params: Params,
 ) -> Result<(StatusCode, Json<Webhook>), ApiError> {
+    super::require_manager(&mut *state.pool.acquire().await?, &ctx).await?;
     let now = time::now();
     let mut hook = Stored {
         id: Uuid::nil(),
@@ -212,6 +213,7 @@ async fn update(
     params: Params,
 ) -> Result<Json<Webhook>, ApiError> {
     let mut tx = state.pool.begin().await?;
+    super::require_manager(&mut tx, &ctx).await?;
     let before = find(&mut tx, ctx.account.id, &id).await?;
     let mut hook = before.clone();
     hook.assign(&params);
@@ -241,6 +243,7 @@ async fn destroy(
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let mut tx = state.pool.begin().await?;
+    super::require_manager(&mut tx, &ctx).await?;
     let hook = find(&mut tx, ctx.account.id, &id).await?;
     sqlx::query("DELETE FROM webhooks WHERE id = $1")
         .bind(hook.id)

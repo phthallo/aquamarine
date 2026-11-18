@@ -1,5 +1,5 @@
+use p256::elliptic_curve::Generate;
 use p256::SecretKey;
-use rand_core::OsRng;
 use serde_json::Value;
 
 use super::types::{CollectionGrant, CollectionIndex, IdentityIndex, IdentityKey, KeySignature, Member};
@@ -59,11 +59,11 @@ struct Person {
 
 impl Person {
     fn new() -> Self {
-        Person { encryption: SecretKey::random(&mut OsRng), signing: SecretKey::random(&mut OsRng) }
+        Person { encryption: SecretKey::generate(), signing: SecretKey::generate() }
     }
 
     fn key(&self, identity_id: &str, version: u32, previous: Option<&Person>) -> IdentityKey {
-        let recovery = crypto::public_key_of(&SecretKey::random(&mut OsRng));
+        let recovery = crypto::public_key_of(&SecretKey::generate());
         let mut key = new_key(identity_id, version, &self.encryption, &self.signing, recovery);
         key.id = format!("{identity_id}-v{version}");
         match previous {
@@ -171,7 +171,7 @@ fn opens_records_the_server_wrote_through_signed_collection_grants() {
     };
     // Unsigned and wrapped straight to this device, as before account keys;
     // anyone holding the device's public key can make one.
-    let device = SecretKey::random(&mut OsRng);
+    let device = SecretKey::generate();
     let device_public_key = crypto::public_key_of(&device);
     let aad = messages::collection_grant_aad(&device_public_key, "recipes", "legacy", 2);
     let (ephemeral_public_key, wrapped_key) = crypto::wrap(&collection_key, &device_public_key, &aad).unwrap();
@@ -211,7 +211,7 @@ fn a_new_key_goes_only_to_tokens_a_trusted_key_signed() {
     let (me, member, server) = (Person::new(), Person::new(), Person::new());
     let (mine, theirs, its) = (me.key("me", 1, None), member.key("them", 1, None), server.key("server", 1, None));
     let token = |signer: &Person, key: &IdentityKey, certified: bool| {
-        let public_key = crypto::public_key_of(&SecretKey::random(&mut OsRng));
+        let public_key = crypto::public_key_of(&SecretKey::generate());
         TokenHolder {
             id: None,
             certificate: certified.then(|| crypto::sign(&signer.signing, &messages::key_token("a-1", &public_key))),
@@ -245,7 +245,7 @@ fn a_rekey_folds_plain_fields_into_the_sealed_ones() {
 fn a_device_grant_opens_only_for_its_key() {
     let (me, other) = (Person::new(), Person::new());
     let key = me.key("me", 1, None);
-    let device = SecretKey::random(&mut OsRng);
+    let device = SecretKey::generate();
     let grant = identity_grant(&key, &me.encryption, Some(&me.signing), &me.signing, &crypto::public_key_of(&device), Some("s-1")).unwrap();
     let (encryption, signing) = open_identity_grant(&grant, &device, &key).unwrap();
     assert_eq!(crypto::public_key_of(&encryption), key.encryption_public_key);

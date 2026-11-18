@@ -69,6 +69,7 @@ async fn update(
     params: Params,
 ) -> Result<Json<AskSettings>, ApiError> {
     let mut tx = state.pool.begin().await?;
+    super::require_manager(&mut tx, &ctx).await?;
     let before = api_key(&mut tx, ctx.account.id).await?;
     let mut key = before.clone();
     if let Some(value) = params.scalar("ai_api_key")

@@ -188,13 +188,17 @@ fn refused_writes(env: &Env) -> Outcome {
 }
 
 /// A token an installed extension holds for this workspace.
-fn extension_session(ws: &Workspace, extension: &str, scopes: &[&str]) -> Result<String, String> {
+pub(super) fn extension_session(
+    ws: &Workspace,
+    extension: &str,
+    scopes: &[&str],
+) -> Result<String, String> {
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())[..36].to_string();
     let scopes: Vec<String> = scopes.iter().map(|s| s.to_string()).collect();
     ws.env.exec(
         sqlx::query("INSERT INTO sessions (identity_id, token, kind, name, scopes, extension_id, account_id, created_at, updated_at) VALUES ($1, $2, 'extension', 'People', $3, $4, $5, now(), now())")
             .bind(ws.identity_id)
-            .bind(token.clone())
+            .bind(aquamarine_contract::token_digest(&token))
             .bind(scopes)
             .bind(extension.to_string())
             .bind(ws.account_id),

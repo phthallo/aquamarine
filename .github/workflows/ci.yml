@@ -19,6 +19,9 @@ env:
   # The crates without Slint.
   RUST_PACKAGES: -p aquamarine-core -p aquamarine-server -p aquamarine-contract
 
+permissions:
+  contents: read
+
 jobs:
   rust:
     name: Rust
@@ -185,6 +188,25 @@ jobs:
 
       - name: Audit Cargo.lock
         run: cargo audit
+
+  audit_js:
+    name: pnpm audit
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-audit-js
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Audit the client's packages
+        working-directory: clients/app
+        run: pnpm audit --prod --audit-level high
 
   mutants:
     name: cargo mutants

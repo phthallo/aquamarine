@@ -58,7 +58,10 @@ fn call(
 }
 
 fn session_id(env: &Env, token: &str) -> Result<Uuid, String> {
-    env.insert(sqlx::query("SELECT id FROM sessions WHERE token = $1").bind(token.to_string()))
+    env.insert(
+        sqlx::query("SELECT id FROM sessions WHERE token = $1")
+            .bind(aquamarine_contract::token_digest(token)),
+    )
 }
 
 pub(super) fn device(env: &Env, ws: &Workspace, token: String) -> Result<Device, String> {

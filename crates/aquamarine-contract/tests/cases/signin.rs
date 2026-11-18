@@ -205,7 +205,17 @@ fn id(env: &Env, sql: &'static str, bind: Uuid) -> Result<Uuid, String> {
 
 fn pages(env: &Env) -> Outcome {
     let mut browser = Browser::new(env);
-    page(&browser.get("/session/new")?)?;
+    let sign_in = browser.get("/session/new")?;
+    page(&sign_in)?;
+    let policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+                  img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; \
+                  object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+    if sign_in.header("content-security-policy") != Some(policy) {
+        return Err(format!(
+            "/session/new policy: {:?}",
+            sign_in.header("content-security-policy")
+        ));
+    }
     page(&browser.get("/session/magic_link/new?email=kim%40contract.test")?)?;
 
     let mut stranger = Browser::new(env);
@@ -248,13 +258,33 @@ fn magic_link(env: &Env) -> Outcome {
     )?;
     let invalid = browser.form("POST", "/session", "email_address=not-an-address")?;
     redirect_to(&invalid, "/session/new")?;
-    let wrong = browser.get("/session/magic_link/NOTACODE?email=x")?;
+    let wrong = browser.form("POST", "/session/magic_link", "code=NOTACODE&email=x")?;
     redirect_to(&wrong, "/session/magic_link/new?email=x")?;
 
+    // Opening the emailed link fills in the form and leaves the code unused,
+    // and the code only works with the address it was sent to.
+    let opened = browser.get(&format!("/session/magic_link/{code}?email=x"))?;
+    page(&opened)?;
+    if !opened
+        .body
+        .as_str()
+        .is_some_and(|b| b.contains(&format!("value=\"{code}\"")))
+    {
+        return Err("the emailed link does not fill in its code".into());
+    }
+    let elsewhere = browser.form(
+        "POST",
+        "/session/magic_link",
+        &format!("code={code}&email=someone-else%40contract.test"),
+    )?;
+    redirect_to(
+        &elsewhere,
+        "/session/magic_link/new?email=someone-else%40contract.test",
+    )?;
     let signed_in = browser.form(
         "POST",
         "/session/magic_link",
-        &format!("code={}", code.to_lowercase()),
+        &format!("code={}&email={email}", code.to_lowercase()),
     )?;
     redirect_to(&signed_in, "/accounts")?;
     flags_are(
@@ -262,8 +292,20 @@ fn magic_link(env: &Env) -> Outcome {
         "session_token",
         &["expires", "httponly", "path=/", "samesite=lax"],
     )?;
-    let reused = browser.get(&format!("/session/magic_link/{code}"))?;
-    redirect_to(&reused, "/session/magic_link/new")?;
+    // Signing in starts a new cookie session, so the form needs a new token.
+    page(&browser.get("/session/magic_link/new")?)?;
+    let reused = browser.form(
+        "POST",
+        "/session/magic_link",
+        &format!("code={code}&email={email}"),
+    )?;
+    redirect_to(
+        &reused,
+        &format!(
+            "/session/magic_link/new?email={}",
+            email.replace('@', "%40")
+        ),
+    )?;
 
     redirect_to(&browser.get("/accounts")?, "/profile/new")?;
     page(&browser.get("/profile/new?tz=Europe/London")?)?;
@@ -323,6 +365,24 @@ fn github(env: &Env) -> Outcome {
     )?;
 
     let ws = env.workspace()?;
+    // Approving needs the identity the callback stored in this browser.
+    let code = Uuid::new_v4().simple().to_string();
+    env.exec(
+        sqlx::query("INSERT INTO pending_sign_ins (code, device_name, expires_at, created_at, updated_at) VALUES ($1, 'Laptop', now() + interval '10 minutes', now(), now())")
+            .bind(&code),
+    )?;
+    redirect_to(
+        &browser.form("POST", "/session/github/confirm", "approve=1")?,
+        "/session/new",
+    )?;
+    let completed = env.exec(
+        sqlx::query("SELECT 1 FROM pending_sign_ins WHERE code = $1 AND identity_id IS NULL AND error IS NULL")
+            .bind(&code),
+    )?;
+    if completed != 1 {
+        return Err("a confirm with no callback should leave the pending sign-in alone".into());
+    }
+
     let github_id = Uuid::new_v4().simple().to_string();
     env.exec(
         sqlx::query("UPDATE identities SET github_id = $2, github_login = 'kim' WHERE id = $1")
@@ -411,7 +471,7 @@ fn passkey(env: &Env) -> Outcome {
 /// so signing in goes back to it; anything else signs in to the workspace
 /// list. A bearer token is checked before the session cookie.
 fn return_to_web_app(env: &Env) -> Outcome {
-    let (identity, user, _, _) = env.identity("signin", Some("Ana"))?;
+    let (identity, user, email, _) = env.identity("signin", Some("Ana"))?;
     let account = env.account("Ana's workspace", user.ok_or("a user")?)?;
     let code = Uuid::new_v4().simple().to_string()[..8].to_uppercase();
     env.exec(
@@ -425,7 +485,11 @@ fn return_to_web_app(env: &Env) -> Outcome {
     let settings = format!("/{account}/app/settings/ai");
     let mut browser = Browser::new(env);
     page(&browser.get(&format!("/session/new?return_to={}", encode(&settings)))?)?;
-    let signed_in = browser.form("POST", "/session/magic_link", &format!("code={code}"))?;
+    let signed_in = browser.form(
+        "POST",
+        "/session/magic_link",
+        &format!("code={code}&email={}", encode(&email)),
+    )?;
     redirect_to(&signed_in, &settings)?;
 
     // Signed in already, the page goes straight to a path it keeps.
@@ -451,7 +515,8 @@ fn return_to_web_app(env: &Env) -> Outcome {
             .map_err(|e| format!("return_to {refused:?} was kept: {e}"))?;
     }
 
-    // A bearer token wins over the cookie; a bad one falls back to it.
+    // A bearer token wins over the cookie, and a bad one never falls back
+    // to it.
     let start = format!("/{account}/start");
     let app = format!("/{account}/app");
     redirect_to(&browser.get(&start)?, &app)?;
@@ -459,7 +524,7 @@ fn return_to_web_app(env: &Env) -> Outcome {
     browser.bearer = Some(stranger.token.clone());
     redirect_to(&browser.get(&start)?, "/accounts")?;
     browser.bearer = Some("not-a-token".into());
-    redirect_to(&browser.get(&start)?, &app)
+    status(&browser.get(&start)?, 401)
 }
 
 /// A query value, percent-encoded.

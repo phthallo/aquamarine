@@ -61,7 +61,7 @@ export function AiRunView(props: { run: AiRun }) {
   return (
     <div class="ai-run">
       <p class="ai-prompt">{props.run.prompt}</p>
-      <Show when={props.run.reply}>{(reply) => <div class="ai-reply prose" innerHTML={render(reply())} />}</Show>
+      <Show when={props.run.reply}>{(reply) => <div class="ai-reply prose" innerHTML={render(reply(), { remoteImages: "drop" })} />}</Show>
       <Show when={props.run.status === "failed" && props.run.error}><p class="ai-error" role="alert">{props.run.error}</p></Show>
       <Show when={props.run.actions.length}>
         <ul class="ai-actions">

@@ -30,8 +30,8 @@ scoped REST tokens.
 | `write:notifications` | Change notifications |
 | `read:workspace` | Read the workspace's name, members' names, preferences, today, the week report and the change feed |
 | `write:workspace` | Change the workspace's name, members' names, preferences, today, the week report and the change feed |
-| `read:settings` | Read preferences, devices, passkeys, webhooks, members, invitations and connections |
-| `write:settings` | Change preferences, devices, passkeys, webhooks, members, invitations and connections |
+| `read:settings` | Read preferences, webhooks, members, invitations and connections |
+| `write:settings` | Change preferences, webhooks, members, invitations and connections, and make narrower tokens |
 | `read:extensions` | Read the records every extension stores, such as recipes and people |
 | `write:extensions` | Change the records every extension stores, such as recipes and people |
 | `publish:notes` | Publish and unpublish pages |

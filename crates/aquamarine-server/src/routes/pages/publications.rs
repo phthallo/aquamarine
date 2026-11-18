@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 use super::yaml::Yaml;
 use super::{PageRow, json_response, locked, text};
-use crate::auth::{Controller, Ctx, Rule};
+use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::params::{self, Params, boolean};
 use crate::webhooks::Events;
 use crate::{ApiError, AppState, preferences, time, token};
@@ -35,6 +35,8 @@ impl Controller for PublicationsController {
     const PATH: &'static str = "publications";
     const READ: Rule = Rule::All(&["read:notes"]);
     const WRITE: Rule = Rule::All(&["publish:notes"]);
+    // Publishing sends a page on by an explicit grant.
+    const STORAGE: Storage = Storage::Sealed;
 }
 
 type PublicationCtx = Ctx<PublicationsController>;

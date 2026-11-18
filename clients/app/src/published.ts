@@ -87,7 +87,7 @@ function mount(view: View, root: HTMLElement) {
   applyTheme(document, snapshotPrefs(view.look));
 
   const body = el("div", { class: "prose" });
-  body.innerHTML = render(view.body);
+  body.innerHTML = render(view.body, { remoteImages: "keep" });
   const toc = view.display.outline ? headings(body) : [];
 
   const meta = el("p", { class: "published-meta" });

@@ -46,6 +46,9 @@ pub struct CodeRequest {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct CodeSignIn {
     pub code: String,
+    /// The address the emailed code was sent to; `POST /session` needs it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email_address: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_name: Option<String>,
 }

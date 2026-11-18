@@ -32,6 +32,11 @@ mod toolbox;
 pub mod web_search;
 mod workspace;
 
+/// `McpWorkspace::AGENT_TOOLS`' names, AI-only tools included.
+pub(crate) fn agent_tool_names() -> Vec<&'static str> {
+    workspace::tools().iter().map(|tool| tool.name).collect()
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .merge(settings::router())

@@ -233,6 +233,17 @@ pub(super) async fn push(
     Ok(())
 }
 
+/// Everyone in the Slack team sends events here; only the person who
+/// connected this workspace captures into it.
+fn from_connector(settings: &Value, payload: &Value) -> bool {
+    let actor = payload
+        .pointer("/command/user_id")
+        .or_else(|| payload.pointer("/event/user"))
+        .and_then(Value::as_str)
+        .filter(|a| !a.is_empty());
+    actor.is_some() && actor == settings.get("user_id").and_then(Value::as_str)
+}
+
 /// `Sync#handle_event`: a slash command or a reaction from the Events API.
 pub(super) async fn handle_event(
     pool: &PgPool,
@@ -240,6 +251,9 @@ pub(super) async fn handle_event(
     connection: &Connection,
     payload: &Value,
 ) -> Result<(), Error> {
+    if !from_connector(&connection.settings, payload) {
+        return Ok(());
+    }
     match payload.get("type").and_then(Value::as_str) {
         Some("slash_command") => {
             let text = payload
@@ -377,4 +391,28 @@ pub(super) async fn post_daily_plan(
         lines.join("\n")
     );
     post(connection, &channel, &text, None).await
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::from_connector;
+
+    #[test]
+    fn only_the_connecting_user_captures() {
+        let settings = json!({ "user_id": "U1" });
+        let command =
+            |user: &str| json!({ "type": "slash_command", "command": { "user_id": user } });
+        let reaction = |user: &str| json!({ "type": "event_callback", "event": { "user": user } });
+        assert!(from_connector(&settings, &command("U1")));
+        assert!(from_connector(&settings, &reaction("U1")));
+        assert!(!from_connector(&settings, &command("U2")));
+        assert!(!from_connector(&settings, &reaction("U2")));
+        assert!(!from_connector(
+            &settings,
+            &json!({ "type": "event_callback", "event": {} })
+        ));
+        assert!(!from_connector(&json!({}), &command("")));
+    }
 }

@@ -50,8 +50,10 @@ interface SectionEntry { id?: string; name?: string; items?: string[] }
 
 const pathKey = (account: string) => `vault_path:${account}`;
 
+// A title of only dots would be "." or ".." on disk.
 export function fileName(title: string | null | undefined) {
-  return (title || "").replace(/[\\/:*?"<>|]/g, "-").trim() || "Untitled";
+  const name = (title || "").replace(/[\\/:*?"<>|]/g, "-").trim();
+  return /^\.*$/.test(name) ? "Untitled" : name;
 }
 
 // "Folder/Parent/Title.md", as the server's vault export names it. Sections
@@ -411,7 +413,8 @@ export class Vault extends EventTarget {
       const old = index.pages[page.id];
       if (old && old.title === page.title && parentOf(old.parent) === parentOf(page.parent_id)) kept.set(page.id, old.path);
     }
-    const taken = new Set([...kept.values()].map((p) => p.toLowerCase()));
+    // The task lists' files are never a page's, or a page "Inbox" under "Tasks" would overwrite one.
+    const taken = new Set([...kept.values(), ...TASK_PATHS].map((p) => p.toLowerCase()));
     const used = new Map<string, number>();
     const next: Record<string, IndexEntry> = {};
     for (const page of [...pages.values()].filter(isNote).sort((a, b) => a.title.localeCompare(b.title))) {
