@@ -128,10 +128,20 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key) -> Router {
                 .get("x-request-id")
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or_default();
-            tracing::info_span!("request", method = %request.method(), path = %request.uri().path(), request_id = %id)
+            let path = logged_path(request.uri().path());
+            tracing::info_span!("request", method = %request.method(), path = %path, request_id = %id)
         }))
         // Outside the trace layer, so its span has the id.
         .layer(axum::middleware::from_fn(version::request_id))
+}
+
+/// The path as logged: a sign-in link's code signs its holder in.
+fn logged_path(path: &str) -> &str {
+    if path.starts_with("/session/magic_link/") && path != "/session/magic_link/new" {
+        "/session/magic_link/[FILTERED]"
+    } else {
+        path
+    }
 }
 
 /// Strict-Transport-Security for the app's own https host. The proxy
@@ -224,6 +234,24 @@ fn database_url(var: impl Fn(&str) -> Option<String>) -> Result<String, String> 
     }
     url.set_path(&name);
     Ok(url.into())
+}
+
+#[cfg(test)]
+mod logged_path_tests {
+    use super::logged_path;
+
+    #[test]
+    fn sign_in_codes_are_filtered() {
+        assert_eq!(
+            logged_path("/session/magic_link/ABC123"),
+            "/session/magic_link/[FILTERED]"
+        );
+        assert_eq!(
+            logged_path("/session/magic_link/new"),
+            "/session/magic_link/new"
+        );
+        assert_eq!(logged_path("/api/v1/pages"), "/api/v1/pages");
+    }
 }
 
 #[cfg(test)]
