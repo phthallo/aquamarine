@@ -34,6 +34,10 @@ const PERMANENT: Duration = Duration::from_secs(631_138_519);
 const CSRF_LEN: usize = 32;
 const IV_LEN: usize = 12;
 const TAG_LEN: usize = 16;
+/// The policy for server-rendered pages (sign-in, settings, docs).
+const DEFAULT_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+     img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; \
+     base-uri 'self'; frame-ancestors 'none'";
 
 /// The first value of cookie `name`, unescaped as Rack reads it.
 pub fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -602,6 +606,14 @@ impl Browser {
             ("referrer-policy", "strict-origin-when-cross-origin"),
         ] {
             headers.insert(name, HeaderValue::from_static(value));
+        }
+        // The web app, the site and published pages set their own. No
+        // form-action: OAuth starts are forms that redirect to the provider.
+        if !headers.contains_key(header::CONTENT_SECURITY_POLICY) {
+            headers.insert(
+                header::CONTENT_SECURITY_POLICY,
+                HeaderValue::from_static(DEFAULT_POLICY),
+            );
         }
         response
     }

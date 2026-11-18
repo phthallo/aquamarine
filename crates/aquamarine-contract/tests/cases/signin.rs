@@ -205,7 +205,17 @@ fn id(env: &Env, sql: &'static str, bind: Uuid) -> Result<Uuid, String> {
 
 fn pages(env: &Env) -> Outcome {
     let mut browser = Browser::new(env);
-    page(&browser.get("/session/new")?)?;
+    let sign_in = browser.get("/session/new")?;
+    page(&sign_in)?;
+    let policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+                  img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; \
+                  object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+    if sign_in.header("content-security-policy") != Some(policy) {
+        return Err(format!(
+            "/session/new policy: {:?}",
+            sign_in.header("content-security-policy")
+        ));
+    }
     page(&browser.get("/session/magic_link/new?email=kim%40contract.test")?)?;
 
     let mut stranger = Browser::new(env);

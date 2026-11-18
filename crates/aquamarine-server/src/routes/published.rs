@@ -513,11 +513,11 @@ fn with_status(mut response: Response, status: StatusCode) -> Response {
 /// nonce the public layout's `csp_meta_tag` repeats, unless it is a
 /// published page or form with its own.
 fn respond(b: &mut Browser, nonce: &str, r: Result<Response, ApiError>) -> Response {
+    let own = r
+        .as_ref()
+        .is_ok_and(|r| r.headers().contains_key(header::CONTENT_SECURITY_POLICY));
     let mut response = b.finish(r);
-    if response
-        .headers()
-        .contains_key(header::CONTENT_SECURITY_POLICY)
-    {
+    if own {
         return response;
     }
     let csp = format!(
