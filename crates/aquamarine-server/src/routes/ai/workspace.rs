@@ -1029,7 +1029,10 @@ mod tests {
     fn the_agent_reads_answers_without_nulls() {
         let reply = answer(json!([{ "id": "a", "due_on": null, "tags": [] }]));
         assert!(reply.text.contains("null"));
-        assert_eq!(for_model(reply), (r#"[{"id":"a","tags":[]}]"#.to_string(), false));
+        assert_eq!(
+            for_model(reply),
+            (r#"[{"id":"a","tags":[]}]"#.to_string(), false)
+        );
     }
 
     #[test]

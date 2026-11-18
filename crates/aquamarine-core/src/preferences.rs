@@ -141,7 +141,10 @@ pub const GROUPS: &[Group] = &[
                 "widget_placement",
                 "Widgets",
                 "segment",
-                &[("panes", "Separate panes"), ("inside", "Inside the main panel")],
+                &[
+                    ("panes", "Separate panes"),
+                    ("inside", "Inside the main panel"),
+                ],
             ),
             pick(
                 "start_page",

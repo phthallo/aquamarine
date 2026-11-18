@@ -545,7 +545,8 @@ async fn create(
         .collect();
     // A checks-only request never reads records: a paragraph not in memory
     // is only checked, and nothing is kept for it.
-    let checks_only = want_checks && params.get("checks_only").and_then(params::boolean) == Some(true);
+    let checks_only =
+        want_checks && params.get("checks_only").and_then(params::boolean) == Some(true);
     let unread: Vec<bool> = found.iter().map(Option::is_none).collect();
     if checks_only {
         for each in found.iter_mut().filter(|f| f.is_none()) {
@@ -556,7 +557,12 @@ async fn create(
         .filter(|&i| found[i].is_none())
         .collect();
     let unchecked: Vec<usize> = (0..paragraphs.len())
-        .filter(|&i| want_checks && found[i].as_ref().is_some_and(|r| !r.checked && !params::blank(&paragraphs[i].text)))
+        .filter(|&i| {
+            want_checks
+                && found[i]
+                    .as_ref()
+                    .is_some_and(|r| !r.checked && !params::blank(&paragraphs[i].text))
+        })
         .collect();
     let mut trace = None;
     if !(missing.is_empty() && unchecked.is_empty())
@@ -575,11 +581,16 @@ async fn create(
     }
     if !unchecked.is_empty() {
         let asked: Vec<Paragraph> = unchecked.iter().map(|&i| paragraphs[i].clone()).collect();
-        let claims: Vec<Option<f64>> = unchecked.iter().map(|&i| found[i].as_ref().and_then(|r| r.claim)).collect();
+        let claims: Vec<Option<f64>> = unchecked
+            .iter()
+            .map(|&i| found[i].as_ref().and_then(|r| r.claim))
+            .collect();
         let (provider, about) = (provider.clone(), about.clone());
-        let checked = tokio::task::spawn_blocking(move || check_only(&provider, &asked, &claims, about.as_deref()))
-            .await
-            .map_err(|_| internal("the mistake check panicked"))?;
+        let checked = tokio::task::spawn_blocking(move || {
+            check_only(&provider, &asked, &claims, about.as_deref())
+        })
+        .await
+        .map_err(|_| internal("the mistake check panicked"))?;
         for (&i, found_checks) in unchecked.iter().zip(checked.into_iter().flatten()) {
             if let Some(read) = &mut found[i] {
                 read.checks = found_checks;
@@ -619,7 +630,9 @@ async fn create(
     let unchecked_ids: Vec<&str> = paragraphs
         .iter()
         .zip(&found)
-        .filter(|(p, each)| want_checks && !params::blank(&p.text) && each.as_ref().is_none_or(|r| !r.checked))
+        .filter(|(p, each)| {
+            want_checks && !params::blank(&p.text) && each.as_ref().is_none_or(|r| !r.checked)
+        })
         .map(|(p, _)| p.id.as_str())
         .collect();
     let checks: Vec<Value> = paragraphs
@@ -828,10 +841,7 @@ fn extract_schema() -> Value {
         json!({ "type": "array", "items": { "type": "string", "enum": FIELDS } }),
     );
     properties.insert("confidence".into(), json!({ "type": "number" }));
-    properties.insert(
-        "same_as".into(),
-        json!({ "type": "string" }),
-    );
+    properties.insert("same_as".into(), json!({ "type": "string" }));
     properties.insert("same_as_p".into(), json!({ "type": "number" }));
     properties.insert("owner".into(), json!({ "type": "number" }));
     let required: Vec<&String> = properties.keys().collect();
@@ -897,6 +907,7 @@ fn decision_or<T>(
 /// Both stages for the paragraphs not in the cache: each one's validated
 /// suggestions, in order, and the model's label for the note, or the
 /// message the user sees.
+#[allow(clippy::too_many_arguments)]
 fn suggest(
     provider: &Provider,
     decision: Option<&Decision>,
@@ -939,11 +950,15 @@ fn suggest(
     }
     trace.flagged = flagged.len();
     let (read, checked) = std::thread::scope(|s| {
-        let checking = want_checks.then(|| {
-            s.spawn(|| check_claims(provider, paragraphs, texts, Some(&scores), about))
+        let checking = want_checks
+            .then(|| s.spawn(|| check_claims(provider, paragraphs, texts, Some(&scores), about)));
+        let read = propose(
+            provider, decision, paragraphs, candidates, about, days, zone, &flagged, &mut trace,
+        );
+        let checked = checking.map(|h| {
+            h.join()
+                .unwrap_or_else(|_| Err("the mistake check panicked".into()))
         });
-        let read = propose(provider, decision, paragraphs, candidates, about, days, zone, &flagged, &mut trace);
-        let checked = checking.map(|h| h.join().unwrap_or_else(|_| Err("the mistake check panicked".into())));
         (read, checked)
     });
     let mut read = read?;
@@ -973,7 +988,13 @@ fn check_only(
         .iter()
         .map(|c| c.map(|p| vec![Score { choice: CLAIM, p }]))
         .collect();
-    logged(check_claims(provider, paragraphs, &texts, kept.as_deref(), about))
+    logged(check_claims(
+        provider,
+        paragraphs,
+        &texts,
+        kept.as_deref(),
+        about,
+    ))
 }
 
 fn logged(checked: Result<Vec<Vec<Check>>, String>) -> Option<Vec<Vec<Check>>> {

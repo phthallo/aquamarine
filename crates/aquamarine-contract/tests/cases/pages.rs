@@ -43,7 +43,10 @@ pub const CASES: &[Case] = &[
     case("pages/publishing-domain-refused", domains_refused),
     case("pages/publishing-domain-moves", domain_moves),
     rust_only("pages/suggestion-decisions", suggestion_decisions),
-    rust_only("pages/suggestion-decisions-sealed", suggestion_decisions_sealed),
+    rust_only(
+        "pages/suggestion-decisions-sealed",
+        suggestion_decisions_sealed,
+    ),
     rust_only("pages/ai-comments", ai_comments),
 ];
 
@@ -1092,7 +1095,10 @@ fn suggestion_decisions_sealed(env: &Env) -> Outcome {
     }
     // In the shape a device seals them, so they open as they were.
     let wrapped = attached.pluck("", "data");
-    if !wrapped.iter().any(|d| d["data"] == json!({ "text": "Buy milk" })) {
+    if !wrapped
+        .iter()
+        .any(|d| d["data"] == json!({ "text": "Buy milk" }))
+    {
         return Err(format!("attached decision as read: {wrapped:?}"));
     }
     keys::encrypt_pages(env, &ws)?;
@@ -1106,9 +1112,15 @@ fn suggestion_decisions_sealed(env: &Env) -> Outcome {
         &path,
         json!({ "kind": "task", "decision": "dismissed", "data": { "text": "Buy milk" } }),
     )?
-    .refused(422, "Data must be sent as a ciphertext while pages are end-to-end encrypted")?;
+    .refused(
+        422,
+        "Data must be sent as a ciphertext while pages are end-to-end encrypted",
+    )?;
     ws.post(&path, json!({ "kind": "task", "decision": "dismissed" }))?
-        .refused(422, "Ciphertext is required while pages are end-to-end encrypted")?;
+        .refused(
+            422,
+            "Ciphertext is required while pages are end-to-end encrypted",
+        )?;
 
     let id = Uuid::new_v4().to_string();
     let ciphertext = keys::blob()?;
@@ -1140,7 +1152,10 @@ fn ai_comments(env: &Env) -> Outcome {
     first.same("/page_id", json!(page))?;
     first.same("/ciphertext", Value::Null)?;
     let first = aquamarine_contract::id_of(&first.body)?;
-    let second = ws.create(&path, json!({ "data": { "quote": "soil", "question": "Which mix?" } }))?;
+    let second = ws.create(
+        &path,
+        json!({ "data": { "quote": "soil", "question": "Which mix?" } }),
+    )?;
     ws.post(&path, json!({}))?
         .refused(422, "Data can't be blank")?;
     ws.post(&path, json!({ "data": "beans" }))?
@@ -1170,7 +1185,8 @@ fn ai_comments(env: &Env) -> Outcome {
     }
 
     ws.delete(&format!("{path}/{second}"))?.status(204)?;
-    ws.delete(&format!("{path}/{second}"))?.refused(404, "not found")?;
+    ws.delete(&format!("{path}/{second}"))?
+        .refused(404, "not found")?;
     for n in 1..100 {
         ws.create(&path, json!({ "data": { "question": format!("q{n}") } }))?;
     }

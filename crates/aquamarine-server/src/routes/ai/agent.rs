@@ -997,7 +997,10 @@ async fn context_records(
         {
             let body = body.unwrap_or_default();
             page["body"] = if light(context) {
-                let quote = context.get("selection").map(params::to_s).unwrap_or_default();
+                let quote = context
+                    .get("selection")
+                    .map(params::to_s)
+                    .unwrap_or_default();
                 json!(around(&body, &quote))
             } else {
                 json!(body.chars().take(SELECTION_LIMIT).collect::<String>())
@@ -1122,10 +1125,19 @@ mod tests {
             { "type": "tool_result", "tool_use_id": "a", "content": "one" },
             { "type": "tool_result", "tool_use_id": "b", "content": "two" },
         ] });
-        let body = request_body("anthropic", "m", "fixed", &[user_message("Hi".into()), results.clone()], &tools);
+        let body = request_body(
+            "anthropic",
+            "m",
+            "fixed",
+            &[user_message("Hi".into()), results.clone()],
+            &tools,
+        );
         assert_eq!(body["messages"][0], user_message("Hi".into()));
         assert_eq!(body["messages"][1]["content"][0], results["content"][0]);
-        assert_eq!(body["messages"][1]["content"][1]["cache_control"], ephemeral);
+        assert_eq!(
+            body["messages"][1]["content"][1]["cache_control"],
+            ephemeral
+        );
 
         let transcript = [user_message(
             "Hi\n\nNow is Sunday 15 November 2026, 13:40.".into(),

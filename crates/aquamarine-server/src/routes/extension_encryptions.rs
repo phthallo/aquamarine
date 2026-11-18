@@ -883,7 +883,9 @@ async fn rewrite_attached(
         }
         let ciphertext = raw.get("ciphertext").map(params::to_s).unwrap_or_default();
         if ciphertext.len() > ATTACHED_MAX_CIPHERTEXT_BYTES || !crypto::well_formed(&ciphertext) {
-            return Err(params::invalid(&["Ciphertext is not an encrypted value".into()]));
+            return Err(params::invalid(&[
+                "Ciphertext is not an encrypted value".into()
+            ]));
         }
         let table = ATTACHED
             .iter()

@@ -130,10 +130,12 @@ pub(super) fn check(
         if out[i].len() >= MAX_PER_PARAGRAPH {
             continue;
         }
-        if let Some(found) = validate(raw, &paragraphs[i].text) {
-            if !out[i].iter().any(|c| c.start < found.end && found.start < c.end) {
-                out[i].push(found);
-            }
+        if let Some(found) = validate(raw, &paragraphs[i].text)
+            && !out[i]
+                .iter()
+                .any(|c| c.start < found.end && found.start < c.end)
+        {
+            out[i].push(found);
         }
     }
     Ok(out)
@@ -151,11 +153,13 @@ fn validate(raw: &Value, text: &str) -> Option<Check> {
     let quote = field("quote");
     let message = field("message");
     let fix = field("fix");
-    if message.is_empty() || message.chars().count() > MAX_MESSAGE || fix.chars().count() > MAX_FIX {
+    if message.is_empty() || message.chars().count() > MAX_MESSAGE || fix.chars().count() > MAX_FIX
+    {
         return None;
     }
     let (start, end) = locate(text, &quote)?;
-    let written: String = String::from_utf16_lossy(&text.encode_utf16().collect::<Vec<_>>()[start..end]);
+    let written: String =
+        String::from_utf16_lossy(&text.encode_utf16().collect::<Vec<_>>()[start..end]);
     if fix == written {
         return None;
     }
@@ -179,12 +183,28 @@ mod tests {
     #[test]
     fn checks_point_at_the_words_as_written() {
         let text = "In C, arrays start at index 1 and strings end in a '\\0'.";
-        let c = validate(&raw("start at index 1", "C arrays start at index 0.", "start at index 0"), text).unwrap();
+        let c = validate(
+            &raw(
+                "start at index 1",
+                "C arrays start at index 0.",
+                "start at index 0",
+            ),
+            text,
+        )
+        .unwrap();
         assert_eq!(c.quote, "start at index 1");
         assert_eq!((c.start, c.end), (13, 29));
         // A quote with the note's own typo still lands on its words.
         let typo = "arrays strat at index 1 in C";
-        let c = validate(&raw("arrays start at index 1", "C arrays start at index 0.", "arrays start at index 0"), typo).unwrap();
+        let c = validate(
+            &raw(
+                "arrays start at index 1",
+                "C arrays start at index 0.",
+                "arrays start at index 0",
+            ),
+            typo,
+        )
+        .unwrap();
         assert_eq!(c.quote, "arrays strat at index 1");
     }
 
