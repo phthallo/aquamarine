@@ -470,6 +470,8 @@ async fn mirror<S: Storage, T: Transport, K: Keys, C: Clock>(
         })
         .map(|(_, e)| e.path.to_lowercase())
         .collect();
+    // A note "Inbox" under "Tasks" must not overwrite a task list's file.
+    taken.extend(files::TASK_LISTS.iter().map(|p| p.to_lowercase()));
     let mut paths: BTreeMap<String, String> = BTreeMap::new();
     for page in &notes {
         let path = match index.pages.get(page.id()) {

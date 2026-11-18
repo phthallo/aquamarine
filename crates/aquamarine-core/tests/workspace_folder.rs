@@ -38,8 +38,11 @@ fn notes_are_named_as_the_markdown_export_names_them() {
     note(&store, "plan", "two");
     note(&store, "a/b: c?", "three");
     note(&store, "  ", "four");
+    note(&store, "..", "dots");
     let work = create(&store, "folder", None, "Work", "");
     create(&store, "page", Some(&work), "Child", "five");
+    let tasks = create(&store, "folder", None, "Tasks", "");
+    create(&store, "page", Some(&tasks), "Inbox", "not the task list");
     let section = create(&store, "section", None, "Areas", "");
     create(&store, "page", Some(&section), "Inside", "six");
 
@@ -55,6 +58,8 @@ fn notes_are_named_as_the_markdown_export_names_them() {
             "inside.md",
             "plan (2).md",
             "plan.md",
+            "tasks/inbox (2).md",
+            "untitled (2).md",
             "untitled.md",
             "work/child.md"
         ]

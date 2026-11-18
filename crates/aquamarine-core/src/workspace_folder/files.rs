@@ -10,12 +10,12 @@ use crate::store::NotePage;
 /// note.
 pub const INDEX: &str = ".aquamarine/index.json";
 /// The task lists keep these paths; they are never notes.
-const TASK_LISTS: [&str; 3] = ["Tasks/Inbox.md", "Tasks/Planned.md", "Tasks/Done.md"];
+pub(crate) const TASK_LISTS: [&str; 3] = ["Tasks/Inbox.md", "Tasks/Planned.md", "Tasks/Done.md"];
 /// Parents followed up from a note, so a loop in the tree still ends.
 const MAX_DEPTH: usize = 50;
 
 /// A title as a file name: `\ / : * ? " < > |` become `-`, and a blank
-/// title is "Untitled".
+/// title, or one of only dots ("." or ".." on disk), is "Untitled".
 pub fn file_name(title: &str) -> String {
     let name: String = title
         .chars()
@@ -25,7 +25,7 @@ pub fn file_name(title: &str) -> String {
         })
         .collect();
     let name = js_trim(&name);
-    if name.is_empty() {
+    if name.chars().all(|c| c == '.') {
         "Untitled".into()
     } else {
         name.to_string()

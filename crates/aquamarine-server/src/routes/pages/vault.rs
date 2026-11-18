@@ -126,7 +126,8 @@ fn file_name(title: &str) -> String {
         })
         .collect();
     let name = strip(&replaced);
-    if blank(name) {
+    // A title of only dots would be "." or ".." in the archive's paths.
+    if name.chars().all(|c| c == '.') {
         "Untitled".into()
     } else {
         name.into()
@@ -770,6 +771,9 @@ mod tests {
     fn file_names_drop_path_characters() {
         assert_eq!(file_name("Plan: 2026"), "Plan- 2026");
         assert_eq!(file_name("  "), "Untitled");
+        assert_eq!(file_name(" .. "), "Untitled");
+        assert_eq!(file_name("..."), "Untitled");
+        assert_eq!(file_name("a.b"), "a.b");
         assert_eq!(file_name(" a/b "), "a-b");
     }
 }
