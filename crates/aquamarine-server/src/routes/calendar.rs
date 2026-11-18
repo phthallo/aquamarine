@@ -21,7 +21,7 @@ use uuid::Uuid;
 use super::pages::{like_escape, locked};
 use super::sealed;
 use super::tasks::{self, Ws};
-use crate::auth::{Controller, Ctx, Rule};
+use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::changes::Changes;
 use crate::key_ring::Keys;
 use crate::params::{self, Params};
@@ -42,6 +42,7 @@ impl Controller for CalendarEventsController {
     const READ: Rule = Rule::All(&["read:calendar"]);
     const WRITE: Rule = Rule::All(&["write:calendar"]);
     const KEY_TOKENS: bool = true;
+    const STORAGE: Storage = Storage::SealedWhen("calendar_events");
 }
 
 type EventCtx = Ctx<CalendarEventsController>;

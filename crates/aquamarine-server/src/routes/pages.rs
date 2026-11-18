@@ -22,7 +22,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::sealed;
-use crate::auth::{Controller, Ctx, Rule};
+use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::changes::Changes;
 use crate::key_ring::Keys;
 use crate::params::{self, Params};
@@ -41,6 +41,7 @@ impl Controller for PagesController {
     const READ: Rule = Rule::All(&["read:notes"]);
     const WRITE: Rule = Rule::All(&["write:notes"]);
     const KEY_TOKENS: bool = true;
+    const STORAGE: Storage = Storage::Sealed;
 }
 
 type PageCtx = Ctx<PagesController>;

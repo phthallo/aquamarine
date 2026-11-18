@@ -489,6 +489,17 @@ describe("end-to-end encrypted collections", () => {
     return ids;
   }
 
+  it("keeps an extension that reads encrypted notes from writing plain tasks", async () => {
+    const reader = await running("", ["read:notes", "write:tasks"]);
+    const writer = await running("", ["write:tasks"]);
+    for (const { server, store } of [reader, writer]) {
+      server.state.encrypted[CORE] = { pages: 1 };
+      await keysFor(store).ready(true);
+    }
+    await expect(reader.call("tasks.create", { title: "Copied" })).rejects.toThrow(/end-to-end encrypted/);
+    await expect(writer.call("tasks.create", { title: "Mine" })).resolves.toMatchObject({ title: "Mine" });
+  });
+
   it("opens a sealed calendar event, which carries extension_id like extension records do", async () => {
     const { server, store } = await running("", [], NOTES);
     const keys = keysFor(store);

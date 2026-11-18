@@ -188,7 +188,11 @@ fn refused_writes(env: &Env) -> Outcome {
 }
 
 /// A token an installed extension holds for this workspace.
-fn extension_session(ws: &Workspace, extension: &str, scopes: &[&str]) -> Result<String, String> {
+pub(super) fn extension_session(
+    ws: &Workspace,
+    extension: &str,
+    scopes: &[&str],
+) -> Result<String, String> {
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())[..36].to_string();
     let scopes: Vec<String> = scopes.iter().map(|s| s.to_string()).collect();
     ws.env.exec(

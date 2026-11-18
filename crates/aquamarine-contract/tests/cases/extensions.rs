@@ -15,6 +15,7 @@ pub const CASES: &[Case] = &[
     case("extensions/refused", refused),
     case("extensions/records-refused", records_refused),
     case("extensions/records-tokens", records_tokens),
+    case("extensions/plain-copy-refused", plain_copy_refused),
     case("extensions/records-search", records_search),
     case("extensions/records-sealed", records_sealed),
     case("extensions/records-tags", records_tags),
@@ -333,6 +334,53 @@ fn records_tokens(env: &Env) -> Outcome {
         "an extension's token reaches only its own records and files",
     )?;
     call(&token, "GET", "/extensions/recipes/records/recipes")?.status(200)
+}
+
+/// While notes are end-to-end encrypted, an extension's token that reads
+/// them writes nothing the server keeps as plain text.
+fn plain_copy_refused(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    install(&ws, "people")?;
+    let account = ws.account();
+    let post = |token: &str, path: &str, body: Value| {
+        env.call("POST", path, Some(token), Some(&account), Body::Json(&body))
+    };
+    let lee = json!({ "data": { "name": "Lee" } });
+    let reader = super::calendar::extension_session(&ws, "people", &["read:notes"])?;
+    post(&reader, PEOPLE, lee.clone())?.status(201)?;
+    super::keys::install(env, ws.account_id, json!({ "pages": 1 }))?;
+    post(&reader, PEOPLE, lee.clone())?.refused(
+        403,
+        "notes are end-to-end encrypted, so people's people must be encrypted before this token writes to it",
+    )?;
+    let own = super::calendar::extension_session(&ws, "people", &[])?;
+    post(&own, PEOPLE, lee)?.status(201)?;
+
+    let writes = [
+        ("/tasks", json!({ "title": "Copied" })),
+        ("/projects", json!({ "name": "Copied" })),
+        (
+            "/calendar_events",
+            json!({ "title": "Copied", "starts_at": "2026-03-20T12:00:00Z", "ends_at": "2026-03-20T13:00:00Z" }),
+        ),
+    ];
+    let writers = ["write:tasks", "write:projects", "write:calendar"];
+    let reads = [&["read:notes"][..], &writers[..]].concat();
+    let reader = super::calendar::extension_session(&ws, "people", &reads)?;
+    for (path, body) in &writes {
+        post(&reader, path, body.clone())?.refused(
+            403,
+            "notes are end-to-end encrypted, so this token writes only to encrypted data",
+        )?;
+    }
+    let plain_writer = super::calendar::extension_session(&ws, "people", &writers)?;
+    let device_reader = ws.scoped(&reads)?;
+    for token in [plain_writer, device_reader] {
+        for (path, body) in &writes {
+            post(&token, path, body.clone())?.status(201)?;
+        }
+    }
+    Ok(())
 }
 
 /// `query` matches any text case-insensitively, `filter` keeps records

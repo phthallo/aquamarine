@@ -9,8 +9,8 @@
 use std::collections::HashMap;
 
 use axum::extract::{FromRequestParts, Path, State};
-use axum::http::StatusCode;
 use axum::http::request::Parts;
+use axum::http::{Method, StatusCode};
 use axum::routing::get;
 use axum::{Json, Router};
 use base64::Engine;
@@ -25,7 +25,7 @@ use sqlx::{PgConnection, Postgres, Row};
 use uuid::Uuid;
 
 use super::extensions::{self, Install};
-use crate::auth::{Controller, Ctx, Rule, read_verb};
+use crate::auth::{Controller, Ctx, Rule, Storage, read_verb, reads_decrypted_notes};
 use crate::changes::Changes;
 use crate::json_schema::{self, ruby_eq, ruby_to_s};
 use crate::key_ring::Keys;
@@ -40,6 +40,8 @@ impl Controller for ExtensionRecordsController {
     const READ: Rule = Rule::Own;
     const WRITE: Rule = Rule::Own;
     const KEY_TOKENS: bool = true;
+    // `Access` checks the collection.
+    const STORAGE: Storage = Storage::Sealed;
 }
 
 pub fn router() -> Router<AppState> {
@@ -179,6 +181,15 @@ impl FromRequestParts<AppState> for Access {
         {
             return Err(ApiError::forbidden(format!(
                 "this token does not carry the key for {extension_id}'s {}",
+                records.collection
+            )));
+        }
+        if matches!(parts.method, Method::POST | Method::PATCH)
+            && !records.install.encrypted(&records.collection)
+            && reads_decrypted_notes(&mut conn, &ctx.session, ctx.account.id).await?
+        {
+            return Err(ApiError::forbidden(format!(
+                "notes are end-to-end encrypted, so {extension_id}'s {} must be encrypted before this token writes to it",
                 records.collection
             )));
         }

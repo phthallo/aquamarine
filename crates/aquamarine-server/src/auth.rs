@@ -18,10 +18,11 @@ use chrono::{NaiveDateTime, TimeDelta, Utc};
 use chrono_tz::Tz;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use crate::key_ring::TokenSecret;
+use crate::routes::sealed;
 use crate::{ApiError, AppState, preferences, time};
 
 /// `ApiScope::READ`, in `ApiScope::FAMILIES` order.
@@ -94,6 +95,16 @@ pub trait Controller {
     /// Whether a key-carrying (aqm_) token reaches it
     /// (`Session::KEY_TOKEN_CONTROLLERS`).
     const KEY_TOKENS: bool = false;
+    const STORAGE: Storage = Storage::Plain;
+}
+
+/// How a controller's writes keep their text, for [`refuse_plain_copy`].
+pub enum Storage {
+    Plain,
+    /// End-to-end encrypted, or checked by the controller itself.
+    Sealed,
+    /// Encrypted while this core collection is.
+    SealedWhen(&'static str),
 }
 
 /// Counts failed aqm_ token checks per address (`TokenThrottle`), in
@@ -299,6 +310,9 @@ impl<C: Controller> FromRequestParts<AppState> for Ctx<C> {
             .await?
             .ok_or_else(|| ApiError::forbidden("no workspace"))?;
         require_scope::<C>(&session, &parts.method)?;
+        if matches!(parts.method, Method::POST | Method::PUT | Method::PATCH) {
+            refuse_plain_copy::<C>(&state.pool, &session, account.id).await?;
+        }
 
         let zone = time::zone(
             preferences::get(&account.preferences, "timezone")
@@ -696,6 +710,57 @@ pub(crate) async fn workspace_for(
         preferences: row.try_get("preferences")?,
         onboarded_at: row.try_get("onboarded_at")?,
     }))
+}
+
+/// The app hands decrypted notes to an extension with read:notes, and a
+/// token that carries keys reads them on the server. Neither may then write
+/// into a store the server holds as plain text.
+async fn refuse_plain_copy<C: Controller>(
+    pool: &PgPool,
+    session: &Session,
+    account: Uuid,
+) -> Result<(), ApiError> {
+    let when = match C::STORAGE {
+        Storage::Sealed => return Ok(()),
+        Storage::Plain => None,
+        Storage::SealedWhen(collection) => Some(collection),
+    };
+    if session.full() || !session.allows("read:notes") {
+        return Ok(());
+    }
+    let mut conn = pool.acquire().await?;
+    if !reads_decrypted_notes(&mut conn, session, account).await? {
+        return Ok(());
+    }
+    if let Some(collection) = when
+        && sealed::current_version(&mut conn, account, collection)
+            .await?
+            .is_some()
+    {
+        return Ok(());
+    }
+    Err(ApiError::forbidden(
+        "notes are end-to-end encrypted, so this token writes only to encrypted data",
+    ))
+}
+
+/// Whether this token can read note text while the workspace's notes are
+/// end-to-end encrypted: an extension's token with read:notes, or an aqm_
+/// token with it.
+pub(crate) async fn reads_decrypted_notes(
+    conn: &mut PgConnection,
+    session: &Session,
+    account: Uuid,
+) -> Result<bool, ApiError> {
+    if session.full()
+        || !(session.kind == "extension" || session.key_token())
+        || !session.allows("read:notes")
+    {
+        return Ok(false);
+    }
+    Ok(sealed::current_version(conn, account, "pages")
+        .await?
+        .is_some())
 }
 
 /// `Api::V1::BaseController#require_scope`.

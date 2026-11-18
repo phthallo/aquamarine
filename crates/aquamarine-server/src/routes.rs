@@ -39,7 +39,7 @@ pub mod published;
 pub mod publishing_domains;
 mod records;
 pub mod routines;
-mod sealed;
+pub(crate) mod sealed;
 pub mod sessions;
 pub mod settings_ask;
 pub mod settings_devices;
