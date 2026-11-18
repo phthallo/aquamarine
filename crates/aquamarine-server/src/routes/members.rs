@@ -195,8 +195,9 @@ async fn destroy_member(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `POST /settings/invitations`: an address that already has a profile
-/// joins straight away; any other gets a pending invitation.
+/// `POST /settings/invitations`: every address that is not a member yet
+/// gets a pending invitation, people with a profile too; they join only
+/// when they accept it in the app.
 async fn invite(
     ctx: Ctx<InvitationsController>,
     State(state): State<AppState>,
@@ -218,44 +219,46 @@ async fn invite(
     };
     let normalized = params::strip(&email).to_lowercase();
     let mut tx = state.pool.begin().await?;
-    let user: Option<Uuid> = sqlx::query_scalar(
-        "SELECT u.id FROM identities i JOIN users u ON u.identity_id = i.id WHERE i.email_address = $1",
+    lock_account(&mut tx, account).await?;
+    let member: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM identities i JOIN users u ON u.identity_id = i.id \
+         JOIN memberships m ON m.user_id = u.id WHERE i.email_address = $1 AND m.account_id = $2)",
     )
     .bind(&normalized)
-    .fetch_optional(&mut *tx)
+    .bind(account)
+    .fetch_one(&mut *tx)
     .await?;
-    if let Some(user) = user {
-        // `Account#add_member`: `find_or_create_by!` under the account lock.
-        lock_account(&mut tx, account).await?;
-        let stamp = time::now();
-        sqlx::query(
-            "INSERT INTO memberships (user_id, account_id, role, created_at, updated_at) \
-             SELECT $1, $2, 0, $3, $3 WHERE NOT EXISTS \
-             (SELECT 1 FROM memberships WHERE user_id = $1 AND account_id = $2)",
-        )
-        .bind(user)
-        .bind(account)
-        .bind(stamp)
-        .execute(&mut *tx)
-        .await?;
-    } else {
+    if !member {
         if params::blank(&normalized) || !EMAIL.is_match(&normalized) {
             return Err(ApiError::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "That email address does not look right.",
             ));
         }
-        let stamp = time::now();
-        let invitation: Uuid = sqlx::query_scalar(
-            "INSERT INTO invitations (account_id, email_address, token, created_at, updated_at) \
-             VALUES ($1, $2, $3, $4, $4) RETURNING id",
+        let pending: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM invitations \
+             WHERE account_id = $1 AND email_address = $2 AND accepted_at IS NULL",
         )
         .bind(account)
         .bind(&normalized)
-        .bind(crate::token::secure_token(24)?)
-        .bind(stamp)
-        .fetch_one(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await?;
+        let invitation = match pending {
+            Some(id) => id,
+            None => {
+                let stamp = time::now();
+                sqlx::query_scalar(
+                    "INSERT INTO invitations (account_id, email_address, token, created_at, updated_at) \
+                     VALUES ($1, $2, $3, $4, $4) RETURNING id",
+                )
+                .bind(account)
+                .bind(&normalized)
+                .bind(crate::token::secure_token(24)?)
+                .bind(stamp)
+                .fetch_one(&mut *tx)
+                .await?
+            }
+        };
         let job = Job::new(
             jobs::INVITATION_MAIL,
             json!({ "invitation_id": invitation }),

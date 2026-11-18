@@ -375,6 +375,18 @@ export class Store extends EventTarget {
     this.takeAccounts(result);
   }
 
+  async acceptInvitation(id: string) {
+    const account = await this.api.acceptInvitation(id);
+    this.accounts = [...this.accounts, account];
+    this.switchWorkspace(account.id);
+  }
+
+  async declineInvitation(id: string) {
+    await this.api.declineInvitation(id);
+    if (this.me) this.me = { ...this.me, invitations: (this.me.invitations || []).filter((i) => i.id !== id) };
+    this.changed();
+  }
+
   async createWorkspace(name: string) {
     const account = await this.api.createWorkspace(name);
     this.accounts = [...this.accounts, account];

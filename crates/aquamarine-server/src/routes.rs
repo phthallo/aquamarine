@@ -1,6 +1,6 @@
 //! The routes ported so far; docs/server-routes.md lists the rest.
 use aquamarine_core::api::AccountRef;
-use aquamarine_core::api::workspace::{Account, Me, User};
+use aquamarine_core::api::workspace::{Account, Me, PendingInvitation, User};
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -163,6 +163,24 @@ async fn me_payload(
         })
     })
     .collect::<Result<Vec<_>, sqlx::Error>>()?;
+    let invitations = sqlx::query(
+        "SELECT i.id, a.name FROM invitations i JOIN accounts a ON a.id = i.account_id \
+         WHERE i.accepted_at IS NULL AND i.email_address = $1 AND NOT EXISTS \
+         (SELECT 1 FROM memberships m WHERE m.account_id = i.account_id AND m.user_id = $2) \
+         ORDER BY i.created_at, i.id",
+    )
+    .bind(&ctx.email_address)
+    .bind(ctx.user.id)
+    .fetch_all(&mut *conn)
+    .await?
+    .iter()
+    .map(|row| {
+        Ok(PendingInvitation {
+            id: row.try_get::<uuid::Uuid, _>("id")?.to_string(),
+            account_name: row.try_get("name")?,
+        })
+    })
+    .collect::<Result<Vec<_>, sqlx::Error>>()?;
     let cursor: Option<i64> =
         sqlx::query_scalar("SELECT max(id) FROM changes WHERE account_id = $1")
             .bind(ctx.account.id)
@@ -194,6 +212,7 @@ async fn me_payload(
             preferences: preferences::all(prefs),
         },
         accounts,
+        invitations,
         cursor: cursor.unwrap_or(0),
         tag_colors,
     })

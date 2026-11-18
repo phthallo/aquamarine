@@ -28,6 +28,10 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .workspace-list button svg { color: var(--accent); flex: none; }
 .workspace-list .name { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .workspace-list .hint { font-size: 12px; color: var(--ink-3); }
+.workspace-invitation { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: var(--radius); margin-bottom: 6px; }
+.workspace-invitation .name { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.workspace-invitation .hint { font-size: 12px; color: var(--ink-3); }
+.invite-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
 .folder-path { font-family: var(--font-mono); font-size: 12px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .settings .row .row:has(> .folder-path) { min-width: 0; }
 .gate .card.wide { width: min(100%, 520px); }

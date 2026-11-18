@@ -232,14 +232,15 @@ async fn invite(pool: &PgPool, args: &Value) -> Result<Option<Mail>, Failure> {
     let url = format!("{}/session/new?{query}", site::origin());
     Ok(Some(Mail {
         to: email,
-        subject: format!("You were added to {name} on Aquamarine"),
+        subject: format!("You're invited to {name} on Aquamarine"),
         text: format!(
-            "You were added to the workspace {name}.\n\n\
-             Sign in to Aquamarine with this email address and the workspace will be there: {url}\n"
+            "You were invited to the workspace {name}.\n\n\
+             Sign in to Aquamarine with this email address: {url}\n\
+             If you already use Aquamarine, choose Join under Workspaces.\n"
         ),
         html: format!(
-            "<p>You were added to the workspace <strong>{}</strong>.</p>\n\
-             <p><a href=\"{}\">Sign in to Aquamarine</a> with this email address and the workspace will be there.</p>\n",
+            "<p>You were invited to the workspace <strong>{}</strong>.</p>\n\
+             <p><a href=\"{}\">Sign in to Aquamarine</a> with this email address. If you already use Aquamarine, choose Join under Workspaces.</p>\n",
             esc(&name),
             esc(&url)
         ),
