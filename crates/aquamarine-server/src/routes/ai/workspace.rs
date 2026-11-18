@@ -16,6 +16,7 @@ use crate::routes::pages::publications::{self, DISPLAY, Publisher};
 use crate::routes::pages::{archive_page, like_escape, save_page};
 use crate::routes::tasks::{self, Ws};
 use crate::routes::{calendar, projects, records, routines};
+use crate::webhooks::Events;
 use crate::{ApiError, time};
 
 /// A tool's answer: the text the model reads, the JSON an action keeps as
@@ -132,7 +133,8 @@ pub(super) fn tools() -> Vec<Tool> {
     let tool = |name, scope, description, properties: Value, required: &[&str]| Tool {
         name,
         scope,
-        write: scope.starts_with("write:"),
+        // Every scope but a read is proposed, including ones added later.
+        write: scope != ANY_READ && !scope.starts_with("read:"),
         description,
         input_schema: json!({ "type": "object", "properties": properties, "required": required }),
     };
@@ -332,11 +334,30 @@ pub(super) async fn publication(
     name: &str,
     args: &Map<String, Value>,
 ) -> Result<Reply, ApiError> {
-    let id = args.get("id").map(params::to_s).unwrap_or_default();
     if name == "notes_publication_get" {
+        let id = args.get("id").map(params::to_s).unwrap_or_default();
         let mut conn = pool.acquire().await?;
         return reply(publications::publication_state(&mut conn, by, &id).await);
     }
+    let mut tx = pool.begin().await?;
+    match change_publication(&mut tx, by, name, args).await {
+        Ok((body, events)) => {
+            tx.commit().await?;
+            events.send(pool);
+            reply(Ok(body))
+        }
+        Err(error) => reply(Err(error)),
+    }
+}
+
+/// `notes_publish` or `notes_unpublish` on `conn`, with the API's own code.
+pub(super) async fn change_publication(
+    conn: &mut PgConnection,
+    by: &Publisher<'_>,
+    name: &str,
+    args: &Map<String, Value>,
+) -> Result<(Value, Events), ApiError> {
+    let id = args.get("id").map(params::to_s).unwrap_or_default();
     let keys: &[&str] = if name == "notes_publish" {
         &[
             "confirm",
@@ -355,19 +376,10 @@ pub(super) async fn publication(
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect(),
     );
-    let mut tx = pool.begin().await?;
-    let done = if name == "notes_publish" {
-        publications::publish(&mut tx, by, &id, &sent, false).await
+    if name == "notes_publish" {
+        publications::publish(conn, by, &id, &sent, false).await
     } else {
-        publications::take_down(&mut tx, by, &id, &sent).await
-    };
-    match done {
-        Ok((body, events)) => {
-            tx.commit().await?;
-            events.send(pool);
-            reply(Ok(body))
-        }
-        Err(error) => reply(Err(error)),
+        publications::take_down(conn, by, &id, &sent).await
     }
 }
 

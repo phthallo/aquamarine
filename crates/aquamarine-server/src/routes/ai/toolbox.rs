@@ -640,6 +640,14 @@ pub(super) async fn summary(
             format!("Move {} {to}", page(conn, account, &arg("id")).await?)
         }
         "notes_archive" => format!("Archive {}", page(conn, account, &arg("id")).await?),
+        "notes_publish" => format!(
+            "Publish {} on the web",
+            page(conn, account, &arg("id")).await?
+        ),
+        "notes_unpublish" => format!(
+            "Take {} off the web",
+            page(conn, account, &arg("id")).await?
+        ),
         "tasks_create" => {
             let when = if has("due_on") {
                 format!(" on {}", arg("due_on"))

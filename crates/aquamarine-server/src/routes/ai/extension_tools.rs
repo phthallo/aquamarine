@@ -60,7 +60,7 @@ impl Declared {
     }
 
     pub(super) fn write(&self) -> bool {
-        self.scope().starts_with("write:")
+        !self.scope().starts_with("read:")
     }
 
     pub(super) fn encrypted(&self) -> bool {

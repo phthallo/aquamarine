@@ -19,6 +19,7 @@ use super::workspace::{SEALED_EVENT_FIELDS, SealedEvent};
 use super::{require_ai_enabled, toolbox};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
+use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
 use crate::routes::tasks::Ws;
 use crate::{ApiError, AppState, time};
@@ -290,7 +291,17 @@ async fn decide_one(
     let mut tx = state.pool.begin().await?;
     let action = locked(&mut tx, ctx.user.id, ctx.account.id, id).await?;
     let outcome = match step {
-        Step::Apply(sealed) => executor::apply(&mut tx, &action, &ws, sealed?).await,
+        Step::Apply(sealed) => {
+            let by = Publisher {
+                account_id: ctx.account.id,
+                preferences: &ctx.account.preferences,
+                user_id: ctx.user.id,
+                user_name: &ctx.user.name,
+                zone: ctx.zone,
+                full_session: ctx.session.full(),
+            };
+            executor::apply(&mut tx, &action, &ws, sealed?, &by).await
+        }
         Step::Undo => executor::undo(&mut tx, &action, &ws).await,
         Step::Reject => reject_action(&mut tx, &action, ctx.account.id)
             .await

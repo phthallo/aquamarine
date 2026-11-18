@@ -33,6 +33,7 @@ pub const CASES: &[Case] = &[
     rust_only("ai/action-batch", action_batch),
     rust_only("ai/action-edit", action_edit),
     rust_only("ai/run-against-a-local-model", run_against_local_model),
+    rust_only("ai/publish-is-proposed", publish_is_proposed),
     rust_only("ai/answer-blocks", answer_blocks),
     rust_only("ai/instructions-and-memory", instructions_and_memory),
     rust_only(
@@ -1601,6 +1602,62 @@ fn run_against_local_model(env: &Env) -> Outcome {
     })();
     stop.store(true, Ordering::Relaxed);
     let _ = listener.join();
+    result
+}
+
+/// A model that asks to publish a note proposes it; the page goes on the
+/// web only when the user accepts.
+fn publish_is_proposed(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut model = None;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let page = ws.create("/pages", json!({ "title": "Ideas", "body": "Grow beans" }))?;
+        let publish = json!({ "id": page, "confirm": true }).to_string();
+        let answers: Vec<&'static str> = [
+            json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+                { "id": "call_publish", "type": "function", "function": { "name": "notes_publish", "arguments": publish } },
+            ] } }] }),
+            json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Proposed." } }] }),
+        ]
+        .into_iter()
+        .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
+        .collect();
+        model = Some(listen_in_turn(
+            3996,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3996/v1", "model": "llama3" }),
+        )?;
+        let started = ws.post("/ai/runs", json!({ "prompt": "publish my ideas" }))?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        let done = finished(&ws, &run)?;
+        done.same("/actions/0/tool", json!("notes_publish"))?;
+        done.same("/actions/0/status", json!("proposed"))?;
+        done.same("/actions/0/summary", json!("Publish “Ideas” on the web"))?;
+        let publication = format!("/pages/{page}/publication");
+        ws.get(&publication)?.status(404)?;
+        let action = done
+            .at("/actions/0/id")
+            .as_str()
+            .ok_or("the action has no id")?
+            .to_string();
+        ws.post(&format!("/ai/actions/{action}/apply"), json!({}))?
+            .same("/status", json!("applied"))?;
+        ws.get(&publication)?.same("/live", json!(true))
+    })();
+    stop.store(true, Ordering::Relaxed);
+    if let Some(model) = model {
+        let _ = model.join();
+    }
     result
 }
 
