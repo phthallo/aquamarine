@@ -323,6 +323,24 @@ fn github(env: &Env) -> Outcome {
     )?;
 
     let ws = env.workspace()?;
+    // Approving needs the identity the callback stored in this browser.
+    let code = Uuid::new_v4().simple().to_string();
+    env.exec(
+        sqlx::query("INSERT INTO pending_sign_ins (code, device_name, expires_at, created_at, updated_at) VALUES ($1, 'Laptop', now() + interval '10 minutes', now(), now())")
+            .bind(&code),
+    )?;
+    redirect_to(
+        &browser.form("POST", "/session/github/confirm", "approve=1")?,
+        "/session/new",
+    )?;
+    let completed = env.exec(
+        sqlx::query("SELECT 1 FROM pending_sign_ins WHERE code = $1 AND identity_id IS NULL AND error IS NULL")
+            .bind(&code),
+    )?;
+    if completed != 1 {
+        return Err("a confirm with no callback should leave the pending sign-in alone".into());
+    }
+
     let github_id = Uuid::new_v4().simple().to_string();
     env.exec(
         sqlx::query("UPDATE identities SET github_id = $2, github_login = 'kim' WHERE id = $1")

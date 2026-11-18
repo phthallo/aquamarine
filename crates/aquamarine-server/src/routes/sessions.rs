@@ -369,11 +369,12 @@ async fn github_web(
     let code = auth::random_urlsafe(32);
     let now = time::now();
     sqlx::query(
-        "INSERT INTO pending_sign_ins (code, device_name, expires_at, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $4)",
+        "INSERT INTO pending_sign_ins (code, device_name, ip_address, expires_at, created_at, \
+         updated_at) VALUES ($1, $2, $3, $4, $5, $5)",
     )
     .bind(&code)
     .bind(device_name(&params))
+    .bind(visitor.ip.map(|ip| ip.to_string()))
     .bind(now + PENDING_LIFETIME)
     .bind(now)
     .execute(&state.pool)

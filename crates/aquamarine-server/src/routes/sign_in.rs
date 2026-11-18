@@ -36,6 +36,7 @@ pub fn router() -> Router<AppState> {
             post(github_create).get(github_show).delete(github_destroy),
         )
         .route("/session/github/start", get(github_start))
+        .route("/session/github/confirm", post(github_confirm))
         .route("/session/passkey/options", post(passkey_options))
         .route("/session/passkey", post(passkey_create))
         .route("/profile/new", get(profile_new))
@@ -341,10 +342,7 @@ async fn github_start(
         }
         let code = params.text("code");
         if find_pending(&state, &code).await?.is_none() {
-            b.flash(
-                "alert",
-                "That sign-in has expired. Start again from the app.",
-            );
+            b.flash("alert", PENDING_EXPIRED);
             return Ok(redirect("/session/new"));
         }
         let Some(credentials) = github::credentials() else {
@@ -461,9 +459,16 @@ async fn github_callback(
             Ok(identity) => identity,
             Err(message) => return Ok(Err(message)),
         };
-        complete_pending(&mut tx, *pending, identity).await?;
         tx.commit().await?;
-        return Ok(Ok(html(handoff(b, None))));
+        // Anyone can start a pending sign-in and send its link to someone
+        // else, so the person approves the named device before it gets a
+        // token.
+        let Some(page) = confirm_page(b, state, *pending).await? else {
+            return Ok(Err(PENDING_EXPIRED.into()));
+        };
+        b.set("github_confirm_pending", pending.to_string());
+        b.set("github_confirm_identity", identity.to_string());
+        return Ok(Ok(html(page)));
     }
     if let Some(session) = &b.signed_in {
         let identity = session.identity_id;
@@ -482,6 +487,112 @@ async fn github_callback(
     b.start_session(&mut tx, identity).await?;
     tx.commit().await?;
     Ok(Ok(redirect(&b.after_sign_in_path())))
+}
+
+/// sessions/githubs/confirm.html.erb, for a pending sign-in nobody has
+/// approved yet.
+async fn confirm_page(
+    b: &mut Browser,
+    state: &AppState,
+    pending: Uuid,
+) -> Result<Option<String>, ApiError> {
+    let row: Option<(Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT device_name, ip_address FROM pending_sign_ins \
+         WHERE id = $1 AND expires_at > $2 AND identity_id IS NULL",
+    )
+    .bind(pending)
+    .bind(time::now())
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((device, ip)) = row else {
+        return Ok(None);
+    };
+    let device = device.filter(|d| !params::blank(d));
+    let from = ip
+        .filter(|ip| !params::blank(ip))
+        .map(|ip| format!(" from {}", esc(&ip)))
+        .unwrap_or_default();
+    let button = |label: &str, class: &str, approve: bool, csrf: &str| {
+        format!(
+            r#"<form method="post" action="/session/github/confirm">{}<button class="{class}" type="submit">{label}</button>{csrf}</form>"#,
+            if approve {
+                r#"<input type="hidden" name="approve" value="1">"#
+            } else {
+                ""
+            }
+        )
+    };
+    let csrf = b.csrf_field();
+    let body = format!(
+        r#"<h1>Sign in {}?</h1>
+<p class="muted">A device asked to sign in to Aquamarine as you{from}. Only continue if you started this sign-in yourself.</p>
+<div class="stack tight" style="margin-top:16px">
+{}
+{}
+</div>"#,
+        device.as_deref().map_or_else(|| "a device".into(), esc),
+        button("Sign in this device", "btn-primary", true, &csrf),
+        button("Cancel", "btn", false, &csrf),
+    );
+    Ok(Some(b.page("Sign in", None, &body)))
+}
+
+const PENDING_EXPIRED: &str = "That sign-in has expired. Start again from the app.";
+
+/// `POST /session/github/confirm`: approves or cancels the device sign-in
+/// the callback showed.
+async fn github_confirm(
+    mut b: Browser,
+    State(state): State<AppState>,
+    params: Result<Params, ApiError>,
+) -> Response {
+    let r = async {
+        let params = params?;
+        if let Some(refused) = b.csrf_refusal(Some(&params)) {
+            return Ok(refused);
+        }
+        if let Some(refused) = limited(&state, &b, GITHUBS) {
+            return Ok(refused);
+        }
+        let parse = |value: Option<String>| value.and_then(|v| Uuid::parse_str(&v).ok());
+        let pending = parse(b.take("github_confirm_pending"));
+        let identity = parse(b.take("github_confirm_identity"));
+        let mut tx = state.pool.begin().await?;
+        let found: Option<Uuid> = match (pending, identity) {
+            (Some(pending), Some(identity)) => {
+                sqlx::query_scalar(
+                    "SELECT p.id FROM pending_sign_ins p JOIN identities i ON i.id = $2 \
+                     WHERE p.id = $1 AND p.expires_at > $3 AND p.identity_id IS NULL FOR UPDATE OF p",
+                )
+                .bind(pending)
+                .bind(identity)
+                .bind(time::now())
+                .fetch_optional(&mut *tx)
+                .await?
+            }
+            _ => None,
+        };
+        let (Some(pending), Some(identity)) = (found, identity) else {
+            b.flash("alert", PENDING_EXPIRED);
+            return Ok(redirect("/session/new"));
+        };
+        if params.text("approve") == "1" {
+            complete_pending(&mut tx, pending, identity).await?;
+            tx.commit().await?;
+            return Ok(html(handoff(&mut b, None)));
+        }
+        let cancelled = "The sign-in was cancelled in the browser.";
+        sqlx::query("UPDATE pending_sign_ins SET error = $2, updated_at = $3 WHERE id = $1")
+            .bind(pending)
+            .bind(cancelled)
+            .bind(time::now())
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(html(handoff(&mut b, Some(cancelled))))
+    }
+    .await;
+    b.finish(r)
 }
 
 /// `PendingSignIn#complete!`: the identity the polling client gets a
