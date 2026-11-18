@@ -122,7 +122,7 @@
           ],
           "path": "/session",
           "scope": "none",
-          "description": "Exchanges an emailed `code` for a device token. Takes an optional `device_name`. Answers the token, the user and their workspaces. No sign-in needed."
+          "description": "Exchanges an emailed `code`, with the `email_address` it was sent to, for a device token. Takes an optional `device_name`. Answers the token, the user and their workspaces. No sign-in needed."
         }
       ]
     },

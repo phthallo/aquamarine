@@ -448,12 +448,20 @@ impl Browser {
     }
 
     /// `start_new_session_for`: a browser session for the identity and the
-    /// signed cookie that carries its token.
+    /// signed cookie that carries its token. The cookie session starts over,
+    /// keeping only `return_to`, so nothing planted in it before sign-in
+    /// carries over.
     pub async fn start_session(
         &mut self,
         conn: &mut sqlx::PgConnection,
         identity: Uuid,
     ) -> Result<(), ApiError> {
+        let return_to = self.data.remove("return_to");
+        self.data.clear();
+        if let Some(return_to) = return_to {
+            self.data.insert("return_to".into(), return_to);
+        }
+        self.changed = true;
         let token = token::secure_token(36)?;
         let now = time::now();
         sqlx::query(

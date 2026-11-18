@@ -439,7 +439,10 @@ fn session_code_mail(env: &Env) -> Outcome {
     )?;
     let sent = mail::to(&ws.email)?;
     // The origin comes from AQUAMARINE_HOST and friends, which differ by setup.
-    let link = format!("/session/magic_link/{code}");
+    let link = format!(
+        "/session/magic_link/{code}?email={}",
+        ws.email.replace('@', "%40")
+    );
     let checks = [
         ("recipient", sent.to.contains(&ws.email)),
         (
@@ -475,7 +478,13 @@ fn session_create(env: &Env) -> Outcome {
             .bind(ws.identity_id)
             .bind(code.clone()),
     )?;
-    let body = json!({ "code": code.to_lowercase(), "device_name": "Phone" });
+    // A code only works with the address it was sent to.
+    for email in [None, Some("someone-else@contract.test")] {
+        let body = json!({ "code": code, "email_address": email, "device_name": "Phone" });
+        env.call("POST", "/session", None, None, Body::Json(&body))?
+            .refused(401, "That code has expired. Request a new one.")?;
+    }
+    let body = json!({ "code": code.to_lowercase(), "email_address": ws.email.to_uppercase(), "device_name": "Phone" });
     let resp = env.call("POST", "/session", None, None, Body::Json(&body))?;
     env.expect(&resp, "session_create")?;
     resp.same("/user/name", json!("Kim"))?;

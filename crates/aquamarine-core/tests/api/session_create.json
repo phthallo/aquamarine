@@ -4,6 +4,7 @@
   "status": 201,
   "request": {
     "code": "fake-code",
+    "email_address": "kim@example.com",
     "device_name": "Phone"
   },
   "response": {

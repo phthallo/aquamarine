@@ -183,7 +183,7 @@ export function SignIn(props: { store: Store }) {
   async function redeem() {
     const value = code().trim();
     if (!value) return;
-    await attempt(() => props.store.redeemCode(value));
+    await attempt(() => props.store.redeemCode(email(), value));
   }
 
   if (props.store.signInKnown) begin();

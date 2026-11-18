@@ -222,42 +222,46 @@ async fn destroy(
 
 /// `GET /session/magic_link/new`.
 async fn magic_link_new(mut b: Browser, params: Result<Params, ApiError>) -> Response {
-    let r = async {
-        let email = params?.text("email");
-        let body = format!(
-            r#"<h1>Check your email</h1>
+    let r = async { Ok(code_form(&mut b, &params?.text("email"), "")) }.await;
+    b.finish(r)
+}
+
+/// `GET /session/magic_link/{code}`, the link in the email. It fills in the
+/// form instead of signing in, so a mail scanner opening the link does not
+/// use up the code and a link from someone else cannot sign this browser
+/// into their account.
+async fn magic_link_show(
+    mut b: Browser,
+    Path(code): Path<String>,
+    params: Result<Params, ApiError>,
+) -> Response {
+    let r = async { Ok(code_form(&mut b, &params?.text("email"), &code)) }.await;
+    b.finish(r)
+}
+
+/// sessions/magic_links/new.html.erb.
+fn code_form(b: &mut Browser, email: &str, code: &str) -> Response {
+    let body = format!(
+        r#"<h1>Check your email</h1>
 <p class="muted" style="margin-top:4px">The code sent to {email} works for 15 minutes.</p>
 <form class="stack tight" style="margin-top:16px" action="/session/magic_link" accept-charset="UTF-8" method="post">{csrf}
   <input value="{email}" autocomplete="off" type="hidden" name="email" id="email" />
   <div class="field">
     <label for="code">Code</label>
-    <input required="required" autofocus="autofocus" autocomplete="one-time-code" inputmode="text" pattern="[A-Za-z0-9]{{8}}" style="font-family:var(--font-mono);font-size:20px;letter-spacing:0.2em;text-transform:uppercase" type="text" name="code" id="code" />
+    <input{value} required="required" autofocus="autofocus" autocomplete="one-time-code" inputmode="text" pattern="[A-Za-z0-9]{{8}}" style="font-family:var(--font-mono);font-size:20px;letter-spacing:0.2em;text-transform:uppercase" type="text" name="code" id="code" />
   </div>
   <button name="button" type="submit" class="btn-primary">Sign in</button>
 </form>
 <p style="margin-top:16px"><a href="/session/new">Use a different email</a></p>"#,
-            email = esc(&email),
-            csrf = b.csrf_field(),
-        );
-        Ok(html(b.page("Enter the code", None, &body)))
-    }
-    .await;
-    b.finish(r)
-}
-
-/// `GET /session/magic_link/{code}`, the link in the email.
-async fn magic_link_show(
-    mut b: Browser,
-    State(state): State<AppState>,
-    Path(code): Path<String>,
-    params: Result<Params, ApiError>,
-) -> Response {
-    let r = async {
-        let params = params?;
-        redeem(&mut b, &state, &code, &params).await
-    }
-    .await;
-    b.finish(r)
+        email = esc(email),
+        value = if code.is_empty() {
+            String::new()
+        } else {
+            format!(r#" value="{}""#, esc(code))
+        },
+        csrf = b.csrf_field(),
+    );
+    html(b.page("Enter the code", None, &body))
 }
 
 /// `POST /session/magic_link` with a typed code.
@@ -274,16 +278,17 @@ async fn magic_link_create(
         if let Some(refused) = limited(&state, &b, MAGIC_LINKS) {
             return Ok(refused);
         }
-        redeem(&mut b, &state, &params.text("code"), &params).await
+        redeem(&mut b, &state, &params).await
     }
     .await;
     b.finish(r)
 }
 
-/// `MagicLinksController#authenticate`.
-async fn redeem(b: &mut Browser, state: &AppState, code: &str, params: &Params) -> Answer {
+/// `MagicLinksController#create`.
+async fn redeem(b: &mut Browser, state: &AppState, params: &Params) -> Answer {
     let mut tx = state.pool.begin().await?;
-    if let Some(identity) = sessions::redeem_magic_link(&mut tx, code).await? {
+    let (code, email) = (params.text("code"), params.text("email"));
+    if let Some(identity) = sessions::redeem_magic_link(&mut tx, &code, &email).await? {
         b.start_session(&mut tx, identity).await?;
         tx.commit().await?;
         return Ok(redirect(&b.after_sign_in_path()));

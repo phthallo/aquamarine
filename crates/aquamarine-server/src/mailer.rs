@@ -187,9 +187,16 @@ async fn sign_in(pool: &PgPool, args: &Value) -> Result<Option<Mail>, Failure> {
         return Ok(None);
     };
     let code: String = row.try_get("code")?;
-    let url = format!("{}/session/magic_link/{code}", site::origin());
+    let to: String = row.try_get("email_address")?;
+    let url = format!(
+        "{}/session/magic_link/{code}?{}",
+        site::origin(),
+        form_urlencoded::Serializer::new(String::new())
+            .append_pair("email", &to)
+            .finish()
+    );
     Ok(Some(Mail {
-        to: row.try_get("email_address")?,
+        to,
         subject: format!("Your Aquamarine sign-in code: {code}"),
         text: format!(
             "Your sign-in code is {code}.\n\nOpen Aquamarine: {url}\n\n\

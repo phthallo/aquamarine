@@ -186,21 +186,26 @@ pub(crate) async fn send_magic_link(
 }
 
 /// `MagicLink.authenticate`: the identity of an unused, unexpired code,
-/// which is used up.
+/// which is used up. A code only works with the address it was sent to, so
+/// guessing one means guessing it for a known address.
 pub(crate) async fn redeem_magic_link(
     conn: &mut PgConnection,
     code: &str,
+    email: &str,
 ) -> Result<Option<Uuid>, ApiError> {
-    if params::blank(code) {
+    if params::blank(code) || params::blank(email) {
         return Ok(None);
     }
     let now = time::now();
     Ok(sqlx::query_scalar(
-        "UPDATE magic_links SET used_at = $2, updated_at = $2 \
-         WHERE code = $1 AND used_at IS NULL AND expires_at > $2 RETURNING identity_id",
+        "UPDATE magic_links SET used_at = $2, updated_at = $2 FROM identities \
+         WHERE magic_links.code = $1 AND magic_links.used_at IS NULL AND magic_links.expires_at > $2 \
+         AND identities.id = magic_links.identity_id AND identities.email_address = $3 \
+         RETURNING magic_links.identity_id",
     )
     .bind(params::strip(code).to_uppercase())
     .bind(now)
+    .bind(params::strip(email).to_lowercase())
     .fetch_optional(&mut *conn)
     .await?)
 }
@@ -227,7 +232,7 @@ async fn create(
         .filter(|v| params::present(v))
         .ok_or_else(expired)?;
     let mut tx = state.pool.begin().await?;
-    let identity = redeem_magic_link(&mut tx, &params::to_s(code))
+    let identity = redeem_magic_link(&mut tx, &params::to_s(code), &params.text("email_address"))
         .await?
         .ok_or_else(expired)?;
     let response = issue_device_token(&mut tx, identity, &params, &visitor).await?;
