@@ -556,13 +556,23 @@ describe("end-to-end encrypted collections", () => {
     const from = server.state.requests.length;
     const screen = pageScreen(store, { page: vi.fn(), go: vi.fn(), replace: vi.fn() } as unknown as Nav, null);
     document.body.append(screen.el);
+    // Said before anything is typed.
+    await vi.waitFor(() => expect(screen.el.querySelector("[role=alert]")?.textContent).toMatch(/doesn't have the key .* notes/));
     const title = screen.el.querySelector<HTMLInputElement>("input[placeholder=Untitled]")!;
     title.value = "Groceries";
     title.dispatchEvent(new InputEvent("input", { bubbles: true }));
     screen.shortcut!(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
+    await vi.waitFor(() => expect(screen.el.querySelector(".save-state")?.textContent).toBe("Not saved"));
 
-    await vi.waitFor(() => expect(screen.el.querySelector("[role=alert]")?.textContent).toMatch(/doesn't have the key .* notes/));
-    expect(title.value).toBe("Groceries");
+    // Closing the window asks first, and queues nothing.
+    title.value = "Groceries and milk";
+    title.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    const leaving = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leaving);
+    expect(leaving.defaultPrevented).toBe(true);
+    window.dispatchEvent(new Event("pagehide"));
+    await vi.waitFor(() => expect(screen.el.querySelector(".save-state")?.textContent).toBe("Not saved"));
+    expect(title.value).toBe("Groceries and milk");
     expect(store.outbox).toEqual([]);
     expect([...store.pages.values()].some((p) => p.title === "Groceries")).toBe(false);
     expect(server.state.requests.slice(from).some((r) => r.method === "POST")).toBe(false);
