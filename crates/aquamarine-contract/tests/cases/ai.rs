@@ -1567,7 +1567,7 @@ fn run_against_local_model(env: &Env) -> Outcome {
         )?;
         let started = ws.post(
             "/ai/runs",
-            json!({ "prompt": "Add weeding", "context": { "selection": "the beds", "other": 1 } }),
+            json!({ "prompt": "Add weeding", "context": { "selection": "the beds", "timezone": "Australia/Sydney", "other": 1 } }),
         )?;
         started.status(202)?;
         let run = aquamarine_contract::id_of(&started.body)?;
@@ -1593,7 +1593,9 @@ fn run_against_local_model(env: &Env) -> Outcome {
         if first["messages"][0]["role"] != json!("system")
             || first["messages"][0]["content"]
                 .as_str()
-                .is_none_or(|s| s.contains("Now is"))
+                .is_none_or(|s| {
+                    s.contains("Now is") || !s.contains("time zone is Australia/Sydney;")
+                })
             || !asked.starts_with("Add weeding\n\n<selection>\nthe beds\n</selection>\n\nNow is ")
             || first["tools"][0]["function"]["name"] != json!("ask_user")
         {

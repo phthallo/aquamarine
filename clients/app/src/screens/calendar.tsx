@@ -25,7 +25,7 @@ import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMe
 import { atMost, useTileSize } from "~/ui/responsive";
 import { fmtFullDate, fmtRange, fmtTime, fmtWeekday, parseTime } from "../format";
 import { HOUR_HEIGHT, addDays, blockStyle, isShort, lanes, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, type Timed } from "../calendar";
-import { dayOf as dayIn, instant, validTimezone, wallClock } from "../zone";
+import { dayOf as dayIn, instant, showCalendarZone, validTimezone, wallClock } from "../zone";
 import { TimezonePicker } from "./timezone_picker";
 
 type Mode = "day" | "three" | "week";
@@ -95,6 +95,8 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
   const workspaceZone = () => validTimezone(store().pref("timezone")) || deviceZone();
   const [pickedZone, setPickedZone] = createSignal(storedZone());
   const zone = () => pickedZone() || workspaceZone();
+  createEffect(() => showCalendarZone(zone()));
+  onCleanup(() => showCalendarZone(undefined));
   const pickZone = (next: string) => {
     const kept = next === workspaceZone() ? undefined : next;
     setPickedZone(kept);

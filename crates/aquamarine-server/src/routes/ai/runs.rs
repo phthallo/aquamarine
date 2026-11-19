@@ -40,8 +40,10 @@ const MAX_PER_CONVERSATION: i64 = 30;
 const PROMPT_LIMIT: usize = 8_000;
 const STALE_AFTER_MINUTES: i64 = 15;
 // `light`: a question about a quote in a note, answered with read-only
-// tools, the page around the quote and a few steps.
-const CONTEXT_SCALARS: &[&str] = &["selection", "page_id", "screen", "extension_id", "light"];
+// tools, the page around the quote and a few steps. `timezone`: the zone the
+// calendar on screen shows, used over the workspace's.
+const CONTEXT_SCALARS: &[&str] =
+    &["selection", "page_id", "screen", "extension_id", "light", "timezone"];
 const CONTEXT_LISTS: &[&str] = &["task_ids", "event_ids", "page_ids"];
 
 const COLUMNS: &str =
