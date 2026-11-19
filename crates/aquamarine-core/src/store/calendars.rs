@@ -189,6 +189,7 @@ fn blank(id: &str) -> CalendarEvent {
             title: String::new(),
             location: None,
             meeting_url: None,
+            description: None,
             record_refs: Vec::new(),
         },
     }
@@ -231,6 +232,7 @@ fn changed(mut event: CalendarEvent, draft: &EventDraft) -> CalendarEvent {
             title: text.title.clone(),
             location: text.location.clone(),
             meeting_url: text.meeting_url.clone(),
+            description: text.description.clone(),
             record_refs: text.record_refs.clone(),
         };
     }

@@ -510,8 +510,8 @@ async fn task_attrs(conn: &mut PgConnection, task: &tasks::Stored) -> Result<Val
 /// `EVENT_ATTRS` and `tag_names`, as event params.
 async fn event_attrs(conn: &mut PgConnection, id: Uuid) -> Result<Value, sqlx::Error> {
     let row = sqlx::query(
-        "SELECT title, starts_at, ends_at, all_day, location, meeting_url, record_refs, source, \
-         task_id FROM calendar_events WHERE id = $1",
+        "SELECT title, starts_at, ends_at, all_day, location, meeting_url, description, \
+         record_refs, source, task_id FROM calendar_events WHERE id = $1",
     )
     .bind(id)
     .fetch_one(&mut *conn)
@@ -524,6 +524,7 @@ async fn event_attrs(conn: &mut PgConnection, id: Uuid) -> Result<Value, sqlx::E
         "all_day": row.try_get::<bool, _>("all_day")?,
         "location": row.try_get::<Option<String>, _>("location")?,
         "meeting_url": row.try_get::<Option<String>, _>("meeting_url")?,
+        "description": row.try_get::<Option<String>, _>("description")?,
         "record_refs": refs.split(',').filter(|r| !r.is_empty()).collect::<Vec<_>>(),
         "source": row.try_get::<String, _>("source")?,
         "task_id": row.try_get::<Option<Uuid>, _>("task_id")?.map(|t| t.to_string()),

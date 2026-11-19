@@ -76,9 +76,9 @@ pub struct EventFields {
     pub timezone: Option<String>,
 }
 
-/// An event's title, place, meeting link and record refs: plain, or sealed
-/// on a device. As with [`PageContent`](super::pages::PageContent), the
-/// sealed slot takes only a [`SealedEvent`].
+/// An event's title, place, meeting link, description and record refs:
+/// plain, or sealed on a device. As with [`PageContent`](super::pages::PageContent),
+/// the sealed slot takes only a [`SealedEvent`].
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(try_from = "ContentWire", into = "ContentWire")]
 pub enum EventContent {
@@ -86,6 +86,8 @@ pub enum EventContent {
         title: String,
         location: Option<String>,
         meeting_url: Option<String>,
+        /// Markdown.
+        description: Option<String>,
         record_refs: Vec<String>,
     },
     Sealed {
@@ -104,6 +106,8 @@ struct ContentWire {
     title: Option<String>,
     location: Option<String>,
     meeting_url: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
     record_refs: Option<Refs>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ciphertext: Option<String>,
@@ -124,7 +128,11 @@ impl TryFrom<ContentWire> for EventContent {
     fn try_from(wire: ContentWire) -> Result<Self, Self::Error> {
         match (wire.ciphertext, wire.key_version) {
             (Some(ciphertext), Some(key_version)) => {
-                if wire.title.is_some() || wire.location.is_some() || wire.meeting_url.is_some() {
+                if wire.title.is_some()
+                    || wire.location.is_some()
+                    || wire.meeting_url.is_some()
+                    || wire.description.is_some()
+                {
                     return Err("a sealed event has plain text");
                 }
                 let record_refs = match wire.record_refs {
@@ -142,6 +150,7 @@ impl TryFrom<ContentWire> for EventContent {
                 title: wire.title.ok_or("a plain event has no title")?,
                 location: wire.location,
                 meeting_url: wire.meeting_url,
+                description: wire.description,
                 record_refs: match wire.record_refs {
                     Some(Refs::List(refs)) => refs,
                     _ => return Err("a plain event's refs are a list"),
@@ -159,11 +168,13 @@ impl From<EventContent> for ContentWire {
                 title,
                 location,
                 meeting_url,
+                description,
                 record_refs,
             } => Self {
                 title: Some(title),
                 location,
                 meeting_url,
+                description,
                 record_refs: Some(Refs::List(record_refs)),
                 ciphertext: None,
                 key_version: None,
@@ -175,6 +186,7 @@ impl From<EventContent> for ContentWire {
                 title: None,
                 location: None,
                 meeting_url: None,
+                description: None,
                 record_refs: record_refs.map(|refs| Refs::Joined(refs.join(","))),
                 ciphertext: Some(sealed.ciphertext().to_string()),
                 key_version: Some(sealed.key_version()),
@@ -237,6 +249,7 @@ pub enum EventInputText {
         title: Option<String>,
         location: Option<Option<String>>,
         meeting_url: Option<Option<String>>,
+        description: Option<Option<String>>,
         record_refs: Option<Vec<String>>,
     },
     Sealed {
@@ -262,6 +275,12 @@ struct InputWire {
         skip_serializing_if = "Option::is_none"
     )]
     meeting_url: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    description: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     record_refs: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -279,6 +298,7 @@ impl TryFrom<InputWire> for EventInputText {
         let plain = wire.title.is_some()
             || wire.location.is_some()
             || wire.meeting_url.is_some()
+            || wire.description.is_some()
             || wire.record_refs.is_some();
         match (wire.ciphertext, wire.key_version) {
             (Some(_), Some(_)) if plain => Err("send the text or ciphertext, not both"),
@@ -293,6 +313,7 @@ impl TryFrom<InputWire> for EventInputText {
                 title: wire.title,
                 location: wire.location,
                 meeting_url: wire.meeting_url,
+                description: wire.description,
                 record_refs: wire.record_refs,
             }),
             _ => Err("ciphertext and key_version come together"),
@@ -306,6 +327,7 @@ impl From<EventInputText> for InputWire {
             title: None,
             location: None,
             meeting_url: None,
+            description: None,
             record_refs: None,
             id: None,
             ciphertext: None,
@@ -317,11 +339,13 @@ impl From<EventInputText> for InputWire {
                 title,
                 location,
                 meeting_url,
+                description,
                 record_refs,
             } => {
                 wire.title = title;
                 wire.location = location;
                 wire.meeting_url = meeting_url;
+                wire.description = description;
                 wire.record_refs = record_refs;
             }
             EventInputText::Sealed { id, sealed } => {

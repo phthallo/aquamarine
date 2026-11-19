@@ -690,6 +690,7 @@ impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
                         title: text.title.clone(),
                         location: text.location.clone().unwrap_or_default(),
                         meeting_url: text.meeting_url.clone().unwrap_or_default(),
+                        description: text.description.clone().unwrap_or_default(),
                         record_refs: Some(text.record_refs.clone()),
                     };
                     let sealed = SealedEvent::seal(&key, &record_id, &fields)
@@ -703,6 +704,7 @@ impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
                     title: Some(text.title.clone()),
                     location: Some(text.location.clone()),
                     meeting_url: Some(text.meeting_url.clone()),
+                    description: Some(text.description.clone()),
                     record_refs: Some(text.record_refs.clone()),
                 },
             },

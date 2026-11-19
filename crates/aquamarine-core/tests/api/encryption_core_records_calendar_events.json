@@ -11,6 +11,7 @@
         "title": "Dentist",
         "location": null,
         "meeting_url": null,
+        "description": null,
         "record_refs": "people/00000000-0000-4000-8000-000000000013"
       }
     },
@@ -21,6 +22,7 @@
         "title": "Lee's birthday",
         "location": null,
         "meeting_url": null,
+        "description": null,
         "record_refs": ""
       }
     },
@@ -31,6 +33,7 @@
         "title": "Lunch with Lee",
         "location": "Cafe",
         "meeting_url": "https://meet.example.com/lunch",
+        "description": null,
         "record_refs": "people/00000000-0000-4000-8000-000000000013"
       }
     }

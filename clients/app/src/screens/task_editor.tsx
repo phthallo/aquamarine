@@ -458,7 +458,7 @@ const EXTRAS: { key: Extra; label: string; icon: typeof Plus; focus: string }[] 
 const PRIORITY_NAMES = ["No priority", "Low", "Medium", "High"];
 
 // Fits a textarea to its text so the sheet scrolls instead of the box.
-function grow(el: HTMLTextAreaElement) {
+export function grow(el: HTMLTextAreaElement) {
   el.style.height = "auto";
   el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
 }

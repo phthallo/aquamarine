@@ -492,6 +492,7 @@ pub(super) fn save_write(
                     title: draft.title.clone(),
                     location: draft.location.clone().unwrap_or_default(),
                     meeting_url: draft.meeting_url.clone().unwrap_or_default(),
+                    description: draft.description.clone().unwrap_or_default(),
                     record_refs: Some(draft.record_refs.clone()),
                 };
                 SealedEvent::seal(key, &secret_id(queued.seq), &text)
@@ -542,6 +543,7 @@ pub(super) fn unlock_write(
                     title: text.title,
                     location: some(text.location),
                     meeting_url: some(text.meeting_url),
+                    description: some(text.description),
                     record_refs: text.record_refs.unwrap_or_default(),
                 })
             })

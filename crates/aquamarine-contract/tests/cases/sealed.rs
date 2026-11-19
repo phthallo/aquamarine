@@ -263,6 +263,11 @@ fn calendar_events(env: &Env) -> Outcome {
         with(json!({ "id": id, "location": "Home", "ciphertext": ciphertext, "key_version": 1 })),
     )?
     .status(400)?;
+    ws.post(
+        "/calendar_events",
+        with(json!({ "id": id, "description": "Menu", "ciphertext": ciphertext, "key_version": 1 })),
+    )?
+    .status(400)?;
     let resp = ws.post(
         "/calendar_events",
         with(json!({ "id": id, "ciphertext": ciphertext, "key_version": 1 })),

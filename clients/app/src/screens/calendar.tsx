@@ -14,11 +14,11 @@ import { attempt } from "../notify";
 import { moveTask } from "../task_drop";
 import { confirm } from "./confirm";
 import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
-import { taskEditor } from "./task_editor";
+import { grow, taskEditor } from "./task_editor";
 import { openRecord } from "./open_reference";
 import { PAST, UnplacedList, addLabel, applyPlan, placementEnd, previewPlan } from "./autoplan";
 import { CalendarSources } from "./settings/connections";
-import { Clock, Ellipsis, Link2, MapPin, Tag, Trash2, Video } from "lucide-solid";
+import { Clock, Ellipsis, Link2, MapPin, Tag, TextAlignStart, Trash2, Video } from "lucide-solid";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
 import { coreRef } from "../links";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
@@ -620,6 +620,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   const [allDay, setAllDay] = createSignal(existing?.all_day === true);
   const [location, setLocation] = createSignal(existing?.location || "");
   const [meetingUrl, setMeetingUrl] = createSignal(existing?.meeting_url || "");
+  const [description, setDescription] = createSignal(existing?.description || "");
   const [refs, setRefs] = createSignal<string[]>(existing?.record_refs || props.options.recordRefs || []);
   const [tags, setTags] = createSignal((existing?.tags || []).join(", "));
   const [status, setStatus] = createSignal("");
@@ -675,6 +676,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       all_day: allDay(),
       location: location().trim() || null,
       meeting_url: meetingUrl().trim() || null,
+      description: description().trim() || null,
       record_refs: refs(),
       tags: splitTags(tags())
     };
@@ -769,6 +771,18 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       <EditorRow icon={<Video />}>
         <Field id="event-meeting_url" label="Meeting link">
           <input id="event-meeting_url" type="url" value={meetingUrl()} placeholder="Add meeting link" onInput={(e) => setMeetingUrl(e.currentTarget.value)} />
+        </Field>
+      </EditorRow>
+      <EditorRow icon={<TextAlignStart />}>
+        <Field id="event-description" label="Description" class="notes">
+          <textarea
+            id="event-description"
+            rows="2"
+            placeholder="Add description"
+            value={description()}
+            ref={(el) => queueMicrotask(() => grow(el))}
+            onInput={(e) => { grow(e.currentTarget); setDescription(e.currentTarget.value); }}
+          />
         </Field>
       </EditorRow>
       <EditorRow icon={<Tag />}>

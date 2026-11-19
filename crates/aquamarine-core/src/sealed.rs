@@ -62,6 +62,8 @@ pub struct EventText {
     pub title: String,
     pub location: String,
     pub meeting_url: String,
+    /// Empty for an event sealed before events had descriptions.
+    pub description: String,
     /// `None` for an event sealed before its record refs were, whose plain
     /// `record_refs` column still holds them. Sealed as no refs.
     pub record_refs: Option<Vec<String>>,
@@ -126,6 +128,7 @@ impl Fields for EventText {
             ("title", &self.title),
             ("location", &self.location),
             ("meeting_url", &self.meeting_url),
+            ("description", &self.description),
             ("record_refs", &refs),
         ])
     }
@@ -139,6 +142,7 @@ impl Fields for EventText {
             title: required(fields, "title")?,
             location: required(fields, "location")?,
             meeting_url: required(fields, "meeting_url")?,
+            description: text(fields, "description")?.unwrap_or_default(),
             record_refs,
         })
     }

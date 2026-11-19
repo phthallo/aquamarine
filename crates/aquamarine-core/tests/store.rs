@@ -1053,6 +1053,7 @@ fn an_encrypted_calendar_seals_what_it_sends_and_opens_what_it_reads() {
         location,
         meeting_url,
         record_refs,
+        ..
     } = opened.content
     else {
         panic!("the event stayed sealed");

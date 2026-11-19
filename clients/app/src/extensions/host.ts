@@ -904,13 +904,13 @@ const HANDLERS: Record<string, Handler> = {
   async "calendar.create"(ext, [attrs]) {
     const a = eventAttrs(attrs);
     str(a.title, "title");
-    return this.store.api.createEvent({ location: "", meeting_url: "", ...a, extension_id: ext.manifest.id });
+    return this.store.api.createEvent({ location: "", meeting_url: "", description: "", ...a, extension_id: ext.manifest.id });
   },
   async "calendar.update"(ext, [eventId, attrs]) {
     const current = await ownEvent(this.store, ext, eventId);
     const a = eventAttrs(attrs);
-    const text = ["title", "location", "meeting_url"].some((f) => f in a)
-      ? { title: current.title, location: current.location ?? "", meeting_url: current.meeting_url ?? "", record_refs: current.record_refs ?? [] }
+    const text = ["title", "location", "meeting_url", "description"].some((f) => f in a)
+      ? { title: current.title, location: current.location ?? "", meeting_url: current.meeting_url ?? "", description: current.description ?? "", record_refs: current.record_refs ?? [] }
       : {};
     return this.store.api.updateEvent(current.id, { ...text, ...a });
   },
@@ -1044,7 +1044,7 @@ function tagOption(options: unknown): { tags?: string[] } {
   return { tags };
 }
 
-const EVENT_FIELDS = ["title", "starts_at", "ends_at", "all_day", "location", "meeting_url", "recurrence", "record_id", "tags"];
+const EVENT_FIELDS = ["title", "starts_at", "ends_at", "all_day", "location", "meeting_url", "description", "recurrence", "record_id", "tags"];
 function eventAttrs(attrs: unknown) {
   const a = pick(attrs, EVENT_FIELDS, "event") as Partial<CalendarEvent>;
   if (a.recurrence != null && a.recurrence !== "yearly") throw new Error("recurrence must be \"yearly\" or null");

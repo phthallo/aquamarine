@@ -228,6 +228,7 @@ fn proposed_event(arguments: &Map<String, Value>) -> EventText {
         title: text("title"),
         location: text("location"),
         meeting_url: text("meeting_url"),
+        description: text("description"),
         record_refs: Some(record_refs),
     }
 }

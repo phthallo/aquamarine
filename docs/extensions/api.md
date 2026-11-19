@@ -74,7 +74,7 @@ in order. Records have the shape the REST API answers.
 | Method | Scope | Returns | Description |
 | --- | --- | --- | --- |
 | `calendar.list({ record_id })` | `read:calendar` | Event[] | The extension's own calendar events, newest first, or only those linked to `record_id`. |
-| `calendar.create({ title, starts_at, ends_at, all_day, location, recurrence, record_id, tags })` | `write:calendar` | Event | Puts an event on the workspace's calendar. `recurrence: "yearly"` shows it on the same date every year, as for a birthday; `record_id` links it to one of the extension's records, which opens when the person clicks the event. |
+| `calendar.create({ title, starts_at, ends_at, all_day, location, meeting_url, description, recurrence, record_id, tags })` | `write:calendar` | Event | Puts an event on the workspace's calendar. `recurrence: "yearly"` shows it on the same date every year, as for a birthday; `record_id` links it to one of the extension's records, which opens when the person clicks the event. |
 | `calendar.update(id, attrs)` | `write:calendar` | Event | Changes one of the extension's events. Takes the same fields as create. |
 | `calendar.delete(id)` | `write:calendar` |  | Deletes one of the extension's events. |
 
@@ -230,8 +230,8 @@ show only what the token can use.
 | `routines_get` | `read:routines` | `id` | A routine with its steps and the id of its running run. |
 | `routines_start` | `write:routines` | `id`, `finish_by?` | Start a routine, or answer the run already going. |
 | `events_list` | `read:calendar` | `from?`, `to?` | List calendar events overlapping a range of days, 14 days from today by default. |
-| `events_create` | `write:calendar` | `title`, `starts_at`, `ends_at`, `all_day?`, `location?`, `meeting_url?`, `tags?`, `record_refs?` | Create a calendar event. |
-| `events_update` | `write:calendar` | `id`, `title?`, `starts_at?`, `ends_at?`, `all_day?`, `location?`, `meeting_url?`, `tags?`, `record_refs?` | Change or reschedule a calendar event. |
+| `events_create` | `write:calendar` | `title`, `starts_at`, `ends_at`, `all_day?`, `location?`, `meeting_url?`, `description?`, `tags?`, `record_refs?` | Create a calendar event. |
+| `events_update` | `write:calendar` | `id`, `title?`, `starts_at?`, `ends_at?`, `all_day?`, `location?`, `meeting_url?`, `description?`, `tags?`, `record_refs?` | Change or reschedule a calendar event. |
 | `events_delete` | `write:calendar` | `id` | Delete a calendar event. |
 | `search` | any `read:` scope | `query` | Search notes, tasks, projects and routines; only the families the token can read are searched. |
 

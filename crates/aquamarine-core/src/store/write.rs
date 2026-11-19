@@ -218,6 +218,8 @@ pub struct EventTextDraft {
     pub title: String,
     pub location: Option<String>,
     pub meeting_url: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
     pub record_refs: Vec<String>,
 }
 

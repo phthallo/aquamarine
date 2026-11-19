@@ -71,8 +71,14 @@ fn update(env: &Env) -> Outcome {
     )?;
     env.expect(&resp, "calendar_events_update")?;
     resp.same("/meeting_url", json!("https://meet.example.com/lunch"))?;
+    ws.patch(
+        &format!("/calendar_events/{id}"),
+        json!({ "description": "Bring the **lease**" }),
+    )?
+    .same("/description", json!("Bring the **lease**"))?;
     let shown = ws.get(&format!("/calendar_events/{id}"))?;
     env.expect_unsealed(&shown, "calendar_events_show_sealed")?;
+    shown.same("/description", json!("Bring the **lease**"))?;
     shown.same("/title", json!("Lunch with Lee"))
 }
 

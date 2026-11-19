@@ -76,6 +76,8 @@ export interface CalendarEvent {
   all_day?: boolean;
   location?: string | null;
   meeting_url?: string | null;
+  // Markdown.
+  description?: string | null;
   record_refs?: string[];
   // "aquamarine" for events made here; anything else came from a connected calendar.
   source?: string;

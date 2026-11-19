@@ -94,7 +94,13 @@ const PAGES: Core = Core {
 const EVENTS: Core = Core {
     table: "calendar_events",
     record_type: "CalendarEvent",
-    fields: &["title", "location", "meeting_url", "record_refs"],
+    fields: &[
+        "title",
+        "location",
+        "meeting_url",
+        "description",
+        "record_refs",
+    ],
     scope: " AND source = 'aquamarine'",
     tools: &[
         "events_list",
@@ -757,8 +763,8 @@ async fn rewrite_records(
                 core.record_type,
             ),
             Some(core) => (
-                "UPDATE calendar_events SET title = '', location = '', meeting_url = '', record_refs = '', \
-                 ciphertext = $2, key_version = $3, updated_at = $4 WHERE id = $1",
+                "UPDATE calendar_events SET title = '', location = '', meeting_url = '', \
+                 description = '', record_refs = '', ciphertext = $2, key_version = $3, updated_at = $4 WHERE id = $1",
                 core.record_type,
             ),
             None => (
