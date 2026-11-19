@@ -128,12 +128,13 @@ function PageEditor(props: PageViewProps) {
   const [title, setTitle] = createSignal(props.initialTitle || page()?.title || "");
   const [body, setBody] = createSignal(page()?.body || "");
   const [state, setState] = createSignal("");
+  const [blocked, setBlocked] = createSignal("");
   const [loading, setLoading] = createSignal(!!props.id && page()?.body == null);
   let focusEditor: (() => void) | undefined;
   let openSuggestion: (() => void) | null = null;
   let disposed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let saving: Promise<void> | null = null;
+  let saving: Promise<unknown> | null = null;
   let dirty = false;
   // The body the unsaved edit started from. A body from elsewhere that
   // arrives while editing is not shown, so it must not become the base.
@@ -171,7 +172,9 @@ function PageEditor(props: PageViewProps) {
   // One request at a time: typing during a save marks the draft dirty and
   // the save runs again when the first one settles, so a new page is never
   // created twice.
-  function save() {
+  // `leaving`: the window is closing, so the write has to queue before the
+  // first await.
+  function save(leaving = false) {
     clearTimeout(timer);
     if (saving) { dirty = true; return; }
     if (!serverId() && blank()) { setState(""); return; }
@@ -179,23 +182,25 @@ function PageEditor(props: PageViewProps) {
     const started = base?.body;
     base = null;
     setState("Saving");
-    saving = attempt(async () => {
+    saving = (async () => {
       // Refused later, the write would be undone and the typed text lost;
-      // refused here, it stays in the editor. Checked without waiting, so
-      // a save as the window closes still queues.
-      const problem = props.store.writeBlockedNow("pages");
-      if (problem) throw new Error(problem);
-      const id = serverId();
-      if (id) {
-        // A note this device cannot decrypt can still be renamed.
-        await props.store.updatePage(id, page()?.locked ? { title: attrs.title } : attrs, { base: started });
-      } else {
-        const made = await props.store.createPage(attrs.title, attrs.body, props.parentId ?? null);
-        created = true;
-        setPageId(made.id);
-        if (!disposed) props.nav.replace(`page/${made.id}`);
-      }
-    }).then((ok) => {
+      // refused here, it stays in the editor.
+      const problem = leaving ? props.store.writeBlockedNow("pages") : await props.store.writeBlocked("pages");
+      setBlocked(problem ?? "");
+      if (problem) { base ??= { body: started }; return false; }
+      return attempt(async () => {
+        const id = serverId();
+        if (id) {
+          // A note this device cannot decrypt can still be renamed.
+          await props.store.updatePage(id, page()?.locked ? { title: attrs.title } : attrs, { base: started });
+        } else {
+          const made = await props.store.createPage(attrs.title, attrs.body, props.parentId ?? null);
+          created = true;
+          setPageId(made.id);
+          if (!disposed) props.nav.replace(`page/${made.id}`);
+        }
+      });
+    })().then((ok) => {
       saving = null;
       setState(ok ? "Saved" : "Not saved");
       if (dirty) { dirty = false; save(); }
@@ -216,7 +221,7 @@ function PageEditor(props: PageViewProps) {
   }
 
   function flush() {
-    if (state() === "Editing") save();
+    if (state() === "Editing") save(true);
   }
 
   // The first editor mounts after its chunk loads, so a focus asked for
@@ -370,6 +375,9 @@ function PageEditor(props: PageViewProps) {
       </div>
       <Show when={page()?.locked}>
         <div class="empty">This note is end-to-end encrypted and this device has no key for it. Approve this device under Settings, Account key.</div>
+      </Show>
+      <Show when={blocked()}>
+        <p class="form-error" role="alert">{blocked()} <a href="#/settings/account">Open settings</a></p>
       </Show>
       <Show when={page() && store().conflictCopiesOf(page()!)[0]}>
         {(copy) => (
