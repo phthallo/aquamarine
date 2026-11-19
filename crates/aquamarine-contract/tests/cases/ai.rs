@@ -21,6 +21,7 @@ pub const CASES: &[Case] = &[
     case("ai/server-oauth-refresh", server_oauth_refresh),
     case("ai/runs", runs),
     case("ai/actions", actions),
+    case("ai/events-applied-in-a-row", events_in_a_row),
     case("ai/refuses-scoped-tokens", scoped),
     case("ai/needs-ai-on", needs_ai_on),
     case("ai/run-refusals", run_refusals),
@@ -837,6 +838,33 @@ fn proposal(ws: &Workspace, run: Option<Uuid>, title: &str) -> Result<Uuid, Stri
             .bind(json!({ "title": title }))
             .bind(format!("Create task {title}")),
     )
+}
+
+fn event_proposal(ws: &Workspace, run: Uuid, title: &str, hour: u32) -> Result<Uuid, String> {
+    ws.env.insert(
+        sqlx::query("INSERT INTO ai_actions (ai_run_id, user_id, account_id, tool, arguments, summary, created_at, updated_at) VALUES ($1, $2, $3, 'events_create', $4, $5, now(), now()) RETURNING id")
+            .bind(run)
+            .bind(ws.user_id)
+            .bind(ws.account_id)
+            .bind(json!({
+                "title": title,
+                "starts_at": format!("2026-11-20T{hour:02}:00:00Z"),
+                "ends_at": format!("2026-11-20T{:02}:00:00Z", hour + 1),
+            }))
+            .bind(format!("Create event {title}")),
+    )
+}
+
+fn events_in_a_row(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let (_, second) = conversation(&ws)?;
+    for (title, hour) in [("Dinner", 18), ("Drinks", 20)] {
+        let action = event_proposal(&ws, second, title, hour)?;
+        let applied = ws.post(&format!("/ai/actions/{action}/apply"), json!({}))?;
+        applied.status(200)?;
+        applied.same("/status", json!("applied"))?;
+    }
+    Ok(())
 }
 
 fn runs(env: &Env) -> Outcome {
