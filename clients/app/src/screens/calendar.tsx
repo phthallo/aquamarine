@@ -26,7 +26,7 @@ import { atMost, useTileSize } from "~/ui/responsive";
 import { fmtFullDate, fmtRange, fmtTime, fmtWeekday, parseTime } from "../format";
 import { HOUR_HEIGHT, addDays, blockStyle, isShort, lanes, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, type Timed } from "../calendar";
 import { dayOf as dayIn, instant, validTimezone, wallClock } from "../zone";
-import { timezoneOptions } from "../preference_fields.js";
+import { TimezonePicker } from "./timezone_picker";
 
 type Mode = "day" | "three" | "week";
 const DAYS: Record<Mode, number> = { day: 1, three: 3, week: 7 };
@@ -370,9 +370,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
       <header ref={measure} classList={{ compact: compact() }}>
         <h1>{title()}</h1>
         <div class="actions">
-          <select class="vselect zone" aria-label="Timezone" title="Timezone the calendar is shown in" value={zone()} onChange={(e) => pickZone(e.currentTarget.value)}>
-            <For each={timezoneOptions(zone())}>{([value, label]) => <option value={value} selected={value === zone()}>{label}</option>}</For>
-          </select>
+          <TimezonePicker class="vselect zone" label="Timezone" title="Timezone the calendar is shown in" value={zone()} onChange={pickZone} />
           <Show when={!compact() && fittingModes().length > 1}>
             <div class="segment" role="group" aria-label="View">
               <For each={fittingModes()}>{(m) => (
@@ -747,9 +745,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
         </Field>
         </span>
         <label class="check"><input type="checkbox" checked={allDay()} onChange={(e) => setAllDay(e.currentTarget.checked)} /> All day</label>
-        <select class="vselect zone" aria-label="Event timezone" value={eventZone()} onChange={(e) => setEventZone(e.currentTarget.value)}>
-          <For each={timezoneOptions(eventZone())}>{([value, label]) => <option value={value} selected={value === eventZone()}>{label}</option>}</For>
-        </select>
+        <TimezonePicker class="vselect zone" label="Event timezone" value={eventZone()} onChange={setEventZone} />
       </EditorRow>
       <EditorRow icon={<MapPin />}>
         <LocationField store={props.store} prefix="event" placeholder="Add location" value={location()} onInput={typed("location", setLocation)} seen={props.options.locations} />
