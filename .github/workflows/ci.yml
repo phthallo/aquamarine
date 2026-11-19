@@ -140,7 +140,7 @@ jobs:
 
       - name: Upload the server log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: contract-server-log
           path: ${{ runner.temp }}/rust.log
@@ -263,7 +263,7 @@ jobs:
 
       - name: Upload the mutants report
         if: ${{ always() && steps.diff.outputs.rust == 'true' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mutants-out
           path: mutants.out
