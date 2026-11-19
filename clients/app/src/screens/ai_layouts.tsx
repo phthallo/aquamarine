@@ -89,7 +89,8 @@ export function ThreadBody(props: { store: Store; nav: Navigate; route: () => st
   const [open, setOpen] = props.history || createSignal(false);
   return (
     <>
-      <Show when={earlier().length}>
+      {/* With a card's stacked tabs opening them, only Hide shows here. */}
+      <Show when={earlier().length && (!props.history || open())}>
         <button type="button" class="ai-earlier" aria-expanded={open() ? "true" : "false"} onClick={() => setOpen(!open())}>
           {open() ? "Hide earlier" : `${earlier().length} earlier`}
         </button>
@@ -138,6 +139,8 @@ const MAX_WIRES = 8;
 // How far the pointer moves before a press on a knob counts as a drag.
 const DRAG_START = 5;
 const NUDGE = 24;
+// The `data-ref` kind of the records each tool family changes.
+const RECORD_KIND: Record<string, string> = { tasks: "task", events: "event", notes: "page" };
 
 type Box = { x: number; y: number; w: number; h: number };
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -185,9 +188,14 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
       const el = [...document.querySelectorAll(t.anchor)].find(outsideAi);
       if (el) out.push(el);
     }
-    outer: for (const run of t.runs) for (const a of run.actions) {
+    outer: for (const run of t.runs) for (const action of run.actions) {
       if (out.length >= MAX_WIRES) break outer;
-      const el = content.querySelector(attrIs("data-ai-action", a.id));
+      // An accepted change points at the record it made in place of its preview.
+      const a = props.store.ai.latest(action);
+      const kind = RECORD_KIND[a.tool.split("_")[0]];
+      const id = a.result?.id || (a.tool.endsWith("_update") ? a.arguments.id : undefined);
+      const el = content.querySelector(attrIs("data-ai-action", a.id))
+        || (a.status === "applied" && kind && typeof id === "string" ? content.querySelector(attrIs("data-ref", `${kind}:${id}`)) : null);
       if (el && outsideAi(el) && !out.includes(el)) out.push(el);
     }
     found.set(t.id, { key, els: out.filter((e) => e !== held) });
@@ -237,8 +245,8 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
     for (const m of measured) {
       const { t, w, h, rects } = m;
       const pin = moved.get(t.id);
-      // Targets scrolled out of view keep the card where it was.
-      let pos = pin || (rects.length ? place(rects, w, h, vw) : m.targets.length ? placed.get(t.id) : undefined);
+      // A card whose targets scrolled away or went stays where it was.
+      let pos = pin || (rects.length ? place(rects, w, h, vw) : placed.get(t.id));
       if (!pos) { pos = { x: vw - w - 24 - free * 18, y: vh - h - 96 - free * 18 }; free++; }
       const top = EDGE + m.stack, bottom = vh - h - 64;
       let x = Math.round(Math.min(Math.max(pos.x, EDGE), vw - w - EDGE));
@@ -445,7 +453,8 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
         </div>
       </Show>
       <header class="ai-card-head" onPointerDown={grab} onDblClick={props.unpin} title="Drag to move. Double-click to put it back beside what it is about.">
-        <span class="ctx">{title()}</span>
+        {/* Only what the card is about; its prompts already show below and behind it. */}
+        <span class="ctx">{(store(), t.label)}</span>
         <Show when={t.route}>{(route) => <button type="button" class="ai-link away" onClick={() => props.nav.go(route())}>Show</button>}</Show>
         <Show when={(store(), t.runs.length)}>
           <button type="button" class="x" aria-label="Open in the chat" title="Open in the chat, with every message" onClick={props.expand}><Maximize2 size={12} /></button>
