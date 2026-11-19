@@ -45,7 +45,21 @@ fn create(env: &Env) -> Outcome {
     env.expect(&resp, "calendar_events_create")?;
     resp.same("/starts_at", json!(format!("{}T12:00:00.000Z", today())))?;
     resp.same("/record_refs", json!([reference]))?;
-    resp.same("/tags", json!(["friends"]))
+    resp.same("/tags", json!(["friends"]))?;
+    resp.same("/timezone", json!("Etc/UTC"))?;
+
+    // Times without an offset are read on the event's own clock.
+    let honolulu = ws.post(
+        "/calendar_events",
+        json!({ "title": "Surf", "timezone": "Pacific/Honolulu", "starts_at": "2026-11-20T09:00", "ends_at": "2026-11-20T10:00" }),
+    )?;
+    honolulu.same("/timezone", json!("Pacific/Honolulu"))?;
+    honolulu.same("/starts_at", json!("2026-11-20T19:00:00.000Z"))?;
+    ws.post(
+        "/calendar_events",
+        json!({ "title": "Surf", "timezone": "Mars/Olympus", "starts_at": "2026-11-20T09:00", "ends_at": "2026-11-20T10:00" }),
+    )?
+    .refused(422, "Timezone is not a known timezone")
 }
 
 fn update(env: &Env) -> Outcome {
@@ -319,6 +333,16 @@ fn calendar_range(env: &Env) -> Outcome {
     let current = ws.get("/calendar")?;
     current.same("/from", json!(monday.to_string()))?;
     current.same("/to", json!((monday + chrono::Days::new(6)).to_string()))?;
+
+    // Another zone moves an event to the day it falls on there.
+    let honolulu = ws.get("/calendar?from=2026-11-09&to=2026-11-09&zone=Pacific/Honolulu")?;
+    honolulu.same("/days/0/events/0/title", json!("Next week"))?;
+    honolulu.same(
+        "/days/0/events/0/starts_at",
+        json!("2026-11-09T23:00:00.000-10:00"),
+    )?;
+    ws.get("/calendar?zone=Mars/Olympus")?
+        .refused(400, "unknown timezone")?;
 
     ws.get("/calendar?from=yesterday")?
         .refused(400, "dates must be YYYY-MM-DD")

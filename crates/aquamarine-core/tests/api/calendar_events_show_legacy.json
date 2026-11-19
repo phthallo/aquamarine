@@ -16,6 +16,7 @@
     "extension_id": null,
     "record_id": null,
     "recurrence": null,
+    "timezone": "UTC",
     "updated_at": "2026-11-12T00:00:00.000Z",
     "tags": [],
     "record_refs": "people/00000000-0000-4000-8000-000000000013",

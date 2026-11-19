@@ -182,8 +182,9 @@ export class Api {
   me() { return this.get<Me>("/me"); }
   updatePreferences(preferences: Record<string, unknown>) { return this.patch<Me>("/me", { preferences }); }
   today(date?: string) { return this.get<Today>("/today", date ? { date } : undefined); }
-  // Days from `from` to `to` inclusive (YYYY-MM-DD), at most 31.
-  calendar(from: string, to: string) { return this.get<Calendar>("/calendar", { from, to }); }
+  // Days from `from` to `to` inclusive (YYYY-MM-DD), at most 31, in `zone`
+  // or else the workspace's timezone.
+  calendar(from: string, to: string, zone?: string) { return this.get<Calendar>("/calendar", zone ? { from, to, zone } : { from, to }); }
   taggedEvents(tag: string) { return this.get<CalendarEvent[]>("/calendar_events", { tag }); }
   event(id: string) { return this.get<CalendarEvent>(`/calendar_events/${id}`); }
   // Plain events only: the device's link index finds the encrypted ones.

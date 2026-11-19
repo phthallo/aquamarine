@@ -1,7 +1,16 @@
 import { isoDate } from "./format";
+import { instant, wallClock } from "./zone";
 
-// Placement of timed blocks in a day column. Dates are the device's clock,
-// as everywhere else in the client.
+// Placement of timed blocks in a day column. Rows are hours of the wall
+// clock in `tz`, the device's own when it is unset.
+
+function clock(d: Date, tz?: string) {
+  return tz ? wallClock(d, tz) : { hour: d.getHours(), minute: d.getMinutes() };
+}
+const hoursOf = (d: Date, tz?: string) => {
+  const { hour, minute } = clock(d, tz);
+  return hour + minute / 60;
+};
 
 export interface Timed<T> {
   item: T;
@@ -57,8 +66,8 @@ export function isShort(block: Timed<unknown>, hourHeight = HOUR_HEIGHT) {
 const FREE_STRIP = 12;
 
 // Pixel box of one placed block in a column whose first row is `firstHour`.
-export function blockStyle(block: Placed<unknown>, firstHour: number, hourHeight = HOUR_HEIGHT): Record<string, string> {
-  const startHour = block.start.getHours() + block.start.getMinutes() / 60;
+export function blockStyle(block: Placed<unknown>, firstHour: number, hourHeight = HOUR_HEIGHT, tz?: string): Record<string, string> {
+  const startHour = hoursOf(block.start, tz);
   const minutes = Math.max(0, (block.end.getTime() - block.start.getTime()) / 60000);
   const lane = `(100% - ${FREE_STRIP}px) / ${block.lanes}`;
   return {
@@ -71,22 +80,23 @@ export function blockStyle(block: Placed<unknown>, firstHour: number, hourHeight
 
 // Pixels from the top of a column whose first row is `firstHour` to the
 // time `at`, or null when `at` is outside the rows shown.
-export function offsetOf(at: Date, hours: number[], hourHeight = HOUR_HEIGHT): number | null {
-  const h = at.getHours() + at.getMinutes() / 60;
+export function offsetOf(at: Date, hours: number[], hourHeight = HOUR_HEIGHT, tz?: string): number | null {
+  const h = hoursOf(at, tz);
   if (!hours.length || h < hours[0] || h >= hours[hours.length - 1] + 1) return null;
   return Math.round((h - hours[0]) * hourHeight);
 }
 
 // The workday hours widened to cover every block, so nothing is drawn
 // outside the column.
-export function visibleHours(hours: number[], blocks: Timed<unknown>[]): number[] {
+export function visibleHours(hours: number[], blocks: Timed<unknown>[], tz?: string): number[] {
   let first = hours[0] ?? 8;
   let last = hours[hours.length - 1] ?? 18;
   for (const b of blocks) {
-    first = Math.min(first, b.start.getHours());
+    first = Math.min(first, clock(b.start, tz).hour);
     // The last row is the hour the block ends in; an end on the hour is
     // already covered by the row before it.
-    const lastRow = b.end.getMinutes() > 0 ? b.end.getHours() : b.end.getHours() - 1;
+    const end = clock(b.end, tz);
+    const lastRow = end.minute > 0 ? end.hour : end.hour - 1;
     last = Math.max(last, Math.min(lastRow, 23));
   }
   const out: number[] = [];
@@ -95,19 +105,22 @@ export function visibleHours(hours: number[], blocks: Timed<unknown>[]): number[
 }
 
 // The slot a click at `offsetY` pixels into a column means, rounded down
-// to the quarter hour, as a local Date on `ymd`.
-export function slotAt(ymd: string, offsetY: number, firstHour: number, hourHeight = HOUR_HEIGHT): Date {
+// to the quarter hour, on `ymd` in `tz`.
+export function slotAt(ymd: string, offsetY: number, firstHour: number, hourHeight = HOUR_HEIGHT, tz?: string): Date {
   const quarters = Math.max(0, Math.floor((offsetY / hourHeight) * 4));
+  const hour = firstHour + Math.floor(quarters / 4);
+  const minute = (quarters % 4) * 15;
+  if (tz) return instant(ymd, hour, minute, tz);
   const [y, m, d] = ymd.split("-").map(Number);
-  return new Date(y, m - 1, d, firstHour + Math.floor(quarters / 4), (quarters % 4) * 15);
+  return new Date(y, m - 1, d, hour, minute);
 }
 
 // The span a drag from `fromY` to `toY` pixels covers in a column, in either
 // direction: from the quarter hour under the higher point to the end of the
 // quarter hour under the lower one, so it is never empty.
-export function slotRange(ymd: string, fromY: number, toY: number, firstHour: number, hourHeight = HOUR_HEIGHT): { start: Date; end: Date } {
-  const start = slotAt(ymd, Math.min(fromY, toY), firstHour, hourHeight);
-  const last = slotAt(ymd, Math.max(fromY, toY), firstHour, hourHeight);
+export function slotRange(ymd: string, fromY: number, toY: number, firstHour: number, hourHeight = HOUR_HEIGHT, tz?: string): { start: Date; end: Date } {
+  const start = slotAt(ymd, Math.min(fromY, toY), firstHour, hourHeight, tz);
+  const last = slotAt(ymd, Math.max(fromY, toY), firstHour, hourHeight, tz);
   return { start, end: new Date(last.getTime() + 15 * 60000) };
 }
 
@@ -118,15 +131,20 @@ export function slotRange(ymd: string, fromY: number, toY: number, firstHour: nu
 export function parsedEventTimes(
   p: { scheduled_at: string | null; due_on: string | null; duration_minutes: number | null },
   start: Date,
-  end: Date
+  end: Date,
+  tz?: string
 ): { start: Date; end: Date } | null {
   const current = end.getTime() - start.getTime();
   const length = p.duration_minutes ? p.duration_minutes * 60000 : current > 0 ? current : 3600000;
   let at: Date;
   if (p.scheduled_at) at = new Date(p.scheduled_at);
   else if (p.due_on) {
-    const [y, m, d] = p.due_on.split("-").map(Number);
-    at = new Date(y, m - 1, d, start.getHours(), start.getMinutes());
+    const { hour, minute } = clock(start, tz);
+    if (tz) at = instant(p.due_on, hour, minute, tz);
+    else {
+      const [y, m, d] = p.due_on.split("-").map(Number);
+      at = new Date(y, m - 1, d, hour, minute);
+    }
   } else if (p.duration_minutes) at = start;
   else return null;
   return { start: at, end: new Date(at.getTime() + length) };

@@ -1892,6 +1892,9 @@ span.ai-due { cursor: default; line-height: 22px; }
 .calendar-page > header { flex: none; }
 .calendar-page > header.compact { flex-wrap: nowrap; }
 .calendar-page > header.compact h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.calendar-page > header .zone { max-width: 11em; }
+.calendar-page > header.compact .zone { max-width: 7em; }
+.event-editor .zone { min-height: 28px; padding: 0 6px; font-size: 13px; width: auto; max-width: 14em; }
 .calendar-page > .empty { flex: none; }
 .calendar-page .week-wrap { flex: 1; min-height: 120px; overflow: hidden auto; border: 1px solid var(--line); border-radius: var(--radius-lg); }
 .calendar-page .week { border: 0; border-radius: 0; overflow: visible; }

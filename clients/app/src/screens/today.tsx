@@ -11,7 +11,8 @@ import { TaskRow } from "./tasks";
 import { autoplanSheet } from "./autoplan";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { WIDGETS, widgetByKind, widgetTitle, pickRecord, type WidgetProps } from "./widgets";
-import { taskDay, dayOf } from "../views/task_views";
+import { taskDay } from "../views/task_views";
+import { dayOf } from "../zone";
 import { observeTile, type TileSize } from "~/ui/responsive";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import {
