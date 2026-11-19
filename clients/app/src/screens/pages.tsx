@@ -326,12 +326,23 @@ function PageEditor(props: PageViewProps) {
       return false;
     }
   });
+  // Said before anything is typed, and loads the keys the save as the window
+  // closes relies on.
+  if (!page()?.locked) {
+    props.store.writeBlocked("pages").then((problem) => { if (!disposed) setBlocked(problem ?? ""); });
+  }
+  // Text this device could not save exists only in the editor.
+  const warnUnsaved = (e: BeforeUnloadEvent) => {
+    if (blocked() && state() !== "Saved" && state() !== "") e.preventDefault();
+  };
+  window.addEventListener("beforeunload", warnUnsaved);
   // Closing or reloading the window runs no cleanup, so an edit still on
   // its timer goes to the outbox, which is kept on this device.
   window.addEventListener("pagehide", flush);
   props.store.addEventListener("save-drafts", flush);
   onCleanup(() => {
     window.removeEventListener("pagehide", flush);
+    window.removeEventListener("beforeunload", warnUnsaved);
     props.store.removeEventListener("save-drafts", flush);
     disposed = true;
     flush();
@@ -376,7 +387,7 @@ function PageEditor(props: PageViewProps) {
       <Show when={page()?.locked}>
         <div class="empty">This note is end-to-end encrypted and this device has no key for it. Approve this device under Settings, Account key.</div>
       </Show>
-      <Show when={blocked()}>
+      <Show when={blocked() && !page()?.locked}>
         <p class="form-error" role="alert">{blocked()} <a href="#/settings/account">Open settings</a></p>
       </Show>
       <Show when={page() && store().conflictCopiesOf(page()!)[0]}>

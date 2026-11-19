@@ -694,7 +694,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     // Text of events from connected calendars is never sealed.
     const external = existing?.source != null && existing.source !== "aquamarine";
     const problem = external ? null : await props.store.writeBlocked("calendar_events");
-    setBlocked(problem ?? "");
+    setBlocked(problem ? `Not saved. ${problem}` : "");
     if (problem) { setStatus(""); return false; }
     await parseNow();
     const a = attrs();
