@@ -6,6 +6,8 @@ import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Page, Project, Routine, Task } from "../types";
 import { AiBar } from "./ai_bar";
+import { AnchoredAi, CommandAi, InPlaceAi } from "./ai_layouts";
+import { effectiveAiLayout, savedAiLayout } from "../ai_layout";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { Logo } from "~/ui/logo";
@@ -30,7 +32,7 @@ import { captureDialog, taskSheet } from "./tasks";
 import { taskEditor } from "./task_editor";
 import { viewsScreen } from "./views";
 import { NewWorkspaceDialog } from "./gate";
-import { workspace } from "./workspace";
+import { NARROW, workspace } from "./workspace";
 import { bridgeTaskDrag, draggable } from "../dnd";
 import { activePane, listKey } from "../keys";
 import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
@@ -103,9 +105,19 @@ export function Shell(props: { store: Store }) {
   const [menuOpen, setMenuOpen] = createSignal(false);
   const [newWorkspaceOpen, setNewWorkspaceOpen] = createSignal(false);
   const [paletteOpen, setPaletteOpen] = createSignal(false);
+  // The docked bar and the command box open and close; the other layouts
+  // are always there and only take focus.
   const [aiOpen, setAiOpen] = createSignal(false);
+  const narrowQuery = window.matchMedia?.(NARROW);
+  const [narrow, setNarrow] = createSignal(!!narrowQuery?.matches);
+  const onNarrow = () => setNarrow(!!narrowQuery?.matches);
+  narrowQuery?.addEventListener("change", onNarrow);
+  onCleanup(() => narrowQuery?.removeEventListener("change", onNarrow));
+  const aiLayout = createMemo(() => effectiveAiLayout(savedAiLayout(), narrow()));
+  createEffect(on(aiLayout, () => setAiOpen(false), { defer: true }));
+  const opens = () => aiLayout() === "docked" || aiLayout() === "command";
   let focusAi: (() => void) | undefined;
-  const openAi = () => { if (aiOpen()) focusAi?.(); else setAiOpen(true); };
+  const openAi = () => { if (aiOpen() || !opens()) focusAi?.(); else setAiOpen(true); };
   const [notifOpen, setNotifOpen] = createSignal(false);
   // The sidebar as a drawer over the content, on narrow screens.
   const [drawer, setDrawer] = createSignal(false);
@@ -217,12 +229,12 @@ export function Shell(props: { store: Store }) {
     if (mod && e.key.toLowerCase() === "j" && s.aiEnabled) {
       e.preventDefault();
       // From inside the bar it folds away; from the screen it opens or takes focus.
-      if (aiOpen() && (e.target as Element | null)?.closest?.(".ai-bar")) setAiOpen(false);
+      if (aiOpen() && (e.target as Element | null)?.closest?.("[data-ai-ui]")) setAiOpen(false);
       else openAi();
       return;
     }
-    // Typing in the bar is not a screen shortcut.
-    if ((e.target as Element | null)?.closest?.(".ai-bar")) return;
+    // Typing to the AI is not a screen shortcut.
+    if ((e.target as Element | null)?.closest?.("[data-ai-ui]")) return;
     if (screen?.shortcut?.(e)) return;
     if (ws.shortcut(e)) return;
     if (listKey(e, activePane(ws.main), { focusTask: (id) => attempt(async () => { await s.startFocus(id); nav.go("focus"); }) })) return;
@@ -462,8 +474,14 @@ export function Shell(props: { store: Store }) {
         </div>
       </aside>
       <main class="content">{ws.el}</main>
-      <Show when={aiOpen() && store().aiEnabled}>
+      <Show when={aiOpen() && store().aiEnabled && aiLayout() === "docked"}>
         <AiBar store={s} nav={nav} route={route} onClose={() => setAiOpen(false)} register={(focus) => (focusAi = focus)} />
+      </Show>
+      <Show when={store().aiEnabled && aiLayout() === "anchored"}>
+        <AnchoredAi store={s} nav={nav} route={route} register={(focus) => (focusAi = focus)} />
+      </Show>
+      <Show when={store().aiEnabled && aiLayout() === "command"}>
+        <CommandAi store={s} nav={nav} route={route} open={aiOpen()} onOpen={() => setAiOpen(true)} onClose={() => setAiOpen(false)} register={(focus) => (focusAi = focus)} />
       </Show>
       <footer class="status">
         <button class={store().offline ? "sync offline" : store().error ? "sync error" : "sync"} onClick={() => s.refresh()} title={`${store().error || "Sync now"}\n${versionsTitle()}`}>
@@ -474,10 +492,13 @@ export function Shell(props: { store: Store }) {
           <a href="#/settings/about" class="update" title={versionsTitle()}><span class="dot" aria-hidden="true" />Update available</a>
         </Show>
         <span class="spacer" />
-        <Show when={!aiOpen() && store().aiEnabled && (store().ai.busy || store().ai.proposals.length)}>
-          <button type="button" class="ai-pill" title="Show the AI bar (Ctrl J)" onClick={() => setAiOpen(true)}>
+        <Show when={store().aiEnabled && aiLayout() === "inplace"}>
+          <InPlaceAi store={s} nav={nav} route={route} register={(focus) => (focusAi = focus)} />
+        </Show>
+        <Show when={opens() && !aiOpen() && store().aiEnabled && (store().ai.working || store().ai.proposals.length)}>
+          <button type="button" class="ai-pill" title="Show the AI (Ctrl J)" onClick={() => setAiOpen(true)}>
             <Sparkles size={12} />
-            {store().ai.busy ? "Working…" : `${store().ai.proposals.length} pending`}
+            {store().ai.working ? "Working…" : `${store().ai.proposals.length} pending`}
           </button>
         </Show>
         <Show when={store().runningFocus}>{(f) => (

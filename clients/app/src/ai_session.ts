@@ -17,18 +17,46 @@ export interface Bulk {
 // The server decides at most this many changes per batch request.
 const BATCH = 100;
 
-// The AI conversation and the changes it proposed, kept apart from the bar
-// that shows them: closing the bar leaves its proposals on the screens
-// they change. After a reload the conversation starts over, and the
-// proposals still waiting come back from the server.
+// One conversation. A thread started by dragging onto something keeps
+// what it was dropped on: the context sent with each of its messages, a
+// label for it, and how to find that element again to point at it.
+export interface Thread {
+  id: string;
+  runs: AiRun[];
+  busy: boolean;
+  error: string | null;
+  context?: AiContext;
+  label?: string;
+  anchor?: string;
+  route?: string;
+  parent?: string;
+}
+
+export interface Branch { context?: AiContext; label?: string; anchor?: string; route?: string; parent?: string }
+
+let threadCount = 0;
+const newThread = (from: Partial<Thread> = {}): Thread => ({ id: `t${++threadCount}`, runs: [], busy: false, error: null, ...from });
+
+// The AI conversations and the changes they proposed, kept apart from what
+// shows them: closing a thread leaves its proposals on the screens they
+// change. After a reload the conversations start over, and the proposals
+// still waiting come back from the server. Thread objects keep their
+// identity while open, so views keyed on them keep their own state.
 export class AiSession {
-  runs: AiRun[] = [];
+  threads: Thread[] = [newThread()];
+  active = this.threads[0].id;
   // Every action seen in this session, newest state, oldest first.
   actions = new Map<string, AiAction>();
-  busy = false;
-  error: string | null = null;
 
   constructor(private store: Store) {}
+
+  get thread(): Thread { return this.threads.find((t) => t.id === this.active) || this.threads[0]; }
+  get runs(): AiRun[] { return this.thread.runs; }
+  get busy(): boolean { return this.thread.busy; }
+  get error(): string | null { return this.thread.error; }
+  // Whether any thread is waiting on the model.
+  get working(): boolean { return this.threads.some((t) => t.busy); }
+  find(id: string | undefined): Thread | undefined { return this.threads.find((t) => t.id === id); }
 
   // Undecided workspace changes; another service's actions stay in the bar.
   get proposals(): AiAction[] { return [...this.actions.values()].filter((a) => a.status === "proposed" && !a.remote); }
@@ -36,10 +64,34 @@ export class AiSession {
   get undoable(): AiAction[] { return [...this.actions.values()].filter((a) => a.status === "applied" && a.undoable && !a.remote); }
   latest(action: AiAction) { return this.actions.get(action.id) || action; }
 
-  private put(run: AiRun) {
-    const i = this.runs.findIndex((r) => r.id === run.id);
-    this.runs = i < 0 ? [...this.runs, run] : this.runs.map((r, n) => (n === i ? run : r));
+  private put(thread: Thread, run: AiRun) {
+    const i = thread.runs.findIndex((r) => r.id === run.id);
+    thread.runs = i < 0 ? [...thread.runs, run] : thread.runs.map((r, n) => (n === i ? run : r));
     for (const action of run.actions) this.actions.set(action.id, action);
+    this.store.changed();
+  }
+
+  // A new thread about what the user dropped onto, made the active one.
+  branch(from: Branch = {}): Thread {
+    const thread = newThread(from);
+    this.threads = [...this.threads.filter((t) => t.runs.length || t.busy), thread];
+    this.active = thread.id;
+    this.store.changed();
+    return thread;
+  }
+
+  focus(id: string) {
+    if (this.active === id || !this.find(id)) return;
+    this.active = id;
+    this.store.changed();
+  }
+
+  // Closes a thread; its waiting changes keep showing in place. Branches
+  // of it stay open on their own.
+  close(id: string) {
+    const rest = this.threads.filter((t) => t.id !== id);
+    this.threads = rest.length ? rest : [newThread()];
+    if (!this.find(this.active)) this.active = this.threads.at(-1)!.id;
     this.store.changed();
   }
 
@@ -57,31 +109,34 @@ export class AiSession {
     this.store.changed();
   }
 
-  // Starts a run and answers once the server has it; the run is then
-  // polled until it ends, whether or not the bar stays open.
-  async ask(prompt: string, context: AiContext): Promise<boolean> {
-    if (this.busy) return false;
+  // Starts a run in a thread, the active one unless named, and answers
+  // once the server has it; the run is then polled until it ends, whether
+  // or not anything shows the thread. A branch sends what it was dropped
+  // on along with the screen's own context.
+  async ask(prompt: string, context: AiContext, threadId?: string): Promise<boolean> {
+    const thread = this.find(threadId) || this.thread;
+    if (thread.busy) return false;
     const generation = this.store.generation;
-    this.busy = true;
-    this.error = null;
+    thread.busy = true;
+    thread.error = null;
     this.store.changed();
     let run: AiRun;
     try {
-      run = await this.store.api.aiRun(prompt, context, this.runs.at(-1)?.conversation_id);
+      run = await this.store.api.aiRun(prompt, mergeContext(thread.context, context), thread.runs.at(-1)?.conversation_id);
     } catch (e) {
       if (this.store.stale(generation)) return false;
-      this.busy = false;
-      this.error = (e as Error).message;
+      thread.busy = false;
+      thread.error = (e as Error).message;
       this.store.changed();
       return false;
     }
     if (this.store.stale(generation)) return false;
-    this.put(run);
-    void this.poll(run, generation);
+    this.put(thread, run);
+    void this.poll(thread, run, generation);
     return true;
   }
 
-  private async poll(run: AiRun, generation: number) {
+  private async poll(thread: Thread, run: AiRun, generation: number) {
     try {
       // Checked quickly once, then every second.
       for (let delay = 300; run.status === "running"; delay = 1000) {
@@ -89,14 +144,14 @@ export class AiSession {
         if (this.store.stale(generation)) return;
         run = await this.store.api.aiRunStatus(run.id);
         if (this.store.stale(generation)) return;
-        this.put(run);
+        this.put(thread, run);
       }
-      await this.refreshReplaced(run, generation);
+      await this.refreshReplaced(thread, run, generation);
     } catch (e) {
-      if (!this.store.stale(generation)) this.error = (e as Error).message;
+      if (!this.store.stale(generation)) thread.error = (e as Error).message;
     } finally {
       if (!this.store.stale(generation)) {
-        this.busy = false;
+        thread.busy = false;
         this.store.changed();
       }
     }
@@ -104,9 +159,9 @@ export class AiSession {
 
   // A run's proposal can replace one still waiting from an earlier run of
   // the conversation; the earlier runs are fetched again to show that.
-  private async refreshReplaced(run: AiRun, generation: number) {
+  private async refreshReplaced(thread: Thread, run: AiRun, generation: number) {
     if (!run.actions.length) return;
-    const waiting = this.runs.some((r) => r.id !== run.id && r.actions.some((a) => this.latest(a).status === "proposed"));
+    const waiting = thread.runs.some((r) => r.id !== run.id && r.actions.some((a) => this.latest(a).status === "proposed"));
     if (!waiting) return;
     let all: AiRun[];
     try {
@@ -116,7 +171,7 @@ export class AiSession {
       return;
     }
     if (this.store.stale(generation)) return;
-    for (const r of all) if (r.id !== run.id && this.runs.some((x) => x.id === r.id)) this.put(r);
+    for (const r of all) if (r.id !== run.id && thread.runs.some((x) => x.id === r.id)) this.put(thread, r);
   }
 
   // Accepts, skips or undoes one change, then fetches what it changed.
@@ -225,23 +280,42 @@ export class AiSession {
     }
   }
 
-  // A new conversation; changes still waiting keep showing in place.
-  restart() {
-    this.runs = [];
-    this.error = null;
-    for (const [id, action] of this.actions) if (action.status !== "proposed") this.actions.delete(id);
-    for (const [key, bulk] of this.bulks) if (!bulk.running) this.bulks.delete(key);
+  // A new conversation in place of a thread's; changes still waiting keep
+  // showing in place, and other threads keep theirs and their Undo.
+  restart(threadId?: string) {
+    const thread = this.find(threadId) || this.thread;
+    const otherRuns = this.threads.filter((t) => t !== thread).flatMap((t) => t.runs);
+    const others = new Set(otherRuns.flatMap((r) => r.actions.map((a) => a.id)));
+    for (const run of thread.runs) for (const a of run.actions) if (!others.has(a.id) && this.latest(a).status !== "proposed") this.actions.delete(a.id);
+    // Screen bulks and this thread's go; another thread's groups keep theirs.
+    const kept = otherRuns.map((r) => `${r.id}:`);
+    for (const [key, bulk] of this.bulks) if (!bulk.running && !kept.some((p) => key.startsWith(p))) this.bulks.delete(key);
+    thread.runs = [];
+    thread.error = null;
     this.store.changed();
   }
 
   clear() {
-    this.runs = [];
+    this.threads = [newThread()];
+    this.active = this.threads[0].id;
     this.loaded = false;
     this.actions.clear();
     this.bulks.clear();
-    this.busy = false;
-    this.error = null;
   }
+}
+
+// A branch's own context with the screen's laid over it: ids are joined,
+// and the screen's selection, if any, comes after what was dropped on.
+function mergeContext(base: AiContext | undefined, now: AiContext): AiContext {
+  if (!base) return now;
+  const out: AiContext = { ...now, ...base };
+  for (const key of ["task_ids", "event_ids", "page_ids"] as const) {
+    const ids = [...new Set([...(base[key] || []), ...(now[key] || [])])];
+    if (ids.length) out[key] = ids;
+  }
+  const selection = [base.selection, now.selection].filter(Boolean).join("\n\n");
+  if (selection) out.selection = selection;
+  return out;
 }
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : null);

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach, vi } from "vitest";
+import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
@@ -51,8 +51,11 @@ function aiServer(servers: any[] = [], done: Record<string, unknown> = {}, provi
   return { server, ai, fetch, settings };
 }
 
+// These cover the docked bar; the other layouts are in ai_layouts.test.tsx.
+beforeEach(() => localStorage.setItem("aquamarine.ai_layout", "docked"));
 afterEach(() => {
   cleanup();
+  localStorage.removeItem("aquamarine.ai_layout");
   document.getElementById("note")?.remove();
   location.hash = "";
 });

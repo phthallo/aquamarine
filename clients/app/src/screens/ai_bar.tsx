@@ -42,7 +42,7 @@ export function collectContext(route: string, withSelection: boolean, doc: Docum
   return context;
 }
 
-function describe(context: AiContext) {
+export function describe(context: AiContext) {
   const count = (n: number | undefined, one: string) => (n ? `${n} ${one}${n === 1 ? "" : "s"}` : null);
   return [
     context.selection ? "selected text" : null,
@@ -364,7 +364,7 @@ function Records(props: { store: Store; nav: Navigate; block: RecordsBlock }) {
 // show only under the latest answer. A run from before answers had blocks
 // shows its reply and changes. A block type this client does not know
 // shows its text, if it has any.
-function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other: () => void }) {
+export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other: () => void }) {
   const blocks = (): AiBlock[] => {
     const run = props.run;
     let list: AiBlock[] = run.blocks?.length ? [...run.blocks] : run.reply ? [{ type: "text", text: run.reply }] : [];
@@ -469,7 +469,7 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
   props.register?.(() => input?.focus());
 
   return (
-    <section class="ai-bar" aria-label="Ask AI" ref={bar} onKeyDown={keydown}>
+    <section class="ai-bar" data-ai-ui aria-label="Ask AI" ref={bar} onKeyDown={keydown}>
       <Show when={runs().length}>
         <div class="ai-thread" ref={thread}>
           <For each={runs()}>{(run) => (

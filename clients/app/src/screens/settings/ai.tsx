@@ -9,6 +9,14 @@ import { LoadState, Row, useLoad } from "./row";
 import { AiHistory } from "./ai_history";
 import { aiEndpoints, aiEndpointsChanged, endpointsSentence, notesSealed, saveAiSuggestions, saveAutonomy, savedAiHosts, savedAiSuggestions, savedAutonomy, saveSuggestions, suggestionsOn, mistakeChecksOn, saveMistakeChecks } from "../../suggest_setting";
 import { POLICY_KINDS, type Autonomy, type PolicyKind } from "../../suggest_policy";
+import { AI_LAYOUTS, saveAiLayout, savedAiLayout, type AiLayout } from "../../ai_layout";
+
+const LAYOUT_HINT: Record<AiLayout, string> = {
+  anchored: "Answers float beside what they changed, with lines to each change. Drag + onto anything to ask about it. Set per device; narrow windows use the command box.",
+  inplace: "Ask from the status bar. Changes show only where they land; answers open above the bar when there is something to read. Set per device.",
+  command: "Ctrl+J opens a box over the screen. Changes close it and leave a short notice with Accept all and Undo. Set per device.",
+  docked: "The conversation docks under the screen. Set per device."
+};
 
 const SERVER_STATUS: Record<AiServer["status"], string> = {
   ready: "Ready",
@@ -38,8 +46,13 @@ export function AiSettingsPanel(props: { store: Store }) {
     <Show when={state()} fallback={<div class="group"><LoadState error={error()} retry={load} /></div>}>{(s) => (
       <>
         <div class="group">
-          <Row label="Use AI" hint="Ctrl+J opens the AI bar. Ctrl+Shift+J sends the selected text and items with the question. Changes are proposed for you to accept.">
+          <Row label="Use AI" hint="Ctrl+J opens the AI. Ctrl+Shift+J sends the selected text and items with the question. Changes are proposed for you to accept.">
             <input type="checkbox" role="switch" aria-label="Use AI" checked={s().ai_enabled} onChange={(e) => toggle(e.currentTarget.checked)} />
+          </Row>
+          <Row label="Layout" hint={LAYOUT_HINT[savedAiLayout()]}>
+            <select aria-label="AI layout" value={savedAiLayout()} onChange={(e) => saveAiLayout(e.currentTarget.value as AiLayout)}>
+              <For each={AI_LAYOUTS}>{([value, label]) => <option value={value}>{label}</option>}</For>
+            </select>
           </Row>
           <WritingSuggestions store={props.store} />
           <AiWritingSuggestions store={props.store} enabled={s().ai_enabled} settings={s()} />
