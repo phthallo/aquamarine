@@ -687,6 +687,8 @@ export interface AiContext {
   task_ids?: string[];
   event_ids?: string[];
   page_ids?: string[];
+  // The zone the calendar on screen shows; the run uses it over the workspace's.
+  timezone?: string;
 }
 
 export interface TagUse {

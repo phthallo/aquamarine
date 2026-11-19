@@ -112,7 +112,10 @@ describe("AI changes in place", () => {
   it("draws a proposed event dashed on the calendar and adds it on accept", async () => {
     const day = isoDate(new Date());
     const event = { title: "Dentist", starts_at: new Date(`${day}T10:00:00`).toISOString(), ends_at: new Date(`${day}T11:00:00`).toISOString() };
-    const { server, store } = await ask("calendar", [{ id: "a1", tool: "events_create", summary: "Add event “Dentist”", arguments: event }], { server: { today: day } });
+    const { server, store, ai } = await ask("calendar", [{ id: "a1", tool: "events_create", summary: "Add event “Dentist”", arguments: event }], { server: { today: day } });
+    // With no workspace zone, the calendar shows the device's, and the run reads times in it.
+    const sent = ai.requests.find((r) => r.path === "/ai/runs" && r.method === "POST")!;
+    expect(sent.body.context.timezone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
 
     const block = content().querySelector<HTMLElement>(`.col[data-date="${day}"] .block.ai-pending`)!;
     expect(block.textContent).toContain("Dentist");

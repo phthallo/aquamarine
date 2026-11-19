@@ -1,5 +1,13 @@
 // Wall clocks in an IANA timezone. An unset tz means the browser's own.
 
+// The zone an open calendar shows its times in, so a request made beside it
+// reads and writes times in that zone too.
+let shown: string | undefined;
+export const calendarZone = () => shown;
+export function showCalendarZone(tz: string | undefined) {
+  shown = tz;
+}
+
 export function validTimezone(tz?: string | null) {
   if (!tz) return undefined;
   try {

@@ -251,8 +251,13 @@ async fn drive(
         preferences: account.try_get("preferences")?,
         onboarded_at: account.try_get("onboarded_at")?,
     };
-    let timezone = preferences::get(&account.preferences, "timezone")
-        .as_str()
+    let workspace_zone = preferences::get(&account.preferences, "timezone");
+    let timezone = run
+        .context
+        .get("timezone")
+        .and_then(Value::as_str)
+        .filter(|z| z.parse::<chrono_tz::Tz>().is_ok())
+        .or_else(|| workspace_zone.as_str())
         .unwrap_or("UTC")
         .to_string();
     let ws = Ws::new(&account, time::zone(&timezone));

@@ -9,6 +9,7 @@ import { fmtDay, fmtTime, isoDate, parseTime } from "../format";
 import { acceptVerb, groupActions, itemLabel, pastOf, pastOfAll, pendingTask, targetOf, type Group, type Verb } from "../ai_session";
 import { BulkStatus, marks, revealOnScreen } from "./ai_inline";
 import { todayDate } from "./tasks";
+import { calendarZone } from "../zone";
 
 const SELECTION_LIMIT = 8000;
 const REFS_LIMIT = 20;
@@ -21,6 +22,8 @@ export function collectContext(route: string, withSelection: boolean, doc: Docum
   const context: AiContext = { screen: head };
   if (head === "page" && id) context.page_id = id;
   if (head === "ext" && id) context.extension_id = id;
+  const zone = head === "calendar" ? calendarZone() : undefined;
+  if (zone) context.timezone = zone;
   if (!withSelection) return context;
 
   const selection = doc.getSelection();
