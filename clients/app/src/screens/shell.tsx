@@ -7,6 +7,7 @@ import type { Store } from "../store";
 import type { Page, Project, Routine, Task } from "../types";
 import { AiBar } from "./ai_bar";
 import { AnchoredAi, CommandAi, InPlaceAi } from "./ai_layouts";
+import { ProposalBar } from "./ai_inline";
 import { effectiveAiLayout, savedAiLayout } from "../ai_layout";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
@@ -117,7 +118,20 @@ export function Shell(props: { store: Store }) {
   createEffect(on(aiLayout, () => setAiOpen(false), { defer: true }));
   const opens = () => aiLayout() === "docked" || aiLayout() === "command";
   let focusAi: (() => void) | undefined;
-  const openAi = () => { if (aiOpen() || !opens()) focusAi?.(); else setAiOpen(true); };
+  let focusBar: (() => void) | undefined;
+  const openAi = () => {
+    if (aiOpen() && aiLayout() === "anchored") focusBar?.();
+    else if (aiOpen() || !opens()) focusAi?.();
+    else setAiOpen(true);
+  };
+  // The thread a card was opened in full on; the bar closes with it.
+  const [expanded, setExpanded] = createSignal<string>();
+  const expand = (id: string) => { setExpanded(id); setAiOpen(true); };
+  createEffect(() => {
+    store();
+    const id = expanded();
+    if (id && aiOpen() && aiLayout() === "anchored" && !s.ai.find(id)) setAiOpen(false);
+  });
   const [notifOpen, setNotifOpen] = createSignal(false);
   // The sidebar as a drawer over the content, on narrow screens.
   const [drawer, setDrawer] = createSignal(false);
@@ -476,10 +490,11 @@ export function Shell(props: { store: Store }) {
       <main class="content">{ws.el}</main>
       {/* Docked, or a card opened in full from the beside-changes layout. */}
       <Show when={aiOpen() && store().aiEnabled && (aiLayout() === "docked" || aiLayout() === "anchored")}>
-        <AiBar store={s} nav={nav} route={route} onClose={() => setAiOpen(false)} register={(focus) => { if (aiLayout() === "docked") focusAi = focus; }} />
+        <AiBar store={s} nav={nav} route={route} onClose={() => setAiOpen(false)} thread={aiLayout() === "anchored" ? expanded() : undefined}
+          register={(focus) => { if (aiLayout() === "docked") focusAi = focus; else focusBar = focus; }} />
       </Show>
       <Show when={store().aiEnabled && aiLayout() === "anchored"}>
-        <AnchoredAi store={s} nav={nav} route={route} register={(focus) => (focusAi = focus)} onExpand={() => setAiOpen(true)} />
+        <AnchoredAi store={s} nav={nav} route={route} register={(focus) => (focusAi = focus)} onExpand={expand} chatOpen={aiOpen()} />
       </Show>
       <Show when={store().aiEnabled && aiLayout() === "command"}>
         <CommandAi store={s} nav={nav} route={route} open={aiOpen()} onOpen={() => setAiOpen(true)} onClose={() => setAiOpen(false)} register={(focus) => (focusAi = focus)} />
@@ -495,6 +510,10 @@ export function Shell(props: { store: Store }) {
         <span class="spacer" />
         <Show when={store().aiEnabled && aiLayout() === "inplace"}>
           <InPlaceAi store={s} nav={nav} route={route} register={(focus) => (focusAi = focus)} />
+        </Show>
+        {/* Cards close; the changes they proposed still wait on the screens. */}
+        <Show when={store().aiEnabled && aiLayout() === "anchored"}>
+          <div class="ai-status-ask" data-ai-ui><ProposalBar store={s} bulkKey="status" actions={store().ai.proposals} /></div>
         </Show>
         <Show when={opens() && !aiOpen() && store().aiEnabled && (store().ai.working || store().ai.proposals.length)}>
           <button type="button" class="ai-pill" title="Show the AI (Ctrl J)" onClick={() => setAiOpen(true)}>

@@ -22,6 +22,8 @@ const ANCHORS = ".content, .sidebar, aside, footer, body";
 
 const squash = (s: string | null | undefined) => (s || "").replace(/\s+/g, " ").trim();
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
+// A selector matching an attribute's exact value, whatever it contains.
+export const attrIs = (name: string, value: string) => `[${name}="${value.replace(/["\\]/g, "\\$&")}"]`;
 
 function labelOf(el: Element) {
   return squash(el.getAttribute("aria-label")) || squash(el.querySelector(".title, h1, h2, h3, .name")?.textContent) || squash(el.textContent);
@@ -54,7 +56,7 @@ export function contextAt(target: Element | null, fallbackRoute: string): Pointe
     const key = kind === "task" ? "task_ids" : kind === "event" ? "event_ids" : kind === "page" ? "page_ids" : null;
     if (key && id) {
       context[key] = [id];
-      return { context, label: cut(labelOf(ref), LABEL_LIMIT) || kind, el: ref, anchor: `[data-ref="${ref.dataset.ref}"]`, route };
+      return { context, label: cut(labelOf(ref), LABEL_LIMIT) || kind, el: ref, anchor: attrIs("data-ref", ref.dataset.ref!), route };
     }
   }
 
@@ -62,7 +64,7 @@ export function contextAt(target: Element | null, fallbackRoute: string): Pointe
   if (day?.dataset.date) {
     const date = day.dataset.date;
     context.selection = `The day ${date} (${dayName(date)})`;
-    return { context, label: dayLabel(date), el: day, anchor: `[data-date="${date}"]`, route };
+    return { context, label: dayLabel(date), el: day, anchor: attrIs("data-date", date), route };
   }
 
   if (el.tagName === "IFRAME") return { context, label: squash(el.getAttribute("title")) || "This view", el, route };

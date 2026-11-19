@@ -418,9 +418,11 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
 // usable while a run works and while its changes wait. Each message after
 // the first replies to the one before. Escape folds it to the count in the
 // status bar; changes keep showing on the screens they change.
-export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">; route: () => string; onClose: () => void; register?: (focus: () => void) => void }) {
+// `thread` keeps the bar on one thread, such as a card opened in full;
+// without it the bar follows the active one.
+export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">; route: () => string; onClose: () => void; register?: (focus: () => void) => void; thread?: string }) {
   const store = useStore(props.store);
-  const ai = () => store().ai;
+  const ai = () => (store(), props.store.ai.find(props.thread) || props.store.ai.thread);
   const [prompt, setPrompt] = createSignal("");
   const [context, setContext] = createSignal<AiContext>(collectContext(props.route(), true));
   let input!: HTMLTextAreaElement;
@@ -450,7 +452,7 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
   async function send(text: string, typed = false) {
     text = text.trim();
     if (!text || ai().busy) return;
-    if (await props.store.ai.ask(text, context()) && typed) setPrompt("");
+    if (await props.store.ai.ask(text, context(), ai().id) && typed) setPrompt("");
     if (!typed) input.focus();
   }
   const last = () => runs().at(-1);
@@ -495,7 +497,7 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
       <div class="ai-context">
         <span class="with" title={describe(context())}>{describe(context()) ? `With ${describe(context())}` : "No selection"}</span>
         <Show when={ai().busy}><span class="ai-busy">Working…</span></Show>
-        <Show when={runs().length && !ai().busy}><button type="button" class="ai-link" onClick={() => { props.store.ai.restart(); input.focus(); }}>New conversation</button></Show>
+        <Show when={runs().length && !ai().busy}><button type="button" class="ai-link" onClick={() => { props.store.ai.restart(ai().id); input.focus(); }}>New conversation</button></Show>
         <button type="button" class="ai-link" title="Every past conversation" onClick={() => props.nav.go("settings/ai")}>History</button>
         <button type="button" class="ai-link" title="Hide (Esc)" onClick={props.onClose}>Hide</button>
       </div>

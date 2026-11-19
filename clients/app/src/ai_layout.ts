@@ -33,7 +33,8 @@ export function saveAiLayout(layout: AiLayout) {
   setVersion((v) => v + 1);
 }
 
-// Floating cards need room; a narrow window gets the command box instead.
+// Floating cards and a status-bar line need room; a narrow window gets the
+// command box instead.
 export function effectiveAiLayout(layout: AiLayout, narrow: boolean): AiLayout {
-  return layout === "anchored" && narrow ? "command" : layout;
+  return (layout === "anchored" || layout === "inplace") && narrow ? "command" : layout;
 }

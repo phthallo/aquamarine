@@ -13,7 +13,7 @@ import { AI_LAYOUTS, saveAiLayout, savedAiLayout, type AiLayout } from "../../ai
 
 const LAYOUT_HINT: Record<AiLayout, string> = {
   anchored: "Answers float beside what they changed, with lines to each change. Drag + onto anything to ask about it. Set per device; narrow windows use the command box.",
-  inplace: "Ask from the status bar. Changes show only where they land; answers open above the bar when there is something to read. Set per device.",
+  inplace: "Ask from the status bar. Changes show only where they land; answers open above the bar when there is something to read. Set per device; narrow windows use the command box.",
   command: "Ctrl+J opens a box over the screen. Changes close it and leave a short notice with Accept all and Undo. Set per device.",
   docked: "The conversation docks under the screen. Set per device."
 };

@@ -37,11 +37,16 @@ export interface Branch { context?: AiContext; label?: string; anchor?: string; 
 let threadCount = 0;
 const newThread = (from: Partial<Thread> = {}): Thread => ({ id: `t${++threadCount}`, runs: [], busy: false, error: null, ...from });
 
+// A thread worth keeping on screen: it has messages, is waiting, failed, or
+// was started about something.
+export const hasContent = (t: Thread) => !!(t.runs.length || t.busy || t.error || t.label);
+
 // The AI conversations and the changes they proposed, kept apart from what
 // shows them: closing a thread leaves its proposals on the screens they
 // change. After a reload the conversations start over, and the proposals
 // still waiting come back from the server. Thread objects keep their
-// identity while open, so views keyed on them keep their own state.
+// identity until closed or restarted, so views keyed on them keep their own
+// state.
 export class AiSession {
   threads: Thread[] = [newThread()];
   active = this.threads[0].id;
@@ -74,7 +79,7 @@ export class AiSession {
   // A new thread about what the user dropped onto, made the active one.
   branch(from: Branch = {}): Thread {
     const thread = newThread(from);
-    this.threads = [...this.threads.filter((t) => t.runs.length || t.busy), thread];
+    this.threads = [...this.threads.filter(hasContent), thread];
     this.active = thread.id;
     this.store.changed();
     return thread;
@@ -281,7 +286,9 @@ export class AiSession {
   }
 
   // A new conversation in place of a thread's; changes still waiting keep
-  // showing in place, and other threads keep theirs and their Undo.
+  // showing in place, and other threads keep theirs and their Undo. The
+  // thread is replaced under the same id, so a run still being polled lands
+  // in the old object and not in the new conversation.
   restart(threadId?: string) {
     const thread = this.find(threadId) || this.thread;
     const otherRuns = this.threads.filter((t) => t !== thread).flatMap((t) => t.runs);
@@ -290,8 +297,9 @@ export class AiSession {
     // Screen bulks and this thread's go; another thread's groups keep theirs.
     const kept = otherRuns.map((r) => `${r.id}:`);
     for (const [key, bulk] of this.bulks) if (!bulk.running && !kept.some((p) => key.startsWith(p))) this.bulks.delete(key);
-    thread.runs = [];
-    thread.error = null;
+    const { id, context, label, anchor, route, parent } = thread;
+    const fresh: Thread = { id, runs: [], busy: false, error: null, context, label, anchor, route, parent };
+    this.threads = this.threads.map((t) => (t === thread ? fresh : t));
     this.store.changed();
   }
 

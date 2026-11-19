@@ -4,11 +4,11 @@ import type { Store } from "../store";
 import type { AiContext, AiRun } from "../types";
 import type { Nav } from "./shell";
 import type { Thread } from "../ai_session";
-import { groupLabel, pastOfAll } from "../ai_session";
+import { groupLabel, hasContent, pastOfAll } from "../ai_session";
 import { useStore } from "../solid";
 import { Answer, collectContext, describe } from "./ai_bar";
-import { ProposalBar } from "./ai_inline";
-import { contextAt, type Pointed } from "../point_context";
+import { BulkStatus, ProposalBar } from "./ai_inline";
+import { attrIs, contextAt, type Pointed } from "../point_context";
 
 type Navigate = Pick<Nav, "go" | "task" | "page">;
 interface Common { store: Store; nav: Navigate; route: () => string; register?: (focus: () => void) => void }
@@ -38,10 +38,12 @@ function useScreenContext(route: () => string): Accessor<AiContext> {
   return context;
 }
 
-// One line to type in. Enter sends and clears it once the run starts;
-// Escape is the caller's.
+// One line to type in. Enter sends once, clearing the field straight away;
+// a send that fails puts the text back if nothing new was typed. Escape is
+// the caller's.
 function AskField(props: { placeholder: string; busy: boolean; send: (text: string) => Promise<boolean>; onEscape?: () => void; ref?: (el: HTMLTextAreaElement) => void; label?: string }) {
   const [text, setText] = createSignal("");
+  let sending = false;
   return (
     <textarea
       class="ai-ask"
@@ -57,7 +59,16 @@ function AskField(props: { placeholder: string; busy: boolean; send: (text: stri
         if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
           e.preventDefault();
           const value = text().trim();
-          if (value && !props.busy && await props.send(value)) setText("");
+          if (e.repeat || sending || !value || props.busy) return;
+          sending = true;
+          setText("");
+          try {
+            if (!(await props.send(value)) && !text()) setText(value);
+          } finally {
+            sending = false;
+          }
+        } else if (e.key === "Escape" && e.isComposing) {
+          e.stopPropagation();
         } else if (e.key === "Escape" && props.onEscape) {
           e.preventDefault();
           e.stopPropagation();
@@ -124,16 +135,25 @@ function hasReading(run: AiRun) {
 const CARD_GAP = 28;
 const EDGE = 12;
 const MAX_WIRES = 8;
+// How far the pointer moves before a press on a knob counts as a drag.
+const DRAG_START = 5;
+const NUDGE = 24;
 
-export function AnchoredAi(props: Common & { onExpand: () => void }) {
+type Box = { x: number; y: number; w: number; h: number };
+const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+export function AnchoredAi(props: Common & { onExpand: (thread: string) => void; chatOpen: boolean }) {
   const store = useStore(props.store);
   const ai = () => store().ai;
   const context = useScreenContext(props.route);
   const cards = new Map<string, HTMLElement>();
   const moved = new Map<string, { x: number; y: number }>();
   const anchors = new Map<string, Element>();
-  const shown = () => ai().threads.filter((t) => t.runs.length || t.busy || t.error || t.label);
-  let pill!: HTMLTextAreaElement;
+  // Where each card was last put, and what it was last pointed at.
+  const placed = new Map<string, { x: number; y: number }>();
+  const found = new Map<string, { key: string; els: Element[] }>();
+  const shown = () => ai().threads.filter(hasContent);
+  let pill: HTMLTextAreaElement | undefined;
   let wires!: SVGSVGElement;
   let ghost: SVGPathElement | null = null;
   let dropEl: Element | null = null;
@@ -145,29 +165,36 @@ export function AnchoredAi(props: Common & { onExpand: () => void }) {
   async function ask(text: string) {
     const now = context();
     const ref = now.task_ids?.[0] ? `task:${now.task_ids[0]}` : now.event_ids?.[0] ? `event:${now.event_ids[0]}` : now.page_ids?.[0] ? `page:${now.page_ids[0]}` : null;
-    const thread = props.store.ai.branch({ anchor: ref ? `[data-ref="${ref}"]` : undefined, route: props.route() });
+    const thread = props.store.ai.branch({ anchor: ref ? attrIs("data-ref", ref) : undefined, route: props.route() });
     return props.store.ai.ask(text, now, thread.id);
   }
 
+  // Elements are looked up again only after the store changes or one of
+  // them leaves the page, not every frame.
+  let version = 0;
+  createEffect(on(store, () => version++));
   const targetsOf = (t: Thread): Element[] => {
+    const held = anchors.get(t.id);
+    const key = `${version}|${t.anchor || ""}|${t.runs.map((r) => r.id).join(",")}`;
+    const cached = found.get(t.id);
+    if (cached && cached.key === key && (!held || held.isConnected) && cached.els.every((e) => e.isConnected)) return held?.isConnected ? [held, ...cached.els.filter((e) => e !== held)] : cached.els;
     const content = document.querySelector(".content") || document.body;
     const out: Element[] = [];
-    const held = anchors.get(t.id);
     if (held?.isConnected) out.push(held);
     else if (t.anchor) {
-      const found = [...document.querySelectorAll(t.anchor)].find(outsideAi);
-      if (found) out.push(found);
+      const el = [...document.querySelectorAll(t.anchor)].find(outsideAi);
+      if (el) out.push(el);
     }
-    for (const run of t.runs) for (const a of run.actions) {
-      if (out.length >= MAX_WIRES) break;
-      const el = content.querySelector(`[data-ai-action="${a.id}"]`);
+    outer: for (const run of t.runs) for (const a of run.actions) {
+      if (out.length >= MAX_WIRES) break outer;
+      const el = content.querySelector(attrIs("data-ai-action", a.id));
       if (el && outsideAi(el) && !out.includes(el)) out.push(el);
     }
+    found.set(t.id, { key, els: out.filter((e) => e !== held) });
     return out;
   };
 
-  function place(rects: DOMRect[], w: number, h: number, vw: number, vh: number, free: number) {
-    if (!rects.length) return { x: vw - w - 24 - free * 18, y: vh - h - 96 - free * 18 };
+  function place(rects: DOMRect[], w: number, h: number, vw: number) {
     const u = rects.reduce((a, r) => ({ left: Math.min(a.left, r.left), top: Math.min(a.top, r.top), right: Math.max(a.right, r.right), bottom: Math.max(a.bottom, r.bottom) }), { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity });
     let x = u.right + CARD_GAP, y = u.top - 8;
     if (x + w > vw - EDGE) x = u.left - CARD_GAP - w;
@@ -181,26 +208,54 @@ export function AnchoredAi(props: Common & { onExpand: () => void }) {
   };
 
   // Places every card and draws its lines, each frame while any is open.
+  // Everything is measured first, then written, and only what changed.
   let raf = 0;
+  const drawn = { d: "", dashed: "", dots: "" };
   function frame() {
+    try {
+      layout();
+    } finally {
+      raf = requestAnimationFrame(frame);
+    }
+  }
+  function layout() {
     const vw = window.innerWidth, vh = window.innerHeight;
-    let d = "", dashed = "", dots = "";
-    let free = 0;
-    const boxes = new Map<string, DOMRect>();
-    for (const t of shown()) {
+    const threads = shown();
+    const measured = threads.flatMap((t) => {
       const el = cards.get(t.id);
-      if (!el) continue;
+      if (!el) return [];
       const targets = targetsOf(t);
       const rects = targets.map((e) => e.getBoundingClientRect()).filter((r) => r.width && r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw);
-      const w = el.offsetWidth, h = el.offsetHeight;
-      let pos = moved.get(t.id);
-      if (!pos) pos = place(rects, w, h, vw, vh, rects.length ? 0 : free++);
-      const x = Math.round(Math.min(Math.max(pos.x, EDGE), vw - w - EDGE));
-      const y = Math.round(Math.min(Math.max(pos.y, EDGE), vh - h - 64));
-      el.style.transform = `translate(${x}px, ${y}px)`;
-      el.toggleAttribute("data-away", !targets.length && !!t.route && t.route !== props.route() && !!(t.anchor || anchors.has(t.id)));
-      const box = new DOMRect(x, y, w, h);
-      boxes.set(t.id, box);
+      const stack = el.querySelector<HTMLElement>(".ai-card-stack")?.offsetHeight || 0;
+      return [{ t, el, targets, rects, w: el.offsetWidth, h: el.offsetHeight, stack }];
+    });
+
+    let d = "", dashed = "", dots = "";
+    let free = 0;
+    const boxes: Box[] = [];
+    const byId = new Map<string, Box>();
+    for (const m of measured) {
+      const { t, w, h, rects } = m;
+      const pin = moved.get(t.id);
+      // Targets scrolled out of view keep the card where it was.
+      let pos = pin || (rects.length ? place(rects, w, h, vw) : m.targets.length ? placed.get(t.id) : undefined);
+      if (!pos) { pos = { x: vw - w - 24 - free * 18, y: vh - h - 96 - free * 18 }; free++; }
+      const top = EDGE + m.stack, bottom = vh - h - 64;
+      let x = Math.round(Math.min(Math.max(pos.x, EDGE), vw - w - EDGE));
+      let y = Math.round(Math.min(Math.max(pos.y, top), bottom));
+      // Two cards about the same thing step down rather than cover each other.
+      if (!pin) for (let n = 0; n < 20 && boxes.some((b) => overlaps(b, { x, y: y - m.stack, w, h: h + m.stack })); n++) {
+        y += NUDGE;
+        if (y > bottom) { y = top; x = Math.max(EDGE, x - NUDGE); }
+      }
+      if (!pin && rects.length) placed.set(t.id, { x, y });
+      const box = { x, y: y - m.stack, w, h: h + m.stack };
+      boxes.push(box);
+      byId.set(t.id, { x, y, w, h });
+      const transform = `translate(${x}px, ${y}px)`;
+      if (m.el.style.transform !== transform) m.el.style.transform = transform;
+      const away = !m.targets.length && !!t.route && t.route !== props.route() && !!(t.anchor || anchors.has(t.id));
+      if (m.el.hasAttribute("data-away") !== away) m.el.toggleAttribute("data-away", away);
       for (const r of rects) {
         const right = r.left + r.width / 2 > x + w / 2;
         const x1 = right ? x + w : x, y1 = y + 18;
@@ -209,22 +264,31 @@ export function AnchoredAi(props: Common & { onExpand: () => void }) {
         dots += `M${x2 - 2.5},${y2}a2.5,2.5 0 1,0 5,0a2.5,2.5 0 1,0 -5,0`;
       }
     }
-    for (const t of shown()) {
-      const child = boxes.get(t.id), parent = t.parent ? boxes.get(t.parent) : undefined;
-      if (child && parent) dashed += curve(parent.right, parent.top + parent.height / 2, child.left, child.top + 18);
+    for (const t of threads) {
+      const child = byId.get(t.id), parent = t.parent ? byId.get(t.parent) : undefined;
+      if (child && parent) dashed += curve(parent.x + parent.w, parent.y + parent.h / 2, child.x, child.y + 18);
     }
+    draw(d, dashed, dots);
+  }
+  function draw(d: string, dashed: string, dots: string) {
     const [line, branch, dot] = wires.children as unknown as SVGPathElement[];
-    line.setAttribute("d", d);
-    branch.setAttribute("d", dashed);
-    dot.setAttribute("d", dots);
-    raf = requestAnimationFrame(frame);
+    if (drawn.d !== d) line.setAttribute("d", (drawn.d = d));
+    if (drawn.dashed !== dashed) branch.setAttribute("d", (drawn.dashed = dashed));
+    if (drawn.dots !== dots) dot.setAttribute("d", (drawn.dots = dots));
   }
   createEffect(on(() => shown().length, (n) => {
     cancelAnimationFrame(raf);
     if (n) raf = requestAnimationFrame(frame);
-    else for (const p of wires?.children || []) p.setAttribute("d", "");
+    else draw("", "", "");
   }));
   onCleanup(() => cancelAnimationFrame(raf));
+
+  // A card that goes, by Close or because its thread was replaced, takes
+  // what was kept about it.
+  const forget = (id: string) => {
+    if (ai().find(id)) return;
+    for (const m of [cards, moved, anchors, placed, found]) m.delete(id);
+  };
 
   // The thing under the pointer, skipping AI surfaces and lines.
   const pickAt = (x: number, y: number): Pointed | null => {
@@ -238,37 +302,57 @@ export function AnchoredAi(props: Common & { onExpand: () => void }) {
     dropEl?.classList.add("ai-drop");
   };
 
-  // Drag from a knob onto anything to start a thread about it.
+  // Drag from a knob onto anything to start a thread about it. A press
+  // that barely moves is a click, and Escape drops the drag.
+  let endDrag: (() => void) | null = null;
   function startBranch(e: PointerEvent, parent?: string) {
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
+    endDrag?.();
     const knob = e.currentTarget as HTMLElement;
     knob.setPointerCapture?.(e.pointerId);
     const from = knob.getBoundingClientRect();
     const x1 = from.left + from.width / 2, y1 = from.top + from.height / 2;
+    const x0 = e.clientX, y0 = e.clientY;
     const move = (ev: PointerEvent) => {
+      if (!ghost && Math.hypot(ev.clientX - x0, ev.clientY - y0) < DRAG_START) return;
       if (!ghost) { ghost = document.createElementNS("http://www.w3.org/2000/svg", "path"); ghost.setAttribute("class", "ghost"); wires.appendChild(ghost); }
       ghost.setAttribute("d", curve(x1, y1, ev.clientX, ev.clientY));
       mark(pickAt(ev.clientX, ev.clientY)?.el || null);
     };
-    const up = (ev: PointerEvent) => {
+    const end = () => {
       knob.removeEventListener("pointermove", move);
       knob.removeEventListener("pointerup", up);
-      knob.removeEventListener("pointercancel", up);
-      const dragged = !!ghost;
+      knob.removeEventListener("pointercancel", end);
+      knob.removeEventListener("lostpointercapture", end);
+      document.removeEventListener("keydown", escape, true);
       ghost?.remove();
       ghost = null;
       mark(null);
-      // A click without a drag is not a drop onto what is under the knob.
-      if (ev.type === "pointercancel" || !dragged) return;
+      endDrag = null;
+    };
+    const up = (ev: PointerEvent) => {
+      const dragged = !!ghost;
+      end();
+      if (!dragged) return;
       const pointed = pickAt(ev.clientX, ev.clientY);
       if (pointed) open(pointed, parent, { x: ev.clientX + 16, y: ev.clientY - 24 });
     };
+    const escape = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      end();
+    };
     knob.addEventListener("pointermove", move);
     knob.addEventListener("pointerup", up);
-    knob.addEventListener("pointercancel", up);
+    knob.addEventListener("pointercancel", end);
+    knob.addEventListener("lostpointercapture", end);
+    document.addEventListener("keydown", escape, true);
+    endDrag = end;
   }
+  onCleanup(() => endDrag?.());
 
   // Keyboard path to the same thing: a thread about what has focus.
   function branchHere(parent?: string) {
@@ -289,9 +373,6 @@ export function AnchoredAi(props: Common & { onExpand: () => void }) {
   }
 
   function close(t: Thread) {
-    cards.delete(t.id);
-    moved.delete(t.id);
-    anchors.delete(t.id);
     props.store.ai.close(t.id);
     pill?.focus();
   }
@@ -301,30 +382,36 @@ export function AnchoredAi(props: Common & { onExpand: () => void }) {
       <svg class="ai-wires" aria-hidden="true" ref={wires}><path class="line" /><path class="branch" /><path class="dot" /></svg>
       <For each={shown()}>{(t) => <Card store={props.store} nav={props.nav} route={props.route} thread={t}
         ref={(el) => cards.set(t.id, el)}
+        forget={() => forget(t.id)}
         drag={(x, y) => moved.set(t.id, { x, y })}
         unpin={() => moved.delete(t.id)}
         branch={(e) => startBranch(e, t.id)}
         branchHere={() => branchHere(t.id)}
         close={() => close(t)}
-        expand={() => { props.store.ai.focus(t.id); props.onExpand(); }} />}</For>
-      <div class="ai-pill-ask ai-convo" data-ai-ui>
-        <Sparkles size={14} class="ai-mark" aria-hidden="true" />
-        <AskField placeholder="Ask, or describe a change" busy={false} send={ask} onEscape={() => pill.blur()} ref={(el) => (pill = el)} />
-        <Show when={describe(context())}>{(what) => <span class="ai-with" title={`Sent with ${what()}`}>{what()}</span>}</Show>
-        <button type="button" class="ai-knob" title="Drag onto anything to ask about it. Enter asks about what has focus." aria-label="Ask about something on the screen"
-          onPointerDown={(e) => startBranch(e)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); branchHere(); } }}>+</button>
-      </div>
+        expand={() => { props.store.ai.focus(t.id); props.onExpand(t.id); }} />}</For>
+      {/* The chat opened in full has its own field where the pill would sit. */}
+      <Show when={!props.chatOpen}>
+        <div class="ai-pill-ask ai-convo" data-ai-ui>
+          <Sparkles size={14} class="ai-mark" aria-hidden="true" />
+          <AskField placeholder="Ask, or describe a change" busy={false} send={ask} onEscape={() => pill?.blur()} ref={(el) => (pill = el)} />
+          <Show when={describe(context())}>{(what) => <span class="ai-with" title={`Sent with ${what()}`}>{what()}</span>}</Show>
+          <button type="button" class="ai-knob" title="Drag onto anything to ask about it. Enter asks about what has focus." aria-label="Ask about something on the screen"
+            onPointerDown={(e) => startBranch(e)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); branchHere(); } }}>+</button>
+        </div>
+      </Show>
     </>
   );
 }
 
 const STACK_SHOWN = 2;
 
-function Card(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; ref: (el: HTMLElement) => void; drag: (x: number, y: number) => void; unpin: () => void; branch: (e: PointerEvent) => void; branchHere: () => void; close: () => void; expand: () => void }) {
+function Card(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; ref: (el: HTMLElement) => void; forget: () => void; drag: (x: number, y: number) => void; unpin: () => void; branch: (e: PointerEvent) => void; branchHere: () => void; close: () => void; expand: () => void }) {
   const store = useStore(props.store);
   const t = props.thread;
   let input!: HTMLTextAreaElement;
+  let section!: HTMLElement;
   const [historyOpen, setHistoryOpen] = createSignal(false);
+  onCleanup(props.forget);
   // Earlier messages show as edges stacked behind the card, newest nearest.
   const stacked = () => (store(), t.runs.slice(0, -1).reverse().slice(0, STACK_SHOWN));
   const send = (text: string) => props.store.ai.ask(text, collectContext(props.route(), false), t.id);
@@ -336,18 +423,24 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
     const dx = e.clientX - box.left, dy = e.clientY - box.top;
     card.setPointerCapture?.(e.pointerId);
     const move = (ev: PointerEvent) => props.drag(ev.clientX - dx, ev.clientY - dy);
-    const up = () => { card.removeEventListener("pointermove", move); card.removeEventListener("pointerup", up); };
+    const up = () => {
+      card.removeEventListener("pointermove", move);
+      for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) card.removeEventListener(type, up);
+    };
     card.addEventListener("pointermove", move);
-    card.addEventListener("pointerup", up);
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) card.addEventListener(type, up);
   }
+  // Escape in a field with text in it only leaves the field; the next one,
+  // or one in an empty field, closes the card.
+  const escape = () => { if (input.value.trim()) section.focus(); else props.close(); };
   return (
-    <section class="ai-card ai-convo" data-ai-ui aria-label={`AI: ${title()}`} ref={props.ref}
+    <section class="ai-card ai-convo" data-ai-ui aria-label={`AI: ${title()}`} tabIndex={-1} ref={(el) => { section = el; props.ref(el); }}
       onFocusIn={() => props.store.ai.focus(t.id)}
-      onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); props.close(); } }}>
+      onKeyDown={(e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); props.close(); } }}>
       <Show when={stacked().length && !historyOpen()}>
         <div class="ai-card-stack">
           <For each={stacked()}>{(run, i) => (
-            <button type="button" class="layer" style={{ "--i": i() }} title={run.prompt} onClick={() => setHistoryOpen(true)}>{run.prompt}</button>
+            <button type="button" class="layer" style={{ "--i": i() }} title={run.prompt} aria-label={`Show earlier messages: ${run.prompt}`} onClick={() => setHistoryOpen(true)}>{run.prompt}</button>
           )}</For>
         </div>
       </Show>
@@ -362,7 +455,7 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
       <div class="ai-card-body">
         <ThreadBody store={props.store} nav={props.nav} route={props.route} thread={t} send={(text) => void send(text)} other={() => input.focus()} history={[historyOpen, setHistoryOpen]} />
       </div>
-      <AskField placeholder={(store(), t.runs.length) ? "Reply" : `Ask about ${title()}`} busy={(store(), t.busy)} send={send} ref={(el) => (input = el)} label="Reply" />
+      <AskField placeholder={(store(), t.runs.length) ? "Reply" : `Ask about ${title()}`} busy={(store(), t.busy)} send={send} onEscape={escape} ref={(el) => (input = el)} label="Reply" />
       <button type="button" class="ai-knob" title="Drag onto anything to ask about it in a new thread" aria-label="New thread about something on the screen"
         onPointerDown={props.branch} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); props.branchHere(); } }}>+</button>
     </section>
@@ -379,22 +472,34 @@ export function CommandAi(props: Common & { open: boolean; onOpen: () => void; o
   const context = useScreenContext(props.route);
   const [receipt, setReceipt] = createSignal<AiRun | null>(null);
   let input: HTMLTextAreaElement | undefined;
-  let timer = 0;
   props.register?.(() => input?.focus());
 
   const send = (text: string) => props.store.ai.ask(text, context());
   const last = () => ai().runs.at(-1);
 
-  createEffect(on(() => [last()?.id, last()?.status] as const, ([, status], before) => {
+  // Focus goes back where it was when the box closes, or to the notice
+  // left in its place.
+  let before: Element | null = null;
+  let toReceipt = false;
+  createEffect(on(() => props.open, (open) => {
+    if (open) { before = document.activeElement; return; }
+    const receiptNext = toReceipt;
+    toReceipt = false;
+    queueMicrotask(() => {
+      if (document.activeElement && document.activeElement !== document.body) return;
+      const target = receiptNext ? document.querySelector<HTMLElement>(".ai-receipt button") : before instanceof HTMLElement && before.isConnected ? before : null;
+      target?.focus();
+    });
+  }, { defer: true }));
+
+  createEffect(on(() => [last()?.id, last()?.status] as const, ([, status], prior) => {
     const run = last();
-    if (!run || status === "running" || !before || before[1] !== "running") return;
+    if (!run || status === "running" || !prior || prior[1] !== "running") return;
     if (props.open && hasReading(run)) return;
-    props.onClose();
-    clearTimeout(timer);
     setReceipt(run);
-    timer = window.setTimeout(() => setReceipt(null), 12000);
+    toReceipt = props.open;
+    props.onClose();
   }));
-  onCleanup(() => clearTimeout(timer));
 
   // A click outside the box closes it.
   const outside = (e: PointerEvent) => { if (props.open && outsideAi(e.target as Element)) props.onClose(); };
@@ -404,7 +509,7 @@ export function CommandAi(props: Common & { open: boolean; onOpen: () => void; o
   return (
     <>
       <Show when={props.open}>
-        <section class="ai-command ai-convo" data-ai-ui aria-label="Ask AI" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); props.onClose(); } }}>
+        <section class="ai-command ai-convo" data-ai-ui role="dialog" aria-label="Ask AI" onKeyDown={(e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); props.onClose(); } }}>
           <AskField placeholder={ai().runs.length ? "Reply" : "Ask, or describe a change"} busy={ai().busy} send={send} onEscape={props.onClose} ref={(el) => { input = el; queueMicrotask(() => el.focus()); }} />
           <Show when={ai().runs.length || ai().busy || ai().error}>
             <div class="ai-command-body">
@@ -417,15 +522,24 @@ export function CommandAi(props: Common & { open: boolean; onOpen: () => void; o
           </div>
         </section>
       </Show>
-      <Show when={!props.open && receipt()}>{(run) => <Receipt store={props.store} run={run()} show={() => { setReceipt(null); props.onOpen(); }} dismiss={() => setReceipt(null)} />}</Show>
+      <Show when={!props.open && receipt()} keyed>{(run) => <Receipt store={props.store} run={run} show={() => { setReceipt(null); props.onOpen(); }} dismiss={() => setReceipt(null)} />}</Show>
     </>
   );
 }
 
 // A finished run in one line: its changes and what became of them, or the
-// start of its reply.
+// start of its reply. It goes after a while, but not while the pointer or
+// focus is on it, and the wait starts over after each use.
+const RECEIPT_MS = 12000;
 function Receipt(props: { store: Store; run: AiRun; show: () => void; dismiss: () => void }) {
   const store = useStore(props.store);
+  let timer = 0;
+  let held = 0;
+  const wait = () => { clearTimeout(timer); if (!held) timer = window.setTimeout(props.dismiss, RECEIPT_MS); };
+  const hold = () => { held++; clearTimeout(timer); };
+  const release = () => { held = Math.max(0, held - 1); wait(); };
+  wait();
+  onCleanup(() => clearTimeout(timer));
   const actions = () => props.run.actions.filter((a) => !a.remote).map((a) => store().ai.latest(a));
   const proposed = () => actions().filter((a) => a.status === "proposed");
   const applied = () => actions().filter((a) => a.status === "applied");
@@ -437,8 +551,9 @@ function Receipt(props: { store: Store; run: AiRun; show: () => void; dismiss: (
     return (props.run.reply || "Answered").split("\n")[0].slice(0, 90);
   };
   return (
-    <div class="ai-receipt" data-ai-ui role="status">
+    <div class="ai-receipt" data-ai-ui role="status" onPointerEnter={hold} onPointerLeave={release} onFocusIn={hold} onFocusOut={release} onClick={wait}>
       <span class="t">{text()}</span>
+      <BulkStatus store={props.store} bulkKey={key()} />
       <Show when={proposed().length}>
         <button type="button" class="ai-link" onClick={() => props.store.ai.bulk(key(), proposed(), "apply")}>Accept all</button>
       </Show>
@@ -483,7 +598,9 @@ export function InPlaceAi(props: Common) {
           <ThreadBody store={props.store} nav={props.nav} route={props.route} thread={ai().thread} send={(text) => void send(text)} other={() => input?.focus()} />
           <div class="ai-context">
             <span class="with" />
-            <button type="button" class="ai-link" onClick={() => { props.store.ai.restart(); setOpen(false); input?.focus(); }}>New conversation</button>
+            <Show when={!ai().busy}>
+              <button type="button" class="ai-link" onClick={() => { props.store.ai.restart(); setOpen(false); input?.focus(); }}>New conversation</button>
+            </Show>
           </div>
         </section>
       </Show>

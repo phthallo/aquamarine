@@ -81,7 +81,7 @@ describe("what a new thread is about", () => {
 });
 
 describe("AI layouts", () => {
-  it("beside changes: + on a focused task starts a thread about it, earlier messages stack behind the card and open in the chat, and closing the card leaves its change on the screen", async () => {
+  it("beside changes: + on a focused task starts a thread about it, earlier messages stack behind the card and open in the chat on that thread, Escape leaves a draft before closing, and the change stays pending on the screen", async () => {
     const { store, runs } = await open("anchored");
     expect(document.querySelector(".ai-bar")).toBeNull();
 
@@ -100,6 +100,7 @@ describe("AI layouts", () => {
 
     type(reply, "make it friday");
     await wait(400);
+    expect(runs()[1].body.conversation_id).toBe("r1");
     const layer = card.querySelector<HTMLElement>(".ai-card-stack .layer")!;
     expect(layer.textContent).toBe("split it up");
     fireEvent.click(layer);
@@ -107,33 +108,66 @@ describe("AI layouts", () => {
 
     fireEvent.click(button(card, "Open in the chat"));
     await wait();
-    const prompts = [...document.querySelectorAll(".ai-bar .ai-prompt")].map((p) => p.textContent);
-    expect(prompts).toEqual(["split it up", "make it friday"]);
+    const prompts = () => [...document.querySelectorAll(".ai-bar .ai-prompt")].map((p) => p.textContent);
+    expect(prompts()).toEqual(["split it up", "make it friday"]);
+    expect(document.querySelector(".ai-pill-ask")).toBeNull();
+    store.ai.branch({ label: "Something else" });
+    await wait();
+    expect(prompts()).toEqual(["split it up", "make it friday"]);
 
+    fireEvent.input(reply, { target: { value: "half-typed" } });
+    fireEvent.keyDown(reply, { key: "Escape" });
+    expect(document.querySelector(".ai-card")).toBe(card);
+    expect(document.activeElement).toBe(card);
     fireEvent.keyDown(card, { key: "Escape" });
     await wait();
-    expect(document.querySelector(".ai-card")).toBeNull();
+    expect(document.querySelector(".ai-card[aria-label='AI: Buy milk']")).toBeNull();
+    expect(document.querySelector(".ai-bar")).toBeNull();
     expect(content().querySelector(".task.ai-pending")).not.toBeNull();
+    expect(document.querySelector(".status .ai-proposal-bar")!.textContent).toContain("1 proposed change");
     store.stop();
   });
 
-  it("beside changes: dragging + onto a calendar day starts a thread about that day, a click does not, and a card's + branches from it", async () => {
+  it("beside changes: Enter held or pressed twice in the pill sends once, and each pill message starts its own conversation", async () => {
+    const { store, runs } = await open("anchored");
+    const pill = document.querySelector<HTMLTextAreaElement>(".ai-pill-ask textarea")!;
+    fireEvent.input(pill, { target: { value: "remind me" } });
+    fireEvent.keyDown(pill, { key: "Enter" });
+    fireEvent.keyDown(pill, { key: "Enter" });
+    fireEvent.keyDown(pill, { key: "Enter", repeat: true });
+    await wait(400);
+    expect(runs()).toHaveLength(1);
+    expect(pill.value).toBe("");
+
+    type(pill, "and another");
+    await wait(400);
+    expect(runs()).toHaveLength(2);
+    expect(runs()[1].body.conversation_id).toBeUndefined();
+    expect(document.querySelectorAll(".ai-card")).toHaveLength(2);
+    store.stop();
+  });
+
+  it("beside changes: dragging + onto a calendar day starts a thread about that day, a click or a wobble does not, an untouched card survives the next one, and a card's + branches from it", async () => {
     const { store, runs } = await open("anchored", "calendar");
     const day = content().querySelector<HTMLElement>("[data-date]")!;
     const date = day.dataset.date!;
-    const under = vi.fn(() => [day]);
-    document.elementsFromPoint = under as unknown as typeof document.elementsFromPoint;
-    const drag = async (knob: Element, move = true) => {
+    const original = document.elementsFromPoint;
+    document.elementsFromPoint = vi.fn(() => [day]) as unknown as typeof document.elementsFromPoint;
+    const drag = async (knob: Element, to = { x: 300, y: 200 }) => {
       fireEvent.pointerDown(knob, { button: 0, pointerId: 1, clientX: 10, clientY: 10 });
-      if (move) fireEvent.pointerMove(knob, { pointerId: 1, clientX: 300, clientY: 200 });
-      fireEvent.pointerUp(knob, { pointerId: 1, clientX: 300, clientY: 200 });
+      fireEvent.pointerMove(knob, { pointerId: 1, clientX: to.x, clientY: to.y });
+      fireEvent.pointerUp(knob, { pointerId: 1, clientX: to.x, clientY: to.y });
       await wait();
     };
+    const pillKnob = () => document.querySelector(".ai-pill-ask .ai-knob")!;
 
-    await drag(document.querySelector(".ai-pill-ask .ai-knob")!, false);
+    await drag(pillKnob(), { x: 10, y: 10 });
+    await drag(pillKnob(), { x: 12, y: 11 });
     expect(document.querySelector(".ai-card")).toBeNull();
 
-    await drag(document.querySelector(".ai-pill-ask .ai-knob")!);
+    await drag(pillKnob());
+    await drag(pillKnob());
+    expect(document.querySelectorAll(".ai-card")).toHaveLength(2);
     const card = document.querySelector<HTMLElement>(".ai-card")!;
     expect(day.classList.contains("ai-drop")).toBe(false);
     type(card.querySelector("textarea")!, "what's free");
@@ -141,9 +175,10 @@ describe("AI layouts", () => {
     expect(runs()[0].body.context).toMatchObject({ screen: "calendar", selection: expect.stringContaining(`The day ${date}`) });
 
     await drag(card.querySelector(".ai-knob")!);
-    const [first, second] = store.ai.threads;
-    expect(document.querySelectorAll(".ai-card")).toHaveLength(2);
-    expect(second.parent).toBe(first.id);
+    const [first, , third] = store.ai.threads;
+    expect(document.querySelectorAll(".ai-card")).toHaveLength(3);
+    expect(third.parent).toBe(first.id);
+    document.elementsFromPoint = original;
     store.stop();
   });
 
@@ -177,9 +212,14 @@ describe("AI layouts", () => {
     expect(button(document.querySelector(".ai-status-ask")!, "Accept all")).toBeTruthy();
 
     fireEvent.click(button(document.querySelector(".ai-status-ask")!, "Answer"));
-    store.changed();
     await wait();
     expect(document.querySelector(".ai-pop")).not.toBeNull();
+
+    // A new conversation started while a reply is still coming stays empty.
+    type(input, "and again");
+    store.ai.restart();
+    await wait(400);
+    expect(store.ai.runs).toHaveLength(0);
 
     saveAiLayout("docked");
     await wait();
