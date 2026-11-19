@@ -20,6 +20,7 @@ import { validateManifest, validateIndex } from "../src/extensions/manifest";
 import { sanitizeWidget } from "../src/extensions/widget";
 import { sanitizeView, viewRoute, extensionViewScreen } from "../src/extensions/view";
 import { pageScreen } from "../src/screens/pages";
+import { eventEditor } from "../src/screens/calendar";
 import type { Nav } from "../src/screens/shell";
 import type { AiSuggestionRequest, CalendarEvent } from "../src/types";
 import { saveAutonomy, saveSuggestions } from "../src/suggest_setting";
@@ -522,6 +523,29 @@ describe("end-to-end encrypted collections", () => {
     expect(JSON.stringify(sealed)).not.toContain("ada-1");
     const reopened = await new Sealing(store).open({ ...served, ...sealed });
     expect(reopened).toMatchObject({ title: "Lunch", record_refs: ["people/ada-1", "recipes/soup"] });
+  });
+
+  it("keeps the event sheet open with the reason when this device has no key for encrypted events", async () => {
+    const { server, store } = await workspace();
+    await keysFor(store).ready(true, true);
+    server.state.encrypted[CORE] = { calendar_events: 1 };
+    await keysFor(store).ready(true);
+    const from = server.state.requests.length;
+    let closed = false;
+    void eventEditor(store, { start: new Date("2026-11-20T10:00:00Z"), end: new Date("2026-11-20T11:00:00Z"), zone: "UTC" }).then(() => { closed = true; });
+    await vi.waitFor(() => expect(document.querySelector(".event-editor form")).not.toBeNull());
+    const form = document.querySelector<HTMLFormElement>(".event-editor form")!;
+    const title = form.querySelector<HTMLInputElement>("#event-title")!;
+    title.value = "Dinner";
+    title.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    form.requestSubmit();
+
+    await vi.waitFor(() => expect(form.querySelector("[role=alert]")?.textContent).toMatch(/doesn't have the key .* calendar events/));
+    expect(closed).toBe(false);
+    expect(store.outbox).toEqual([]);
+    expect(server.state.requests.slice(from).some((r) => r.method === "POST" && r.path.endsWith("/calendar_events"))).toBe(false);
+    document.querySelector<HTMLAnchorElement>(".form-error a")!.click();
+    await vi.waitFor(() => expect(closed).toBe(true));
   });
 
   it("finds what encrypted events link on the device, and next time opens only the events that changed", async () => {

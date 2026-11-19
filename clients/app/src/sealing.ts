@@ -12,6 +12,22 @@ export const EVENT_FIELDS = ["title", "location", "meeting_url", "record_refs"] 
 
 type Row = Record<string, any>;
 
+const COLLECTION_NAMES = { pages: "notes", calendar_events: "calendar events" } as const;
+
+// The reason a write could not be sealed, in words for the person rather
+// than the key store's.
+export function keyProblem(collection: "pages" | "calendar_events", e: unknown): string {
+  const detail = e instanceof Error ? e.message : String(e);
+  const what = COLLECTION_NAMES[collection];
+  if (/before account keys/.test(detail)) {
+    return `Not saved: this workspace's ${what} still use an old encryption key. Move them to a new key in the desktop app (Settings → Account), then try again.`;
+  }
+  if (/no key/.test(detail)) {
+    return `Not saved: this device doesn't have the key for this workspace's encrypted ${what}. Approve it from the desktop app in Settings → Account, then try again.`;
+  }
+  return `Not saved: this device could not encrypt these ${what} (${detail}).`;
+}
+
 // Which collection a sealed object from the API belongs to. Extension
 // records carry `collection` and are opened by the extension host; calendar
 // events carry `extension_id` too, so that cannot tell them apart.
@@ -67,8 +83,33 @@ export class Sealing {
     try {
       return await this.keys.seal(CORE, collection, id, data);
     } catch (e) {
-      throw new ApiError(403, e instanceof Error ? e.message : String(e), { locked: true });
+      throw new ApiError(403, keyProblem(collection, e), { locked: true });
     }
+  }
+
+  // Why this device cannot save `collection` right now, or null when it can
+  // (or the collection is not encrypted). Checked before a form closes, so
+  // the person keeps what they typed instead of the write being refused
+  // after the fact.
+  async blocked(collection: "pages" | "calendar_events"): Promise<string | null> {
+    // Offline the state cannot be read; the write queues and is checked
+    // when it is sent.
+    const encrypted = await this.encrypts(collection).catch(() => false);
+    if (!encrypted) return null;
+    try {
+      await this.keys.seal(CORE, collection, crypto.randomUUID(), {});
+      return null;
+    } catch (e) {
+      return keyProblem(collection, e);
+    }
+  }
+
+  // `blocked` from the keys already loaded, for a save that has to queue at
+  // once (a note saved as the window closes). Unloaded keys count as fine;
+  // the write is then refused when it is sent.
+  blockedNow(collection: "pages" | "calendar_events"): string | null {
+    const keys = this.keys;
+    return keys.encrypted(CORE, collection) && !keys.holds(CORE, collection) ? keyProblem(collection, new Error("no key")) : null;
   }
 
   // Opens every sealed page and event in a response, in place. One this

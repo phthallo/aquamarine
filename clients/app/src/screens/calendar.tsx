@@ -621,6 +621,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   const [refs, setRefs] = createSignal<string[]>(existing?.record_refs || props.options.recordRefs || []);
   const [tags, setTags] = createSignal((existing?.tags || []).join(", "));
   const [status, setStatus] = createSignal("");
+  const [blocked, setBlocked] = createSignal("");
   const [parsed, setParsed] = createSignal<(Parsed & { raw: string }) | null>(null);
   let titleInput!: HTMLInputElement;
 
@@ -690,6 +691,11 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     if (at(ends()) <= at(starts())) { setStatus("The end must be after the start"); return false; }
     clearTimeout(parseTimer);
     setStatus("Saving");
+    // Text of events from connected calendars is never sealed.
+    const external = existing?.source != null && existing.source !== "aquamarine";
+    const problem = external ? null : await props.store.writeBlocked("calendar_events");
+    setBlocked(problem ?? "");
+    if (problem) { setStatus(""); return false; }
     await parseNow();
     const a = attrs();
     if (existing) props.store.updateEvent(existing.id, a);
@@ -768,6 +774,12 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       </EditorRow>
       <Show when={existing && existing.source && existing.source !== "aquamarine"}>
         <p class="muted">From {existing!.source}. Changes here do not reach that calendar.</p>
+      </Show>
+      <Show when={blocked()}>
+        <p class="form-error" role="alert">
+          {blocked()}{" "}
+          <a href="#/settings/account" onClick={() => props.onClose(false)}>Open settings</a>
+        </p>
       </Show>
       <div class="form-actions">
         <Show when={existing}><Button size="sm" variant="ghost" class="danger" onClick={remove}><Trash2 /> Delete</Button></Show>
