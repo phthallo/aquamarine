@@ -1895,6 +1895,19 @@ span.ai-due { cursor: default; line-height: 22px; }
 .calendar-page > header .zone { max-width: 11em; }
 .calendar-page > header.compact .zone { max-width: 7em; }
 .event-editor .zone { min-height: 28px; padding: 0 6px; font-size: 13px; width: auto; max-width: 14em; }
+.tz-trigger { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; min-height: 36px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.tz-trigger::after { content: ""; flex: none; width: 6px; height: 6px; margin: -3px 0 0 auto; border: solid var(--ink-3); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.tz-trigger:hover { background: var(--surface-2); }
+.tz-trigger .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tz-picker.tz-picker { width: 300px; padding: 6px; }
+.tz-search { width: 100%; box-sizing: border-box; min-height: 32px; margin-bottom: 4px; }
+.tz-list { list-style: none; margin: 0; padding: 0; max-height: 280px; overflow-y: auto; }
+.tz-list li { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 4px; font-size: 13px; cursor: pointer; }
+.tz-list li .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tz-list li .offset { flex: none; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.tz-list li.active { background: var(--surface-2); }
+.tz-list li[aria-selected="true"] { font-weight: 600; }
+.tz-empty { margin: 6px 8px; font-size: 13px; color: var(--ink-3); }
 .calendar-page > .empty { flex: none; }
 .calendar-page .week-wrap { flex: 1; min-height: 120px; overflow: hidden auto; border: 1px solid var(--line); border-radius: var(--radius-lg); }
 .calendar-page .week { border: 0; border-radius: 0; overflow: visible; }
