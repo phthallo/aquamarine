@@ -126,7 +126,7 @@ impl Event {
     /// A new event made through the API: the column defaults.
     fn new() -> Self {
         Self {
-            id: Uuid::nil(),
+            id: Uuid::new_v4(),
             task_id: None,
             title: None,
             starts_at: None,
@@ -776,11 +776,9 @@ async fn create(
         .get("record_id")
         .filter(|v| params::present(v))
         .and_then(params::string);
-    event.id = if params.present("ciphertext") {
-        sealed::client_id(&params)?
-    } else {
-        Uuid::new_v4()
-    };
+    if params.present("ciphertext") {
+        event.id = sealed::client_id(&params)?;
+    }
     let client_sealed = assign_sealed(&mut event, &params)?;
     let mut tx = state.pool.begin().await?;
     let keys = ring(&mut tx, &ctx).await?;
