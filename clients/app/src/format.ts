@@ -1,12 +1,12 @@
+import { wallClock } from "./zone";
+
 // Time and duration formatting, following the workspace's time format.
-export function fmtTime(at: string | null | undefined, timeFormat?: string) {
+export function fmtTime(at: string | null | undefined, timeFormat?: string, tz?: string) {
   const d = parseTime(at);
   if (!d) return "";
-  if (timeFormat === "12h") {
-    const hour = d.getHours() % 12 || 12;
-    return `${hour}:${two(d.getMinutes())} ${d.getHours() < 12 ? "am" : "pm"}`;
-  }
-  return `${two(d.getHours())}:${two(d.getMinutes())}`;
+  const { hour, minute } = tz ? wallClock(d, tz) : { hour: d.getHours(), minute: d.getMinutes() };
+  if (timeFormat === "12h") return `${hour % 12 || 12}:${two(minute)} ${hour < 12 ? "am" : "pm"}`;
+  return `${two(hour)}:${two(minute)}`;
 }
 
 export function fmtMinutes(minutes: number | null | undefined) {

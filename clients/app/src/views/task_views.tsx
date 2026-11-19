@@ -1,5 +1,7 @@
 import { For, Show, type JSX } from "solid-js";
 import type { Task, Project } from "../types";
+import { fmtTime } from "../format";
+import { dayOf, instant, validTimezone, wallClock } from "../zone";
 
 // Task views. Every view turns the same task records (the API's JSON shape)
 // into markup; the screen supplies the callbacks that open a task, toggle
@@ -298,7 +300,7 @@ function card(task: Task, ctx: Ctx, { showDay = true, compact = false }: CardOpt
   const meta: JSX.Element[] = [];
   if (showDay && day) {
     const late = !done && day < ctx.today;
-    meta.push(<span class={late ? "late" : ""}>{dayLabel(day, ctx.today)}{task.scheduled_at ? ` ${time(task.scheduled_at, ctx.timeFormat, ctx.tz)}` : ""}</span>);
+    meta.push(<span class={late ? "late" : ""}>{dayLabel(day, ctx.today)}{task.scheduled_at ? ` ${fmtTime(task.scheduled_at, ctx.timeFormat, ctx.tz)}` : ""}</span>);
   }
   if (task.duration_minutes) meta.push(<span>{minutes(task.duration_minutes)}</span>);
   if (project && !compact) meta.push(<span class={`chip proj ${project.color ? `c-${project.color}` : ""}`.trim()} data-project={project.id}>{project.name}</span>);
@@ -464,46 +466,6 @@ export function dayLabel(day: string, today: string) {
   const d = parseYmd(day);
   const base = `${d.getDate()} ${MONTHS[d.getMonth()]}`;
   return day.slice(0, 4) === today.slice(0, 4) ? base : `${base} ${d.getFullYear()}`;
-}
-
-function validTimezone(tz?: string) {
-  if (!tz) return undefined;
-  try {
-    new Intl.DateTimeFormat("en", { timeZone: tz });
-    return tz;
-  } catch {
-    return undefined;
-  }
-}
-
-// Wall clock of an instant in a timezone (the browser's when tz is unset).
-function wallClock(d: Date, tz?: string) {
-  const f = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  const o: Record<string, number> = {};
-  for (const p of f.formatToParts(d)) o[p.type] = Number(p.value);
-  return { year: o.year, month: o.month, day: o.day, hour: o.hour % 24, minute: o.minute };
-}
-
-export function dayOf(d: Date, tz?: string) {
-  const w = wallClock(d, tz);
-  return `${w.year}-${two(w.month)}-${two(w.day)}`;
-}
-
-// The instant whose wall clock in tz is the given day and time.
-function instant(day: string, hour: number, minute: number, tz?: string) {
-  const [y, m, d] = day.split("-").map(Number);
-  const guess = Date.UTC(y, m - 1, d, hour, minute);
-  const w = wallClock(new Date(guess), tz);
-  const seen = Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute);
-  return new Date(guess - (seen - guess));
-}
-
-function time(iso: string, timeFormat: string, tz?: string) {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const { hour, minute } = wallClock(d, tz);
-  if (timeFormat === "12h") return `${hour % 12 || 12}:${two(minute)} ${hour < 12 ? "am" : "pm"}`;
-  return `${two(hour)}:${two(minute)}`;
 }
 
 function minutes(m: number) {

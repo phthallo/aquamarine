@@ -863,7 +863,7 @@
             "read:tasks",
             "read:calendar"
           ],
-          "description": "Events and tasks per day from `from` to `to` (YYYY-MM-DD, at most 31 days; default the current week), with the work hours."
+          "description": "Events and tasks per day from `from` to `to` (YYYY-MM-DD, at most 31 days; default the current week), with the work hours. Days and times are in `zone` (an IANA name) when given, else the workspace's timezone."
         }
       ]
     },
@@ -888,7 +888,7 @@
           "scope": [
             "write:calendar"
           ],
-          "description": "Creates an event from `title`, `starts_at`, `ends_at`, `all_day`, `location`, `meeting_url`, `tags`, `record_refs` (up to 20 `<extension>/<record id>` links) and `recurrence` (`yearly` or empty). `extension_id` and `record_id` link it to an extension's record; an extension's own token always makes its own events."
+          "description": "Creates an event from `title`, `starts_at`, `ends_at`, `all_day`, `location`, `meeting_url`, `tags`, `record_refs` (up to 20 `<extension>/<record id>` links) and `recurrence` (`yearly` or empty). `timezone` (an IANA name, default the workspace's) is the zone times without an offset are read in. `extension_id` and `record_id` link it to an extension's record; an extension's own token always makes its own events."
         },
         {
           "verbs": [

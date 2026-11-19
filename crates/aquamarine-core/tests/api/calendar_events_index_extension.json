@@ -17,6 +17,7 @@
       "extension_id": "people",
       "record_id": "00000000-0000-4000-8000-000000000013",
       "recurrence": "yearly",
+      "timezone": "UTC",
       "updated_at": "2026-11-12T00:00:00.000Z",
       "tags": [],
       "record_refs": []

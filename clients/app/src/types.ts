@@ -88,6 +88,8 @@ export interface CalendarEvent {
   record_id?: string | null;
   // "yearly": the event shows on the same date every year, keeping its id.
   recurrence?: "yearly" | null;
+  // IANA zone the times were entered in; null on imported events.
+  timezone?: string | null;
   updated_at?: string;
   [key: string]: unknown;
 }

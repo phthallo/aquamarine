@@ -81,6 +81,20 @@ describe("calendar placement", () => {
     expect(parsedEventTimes({ ...none, duration_minutes: 15 }, at(9), at(10))).toEqual({ start: at(9), end: at(9, 15) });
   });
 
+  it("places clicks, blocks, the current time and a parsed date on the wall clock of the zone shown", () => {
+    const tz = "Pacific/Honolulu";
+    const utc = (iso: string) => new Date(iso);
+    expect(slotAt("2026-11-04", 48 * 1.5 + 10, 8, 48, tz)).toEqual(utc("2026-11-04T19:30:00Z"));
+    expect(slotRange("2026-11-04", 50, 52, 8, 48, tz)).toEqual({ start: utc("2026-11-04T19:00:00Z"), end: utc("2026-11-04T19:15:00Z") });
+    const block = { item: "x", start: utc("2026-11-04T19:30:00Z"), end: utc("2026-11-04T20:30:00Z"), lane: 0, lanes: 1 };
+    expect(blockStyle(block, 8, 48, tz).top).toBe("72px");
+    expect(offsetOf(utc("2026-11-04T19:30:00Z"), [8, 9, 10], 48, tz)).toBe(72);
+    expect(visibleHours([8, 9], [timed("x", utc("2026-11-04T16:00:00Z"), utc("2026-11-04T17:00:00Z"))], tz)).toEqual([6, 7, 8, 9]);
+    const none = { scheduled_at: null, due_on: null, duration_minutes: null };
+    expect(parsedEventTimes({ ...none, due_on: "2026-11-06" }, utc("2026-11-04T19:00:00Z"), utc("2026-11-04T20:00:00Z"), tz))
+      .toEqual({ start: utc("2026-11-06T19:00:00Z"), end: utc("2026-11-06T20:00:00Z") });
+  });
+
   it("finds the week start by the workspace's week start preference", () => {
     expect(weekStart("2026-11-04", false)).toBe("2026-11-02");
     expect(weekStart("2026-11-04", true)).toBe("2026-11-01");

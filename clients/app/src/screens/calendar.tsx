@@ -23,8 +23,10 @@ import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_
 import { coreRef } from "../links";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { atMost, useTileSize } from "~/ui/responsive";
-import { fmtFullDate, fmtRange, fmtTime, fmtWeekday, isoDate, parseTime } from "../format";
+import { fmtFullDate, fmtRange, fmtTime, fmtWeekday, parseTime } from "../format";
 import { HOUR_HEIGHT, addDays, blockStyle, isShort, lanes, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, type Timed } from "../calendar";
+import { dayOf as dayIn, instant, validTimezone, wallClock } from "../zone";
+import { timezoneOptions } from "../preference_fields.js";
 
 type Mode = "day" | "three" | "week";
 const DAYS: Record<Mode, number> = { day: 1, three: 3, week: 7 };
@@ -70,6 +72,14 @@ function storedFit() {
   try { return localStorage.getItem(FIT_KEY) !== "0"; } catch { return true; }
 }
 
+// A timezone picked for the calendar alone, kept per device, as it follows
+// where the device is (when travelling, say). Unset follows the workspace's.
+const ZONE_KEY = "calendar_zone";
+function storedZone() {
+  try { return validTimezone(localStorage.getItem(ZONE_KEY)); } catch { return undefined; }
+}
+const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 export function CalendarView(props: { store: Store; nav: Nav }) {
   const store = useStore(props.store);
   const startsOnSunday = () => store().pref("week_start") === "sunday";
@@ -82,7 +92,18 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
   let head: HTMLElement | undefined;
   const size = useTileSize(() => head);
   const compact = () => atMost(size(), "medium");
-  const [anchor, setAnchor] = createSignal(store().today?.date || isoDate(new Date()));
+  const workspaceZone = () => validTimezone(store().pref("timezone")) || deviceZone();
+  const [pickedZone, setPickedZone] = createSignal(storedZone());
+  const zone = () => pickedZone() || workspaceZone();
+  const pickZone = (next: string) => {
+    const kept = next === workspaceZone() ? undefined : next;
+    setPickedZone(kept);
+    try {
+      if (kept) localStorage.setItem(ZONE_KEY, kept);
+      else localStorage.removeItem(ZONE_KEY);
+    } catch { /* storage unavailable */ }
+  };
+  const [anchor, setAnchor] = createSignal(store().today?.date || dayIn(new Date(), zone()));
   const [data, setData] = createSignal<Calendar | null>(null);
   const [error, setError] = createSignal("");
   const [version, setVersion] = createSignal(0);
@@ -99,16 +120,16 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
     const from = weekStart(anchor(), startsOnSunday());
     return { from, to: addDays(from, 6) };
   });
-  const today = () => data()?.today || store().today?.date || isoDate(new Date());
+  const today = () => data()?.today || dayIn(new Date(), zone());
 
   // A memo, so other store changes (such as going offline) don't refetch.
   const syncedAt = createMemo(() => store().syncedAt?.getTime());
   let generation = 0;
-  createEffect(on([range, version, syncedAt], async () => {
+  createEffect(on([range, version, syncedAt, zone], async () => {
     const mine = ++generation;
     const { from, to } = range();
     try {
-      const next = await props.store.calendar(from, to);
+      const next = await props.store.calendar(from, to, zone());
       if (mine === generation) { setData(next); setError(""); }
     } catch (e) {
       if (mine === generation) setError((e as Error).message);
@@ -168,7 +189,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
   );
   const proposedOn = (ymd: string) => proposed()
     .map((action) => ({ action, event: pendingEvent(action) }))
-    .filter(({ event }) => { const at = parseTime(event.starts_at); return !!at && isoDate(at) === ymd; });
+    .filter(({ event }) => { const at = parseTime(event.starts_at); return !!at && dayIn(at, zone()) === ymd; });
   const timed = (day: CalendarDay): Timed<Item>[] => {
     const out: Timed<Item>[] = [];
     const all = [...day.events.map((event) => ({ event, action: undefined as AiAction | undefined })), ...proposedOn(day.date)];
@@ -186,7 +207,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
     for (const placement of plan()?.placements || []) {
       const start = parseTime(placement.scheduled_at);
       const end = parseTime(placementEnd(placement));
-      if (start && end && isoDate(start) === day.date) out.push({ item: { kind: "proposed", placement }, start, end });
+      if (start && end && dayIn(start, zone()) === day.date) out.push({ item: { kind: "proposed", placement }, start, end });
     }
     return out;
   };
@@ -205,7 +226,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
     onCleanup(() => observer.disconnect());
   };
   const items = createMemo(() => (data()?.days || []).map((day) => ({ day, timed: timed(day) })));
-  const hours = createMemo(() => visibleHours(data()?.hours || [], items().flatMap((c) => c.timed)));
+  const hours = createMemo(() => visibleHours(data()?.hours || [], items().flatMap((c) => c.timed), zone()));
   const hourHeight = createMemo(() => {
     const n = hours().length;
     if (!fit() || !n || hoursSpace() <= 0) return HOUR_HEIGHT;
@@ -237,7 +258,9 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
   const [now, setNow] = createSignal(new Date());
   const clock = setInterval(() => setNow(new Date()), 30000);
   onCleanup(() => clearInterval(clock));
-  const nowOffset = (ymd: string) => (ymd === isoDate(now()) ? offsetOf(now(), hours(), hourHeight()) : null);
+  const nowOffset = (ymd: string) => (ymd === dayIn(now(), zone()) ? offsetOf(now(), hours(), hourHeight(), zone()) : null);
+  const timeOf = (at: Date) => fmtTime(at.toISOString(), store().timeFormat, zone());
+  const style = (block: Parameters<typeof blockStyle>[0]) => blockStyle(block, firstHour(), hourHeight(), zone());
 
   const title = () => {
     const a = localDate(range().from);
@@ -248,7 +271,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
 
   const editEvent = (options: EventEditorOptions) => {
     const locations = (data()?.days || []).flatMap((d) => d.events.map((e) => e.location || ""));
-    eventEditor(props.store, { ...options, locations }).then((changed) => { if (changed) reload(); });
+    eventEditor(props.store, { ...options, locations, zone: zone() }).then((changed) => { if (changed) reload(); });
   };
   const open = (item: Item) => {
     if (item.kind === "proposed") toggleDrop(item.placement.id);
@@ -262,12 +285,11 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
   // hour height while the drag is under way.
   type Selection = { date: string; from: number; to: number };
   const [selection, setSelection] = createSignal<Selection | null>(null);
-  const selectedRange = (sel: Selection) => slotRange(sel.date, sel.from * hourHeight(), sel.to * hourHeight(), firstHour(), hourHeight());
-  const selectionStyle = (sel: Selection) =>
-    blockStyle({ ...selectedRange(sel), item: null, lane: 0, lanes: 1 }, firstHour(), hourHeight());
+  const selectedRange = (sel: Selection) => slotRange(sel.date, sel.from * hourHeight(), sel.to * hourHeight(), firstHour(), hourHeight(), zone());
+  const selectionStyle = (sel: Selection) => style({ ...selectedRange(sel), item: null, lane: 0, lanes: 1 });
   const selectionLabel = (sel: Selection) => {
     const { start, end } = selectedRange(sel);
-    return `${fmtTime(start.toISOString(), store().timeFormat)} – ${fmtTime(end.toISOString(), store().timeFormat)}`;
+    return `${timeOf(start)} – ${timeOf(end)}`;
   };
   const onColumnDown = (e: PointerEvent, ymd: string) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest(".block")) return;
@@ -287,7 +309,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
       setSelection(null);
       if (!sel || ev.type !== "pointerup") return;
       if (Math.abs(sel.to - sel.from) * hourHeight() < 4) {
-        const start = slotAt(ymd, sel.from * hourHeight(), firstHour(), hourHeight());
+        const start = slotAt(ymd, sel.from * hourHeight(), firstHour(), hourHeight(), zone());
         editEvent({ start, end: new Date(start.getTime() + 3600000) });
       } else {
         editEvent(selectedRange(sel));
@@ -308,7 +330,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
     return task ? blockMinutes(task) : 30;
   };
   const columnTarget = (col: HTMLElement, ymd: string) => {
-    const startAt = (e: MouseEvent) => slotAt(ymd, Math.max(0, e.clientY - col.getBoundingClientRect().top), firstHour(), hourHeight());
+    const startAt = (e: MouseEvent) => slotAt(ymd, Math.max(0, e.clientY - col.getBoundingClientRect().top), firstHour(), hourHeight(), zone());
     onCleanup(dropTarget(col, {
       accepts: (p) => p.type === "task",
       over: (p, e) => setDropAt({ date: ymd, start: startAt(e), minutes: dropMinutes(p) }),
@@ -321,9 +343,9 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
     }));
   };
   const dropStyle = (d: { start: Date; minutes: number }) =>
-    blockStyle({ start: d.start, end: new Date(d.start.getTime() + d.minutes * 60000), item: null, lane: 0, lanes: 1 }, firstHour(), hourHeight());
+    style({ start: d.start, end: new Date(d.start.getTime() + d.minutes * 60000), item: null, lane: 0, lanes: 1 });
   const dropLabel = (d: { start: Date; minutes: number }) =>
-    `${fmtTime(d.start.toISOString(), store().timeFormat)} – ${fmtTime(new Date(d.start.getTime() + d.minutes * 60000).toISOString(), store().timeFormat)}`;
+    `${timeOf(d.start)} – ${timeOf(new Date(d.start.getTime() + d.minutes * 60000))}`;
 
   // Starts on the block under way, else opens Focus to pick a task.
   const focusNow = () => attempt(async () => {
@@ -334,8 +356,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
 
   const newEvent = () => {
     const [hh, mm] = store().pref("work_start").split(":").map(Number);
-    const start = localDate(mode() === "day" ? anchor() : today());
-    start.setHours(hh || 9, mm || 0);
+    const start = instant(mode() === "day" ? anchor() : today(), hh || 9, mm || 0, zone());
     editEvent({ start, end: new Date(start.getTime() + 3600000) });
   };
 
@@ -349,6 +370,9 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
       <header ref={measure} classList={{ compact: compact() }}>
         <h1>{title()}</h1>
         <div class="actions">
+          <select class="vselect zone" aria-label="Timezone" title="Timezone the calendar is shown in" value={zone()} onChange={(e) => pickZone(e.currentTarget.value)}>
+            <For each={timezoneOptions(zone())}>{([value, label]) => <option value={value} selected={value === zone()}>{label}</option>}</For>
+          </select>
           <Show when={!compact() && fittingModes().length > 1}>
             <div class="segment" role="group" aria-label="View">
               <For each={fittingModes()}>{(m) => (
@@ -486,9 +510,9 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
                   <div class="now" style={{ top: `${nowOffset(date)}px` }} aria-hidden="true" />
                 </Show>
                 <For each={blocksOf(date)}>{(block) => block.item.kind === "event" && block.item.action ? (
-                  <div class={`block proposed ai-pending${isShort(block, hourHeight()) ? " short" : ""}`} style={blockStyle(block, firstHour(), hourHeight())} title={`Proposed: ${block.item.event.title}`} {...marks(block.item.action)}>
+                  <div class={`block proposed ai-pending${isShort(block, hourHeight()) ? " short" : ""}`} style={style(block)} title={`Proposed: ${block.item.event.title}`} {...marks(block.item.action)}>
                     <span class="n">{block.item.event.title}</span>
-                    <span class="t">{fmtTime(block.start.toISOString(), store().timeFormat)}</span>
+                    <span class="t">{timeOf(block.start)}</span>
                     <Decide store={props.store} action={block.item.action} icons />
                   </div>
                 ) : block.item.kind === "proposed" ? (() => {
@@ -499,14 +523,14 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
                       type="button"
                       class="block proposed"
                       classList={{ dropped: off(), short: isShort(block, hourHeight()) }}
-                      style={blockStyle(block, firstHour(), hourHeight())}
+                      style={style(block)}
                       aria-pressed={!off()}
-                      aria-label={`${p.title || "Untitled"}, ${fmtTime(block.start.toISOString(), store().timeFormat)}`}
+                      aria-label={`${p.title || "Untitled"}, ${timeOf(block.start)}`}
                       title={off() ? "Put back in the plan" : "Drop from the plan"}
                       onClick={() => open(block.item)}
                     >
                       <span class="n">{p.title || "Untitled"}</span>
-                      <span class="t">{fmtTime(block.start.toISOString(), store().timeFormat)}</span>
+                      <span class="t">{timeOf(block.start)}</span>
                     </button>
                   );
                 })() : (
@@ -516,14 +540,14 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
                       + tagClass(blockTags(block.item), store().tagColors)
                       + (isShort(block, hourHeight()) ? " short" : "")}
                     data-tag-menu={menuTag(blockTags(block.item), store().tagColors)}
-                    style={blockStyle(block, firstHour(), hourHeight())}
-                    title={`${block.item.kind === "event" ? block.item.event.title : block.item.task.title}, ${fmtTime(block.start.toISOString(), store().timeFormat)}`}
+                    style={style(block)}
+                    title={`${block.item.kind === "event" ? block.item.event.title : block.item.task.title}, ${timeOf(block.start)}`}
                     data-ref={block.item.kind === "event" ? `event:${block.item.event.id}` : undefined}
                     onClick={() => open(block.item)}
                     {...(block.item.kind === "task" ? draggable({ type: "task", task_id: block.item.task.id }, block.item.task.title) : {})}
                   >
                     <span class="n">{block.item.kind === "event" ? block.item.event.title : block.item.task.title}</span>
-                    <span class="t">{fmtTime(block.start.toISOString(), store().timeFormat)}</span>
+                    <span class="t">{timeOf(block.start)}</span>
                   </button>
                 )}</For>
               </div>
@@ -556,6 +580,8 @@ export interface EventEditorOptions {
   onCreated?: (kind: "task" | "event", id: string) => void;
   // Locations of the events on screen, offered as suggestions.
   locations?: string[];
+  // The zone the calendar is shown in: a new event's zone.
+  zone?: string;
 }
 
 // Edits one event, or makes one at `start`..`end`. Resolves true once the
@@ -585,8 +611,12 @@ export function eventEditor(store: Store, options: EventEditorOptions): Promise<
 function EventEditor(props: { store: Store; options: EventEditorOptions; onClose: (result: boolean) => void; onTask: (patch: Partial<Task>, parseTitle: boolean) => void }) {
   const existing = props.options.event;
   const [title, setTitle] = createSignal(existing?.title || props.options.title || "");
-  const [starts, setStarts] = createSignal(toLocalInput(existing ? parseTime(existing.starts_at) : props.options.start));
-  const [ends, setEnds] = createSignal(toLocalInput(existing ? parseTime(existing.ends_at) : props.options.end));
+  // The start and end fields are the wall clock in the event's zone;
+  // picking another zone keeps the clock times and moves the event.
+  const [eventZone, setEventZone] = createSignal(validTimezone(existing?.timezone) || validTimezone(props.options.zone) || deviceZone());
+  const [starts, setStarts] = createSignal(toInput(existing ? parseTime(existing.starts_at) : props.options.start, eventZone()));
+  const [ends, setEnds] = createSignal(toInput(existing ? parseTime(existing.ends_at) : props.options.end, eventZone()));
+  const at = (value: string) => fromInput(value, eventZone());
   const [allDay, setAllDay] = createSignal(existing?.all_day === true);
   const [location, setLocation] = createSignal(existing?.location || "");
   const [meetingUrl, setMeetingUrl] = createSignal(existing?.meeting_url || "");
@@ -614,8 +644,8 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     if (title().trim() !== raw) return;
     setParsed({ raw, ...p });
     if (!touched.has("time") && starts() && ends()) {
-      const moved = parsedEventTimes(p, new Date(starts()), new Date(ends()));
-      if (moved) { setStarts(toLocalInput(moved.start)); setEnds(toLocalInput(moved.end)); }
+      const moved = parsedEventTimes(p, at(starts()), at(ends()), eventZone());
+      if (moved) { setStarts(toInput(moved.start, eventZone())); setEnds(toInput(moved.end, eventZone())); }
     }
     if (p.location && !touched.has("location")) setLocation(p.location);
     if (p.tags.length && !touched.has("tags")) setTags([...new Set([...(existing?.tags || []), ...p.tags])].join(", "));
@@ -638,8 +668,9 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   function attrs(): Partial<CalendarEvent> {
     return {
       title: savedTitle(),
-      starts_at: new Date(starts()).toISOString(),
-      ends_at: new Date(ends()).toISOString(),
+      starts_at: at(starts()).toISOString(),
+      ends_at: at(ends()).toISOString(),
+      timezone: eventZone(),
       all_day: allDay(),
       location: location().trim() || null,
       meeting_url: meetingUrl().trim() || null,
@@ -658,7 +689,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     if (!title().trim()) { titleInput.focus(); return false; }
     if (!starts() || !ends()) return false;
     // Checked here because the write may be queued offline.
-    if (new Date(ends()) <= new Date(starts())) { setStatus("The end must be after the start"); return false; }
+    if (at(ends()) <= at(starts())) { setStatus("The end must be after the start"); return false; }
     clearTimeout(parseTimer);
     setStatus("Saving");
     await parseNow();
@@ -680,9 +711,9 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     // The raw title, so the task sheet parses it again for its own fields.
     const patch: Partial<Task> = { title: title().trim() };
     if (starts()) {
-      const start = new Date(starts());
+      const start = at(starts());
       patch.scheduled_at = start.toISOString();
-      const minutes = ends() ? Math.round((new Date(ends()).getTime() - start.getTime()) / 60000) : 0;
+      const minutes = ends() ? Math.round((at(ends()).getTime() - start.getTime()) / 60000) : 0;
       if (minutes > 0) patch.duration_minutes = minutes;
     }
     props.onTask(patch, !unparsed(patch.title!));
@@ -716,6 +747,9 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
         </Field>
         </span>
         <label class="check"><input type="checkbox" checked={allDay()} onChange={(e) => setAllDay(e.currentTarget.checked)} /> All day</label>
+        <select class="vselect zone" aria-label="Event timezone" value={eventZone()} onChange={(e) => setEventZone(e.currentTarget.value)}>
+          <For each={timezoneOptions(eventZone())}>{([value, label]) => <option value={value} selected={value === eventZone()}>{label}</option>}</For>
+        </select>
       </EditorRow>
       <EditorRow icon={<MapPin />}>
         <LocationField store={props.store} prefix="event" placeholder="Add location" value={location()} onInput={typed("location", setLocation)} seen={props.options.locations} />
@@ -748,11 +782,19 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   );
 }
 
-// A datetime-local value in the device's clock, or blank.
-function toLocalInput(d: Date | null | undefined): string {
+// A datetime-local value on the wall clock in `tz`, or blank.
+function toInput(d: Date | null | undefined, tz: string): string {
   if (!d || Number.isNaN(d.getTime())) return "";
   const two = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}`;
+  const w = wallClock(d, tz);
+  return `${w.year}-${two(w.month)}-${two(w.day)}T${two(w.hour)}:${two(w.minute)}`;
+}
+
+// The instant a datetime-local value means on the wall clock in `tz`.
+function fromInput(value: string, tz: string): Date {
+  const [day, time = ""] = value.split("T");
+  const [hour, minute] = time.split(":").map(Number);
+  return day && !Number.isNaN(hour) && !Number.isNaN(minute) ? instant(day, hour, minute, tz) : new Date(NaN);
 }
 
 export function calendarScreen(store: Store, nav: Nav): Screen {

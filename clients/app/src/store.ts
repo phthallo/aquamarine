@@ -676,13 +676,13 @@ export class Store extends EventTarget {
   // The calendar for a date range, with the event writes still waiting laid
   // over it. With the server unreachable it is built from the tasks on this
   // device and the events last fetched.
-  async calendar(from: string, to: string): Promise<Calendar> {
+  async calendar(from: string, to: string, zone?: string): Promise<Calendar> {
     const generation = this._generation;
-    const key = `${from}:${to}`;
+    const key = zone ? `${from}:${to}:${zone}` : `${from}:${to}`;
     try {
       // A write being sent lands before the range is read back.
       if (this._flushing) await this._flushing;
-      const calendar = await this.api.calendar(from, to);
+      const calendar = await this.api.calendar(from, to, zone);
       if (this.stale(generation)) return calendar;
       this.calendars.delete(key);
       this.calendars.set(key, calendar);

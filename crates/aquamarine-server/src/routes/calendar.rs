@@ -25,7 +25,7 @@ use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::changes::Changes;
 use crate::key_ring::Keys;
 use crate::params::{self, Params};
-use crate::{ApiError, AppState, preferences, tags, time};
+use crate::{ApiError, AppState, preferences, tags, time, zones};
 
 pub struct CalendarController;
 
@@ -63,7 +63,7 @@ const RECURRENCES: &[&str] = &["yearly"];
 
 const COLUMNS: &str = "id, task_id, title, starts_at, ends_at, all_day, location, meeting_url, \
                        source, updated_at, ciphertext, key_version, extension_id, record_id, \
-                       recurrence, record_refs";
+                       recurrence, record_refs, timezone";
 
 /// A calendar event row. Columns a request may leave unstorable are
 /// options, so validation (or the database) can refuse them.
@@ -86,6 +86,9 @@ struct Event {
     recurrence: Option<String>,
     /// The refs joined with commas, as the column holds them.
     record_refs: String,
+    /// The IANA zone the event's times were entered in; null on events
+    /// imported from another calendar.
+    timezone: Option<String>,
     /// The sealed fields' columns of an event the request opened, whose
     /// fields then hold the opened text.
     stored: Option<Text>,
@@ -119,6 +122,7 @@ impl Event {
             record_id: row.try_get("record_id")?,
             recurrence: row.try_get("recurrence")?,
             record_refs: row.try_get("record_refs")?,
+            timezone: row.try_get("timezone")?,
             stored: None,
         })
     }
@@ -142,6 +146,7 @@ impl Event {
             record_id: None,
             recurrence: None,
             record_refs: String::new(),
+            timezone: None,
             stored: None,
         }
     }
@@ -232,6 +237,7 @@ impl Event {
             "extension_id": self.extension_id,
             "record_id": self.record_id,
             "recurrence": self.recurrence,
+            "timezone": self.timezone,
             "updated_at": time::json(self.updated_at, zone),
             "tags": tags,
             "record_refs": self.ref_list(),
@@ -270,6 +276,13 @@ impl Event {
             .is_some_and(|r| !RECURRENCES.contains(&r))
         {
             errors.push("Recurrence is not included in the list".to_string());
+        }
+        if self
+            .timezone
+            .as_deref()
+            .is_some_and(|z| z.parse::<Tz>().is_err())
+        {
+            errors.push("Timezone is not a known timezone".to_string());
         }
         if self
             .extension_id
@@ -330,6 +343,19 @@ impl Event {
         if let Some(value) = params.scalar("title") {
             self.title = params::string(value);
         }
+        if let Some(value) = params.scalar("timezone") {
+            self.timezone =
+                params::present(value).then(|| zones::iana(&params::to_s(value)).to_string());
+        }
+        if self.timezone.is_none() {
+            self.timezone = Some(zone.name().to_string());
+        }
+        // Times without an offset are on the event's wall clock.
+        let zone = self
+            .timezone
+            .as_deref()
+            .and_then(|z| z.parse().ok())
+            .unwrap_or(zone);
         for (key, field) in [
             ("starts_at", &mut self.starts_at),
             ("ends_at", &mut self.ends_at),
@@ -525,9 +551,9 @@ async fn write(
             let row = sqlx::query(&format!(
                 "INSERT INTO calendar_events (id, account_id, task_id, title, starts_at, ends_at, \
                  all_day, location, meeting_url, source, extension_id, record_id, recurrence, \
-                 record_refs, ciphertext, key_version, created_at, updated_at) \
+                 record_refs, ciphertext, key_version, created_at, updated_at, timezone) \
                  VALUES ($15, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $16, $17, \
-                 $14, $14) RETURNING {COLUMNS}"
+                 $14, $14, $18) RETURNING {COLUMNS}"
             ))
             .bind(account)
             .bind(event.task_id)
@@ -546,6 +572,7 @@ async fn write(
             .bind(event.id)
             .bind(&event.ciphertext)
             .bind(event.key_version)
+            .bind(&event.timezone)
             .fetch_one(&mut *conn)
             .await?;
             let saved = Event::from_row(&row)?;
@@ -569,8 +596,8 @@ async fn write(
             let row = sqlx::query(&format!(
                 "UPDATE calendar_events SET title = $2, starts_at = $3, ends_at = $4, all_day = $5, \
                  location = $6, meeting_url = $7, recurrence = $8, record_id = $9, record_refs = $10, \
-                 updated_at = $11, ciphertext = $12, key_version = $13 WHERE id = $1 \
-                 RETURNING {COLUMNS}"
+                 updated_at = $11, ciphertext = $12, key_version = $13, timezone = $14 \
+                 WHERE id = $1 RETURNING {COLUMNS}"
             ))
             .bind(event.id)
             .bind(title)
@@ -585,6 +612,7 @@ async fn write(
             .bind(now)
             .bind(&event.ciphertext)
             .bind(event.key_version)
+            .bind(&event.timezone)
             .fetch_one(&mut *conn)
             .await?;
             Event::from_row(&row)?
@@ -1048,14 +1076,22 @@ fn hours(preferences: &Value) -> Vec<i64> {
 }
 
 /// `GET /calendar`: events and tasks per day from `from` to `to`, at most
-/// 31 days; without dates, the current week in the workspace's zone.
+/// 31 days; without dates, the current week. Days and times are in `zone`
+/// when given, else the workspace's zone.
 async fn calendar(
     ctx: Ctx<CalendarController>,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
     let bad = || ApiError::new(StatusCode::BAD_REQUEST, "dates must be YYYY-MM-DD");
-    let today = time::today(ctx.zone);
+    let zone = if params.present("zone") {
+        zones::iana(&params.text("zone"))
+            .parse::<Tz>()
+            .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "unknown timezone"))?
+    } else {
+        ctx.zone
+    };
+    let today = time::today(zone);
     let from = if params.present("from") {
         time::parse_date(&params.text("from")).ok_or_else(bad)?
     } else {
@@ -1067,13 +1103,13 @@ async fn calendar(
         from + Days::new(6)
     };
     let to = to.clamp(from, from + Days::new(tasks::MAX_DAYS - 1));
-    let ws = Ws::new(&ctx.account, ctx.zone);
+    let ws = Ws::new(&ctx.account, zone);
     let mut conn = state.pool.acquire().await?;
     let mut days = Vec::new();
     let mut date = from;
     while date <= to {
-        let (start, end) = tasks::day_range(date, ctx.zone);
-        let day_events = occurring(&mut conn, ws.account_id, start, end, ctx.zone).await?;
+        let (start, end) = tasks::day_range(date, zone);
+        let day_events = occurring(&mut conn, ws.account_id, start, end, zone).await?;
         let scheduled = sqlx::query(&format!(
             "SELECT {} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
              AND scheduled_at BETWEEN $2 AND $3 ORDER BY scheduled_at",
@@ -1098,7 +1134,7 @@ async fn calendar(
         let due = tasks::serialize(&mut conn, &ws, &tasks::rows(&due)?).await?;
         days.push(json!({
             "date": date.to_string(),
-            "events": serialize_all(&mut conn, &day_events, ctx.zone).await?,
+            "events": serialize_all(&mut conn, &day_events, zone).await?,
             "scheduled": scheduled,
             "due": due,
         }));

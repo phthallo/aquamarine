@@ -62,6 +62,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "20261117160000",
         include_str!("../migrations/20261117160000_add_ip_address_to_pending_sign_ins.sql"),
     ),
+    (
+        "20261118120000",
+        include_str!("../migrations/20261118120000_add_timezone_to_calendar_events.sql"),
+    ),
 ];
 
 /// Rails' last migration, the schema the baseline equals.
