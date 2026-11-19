@@ -1,6 +1,8 @@
 // A fetch stand-in that answers the API routes the store uses, with
 // records kept in memory.
 export function fakeServer(options = {}) {
+  // The server's today; the calendar opens on it once it has loaded.
+  const today = options.today || "2026-11-03";
   const state = {
     signIn: { github: true, email: true, ...(options.signIn || {}) },
     githubPolls: 0,
@@ -149,7 +151,7 @@ export function fakeServer(options = {}) {
       return json({ members: state.members, invitations: state.invitations }, 201);
     }
     if (path === "/settings/passkeys") return json(state.passkeys);
-    if (path === "/today") return json({ date: "2026-11-03", scheduled: [], due: [], overdue: [], events: [], routines: [], inbox_count: state.tasks.filter((t) => t.status === "inbox").length, next_task: null });
+    if (path === "/today") return json({ date: today, scheduled: [], due: [], overdue: [], events: [], routines: [], inbox_count: state.tasks.filter((t) => t.status === "inbox").length, next_task: null });
     if (path === "/calendar") {
       const from = u.searchParams.get("from");
       const to = u.searchParams.get("to");
@@ -163,7 +165,7 @@ export function fakeServer(options = {}) {
         });
         days.push({ date, events: state.events.filter((e) => e.starts_at.startsWith(date)), scheduled, due: [] });
       }
-      return json({ from, to, today: "2026-11-03", hours: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18], days });
+      return json({ from, to, today, hours: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18], days });
     }
     if (path === "/calendar_events" && method === "GET" && u.searchParams.get("extension_id")) {
       const record = u.searchParams.get("record_id");
