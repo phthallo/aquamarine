@@ -1,0 +1,37 @@
+{
+  "method": "POST",
+  "path": "/identity_key",
+  "status": 201,
+  "request": {
+    "key": {
+      "encryption_public_key": "fake-encryption-public-key",
+      "signing_public_key": "fake-signing-public-key",
+      "recovery_public_key": "fake-recovery-public-key",
+      "self_signature": "fake-self-signature",
+      "recovery_check": "fake-recovery-check"
+    },
+    "grant": {
+      "ephemeral_public_key": "fake-ephemeral-public-key",
+      "wrapped_key": "fake-wrapped-key",
+      "wrapped_signing_key": "fake-wrapped-signing-key",
+      "certificate": "fake-certificate"
+    },
+    "recovery_grant": {
+      "ephemeral_public_key": "fake-ephemeral-public-key",
+      "wrapped_key": "fake-wrapped-key",
+      "wrapped_signing_key": "fake-wrapped-signing-key"
+    }
+  },
+  "response": {
+    "id": "00000000-0000-4000-8000-000000000007",
+    "identity_id": "00000000-0000-4000-8000-000000000008",
+    "version": 1,
+    "encryption_public_key": "fake-encryption-public-key",
+    "signing_public_key": "fake-signing-public-key",
+    "recovery_public_key": "fake-recovery-public-key",
+    "self_signature": "fake-self-signature",
+    "rotation_signature": null,
+    "recovery_check": "fake-recovery-check",
+    "retired_at": null
+  }
+}

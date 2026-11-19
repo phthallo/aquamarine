@@ -1,0 +1,53 @@
+{
+  "method": "POST",
+  "path": "/collection_keys",
+  "status": 201,
+  "request": {
+    "grants": [
+      {
+        "extension_id": "aquamarine",
+        "collection": "pages",
+        "key_version": 1,
+        "ephemeral_public_key": "fake-ephemeral-public-key",
+        "wrapped_key": "fake-wrapped-key",
+        "signature": "fake-signature",
+        "identity_key_id": "00000000-0000-4000-8000-000000000073"
+      },
+      {
+        "extension_id": "aquamarine",
+        "collection": "calendar_events",
+        "key_version": 1,
+        "ephemeral_public_key": "fake-ephemeral-public-key",
+        "wrapped_key": "fake-wrapped-key",
+        "signature": "fake-signature",
+        "identity_key_id": "00000000-0000-4000-8000-000000000073"
+      }
+    ]
+  },
+  "response": [
+    {
+      "id": "00000000-0000-4000-8000-000000000074",
+      "session_id": null,
+      "identity_key_id": "00000000-0000-4000-8000-000000000073",
+      "extension_id": "aquamarine",
+      "collection": "pages",
+      "key_version": 1,
+      "ephemeral_public_key": "fake-ephemeral-public-key",
+      "wrapped_key": "fake-wrapped-key",
+      "signer_id": "00000000-0000-4000-8000-000000000007",
+      "signature": "fake-signature"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000075",
+      "session_id": null,
+      "identity_key_id": "00000000-0000-4000-8000-000000000073",
+      "extension_id": "aquamarine",
+      "collection": "calendar_events",
+      "key_version": 1,
+      "ephemeral_public_key": "fake-ephemeral-public-key",
+      "wrapped_key": "fake-wrapped-key",
+      "signer_id": "00000000-0000-4000-8000-000000000007",
+      "signature": "fake-signature"
+    }
+  ]
+}

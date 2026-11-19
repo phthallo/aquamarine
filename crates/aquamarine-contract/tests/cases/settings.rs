@@ -1,0 +1,1286 @@
+//! /settings: devices, webhooks, members, invitations, passkeys, Ask, tags,
+//! import and connections.
+use aquamarine_contract::{Body, Env, Outcome, Resp, Workspace, id_of, mail};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::authenticator::{Authenticator, Ceremony};
+use super::{Case, case, rust_only};
+
+pub const CASES: &[Case] = &[
+    case("settings/devices", devices),
+    case(
+        "settings/devices-cannot-grant-missing-scopes",
+        device_scopes,
+    ),
+    case("settings/webhooks", webhooks),
+    case("settings/members-and-invitations", members),
+    case("settings/members-managed-by-admins-only", members_managers),
+    case("settings/members-owner-stays", members_owner),
+    case(
+        "settings/workspace-settings-managed-by-admins-only",
+        settings_managers,
+    ),
+    case(
+        "settings/scoped-tokens-cannot-manage-devices",
+        settings_scoped_devices,
+    ),
+    case("settings/invitations-check-the-address", invitations),
+    case("settings/invitations-mail-the-address", invitation_mail),
+    case("settings/passkeys", passkeys),
+    case("settings/passkeys-registration", passkey_registration),
+    case("settings/passkeys-refusals", passkey_refusals),
+    case("settings/passkeys-other-identity", passkey_other_identity),
+    case("settings/devices-refusals", device_refusals),
+    case("settings/webhooks-refusals", webhook_refusals),
+    case("settings/webhooks-delivery", webhook_delivery),
+    case("settings/ask", ask),
+    case("settings/ask-key-kept-and-cleared", ask_key),
+    case("settings/tags", tags),
+    case("settings/tags-rename-and-refusals", tag_rename),
+    case("settings/import", import),
+    case("settings/import-vault-zip", import_vault),
+    case(
+        "settings/import-refuses-no-files-and-bad-zips",
+        import_refused,
+    ),
+    case("settings/export", export),
+    case("settings/export-vault-zip", export_zip),
+    case("settings/export-zip-refuses-sealed-pages", export_sealed),
+    case("settings/connections", connections),
+    case(
+        "settings/connections-update-sync-and-destroy",
+        connection_lifecycle,
+    ),
+    case("settings/connections-create-refusals", connection_refusals),
+    rust_only(
+        "settings/connections-settings-must-be-an-object",
+        connection_settings_object,
+    ),
+];
+
+fn devices(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let resp = ws.post(
+        "/settings/devices",
+        json!({ "name": "Raycast", "scopes": ["read:tasks", "write:tasks"] }),
+    )?;
+    env.expect(&resp, "settings_devices_create")?;
+    resp.same("/scopes", json!(["read:tasks", "write:tasks"]))?;
+    let token = resp.at("/token").as_str().ok_or("no token")?.to_string();
+    env.call(
+        "GET",
+        "/tasks",
+        Some(&token),
+        Some(&ws.account()),
+        Body::None,
+    )?
+    .status(200)?;
+    let spare = ws.create("/settings/devices", json!({ "name": "Old phone" }))?;
+    ws.delete(&format!("/settings/devices/{spare}"))?
+        .status(204)?;
+    let index = ws.get("/settings/devices")?;
+    env.expect(&index, "settings_devices_index")?;
+    let names = index.pluck("", "name");
+    if names.contains(&json!("Old phone")) || !names.contains(&json!("Raycast")) {
+        return Err(format!("devices: {names:?}"));
+    }
+    Ok(())
+}
+
+fn device_scopes(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let token = ws.scoped(&["write:settings", "read:tasks"])?;
+    let body = json!({ "name": "Greedy", "scopes": ["read:tasks", "read:notes"] });
+    env.call(
+        "POST",
+        "/settings/devices",
+        Some(&token),
+        Some(&ws.account()),
+        Body::Json(&body),
+    )?
+    .status(403)
+}
+
+fn webhooks(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let created = ws.post(
+        "/settings/webhooks",
+        json!({ "url": "https://hooks.example.com/aq", "events": ["task.created", "page.updated"] }),
+    )?;
+    env.expect(&created, "settings_webhooks_create")?;
+    let id = aquamarine_contract::id_of(&created.body)?;
+    let updated = ws.patch(
+        &format!("/settings/webhooks/{id}"),
+        json!({ "enabled": false }),
+    )?;
+    env.expect(&updated, "settings_webhooks_update")?;
+    updated.same("/enabled", json!(false))?;
+    let spare = ws.create(
+        "/settings/webhooks",
+        json!({ "url": "https://hooks.example.com/old", "events": [] }),
+    )?;
+    ws.delete(&format!("/settings/webhooks/{spare}"))?
+        .status(204)?;
+    let index = ws.get("/settings/webhooks")?;
+    env.expect(&index, "settings_webhooks_index")?;
+    if index.pluck("", "id") != vec![json!(id)] {
+        return Err(format!("webhooks: {:?}", index.pluck("", "url")));
+    }
+    Ok(())
+}
+
+fn webhook_refusals(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.post(
+        "/settings/webhooks",
+        json!({ "url": "ftp://hooks.example.com", "events": ["task.deleted"] }),
+    )?
+    .refused(
+        422,
+        "Url must start with http:// or https:// and Events contains an unknown event",
+    )?;
+    ws.post(
+        "/settings/webhooks",
+        json!({ "url": "http://hooks example.com" }),
+    )?
+    .refused(422, "Url is not a valid address")?;
+    ws.post("/settings/webhooks", json!({}))?.refused(
+        422,
+        "Url can't be blank and Url must start with http:// or https://",
+    )?;
+    let id = ws.create(
+        "/settings/webhooks",
+        json!({ "url": "https://hooks.example.com/aq" }),
+    )?;
+    let put = ws.put(
+        &format!("/settings/webhooks/{id}"),
+        json!({ "events": ["routine_run.finished", "focus_session.finished"] }),
+    )?;
+    put.status(200)?;
+    put.same(
+        "/events",
+        json!(["routine_run.finished", "focus_session.finished"]),
+    )?;
+    if put.body.get("secret").is_some() {
+        return Err("the secret came back after create".into());
+    }
+    ws.patch(&format!("/settings/webhooks/{}", Uuid::new_v4()), json!({}))?
+        .refused(404, "not found")
+}
+
+/// One request a delivery case's listener took.
+pub(super) struct Delivery {
+    pub(super) head: String,
+    pub(super) body: String,
+}
+
+impl Delivery {
+    pub(super) fn header(&self, name: &str) -> Option<&str> {
+        self.head.lines().skip(1).find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.trim()
+                .eq_ignore_ascii_case(name)
+                .then_some(value.trim())
+        })
+    }
+
+    /// Whether `X-Aquamarine-Signature` is the body's HMAC-SHA256 under
+    /// the webhook's secret.
+    pub(super) fn signed_with(&self, secret: &str) -> bool {
+        use hmac::{Hmac, Mac};
+
+        let Ok(mut mac) = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()) else {
+            return false;
+        };
+        mac.update(self.body.as_bytes());
+        let expected: String = mac
+            .finalize()
+            .into_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        self.header("x-aquamarine-signature") == Some(&format!("sha256={expected}"))
+    }
+}
+
+/// Port 3989 on loopback, taking requests until `stop` is set and
+/// answering each with an empty 200.
+pub(super) fn listen(
+    deliveries: std::sync::Arc<std::sync::Mutex<Vec<Delivery>>>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Result<std::thread::JoinHandle<()>, String> {
+    listen_answering(deliveries, stop, "")
+}
+
+/// [`listen`], answering each request with a 200 carrying `json`.
+pub(super) fn listen_answering(
+    deliveries: std::sync::Arc<std::sync::Mutex<Vec<Delivery>>>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    json: &'static str,
+) -> Result<std::thread::JoinHandle<()>, String> {
+    use std::io::{Read, Write};
+    use std::sync::atomic::Ordering;
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:3989")
+        .map_err(|e| format!("cannot listen on 127.0.0.1:3989: {e}"))?;
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    Ok(std::thread::spawn(move || {
+        while !stop.load(Ordering::Relaxed) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                continue;
+            };
+            let _ = stream.set_nonblocking(false);
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+            let mut data = Vec::new();
+            let mut buf = [0u8; 8192];
+            let complete = loop {
+                let Ok(n) = stream.read(&mut buf) else {
+                    break None;
+                };
+                if n == 0 {
+                    break None;
+                }
+                data.extend_from_slice(&buf[..n]);
+                let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") else {
+                    continue;
+                };
+                let head = String::from_utf8_lossy(&data[..end]).to_string();
+                let length = Delivery {
+                    head: head.clone(),
+                    body: String::new(),
+                }
+                .header("content-length")
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(0);
+                if data.len() >= end + 4 + length {
+                    let body = String::from_utf8_lossy(&data[end + 4..end + 4 + length]);
+                    break Some(Delivery {
+                        head,
+                        body: body.to_string(),
+                    });
+                }
+            };
+            let kind = if json.is_empty() {
+                ""
+            } else {
+                "Content-Type: application/json\r\n"
+            };
+            let _ = stream.write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\n{kind}Content-Length: {}\r\nConnection: close\r\n\r\n{json}",
+                    json.len()
+                )
+                .as_bytes(),
+            );
+            if let Some(delivery) = complete {
+                deliveries.lock().unwrap().push(delivery);
+            }
+        }
+    }))
+}
+
+/// A task created and then completed reaches a local webhook as
+/// task.created and task.completed, signed with the webhook's secret.
+fn webhook_delivery(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let deliveries = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen(deliveries.clone(), stop.clone())?;
+    let result = (|| {
+        let ws = env.workspace()?;
+        let hook = ws.made(
+            "POST",
+            "/settings/webhooks",
+            json!({
+                "url": "http://127.0.0.1:3989/hook",
+                "events": ["task.created", "task.completed", "page.updated"],
+            }),
+        )?;
+        let hook_id = aquamarine_contract::id_of(&hook)?;
+        let secret = hook["secret"].as_str().ok_or("no secret")?.to_string();
+        let task = ws.create("/tasks", json!({ "title": "Water the beans" }))?;
+        ws.post(&format!("/tasks/{task}/complete"), json!({}))?
+            .ok()?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while deliveries.lock().unwrap().len() < 2 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let mut events = Vec::new();
+        for delivery in deliveries.lock().unwrap().iter() {
+            events.push(check_delivery(delivery, &secret, &ws.account(), &task)?);
+        }
+        events.sort();
+        if events != ["task.completed", "task.created"] {
+            return Err(format!("webhook events: {events:?}"));
+        }
+        while std::time::Instant::now() < deadline {
+            let index = ws.get("/settings/webhooks")?;
+            let hooks = index.at("").as_array().cloned().unwrap_or_default();
+            let hook = hooks
+                .iter()
+                .find(|h| h["id"] == json!(hook_id))
+                .ok_or("the webhook is gone")?;
+            if hook["last_status"] == json!(200) && hook["last_delivered_at"].is_string() {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        Err("last_status never became 200".into())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// Checks one delivery against Rails' payload, headers and signature, and
+/// answers its event.
+fn check_delivery(
+    delivery: &Delivery,
+    secret: &str,
+    account: &str,
+    task: &str,
+) -> Result<String, String> {
+    if !delivery.head.starts_with("POST /hook HTTP/1.1") {
+        return Err(format!("request line: {:?}", delivery.head.lines().next()));
+    }
+    if delivery.header("content-type") != Some("application/json") {
+        return Err(format!(
+            "content type: {:?}",
+            delivery.header("content-type")
+        ));
+    }
+    if !delivery.signed_with(secret) {
+        return Err("the signature does not match the body".into());
+    }
+    let payload: Value =
+        serde_json::from_str(&delivery.body).map_err(|e| format!("payload: {e}"))?;
+    let keys: Vec<&String> = payload
+        .as_object()
+        .map(|o| o.keys().collect())
+        .unwrap_or_default();
+    let mut expected_keys = [
+        "account_id",
+        "event",
+        "record",
+        "record_id",
+        "record_type",
+        "sent_at",
+    ];
+    expected_keys.sort();
+    if keys != expected_keys {
+        return Err(format!("payload keys: {keys:?}"));
+    }
+    let event = payload["event"].as_str().unwrap_or_default().to_string();
+    if delivery.header("x-aquamarine-event") != Some(event.as_str()) {
+        return Err(format!(
+            "event header {:?} for {event}",
+            delivery.header("x-aquamarine-event")
+        ));
+    }
+    let sent_at = payload["sent_at"].as_str().unwrap_or_default();
+    if chrono::NaiveDateTime::parse_from_str(sent_at, "%Y-%m-%dT%H:%M:%SZ").is_err() {
+        return Err(format!("sent_at: {sent_at}"));
+    }
+    let record = &payload["record"];
+    let pairs = [
+        (&payload["account_id"], account),
+        (&payload["record_type"], "Task"),
+        (&payload["record_id"], task),
+        (&record["id"], task),
+        (&record["title"], "Water the beans"),
+    ];
+    for (got, want) in pairs {
+        if got != want {
+            return Err(format!("{event}: {got} is not {want}"));
+        }
+    }
+    if event == "task.completed" && record["status"] != "done" {
+        return Err(format!("task.completed status: {}", record["status"]));
+    }
+    Ok(event)
+}
+
+fn members(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (_, ana, _, _) = env.identity("ana", Some("Ana"))?;
+    let (_, cy, _, _) = env.identity("cy", Some("Cy"))?;
+    env.member(ws.account_id, ana.expect("a user"), 0)?;
+    let cy_membership = env.member(ws.account_id, cy.expect("a user"), 0)?;
+    ws.delete(&format!("/settings/members/{cy_membership}"))?
+        .status(204)?;
+    let invited = ws.post(
+        "/settings/invitations",
+        json!({ "email_address": format!("zoe-{}@contract.test", Uuid::new_v4().simple()) }),
+    )?;
+    env.expect(&invited, "settings_invitations_create")?;
+    let index = ws.get("/settings/members")?;
+    env.expect(&index, "settings_members_index")?;
+    let names = index.pluck("/members", "name");
+    if names != vec![json!("Kim"), json!("Ana")] {
+        return Err(format!("members: {names:?}"));
+    }
+    let invitation = index
+        .at("/invitations/0/id")
+        .as_str()
+        .ok_or("no pending invitation")?
+        .to_string();
+    ws.delete(&format!("/settings/invitations/{invitation}"))?
+        .status(204)?;
+    ws.get("/settings/members")?.same("/invitations", json!([]))
+}
+
+const ADMINS_ONLY: &str = "Only workspace admins can do that.";
+
+/// A plain member may list the members but not remove one or invite; an
+/// admin may invite.
+fn members_managers(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (_, ana, _, ana_token) = env.identity("ana", Some("Ana"))?;
+    let (_, cy, _, cy_token) = env.identity("cy", Some("Cy"))?;
+    let ana_membership = env.member(ws.account_id, ana.expect("a user"), 0)?;
+    env.member(ws.account_id, cy.expect("a user"), 1)?;
+    let account = ws.account();
+    let as_ana = |method: &str, path: &str, body: Body| {
+        env.call(method, path, Some(&ana_token), Some(&account), body)
+    };
+    let index = as_ana("GET", "/settings/members", Body::None)?;
+    index.status(200)?;
+    index.same("/members/0/you", json!(false))?;
+    as_ana(
+        "DELETE",
+        &format!("/settings/members/{ana_membership}"),
+        Body::None,
+    )?
+    .refused(403, ADMINS_ONLY)?;
+    let invite = json!({ "email_address": "x@contract.test" });
+    as_ana("POST", "/settings/invitations", Body::Json(&invite))?.refused(403, ADMINS_ONLY)?;
+    let invited = ws.post("/settings/invitations", invite.clone())?;
+    let invitation = invited.at("/invitations/0/id").as_str().unwrap_or_default();
+    as_ana(
+        "DELETE",
+        &format!("/settings/invitations/{invitation}"),
+        Body::None,
+    )?
+    .refused(403, ADMINS_ONLY)?;
+    let invite = json!({ "email_address": "y@contract.test" });
+    env.call(
+        "POST",
+        "/settings/invitations",
+        Some(&cy_token),
+        Some(&account),
+        Body::Json(&invite),
+    )?
+    .status(201)
+}
+
+fn settings_managers(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (_, ana, _, ana_token) = env.identity("ana", Some("Ana"))?;
+    env.member(ws.account_id, ana.expect("a user"), 0)?;
+    let account = ws.account();
+    let as_ana = |method: &str, path: &str, body: Value| {
+        env.call(
+            method,
+            path,
+            Some(&ana_token),
+            Some(&account),
+            Body::Json(&body),
+        )
+    };
+    let hook = json!({ "url": "https://hooks.example.test/x", "events": ["task.created"] });
+    as_ana("POST", "/settings/webhooks", hook)?.refused(403, ADMINS_ONLY)?;
+    as_ana(
+        "PATCH",
+        "/settings/ask",
+        json!({ "ai_api_key": "sk-member" }),
+    )?
+    .refused(403, ADMINS_ONLY)?;
+    let extension = json!({ "name": "Recipes", "version": "1", "tools": [] });
+    as_ana("PUT", "/extensions/recipes", extension)?.refused(403, ADMINS_ONLY)?;
+    as_ana(
+        "POST",
+        "/settings/connections",
+        json!({ "provider": "slack" }),
+    )?
+    .refused(403, ADMINS_ONLY)?;
+    let prefs = json!({ "preferences": { "custom_css": "body{}", "theme": "dark" } });
+    as_ana("PATCH", "/me", prefs)?.status(200)?;
+    let me = ws.get("/me")?;
+    me.same("/account/preferences/custom_css", json!(""))?;
+    me.same("/account/preferences/theme", json!("dark"))?;
+    ws.get("/settings/webhooks")?.same("", json!([]))?;
+    ws.get("/extensions")?.same("", json!([]))
+}
+
+fn settings_scoped_devices(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let scoped = ws.scoped(&["read:settings", "write:settings"])?;
+    let account = ws.account();
+    let as_scoped = |method: &str, path: &str| {
+        env.call(method, path, Some(&scoped), Some(&account), Body::None)
+    };
+    as_scoped("GET", "/settings/passkeys")?
+        .refused(403, "this token cannot use settings/passkeys")?;
+    as_scoped("GET", "/settings/devices")?
+        .refused(403, "this token cannot use settings/devices")?;
+    let spare = ws.create("/settings/devices", json!({ "name": "Old phone" }))?;
+    as_scoped("DELETE", &format!("/settings/devices/{spare}"))?
+        .refused(403, "this needs a signed-in device, not a scoped token")?;
+    ws.delete(&format!("/settings/devices/{spare}"))?
+        .status(204)
+}
+
+fn members_owner(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let owner = ws.get("/settings/members")?;
+    let id = owner.at("/members/0/id").as_str().unwrap_or_default();
+    ws.delete(&format!("/settings/members/{id}"))?
+        .refused(422, "The owner cannot be removed.")?;
+    ws.delete(&format!("/settings/members/{}", Uuid::new_v4()))?
+        .status(404)
+}
+
+/// The invited address gets a message naming the workspace, escaped in the
+/// HTML part, with a sign-in link that fills in the address.
+fn invitation_mail(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let address = format!("zoe-{}@contract.test", Uuid::new_v4().simple());
+    ws.post("/settings/invitations", json!({ "email_address": address }))?
+        .status(201)?;
+    let sent = mail::to(&address)?;
+    let link = format!("/session/new?email={}", address.replace('@', "%40"));
+    let checks = [
+        ("recipient", sent.to.contains(&address)),
+        (
+            "subject",
+            sent.subject == "You're invited to Kim's workspace on Aquamarine",
+        ),
+        (
+            "text",
+            sent.text
+                .contains("You were invited to the workspace Kim's workspace.")
+                && sent.text.contains(&format!("{link}\n"))
+                && sent.text.contains("choose Join under Workspaces."),
+        ),
+        (
+            "html",
+            sent.html.contains("<strong>Kim&#39;s workspace</strong>")
+                && sent
+                    .html
+                    .contains(&format!("{link}\">Sign in to Aquamarine</a>")),
+        ),
+    ];
+    match checks.iter().find(|(_, ok)| !ok) {
+        Some((part, _)) => Err(format!("the invitation's {part} is not as Rails writes it")),
+        None => Ok(()),
+    }
+}
+
+/// An address is stripped and lowercased. Someone who already has a
+/// profile is invited too, and joins only by accepting with a full session;
+/// a scoped token or another person cannot accept for them.
+fn invitations(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let address = format!("Zoe-{}@Contract.TEST", Uuid::new_v4().simple());
+    let invited = ws.post(
+        "/settings/invitations",
+        json!({ "email_address": format!("  {address} ") }),
+    )?;
+    invited.status(201)?;
+    invited.same(
+        "/invitations/0/email_address",
+        json!(address.to_lowercase()),
+    )?;
+    ws.post("/settings/invitations", json!({ "email_address": "nope" }))?
+        .refused(422, "That email address does not look right.")?;
+    ws.post("/settings/invitations", json!({}))?.status(400)?;
+    let (_, ana, ana_email, ana_token) = env.identity("ana", Some("Ana"))?;
+    let ana_account = env
+        .account("Ana's workspace", ana.ok_or("a user")?)?
+        .to_string();
+    let invited = ws.post(
+        "/settings/invitations",
+        json!({ "email_address": ana_email.to_uppercase() }),
+    )?;
+    invited.status(201)?;
+    if invited.pluck("/members", "role") != vec![json!("owner")] {
+        return Err(format!("members: {:?}", invited.pluck("/members", "role")));
+    }
+    let pending = invited.pluck("/invitations", "email_address");
+    if pending != vec![json!(address.to_lowercase()), json!(ana_email)] {
+        return Err(format!("invitations: {pending:?}"));
+    }
+    let me = env.call(
+        "GET",
+        "/me",
+        Some(&ana_token),
+        Some(&ana_account),
+        Body::None,
+    )?;
+    me.same("/invitations/0/account_name", json!("Kim's workspace"))?;
+    let invitation = me
+        .at("/invitations/0/id")
+        .as_str()
+        .ok_or("no invitation in /me")?
+        .to_string();
+    let accept = format!("/invitations/{invitation}/accept");
+    let scoped = ws.scoped(&["write:workspace"])?;
+    env.call("POST", &accept, Some(&scoped), None, Body::Json(&json!({})))?
+        .refused(403, "this token cannot use invitations")?;
+    env.call(
+        "POST",
+        &accept,
+        Some(&ws.token),
+        None,
+        Body::Json(&json!({})),
+    )?
+    .status(404)?;
+    let joined = env.call(
+        "POST",
+        &accept,
+        Some(&ana_token),
+        None,
+        Body::Json(&json!({})),
+    )?;
+    joined.same("", json!({ "id": ws.account(), "name": "Kim's workspace" }))?;
+    env.call(
+        "POST",
+        &accept,
+        Some(&ana_token),
+        None,
+        Body::Json(&json!({})),
+    )?
+    .status(404)?;
+    let members = ws.get("/settings/members")?;
+    members.same("/members/1/email_address", json!(ana_email))?;
+    env.call(
+        "GET",
+        "/me",
+        Some(&ana_token),
+        Some(&ana_account),
+        Body::None,
+    )?
+    .same("/invitations", json!([]))?;
+    // Inviting a member again sends nothing new.
+    ws.post(
+        "/settings/invitations",
+        json!({ "email_address": ana_email }),
+    )?
+    .same("/invitations/1", Value::Null)?;
+
+    let (_, cy, cy_email, cy_token) = env.identity("cy", Some("Cy"))?;
+    let cy_account = env
+        .account("Cy's workspace", cy.ok_or("a user")?)?
+        .to_string();
+    ws.post(
+        "/settings/invitations",
+        json!({ "email_address": cy_email }),
+    )?
+    .status(201)?;
+    let me = env.call("GET", "/me", Some(&cy_token), Some(&cy_account), Body::None)?;
+    let invitation = me
+        .at("/invitations/0/id")
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    env.call(
+        "DELETE",
+        &format!("/invitations/{invitation}"),
+        Some(&cy_token),
+        None,
+        Body::None,
+    )?
+    .status(204)?;
+    ws.get("/settings/members")?
+        .same("/invitations/1", Value::Null)
+}
+
+/// Asks for creation options and answers them with `ceremony` changed by
+/// `change`, the way a browser posts `navigator.credentials.create`.
+fn register(
+    ws: &Workspace,
+    key: &Authenticator,
+    name: &str,
+    change: impl FnOnce(&mut Ceremony),
+) -> Result<(Resp, Value), String> {
+    let options = ws.post("/settings/passkeys/options", json!({}))?;
+    options.ok()?;
+    let challenge = options.at("/challenge").as_str().ok_or("no challenge")?;
+    let mut ceremony = Ceremony::new(challenge);
+    change(&mut ceremony);
+    let body = json!({
+        "challenge_token": options.at("/challenge_token"),
+        "credential": key.create(&ceremony),
+        "name": name,
+    });
+    Ok((ws.post("/settings/passkeys", body.clone())?, body))
+}
+
+fn passkey(ws: &Workspace, name: &str) -> Result<Uuid, String> {
+    let key = Authenticator::new(0)?;
+    let (resp, _) = register(ws, &key, name, |_| {})?;
+    resp.status(201)?;
+    Uuid::parse_str(&id_of(&resp.body)?).map_err(|e| e.to_string())
+}
+
+fn passkeys(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = passkey(&ws, "YubiKey")?;
+    let options = ws.post("/settings/passkeys/options", json!({}))?;
+    env.expect(&options, "settings_passkeys_options")?;
+    options.same("/user/displayName", json!("Kim"))?;
+    let renamed = ws.patch(
+        &format!("/settings/passkeys/{id}"),
+        json!({ "name": "Blue key" }),
+    )?;
+    env.expect(&renamed, "settings_passkeys_update")?;
+    let index = ws.get("/settings/passkeys")?;
+    env.expect(&index, "settings_passkeys_index")?;
+    index.same("/0/name", json!("Blue key"))?;
+    ws.delete(&format!("/settings/passkeys/{id}"))?
+        .status(204)?;
+    ws.get("/settings/passkeys")?.same("", json!([]))
+}
+
+/// The stored row is what webauthn-ruby stores: the credential id, the
+/// COSE key in base64url and the authenticator's sign count.
+fn passkey_registration(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let key = Authenticator::new(41)?;
+    let (resp, _) = register(&ws, &key, "", |_| {})?;
+    resp.status(201)?;
+    resp.same("/name", json!("Passkey"))?;
+    env.insert(
+        sqlx::query("SELECT id FROM passkeys WHERE identity_id = $1 AND external_id = $2 AND public_key = $3 AND sign_count = 41")
+            .bind(ws.identity_id)
+            .bind(key.credential_id())
+            .bind(URL_SAFE_NO_PAD.encode(key.cose_key())),
+    )
+    .map_err(|e| format!("stored passkey: {e}"))?;
+    let none = Authenticator::new(0)?;
+    register(&ws, &none, "Phone", |c| c.format = "none")?
+        .0
+        .status(201)?;
+    let options = ws.post("/settings/passkeys/options", json!({}))?;
+    let mut excluded: Vec<Value> = options.pluck("/excludeCredentials", "id");
+    excluded.sort_by_key(Value::to_string);
+    let mut expected = vec![json!(key.credential_id()), json!(none.credential_id())];
+    expected.sort_by_key(Value::to_string);
+    if excluded != expected {
+        return Err(format!("excludeCredentials: {excluded:?}"));
+    }
+    Ok(())
+}
+
+fn passkey_refusals(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let key = Authenticator::new(0)?;
+    let failed = |change: fn(&mut Ceremony), error: &str| -> Outcome {
+        register(&ws, &key, "Bad", change)?
+            .0
+            .refused(422, &format!("Registration failed: WebAuthn::{error}"))
+    };
+    failed(
+        |c| c.challenge = "c3RhbGUtY2hhbGxlbmdl",
+        "ChallengeVerificationError",
+    )?;
+    failed(
+        |c| c.origin = "https://evil.example",
+        "OriginVerificationError",
+    )?;
+    failed(|c| c.rp_id = "evil.example", "RpIdVerificationError")?;
+    failed(|c| c.without_user(), "UserPresenceVerificationError")?;
+    failed(
+        |c| c.bad_signature = true,
+        "AttestationStatementVerificationError",
+    )?;
+
+    let (_, body) = register(&ws, &key, "Bad", |c| c.origin = "https://evil.example")?;
+    let mut tampered = body.clone();
+    let token = body["challenge_token"].as_str().unwrap_or_default();
+    tampered["challenge_token"] = json!(format!("{token}0"));
+    ws.post("/settings/passkeys", tampered)?
+        .refused(422, "The registration request expired. Start again.")?;
+    let mut missing = body.clone();
+    missing["challenge_token"] = Value::Null;
+    ws.post("/settings/passkeys", missing)?
+        .refused(422, "The registration request expired. Start again.")?;
+    let mut no_credential = body;
+    no_credential["credential"] = Value::Null;
+    ws.post("/settings/passkeys", no_credential)?.status(400)?;
+
+    let long = "k".repeat(81);
+    register(&ws, &key, &long, |_| {})?
+        .0
+        .refused(422, "Name is too long (maximum is 80 characters)")?;
+    ws.get("/settings/passkeys")?.same("", json!([]))?;
+
+    let (stored, replay) = register(&ws, &key, "Key", |_| {})?;
+    stored.status(201)?;
+    ws.post("/settings/passkeys", replay)?.status(500)?;
+    let names = ws.get("/settings/passkeys")?.pluck("", "name");
+    if names != [json!("Key")] {
+        return Err(format!("passkeys after a replay: {names:?}"));
+    }
+    Ok(())
+}
+
+fn passkey_other_identity(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let other = env.workspace()?;
+    let id = passkey(&other, "Theirs")?;
+    ws.patch(
+        &format!("/settings/passkeys/{id}"),
+        json!({ "name": "Mine now" }),
+    )?
+    .status(404)?;
+    ws.delete(&format!("/settings/passkeys/{id}"))?
+        .status(404)?;
+    other
+        .get("/settings/passkeys")?
+        .same("/0/name", json!("Theirs"))
+}
+
+fn device_refusals(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let other = env.workspace()?;
+    let theirs = other.create("/settings/devices", json!({ "name": "Their phone" }))?;
+    ws.delete(&format!("/settings/devices/{theirs}"))?
+        .status(404)?;
+    ws.delete("/settings/devices/not-a-uuid")?.status(404)?;
+    let index = ws.get("/settings/devices")?;
+    let current = index
+        .at("")
+        .as_array()
+        .and_then(|all| all.iter().find(|d| d["current"] == json!(true)))
+        .ok_or("no current device")?;
+    ws.delete(&format!("/settings/devices/{}", id_of(current)?))?
+        .refused(
+            422,
+            "This device is the one you are using. Sign out instead.",
+        )?;
+
+    let unknown = ws.post(
+        "/settings/devices",
+        json!({ "name": "Odd", "scopes": ["read:everything"] }),
+    )?;
+    let error = unknown.at("/error").as_str().unwrap_or_default();
+    if unknown.status != 422 || !error.starts_with("Scopes must be from read:") {
+        return Err(format!("unknown scope: {} {error:?}", unknown.status));
+    }
+
+    let scoped = ws.scoped(&["write:settings", "read:tasks"])?;
+    let as_scoped = |body: Value| {
+        env.call(
+            "POST",
+            "/settings/devices",
+            Some(&scoped),
+            Some(&ws.account()),
+            Body::Json(&body),
+        )
+    };
+    as_scoped(json!({ "scopes": ["read:tasks"], "extension_id": "com.example.notes" }))?.refused(
+        403,
+        "this token cannot grant access to com.example.notes's records",
+    )?;
+    as_scoped(json!({ "scopes": ["read:tasks", "read:notes"] }))?
+        .refused(403, "this token cannot grant read:notes")?;
+    as_scoped(json!({ "key_token": "x" }))?.refused(
+        403,
+        "only the app's own sessions can make a token that carries keys",
+    )?;
+    ws.post("/settings/devices", json!({ "key_token": "x" }))?
+        .refused(
+            403,
+            "only a desktop device that holds the whole account key can make a token that carries keys",
+        )
+}
+
+fn ask(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let updated = ws.patch(
+        "/settings/ask",
+        json!({ "ai_enabled": true, "ai_model": "claude-sonnet-4-5", "ai_api_key": "sk-contract-1234" }),
+    )?;
+    env.expect(&updated, "settings_ask_update")?;
+    updated.same("/key_set", json!(true))?;
+    let shown = ws.get("/settings/ask")?;
+    env.expect(&shown, "settings_ask_show")?;
+    shown.same("/ai_model", json!("claude-sonnet-4-5"))?;
+    if shown.body.to_string().contains("sk-contract-1234") {
+        return Err("the model key came back in full".into());
+    }
+    Ok(())
+}
+
+fn ask_key(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.patch("/settings/ask", json!({ "ai_api_key": "sk-first-9876" }))?
+        .ok()?;
+    let kept = ws.put(
+        "/settings/ask",
+        json!({ "ai_api_key": "", "ai_enabled": "1" }),
+    )?;
+    kept.same("/key_hint", json!("…9876"))?;
+    kept.same("/ai_enabled", json!(true))?;
+    let cleared = ws.patch(
+        "/settings/ask",
+        json!({ "ai_api_key": "sk-ignored-0000", "clear_key": "true" }),
+    )?;
+    cleared.same("/key_set", json!(false))?;
+    cleared.same("/key_hint", Value::Null)?;
+    ws.patch("/settings/ask", json!({ "ai_model": "claude opus!" }))?
+        .refused(422, "Ai model is invalid")?;
+    ws.patch("/settings/ask", json!({ "ai_model": "m".repeat(81) }))?
+        .refused(422, "Ai model is too long (maximum is 80 characters)")?;
+    ws.get("/settings/ask")?.same("/key_set", json!(false))
+}
+
+fn tags(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.create(
+        "/tasks",
+        json!({ "title": "Plant tomatoes", "tags": ["garden", "outside"] }),
+    )?;
+    let index = ws.get("/settings/tags")?;
+    env.expect(&index, "settings_tags_index")?;
+    let garden = index
+        .at("")
+        .as_array()
+        .and_then(|tags| tags.iter().find(|t| t["name"] == "garden"))
+        .cloned()
+        .ok_or("no garden tag")?;
+    if garden["uses"] != json!(1) {
+        return Err(format!("garden: {garden}"));
+    }
+    let id = garden["id"].as_str().unwrap_or_default();
+    let updated = ws.patch(&format!("/settings/tags/{id}"), json!({ "color": "green" }))?;
+    env.expect(&updated, "settings_tags_update")?;
+    updated.same("/color", json!("green"))?;
+    let outside = index
+        .at("")
+        .as_array()
+        .and_then(|tags| tags.iter().find(|t| t["name"] == "outside"))
+        .and_then(|t| t["id"].as_str())
+        .ok_or("no outside tag")?
+        .to_string();
+    ws.delete(&format!("/settings/tags/{outside}"))?
+        .status(204)?;
+    let names = ws.get("/settings/tags")?.pluck("", "name");
+    if names != vec![json!("garden")] {
+        return Err(format!("tags: {names:?}"));
+    }
+    Ok(())
+}
+
+fn tag_rename(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.create(
+        "/tasks",
+        json!({ "title": "Sow seeds", "tags": ["garden", "beans"] }),
+    )?;
+    let index = ws.get("/settings/tags")?;
+    let id = |name: &str| {
+        index
+            .at("")
+            .as_array()
+            .and_then(|tags| tags.iter().find(|t| t["name"] == name))
+            .and_then(|t| t["id"].as_str())
+            .map(str::to_string)
+            .ok_or(format!("no {name} tag"))
+    };
+    let (garden, beans) = (id("garden")?, id("beans")?);
+    let renamed = ws.put(
+        &format!("/settings/tags/{garden}"),
+        json!({ "name": "  Herb Garden " }),
+    )?;
+    renamed.status(200)?;
+    renamed.same("/name", json!("herb-garden"))?;
+    renamed.same("/uses", json!(1))?;
+    let beans_path = format!("/settings/tags/{beans}");
+    ws.patch(&beans_path, json!({ "name": "HERB garden" }))?
+        .refused(422, "Name has already been taken")?;
+    ws.patch(&beans_path, json!({ "name": " " }))?
+        .refused(422, "Name can't be blank")?;
+    ws.patch(&beans_path, json!({ "name": "b".repeat(41) }))?
+        .refused(422, "Name is too long (maximum is 40 characters)")?;
+    ws.patch(&beans_path, json!({ "color": "orange" }))?
+        .refused(422, "Color is not included in the list")?;
+    ws.patch(
+        &format!("/settings/tags/{}", Uuid::new_v4()),
+        json!({ "color": "blue" }),
+    )?
+    .refused(404, "not found")
+}
+
+fn import(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let parts = [(
+        "notes[]",
+        "Imported.md",
+        "# Imported\n\nA note from elsewhere.\n",
+    )];
+    let resp = ws.call("POST", "/settings/import", Body::Multipart(&parts))?;
+    env.expect(&resp, "settings_import")?;
+    resp.same("/created", json!(1))?;
+    let titles = ws.get("/pages")?.pluck("", "title");
+    if titles != vec![json!("Imported")] {
+        return Err(format!("pages after import: {titles:?}"));
+    }
+    Ok(())
+}
+
+fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    use std::io::Write;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    for (name, contents) in entries {
+        zip.start_file(*name, options).expect("a zip entry");
+        zip.write_all(contents).expect("zip contents");
+    }
+    zip.finish().expect("a zip").into_inner()
+}
+
+/// Folders become folder pages; hidden files are passed over, a note over
+/// 2 MB is skipped, and a note imported again is updated in place.
+fn import_vault(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let big = vec![b'a'; 2 * 1024 * 1024 + 1];
+    let vault = zip_of(&[
+        ("Folder/Hello.md", b"# Hello"),
+        (".obsidian/Hidden.md", b"x"),
+        ("Big.md", &big),
+    ]);
+    let resp = ws.call(
+        "POST",
+        "/settings/import",
+        Body::Files(&[("vault", "vault.zip", &vault)]),
+    )?;
+    resp.status(200)?;
+    resp.same("", json!({ "created": 1, "updated": 0, "skipped": 1 }))?;
+    let again = zip_of(&[("folder/hello.md", b"# Hello again")]);
+    let resp = ws.call(
+        "POST",
+        "/settings/import",
+        Body::Files(&[("vault", "vault.zip", &again)]),
+    )?;
+    resp.same("", json!({ "created": 0, "updated": 1, "skipped": 0 }))?;
+    let pages = ws.get("/pages")?;
+    let folder = pages.at("/0/id").clone();
+    let shape: Vec<Value> = pages
+        .at("")
+        .as_array()
+        .map(|all| {
+            all.iter()
+                .map(|p| json!([p["kind"], p["title"], p["parent_id"] == folder]))
+                .collect()
+        })
+        .unwrap_or_default();
+    let expected = vec![
+        json!(["folder", "Folder", false]),
+        json!(["page", "Hello", true]),
+    ];
+    if shape != expected {
+        return Err(format!("pages after import: {shape:?}"));
+    }
+    Ok(())
+}
+
+fn import_refused(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.call("POST", "/settings/import", Body::None)?
+        .refused(422, "Choose a vault zip or some .md files.")?;
+    ws.call(
+        "POST",
+        "/settings/import",
+        Body::Files(&[("vault", "bad.zip", b"nope")]),
+    )?
+    .refused(422, "That file is not a zip archive.")
+}
+
+fn export(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.create("/pages", json!({ "title": "Ideas", "body": "Grow #beans" }))?;
+    let resp = ws.get("/settings/export")?;
+    resp.status(200)?;
+    let disposition = resp.header("content-disposition").unwrap_or_default();
+    if !disposition.starts_with("attachment; filename=\"aquamarine-kim-s-workspace-") {
+        return Err(format!("disposition: {disposition}"));
+    }
+    resp.same("/workspace/name", json!("Kim's workspace"))?;
+    resp.same("/pages/0/title", json!("Ideas"))?;
+    resp.same("/pages/0/tags", json!(["beans"]))?;
+    resp.same("/tasks", json!([]))
+}
+
+/// A note without frontmatter gets one with its tags and dates.
+fn export_zip(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.create("/pages", json!({ "title": "Ideas", "body": "Grow #beans" }))?;
+    ws.create(
+        "/pages",
+        json!({ "title": "Plan: 2026", "body": "---\ntags: [x]\n---\nKept" }),
+    )?;
+    let today = chrono::Utc::now().date_naive();
+    for path in ["/settings/export.zip", "/settings/export?format=zip"] {
+        let resp = ws.get(path)?;
+        resp.status(200)?;
+        if resp.header("content-type") != Some("application/zip") {
+            return Err(format!("{path}: {:?}", resp.header("content-type")));
+        }
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&resp.bytes[..]))
+            .map_err(|e| format!("{path}: {e}"))?;
+        let mut files = Vec::new();
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut entry, &mut text).map_err(|e| e.to_string())?;
+            let name = String::from_utf8_lossy(entry.name_raw()).into_owned();
+            files.push((name, text));
+        }
+        files.sort();
+        let expected = vec![
+            (
+                "Ideas.md".to_string(),
+                format!(
+                    "---\ntags:\n- beans\ncreated: '{today}'\nupdated: '{today}'\n---\nGrow #beans"
+                ),
+            ),
+            (
+                "Plan- 2026.md".to_string(),
+                "---\ntags: [x]\n---\nKept".to_string(),
+            ),
+        ];
+        if files != expected {
+            return Err(format!("{path}: {files:?}"));
+        }
+    }
+    Ok(())
+}
+
+fn export_sealed(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    env.exec(
+        sqlx::query("INSERT INTO pages (account_id, title, body, ciphertext, key_version, created_at, updated_at) VALUES ($1, '', '', 'sealed', 1, now(), now())")
+            .bind(ws.account_id),
+    )?;
+    ws.get("/settings/export.zip")?.refused(
+        403,
+        "pages are end-to-end encrypted; the desktop app's workspace folder holds them as Markdown",
+    )
+}
+
+fn connections(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let refused = ws.post("/settings/connections", json!({ "provider": "todoist" }))?;
+    env.expect(&refused, "settings_connections_create")?;
+    env.exec(
+        sqlx::query("INSERT INTO connections (account_id, provider, external_account_name, created_at, updated_at) VALUES ($1, 'todoist', 'Kim', now(), now())")
+            .bind(ws.account_id),
+    )?;
+    let updated = ws.patch("/settings/connections/todoist", json!({ "settings": {} }))?;
+    env.expect(&updated, "settings_connections_update")?;
+    updated.same("/connection/connected", json!(true))?;
+    let index = ws.get("/settings/connections")?;
+    env.expect(&index, "settings_connections_index")?;
+    let todoist: Vec<Value> = index
+        .at("")
+        .as_array()
+        .map(|all| {
+            all.iter()
+                .filter(|c| c["provider"] == "todoist")
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    if todoist.len() != 1 || todoist[0]["connection"].is_null() {
+        return Err(format!("todoist: {todoist:?}"));
+    }
+    Ok(())
+}
+
+fn connection_lifecycle(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    // Deleting a connection to a configured Todoist revokes its token at
+    // Todoist, so the case runs only without Todoist credentials.
+    let index = ws.get("/settings/connections")?;
+    if index.pluck("", "configured")[2] != json!(false) {
+        return Err("start the server without AQUAMARINE_TODOIST_* credentials".into());
+    }
+    let connection = env.insert(
+        sqlx::query("INSERT INTO connections (account_id, provider, settings, created_at, updated_at) VALUES ($1, 'todoist', '{\"team_name\": \"Kim\"}', now(), now()) RETURNING id")
+            .bind(ws.account_id),
+    )?;
+    env.exec(
+        sqlx::query("INSERT INTO sync_links (account_id, connection_id, record_type, record_id, external_id, created_at, updated_at) VALUES ($1, $2, 'Task', $3, 'todoist-1', now(), now())")
+            .bind(ws.account_id)
+            .bind(connection)
+            .bind(Uuid::new_v4()),
+    )?;
+    let updated = ws.put(
+        "/settings/connections/todoist",
+        json!({ "settings": { "push_tasks": "0", "calendar_id": "work", "team_name": "Bo" } }),
+    )?;
+    env.expect(&updated, "settings_connections_update")?;
+    updated.same("/connection/settings", json!({ "push_tasks": false }))?;
+    updated.same("/connection/team_name", json!("Kim"))?;
+    let stored = env.exec(
+        sqlx::query("SELECT 1 FROM connections WHERE id = $1 AND settings = '{\"team_name\": \"Kim\", \"push_tasks\": \"0\"}'::jsonb")
+            .bind(connection),
+    )?;
+    if stored != 1 {
+        return Err("only push_tasks should be merged into the stored settings".into());
+    }
+    ws.post("/settings/connections/todoist/sync", json!({}))?
+        .status(202)?;
+    ws.post("/settings/connections/slack/sync", json!({}))?
+        .status(404)?;
+    ws.delete("/settings/connections/todoist")?.status(204)?;
+    let left = env.exec(
+        sqlx::query("SELECT 1 FROM connections WHERE id = $1 UNION ALL SELECT 1 FROM sync_links WHERE connection_id = $1")
+            .bind(connection),
+    )?;
+    if left != 0 {
+        return Err("the connection and its sync links should be gone".into());
+    }
+    ws.delete("/settings/connections/todoist")?.status(404)
+}
+
+fn connection_refusals(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.post("/settings/connections", json!({}))?.status(400)?;
+    ws.post("/settings/connections", json!({ "provider": "github" }))?
+        .refused(422, "Unknown provider.")?;
+    ws.patch("/settings/connections/slack", json!({ "settings": {} }))?
+        .status(404)?;
+    let reader = ws.scoped(&["read:settings"])?;
+    env.call(
+        "POST",
+        "/settings/connections",
+        Some(&reader),
+        Some(&ws.account()),
+        Body::Json(&json!({ "provider": "slack" })),
+    )?
+    .status(403)
+}
+
+/// Rails calls `permit` on a string and answers 500.
+fn connection_settings_object(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    env.exec(
+        sqlx::query("INSERT INTO connections (account_id, provider, created_at, updated_at) VALUES ($1, 'todoist', now(), now())")
+            .bind(ws.account_id),
+    )?;
+    ws.patch(
+        "/settings/connections/todoist",
+        json!({ "settings": "push_tasks" }),
+    )?
+    .status(400)
+}

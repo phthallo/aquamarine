@@ -1,0 +1,28 @@
+{
+  "method": "PATCH",
+  "path": "/pages/00000000-0000-4000-8000-000000000026",
+  "status": 200,
+  "request": {
+    "body": "Grow beans and peas",
+    "icon": "🌱"
+  },
+  "response": {
+    "id": "00000000-0000-4000-8000-000000000026",
+    "kind": "page",
+    "title": "Ideas",
+    "icon": "🌱",
+    "body": "Grow beans and peas",
+    "parent_id": null,
+    "position": 0,
+    "template": false,
+    "favorite": false,
+    "archived_at": null,
+    "updated_at": "2026-11-12T00:00:00.000Z",
+    "tags": [],
+    "links": [],
+    "aliases": [],
+    "category": null,
+    "date": null,
+    "publication": null
+  }
+}

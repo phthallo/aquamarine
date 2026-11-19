@@ -6,8 +6,10 @@ import { fakeServer, memoryStorage } from "./fake_server.js";
 import { App } from "../src/app";
 import { settingsScreen } from "../src/screens/settings";
 import { openExternal } from "../src/platform.js";
+import { keysFor } from "../src/collection_keys";
+import { aiSuggestionsOn } from "../src/suggest_setting";
 
-vi.mock("../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null }));
+vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), openExternal: vi.fn(), localFs: () => null }));
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -16,8 +18,8 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 function aiServer(servers: any[] = [], done: Record<string, unknown> = {}, providers: any[] = []) {
   const server = fakeServer({ tasks: [{ id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: [] }] });
   const ai: { method: string; path: string; body: any }[] = [];
-  const action = { id: "x1", tool: "tasks_update", summary: "Rename task “Buy milk”", status: "proposed", error: null, remote: false, server: null, undoable: false };
-  const settings = { ai_enabled: false, ready: false, providers, servers };
+  const action = { id: "x1", tool: "tasks_update", summary: "Rename task “Buy milk”", arguments: { id: "t1", title: "Oat milk" }, status: "proposed", error: null, remote: false, server: null, undoable: false };
+  const settings = { ai_enabled: false, ready: false, providers, servers, ai_instructions: "be brief", decision_format: "system_one", decision_base_url: null as string | null, decision_model: null as string | null, decision_key_set: false };
   const fetch = async (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> => {
     const url = String(input);
     const path = new URL(url).pathname.replace(/^\/api\/v1/, "");
@@ -26,7 +28,14 @@ function aiServer(servers: any[] = [], done: Record<string, unknown> = {}, provi
     const body = init.body ? JSON.parse(init.body as string) : {};
     ai.push({ method, path, body });
     if (path === "/ai/settings" && method === "GET") return json(settings);
-    if (path === "/ai/settings") return json({ ...settings, ai_enabled: body.ai_enabled });
+    if (path === "/ai/settings" && "decision_format" in body) {
+      settings.decision_format = body.decision_format || "system_one";
+      settings.decision_base_url = body.decision_base_url || null;
+      settings.decision_model = body.decision_model || null;
+      settings.decision_key_set = body.clear_decision_key ? false : settings.decision_key_set || !!body.decision_api_key;
+      return json(settings);
+    }
+    if (path === "/ai/settings") return json({ ...settings, ...body });
     if (path === "/ai/servers") return json({ id: "s1", name: body.name, url: body.url, enabled: true, auth_kind: body.auth_kind, status: "needs_sign_in", tools: [], last_error: null }, 201);
     if (path === "/ai/servers/s2" && method === "PATCH") {
       const s = servers[0];
@@ -39,7 +48,7 @@ function aiServer(servers: any[] = [], done: Record<string, unknown> = {}, provi
     if (path === "/ai/actions/x1/apply") return json({ ...action, status: "applied" });
     return json({ error: "not found" }, 404);
   };
-  return { server, ai, fetch };
+  return { server, ai, fetch, settings };
 }
 
 afterEach(() => {
@@ -51,7 +60,7 @@ afterEach(() => {
 describe("AI", () => {
   it("opens only for a user who turned it on, and sends the selected text and records with the question", async () => {
     location.hash = "#/tasks/list";
-    const { ai, fetch } = aiServer();
+    const { ai, fetch, server } = aiServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch });
     render(() => <App store={store} />);
     await store.refresh();
@@ -62,16 +71,17 @@ describe("AI", () => {
     expect(document.querySelector(".ai-bar")).toBeNull();
     expect(ai).toEqual([]);
 
+    server.me.user.ai_enabled = true;
     store.setAiEnabled(true);
     const row = document.querySelector<HTMLElement>('[data-ref="task:t1"]')!;
     const range = document.createRange();
     range.selectNodeContents(row);
     getSelection()!.removeAllRanges();
     getSelection()!.addRange(range);
-    fireEvent.keyDown(document, { key: "J", ctrlKey: true, shiftKey: true });
+    fireEvent.keyDown(document, { key: "j", ctrlKey: true });
     await wait();
     const bar = document.querySelector<HTMLElement>(".ai-bar")!;
-    expect(bar.querySelector(".ai-context")!.textContent).toBe("With selected text, 1 task");
+    expect(bar.querySelector(".ai-context .with")!.textContent).toBe("With selected text, 1 task");
 
     const input = bar.querySelector("textarea")!;
     fireEvent.input(input, { target: { value: "rename this to oat milk" } });
@@ -83,16 +93,17 @@ describe("AI", () => {
     expect(ai.at(-1)!.path).toBe("/ai/runs/r1");
     expect(bar.querySelector(".ai-reply")!.textContent!.trim()).toBe("Renamed it.");
 
-    fireEvent.click([...bar.querySelectorAll("button")].find((b) => b.textContent === "Accept")!);
+    fireEvent.click([...bar.querySelectorAll(".ai-item button")].find((b) => b.textContent === "Change")!);
     await wait();
     expect(ai.at(-1)!.path).toBe("/ai/actions/x1/apply");
-    expect(bar.querySelector(".ai-actions li")!.textContent).toContain("Done");
+    expect(bar.querySelector(".ai-item .state")!.textContent).toBe("Changed");
     store.stop();
   });
 
   it("answers the model's question with one click, in the same conversation, from an extension's screen", async () => {
     location.hash = "#/ext/people/main";
-    const { ai, fetch } = aiServer([], { reply: "Where should Ben go?", question: { text: "Where should Ben go?", options: ["People", "Tasks"] }, actions: [] });
+    const { ai, fetch, server } = aiServer([], { reply: "Where should Ben go?", question: { text: "Where should Ben go?", options: ["People", "Tasks"] }, actions: [] });
+    server.me.user.ai_enabled = true;
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch });
     render(() => <App store={store} />);
     await store.refresh();
@@ -108,7 +119,9 @@ describe("AI", () => {
     await wait(400);
     expect(ai.find((r) => r.path === "/ai/runs")!.body.context).toEqual({ screen: "ext", extension_id: "people" });
 
-    fireEvent.click([...bar.querySelectorAll(".ai-options button")].find((b) => b.textContent === "People")!);
+    expect(bar.querySelector(".ai-question p")!.textContent).toBe("Where should Ben go?");
+    expect([...bar.querySelectorAll(".ai-question button")].map((b) => b.textContent)).toEqual(["People", "Tasks", "Other"]);
+    fireEvent.click([...bar.querySelectorAll(".ai-question button")].find((b) => b.textContent === "People")!);
     await wait();
     expect(ai.filter((r) => r.path === "/ai/runs").at(-1)!.body).toEqual({ prompt: "People", conversation_id: "r1" });
     store.stop();
@@ -133,6 +146,106 @@ describe("AI", () => {
     await wait();
     expect(ai.find((r) => r.path === "/ai/servers")!.body).toEqual({ name: "Notion", url: "https://mcp.notion.com/mcp", auth_kind: "oauth" });
     expect(openExternal).toHaveBeenCalledWith("https://s/integrations/mcp/start?token=abc");
+    el.remove();
+    store.stop();
+  });
+
+  it("shows the saved AI instructions and saves an edit", async () => {
+    const { ai, fetch } = aiServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const el = settingsScreen(store, "ai").el;
+    document.body.append(el);
+    await wait();
+
+    const box = el.querySelector<HTMLTextAreaElement>('textarea[aria-label="Instructions"]')!;
+    expect(box.value).toBe("be brief");
+    fireEvent.change(box, { target: { value: "answer in french" } });
+    await wait();
+    expect(ai.at(-1)).toEqual({ method: "PATCH", path: "/ai/settings", body: { ai_instructions: "answer in french" } });
+    expect(el.querySelector<HTMLTextAreaElement>('textarea[aria-label="Instructions"]')!.value).toBe("answer in french");
+    el.remove();
+    store.stop();
+  });
+
+  it("saves a decision model with its key without showing the key again, and removes it after asking", async () => {
+    const { ai, fetch } = aiServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const el = settingsScreen(store, "ai").el;
+    document.body.append(el);
+    await wait();
+
+    const form = el.querySelector<HTMLFormElement>('form:has([aria-label="Decision API key"])')!;
+    fireEvent.change(form.querySelector('[aria-label="API format"]')!, { target: { value: "cloudflare" } });
+    fireEvent.input(form.querySelector('[aria-label="Decision base URL"]')!, { target: { value: " https://api.cloudflare.com/client/v4/accounts/acct " } });
+    fireEvent.input(form.querySelector('[aria-label="Decision API key"]')!, { target: { value: " cf-secret " } });
+    fireEvent.submit(form);
+    await wait();
+    expect(ai.at(-1)).toEqual({
+      method: "PATCH",
+      path: "/ai/settings",
+      body: { decision_format: "cloudflare", decision_base_url: "https://api.cloudflare.com/client/v4/accounts/acct", decision_model: "", decision_api_key: "cf-secret" }
+    });
+    expect(el.querySelector('[aria-label="Decision API key"]')).toBeNull();
+    expect(el.textContent).toContain("Cloudflare Clef");
+    expect(el.textContent).toContain("clef · https://api.cloudflare.com/client/v4/accounts/acct · key saved");
+    expect(el.innerHTML).not.toContain("cf-secret");
+
+    fireEvent.click([...el.querySelectorAll("button")].find((b) => b.textContent === "Remove")!);
+    await wait();
+    const ask = document.querySelector<HTMLElement>(".confirm")!;
+    [...ask.querySelectorAll("button")].find((b) => b.textContent === "Remove")!.click();
+    await wait();
+    expect(ai.at(-1)).toEqual({ method: "PATCH", path: "/ai/settings", body: { clear_decision_key: true, decision_format: "", decision_base_url: "", decision_model: "" } });
+    expect(el.querySelector('[aria-label="Decision API key"]')).not.toBeNull();
+    el.remove();
+    store.stop();
+  });
+
+  it("names each host before sending encrypted notes to AI, and asks again once a decision model adds one", async () => {
+    localStorage.clear();
+    const provider = { id: "p1", name: "Claude", kind: "anthropic", base_url: null, endpoint: "https://api.anthropic.com", model: "claude-sonnet-5", selected: true, key_set: true, key_hint: "…abcd" };
+    const { server, fetch, settings } = aiServer([], {}, [provider]);
+    server.me.user.ai_enabled = true;
+    settings.ai_enabled = true;
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const keys = keysFor(store);
+    keys.ready = async () => {};
+    keys.encrypted = () => true;
+    const el = settingsScreen(store, "ai").el;
+    document.body.append(el);
+    await wait();
+    const toggle = () => el.querySelector<HTMLInputElement>('[aria-label="Check with AI"]')!;
+    const agree = async () => {
+      const ask = document.querySelector<HTMLElement>(".confirm")!;
+      const text = ask.textContent;
+      [...ask.querySelectorAll("button")].find((b) => b.textContent === "Turn on")!.click();
+      await wait();
+      return text;
+    };
+
+    fireEvent.click(toggle());
+    await wait();
+    const first = await agree();
+    expect(first).toContain("Paragraphs are sent to Claude (api.anthropic.com).");
+    expect(first).not.toContain("decision model");
+    expect(toggle().checked).toBe(true);
+    expect(await aiSuggestionsOn(store)).toEqual({ on: true, sealed: true });
+
+    const form = el.querySelector<HTMLFormElement>('form:has([aria-label="Decision API key"])')!;
+    fireEvent.input(form.querySelector('[aria-label="Decision API key"]')!, { target: { value: "jev-secret" } });
+    fireEvent.submit(form);
+    await wait();
+    expect(toggle().checked).toBe(false);
+    expect(await aiSuggestionsOn(store)).toEqual({ on: false, sealed: true });
+
+    fireEvent.click(toggle());
+    await wait();
+    expect(await agree()).toContain("Paragraphs are sent to Claude (api.anthropic.com) and to your decision model (api.typesafe.ai).");
+    expect(toggle().checked).toBe(true);
+    expect(await aiSuggestionsOn(store)).toEqual({ on: true, sealed: true });
     el.remove();
     store.stop();
   });

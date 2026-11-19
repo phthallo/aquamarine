@@ -1,0 +1,24 @@
+{
+  "method": "GET",
+  "path": "/search",
+  "status": 200,
+  "request": null,
+  "response": {
+    "query": "garden",
+    "pages": [],
+    "tasks": [],
+    "projects": [
+      {
+        "id": "00000000-0000-4000-8000-000000000015",
+        "name": "Garden",
+        "color": "green",
+        "keyword": "garden",
+        "page_id": null,
+        "position": 1,
+        "archived_at": null,
+        "updated_at": "2026-11-12T00:00:00.000Z"
+      }
+    ],
+    "routines": []
+  }
+}

@@ -1,0 +1,835 @@
+//! Who is asking and in which workspace, as `Api::V1::BaseController` and
+//! the `Authentication` concern decide it, from the `sessions` rows Rails
+//! writes. The API reads only `Authorization: Bearer`; the browser
+//! controllers also read the signed `session_token` cookie
+//! ([`browser_session`]).
+use std::collections::HashMap;
+use std::marker::PhantomData;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use axum::extract::{ConnectInfo, FromRequestParts, Query};
+use axum::http::request::Parts;
+use axum::http::{Method, StatusCode};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use chrono::{NaiveDateTime, TimeDelta, Utc};
+use chrono_tz::Tz;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use sqlx::{PgConnection, PgPool, Row};
+use uuid::Uuid;
+
+use crate::key_ring::TokenSecret;
+use crate::routes::sealed;
+use crate::{ApiError, AppState, preferences, time};
+
+/// `ApiScope::READ`, in `ApiScope::FAMILIES` order.
+pub const READ_SCOPES: &[&str] = &[
+    "read:notes",
+    "read:tasks",
+    "read:projects",
+    "read:routines",
+    "read:tags",
+    "read:calendar",
+    "read:focus",
+    "read:notifications",
+    "read:workspace",
+    "read:settings",
+    "read:extensions",
+];
+
+/// `ApiScope::ALL`.
+pub const ALL_SCOPES: &[&str] = &[
+    "read:notes",
+    "write:notes",
+    "read:tasks",
+    "write:tasks",
+    "read:projects",
+    "write:projects",
+    "read:routines",
+    "write:routines",
+    "read:tags",
+    "write:tags",
+    "read:calendar",
+    "write:calendar",
+    "read:focus",
+    "write:focus",
+    "read:notifications",
+    "write:notifications",
+    "read:workspace",
+    "write:workspace",
+    "read:settings",
+    "write:settings",
+    "read:extensions",
+    "write:extensions",
+    "publish:notes",
+];
+
+pub(crate) const BROWSER_LIFETIME: TimeDelta = TimeDelta::days(30);
+/// `Session::WEB_APP_NAME`: the device session `/:account_id/app` hands the
+/// web app.
+pub(crate) const WEB_APP_NAME: &str = "Web app";
+const MARK_USED_EVERY: TimeDelta = TimeDelta::minutes(10);
+
+/// What a scoped token needs for one verb of a controller (`ApiScope::RULES`).
+pub enum Rule {
+    /// Every one of these scopes.
+    All(&'static [&'static str]),
+    /// Any read scope; the controller trims its answer.
+    AnyRead,
+    /// No rule: every scoped token is refused.
+    Refused,
+    /// The controller skips `require_scope` and checks the token itself
+    /// (`ExtensionDataAccess`).
+    Own,
+}
+
+/// A controller under api/v1, for the scope check.
+pub trait Controller {
+    /// Its path under api/v1, as the refusals name it.
+    const PATH: &'static str;
+    const READ: Rule;
+    const WRITE: Rule;
+    /// Whether a key-carrying (aqm_) token reaches it
+    /// (`Session::KEY_TOKEN_CONTROLLERS`).
+    const KEY_TOKENS: bool = false;
+    const STORAGE: Storage = Storage::Plain;
+}
+
+/// How a controller's writes keep their text, for [`refuse_plain_copy`].
+pub enum Storage {
+    Plain,
+    /// End-to-end encrypted, or checked by the controller itself.
+    Sealed,
+    /// Encrypted while this core collection is.
+    SealedWhen(&'static str),
+}
+
+/// Counts failed aqm_ token checks per address (`TokenThrottle`), in
+/// memory: a restart clears it, as a Rails cache restart would.
+#[derive(Default)]
+pub struct Throttle {
+    failures: Mutex<HashMap<IpAddr, (u32, Instant)>>,
+}
+
+impl Throttle {
+    const LIMIT: u32 = 20;
+    const WINDOW: Duration = Duration::from_secs(600);
+
+    fn blocked(&self, ip: Option<IpAddr>) -> bool {
+        let Some(ip) = ip else { return false };
+        let mut failures = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+        match failures.get(&ip) {
+            Some((_, since)) if since.elapsed() >= Self::WINDOW => {
+                failures.remove(&ip);
+                false
+            }
+            Some((count, _)) => *count >= Self::LIMIT,
+            None => false,
+        }
+    }
+
+    fn failed(&self, ip: Option<IpAddr>) {
+        let Some(ip) = ip else { return };
+        let mut failures = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+        failures.retain(|_, (_, since)| since.elapsed() < Self::WINDOW);
+        failures.entry(ip).or_insert((0, Instant::now())).0 += 1;
+    }
+}
+
+type RateKey = (&'static str, Option<IpAddr>, Option<Uuid>);
+
+/// Rails' `rate_limit`: requests counted per limit name and address in a
+/// window that opens with the first one (`cache.increment` with
+/// `expires_in`). In memory, like [`Throttle`].
+#[derive(Default)]
+pub struct RateLimits {
+    counts: Mutex<HashMap<RateKey, (u32, Instant)>>,
+}
+
+impl RateLimits {
+    /// Counts this request; true when it is over `to` in `within`.
+    pub fn exceeded(
+        &self,
+        name: &'static str,
+        ip: Option<IpAddr>,
+        to: u32,
+        within: Duration,
+    ) -> bool {
+        self.exceeded_for(name, ip, None, to, within)
+    }
+
+    /// [`Self::exceeded`], counted per address and record, as a `by:` of
+    /// `"#{ip}:#{record.id}"` does.
+    pub fn exceeded_for(
+        &self,
+        name: &'static str,
+        ip: Option<IpAddr>,
+        record: Option<Uuid>,
+        to: u32,
+        within: Duration,
+    ) -> bool {
+        let mut counts = self.counts.lock().unwrap_or_else(|e| e.into_inner());
+        counts.retain(|(limit, _, _), (_, since)| *limit != name || since.elapsed() < within);
+        let entry = counts
+            .entry((name, ip, record))
+            .or_insert((0, Instant::now()));
+        entry.0 += 1;
+        entry.0 > to
+    }
+}
+
+pub struct Session {
+    pub id: Uuid,
+    pub identity_id: Uuid,
+    kind: String,
+    name: Option<String>,
+    scopes: Option<Vec<String>>,
+    account_id: Option<Uuid>,
+    extension_id: Option<String>,
+    secret_digest: Option<String>,
+    expires_at: Option<NaiveDateTime>,
+    created_at: NaiveDateTime,
+    last_used_at: Option<NaiveDateTime>,
+    last_used_ip: Option<String>,
+    /// An aqm_ token's secret, which opens the keys it carries.
+    secret: Option<TokenSecret>,
+    /// The plain token this request signed in with.
+    presented: Option<String>,
+}
+
+impl Session {
+    pub(crate) fn token_secret(&self) -> Option<&TokenSecret> {
+        self.secret.as_ref()
+    }
+
+    pub fn kind(&self) -> &str {
+        &self.kind
+    }
+
+    /// `web_app?`: the device session the web app was handed.
+    pub fn web_app(&self) -> bool {
+        self.kind == "device" && self.name.as_deref() == Some(WEB_APP_NAME)
+    }
+
+    /// `token_extension_id`: the extension an extension's own token acts as.
+    pub fn token_extension_id(&self) -> Option<&str> {
+        (self.kind == "extension")
+            .then_some(self.extension_id.as_deref())
+            .flatten()
+    }
+
+    /// Whether this is an aqm_ token, which carries collection keys.
+    pub fn key_token(&self) -> bool {
+        self.secret_digest.as_deref().is_some_and(|d| !d.is_empty())
+    }
+
+    pub fn scopes(&self) -> Option<&[String]> {
+        self.scopes.as_deref()
+    }
+
+    /// The workspace a scoped token is bound to.
+    pub fn account_id(&self) -> Option<Uuid> {
+        self.account_id
+    }
+
+    /// The extension a token was made for, whatever its kind.
+    pub fn extension_id(&self) -> Option<&str> {
+        self.extension_id.as_deref()
+    }
+
+    fn expired(&self, now: NaiveDateTime) -> bool {
+        self.expires_at.is_some_and(|at| at <= now)
+            || (self.kind == "browser" && self.created_at < now - BROWSER_LIFETIME)
+    }
+
+    /// When this session stops working, if it ever does.
+    pub(crate) fn ends_at(&self) -> Option<NaiveDateTime> {
+        let lifetime = (self.kind == "browser").then(|| self.created_at + BROWSER_LIFETIME);
+        match (self.expires_at, lifetime) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// The plain token this request signed in with, for a plain token.
+    pub(crate) fn presented(&self) -> Option<&str> {
+        self.presented.as_deref()
+    }
+
+    /// A token without a scope list has every scope.
+    pub fn full(&self) -> bool {
+        self.scopes.is_none()
+    }
+
+    pub fn allows(&self, scope: &str) -> bool {
+        self.scopes
+            .as_ref()
+            .is_none_or(|scopes| scopes.iter().any(|s| s == scope))
+    }
+}
+
+pub struct User {
+    pub id: Uuid,
+    pub name: String,
+    pub ai_enabled: bool,
+}
+
+pub struct Account {
+    pub id: Uuid,
+    pub name: String,
+    pub preferences: Value,
+    pub onboarded_at: Option<NaiveDateTime>,
+}
+
+/// A request that passed authentication, found its workspace and holds the
+/// scopes controller `C` needs.
+pub struct Ctx<C> {
+    pub session: Session,
+    pub email_address: String,
+    pub user: User,
+    pub account: Account,
+    /// The workspace's zone, which times in answers are written in.
+    pub zone: Tz,
+    controller: PhantomData<C>,
+}
+
+impl<C: Controller> FromRequestParts<AppState> for Ctx<C> {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        refuse_token_in_query(parts)?;
+        let session = authenticate(parts, state, remote_ip(parts)).await?;
+        let (email_address, user) = identity_user(&state.pool, session.identity_id).await?;
+        let user = user.ok_or_else(|| ApiError::forbidden("profile incomplete"))?;
+
+        let requested = requested_account(parts);
+        let account = workspace_for(&state.pool, &session, user.id, requested.as_deref())
+            .await?
+            .ok_or_else(|| ApiError::forbidden("no workspace"))?;
+        require_scope::<C>(&session, &parts.method)?;
+        if matches!(parts.method, Method::POST | Method::PUT | Method::PATCH) {
+            refuse_plain_copy::<C>(&state.pool, &session, account.id).await?;
+        }
+
+        let zone = time::zone(
+            preferences::get(&account.preferences, "timezone")
+                .as_str()
+                .unwrap_or("UTC"),
+        );
+        Ok(Self {
+            session,
+            email_address,
+            user,
+            account,
+            zone,
+            controller: PhantomData,
+        })
+    }
+}
+
+/// A signed-in request to a controller that skips `set_account` (signing
+/// out, the profile, workspaces): the session and its user, if the identity
+/// has one yet, after the scope check.
+pub struct Signed<C> {
+    pub session: Session,
+    pub email_address: String,
+    pub user: Option<User>,
+    controller: PhantomData<C>,
+}
+
+impl<C: Controller> FromRequestParts<AppState> for Signed<C> {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        refuse_token_in_query(parts)?;
+        let session = authenticate(parts, state, remote_ip(parts)).await?;
+        let (email_address, user) = identity_user(&state.pool, session.identity_id).await?;
+        require_scope::<C>(&session, &parts.method)?;
+        Ok(Self {
+            session,
+            email_address,
+            user,
+            controller: PhantomData,
+        })
+    }
+}
+
+/// A request to an action that allows unauthenticated access. Rails still
+/// resumes any session it carries, which marks the session used and counts
+/// a failed aqm_ token, but the action does not use it.
+pub struct Visitor {
+    pub ip: Option<IpAddr>,
+    pub user_agent: Option<String>,
+}
+
+impl FromRequestParts<AppState> for Visitor {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        refuse_token_in_query(parts)?;
+        let ip = remote_ip(parts);
+        let _ = authenticate(parts, state, ip).await;
+        let user_agent = parts
+            .headers
+            .get("user-agent")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        Ok(Self { ip, user_agent })
+    }
+}
+
+/// `Authentication#resume_session` for the browser controllers under
+/// `ApplicationController`: a plain bearer token, else the signed
+/// `session_token` cookie. A request that sends a bearer token is signed in
+/// by that token alone, so a scoped, extension or key token is never
+/// widened to the cookie the browser sends along. An aqm_ token signs in
+/// nowhere here, and is not counted as a failed check.
+pub(crate) async fn browser_session(
+    parts: &Parts,
+    state: &AppState,
+) -> Result<Option<Session>, ApiError> {
+    let ip = remote_ip(parts).map(|ip| ip.to_string());
+    let bearer = parts
+        .headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .filter(|t| !t.is_empty());
+    if let Some(token) = bearer {
+        if token.starts_with("aqm_") {
+            return Ok(None);
+        }
+        return resume(&state.pool, token, ip.as_deref()).await;
+    }
+    let Some(token) = crate::browser::signed_session_token(&parts.headers) else {
+        return Ok(None);
+    };
+    resume(&state.pool, &token, ip.as_deref()).await
+}
+
+/// [`browser_session`]'s user: `Some(user)` for a signed-in request, the
+/// user being `None` before the profile is set up.
+pub(crate) async fn resume_browser(
+    parts: &Parts,
+    state: &AppState,
+) -> Result<Option<Option<User>>, ApiError> {
+    let Some(session) = browser_session(parts, state).await? else {
+        return Ok(None);
+    };
+    let (_, user) = identity_user(&state.pool, session.identity_id).await?;
+    Ok(Some(user))
+}
+
+/// A key-carrying token in a URL ends up in proxy and browser logs, so it is
+/// refused before it is checked.
+pub(crate) fn refuse_token_in_query(parts: &Parts) -> Result<(), ApiError> {
+    if parts.uri.query().is_some_and(|q| q.contains("aqm_")) {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "send the token in the Authorization header, not the URL",
+        ));
+    }
+    Ok(())
+}
+
+/// The identity's email address and its user, `None` before the profile
+/// is set up.
+pub(crate) async fn identity_user(
+    pool: &PgPool,
+    identity_id: Uuid,
+) -> Result<(String, Option<User>), ApiError> {
+    let row = sqlx::query(
+        "SELECT i.email_address, u.id AS user_id, u.name, u.ai_enabled FROM identities i \
+         LEFT JOIN users u ON u.identity_id = i.id WHERE i.id = $1",
+    )
+    .bind(identity_id)
+    .fetch_one(pool)
+    .await?;
+    let user = match row.try_get::<Option<Uuid>, _>("user_id")? {
+        Some(id) => Some(User {
+            id,
+            name: row.try_get("name")?,
+            ai_enabled: row.try_get("ai_enabled")?,
+        }),
+        None => None,
+    };
+    Ok((row.try_get("email_address")?, user))
+}
+
+/// `ActionDispatch::RemoteIp` with Rails' default trusted proxies: the
+/// nearest address in `X-Forwarded-For` and `Client-Ip` that is not a
+/// proxy, else the farthest one, else the peer. Rails' spoofing check, which
+/// raises when the two headers disagree, is not ported.
+pub fn remote_ip(parts: &Parts) -> Option<IpAddr> {
+    let peer = parts
+        .extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(addr)| addr.ip());
+    let header_ips = |name: &str| -> Vec<IpAddr> {
+        parts
+            .headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| {
+                v.split([',', ' ', '\t'])
+                    .filter_map(|ip| ip.parse().ok())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut ips: Vec<IpAddr> = header_ips("x-forwarded-for").into_iter().rev().collect();
+    ips.extend(header_ips("client-ip").into_iter().rev());
+    ips.iter()
+        .chain(peer.iter())
+        .find(|ip| !trusted_proxy(ip))
+        .or(ips.last())
+        .copied()
+        .or(peer)
+}
+
+/// `ActionDispatch::RemoteIp::TRUSTED_PROXIES`.
+fn trusted_proxy(ip: &IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        IpAddr::V6(v6) => {
+            let first = v6.segments()[0];
+            v6.is_loopback() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+pub(crate) async fn authenticate(
+    parts: &Parts,
+    state: &AppState,
+    ip: Option<IpAddr>,
+) -> Result<Session, ApiError> {
+    let token = parts
+        .headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .filter(|t| !t.is_empty());
+    let Some(token) = token else {
+        return Err(ApiError::unauthenticated());
+    };
+    let ip_text = ip.map(|ip| ip.to_string());
+    if !token.starts_with("aqm_") {
+        return resume(&state.pool, token, ip_text.as_deref())
+            .await?
+            .ok_or_else(ApiError::unauthenticated);
+    }
+    if state.throttle.blocked(ip) {
+        return Err(ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many failed token checks; try again later",
+        ));
+    }
+    match resume_key_token(&state.pool, token, ip_text.as_deref()).await? {
+        Some(session) => Ok(session),
+        None => {
+            state.throttle.failed(ip);
+            Err(ApiError::unauthenticated())
+        }
+    }
+}
+
+const SESSION_COLUMNS: &str = "id, identity_id, kind, name, scopes, account_id, extension_id, secret_digest, expires_at, \
+                               created_at, last_used_at, last_used_ip FROM sessions";
+
+fn session_from(row: &sqlx::postgres::PgRow) -> Result<Session, sqlx::Error> {
+    Ok(Session {
+        id: row.try_get("id")?,
+        identity_id: row.try_get("identity_id")?,
+        kind: row.try_get("kind")?,
+        name: row.try_get("name")?,
+        scopes: row.try_get("scopes")?,
+        account_id: row.try_get("account_id")?,
+        extension_id: row.try_get("extension_id")?,
+        secret_digest: row.try_get("secret_digest")?,
+        expires_at: row.try_get("expires_at")?,
+        created_at: row.try_get("created_at")?,
+        last_used_at: row.try_get("last_used_at")?,
+        last_used_ip: row.try_get("last_used_ip")?,
+        secret: None,
+        presented: None,
+    })
+}
+
+/// What `sessions.token` stores for a plain token: its SHA-256, in hex.
+pub(crate) fn token_digest(token: &str) -> String {
+    hex(&Sha256::digest(token.as_bytes()))
+}
+
+/// `Session.resume` for a plain token. A key-carrying session answers only
+/// to its aqm_ token.
+async fn resume(pool: &PgPool, token: &str, ip: Option<&str>) -> Result<Option<Session>, ApiError> {
+    let row = sqlx::query(&format!("SELECT {SESSION_COLUMNS} WHERE token = $1"))
+        .bind(token_digest(token))
+        .fetch_optional(pool)
+        .await?;
+    let Some(row) = row else { return Ok(None) };
+    let mut session = session_from(&row)?;
+    let now = Utc::now().naive_utc();
+    if session.key_token() || session.expired(now) {
+        return Ok(None);
+    }
+    mark_used(pool, &session, ip, now).await?;
+    session.presented = Some(token.to_string());
+    Ok(Some(session))
+}
+
+/// `Session.resume_key_token`: `aqm_<session id>.<secret>`, where the
+/// session keeps the SHA-256 of the secret.
+async fn resume_key_token(
+    pool: &PgPool,
+    token: &str,
+    ip: Option<&str>,
+) -> Result<Option<Session>, ApiError> {
+    let Some((id, encoded)) = token.strip_prefix("aqm_").and_then(|t| t.split_once('.')) else {
+        return Ok(None);
+    };
+    let well_formed = id.len() == 36
+        && encoded.len() == 43
+        && encoded
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    let (true, Ok(id)) = (well_formed, Uuid::parse_str(id)) else {
+        return Ok(None);
+    };
+    let row = sqlx::query(&format!("SELECT {SESSION_COLUMNS} WHERE id = $1"))
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+    let Some(row) = row else { return Ok(None) };
+    let mut session = session_from(&row)?;
+    let now = Utc::now().naive_utc();
+    if !session.key_token() || session.expired(now) {
+        return Ok(None);
+    }
+    let Ok(secret) = URL_SAFE_NO_PAD.decode(encoded) else {
+        return Ok(None);
+    };
+    let secret = TokenSecret::new(secret);
+    let digest = hex(&Sha256::digest(secret.bytes()));
+    if !constant_time_eq(
+        digest.as_bytes(),
+        session.secret_digest.as_deref().unwrap_or("").as_bytes(),
+    ) {
+        return Ok(None);
+    }
+    session.secret = Some(secret);
+    mark_used(pool, &session, ip, now).await?;
+    Ok(Some(session))
+}
+
+/// Writes at most every ten minutes per address, without touching
+/// `updated_at` (Rails' `update_columns`).
+async fn mark_used(
+    pool: &PgPool,
+    session: &Session,
+    ip: Option<&str>,
+    now: NaiveDateTime,
+) -> Result<(), ApiError> {
+    let recent = session
+        .last_used_at
+        .is_some_and(|at| at > now - MARK_USED_EVERY);
+    if recent && session.last_used_ip.as_deref() == ip {
+        return Ok(());
+    }
+    sqlx::query("UPDATE sessions SET last_used_at = $1, last_used_ip = $2 WHERE id = $3")
+        .bind(now)
+        .bind(ip)
+        .bind(session.id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// The `X-Aquamarine-Account` header, else the `account_id` parameter.
+pub(crate) fn requested_account(parts: &Parts) -> Option<String> {
+    let header = parts
+        .headers
+        .get("x-aquamarine-account")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
+    if let Some(header) = header {
+        return Some(header.to_string());
+    }
+    let Query(params) = Query::<HashMap<String, String>>::try_from_uri(&parts.uri).ok()?;
+    params
+        .get("account_id")
+        .map(|v| v.trim())
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+}
+
+/// `Session#workspace_for`: the bound workspace, else the one asked for,
+/// else the user's oldest. `None` when the user has none.
+pub(crate) async fn workspace_for(
+    pool: &PgPool,
+    session: &Session,
+    user_id: Uuid,
+    requested: Option<&str>,
+) -> Result<Option<Account>, ApiError> {
+    let id = match (session.account_id, requested) {
+        (Some(bound), Some(requested)) if requested != bound.to_string() => {
+            return Err(ApiError::not_found());
+        }
+        (Some(bound), _) => Some(bound),
+        (None, Some(requested)) => {
+            Some(Uuid::parse_str(requested).map_err(|_| ApiError::not_found())?)
+        }
+        (None, None) => None,
+    };
+    let base = "SELECT a.id, a.name, a.preferences, a.onboarded_at FROM accounts a \
+                JOIN memberships m ON m.account_id = a.id WHERE m.user_id = $1";
+    let row = match id {
+        Some(id) => {
+            let row = sqlx::query(&format!("{base} AND a.id = $2"))
+                .bind(user_id)
+                .bind(id)
+                .fetch_optional(pool)
+                .await?;
+            Some(row.ok_or_else(ApiError::not_found)?)
+        }
+        None => {
+            sqlx::query(&format!("{base} ORDER BY a.created_at LIMIT 1"))
+                .bind(user_id)
+                .fetch_optional(pool)
+                .await?
+        }
+    };
+    let Some(row) = row else { return Ok(None) };
+    Ok(Some(Account {
+        id: row.try_get("id")?,
+        name: row.try_get("name")?,
+        preferences: row.try_get("preferences")?,
+        onboarded_at: row.try_get("onboarded_at")?,
+    }))
+}
+
+/// The app hands decrypted notes to an extension with read:notes, and a
+/// token that carries keys reads them on the server. Neither may then write
+/// into a store the server holds as plain text.
+async fn refuse_plain_copy<C: Controller>(
+    pool: &PgPool,
+    session: &Session,
+    account: Uuid,
+) -> Result<(), ApiError> {
+    let when = match C::STORAGE {
+        Storage::Sealed => return Ok(()),
+        Storage::Plain => None,
+        Storage::SealedWhen(collection) => Some(collection),
+    };
+    if session.full() || !session.allows("read:notes") {
+        return Ok(());
+    }
+    let mut conn = pool.acquire().await?;
+    if !reads_decrypted_notes(&mut conn, session, account).await? {
+        return Ok(());
+    }
+    if let Some(collection) = when
+        && sealed::current_version(&mut conn, account, collection)
+            .await?
+            .is_some()
+    {
+        return Ok(());
+    }
+    Err(ApiError::forbidden(
+        "notes are end-to-end encrypted, so this token writes only to encrypted data",
+    ))
+}
+
+/// Whether this token can read note text while the workspace's notes are
+/// end-to-end encrypted: an extension's token with read:notes, or an aqm_
+/// token with it.
+pub(crate) async fn reads_decrypted_notes(
+    conn: &mut PgConnection,
+    session: &Session,
+    account: Uuid,
+) -> Result<bool, ApiError> {
+    if session.full()
+        || !(session.kind == "extension" || session.key_token())
+        || !session.allows("read:notes")
+    {
+        return Ok(false);
+    }
+    Ok(sealed::current_version(conn, account, "pages")
+        .await?
+        .is_some())
+}
+
+/// `Api::V1::BaseController#require_scope`.
+fn require_scope<C: Controller>(session: &Session, method: &Method) -> Result<(), ApiError> {
+    let rule = if read_verb(method) { C::READ } else { C::WRITE };
+    if session.full() || matches!(rule, Rule::Own) {
+        return Ok(());
+    }
+    if session.key_token() && !C::KEY_TOKENS {
+        return Err(ApiError::forbidden(
+            "a token that carries keys reaches only pages, calendar events and extension records",
+        ));
+    }
+    match rule {
+        Rule::Own => Ok(()),
+        Rule::Refused => Err(ApiError::forbidden(format!(
+            "this token cannot use {}",
+            C::PATH
+        ))),
+        Rule::AnyRead if READ_SCOPES.iter().any(|s| session.allows(s)) => Ok(()),
+        Rule::AnyRead => Err(ApiError::with(
+            StatusCode::FORBIDDEN,
+            json!({ "error": "a read scope is required", "scopes": READ_SCOPES }),
+        )),
+        Rule::All(required) => {
+            let missing: Vec<&str> = required
+                .iter()
+                .copied()
+                .filter(|s| !session.allows(s))
+                .collect();
+            if missing.is_empty() {
+                Ok(())
+            } else {
+                Err(ApiError::with(
+                    StatusCode::FORBIDDEN,
+                    json!({ "error": format!("scope {} required", missing.join(" ")), "scopes": missing }),
+                ))
+            }
+        }
+    }
+}
+
+/// `SecureRandom.urlsafe_base64(bytes)`, unpadded.
+pub fn random_urlsafe(bytes: usize) -> String {
+    URL_SAFE_NO_PAD.encode(random_bytes(bytes))
+}
+
+/// `SecureRandom.hex(bytes)`.
+pub fn random_hex(bytes: usize) -> String {
+    hex(&random_bytes(bytes))
+}
+
+fn random_bytes(len: usize) -> Vec<u8> {
+    let mut bytes = vec![0u8; len];
+    getrandom::getrandom(&mut bytes).expect("the system random source failed");
+    bytes
+}
+
+/// `request.get? || request.head?`.
+pub fn read_verb(method: &Method) -> bool {
+    method == Method::GET || method == Method::HEAD
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// `ActiveSupport::SecurityUtils.secure_compare`: the lengths may differ
+/// visibly, the contents only in constant time.
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}

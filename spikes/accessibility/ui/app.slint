@@ -1,0 +1,148 @@
+import { KitButton, KitTextField, KitCheckbox, KitList, KitDialogPanel } from "kit.slint";
+import { Palette } from "std-widgets.slint";
+
+export component AppWindow inherits Window {
+    title: "Aquamarine a11y spike";
+    init => {
+        Palette.color-scheme = ColorScheme.light;
+    }
+    preferred-width: 520px;
+    preferred-height: 660px;
+    background: #f6f6f6;
+
+    in property <[StandardListViewItem]> notes;
+    in-out property <string> status: "Ready";
+    in-out property <string> note-title;
+    callback save(string);
+    callback delete-confirmed();
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+
+        title-field := KitTextField {
+            label: "Note title";
+            description: "Shown at the top of the note";
+            placeholder: "Untitled";
+            text <=> root.note-title;
+        }
+
+        KitCheckbox {
+            label: "Pin to top";
+            description: "Keeps the note above others";
+        }
+
+        KitList {
+            label: "Notes";
+            description: "All notes in this workspace";
+            model: root.notes;
+            min-height: 180px;
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+
+            KitButton {
+                label: "Save";
+                description: "Saves the note title";
+                primary: true;
+                clicked => {
+                    root.save(root.note-title);
+                }
+            }
+
+            KitButton {
+                label: "Delete";
+                description: "Asks before deleting";
+                clicked => {
+                    dialog.show();
+                }
+            }
+
+            KitButton {
+                label: "Archive";
+                description: "Not available offline";
+                enabled: false;
+            }
+        }
+
+        Text {
+            text: "Emoji: 😀 🎉 👍🏽 🇦🇺 ❤️ 🧑‍💻 ✅ (mono check: ★ ☺)";
+            font-size: 22px;
+            color: #111;
+            wrap: word-wrap;
+        }
+
+        // Same string with the colour font named, to separate renderer
+        // support from font fallback.
+        Text {
+            text: "Named font: 😀 🎉 👍🏽 🇦🇺 ❤️ 🧑‍💻 ✅";
+            font-family: "Noto Color Emoji";
+            font-size: 22px;
+            color: #111;
+            wrap: word-wrap;
+        }
+
+        Text {
+            text: root.status;
+            font-size: 14px;
+            color: #333;
+            accessible-live-region: polite;
+        }
+    }
+
+    dialog := PopupWindow {
+        close-policy: no-auto-close;
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+
+        Rectangle {
+            background: #00000080;
+            // Swallows clicks so the window behind cannot be used.
+            TouchArea { }
+        }
+
+        KitDialogPanel {
+            label: "Delete note?";
+            description: "This removes the note from every device.";
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+            width: 340px;
+            height: 190px;
+
+            Text {
+                text: "This removes the note from every device.";
+                wrap: word-wrap;
+                color: #222;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+
+                cancel := KitButton {
+                    label: "Cancel";
+                    init => {
+                        self.focus();
+                    }
+                    clicked => {
+                        root.status = "Delete cancelled";
+                        dialog.close();
+                    }
+                }
+
+                KitButton {
+                    label: "Delete note";
+                    primary: true;
+                    clicked => {
+                        root.delete-confirmed();
+                        dialog.close();
+                    }
+                }
+            }
+        }
+    }
+}

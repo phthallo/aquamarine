@@ -1,0 +1,7 @@
+{
+  "method": "DELETE",
+  "path": "/extensions/people/records/people/00000000-0000-4000-8000-000000000071",
+  "status": 204,
+  "request": null,
+  "response": null
+}

@@ -1,0 +1,83 @@
+//! The jobs the queue runs, by the Rails class name each replaces, and the
+//! recurring ones from config/recurring.yml.
+use serde_json::Value;
+use sqlx::PgPool;
+
+use crate::queue::Failure;
+use crate::routes::ai;
+use crate::{integrations, mailer, reports, routes, webhooks};
+
+pub(crate) const DELIVER_WEBHOOK: &str = "DeliverWebhookJob";
+pub(crate) const PUSH: &str = "Integrations::PushJob";
+pub(crate) const SYNC: &str = "Integrations::SyncJob";
+pub(crate) const SYNC_ALL: &str = "Integrations::SyncAllJob";
+pub(crate) const PROCESS_INBOUND: &str = "Integrations::ProcessInboundEventJob";
+pub(crate) const AI_RUN: &str = "Ai::RunJob";
+pub(crate) const ROUTINE_REMINDER: &str = "RoutineReminderJob";
+pub(crate) const DAILY_REPORT: &str = "DailyReportJob";
+pub(crate) const WEEKLY_REPORT: &str = "WeeklyReportJob";
+pub(crate) const SESSION_CLEANUP: &str = "SessionCleanupJob";
+/// `deliver_later` of each mailer method.
+pub(crate) const MAGIC_LINK_MAIL: &str = "MagicLinkMailer#sign_in";
+pub(crate) const INVITATION_MAIL: &str = "InvitationMailer#invite";
+pub(crate) const DAILY_REPORT_MAIL: &str = "ReportMailer#daily";
+pub(crate) const WEEKLY_REPORT_MAIL: &str = "ReportMailer#weekly";
+
+/// Runs one job.
+pub(crate) async fn perform(pool: &PgPool, kind: &str, args: Value) -> Result<(), Failure> {
+    match kind {
+        DELIVER_WEBHOOK => webhooks::deliver(pool, &args).await,
+        PUSH => integrations::push(pool, &args).await,
+        SYNC => integrations::sync(pool, &args).await,
+        SYNC_ALL => integrations::sync_all(pool).await,
+        PROCESS_INBOUND => integrations::process_inbound(pool, &args).await,
+        AI_RUN => ai::agent::perform_job(pool, &args).await,
+        ROUTINE_REMINDER => routes::routines::remind(pool).await,
+        DAILY_REPORT => reports::daily(pool).await,
+        WEEKLY_REPORT => reports::weekly(pool).await,
+        SESSION_CLEANUP => session_cleanup(pool).await,
+        MAGIC_LINK_MAIL | INVITATION_MAIL | DAILY_REPORT_MAIL | WEEKLY_REPORT_MAIL => {
+            mailer::deliver(pool, kind, &args).await
+        }
+        _ => Err(Failure::Fail(format!("unknown job {kind}"))),
+    }
+}
+
+/// What a job that failed for good leaves behind (Solid Queue's failed
+/// execution, plus the job's own clean-up).
+pub(crate) async fn discarded(pool: &PgPool, kind: &str, args: &Value) {
+    if kind == AI_RUN {
+        ai::agent::discarded(pool, args).await;
+    }
+}
+
+/// `SessionCleanupJob`, plus the queue's failed jobs after 30 days.
+async fn session_cleanup(pool: &PgPool) -> Result<(), Failure> {
+    let now = crate::time::now();
+    let day = chrono::TimeDelta::days(1);
+    let browser = now - crate::auth::BROWSER_LIFETIME;
+    let statements: [(&str, chrono::NaiveDateTime); 6] = [
+        (
+            "DELETE FROM sessions WHERE kind = 'browser' AND created_at < $1",
+            browser,
+        ),
+        ("DELETE FROM magic_links WHERE expires_at < $1", now - day),
+        (
+            "DELETE FROM pending_sign_ins WHERE expires_at < $1",
+            now - day,
+        ),
+        (
+            "DELETE FROM inbound_events WHERE created_at < $1",
+            now - day * 30,
+        ),
+        ("DELETE FROM changes WHERE created_at < $1", now - day * 90),
+        (
+            "DELETE FROM queue_jobs WHERE failed_at < $1",
+            now - day * 30,
+        ),
+    ];
+    for (sql, before) in statements {
+        sqlx::query(sql).bind(before).execute(pool).await?;
+    }
+    Ok(())
+}

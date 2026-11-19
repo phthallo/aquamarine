@@ -1,0 +1,17 @@
+{
+  "method": "POST",
+  "path": "/pages/00000000-0000-4000-8000-000000000026/archive",
+  "status": 409,
+  "request": {},
+  "response": {
+    "error": "This takes a published page offline.",
+    "publications": [
+      {
+        "title": "Ideas",
+        "path": "/p/ideas-fake",
+        "url": "http://localhost:3000/p/ideas-fake"
+      }
+    ],
+    "linked_from": []
+  }
+}

@@ -5,13 +5,196 @@ on:
   push:
     branches: [ main ]
 
+# Rust only: Rails is not installed. The contract job runs the suite against
+# the Rust server on the schema the server creates at start.
+# The jobs build the way the development machine's rcheck scripts do.
+# The client is clients/app, which the image workflow builds.
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_BUILD_JOBS: 2
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
+  # The crates without Slint.
+  RUST_PACKAGES: -p aquamarine-core -p aquamarine-server -p aquamarine-contract
+
 permissions:
   contents: read
 
 jobs:
-  scan_js:
-    runs-on: ubuntu-latest
+  rust:
+    name: Rust
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-rust
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
 
+      - name: Set up Rust
+        uses: ./.github/actions/rust
+        with:
+          cache-key: rust
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        run: cargo clippy $RUST_PACKAGES --all-targets -- -D warnings
+
+      - name: Test aquamarine-core
+        if: ${{ !cancelled() }}
+        run: cargo test -p aquamarine-core
+
+      - name: Test the server library
+        if: ${{ !cancelled() }}
+        run: cargo test -p aquamarine-server --lib
+
+  contract:
+    name: Contract
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-contract
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+    services:
+      postgres:
+        image: postgres
+        env:
+          POSTGRES_USER: aquamarine
+          POSTGRES_PASSWORD: aquamarine
+          POSTGRES_DB: aquamarine_contract
+        ports:
+          - 5432:5432
+        options: --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=3
+
+    env:
+      DATABASE_URL: postgres://aquamarine:aquamarine@127.0.0.1:5432/aquamarine_contract
+      CONTRACT_DATABASE_URL: postgres://aquamarine:aquamarine@127.0.0.1:5432/aquamarine_contract
+      AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS: "true"
+      # Not secrets: the values the integrations cases sign and compare with
+      # (crates/aquamarine-contract/tests/cases/integrations.rs).
+      AQUAMARINE_SLACK_CLIENT_ID: contract-slack-id
+      AQUAMARINE_SLACK_CLIENT_SECRET: contract-slack-secret
+      AQUAMARINE_SLACK_SIGNING_SECRET: contract-slack-signing-secret
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust
+        with:
+          cache-key: contract
+
+      # Per-change CI does not build the client. The site/web-app cases test
+      # how the server serves a build, so it gets one laid out the way Vite
+      # writes clients/app/dist, with a placeholder script.
+      - name: Stage a stand-in client build
+        run: |
+          mkdir -p clients/app/dist/assets
+          echo 'export {};' >clients/app/dist/assets/index-00000000.js
+          printf '%s\n' '<!doctype html>' '<html lang="en">' '  <head>' \
+            '    <script type="module" crossorigin src="./assets/index-00000000.js"></script>' \
+            '  </head>' '  <body><div id="app"></div></body>' '</html>' >clients/app/dist/index.html
+
+      # Fresh at-rest keys each run.
+      - name: Generate encryption keys
+        run: |
+          for name in AQUAMARINE_ENCRYPTION_PRIMARY_KEY AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT; do
+            value=$(openssl rand -hex 32)
+            echo "::add-mask::$value"
+            echo "$name=$value" >>"$GITHUB_ENV"
+          done
+
+      - name: Build the server and the contract suite
+        run: |
+          cargo build -p aquamarine-server --bin aquamarine-server
+          cargo test -p aquamarine-contract --test contract --no-run
+
+      # The server creates the schema in the empty database when it starts
+      # (crates/aquamarine-server/src/migrate.rs).
+      - name: Contract suite against the Rust server
+        env:
+          CONTRACT_BASE_URL: http://127.0.0.1:3971
+          CONTRACT_TARGET: rust
+          CONTRACT_MAIL_DIR: ${{ runner.temp }}/mail/rust
+          AQUAMARINE_ENV: test
+          AQUAMARINE_BIND: 127.0.0.1:3971
+          AQUAMARINE_MAIL_DIR: ${{ runner.temp }}/mail/rust
+          AQUAMARINE_WEB_DIST: ${{ github.workspace }}/clients/app/dist
+        run: |
+          mkdir -p "$CONTRACT_MAIL_DIR"
+          target/debug/aquamarine-server >"$RUNNER_TEMP/rust.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for _ in $(seq 90); do
+            curl -fsS -o /dev/null "$CONTRACT_BASE_URL/up" && break
+            sleep 2
+          done
+          curl -fsS -o /dev/null "$CONTRACT_BASE_URL/up"
+          cargo test -p aquamarine-contract --test contract
+
+      - name: Upload the server log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: contract-server-log
+          path: ${{ runner.temp }}/rust.log
+          if-no-files-found: ignore
+
+  deny:
+    name: cargo deny
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-deny
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+
+      # Advisories, licences (deny.toml), bans and sources.
+      - name: Check dependencies
+        run: cargo deny check
+
+  audit:
+    name: cargo audit
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-audit
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: Audit Cargo.lock
+        run: cargo audit
+
+  audit_js:
+    name: pnpm audit
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-audit-js
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
@@ -19,91 +202,69 @@ jobs:
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 11
+          version: 10
 
-      - name: Scan for known security vulnerabilities in client packages
+      - name: Audit the client's packages
         working-directory: clients/app
         run: pnpm audit --prod --audit-level high
 
-  scan_ruby:
-    runs-on: ubuntu-latest
-
+  mutants:
+    name: cargo mutants
+    if: github.event_name == 'pull_request'
+    # Reports surviving mutants without blocking the pull request.
+    continue-on-error: true
+    timeout-minutes: 120
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-mutants
+      cancel-in-progress: true
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
-
-      - name: Set up Ruby
-        uses: ruby/setup-ruby@v1
         with:
-          bundler-cache: true
+          fetch-depth: 0
 
-      - name: Scan for common Rails security vulnerabilities using static analysis
-        run: bin/brakeman --no-pager
-      
-      - name: Scan for known security vulnerabilities in gems used
-        run: bin/bundler-audit
-
-  lint:
-    runs-on: ubuntu-latest
-    env:
-      RUBOCOP_CACHE_ROOT: tmp/rubocop
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Set up Ruby
-        uses: ruby/setup-ruby@v1
+      - name: Set up Rust
+        uses: ./.github/actions/rust
         with:
-          bundler-cache: true
+          cache-key: mutants
 
-      - name: Prepare RuboCop cache
-        uses: actions/cache@v4
+      - name: Install cargo-mutants
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants
+
+      - name: Diff against the base branch
+        id: diff
         env:
-          DEPENDENCIES_HASH: ${{ hashFiles('.ruby-version', '**/.rubocop.yml', '**/.rubocop_todo.yml', 'Gemfile.lock') }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git diff "origin/$BASE_REF...HEAD" -- '*.rs' >"$RUNNER_TEMP/pr.diff"
+          if [ -s "$RUNNER_TEMP/pr.diff" ]; then
+            echo "rust=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "No Rust files changed." >>"$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Mutate the changed code
+        if: steps.diff.outputs.rust == 'true'
+        run: cargo mutants $RUST_PACKAGES --in-place --in-diff "$RUNNER_TEMP/pr.diff" --timeout 300 --build-timeout 1800
+
+      - name: List surviving mutants
+        if: ${{ always() && steps.diff.outputs.rust == 'true' }}
+        run: |
+          {
+            echo "### Surviving mutants"
+            echo
+            echo '```'
+            cat mutants.out/missed.txt 2>/dev/null || echo "none"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the mutants report
+        if: ${{ always() && steps.diff.outputs.rust == 'true' }}
+        uses: actions/upload-artifact@v4
         with:
-          path: ${{ env.RUBOCOP_CACHE_ROOT }}
-          key: rubocop-${{ runner.os }}-${{ env.DEPENDENCIES_HASH }}-${{ github.ref_name == github.event.repository.default_branch && github.run_id || 'default' }}
-          restore-keys: |
-            rubocop-${{ runner.os }}-${{ env.DEPENDENCIES_HASH }}-
-
-      - name: Lint code for consistent style
-        run: bin/rubocop -f github
-
-  test:
-    runs-on: ubuntu-latest
-
-    services:
-      postgres:
-        image: postgres
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=3
-
-      # redis:
-      #   image: valkey/valkey:8
-      #   ports:
-      #     - 6379:6379
-      #   options: --health-cmd "redis-cli ping" --health-interval 10s --health-timeout 5s --health-retries 5
-
-    steps:
-      - name: Install packages
-        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libpq-dev
-
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Set up Ruby
-        uses: ruby/setup-ruby@v1
-        with:
-          bundler-cache: true
-
-      - name: Run tests
-        env:
-          RAILS_ENV: test
-          DATABASE_URL: postgres://postgres:postgres@localhost:5432
-          # RAILS_MASTER_KEY: ${{ secrets.RAILS_MASTER_KEY }}
-          # REDIS_URL: redis://localhost:6379/0
-        run: bin/rails db:test:prepare test
+          name: mutants-out
+          path: mutants.out
+          if-no-files-found: ignore

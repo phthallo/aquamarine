@@ -1,0 +1,449 @@
+//! The public home and docs pages, the workspace start redirects and the
+//! web app shell, outside the API. Pages are compared by status, headers,
+//! the title, the `h1` and links, not by markup.
+//!
+//! The web app cases need a client build in `AQUAMARINE_WEB_DIST` (default
+//! `clients/app/dist`) whose index.html loads a script from `./assets/`, and
+//! the server in the test environment.
+use std::collections::HashMap;
+
+use aquamarine_contract::{Env, Outcome, Resp};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use super::signin::{Browser, page, redirect_to, status};
+use super::{Case, case};
+
+pub const CASES: &[Case] = &[
+    case("site/home", home),
+    case("site/docs", docs),
+    case("site/start", start),
+    case("site/web-app", web_app),
+    case("site/web-app-assets", web_app_assets),
+];
+
+/// Each docs page: its path, `<title>` text and `h1`.
+const DOCS: &[(&str, &str, &str)] = &[
+    ("/docs", "Docs", "Docs"),
+    ("/docs/api", "REST API", "REST API"),
+    ("/docs/mcp", "MCP server", "MCP server"),
+    ("/docs/publishing", "Publishing", "Publishing"),
+    ("/docs/self-hosting", "Self-hosting", "Self-hosting"),
+    (
+        "/docs/extensions",
+        "Writing extensions",
+        "Writing an extension",
+    ),
+    (
+        "/docs/extension-components",
+        "Extension components",
+        "Components",
+    ),
+    (
+        "/docs/extension-api",
+        "Extension API",
+        "Extension and MCP API reference",
+    ),
+    (
+        "/docs/sharing-extensions",
+        "Sharing extensions",
+        "Contributing an extension",
+    ),
+];
+
+fn body(resp: &Resp) -> &str {
+    resp.body.as_str().unwrap_or_default()
+}
+
+fn contains(resp: &Resp, marker: &str) -> Outcome {
+    if body(resp).contains(marker) {
+        Ok(())
+    } else {
+        Err(format!("{}: the page has no {marker:?}", resp.path))
+    }
+}
+
+/// The values of every `attr="..."` in the page.
+fn attrs<'a>(html: &'a str, attr: &str) -> Vec<&'a str> {
+    let open = format!(" {attr}=\"");
+    html.match_indices(&open)
+        .filter_map(|(at, _)| {
+            let start = at + open.len();
+            html[start..].find('"').map(|len| &html[start..start + len])
+        })
+        .collect()
+}
+
+/// `SiteController`'s policy, whose script nonce is the page's.
+fn site_policy(resp: &Resp) -> Outcome {
+    let policy = resp
+        .header("content-security-policy")
+        .ok_or_else(|| format!("{}: no content security policy", resp.path))?;
+    let nonce = body(resp)
+        .split_once(r#"<meta name="csp-nonce" content=""#)
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .map(|(nonce, _)| nonce)
+        .ok_or_else(|| format!("{}: no csp-nonce meta tag", resp.path))?;
+    let expected = format!(
+        "default-src 'self'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; \
+         img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; \
+         base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    );
+    if policy == expected {
+        Ok(())
+    } else {
+        Err(format!("{}: the policy is {policy:?}", resp.path))
+    }
+}
+
+fn home(env: &Env) -> Outcome {
+    let mut visitor = Browser::new(env);
+    let resp = visitor.get("/")?;
+    page(&resp)?;
+    site_policy(&resp)?;
+    if resp.header("set-cookie").is_some() {
+        return Err("GET / should set no cookie".into());
+    }
+    contains(&resp, "<title>Aquamarine</title>")?;
+    contains(&resp, "Plan everything, then <mark>get it done</mark></h1>")?;
+    contains(&resp, r#"href="/session/new">Sign in"#)?;
+    linked_files(&mut visitor, &resp)?;
+    let sign_in = visitor.get("/session/new")?;
+    linked_files(&mut visitor, &sign_in)?;
+
+    let ws = env.workspace()?;
+    let mut kim = Browser::new(env);
+    kim.bearer = Some(ws.token.clone());
+    let resp = kim.get("/")?;
+    page(&resp)?;
+    contains(&resp, r#"href="/accounts">Open app"#)
+}
+
+/// Every stylesheet, script, image and icon the page links on this server
+/// answers with its type.
+fn linked_files(visitor: &mut Browser, resp: &Resp) -> Outcome {
+    let html = body(resp);
+    let links: Vec<&str> = attrs(html, "href")
+        .into_iter()
+        .chain(attrs(html, "src"))
+        .filter(|link| link.starts_with("/assets/") || link.starts_with("/icon."))
+        .collect();
+    if !links.iter().any(|link| link.ends_with(".css")) {
+        return Err(format!("{}: the page links no stylesheet", resp.path));
+    }
+    for link in links {
+        let file = visitor.get(link)?;
+        status(&file, 200)?;
+        let expected = match link.rsplit_once('.').map(|(_, ext)| ext) {
+            Some("css") => "text/css",
+            Some("js") => "text/javascript",
+            Some("svg") => "image/svg+xml",
+            Some("png") => "image/png",
+            _ => return Err(format!("{link}: no expected type for this file")),
+        };
+        let content_type = file.header("content-type").unwrap_or_default();
+        if !content_type.starts_with(expected) {
+            return Err(format!(
+                "{link}: content type is {content_type:?}, expected {expected}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn docs(env: &Env) -> Outcome {
+    let mut visitor = Browser::new(env);
+    let mut ids: HashMap<&str, Vec<String>> = HashMap::new();
+    let mut links: Vec<(&str, String)> = Vec::new();
+    for (path, title, h1) in DOCS {
+        let resp = visitor.get(path)?;
+        page(&resp)?;
+        site_policy(&resp)?;
+        contains(&resp, &format!("<title>{title} · Aquamarine</title>"))?;
+        contains(&resp, &format!("<h1>{h1}</h1>"))?;
+        contains(&resp, &format!(r#"aria-current="page" href="{path}""#))?;
+        ids.insert(
+            path,
+            attrs(body(&resp), "id")
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+        );
+        links.extend(attrs(body(&resp), "href").into_iter().filter_map(|href| {
+            let (target, anchor) = href.split_once('#')?;
+            let target = if target.is_empty() { *path } else { target };
+            (target.starts_with("/docs")).then(|| (*path, format!("{target}#{anchor}")))
+        }));
+    }
+    // The Markdown files' links between each other, and the outline.
+    if links.len() < 20 {
+        return Err(format!("only {} in-docs links found", links.len()));
+    }
+    for (from, link) in &links {
+        let (target, anchor) = link.split_once('#').unwrap_or_default();
+        let found = ids
+            .get(target)
+            .is_some_and(|ids| ids.iter().any(|id| id == anchor));
+        if !found {
+            return Err(format!("{from}: the link {link} has no target"));
+        }
+    }
+    let guide = visitor.get("/docs/extensions")?;
+    contains(&guide, r#"href="/docs/extension-components#uitabs""#)?;
+    contains(&guide, r#"href="/extensions/recipes/main.js""#)?;
+    contains(&guide, r#"<pre lang="json"><code>"#)?;
+    status(&visitor.get("/docs/nope")?, 404)
+}
+
+fn start(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let account = ws.account_id;
+
+    let mut stranger = Browser::new(env);
+    redirect_to(&stranger.get(&format!("/{account}"))?, "/session/new")?;
+    redirect_to(&stranger.get(&format!("/{account}/start"))?, "/session/new")?;
+    stranger
+        .send(
+            "GET",
+            &format!("/{account}/start"),
+            "application/json",
+            None,
+        )?
+        .refused(401, "unauthenticated")?;
+
+    let mut kim = Browser::new(env);
+    kim.bearer = Some(ws.token.clone());
+    let app = format!("/{account}/app");
+    redirect_to(&kim.get(&format!("/{account}"))?, &app)?;
+    redirect_to(&kim.get(&format!("/{account}/start"))?, &app)?;
+    let upper = account.to_string().to_uppercase();
+    redirect_to(&kim.get(&format!("/{upper}/start"))?, &app)?;
+
+    let (_, other_user, _, _) = env.identity("site", Some("Sam"))?;
+    let other = env.account("Sam's workspace", other_user.ok_or("a user")?)?;
+    redirect_to(&kim.get(&format!("/{other}/start"))?, "/accounts")?;
+    redirect_to(
+        &kim.get(&format!("/{}/start", Uuid::new_v4()))?,
+        "/accounts",
+    )?;
+    redirect_to(&kim.get("/not-a-workspace")?, "/accounts")?;
+
+    let (_, _, _, token) = env.identity("site", None)?;
+    let mut new = Browser::new(env);
+    new.bearer = Some(token);
+    redirect_to(&new.get(&format!("/{account}/start"))?, "/profile/new")
+}
+
+/// The tags the server puts first in the build's `<head>`: the base the
+/// build's relative asset paths resolve against, then the boot script.
+const BOOT_SCRIPT: &str = r#"<head><base href="/client/"><script nonce=""#;
+
+/// The server, token and workspace the boot script stores for the client.
+fn boot(resp: &Resp) -> Result<Value, String> {
+    let json = body(resp)
+        .split_once(BOOT_SCRIPT)
+        .and_then(|(_, rest)| rest.split_once("\n  var boot = "))
+        .and_then(|(_, rest)| rest.split_once(";\n"))
+        .map(|(json, _)| json)
+        .ok_or_else(|| format!("{}: no boot script", resp.path))?;
+    serde_json::from_str(json)
+        .map_err(|e| format!("{}: the boot JSON does not parse: {e}", resp.path))
+}
+
+/// The web app's policy: the desktop app's with its relay script's hash,
+/// plus the boot script's nonce.
+fn web_app_policy(resp: &Resp) -> Outcome {
+    let policy = resp
+        .header("content-security-policy")
+        .ok_or_else(|| format!("{}: no content security policy", resp.path))?;
+    let nonce = body(resp)
+        .split_once(BOOT_SCRIPT)
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .map(|(nonce, _)| nonce)
+        .ok_or_else(|| format!("{}: the boot script has no nonce", resp.path))?;
+    let relay = include_str!("../../../../clients/app/src/extensions/relay.js");
+    let relay = STANDARD.encode(Sha256::digest(relay.trim()));
+    let expected = format!(
+        "default-src 'self'; script-src 'self' blob: 'sha256-{relay}' 'nonce-{nonce}'; worker-src blob:; \
+         connect-src 'self' https:; img-src 'self' data: blob: http: https:; \
+         style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; \
+         base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+    );
+    if policy == expected {
+        Ok(())
+    } else {
+        Err(format!("{}: the policy is {policy:?}", resp.path))
+    }
+}
+
+/// The "Web app" device tokens of `identity`.
+fn web_app_tokens(env: &Env, identity: Uuid) -> Result<Vec<String>, String> {
+    env.scalar(
+        sqlx::query_scalar(
+            "SELECT coalesce(array_agg(token), '{}') FROM sessions \
+             WHERE identity_id = $1 AND kind = 'device' AND name = 'Web app'",
+        )
+        .bind(identity),
+    )
+}
+
+/// `/:account_id/app` and its deep links: a member gets the page with a
+/// "Web app" device token of their own in its boot JSON, made once.
+fn web_app(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let account = ws.account_id;
+    let app = format!("/{account}/app");
+
+    let mut stranger = Browser::new(env);
+    redirect_to(
+        &stranger.get(&format!("{app}/settings/ai"))?,
+        "/session/new",
+    )?;
+    stranger
+        .send("GET", &app, "application/json", None)?
+        .refused(401, "unauthenticated")?;
+
+    let mut kim = Browser::new(env);
+    kim.bearer = Some(ws.token.clone());
+    let first = kim.get(&app)?;
+    page(&first)?;
+    web_app_policy(&first)?;
+    let token = boot(&first)?["token"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    if token == ws.token {
+        return Err("the page should hand over its own device token".into());
+    }
+    if web_app_tokens(env, ws.identity_id)? != [aquamarine_contract::token_digest(&token)] {
+        return Err("expected one Web app session, stored as the token's digest".into());
+    }
+    let server = std::env::var("CONTRACT_BASE_URL").map_err(|e| e.to_string())?;
+    let expected = json!({
+        "server": server.trim_end_matches('/'),
+        "token": token,
+        "account": account.to_string(),
+    });
+    if boot(&first)? != expected {
+        return Err(format!(
+            "{app}: the boot JSON is not the server, token and workspace"
+        ));
+    }
+    if body(&first).matches(token.as_str()).count() != 1 {
+        return Err(format!(
+            "{app}: the token should appear only in the boot JSON"
+        ));
+    }
+
+    // Deep links and reloads get the same page and the same device.
+    let upper = account.to_string().to_uppercase();
+    for path in [
+        format!("{app}/"),
+        format!("{app}/today"),
+        format!("/{upper}/app/settings/integrations"),
+    ] {
+        let again = kim.get(&path)?;
+        page(&again)?;
+        web_app_policy(&again)?;
+        if boot(&again)? != expected {
+            return Err(format!(
+                "{path}: a reload should reuse the Web app device and name the workspace by its id"
+            ));
+        }
+    }
+    if web_app_tokens(env, ws.identity_id)?.len() != 1 {
+        return Err("a reload made a second Web app session".into());
+    }
+
+    // Another signed-in session of the same person gets a token of its own,
+    // and signing that session out ends the token it was handed.
+    let mut laptop = Browser::new(env);
+    let laptop_session = env.session(ws.identity_id, None, None)?;
+    laptop.bearer = Some(laptop_session.clone());
+    let theirs = boot(&laptop.get(&app)?)?["token"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    if theirs == token || web_app_tokens(env, ws.identity_id)?.len() != 2 {
+        return Err("each signed-in session should get its own Web app token".into());
+    }
+    env.call(
+        "DELETE",
+        "/session",
+        Some(&laptop_session),
+        None,
+        aquamarine_contract::Body::None,
+    )?
+    .status(204)?;
+    env.call(
+        "GET",
+        "/me",
+        Some(&theirs),
+        None,
+        aquamarine_contract::Body::None,
+    )?
+    .refused(401, "unauthenticated")?;
+
+    // A scoped token cannot trade itself for the page's full token.
+    let mut scoped = Browser::new(env);
+    scoped.bearer = Some(env.session(ws.identity_id, Some(&["read:notes"]), None)?);
+    status(&scoped.get(&app)?, 401)?;
+    if web_app_tokens(env, ws.identity_id)?.len() != 1 {
+        return Err("a scoped token was handed a Web app session".into());
+    }
+
+    let (_, other_user, _, _) = env.identity("site", Some("Sam"))?;
+    let other = env.account("Sam's workspace", other_user.ok_or("a user")?)?;
+    redirect_to(&kim.get(&format!("/{other}/app"))?, "/accounts")?;
+    redirect_to(
+        &kim.get(&format!("/{}/app/today", Uuid::new_v4()))?,
+        "/accounts",
+    )?;
+    redirect_to(&kim.get("/not-a-workspace/app")?, "/accounts")?;
+    redirect_to(&kim.get("/client/")?, "/accounts")?;
+    redirect_to(&kim.get("/client")?, "/accounts")?;
+
+    let (_, _, _, token) = env.identity("site", None)?;
+    let mut new = Browser::new(env);
+    new.bearer = Some(token);
+    redirect_to(&new.get(&app)?, "/profile/new")
+}
+
+/// `/client`: the build's files, which the page's relative paths reach
+/// through its base, served as Rails' public file server sends them in the
+/// test environment.
+fn web_app_assets(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let mut kim = Browser::new(env);
+    kim.bearer = Some(ws.token.clone());
+    let shell = kim.get(&format!("/{}/app", ws.account_id))?;
+    page(&shell)?;
+    let script = attrs(body(&shell), "src")
+        .into_iter()
+        .find(|src| src.starts_with("./assets/") && src.ends_with(".js"))
+        .ok_or("the page loads no script from ./assets/")?;
+    let js = format!("/client/{}", script.trim_start_matches("./"));
+
+    let resp = env.call_out("GET", &js, &[], None)?;
+    status(&resp, 200)?;
+    let expected = [
+        ("content-type", Some("text/javascript")),
+        ("cache-control", Some("public, max-age=3600")),
+    ];
+    for (name, value) in expected {
+        if resp.header(name) != value {
+            return Err(format!("{js}: {name} is {:?}", resp.header(name)));
+        }
+    }
+    let length = resp.header("content-length").and_then(|l| l.parse().ok());
+    if length != Some(resp.bytes.len()) || resp.header("last-modified").is_none() {
+        return Err(format!("{js}: no length or last-modified"));
+    }
+    status(
+        &env.call_out("GET", "/client/assets/missing.js", &[], None)?,
+        404,
+    )
+}

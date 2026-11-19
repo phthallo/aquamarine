@@ -1,0 +1,58 @@
+{
+  "method": "POST",
+  "path": "/routines/00000000-0000-4000-8000-000000000034/runs/00000000-0000-4000-8000-000000000039/defer",
+  "status": 200,
+  "request": {},
+  "response": {
+    "id": "00000000-0000-4000-8000-000000000039",
+    "routine_id": "00000000-0000-4000-8000-000000000034",
+    "started_at": "2026-11-12T00:00:00.000Z",
+    "finished_at": null,
+    "target_finish_at": "2026-11-12T00:00:00.000Z",
+    "status": "running",
+    "predicted_finish_at": "2026-11-12T00:00:00.000Z",
+    "behind_seconds": 0,
+    "current_step_run_id": "00000000-0000-4000-8000-000000000042",
+    "steps": [
+      {
+        "id": "00000000-0000-4000-8000-000000000040",
+        "step_id": "00000000-0000-4000-8000-000000000035",
+        "name": "Stretch well",
+        "icon": null,
+        "optional": false,
+        "position": 0,
+        "predicted_seconds": 300,
+        "started_at": "2026-11-12T00:00:00.000Z",
+        "ended_at": "2026-11-12T00:00:00.000Z",
+        "outcome": "done",
+        "elapsed_seconds": 0
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000042",
+        "step_id": "00000000-0000-4000-8000-000000000037",
+        "name": "Tea",
+        "icon": null,
+        "optional": false,
+        "position": 2,
+        "predicted_seconds": 120,
+        "started_at": "2026-11-12T00:00:00.000Z",
+        "ended_at": null,
+        "outcome": null,
+        "elapsed_seconds": 0
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000041",
+        "step_id": "00000000-0000-4000-8000-000000000036",
+        "name": "Journal",
+        "icon": null,
+        "optional": true,
+        "position": 3,
+        "predicted_seconds": 600,
+        "started_at": null,
+        "ended_at": null,
+        "outcome": null,
+        "elapsed_seconds": 0
+      }
+    ]
+  }
+}

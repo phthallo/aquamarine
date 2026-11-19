@@ -1,0 +1,14 @@
+{
+  "method": "POST",
+  "path": "/extensions/recipes/files",
+  "status": 201,
+  "request": {
+    "id": "00000000-0000-4000-8000-000000000072",
+    "ciphertext": "v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  },
+  "response": {
+    "id": "00000000-0000-4000-8000-000000000072",
+    "byte_size": 56,
+    "created_at": "2026-11-12T00:00:00.000Z"
+  }
+}

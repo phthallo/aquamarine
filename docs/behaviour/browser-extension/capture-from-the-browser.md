@@ -1,0 +1,158 @@
+# Capture from the browser
+
+## Summary
+
+The browser extension (`clients/extension`, Manifest V3, Chrome and Firefox) sends text and pages from the browser to the workspace inbox. There are four ways in: the popup's text box ("Add"), the popup's "Save this page", the right-click item "Send to Aquamarine", and the shortcut Alt+Shift+A. The popup also lists today's tasks and lets the user tick them off.
+
+The extension is a separate small client. It is not the desktop app and does not use the app's local store, outbox or sync ([records and sync](../foundations/records-and-sync.md)): every action is one request to the server, made at once. If the request fails, nothing is queued and the capture is lost. Connecting the extension to a server is covered in [extension sign-in and options](extension-sign-in-and-options.md).
+
+The toolbar badge shows the number of inbox tasks in blue, or nothing when the inbox is empty. It is refreshed in the background every few minutes (see Interactions with other systems).
+
+## The simple case
+
+The user is reading an article, selects a sentence, right-clicks and chooses "Send to Aquamarine". The toolbar badge shows a green "+1". About a second and a half later the badge goes back to the inbox count, which is one higher. In Aquamarine a new inbox task exists: its title is the selected sentence, and its notes hold the article's title and address.
+
+## The interaction, event by event
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> PopupOpen: click the toolbar button
+    PopupOpen --> Idle: popup closes
+    PopupOpen --> Sending: Add (text), Save this page, or tick a task
+    Sending --> PopupOpen: server accepts (text cleared, status shown)
+    Sending --> PopupOpen: request fails (error status, text kept)
+    Idle --> BackgroundSend: menu item or Alt+Shift+A
+    BackgroundSend --> Idle: green +1 badge, back to the count after 1.5 s
+    BackgroundSend --> Idle: red ! badge (no message)
+```
+
+### Starting
+
+A capture starts in one of these ways:
+
+- **Popup, "Add".** The user clicks the toolbar button, types in the text box "Add to inbox" and presses the "Add" button. Enter in the box adds a new line; it does not send.
+- **Popup, "Save this page".** One click on the button. It uses the active tab.
+- **Right-click, "Send to Aquamarine".** The item appears on selected text, on a link and on a page. It is created when the extension is installed.
+- **Alt+Shift+A**, described in the browser as "Send this page to Aquamarine". It captures the active tab. The user can change the key in the browser's own shortcut settings.
+
+Nothing is sent until the user acts. If the extension is not connected, the popup shows a "Connect to Aquamarine" view with a "Set up" button instead (see Edge cases).
+
+### Ending at once
+
+- **"Add" with empty or blank text** does nothing: no request, no message.
+- **"Save this page" on a tab without an address** (for example a blank new tab) does nothing.
+- **Closing the popup** before pressing anything sends nothing. The text in the box is not kept: it is gone when the popup closes.
+
+### Becoming extended
+
+There is no extended state for the menu item and the shortcut. For the popup, the extended state is the request in flight: the status line under the box reads "Adding" or "Saving", and the request has been sent. The buttons are not disabled while it runs, so a second press sends a second request.
+
+### While extended
+
+- The user can keep typing in the box. Text typed after "Add" was pressed is cleared when the first request is accepted.
+- Closing the popup does not cancel the request, but the status and the clearing of the box are lost with the popup.
+
+### Finishing
+
+**Add** sends the text to the server's capture endpoint with the source "extension". The server reads it the same way the app's quick capture does ([title parsing](../tasks/title-parsing.md)): a single line becomes one task; with several lines, the lines that start with a bullet become tasks, and if there are no bullets and at most five lines, each line becomes a task. Text over 20,000 characters is refused. On success the status reads "Added", or "Added 3" when more than one task was made, and the box is cleared. On failure the box keeps its text and the status shows the error.
+
+**Save this page** creates one task directly, without the parser: the title is the tab's title (or its address when it has none), cut to 300 characters; the notes are the address. The status reads "Saving", then "Saved".
+
+**Right-click and Alt+Shift+A** also create one task directly, without the parser:
+
+- The title is the selected text, trimmed and cut to 300 characters. Without a selection it is the link text or tab title, or the address, or "Untitled".
+- The notes are the address of the link or page. When there is a selection, the page title comes first, then a new line, then the address.
+- On success the badge shows a green "+1" and, 1.5 seconds later, the extension refreshes the inbox count.
+- On failure the badge shows a red "!". No message explains why. The popup does not show the cause either.
+
+A task made by any of these ways is an inbox task with no date, like any other captured task ([inbox](../tasks/inbox.md)). It shows up in the app within 30 seconds, or when the app's window becomes visible ([records and sync](../foundations/records-and-sync.md#the-change-feed)).
+
+**Today list.** The popup lists today's tasks: overdue ones first with the label "overdue", then scheduled ones with their time, then ones due today. A task that is in more than one of these is shown once. Each row has a checkbox, labelled "Done: <title>" for screen readers. Ticking it completes the task; unticking reopens it. If the request fails, the checkbox goes back and the status shows the error. When nothing is scheduled the list reads "Nothing scheduled". The "Open Aquamarine" link at the bottom opens the app in a new tab.
+
+The popup shows the last list it stored at once, then replaces it with fresh data when the server answers.
+
+## Modifiers
+
+| Variant | Set at the start | Changed while extended |
+|---|---|---|
+| Text in the box | Parsed by the server: dates, tags and projects are read from the title, and several lines may make several tasks. | No effect. |
+| Selection on the page | Title is the selection; notes hold the page title and address. | No effect. |
+| Right-click on a link | Title is the link text; notes hold the link address. | No effect. |
+| Right-click on the page, no selection | Title is the page title; notes hold the address. | No effect. |
+| Shortcut | The active tab only; the selection is not read. | No effect. |
+| Workspace chosen in the options | The task goes to that workspace. | No effect. |
+| Firefox | Same. Needs Firefox 121 or later. | No effect. |
+| Private window | Not confirmed whether the extension runs there; it depends on the browser's setting for the extension. | Not confirmed. |
+
+## Cancel and interrupt
+
+| Event | Before extended | While extended |
+|---|---|---|
+| Escape | In the popup it closes the popup (the browser does this); nothing is sent. | The request already sent still completes on the server. |
+| Click outside | The popup closes, and the text in the box is lost. | The request already sent still completes on the server; the status is lost. |
+| Navigate away | A page navigation does not affect the popup, which closes on its own when focus leaves it. The menu item and shortcut read the tab when they are used. | A page navigation while a menu or shortcut request runs does not change what was sent. |
+| Switch workspace | Changing the workspace in the options affects the next capture only. | A request in flight goes to the workspace it started with. |
+| Window hidden or closed | The popup closes. | The request in flight is not cancelled by closing the popup. Closing the whole browser may drop it. Not confirmed. |
+| Server unreachable | Nothing is sent. | "Add": status "Can't reach the server", text kept. Menu and shortcut: red "!" badge. Nothing is queued. |
+| Signed out | The popup shows "Connect to Aquamarine". | A request already sent may fail with the token message below. |
+| Key unavailable | Cannot happen. The extension holds no encryption key and never reads or writes encrypted content. | Cannot happen. Captures go to the inbox as plain tasks. See Encryption. |
+| Changed elsewhere | Cannot happen. A capture creates a new task and edits nothing. Ticking a task completes the version the server has. | Same. |
+| Deleted elsewhere | The Today list may still show a task deleted elsewhere until the next refresh. | Ticking a deleted task shows the server's error and the checkbox goes back. |
+| Input changes | Not applicable: the popup takes keyboard and pointer. | Not applicable. |
+
+If the server rejects the token (a 401), the status reads "Token rejected. Check Settings > Devices". The extension does not clear the token and does not return to sign-in by itself; the user opens the options and signs in again ([extension sign-in and options](extension-sign-in-and-options.md)). This differs from the app, which forgets the token on a 401 ([records and sync](../foundations/records-and-sync.md)).
+
+Other status messages: "Not connected" (no server or token stored), and for any other server refusal, the server's own message.
+
+## Interactions with other systems
+
+**Permissions.** The extension acts as the signed-in person with the token it holds. A device token made in the app is full access; a scoped token needs `write:tasks` to capture and complete tasks, and `read:workspace` and `read:tasks` for the popup ([API tokens](../external/api-tokens.md)). A token without them gets a refusal, shown as the server's message. Any workspace member can capture.
+
+**Encryption.** The extension cannot read or write encrypted content. Tasks are not part of an encrypted collection, so captures are unaffected. A token with keys is a separate kind and is not used here.
+
+**Offline and sync.** None. There is no local store and no outbox; a failed capture is lost. The badge count comes from the server and is only as fresh as the last background refresh.
+
+**Other devices and members.** A captured task appears in the app on every device within 30 seconds. All members of the workspace see it; it has no owner other than the workspace.
+
+**History and undo.** No undo in the extension. To remove a captured task, use the app. A task completed from the popup can be reopened by unticking it.
+
+**Containers.** Captured tasks go to the inbox, not to a project.
+
+**Archived and locked state.** Not applicable to a new task. Ticking a task in an archived project is not confirmed.
+
+**Workspace folder.** Not involved. Tasks are not written to the workspace folder.
+
+**Publishing.** Not involved.
+
+**Extensions.** The browser extension is not an extension in the app's sense ([extension records](../extensions/extension-records.md)); the two share only the word.
+
+**AI and MCP.** Not involved. The server does not run the AI on browser captures.
+
+**Notifications and webhooks.** A captured task fires the `task.created` webhook like any other task. No notification is made.
+
+**Preferences.** "Sync integrations every" sets how often the badge refreshes (default 15 minutes, at least 1). The popup uses the workspace's theme, accent, font and density. See [extension sign-in and options](extension-sign-in-and-options.md).
+
+## Edge cases
+
+- **Badge goes stale.** After "Add", "Save this page" or ticking a task in the popup, the badge is not refreshed. It shows the old count until the next background refresh.
+- **Failed background capture shows only "!".** The badge stays red until the next successful refresh. The user cannot tell an unreachable server from a rejected token.
+- **Not connected.** The popup shows "Connect to Aquamarine", "Add your server address, then sign in." and a "Set up" button that opens the options. The menu item and shortcut then fail with the red "!" badge.
+- **Very long selections.** Titles are cut at 300 characters with no notice; the rest is lost, since the notes hold only the page title and address.
+- **Double press.** Pressing "Add" twice quickly sends the text twice and makes two tasks.
+- **Text with several lines.** One "Add" can make up to several tasks, and the status says how many.
+- **"Open Aquamarine" link.** It points to the workspace's `/today` address on the server. The server has no route for that path, so the link probably gives a "not found" page. Not confirmed. See Open questions.
+- **Offline browser.** Both the popup and the badge show errors; nothing is saved.
+
+## Open questions and verification
+
+- **Looks like a bug: "Open Aquamarine" link.** `clients/extension/popup.js` builds `<server>/<workspace id>/today`. `config/routes.rb` has `/:account_id/app`, which carries the app's route in its hash (`/<id>/app#/today`), but no `/:account_id/today`. P2: open the link on a real server.
+- **Looks like a bug: stale badge after a popup capture.** Only the menu item and shortcut schedule a refresh after 1.5 seconds.
+- **Looks like a bug: no reason for a failed background capture.** Only a red "!" shows.
+- **Product call: queue captures made offline.** Today they are dropped. The app queues them.
+- **Product call: on a 401 the extension keeps the token.** The app forgets it and returns to sign-in.
+- **Not confirmed:** private windows, a popup closed during a request, Firefox popup sizing, and ticking a task of an archived project.
+- **The change feed's `more` flag is ignored** in the background refresh ([records and sync](../foundations/records-and-sync.md#the-change-feed)). The stored cursor has no visible effect in the extension.
+- Kept tests: none cover the extension's capture. The only kept test that touches the extension is `test/clients/preference_fields_test.rb` "the extension carries the same preference fields as the shared module"; it covers the options page's fields and is owned by [extension sign-in and options](extension-sign-in-and-options.md). The server side of a capture is covered by the task and title-parsing documents' tests, not here. A test for `clients/extension/background.js` and `popup.js` is missing.
+
+Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

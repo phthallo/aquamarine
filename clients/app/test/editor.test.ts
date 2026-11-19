@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { TextSelection, type EditorState } from "prosemirror-state";
+import { EditorView } from "prosemirror-view";
 import { fromMarkdown, toMarkdown, schema } from "../src/editor/markdown_doc";
 import { createState, command, setLink, type Format } from "../src/editor/rich";
 import { apply, toggleInline, setHeading, toggleBlock, insertLink } from "../src/editor/format";
@@ -139,6 +140,19 @@ describe("rich editor Markdown", () => {
     state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, from, to)));
     setLink("https://example.test")(state, (tr) => { state = state.apply(tr); });
     expect(toMarkdown(state.doc, parsed)).toBe("a [word](https://example.test) here\n");
+  });
+
+  it("shows a link labelled with its own address by its file name until the cursor enters it", () => {
+    const source = "see [https://x.edu/files/Study%20plan.pdf](https://x.edu/files/Study%20plan.pdf) now\n";
+    const parsed = fromMarkdown(source);
+    const view = new EditorView(document.createElement("div"), { state: createState(parsed.doc, { placeholder: "" }) });
+    expect(view.dom.querySelector("a .url-label")!.textContent).toBe("Study plan (PDF)");
+    expect(view.dom.querySelector(".url-raw")!.textContent).toBe("https://x.edu/files/Study%20plan.pdf");
+    const { from } = find(view.state, "files");
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, from)));
+    expect(view.dom.querySelector(".url-label")).toBeNull();
+    expect(toMarkdown(view.state.doc, parsed)).toBe(source);
+    view.destroy();
   });
 
   it("does not escape callout or wikilink brackets in edited text", () => {

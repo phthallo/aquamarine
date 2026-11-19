@@ -1,0 +1,33 @@
+{
+  "method": "POST",
+  "path": "/tasks/00000000-0000-4000-8000-000000000019/reopen",
+  "status": 200,
+  "request": {},
+  "response": {
+    "id": "00000000-0000-4000-8000-000000000019",
+    "title": "Mow the lawn",
+    "notes": "",
+    "status": "inbox",
+    "priority": 0,
+    "duration_minutes": null,
+    "due_on": "2026-11-11",
+    "scheduled_at": null,
+    "recurrence": "weekly",
+    "board_column": 2,
+    "location": null,
+    "category": null,
+    "record_refs": [],
+    "project_id": null,
+    "parent_id": null,
+    "page_id": null,
+    "completed_at": null,
+    "paused_at": null,
+    "position": 0,
+    "created_at": "2026-11-12T00:00:00.000Z",
+    "updated_at": "2026-11-12T00:00:00.000Z",
+    "tags": [
+      "garden"
+    ],
+    "scheduled_end": null
+  }
+}

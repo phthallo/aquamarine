@@ -1,0 +1,139 @@
+# MCP server
+
+## Summary
+
+Aquamarine runs an MCP server at `/mcp` on the user's server, so an MCP client (an AI assistant, an editor) can read and change the workspace's notes, tasks, routines, calendar events and extension records. The user makes a token ([API tokens](api-tokens.md)), puts the server address and token in the client's settings, and the client lists the tools it may use. Every change a client makes is recorded and can be undone in the app.
+
+This is separate from the app's own AI, which can also use other MCP servers ([models and servers](../ai/models-and-servers.md)). This document covers the server a client connects to.
+
+The docs page `/docs/mcp` shows a sample client configuration ([public site and docs](public-site-and-docs.md)).
+
+## The simple case
+
+The user makes a token with the scopes `read:notes` and `write:notes` and adds it to their MCP client with the address `https://notes.example.org/mcp`. They ask the assistant to "add a note called Reading list". The client sees the tools `notes_list`, `notes_get`, `notes_create` and `notes_update` only, calls `notes_create`, and the note appears in the workspace. In the app, Settings, Devices shows the change under "Changes from MCP clients" with an Undo button.
+
+## The interaction, event by event
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Checked: client sends a request with a token
+    Checked --> Refused: no token, wrong token, missing scope, wrong method
+    Checked --> Listed: tools/list or resources/list
+    Checked --> Called: tools/call
+    Called --> Done: server accepts, change recorded
+    Called --> Failed: not found, invalid, unreachable links
+    Done --> Undone: user presses Undo in the app
+```
+
+### Starting
+
+A client connects by sending a request to `/mcp` with `Authorization: Bearer <token>`. One request carries one message; the server keeps no session. Only POST works: GET and DELETE are answered with a 405 "only POST is supported". Invalid JSON gets a 400 "invalid JSON". The browser's cookie never signs in here.
+
+With more than one workspace, the client names the workspace in the `X-Aquamarine-Account` header or an `account_id` parameter. Without one, and when the token has no workspace of its own, the server refuses with "no workspace" (403). A token made for one workspace cannot name another.
+
+### Ending at once
+
+- A client that only asks for the lists and then disconnects changes nothing.
+- A call that fails validation changes nothing and returns the validation message.
+
+### Becoming extended
+
+A tool call is one message and has no extended state. A write is accepted or refused as a whole. Publishing is the one case with a second step: `notes_publish` returns the list of links that will not work for visitors, and only publishes when the client calls again with `confirm`. Taking a page down needs `confirm_takedown` the same way ([publishing](../notes/publishing.md)).
+
+### While extended
+
+Not applicable: no state is held between requests. A client that wants a step-by-step flow, such as publishing, must keep its own state.
+
+### Finishing
+
+**What a client sees.** `tools/list` shows only the tools the token can call. The tools and the scope each needs:
+
+- Notes: `notes_list`, `notes_get`, `notes_publication_get` (`read:notes`); `notes_create`, `notes_update` (`write:notes`); `notes_publish`, `notes_unpublish` (`publish:notes`).
+- Tasks: `tasks_list`, `tasks_get` (`read:tasks`); `tasks_create`, `tasks_update`, `tasks_complete`, `tasks_reopen` (`write:tasks`).
+- Routines: `routines_list`, `routines_get` (`read:routines`); `routines_start` (`write:routines`).
+- Calendar: `events_list` (`read:calendar`); `events_create`, `events_update`, `events_delete` (`write:calendar`).
+- Search: `search`, which needs any read scope and returns only the families the token can read.
+- Extension tools: each installed extension can declare tools; they appear behind `read:extensions` or `write:extensions`.
+
+There is no tool to delete or archive a note, or to move one. Those two exist only for the app's own AI.
+
+**Resources.** A client can read `aquamarine://notes/{id}`, `aquamarine://tasks/{id}` and `aquamarine://routines/{id}`; each needs that family's read scope. The resource list shows the 200 most recent notes, and only with `read:notes`. An unknown address answers "no resource at <uri>".
+
+**What it says about itself.** The server describes itself as: Notes, tasks, routines and extension records of the Aquamarine workspace "<name>". Dates are in <timezone>. A client should send dates in that time zone.
+
+**Failures.** "not found" for a missing record, the validation message for an invalid one, and for publishing, the list of unreachable links. A missing scope is a 403 before the message is read, with the scopes the token has.
+
+**Undo in the app.** Every write by a client is recorded as an action. Settings, Devices lists them under "Changes from MCP clients"; Undo puts the record back as it was. Writes to an end-to-end encrypted collection are not recorded and cannot be undone; they appear with the summary "<name> (end-to-end encrypted)" ([approve a device](../encryption/approve-a-device.md)).
+
+## Modifiers
+
+| Variant | Set at the start | Changed while extended |
+|---|---|---|
+| Read-only token | Only list and get tools and resources. | Not changeable. |
+| Write token | Create, update and, for tasks, complete and reopen. | Not changeable. |
+| `publish:notes` | Publish tools appear. | Not changeable. |
+| Token with keys | Reads (and optionally changes) the chosen encrypted collections. | Revoke to change. |
+| Several workspaces | Header names the workspace. | A scoped token cannot switch. |
+| Extension tools | Appear after the extension is installed and enabled. | Disabling the extension removes them from the next list. |
+
+## Cancel and interrupt
+
+| Event | Before extended | While extended |
+|---|---|---|
+| Escape | Not applicable: the user is not at the app. | Not applicable. |
+| Click outside | Not applicable. | Not applicable. |
+| Navigate away | Not applicable. | Not applicable. |
+| Switch workspace | The app's workspace does not affect a client; it names its own. | Same. |
+| Window hidden or closed | No effect. The server works without the app open. | No effect. |
+| Server unreachable | The client reports the error; nothing was changed. | A write whose answer was lost may or may not have been applied. Not confirmed. |
+| Signed out | Signing out of the app does not end a client's token. | Same; revoke the token to stop it. |
+| Key unavailable | Encrypted collections are not reachable without a token with keys. | Same. |
+| Changed elsewhere | A client reads the current record. | A client's update replaces the fields it sends; there is no conflict check. Not confirmed for notes. |
+| Deleted elsewhere | "not found". | "not found". |
+| Input changes | Not applicable. | Not applicable. |
+
+## Interactions with other systems
+
+**Permissions.** A client has the token's scopes in the token's workspace and nothing more. A tool the token cannot use is hidden and refused if called.
+
+**Encryption.** The server cannot read an encrypted collection; a token with keys can, and writes to those collections are not undoable.
+
+**Offline and sync.** The server is online only. A client has no outbox.
+
+**Other devices and members.** A client's change reaches the app's windows through the change feed within 30 seconds ([records and sync](../foundations/records-and-sync.md#the-change-feed)).
+
+**History and undo.** Each write is recorded and undoable from Settings, Devices; an undo of a change that was since edited in the app is not confirmed.
+
+**Containers.** `notes_create` places a note by parent; there is no move.
+
+**Archived and locked state.** Archived notes are not offered for update. Not confirmed.
+
+**Workspace folder.** A client's note appears in the desktop app's workspace folder after the next sync.
+
+**Publishing.** `notes_publish` and `notes_unpublish` need `publish:notes` and the same confirmations as the app.
+
+**Extensions.** Extension tools are added per installed extension, behind the extensions scopes.
+
+**AI and MCP.** This is the MCP side. The app's AI uses a different route.
+
+**Notifications and webhooks.** A client's change fires the same webhooks as the app's.
+
+**Preferences.** Dates follow the workspace's time zone.
+
+## Edge cases
+
+- **Wrong method.** A client that tries GET for a stream is told only POST is supported.
+- **Token in the address** is refused.
+- **Large lists.** The resource list is capped at 200 notes.
+- **Publishing needs two calls.** A client that does not repeat with `confirm` never publishes.
+- **Hidden tools.** A client that remembers an older tool list and calls a tool its token lost gets a 403.
+
+## Open questions and verification
+
+- **Not confirmed:** whether undo of a client change that was since edited in the app overwrites the newer edit.
+- **Product question:** should clients be able to archive notes? The app's AI can; MCP cannot.
+- Kept tests, `test/integration/mcp_test.rb`: "every tool refuses a token without its scope and answers with it", "a client's write is listed in the app and can be undone there", "tools/list shows a token only the tools it can call", "a token bound to one workspace cannot name another", "resources need the read scope of their family", "publishing and unpublishing through MCP need the same confirmations as the API", "a registered extension's declared tools are MCP tools behind the extensions scopes", "a browser session does not sign in and GET is refused", "an MCP client works the workspace through a session".
+- No kept test covers a lost answer on a write, or the 200-note limit.
+
+Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

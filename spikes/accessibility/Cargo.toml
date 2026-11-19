@@ -1,0 +1,43 @@
+[package]
+name = "a11y-spike"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "GPL-3.0-or-later"
+
+# Standalone: not a member of any workspace.
+[workspace]
+
+[lib]
+crate-type = ["lib", "cdylib"]
+
+[[bin]]
+name = "a11y-spike"
+path = "src/main.rs"
+
+[dependencies]
+slint = { version = "=1.18.1", default-features = false, features = ["compat-1-2", "std", "accessibility", "renderer-femtovg", "renderer-software"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+slint = { version = "=1.18.1", default-features = false, features = ["backend-winit"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+slint = { version = "=1.18.1", default-features = false, features = ["backend-android-activity-06"] }
+
+[features]
+skia = ["slint/renderer-skia"]
+
+[build-dependencies]
+slint-build = "=1.18.1"
+i-slint-compiler = "=1.18.1"
+
+[package.metadata.android]
+package = "dev.aquamarine.a11yspike"
+build_targets = ["x86_64-linux-android"]
+
+[package.metadata.android.sdk]
+min_sdk_version = 30
+target_sdk_version = 35
+
+[package.metadata.android.application]
+label = "A11y spike"

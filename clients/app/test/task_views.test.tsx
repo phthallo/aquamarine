@@ -107,12 +107,6 @@ describe("rendering", () => {
     }
   });
 
-  it("tints tag chips the workspace gave a colour", () => {
-    const tagged = [task({ id: "a", tags: ["home", "misc"] })];
-    const node = renderTaskView("list", tagged, { today, tagColors: { home: "teal" } });
-    expect([...node.querySelectorAll(".chip.tag")].map((c) => c.className)).toEqual(["chip tag tinted c-teal", "chip tag"]);
-  });
-
   it("puts tasks in the right kanban and matrix cells", () => {
     const board = renderTaskView("kanban", tasks, { today, projects });
     const heads = [...board.querySelectorAll(".vcol > h2")].map((n) => n.textContent);

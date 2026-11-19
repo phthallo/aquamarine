@@ -1,0 +1,139 @@
+# Panes and widgets
+
+## Summary
+
+Around the main view the window can hold panes. A pane holds one or more widgets as a row of small tabs; the user sees one widget of a pane at a time. Panes sit beside or below the main view and each other, split by draggable dividers. The user adds a widget from the tray (the "Widgets" button in the tab strip), by dragging a page, task, routine, project, route or tab onto the window, and moves, stacks, resizes and removes them with the pointer or the keyboard.
+
+The arrangement is the `layout` preference, saved 400 ms after the last change ([tabs](tabs.md), [navigation](../foundations/navigation.md#finishing)). In a narrow window only one pane is shown at a time ([narrow window](narrow-window.md)).
+
+Widgets on the Today dashboard are a different arrangement and are described in [today dashboard](../today/today-dashboard.md).
+
+## The simple case
+
+The user opens the tray and clicks "Links". A pane with the links widget appears on the right of the window and takes about 30% of the width. They drag its header to the left edge of the main view. A line shows the left edge; they release; the pane now sits on the left. They click the pane's "x" (labelled "Remove Links"): the pane goes and the main view takes the space back.
+
+## The interaction, event by event
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> TrayOpen: "Widgets" button
+    TrayOpen --> Idle: click outside the strip, click a tile (adds on the right)
+    Idle --> Dragging: press and move past the drag threshold
+    Dragging --> Idle: Escape, pointer cancel, drop on nothing (nothing moved)
+    Dragging --> Split: drop on a pane's or the main view's edge
+    Dragging --> Stacked: drop on a pane's tab row or middle
+    Idle --> Resizing: press on a divider, or arrows on a focused divider
+    Resizing --> Idle: release (saved)
+    Idle --> Removed: x on a widget, Delete on a focused widget tab
+```
+
+### Starting
+
+- **Tray.** The "Widgets" button toggles a row of tiles: Table of contents, Links, Tags, Calendar, Task list, Note, Task, Routine, Counts, Recent pages, and the widgets of installed extensions. Clicking a tile adds that widget as a new pane on the right edge of the whole window. A tile can also be dragged to any place.
+- **Drag from elsewhere.** A page, task, routine, project, route (such as a sidebar entry or its filter) or a tab can be dragged onto the window. A page becomes a note widget, a task a task widget, a routine a routine widget, a project a task list filtered to it, and a route a task list or a whole-screen widget. Dragging a tab turns it into a widget and closes the tab.
+- **Drag a widget** by its small tab in the pane header (title "Drag to move. Shift+arrows dock it to an edge of the screen. Delete removes it.").
+- **Resize** by pressing on a divider (labelled "Resize panes") or by focusing it and using the arrow keys.
+- **Remove** with the "x" (labelled "Remove <widget name>", title "Remove") or Delete on a focused widget tab.
+
+### Ending at once
+
+- A click on a tile adds its widget at once.
+- A press on a widget tab that does not move 5 px is a click and selects that widget in its pane.
+- A tray tile for a note, task or routine widget first asks which record: a picker opens. Closing the picker without choosing adds nothing.
+
+### Becoming extended
+
+A press that moves past the drag threshold ([actions and input](../foundations/actions-and-input.md)) starts a drag. The panes show where a drop would go: a pane's edge shows a line on that side and its middle or tab row shows a stack target.
+
+### While extended
+
+- Over the **edge** of a pane or of the main view (the edge nearest the pointer by proportion of its size), a drop splits there.
+- Over a pane's **tab row or middle**, a drop adds the widget as a tab of that pane, at the pointer's place in the row.
+- A drag of a widget that would change nothing is not accepted: dropping a pane's only widget on its own edge, or on its own middle.
+- A divider drag moves the line live; no pane goes below 8% of its split.
+- A sync that changes the layout during a drag does not apply while a divider is being dragged ([navigation](../foundations/navigation.md#finishing)). If a widget drag's pane no longer exists after a sync, nothing is accepted.
+
+### Finishing
+
+- **Split.** The dropped widget becomes a new pane on that side. In a split already running in that direction it takes up to 30% of the split (a smaller share when there are many panes). Otherwise it takes half of the pane it was dropped next to. A split in the other direction is made if needed.
+- **Stack.** The widget is added to the pane's row at the drop place and becomes the shown one.
+- **Move.** Moving a widget out of a pane takes it from there. A pane left with no widgets goes; a split left with one child is replaced by the child, and the remaining panes share the space.
+- **Remove.** The widget goes. If it was the last in its pane, the pane goes. In a narrow window the main view is then shown.
+- **Resize.** Releasing the divider (or each arrow press, 5% of the split) saves the layout.
+- **Keys on a focused widget tab.** Arrow keys move between widget tabs. Shift+arrow docks the widget to that edge of the whole window as a pane of its own; focus stays on it.
+
+Dropping a dragged tab on a pane closes the tab and shows its screen in the pane. Whether the main view is unaffected by a widget showing the same screen is not confirmed.
+
+Widgets that follow what is open: a table of contents, links and tags widget show the note open in the main view.
+
+## Modifiers
+
+| Variant | Set at the start | Changed while extended |
+|---|---|---|
+| Click on a tray tile | Adds on the right edge of the window. | No effect. |
+| Drag from the tray | Drops anywhere. | No effect. |
+| Shift with an arrow on a widget tab | Docks to that window edge. | No effect. |
+| Widget that needs a record (Note, Task, Routine) | A picker asks which one first. | Closing it adds nothing. |
+| Narrow window | One pane at a time. | Not applicable. |
+| Web app and desktop app | Same. | No effect. |
+| Extension widgets | Appear in the tray after the built-in ones. | No effect. |
+
+## Cancel and interrupt
+
+| Event | Before extended | While extended |
+|---|---|---|
+| Escape | No effect, except closing a picker. | Cancels the drag; nothing moves. |
+| Click outside | Closes the tray (a click inside the tab strip keeps it open). | Not applicable. |
+| Navigate away | Panes stay; a widget following the open note shows the new one. | A drag is cancelled. |
+| Switch workspace | The other workspace's panes open once it loads. Nothing is saved into it from the old layout. | Same. |
+| Window hidden or closed | A change in the last 400 ms may be lost. | The drag is cancelled; the layout stays as it was. |
+| Server unreachable | Works; the layout write is queued. | Same. |
+| Signed out | The panes are gone. | Same. |
+| Key unavailable | A note widget on a locked note says it cannot be read on this device. | Same. |
+| Changed elsewhere | A layout from another device replaces this one only if this device has no unsaved change and no divider drag. | An in-progress divider drag keeps its result. |
+| Deleted elsewhere | A note, task or routine widget for a deleted record shows a message (for a routine, "This routine was deleted."). | Same. |
+| Input changes | No effect. | A pointer cancel ends the drag with nothing moved. |
+
+## Interactions with other systems
+
+**Permissions.** Panes are per user.
+
+**Encryption.** The saved layout holds ids, not titles.
+
+**Offline and sync.** Works offline; the layout is a preference write in the outbox.
+
+**Other devices and members.** The arrangement follows the user across devices.
+
+**History and undo.** No undo. A removed widget is added again from the tray.
+
+**Containers.** Each workspace has its own panes.
+
+**Archived and locked state.** Widgets for archived records still show them; locked notes show a message.
+
+**Workspace folder.** The layout is mirrored to `.aquamarine/layout.json`.
+
+**Publishing.** No interaction.
+
+**Extensions.** Extensions can offer widgets; they appear in the tray.
+
+**AI and MCP.** No interaction.
+
+**Notifications and webhooks.** No interaction.
+
+**Preferences.** The `layout` preference.
+
+## Edge cases
+
+- A layout saved with four side panes (an older form) is read and converted.
+- A layout with no main view gets one added; malformed parts are dropped.
+- Dropping on the main view's edge splits the main view's place, not the window.
+- The table of contents widget changes how the main view lays out when one is present (the window gets a "has-toc" mark).
+
+## Open questions and verification
+
+- **Not confirmed:** whether a screen shown in a pane and the same screen in the main view stay independent.
+- **Not confirmed:** what the picker shows for an empty workspace (no notes, no routines).
+- Kept tests: `clients/app/test/workspace.test.js` "lays leaves out as nested splits and follows the open note"; "keeps a divider drag when an earlier save lands mid-drag"; "switches a widget tab without remounting the other panes"; "keeps the layout as a preference when a widget is removed"; "splits on a body drop and stacks as a tab on a header drop"; "refuses drops that change nothing and reorders within a leaf's tab row"; "tiles or stacks a sidebar entry as a screen widget and opens it as a tab"; "opens projects and filtered lists as task lists and routines as routine widgets"; "docks a widget to a screen edge with Shift+arrows"; "adds a widget from the tray with a click". `clients/app/test/layout.test.js` "reads a layout saved with four side panes"; "docks widgets by splitting, joining a split in the same direction"; "halves the pane a leaf docks beside"; "removes widgets, collapsing emptied leaves and single-child splits"; "moves widgets between leaves, within a leaf and into a new split".
+
+Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

@@ -1,15 +1,20 @@
-import { For, Show, createMemo, createSignal, type JSX } from "solid-js";
+import { For, Show, children, createMemo, createSignal, type JSX } from "solid-js";
 import { X } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Page } from "../types";
 import { tagChipClass } from "../views/task_views";
+import { floatList } from "./float_list";
 
-// A labelled control. The id ties the label to the input.
-export function Field(props: { id: string; label: string; children: JSX.Element; after?: JSX.Element; class?: string }) {
+// A labelled control. The id ties the label to the input. With an icon the
+// label shows the icon and keeps its text for screen readers.
+export function Field(props: { id: string; label: string; children: JSX.Element; after?: JSX.Element; class?: string; icon?: JSX.Element }) {
+  const icon = children(() => props.icon);
   return (
     <div class={props.class ? `field ${props.class}` : "field"}>
-      <label for={props.id}>{props.label}</label>
+      <Show when={icon()} fallback={<label for={props.id}>{props.label}</label>}>
+        <label for={props.id} title={props.label}>{icon()}<span class="sr-only">{props.label}</span></label>
+      </Show>
       {props.children}
       {props.after}
     </div>
@@ -23,7 +28,14 @@ interface SharedFieldProps {
   value: string;
   onInput: (value: string) => void;
   placeholder?: string;
+  // Compact form: an icon in place of the label, and inputs as wide as
+  // their text.
+  icon?: JSX.Element;
 }
+
+// Asks whether an icon was passed without building it: a JSX prop is a
+// getter that makes a new element on every read.
+const compact = (props: SharedFieldProps) => "icon" in props;
 
 // One line of an editor sheet: an icon, then the controls it is about. The
 // controls' own labels stay for screen readers; the sheet hides them.
@@ -42,8 +54,8 @@ export function TagsField(props: SharedFieldProps & { store: Store }) {
   const store = useStore(props.store);
   const id = () => `${props.prefix}-tags`;
   return (
-    <Field id={id()} label="Tags">
-      <Picker id={id()} placeholder={props.placeholder} multiple hash chipClass={(tag) => tagChipClass(store().tagColors[tag])} options={knownTags(store())} value={splitTags(props.value)} onChange={(tags) => props.onInput(tags.join(", "))} />
+    <Field id={id()} label="Tags" icon={props.icon}>
+      <Picker id={id()} placeholder={props.placeholder} fit={compact(props)} multiple hash chipClass={(tag) => tagChipClass(store().tagColors[tag])} options={knownTags(store())} value={splitTags(props.value)} onChange={(tags) => props.onInput(tags.join(", "))} />
     </Field>
   );
 }
@@ -52,8 +64,8 @@ export function CategoryField(props: SharedFieldProps & { store: Store }) {
   const store = useStore(props.store);
   const id = () => `${props.prefix}-category`;
   return (
-    <Field id={id()} label="Category">
-      <Picker id={id()} placeholder={props.placeholder} options={knownCategories(store())} value={props.value ? [props.value] : []} onChange={(values) => props.onInput(values[0] || "")} />
+    <Field id={id()} label="Category" icon={props.icon}>
+      <Picker id={id()} placeholder={props.placeholder} fit={compact(props)} options={knownCategories(store())} value={props.value ? [props.value] : []} onChange={(values) => props.onInput(values[0] || "")} />
     </Field>
   );
 }
@@ -102,11 +114,28 @@ export function ColorSwatches(props: { colors: readonly string[]; value: string;
   );
 }
 
-export function DateField(props: SharedFieldProps & { label?: string }) {
+// With `shown`, the field shows that text (or the placeholder) and the date
+// input sits over it, visible only while focused, so a formatted date reads
+// at rest and the native picker edits it.
+export function DateField(props: SharedFieldProps & { label?: string; shown?: string }) {
   const id = () => `${props.prefix}-date`;
+  const input = (overlay: boolean) => (
+    <input
+      type="date"
+      id={id()}
+      value={props.value}
+      onInput={(e) => props.onInput(e.currentTarget.value)}
+      onClick={overlay ? (e) => { try { e.currentTarget.showPicker?.(); } catch { /* not allowed here; typing still works */ } } : undefined}
+    />
+  );
   return (
-    <Field id={id()} label={props.label || "Date"}>
-      <input type="date" id={id()} value={props.value} onInput={(e) => props.onInput(e.currentTarget.value)} />
+    <Field id={id()} label={props.label || "Date"} icon={props.icon}>
+      <Show when={props.shown !== undefined} fallback={input(false)}>
+        <span class="date-shown">
+          <span classList={{ placeholder: !props.shown }} aria-hidden="true">{props.shown || props.placeholder}</span>
+          {input(true)}
+        </span>
+      </Show>
     </Field>
   );
 }
@@ -116,8 +145,8 @@ export function DateField(props: SharedFieldProps & { label?: string }) {
 // `multiple` the chosen values become chips in front of the input and a
 // comma or Enter commits what was typed; without it the input holds the one
 // value and typing edits it directly. `hash` drops a leading # from what is
-// typed, for values that are tags.
-export function Picker(props: { id: string; placeholder?: string; options: string[]; value: string[]; multiple?: boolean; hash?: boolean; chipClass?: (value: string) => string; onChange: (values: string[]) => void }) {
+// typed, for values that are tags. `fit` sizes the input to its text.
+export function Picker(props: { id: string; placeholder?: string; options: string[]; value: string[]; multiple?: boolean; hash?: boolean; fit?: boolean; chipClass?: (value: string) => string; onChange: (values: string[]) => void }) {
   // What is typed in multiple mode; in single mode the value itself is the text.
   const [text, setText] = createSignal("");
   const [open, setOpen] = createSignal(false);
@@ -187,6 +216,9 @@ export function Picker(props: { id: string; placeholder?: string; options: strin
       pick(item ? item.value : typed());
     } else if (e.key === "Escape") {
       if (!open()) return;
+      // The dialog's own Escape listener sits on document, so stopPropagation
+      // alone does not reach it; it skips events already default-prevented.
+      e.preventDefault();
       e.stopPropagation();
       setOpen(false);
     } else if (e.key === "Backspace" && props.multiple && !text() && chosen().length) {
@@ -208,6 +240,7 @@ export function Picker(props: { id: string; placeholder?: string; options: strin
           ref={input}
           value={shown()}
           placeholder={chosen().length ? undefined : props.placeholder}
+          style={props.fit ? { width: `${(shown() || (chosen().length ? "" : props.placeholder || "")).length + 1}ch` } : undefined}
           autocomplete="off"
           role="combobox"
           aria-expanded={open() && items().length > 0}
@@ -221,7 +254,7 @@ export function Picker(props: { id: string; placeholder?: string; options: strin
         />
       </div>
       <Show when={open() && items().length > 0}>
-        <ul id={`${props.id}-list`} role="listbox" onMouseDown={(e) => e.preventDefault()}>
+        <ul id={`${props.id}-list`} ref={floatList} role="listbox" onMouseDown={(e) => e.preventDefault()}>
           <For each={items()}>{(item, i) => (
             <li id={`${props.id}-opt-${i()}`} role="option" aria-selected={i() === active()} classList={{ add: item.add }} onMouseEnter={() => setActive(i())} onClick={() => pick(item.value)}>
               <Show when={item.add} fallback={<span class={props.chipClass?.(item.value)}>{item.value}</span>}>Add “{item.value}”</Show>

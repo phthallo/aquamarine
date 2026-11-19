@@ -9,6 +9,16 @@ export interface ConfirmOptions {
   danger?: boolean;
 }
 
+// Leaving a workspace forgets the writes it has not sent yet, so with any
+// waiting this asks first. Resolves true when there are none.
+export async function confirmLeave(store: { pending: number }, action: string): Promise<boolean> {
+  const n = store.pending;
+  if (!n) return true;
+  return confirm(`${n === 1 ? "1 change has" : `${n} changes have`} not been sent yet`, {
+    body: "They are lost if you leave this workspace now.", action, danger: true
+  });
+}
+
 // Asks before something that cannot be undone. Resolves true when the
 // action was chosen, false when the dialog was dismissed.
 export function confirm(title: string, options: ConfirmOptions = {}): Promise<boolean> {

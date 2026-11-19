@@ -1,0 +1,38 @@
+{
+  "method": "GET",
+  "path": "/extensions/aquamarine/encryption/calendar_events/records",
+  "status": 200,
+  "request": null,
+  "response": [
+    {
+      "id": "00000000-0000-4000-8000-000000000033",
+      "updated_at": "2026-11-12T00:00:00.000Z",
+      "data": {
+        "title": "Dentist",
+        "location": null,
+        "meeting_url": null,
+        "record_refs": "people/00000000-0000-4000-8000-000000000013"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000032",
+      "updated_at": "2026-11-12T00:00:00.000Z",
+      "data": {
+        "title": "Lee's birthday",
+        "location": null,
+        "meeting_url": null,
+        "record_refs": ""
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000031",
+      "updated_at": "2026-11-12T00:00:00.000Z",
+      "data": {
+        "title": "Lunch with Lee",
+        "location": "Cafe",
+        "meeting_url": "https://meet.example.com/lunch",
+        "record_refs": "people/00000000-0000-4000-8000-000000000013"
+      }
+    }
+  ]
+}

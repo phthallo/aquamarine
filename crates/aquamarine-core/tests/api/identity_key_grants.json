@@ -1,0 +1,26 @@
+{
+  "method": "POST",
+  "path": "/identity_key/grants",
+  "status": 201,
+  "request": {
+    "grants": [
+      {
+        "ephemeral_public_key": "fake-ephemeral-public-key",
+        "wrapped_key": "fake-wrapped-key",
+        "session_id": "00000000-0000-4000-8000-000000000009",
+        "certificate": "fake-certificate"
+      }
+    ]
+  },
+  "response": [
+    {
+      "id": "00000000-0000-4000-8000-000000000010",
+      "identity_key_id": "00000000-0000-4000-8000-000000000007",
+      "session_id": "00000000-0000-4000-8000-000000000009",
+      "ephemeral_public_key": "fake-ephemeral-public-key",
+      "wrapped_key": "fake-wrapped-key",
+      "wrapped_signing_key": null,
+      "certificate": "fake-certificate"
+    }
+  ]
+}

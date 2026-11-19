@@ -1,0 +1,421 @@
+//! `/ai/runs` (`Api::V1::Ai::RunsController`, `AiRun` and
+//! `Ai::Agent.start`): requests to the assistant and their conversations.
+//! Runs belong to the user who asked, in the workspace they asked in.
+use std::collections::HashMap;
+
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use chrono::{NaiveDateTime, TimeDelta};
+use chrono_tz::Tz;
+use serde_json::{Map, Value, json};
+use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use super::agent::{self, SELECTION_LIMIT};
+use super::{actions, blocks, providers, require_ai_enabled};
+use crate::auth::{Controller, Ctx, Rule};
+use crate::params::{self, Params};
+use crate::{ApiError, AppState, time};
+
+pub struct RunsController;
+
+impl Controller for RunsController {
+    const PATH: &'static str = "ai/runs";
+    const READ: Rule = Rule::Refused;
+    const WRITE: Rule = Rule::Refused;
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/ai/runs", get(index).post(create))
+        .route("/ai/runs/{id}", get(show).delete(destroy))
+        .route("/ai/runs/{id}/conversation", get(conversation))
+}
+
+const MAX_PER_CONVERSATION: i64 = 30;
+const PROMPT_LIMIT: usize = 8_000;
+const STALE_AFTER_MINUTES: i64 = 15;
+// `light`: a question about a quote in a note, answered with read-only
+// tools, the page around the quote and a few steps.
+const CONTEXT_SCALARS: &[&str] = &["selection", "page_id", "screen", "extension_id", "light"];
+const CONTEXT_LISTS: &[&str] = &["task_ids", "event_ids", "page_ids"];
+
+const COLUMNS: &str =
+    "id, conversation_id, prompt, reply, status, error, question, context, blocks, created_at";
+
+struct AiRun {
+    id: Uuid,
+    conversation_id: Uuid,
+    prompt: String,
+    reply: Option<String>,
+    status: String,
+    error: Option<String>,
+    question: Option<Value>,
+    context: Value,
+    blocks: Value,
+    created_at: NaiveDateTime,
+}
+
+impl AiRun {
+    fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            conversation_id: row.try_get("conversation_id")?,
+            prompt: row.try_get("prompt")?,
+            reply: row.try_get("reply")?,
+            status: row.try_get("status")?,
+            error: row.try_get("error")?,
+            question: row.try_get("question")?,
+            context: row.try_get("context")?,
+            blocks: row.try_get("blocks")?,
+            created_at: row.try_get("created_at")?,
+        })
+    }
+
+    /// `as_json` without its actions; `proposed` when it has some, which the
+    /// answer's blocks place.
+    fn json(&self, zone: Tz, proposed: bool) -> Map<String, Value> {
+        let question = self.question.as_ref().filter(|q| !q.is_null()).map(|q| {
+            let mut kept = Map::new();
+            for key in ["text", "options"] {
+                if let Some(value) = q.get(key) {
+                    kept.insert(key.into(), value.clone());
+                }
+            }
+            Value::Object(kept)
+        });
+        let mut out = Map::new();
+        out.insert("id".into(), json!(self.id.to_string()));
+        out.insert(
+            "conversation_id".into(),
+            json!(self.conversation_id.to_string()),
+        );
+        out.insert("prompt".into(), json!(self.prompt));
+        out.insert("reply".into(), json!(self.reply));
+        out.insert("status".into(), json!(self.status));
+        out.insert("error".into(), json!(self.error));
+        out.insert("question".into(), json!(question));
+        out.insert(
+            "blocks".into(),
+            blocks::answer(
+                self.reply.as_deref(),
+                &self.blocks,
+                proposed,
+                question.as_ref(),
+            ),
+        );
+        out.insert(
+            "created_at".into(),
+            json!(time::json(self.created_at, zone)),
+        );
+        out
+    }
+}
+
+/// `as_json` of each run, with its actions.
+async fn with_actions(
+    conn: &mut PgConnection,
+    runs: &[AiRun],
+    zone: Tz,
+) -> Result<Vec<Value>, ApiError> {
+    let ids: Vec<Uuid> = runs.iter().map(|r| r.id).collect();
+    let mut by_run: HashMap<Uuid, Vec<Value>> = HashMap::new();
+    for (run, action) in actions::of_runs(conn, &ids).await? {
+        by_run.entry(run).or_default().push(action.json(zone));
+    }
+    Ok(runs
+        .iter()
+        .map(|run| {
+            let actions = by_run.remove(&run.id).unwrap_or_default();
+            let mut out = run.json(zone, !actions.is_empty());
+            out.insert("actions".into(), Value::Array(actions));
+            Value::Object(out)
+        })
+        .collect())
+}
+
+/// `runs.find(id)`: the user's runs in this workspace.
+async fn find(
+    conn: &mut PgConnection,
+    user: Uuid,
+    account: Uuid,
+    id: &str,
+) -> Result<AiRun, ApiError> {
+    let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
+    let row = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM ai_runs WHERE user_id = $1 AND account_id = $2 AND id = $3"
+    ))
+    .bind(user)
+    .bind(account)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    Ok(AiRun::from(&row)?)
+}
+
+/// `GET /ai/runs`: the latest conversations, each by its first run, with how
+/// many runs it holds.
+async fn index(
+    ctx: Ctx<RunsController>,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<Value>>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let rows = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM ai_runs WHERE user_id = $1 AND account_id = $2 \
+         AND id = conversation_id ORDER BY created_at DESC LIMIT 50"
+    ))
+    .bind(ctx.user.id)
+    .bind(ctx.account.id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let roots = rows
+        .iter()
+        .map(AiRun::from)
+        .collect::<Result<Vec<_>, _>>()?;
+    let ids: Vec<Uuid> = roots.iter().map(|r| r.id).collect();
+    let counts: HashMap<Uuid, i64> = sqlx::query_as(
+        "SELECT conversation_id, COUNT(*) FROM ai_runs WHERE user_id = $1 AND account_id = $2 \
+         AND conversation_id = ANY($3) GROUP BY conversation_id",
+    )
+    .bind(ctx.user.id)
+    .bind(ctx.account.id)
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .collect();
+    Ok(Json(
+        roots
+            .iter()
+            .map(|run| {
+                let mut out = run.json(ctx.zone, false);
+                out.insert("runs".into(), json!(counts.get(&run.id)));
+                Value::Object(out)
+            })
+            .collect(),
+    ))
+}
+
+/// `GET /ai/runs/:id`: a run left running too long is marked failed first.
+async fn show(
+    ctx: Ctx<RunsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    require_ai_enabled(&ctx.user)?;
+    let mut conn = state.pool.acquire().await?;
+    let mut run = find(&mut conn, ctx.user.id, ctx.account.id, &id).await?;
+    if run.status == "running"
+        && run.created_at < time::now() - TimeDelta::minutes(STALE_AFTER_MINUTES)
+    {
+        let error = "The request took too long and was stopped.";
+        sqlx::query(
+            "UPDATE ai_runs SET status = 'failed', error = $2, updated_at = $3 WHERE id = $1",
+        )
+        .bind(run.id)
+        .bind(error)
+        .bind(time::now())
+        .execute(&mut *conn)
+        .await?;
+        run.status = "failed".into();
+        run.error = Some(error.into());
+    }
+    let mut out = with_actions(&mut conn, std::slice::from_ref(&run), ctx.zone).await?;
+    Ok(Json(out.pop().unwrap_or_default()))
+}
+
+/// `GET /ai/runs/:id/conversation`: every run of the conversation, oldest
+/// first.
+async fn conversation(
+    ctx: Ctx<RunsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<Value>>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let run = find(&mut conn, ctx.user.id, ctx.account.id, &id).await?;
+    let rows = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM ai_runs WHERE user_id = $1 AND account_id = $2 \
+         AND conversation_id = $3 ORDER BY created_at, id"
+    ))
+    .bind(ctx.user.id)
+    .bind(ctx.account.id)
+    .bind(run.conversation_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let runs = rows
+        .iter()
+        .map(AiRun::from)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Json(with_actions(&mut conn, &runs, ctx.zone).await?))
+}
+
+/// `params.fetch(:context, {}).permit(...)`.
+fn permitted(context: Option<&Value>) -> Map<String, Value> {
+    let Some(Value::Object(sent)) = context else {
+        return Map::new();
+    };
+    let mut kept = Map::new();
+    for (key, value) in sent {
+        let scalar = |v: &Value| !matches!(v, Value::Array(_) | Value::Object(_));
+        let keep = if CONTEXT_SCALARS.contains(&key.as_str()) {
+            scalar(value)
+        } else if CONTEXT_LISTS.contains(&key.as_str()) {
+            value
+                .as_array()
+                .is_some_and(|items| items.iter().all(scalar))
+        } else {
+            false
+        };
+        if keep {
+            kept.insert(key.clone(), value.clone());
+        }
+    }
+    kept
+}
+
+fn refused(message: &str) -> Response {
+    (StatusCode::CONFLICT, Json(json!({ "error": message }))).into_response()
+}
+
+/// `POST /ai/runs`: saves the run and starts it off the request, so the
+/// client polls it. A reply names `conversation_id` and keeps its context.
+async fn create(
+    ctx: Ctx<RunsController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Response, ApiError> {
+    require_ai_enabled(&ctx.user)?;
+    let mut tx = state.pool.begin().await?;
+    let Some(provider) = providers::chosen(&mut tx, ctx.user.id).await? else {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Add an AI provider in Settings > AI first.",
+        ));
+    };
+    let prompt =
+        params::strip(&params.get("prompt").map(params::to_s).unwrap_or_default()).to_string();
+    if prompt.is_empty() {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Ask something first.",
+        ));
+    }
+    let conversation = match params.get("conversation_id").filter(|c| params::present(c)) {
+        Some(id) => Some(find(&mut tx, ctx.user.id, ctx.account.id, &params::to_s(id)).await?),
+        None => None,
+    };
+    let mut context = permitted(params.get("context"));
+    if let Some(conversation) = &conversation {
+        let (running, count): (bool, i64) = sqlx::query_as(
+            "SELECT COALESCE(bool_or(status = 'running'), false), COUNT(*) FROM ai_runs \
+             WHERE conversation_id = $1 AND user_id = $2",
+        )
+        .bind(conversation.conversation_id)
+        .bind(ctx.user.id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if running {
+            return Ok(refused("The last answer is still being written."));
+        }
+        if count >= MAX_PER_CONVERSATION {
+            return Ok(refused(
+                "This conversation is long enough; start a new one.",
+            ));
+        }
+        context = conversation
+            .context
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+    }
+    context.retain(|key, _| {
+        CONTEXT_SCALARS.contains(&key.as_str()) || CONTEXT_LISTS.contains(&key.as_str())
+    });
+    if let Some(selection) = context.get("selection") {
+        let cut: String = params::to_s(selection)
+            .chars()
+            .take(SELECTION_LIMIT)
+            .collect();
+        context.insert("selection".into(), json!(cut));
+    }
+    if prompt.chars().count() > PROMPT_LIMIT {
+        return Err(params::invalid(&[format!(
+            "Prompt is too long (maximum is {PROMPT_LIMIT} characters)"
+        )]));
+    }
+    let id = Uuid::new_v4();
+    let conversation_id = conversation.as_ref().map_or(id, |c| c.conversation_id);
+    let now = time::now();
+    let row = sqlx::query(&format!(
+        "INSERT INTO ai_runs (id, user_id, account_id, ai_provider_id, prompt, context, \
+         conversation_id, status, transcript, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'running', '[]'::jsonb, $8, $8) RETURNING {COLUMNS}"
+    ))
+    .bind(id)
+    .bind(ctx.user.id)
+    .bind(ctx.account.id)
+    .bind(provider)
+    .bind(&prompt)
+    .bind(Value::Object(context))
+    .bind(conversation_id)
+    .bind(now)
+    .fetch_one(&mut *tx)
+    .await?;
+    let run = AiRun::from(&row)?;
+    agent::enqueue(&mut tx, run.id).await?;
+    tx.commit().await?;
+    let mut out = run.json(ctx.zone, false);
+    out.insert("actions".into(), json!([]));
+    Ok((StatusCode::ACCEPTED, Json(Value::Object(out))).into_response())
+}
+
+/// `DELETE /ai/runs/:id`: removes the conversation's first run and its
+/// actions.
+async fn destroy(
+    ctx: Ctx<RunsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let run = find(&mut tx, ctx.user.id, ctx.account.id, &id).await?;
+    let root = find(
+        &mut tx,
+        ctx.user.id,
+        ctx.account.id,
+        &run.conversation_id.to_string(),
+    )
+    .await?;
+    sqlx::query("DELETE FROM ai_actions WHERE ai_run_id = $1")
+        .bind(root.id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM ai_runs WHERE id = $1")
+        .bind(root.id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn context_keeps_only_the_permitted_keys() {
+        let sent = json!({
+            "selection": "text", "screen": ["not", "scalar"], "page_id": null,
+            "task_ids": ["a", 1], "event_ids": "x", "page_ids": [{ "id": 1 }], "other": 1,
+        });
+        assert_eq!(
+            Value::Object(permitted(Some(&sent))),
+            json!({ "selection": "text", "page_id": null, "task_ids": ["a", 1] })
+        );
+        assert!(permitted(Some(&json!("text"))).is_empty());
+    }
+}

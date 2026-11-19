@@ -1,0 +1,1585 @@
+//! `/tasks` (`Api::V1::TasksController` and the `Task` model it drives).
+//! Writes log changes; the webhooks and provider push Rails enqueues from
+//! the same callbacks are not ported yet (see docs/server-routes.md).
+use std::future::Future;
+use std::pin::Pin;
+
+use aquamarine_core::api::tasks::{Task, TaskDetail};
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use chrono::{
+    Datelike, Days, Months, NaiveDate, NaiveDateTime, TimeDelta, TimeZone, Timelike, Weekday,
+};
+use chrono_tz::Tz;
+use serde_json::{Value, json};
+use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use super::projects::{id_list, page_of};
+use crate::auth::{Account, Controller, Ctx, Rule};
+use crate::changes::Changes;
+use crate::params::{self, Params};
+use crate::{ApiError, AppState, preferences, tags, time};
+
+pub struct TasksController;
+
+impl Controller for TasksController {
+    const PATH: &'static str = "tasks";
+    const READ: Rule = Rule::All(&["read:tasks"]);
+    const WRITE: Rule = Rule::All(&["write:tasks"]);
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/tasks", get(index).post(create))
+        .route("/tasks/reorder", post(reorder))
+        .route("/tasks/autoplan", post(autoplan))
+        .route(
+            "/tasks/{id}",
+            get(show).patch(update).put(update).delete(destroy),
+        )
+        .route("/tasks/{id}/complete", post(complete))
+        .route("/tasks/{id}/reopen", post(reopen))
+        .route("/tasks/{id}/pause", post(pause))
+        .route("/tasks/{id}/resume", post(resume))
+        .route("/tasks/{id}/unschedule", post(unschedule))
+}
+
+const RECURRENCES: &[&str] = &["daily", "weekdays", "weekly", "monthly"];
+const DONE_COLUMN: i64 = 3;
+/// `Api::V1::CalendarController::MAX_DAYS`.
+pub(crate) const MAX_DAYS: u64 = 31;
+/// `RecordRefs::LIMIT`.
+pub(crate) const REF_LIMIT: usize = 20;
+
+pub(crate) const COLUMNS: &str = "id, project_id, parent_id, page_id, title, notes, status, priority, \
+    duration_minutes, due_on, scheduled_at, recurrence, position, board_column, completed_at, \
+    paused_at, created_at, updated_at, location, category, duration_before_focus, record_refs";
+
+/// The workspace a request writes in, with what the task model reads from it.
+pub(crate) struct Ws {
+    pub(crate) account_id: Uuid,
+    pub(crate) zone: Tz,
+    pub(crate) default_minutes: i64,
+}
+
+impl Ws {
+    pub(crate) fn of<C>(ctx: &Ctx<C>) -> Self {
+        Self::new(&ctx.account, ctx.zone)
+    }
+
+    pub(crate) fn new(account: &Account, zone: Tz) -> Self {
+        Self {
+            account_id: account.id,
+            zone,
+            default_minutes: preferences::get(&account.preferences, "default_task_minutes")
+                .as_i64()
+                .unwrap_or(30),
+        }
+    }
+}
+
+/// The columns a write can change. Fields a request may leave invalid are
+/// options, so validation (or the database) can refuse them.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Fields {
+    pub(crate) project_id: Option<Uuid>,
+    pub(crate) parent_id: Option<Uuid>,
+    pub(crate) page_id: Option<Uuid>,
+    pub(crate) title: Option<String>,
+    pub(crate) notes: Option<String>,
+    pub(crate) status: String,
+    pub(crate) priority: Option<i64>,
+    pub(crate) duration_minutes: Option<i64>,
+    pub(crate) due_on: Option<NaiveDate>,
+    pub(crate) scheduled_at: Option<NaiveDateTime>,
+    pub(crate) recurrence: Option<String>,
+    pub(crate) position: i64,
+    pub(crate) board_column: Option<i64>,
+    pub(crate) completed_at: Option<NaiveDateTime>,
+    pub(crate) paused_at: Option<NaiveDateTime>,
+    pub(crate) location: Option<String>,
+    pub(crate) category: Option<String>,
+    pub(crate) duration_before_focus: Option<i32>,
+    pub(crate) record_refs: Vec<String>,
+}
+
+impl Default for Fields {
+    /// A new task: the column defaults.
+    fn default() -> Self {
+        Self {
+            project_id: None,
+            parent_id: None,
+            page_id: None,
+            title: None,
+            notes: Some(String::new()),
+            status: "inbox".into(),
+            priority: Some(0),
+            duration_minutes: None,
+            due_on: None,
+            scheduled_at: None,
+            recurrence: None,
+            position: 0,
+            board_column: Some(0),
+            completed_at: None,
+            paused_at: None,
+            location: None,
+            category: None,
+            duration_before_focus: None,
+            record_refs: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Stored {
+    pub(crate) id: Uuid,
+    created_at: NaiveDateTime,
+    updated_at: NaiveDateTime,
+    pub(crate) f: Fields,
+    /// `duration_minutes` as the request sent it, which numericality reads.
+    duration_input: Option<Value>,
+    /// `Task#resize_for_focus!`: the new length keeps `duration_before_focus`.
+    pub(crate) resizing_for_focus: bool,
+}
+
+impl Stored {
+    pub(crate) fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
+        let int = |name: &str| -> Result<Option<i64>, sqlx::Error> {
+            Ok(row.try_get::<Option<i32>, _>(name)?.map(i64::from))
+        };
+        Ok(Self {
+            id: row.try_get("id")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+            f: Fields {
+                project_id: row.try_get("project_id")?,
+                parent_id: row.try_get("parent_id")?,
+                page_id: row.try_get("page_id")?,
+                title: row.try_get("title")?,
+                notes: row.try_get("notes")?,
+                status: row.try_get("status")?,
+                priority: int("priority")?,
+                duration_minutes: int("duration_minutes")?,
+                due_on: row.try_get("due_on")?,
+                scheduled_at: row.try_get("scheduled_at")?,
+                recurrence: row.try_get("recurrence")?,
+                position: row.try_get::<i32, _>("position")?.into(),
+                board_column: int("board_column")?,
+                completed_at: row.try_get("completed_at")?,
+                paused_at: row.try_get("paused_at")?,
+                location: row.try_get("location")?,
+                category: row.try_get("category")?,
+                duration_before_focus: row.try_get("duration_before_focus")?,
+                record_refs: row.try_get("record_refs")?,
+            },
+            duration_input: None,
+            resizing_for_focus: false,
+        })
+    }
+
+    pub(crate) fn new() -> Self {
+        Self {
+            id: Uuid::nil(),
+            created_at: NaiveDateTime::MIN,
+            updated_at: NaiveDateTime::MIN,
+            f: Fields::default(),
+            duration_input: None,
+            resizing_for_focus: false,
+        }
+    }
+
+    pub(crate) fn done(&self) -> bool {
+        self.f.status == "done"
+    }
+
+    pub(crate) fn effective_duration(&self, ws: &Ws) -> i64 {
+        self.f.duration_minutes.unwrap_or(ws.default_minutes)
+    }
+
+    pub(crate) fn scheduled_end(&self, ws: &Ws) -> Option<NaiveDateTime> {
+        self.f
+            .scheduled_at
+            .map(|s| s + TimeDelta::minutes(self.effective_duration(ws)))
+    }
+
+    fn json(&self, ws: &Ws, tags: Vec<String>) -> Task {
+        let at = |t: Option<NaiveDateTime>| t.map(|t| time::json(t, ws.zone));
+        let id = |id: Option<Uuid>| id.map(|id| id.to_string());
+        let f = &self.f;
+        Task {
+            id: self.id.to_string(),
+            title: f.title.clone().unwrap_or_default(),
+            notes: f.notes.clone().unwrap_or_default(),
+            status: f.status.clone(),
+            priority: f.priority.unwrap_or(0),
+            duration_minutes: f.duration_minutes,
+            due_on: f.due_on.map(|d| d.to_string()),
+            scheduled_at: at(f.scheduled_at),
+            recurrence: f.recurrence.clone(),
+            board_column: f.board_column.unwrap_or(0),
+            location: f.location.clone(),
+            category: f.category.clone(),
+            record_refs: f.record_refs.clone(),
+            project_id: id(f.project_id),
+            parent_id: id(f.parent_id),
+            page_id: id(f.page_id),
+            completed_at: at(f.completed_at),
+            paused_at: at(f.paused_at),
+            position: f.position,
+            created_at: time::json(self.created_at, ws.zone),
+            updated_at: time::json(self.updated_at, ws.zone),
+            tags,
+            scheduled_end: at(self.scheduled_end(ws)),
+        }
+    }
+
+    /// `Task`'s validations, in order.
+    fn validate(&self) -> Result<(), ApiError> {
+        let f = &self.f;
+        let mut errors = Vec::new();
+        let title = f.title.as_deref().unwrap_or("");
+        if params::blank(title) {
+            errors.push("Title can't be blank".to_string());
+        }
+        if title.chars().count() > 300 {
+            errors.push("Title is too long (maximum is 300 characters)".to_string());
+        }
+        if f.record_refs.len() > REF_LIMIT || !f.record_refs.iter().all(|r| valid_ref(r)) {
+            errors.push(format!(
+                "Record refs must be at most {REF_LIMIT} \"<extension>/<record id>\" links"
+            ));
+        }
+        if !["inbox", "planned", "done"].contains(&f.status.as_str()) {
+            errors.push("Status is not included in the list".to_string());
+        }
+        if !f.priority.is_some_and(|p| (0..=3).contains(&p)) {
+            errors.push("Priority is not included in the list".to_string());
+        }
+        if let Some(minutes) = f.duration_minutes {
+            let sent = match &self.duration_input {
+                Some(input) => params::number(input),
+                None => Some(minutes as f64),
+            };
+            match sent {
+                None => errors.push("Duration minutes is not a number".to_string()),
+                Some(n) if !(1.0..=1440.0).contains(&n) => {
+                    errors.push("Duration minutes must be in 1..1440".to_string())
+                }
+                Some(_) => {}
+            }
+        }
+        if f.recurrence
+            .as_deref()
+            .is_some_and(|r| !RECURRENCES.contains(&r))
+        {
+            errors.push("Recurrence is not included in the list".to_string());
+        }
+        if !f
+            .board_column
+            .is_some_and(|c| (0..=DONE_COLUMN).contains(&c))
+        {
+            errors.push("Board column is not included in the list".to_string());
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(params::invalid(&errors))
+        }
+    }
+
+    /// `before_validation :set_defaults`.
+    fn prepare(&mut self) {
+        if self.f.priority.is_none() {
+            self.f.priority = Some(0);
+        }
+        if self.done() {
+            self.f.board_column = Some(DONE_COLUMN);
+        }
+    }
+
+    fn before_save(&mut self, before: Option<&Fields>) {
+        if !self.done() {
+            self.f.status = if self.f.scheduled_at.is_some() {
+                "planned"
+            } else {
+                "inbox"
+            }
+            .into();
+        }
+        let resized = before.map_or(self.f.duration_minutes.is_some(), |b| {
+            b.duration_minutes != self.f.duration_minutes
+        });
+        if resized && !self.resizing_for_focus {
+            self.f.duration_before_focus = None;
+        }
+    }
+
+    /// `task_params`, assigned in their order. Answers the tag names when
+    /// the request set them.
+    pub(crate) async fn assign(
+        &mut self,
+        params: &Params,
+        conn: &mut PgConnection,
+        ws: &Ws,
+    ) -> Result<Option<Vec<String>>, ApiError> {
+        let project_id = match params.scalar("project_id") {
+            Some(v) if params::present(v) => Some(Some(project_of(conn, ws, v).await?)),
+            Some(v) => Some(cast_uuid(v)),
+            None => None,
+        };
+        let parent_id = match params.scalar("parent_id") {
+            Some(v) if params::present(v) => Some(Some(find(conn, ws, &params::to_s(v)).await?.id)),
+            Some(v) => Some(cast_uuid(v)),
+            None => None,
+        };
+        let page_id = match params.scalar("page_id") {
+            Some(v) if params::present(v) => Some(Some(page_of(conn, ws.account_id, v).await?)),
+            Some(v) => Some(cast_uuid(v)),
+            None => None,
+        };
+        let f = &mut self.f;
+        if let Some(v) = params.scalar("title") {
+            f.title = params::string(v);
+        }
+        if let Some(v) = params.scalar("notes") {
+            f.notes = params::string(v);
+        }
+        if let Some(id) = project_id {
+            f.project_id = id;
+        }
+        if let Some(id) = parent_id {
+            f.parent_id = id;
+        }
+        if let Some(id) = page_id {
+            f.page_id = id;
+        }
+        if let Some(v) = params.scalar("priority") {
+            f.priority = params::integer(v);
+        }
+        if let Some(v) = params.scalar("duration_minutes") {
+            f.duration_minutes = params::integer(v);
+            self.duration_input = Some(v.clone());
+        }
+        if let Some(v) = params.scalar("due_on") {
+            f.due_on = v.as_str().and_then(time::parse_date);
+        }
+        if let Some(v) = params.scalar("scheduled_at") {
+            f.scheduled_at = v.as_str().and_then(|s| time::parse_time(s, ws.zone));
+        }
+        if let Some(v) = params.scalar("recurrence") {
+            f.recurrence = if params::present(v) {
+                params::string(v)
+            } else {
+                None
+            };
+        }
+        if let Some(v) = params.scalar("board_column") {
+            f.board_column = params::integer(v);
+        }
+        if let Some(v) = params.scalar("location") {
+            f.location = params::string(v);
+        }
+        if let Some(v) = params.scalar("category") {
+            f.category = params::string(v);
+        }
+        if let Some(items) = params.list("record_refs") {
+            let mut refs: Vec<String> = Vec::new();
+            for item in items {
+                let r = params::strip(&params::to_s(item)).to_string();
+                if !r.is_empty() && !refs.contains(&r) {
+                    refs.push(r);
+                }
+            }
+            f.record_refs = refs;
+        }
+        let tags = match params.list("tags") {
+            Some(items) => Some(items.iter().map(params::to_s).collect::<Vec<_>>().join(",")),
+            None => params.scalar("tag_names").map(params::to_s),
+        };
+        Ok(tags.map(|t| tags::split(&t)))
+    }
+}
+
+/// `RecordRefs::FORMAT`: `<extension>/<record id>`.
+/// `RecordRefs::FORMAT`: "<extension>/<record id>".
+pub(crate) fn valid_ref(text: &str) -> bool {
+    text.split_once('/')
+        .is_some_and(|(extension, id)| valid_extension_id(extension) && valid_record_id(id))
+}
+
+/// `/\A[a-z0-9][a-z0-9-]{1,63}\z/`.
+pub(crate) fn valid_extension_id(text: &str) -> bool {
+    let ext = text.as_bytes();
+    (2..=64).contains(&ext.len())
+        && (ext[0].is_ascii_lowercase() || ext[0].is_ascii_digit())
+        && ext[1..]
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
+
+/// `/\A[\w-]{1,64}\z/`.
+pub(crate) fn valid_record_id(text: &str) -> bool {
+    (1..=64).contains(&text.len())
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// A uuid column's cast: anything that is not one is nil.
+fn cast_uuid(value: &Value) -> Option<Uuid> {
+    Uuid::parse_str(&params::to_s(value)).ok()
+}
+
+async fn project_of(conn: &mut PgConnection, ws: &Ws, value: &Value) -> Result<Uuid, ApiError> {
+    let id = cast_uuid(value).ok_or_else(ApiError::not_found)?;
+    sqlx::query_scalar("SELECT id FROM projects WHERE account_id = $1 AND id = $2")
+        .bind(ws.account_id)
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or_else(ApiError::not_found)
+}
+
+/// `account.tasks.find(id)`.
+pub(crate) async fn find(conn: &mut PgConnection, ws: &Ws, id: &str) -> Result<Stored, ApiError> {
+    let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
+    let row = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM tasks WHERE account_id = $1 AND id = $2"
+    ))
+    .bind(ws.account_id)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    Ok(Stored::from(&row)?)
+}
+
+fn int4(value: Option<i64>) -> Option<i32> {
+    value.and_then(|v| i32::try_from(v).ok())
+}
+
+/// `create!`: tags named in the request are made first, as assigning
+/// `tag_names` does, and attached once the task is valid.
+pub(crate) async fn insert(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    ws: &Ws,
+    mut task: Stored,
+    tag_names: Option<Vec<String>>,
+) -> Result<Stored, ApiError> {
+    let tag_ids = match &tag_names {
+        Some(names) => tags::find_or_create(conn, changes, ws.account_id, names).await?,
+        None => Vec::new(),
+    };
+    task.prepare();
+    task.validate()?;
+    if tags::repeats(&tag_ids) {
+        return Err(params::invalid(&["Taggings is invalid".to_string()]));
+    }
+    task.before_save(None);
+    let now = time::now();
+    let f = &task.f;
+    let row = sqlx::query(&format!(
+        "INSERT INTO tasks (account_id, project_id, parent_id, page_id, title, notes, status, priority, \
+         duration_minutes, due_on, scheduled_at, recurrence, position, board_column, completed_at, \
+         paused_at, location, category, duration_before_focus, record_refs, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $21) \
+         RETURNING {COLUMNS}"
+    ))
+    .bind(ws.account_id)
+    .bind(f.project_id)
+    .bind(f.parent_id)
+    .bind(f.page_id)
+    .bind(&f.title)
+    .bind(&f.notes)
+    .bind(&f.status)
+    .bind(int4(f.priority))
+    .bind(int4(f.duration_minutes))
+    .bind(f.due_on)
+    .bind(f.scheduled_at)
+    .bind(&f.recurrence)
+    .bind(int4(Some(f.position)))
+    .bind(int4(f.board_column))
+    .bind(f.completed_at)
+    .bind(f.paused_at)
+    .bind(&f.location)
+    .bind(&f.category)
+    .bind(f.duration_before_focus)
+    .bind(&f.record_refs)
+    .bind(now)
+    .fetch_one(&mut *conn)
+    .await?;
+    let saved = Stored::from(&row)?;
+    tags::replace(conn, ws.account_id, "Task", saved.id, &tag_ids).await?;
+    changes.created("Task", saved.id);
+    Ok(saved)
+}
+
+/// `account.tasks.create!` for tasks the server makes itself.
+pub(crate) async fn create_task(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    account: &crate::auth::Account,
+    title: &str,
+    duration_minutes: i64,
+    page_id: Option<Uuid>,
+) -> Result<Uuid, ApiError> {
+    let ws = Ws {
+        account_id: account.id,
+        zone: time::zone(&preferences::text(&preferences::get(
+            &account.preferences,
+            "timezone",
+        ))),
+        default_minutes: preferences::integer(&preferences::get(
+            &account.preferences,
+            "default_task_minutes",
+        )),
+    };
+    let mut task = Stored::new();
+    task.f.title = Some(title.into());
+    task.f.duration_minutes = Some(duration_minutes);
+    task.f.page_id = page_id;
+    Ok(insert(conn, changes, &ws, task, None).await?.id)
+}
+
+/// `update!`: new tags replace the old ones before the task is checked;
+/// `updated_at` moves only when a column changed, and the update is
+/// logged either way.
+pub(crate) async fn save(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    ws: &Ws,
+    before: &Stored,
+    mut task: Stored,
+    tag_names: Option<Vec<String>>,
+) -> Result<Stored, ApiError> {
+    if let Some(names) = tag_names {
+        let tag_ids = tags::find_or_create(conn, changes, ws.account_id, &names).await?;
+        if tags::repeats(&tag_ids) {
+            return Err(params::invalid(&["Tag has already been taken".to_string()]));
+        }
+        tags::replace(conn, ws.account_id, "Task", task.id, &tag_ids).await?;
+    }
+    task.prepare();
+    task.validate()?;
+    task.before_save(Some(&before.f));
+    if task.done() && task.f.status != before.f.status {
+        changes.finished("Task", task.id);
+    } else {
+        changes.updated("Task", task.id);
+    }
+    if task.f.status != before.f.status {
+        changes.status_changed("Task", task.id);
+    }
+    if task.f == before.f {
+        return Ok(task);
+    }
+    let f = &task.f;
+    let row = sqlx::query(&format!(
+        "UPDATE tasks SET project_id = $2, parent_id = $3, page_id = $4, title = $5, notes = $6, \
+         status = $7, priority = $8, duration_minutes = $9, due_on = $10, scheduled_at = $11, \
+         recurrence = $12, position = $13, board_column = $14, completed_at = $15, paused_at = $16, \
+         location = $17, category = $18, duration_before_focus = $19, record_refs = $20, updated_at = $21 \
+         WHERE id = $1 RETURNING {COLUMNS}"
+    ))
+    .bind(task.id)
+    .bind(f.project_id)
+    .bind(f.parent_id)
+    .bind(f.page_id)
+    .bind(&f.title)
+    .bind(&f.notes)
+    .bind(&f.status)
+    .bind(int4(f.priority))
+    .bind(int4(f.duration_minutes))
+    .bind(f.due_on)
+    .bind(f.scheduled_at)
+    .bind(&f.recurrence)
+    .bind(int4(Some(f.position)))
+    .bind(int4(f.board_column))
+    .bind(f.completed_at)
+    .bind(f.paused_at)
+    .bind(&f.location)
+    .bind(&f.category)
+    .bind(f.duration_before_focus)
+    .bind(&f.record_refs)
+    .bind(time::now())
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(Stored::from(&row)?)
+}
+
+/// `Task#complete!`: a recurring task leaves its next occurrence behind.
+pub(crate) async fn complete_task(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    ws: &Ws,
+    before: &Stored,
+) -> Result<Stored, ApiError> {
+    let mut task = before.clone();
+    task.f.status = "done".into();
+    task.f.completed_at = Some(time::now());
+    task.f.paused_at = None;
+    task.f.board_column = Some(DONE_COLUMN);
+    let task = save(conn, changes, ws, before, task, None).await?;
+    if task.f.recurrence.is_some() {
+        spawn_next_occurrence(conn, changes, ws, &task).await?;
+    }
+    Ok(task)
+}
+
+/// `Task#reopen!`.
+pub(crate) async fn reopen_task(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    ws: &Ws,
+    before: &Stored,
+) -> Result<Stored, ApiError> {
+    let mut task = before.clone();
+    task.f.status = if task.f.scheduled_at.is_some() {
+        "planned"
+    } else {
+        "inbox"
+    }
+    .into();
+    task.f.completed_at = None;
+    task.f.board_column = task.f.board_column.map(|c| c.min(2));
+    save(conn, changes, ws, before, task, None).await
+}
+
+async fn spawn_next_occurrence(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    ws: &Ws,
+    task: &Stored,
+) -> Result<(), ApiError> {
+    let f = &task.f;
+    let base = f
+        .due_on
+        .or(f.scheduled_at.map(|at| time::date_in(at, ws.zone)))
+        .unwrap_or_else(|| time::today(ws.zone));
+    let Some(next) = next_occurrence_date(f.recurrence.as_deref(), base) else {
+        return Ok(());
+    };
+    let scheduled_at = f.scheduled_at.map(|at| {
+        let local = ws.zone.from_utc_datetime(&at).naive_local();
+        time::local(ws.zone, next.and_time(local.time()))
+    });
+    let planned = match f.duration_before_focus {
+        Some(0) => None,
+        Some(minutes) => Some(minutes.into()),
+        None => f.duration_minutes,
+    };
+    let names = tags::names(conn, "Task", &[task.id])
+        .await?
+        .remove(&task.id)
+        .unwrap_or_default();
+    let mut next_task = Stored::new();
+    next_task.f = Fields {
+        title: f.title.clone(),
+        notes: f.notes.clone(),
+        project_id: f.project_id,
+        priority: f.priority,
+        duration_minutes: planned,
+        recurrence: f.recurrence.clone(),
+        due_on: Some(next),
+        scheduled_at,
+        ..Fields::default()
+    };
+    insert(conn, changes, ws, next_task, Some(names)).await?;
+    Ok(())
+}
+
+/// `Task#next_occurrence_date`.
+fn next_occurrence_date(recurrence: Option<&str>, from: NaiveDate) -> Option<NaiveDate> {
+    match recurrence? {
+        "daily" => from.checked_add_days(Days::new(1)),
+        "weekdays" => {
+            let mut date = from.checked_add_days(Days::new(1))?;
+            while matches!(date.weekday(), Weekday::Sat | Weekday::Sun) {
+                date = date.checked_add_days(Days::new(1))?;
+            }
+            Some(date)
+        }
+        "weekly" => from.checked_add_days(Days::new(7)),
+        "monthly" => from.checked_add_months(Months::new(1)),
+        _ => None,
+    }
+}
+
+/// Destroys a task the way `dependent:` options do: its taggings and
+/// subtasks (recursively) and calendar events go, focus sessions keep
+/// their times without it.
+pub(crate) fn destroy_task<'a>(
+    conn: &'a mut PgConnection,
+    changes: &'a mut Changes,
+    id: Uuid,
+) -> Pin<Box<dyn Future<Output = Result<(), sqlx::Error>> + Send + 'a>> {
+    Box::pin(async move {
+        tags::remove_all(conn, "Task", id).await?;
+        let subtasks: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM tasks WHERE parent_id = $1 ORDER BY position, created_at",
+        )
+        .bind(id)
+        .fetch_all(&mut *conn)
+        .await?;
+        for subtask in subtasks {
+            destroy_task(conn, changes, subtask).await?;
+        }
+        let events: Vec<Uuid> =
+            sqlx::query_scalar("SELECT id FROM calendar_events WHERE task_id = $1")
+                .bind(id)
+                .fetch_all(&mut *conn)
+                .await?;
+        for event in events {
+            tags::remove_all(conn, "CalendarEvent", event).await?;
+            sqlx::query("DELETE FROM calendar_events WHERE id = $1")
+                .bind(event)
+                .execute(&mut *conn)
+                .await?;
+            changes.deleted("CalendarEvent", event);
+        }
+        sqlx::query("UPDATE focus_sessions SET task_id = NULL WHERE task_id = $1")
+            .bind(id)
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query("DELETE FROM tasks WHERE id = $1")
+            .bind(id)
+            .execute(&mut *conn)
+            .await?;
+        changes.deleted("Task", id);
+        Ok(())
+    })
+}
+
+/// The tasks as the API answers them, each with its tags.
+pub(crate) async fn serialize(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    tasks: &[Stored],
+) -> Result<Vec<Task>, sqlx::Error> {
+    let ids: Vec<Uuid> = tasks.iter().map(|t| t.id).collect();
+    let mut names = tags::names(conn, "Task", &ids).await?;
+    Ok(tasks
+        .iter()
+        .map(|t| t.json(ws, names.remove(&t.id).unwrap_or_default()))
+        .collect())
+}
+
+async fn one(conn: &mut PgConnection, ws: &Ws, task: &Stored) -> Result<Task, sqlx::Error> {
+    Ok(serialize(conn, ws, std::slice::from_ref(task))
+        .await?
+        .remove(0))
+}
+
+/// The task as a webhook payload carries it, in UTC; `None` once deleted.
+pub(crate) async fn webhook_record(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    id: Uuid,
+) -> Result<Option<String>, ApiError> {
+    let preferences: Value = sqlx::query_scalar("SELECT preferences FROM accounts WHERE id = $1")
+        .bind(account_id)
+        .fetch_one(&mut *conn)
+        .await?;
+    let ws = Ws {
+        account_id,
+        zone: Tz::UTC,
+        default_minutes: preferences::get(&preferences, "default_task_minutes")
+            .as_i64()
+            .unwrap_or(30),
+    };
+    let Some(row) = sqlx::query(&format!("SELECT {COLUMNS} FROM tasks WHERE id = $1"))
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let task = one(conn, &ws, &Stored::from(&row)?).await?;
+    Ok(Some(
+        serde_json::to_string(&task).expect("a task serializes"),
+    ))
+}
+
+/// The local day `date` in `zone`, as `scheduled_on` bounds it: midnight to
+/// the last microsecond.
+pub(crate) fn day_range(date: NaiveDate, zone: Tz) -> (NaiveDateTime, NaiveDateTime) {
+    let start = time::local(zone, date.and_time(chrono::NaiveTime::MIN));
+    let end = time::local(
+        zone,
+        date.and_hms_micro_opt(23, 59, 59, 999_999)
+            .unwrap_or(date.and_time(chrono::NaiveTime::MIN)),
+    );
+    (start, end)
+}
+
+pub(crate) fn rows(rows: &[PgRow]) -> Result<Vec<Stored>, sqlx::Error> {
+    rows.iter().map(Stored::from).collect()
+}
+
+/// `GET /tasks`: root tasks, filtered by `status` and the `date` they are
+/// scheduled on; with `reference`, the tasks linking that record instead.
+async fn index(
+    ctx: Ctx<TasksController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Json<Vec<Task>>, ApiError> {
+    let ws = Ws::of(&ctx);
+    let mut conn = state.pool.acquire().await?;
+    if params.present("reference") {
+        let found = sqlx::query(&format!(
+            "SELECT {COLUMNS} FROM tasks WHERE account_id = $1 AND $2 = ANY(record_refs) \
+             ORDER BY updated_at DESC LIMIT 200"
+        ))
+        .bind(ws.account_id)
+        .bind(params.text("reference"))
+        .fetch_all(&mut *conn)
+        .await?;
+        return Ok(Json(serialize(&mut conn, &ws, &rows(&found)?).await?));
+    }
+    let statuses: Option<Vec<String>> = match params.get("status") {
+        Some(v) if params::present(v) => Some(match v {
+            Value::Array(items) => items.iter().map(params::to_s).collect(),
+            other => vec![params::to_s(other)],
+        }),
+        _ => None,
+    };
+    // `Date.parse` raising is not rescued in Rails, so a bad date is a 500.
+    let range = if params.present("date") {
+        let date = time::parse_date(&params.text("date"))
+            .ok_or_else(|| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error"))?;
+        Some(day_range(date, ws.zone))
+    } else {
+        None
+    };
+    let found = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
+         AND ($2::text[] IS NULL OR status = ANY($2)) \
+         AND ($3::timestamp IS NULL OR scheduled_at BETWEEN $3 AND $4) \
+         ORDER BY position, created_at LIMIT 500"
+    ))
+    .bind(ws.account_id)
+    .bind(statuses)
+    .bind(range.map(|r| r.0))
+    .bind(range.map(|r| r.1))
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(Json(serialize(&mut conn, &ws, &rows(&found)?).await?))
+}
+
+/// `GET /tasks/:id`: the task with its subtasks.
+async fn show(
+    ctx: Ctx<TasksController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<TaskDetail>, ApiError> {
+    let ws = Ws::of(&ctx);
+    let mut conn = state.pool.acquire().await?;
+    let task = find(&mut conn, &ws, &id).await?;
+    let subtasks = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM tasks WHERE parent_id = $1 ORDER BY position, created_at"
+    ))
+    .bind(task.id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let subtasks = serialize(&mut conn, &ws, &rows(&subtasks)?).await?;
+    Ok(Json(TaskDetail {
+        task: one(&mut conn, &ws, &task).await?,
+        subtasks,
+    }))
+}
+
+async fn create(
+    ctx: Ctx<TasksController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<(StatusCode, Json<Task>), ApiError> {
+    let ws = Ws::of(&ctx);
+    let mut tx = state.pool.begin().await?;
+    let mut changes = Changes::new(ws.account_id);
+    let mut task = Stored::new();
+    let tag_names = task.assign(&params, &mut tx, &ws).await?;
+    let task = insert(&mut tx, &mut changes, &ws, task, tag_names).await?;
+    let body = one(&mut tx, &ws, &task).await?;
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok((StatusCode::CREATED, Json(body)))
+}
+
+/// `PATCH` and `PUT /tasks/:id`.
+async fn update(
+    ctx: Ctx<TasksController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Json<Task>, ApiError> {
+    let ws = Ws::of(&ctx);
+    let mut tx = state.pool.begin().await?;
+    let mut changes = Changes::new(ws.account_id);
+    let before = find(&mut tx, &ws, &id).await?;
+    let mut task = before.clone();
+    let tag_names = task.assign(&params, &mut tx, &ws).await?;
+    let task = save(&mut tx, &mut changes, &ws, &before, task, tag_names).await?;
+    let body = one(&mut tx, &ws, &task).await?;
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(Json(body))
+}
+
+async fn destroy(
+    ctx: Ctx<TasksController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let ws = Ws::of(&ctx);
+    let mut tx = state.pool.begin().await?;
+    let task = find(&mut tx, &ws, &id).await?;
+    let mut changes = Changes::new(ws.account_id);
+    destroy_task(&mut tx, &mut changes, task.id).await?;
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The member actions: one model method on one task.
+#[derive(Clone, Copy)]
+enum Action {
+    Complete,
+    Reopen,
+    Pause,
+    Resume,
+    Unschedule,
+}
+
+async fn act(
+    ctx: Ctx<TasksController>,
+    state: AppState,
+    id: String,
+    action: Action,
+) -> Result<Json<Task>, ApiError> {
+    let ws = Ws::of(&ctx);
+    let mut tx = state.pool.begin().await?;
+    let mut changes = Changes::new(ws.account_id);
+    let before = find(&mut tx, &ws, &id).await?;
+    let task = match action {
+        Action::Complete => complete_task(&mut tx, &mut changes, &ws, &before).await?,
+        Action::Reopen => reopen_task(&mut tx, &mut changes, &ws, &before).await?,
+        Action::Pause | Action::Resume | Action::Unschedule => {
+            let mut task = before.clone();
+            match action {
+                Action::Pause => task.f.paused_at = Some(time::now()),
+                Action::Resume => task.f.paused_at = None,
+                _ => {
+                    task.f.scheduled_at = None;
+                    task.f.status = "inbox".into();
+                }
+            }
+            save(&mut tx, &mut changes, &ws, &before, task, None).await?
+        }
+    };
+    let body = one(&mut tx, &ws, &task).await?;
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(Json(body))
+}
+
+async fn complete(
+    ctx: Ctx<TasksController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Task>, ApiError> {
+    act(ctx, state, id, Action::Complete).await
+}
+
+async fn reopen(
+    ctx: Ctx<TasksController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Task>, ApiError> {
+    act(ctx, state, id, Action::Reopen).await
+}
+
+async fn pause(
+    ctx: Ctx<TasksController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Task>, ApiError> {
+    act(ctx, state, id, Action::Pause).await
+}
+
+async fn resume(
+    ctx: Ctx<TasksController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Task>, ApiError> {
+    act(ctx, state, id, Action::Resume).await
+}
+
+async fn unschedule(
+    ctx: Ctx<TasksController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Task>, ApiError> {
+    act(ctx, state, id, Action::Unschedule).await
+}
+
+/// `POST /tasks/reorder`: `ids` in their new order, optionally with a
+/// board column; a move into or out of the done column completes or
+/// reopens the task.
+async fn reorder(
+    ctx: Ctx<TasksController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<StatusCode, ApiError> {
+    let ws = Ws::of(&ctx);
+    let mut ids = id_list(params.get("ids"));
+    ids.truncate(500);
+    // `params[:board_column].to_i`, which raises for a boolean or a list.
+    let column = params
+        .has("board_column")
+        .then(|| match params.get("board_column") {
+            Some(Value::Bool(_) | Value::Array(_) | Value::Object(_)) => None,
+            Some(v) => Some(params::integer(v).unwrap_or(0)),
+            None => Some(0),
+        });
+    let uuids: Vec<Uuid> = ids
+        .iter()
+        .filter_map(|id| Uuid::parse_str(id).ok())
+        .collect();
+    let mut tx = state.pool.begin().await?;
+    let found = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM tasks WHERE account_id = $1 AND id = ANY($2)"
+    ))
+    .bind(ws.account_id)
+    .bind(&uuids)
+    .fetch_all(&mut *tx)
+    .await?;
+    let found = rows(&found)?;
+    let column = match column {
+        Some(None) if !found.is_empty() => {
+            return Err(ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error",
+            ));
+        }
+        Some(c) => c,
+        None => None,
+    };
+    let mut changes = Changes::new(ws.account_id);
+    for (position, id) in ids.iter().enumerate() {
+        if !found.iter().any(|t| t.id.to_string() == *id) {
+            continue;
+        }
+        // A repeated id is moved again, to its later place, so read the
+        // task as the earlier pass left it.
+        let current = find(&mut tx, &ws, id).await?;
+        let current = match column {
+            Some(DONE_COLUMN) if !current.done() => {
+                complete_task(&mut tx, &mut changes, &ws, &current).await?
+            }
+            Some(_) if current.done() => reopen_task(&mut tx, &mut changes, &ws, &current).await?,
+            _ => current,
+        };
+        let mut task = current.clone();
+        task.f.position = position as i64;
+        if column.is_some() {
+            task.f.board_column = column;
+        }
+        save(&mut tx, &mut changes, &ws, &current, task, None).await?;
+    }
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /tasks/autoplan`: schedules unscheduled open tasks into the free
+/// time of the days from `from` to `to` (`date` is the older single-day
+/// form) and answers what it placed and what it could not. With `preview`
+/// nothing is written. With `ids` only those tasks' placements are kept;
+/// the rest of the plan is still worked out, so the kept ones land where a
+/// preview of the same state showed them. With `placements` (id and
+/// `scheduled_at` pairs from a preview) those tasks are kept at those
+/// times while the times are still free, and planned again otherwise.
+async fn autoplan(
+    ctx: Ctx<TasksController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    let ws = Ws::of(&ctx);
+    let preview = params
+        .get("preview")
+        .and_then(params::boolean)
+        .unwrap_or(false);
+    let fixed: Vec<(Uuid, NaiveDateTime)> = params
+        .get("placements")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|p| {
+            let id = Uuid::parse_str(p.get("id")?.as_str()?).ok()?;
+            let at = time::parse_time(p.get("scheduled_at")?.as_str()?, ws.zone)?;
+            Some((id, at))
+        })
+        .collect();
+    let keep: Option<Vec<Uuid>> = if params.has("ids") {
+        Some(
+            id_list(params.get("ids"))
+                .iter()
+                .filter_map(|id| Uuid::parse_str(id).ok())
+                .collect(),
+        )
+    } else if params.has("placements") {
+        Some(fixed.iter().map(|(id, _)| *id).collect())
+    } else {
+        None
+    };
+    let bad = || ApiError::new(StatusCode::BAD_REQUEST, "dates must be YYYY-MM-DD");
+    let start = ["from", "date"]
+        .into_iter()
+        .find(|key| params.present(key))
+        .map(|key| params.text(key));
+    let from = match start {
+        Some(text) => time::parse_date(&text).ok_or_else(bad)?,
+        None => time::today(ws.zone),
+    };
+    let to = if params.present("to") {
+        time::parse_date(&params.text("to")).ok_or_else(bad)?
+    } else {
+        from
+    };
+    let last = from + Days::new(MAX_DAYS - 1);
+    let to = to.clamp(from, last);
+    let mut tx = state.pool.begin().await?;
+    let mut proposal = plan(&mut tx, &ws, &ctx.account.preferences, from, to, &fixed).await?;
+    if let Some(keep) = &keep {
+        proposal.placed.retain(|(task, _)| keep.contains(&task.id));
+    }
+    if !preview {
+        let mut changes = Changes::new(ws.account_id);
+        for (before, slot) in &proposal.placed {
+            let mut task = before.clone();
+            task.f.scheduled_at = Some(*slot);
+            task.f.duration_minutes = Some(before.effective_duration(&ws));
+            task.f.status = "planned".into();
+            save(&mut tx, &mut changes, &ws, before, task, None).await?;
+        }
+        let events = changes.save(&mut tx).await?;
+        tx.commit().await?;
+        events.send(&state.pool);
+    }
+    let title = |task: &Stored| task.f.title.clone().unwrap_or_default();
+    let placements: Vec<Value> = proposal
+        .placed
+        .iter()
+        .map(|(task, slot)| {
+            json!({
+                "id": task.id.to_string(),
+                "title": title(task),
+                "scheduled_at": time::json(*slot, ws.zone),
+                "duration_minutes": task.effective_duration(&ws),
+            })
+        })
+        .collect();
+    let unplaced: Vec<Value> = proposal
+        .unplaced
+        .iter()
+        .map(|(task, reason)| {
+            json!({
+                "id": task.id.to_string(),
+                "title": title(task),
+                "duration_minutes": task.effective_duration(&ws),
+                "reason": reason.code(),
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "date": from.to_string(),
+        "from": from.to_string(),
+        "to": to.to_string(),
+        "preview": preview,
+        "past": proposal.past,
+        "planned": placements.len(),
+        "moved": proposal
+            .placed
+            .iter()
+            .filter(|(task, _)| proposal.moved.contains(&task.id))
+            .count(),
+        "placements": placements,
+        "unplaced": unplaced,
+    })))
+}
+
+/// One day's free time as `Planner#open_day` sees it.
+struct OpenDay {
+    /// The earliest time a placement from a preview may keep: work start,
+    /// or for today one 5-minute step before the plan's start, so a preview
+    /// made just before a step boundary still applies as shown.
+    open: NaiveDateTime,
+    cursor: NaiveDateTime,
+    end: NaiveDateTime,
+    /// Work start to work end, whatever is already on the day.
+    window: TimeDelta,
+    busy: Vec<(NaiveDateTime, NaiveDateTime)>,
+}
+
+/// `Planner::GAP`.
+const GAP: TimeDelta = TimeDelta::minutes(5);
+
+/// Why the planner left a task unscheduled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unplaced {
+    /// Longer than the work hours of every day in the range.
+    TooLong,
+    /// No day in the range has a free gap that long.
+    NoRoom,
+}
+
+impl Unplaced {
+    fn code(self) -> &'static str {
+        match self {
+            Unplaced::TooLong => "too_long",
+            Unplaced::NoRoom => "no_room",
+        }
+    }
+}
+
+/// What the planner would do, in the order it decided it.
+struct Proposal {
+    /// Every day asked for is before today; no task was considered.
+    past: bool,
+    placed: Vec<(Stored, NaiveDateTime)>,
+    unplaced: Vec<(Stored, Unplaced)>,
+    /// Tasks sent with a time that was no longer free.
+    moved: Vec<Uuid>,
+}
+
+/// `Planner#plan!` without the writes: highest priority first, nearest due
+/// date first, undated last; each task takes the earliest day it fits,
+/// days already past skipped. With `fixed` times, only those tasks are
+/// planned: each keeps its time while it is free, the rest are placed after.
+async fn plan(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    preferences: &Value,
+    from: NaiveDate,
+    to: NaiveDate,
+    fixed: &[(Uuid, NaiveDateTime)],
+) -> Result<Proposal, ApiError> {
+    let today = time::today(ws.zone);
+    let mut days = Vec::new();
+    let mut date = from.max(today);
+    while date <= to {
+        days.push(open_day(conn, ws, preferences, date, today).await?);
+        date = date + Days::new(1);
+    }
+    let mut proposal = Proposal {
+        past: days.is_empty(),
+        placed: vec![],
+        unplaced: vec![],
+        moved: vec![],
+    };
+    if proposal.past {
+        return Ok(proposal);
+    }
+    // `id` last so ties come out in the same order on every run.
+    let candidates = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
+         AND status <> 'done' AND scheduled_at IS NULL \
+         ORDER BY priority DESC, due_on ASC NULLS LAST, position ASC, id ASC"
+    ))
+    .bind(ws.account_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut tasks = rows(&candidates)?;
+    if !fixed.is_empty() {
+        let wanted = |task: &Stored| fixed.iter().find(|(id, _)| *id == task.id).map(|f| f.1);
+        tasks.retain(|task| wanted(task).is_some());
+        let mut rest = Vec::new();
+        for task in tasks {
+            let minutes = TimeDelta::minutes(task.effective_duration(ws));
+            match wanted(&task) {
+                Some(slot) if pin(&mut days, slot, minutes) => proposal.placed.push((task, slot)),
+                _ => {
+                    proposal.moved.push(task.id);
+                    rest.push(task);
+                }
+            }
+        }
+        tasks = rest;
+    }
+    for task in tasks {
+        let minutes = TimeDelta::minutes(task.effective_duration(ws));
+        match place(&mut days, minutes) {
+            Ok(slot) => proposal.placed.push((task, slot)),
+            Err(reason) => proposal.unplaced.push((task, reason)),
+        }
+    }
+    Ok(proposal)
+}
+
+/// Marks `minutes` from `at` busy when that time is inside a day's open
+/// hours and free.
+fn pin(days: &mut [OpenDay], at: NaiveDateTime, minutes: TimeDelta) -> bool {
+    let finish = at + minutes;
+    let Some(day) = days.iter_mut().find(|d| d.open <= at && finish <= d.end) else {
+        return false;
+    };
+    if day.busy.iter().any(|(s, e)| *s < finish && *e > at) {
+        return false;
+    }
+    day.busy.push((at, finish));
+    true
+}
+
+/// Takes the first free gap of `minutes` across `days` and marks it busy.
+fn place(days: &mut [OpenDay], minutes: TimeDelta) -> Result<NaiveDateTime, Unplaced> {
+    let found = days
+        .iter_mut()
+        .find_map(|d| free_slot(d.cursor, d.end, &d.busy, minutes).map(|slot| (d, slot)));
+    let Some((day, slot)) = found else {
+        let fits = days.iter().any(|d| d.window >= minutes);
+        return Err(if fits {
+            Unplaced::NoRoom
+        } else {
+            Unplaced::TooLong
+        });
+    };
+    day.busy.push((slot, slot + minutes));
+    day.cursor = slot + minutes + GAP;
+    Ok(slot)
+}
+
+async fn open_day(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    preferences: &Value,
+    date: NaiveDate,
+    today: NaiveDate,
+) -> Result<OpenDay, sqlx::Error> {
+    let at = |key: &str| {
+        let text = preferences::get(preferences, key);
+        let clock = chrono::NaiveTime::parse_from_str(text.as_str().unwrap_or(""), "%H:%M")
+            .unwrap_or(chrono::NaiveTime::MIN);
+        time::local(ws.zone, date.and_time(clock))
+    };
+    let (start, end) = (at("work_start"), at("work_end"));
+    let (open, cursor) = if date == today {
+        todays_start(start, time::now())
+    } else {
+        (start, start)
+    };
+    let (day_start, day_end) = day_range(date, ws.zone);
+    let mut busy = Vec::new();
+    let scheduled = sqlx::query(
+        "SELECT scheduled_at, duration_minutes FROM tasks WHERE account_id = $1 \
+         AND parent_id IS NULL AND scheduled_at BETWEEN $2 AND $3",
+    )
+    .bind(ws.account_id)
+    .bind(day_start)
+    .bind(day_end)
+    .fetch_all(&mut *conn)
+    .await?;
+    for row in scheduled {
+        let at: NaiveDateTime = row.try_get("scheduled_at")?;
+        let minutes = row
+            .try_get::<Option<i32>, _>("duration_minutes")?
+            .map_or(ws.default_minutes, i64::from);
+        busy.push((at, at + TimeDelta::minutes(minutes)));
+    }
+    // `CalendarEvent.occurring`, less the events that are task blocks.
+    let events = sqlx::query(
+        "SELECT starts_at, ends_at, recurrence FROM calendar_events WHERE account_id = $1 \
+         AND task_id IS NULL AND starts_at < $3 \
+         AND (recurrence IS NOT NULL OR ends_at > $2)",
+    )
+    .bind(ws.account_id)
+    .bind(day_start)
+    .bind(day_end)
+    .fetch_all(&mut *conn)
+    .await?;
+    for row in events {
+        let starts: NaiveDateTime = row.try_get("starts_at")?;
+        let ends: NaiveDateTime = row.try_get("ends_at")?;
+        if row.try_get::<Option<String>, _>("recurrence")?.is_none() {
+            busy.push((starts, ends));
+            continue;
+        }
+        let first = time::date_in(starts, ws.zone).year();
+        let years =
+            time::date_in(day_start, ws.zone).year() - 1..=time::date_in(day_end, ws.zone).year();
+        for year in years {
+            let shift = year - first;
+            if shift < 0 {
+                continue;
+            }
+            let (s, e) = (
+                advance_years(starts, shift, ws.zone),
+                advance_years(ends, shift, ws.zone),
+            );
+            if s < day_end && e > day_start {
+                busy.push((s, e));
+            }
+        }
+    }
+    Ok(OpenDay {
+        open,
+        cursor,
+        end,
+        window: end - start,
+        busy,
+    })
+}
+
+/// `advance(years:)` in `zone`: Feb 29 falls back to Feb 28.
+pub(crate) fn advance_years(at: NaiveDateTime, years: i32, zone: Tz) -> NaiveDateTime {
+    let local = zone.from_utc_datetime(&at).naive_local();
+    let shifted = if years >= 0 {
+        local.checked_add_months(Months::new(years.unsigned_abs() * 12))
+    } else {
+        local.checked_sub_months(Months::new(years.unsigned_abs() * 12))
+    };
+    time::local(zone, shifted.unwrap_or(local))
+}
+
+/// `Planner#free_slot`: the first gap of `duration` from `from` that ends
+/// by `until`.
+fn free_slot(
+    from: NaiveDateTime,
+    until: NaiveDateTime,
+    busy: &[(NaiveDateTime, NaiveDateTime)],
+    duration: TimeDelta,
+) -> Option<NaiveDateTime> {
+    let mut sorted = busy.to_vec();
+    sorted.sort_by_key(|(start, _)| *start);
+    let mut cursor = from;
+    loop {
+        let finish = cursor + duration;
+        if finish > until {
+            return None;
+        }
+        match sorted.iter().find(|(s, e)| *s < finish && *e > cursor) {
+            Some((_, end)) => cursor = *end + GAP,
+            None => return Some(cursor),
+        }
+    }
+}
+
+/// Today's `OpenDay::open` and cursor for a work day starting at `start`.
+fn todays_start(start: NaiveDateTime, now: NaiveDateTime) -> (NaiveDateTime, NaiveDateTime) {
+    let next = round_up(now, GAP);
+    (start.max(next - GAP), start.max(next))
+}
+
+/// `at` moved up to the next multiple of `step` past the hour, so a plan
+/// for today starts at the same time for every request in that window.
+fn round_up(at: NaiveDateTime, step: TimeDelta) -> NaiveDateTime {
+    let step = step.num_seconds();
+    let into = (i64::from(at.minute()) * 60 + i64::from(at.second())) % step;
+    let floor = at
+        .with_second(0)
+        .and_then(|t| t.with_nanosecond(0))
+        .unwrap_or(at)
+        - TimeDelta::seconds(into - i64::from(at.second()));
+    if floor == at {
+        at
+    } else {
+        floor + TimeDelta::seconds(step)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(text: &str) -> NaiveDateTime {
+        NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").unwrap()
+    }
+
+    #[test]
+    fn todays_start_rounds_up_to_the_next_five_minutes() {
+        assert_eq!(
+            round_up(at("2026-11-12 10:05"), GAP),
+            at("2026-11-12 10:05")
+        );
+        assert_eq!(
+            round_up(at("2026-11-12 10:06"), GAP),
+            at("2026-11-12 10:10")
+        );
+        let late = at("2026-11-12 10:59") + TimeDelta::seconds(30);
+        assert_eq!(round_up(late, GAP), at("2026-11-12 11:00"));
+        let just_past = at("2026-11-12 10:05") + TimeDelta::milliseconds(1);
+        assert_eq!(round_up(just_past, GAP), at("2026-11-12 10:10"));
+    }
+
+    #[test]
+    fn a_previewed_time_still_applies_after_the_next_five_minute_boundary() {
+        let work = at("2026-11-12 09:00");
+        let (_, previewed) = todays_start(work, at("2026-11-12 10:04"));
+        assert_eq!(previewed, at("2026-11-12 10:05"));
+        let (open, cursor) = todays_start(work, at("2026-11-12 10:06"));
+        let mut days = [OpenDay {
+            open,
+            cursor,
+            end: at("2026-11-12 17:00"),
+            window: TimeDelta::hours(8),
+            busy: vec![(at("2026-11-12 11:00"), at("2026-11-12 12:00"))],
+        }];
+        let mut pins = |t: NaiveDateTime| pin(&mut days, t, TimeDelta::minutes(30));
+        assert!(pins(previewed));
+        assert!(!pins(at("2026-11-12 10:00")), "two steps back");
+        assert!(!pins(at("2026-11-12 10:20")), "overlaps the pin");
+        assert!(!pins(at("2026-11-12 11:30")), "overlaps busy");
+        assert!(!pins(at("2026-11-12 16:45")), "past work end");
+    }
+
+    #[test]
+    fn a_slot_skips_busy_time_with_a_gap_after_it() {
+        let busy = [(at("2026-11-12 09:00"), at("2026-11-12 10:00"))];
+        let slot = free_slot(
+            at("2026-11-12 09:00"),
+            at("2026-11-12 17:00"),
+            &busy,
+            TimeDelta::minutes(30),
+        );
+        assert_eq!(slot, Some(at("2026-11-12 10:05")));
+        let none = free_slot(
+            at("2026-11-12 16:50"),
+            at("2026-11-12 17:00"),
+            &[],
+            TimeDelta::minutes(30),
+        );
+        assert_eq!(none, None);
+    }
+
+    #[test]
+    fn recurrences_step_like_rails() {
+        let d = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        assert_eq!(
+            next_occurrence_date(Some("weekdays"), d(2026, 11, 13)),
+            Some(d(2026, 11, 16))
+        );
+        assert_eq!(
+            next_occurrence_date(Some("monthly"), d(2026, 1, 31)),
+            Some(d(2026, 2, 28))
+        );
+        assert_eq!(next_occurrence_date(Some("yearly"), d(2026, 1, 1)), None);
+    }
+
+    #[test]
+    fn record_refs_need_an_extension_and_an_id() {
+        assert!(valid_ref("people/7f73f511-80dc-46ee-b740-81f42efa8db7"));
+        assert!(!valid_ref("p/abc"));
+        assert!(!valid_ref("People/abc"));
+        assert!(!valid_ref("people/"));
+        assert!(!valid_ref("bad ref"));
+    }
+}

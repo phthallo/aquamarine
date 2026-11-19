@@ -1,0 +1,1046 @@
+//! `McpWorkspace#run` for the tools the in-app assistant and MCP clients
+//! call: the workspace's notes, tasks, events and routines. Reads run when
+//! asked; writes run only from `Ai::Executor`, and the publication tools
+//! run at once through `publication`. Extension tools run in
+//! `extension_tools.rs`.
+use std::collections::HashMap;
+
+use chrono::{Days, NaiveTime};
+use serde_json::{Map, Value, json};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::changes::Changes;
+use crate::params::{self, Params};
+use crate::routes::pages::publications::{self, DISPLAY, Publisher};
+use crate::routes::pages::{archive_page, like_escape, save_page};
+use crate::routes::tasks::{self, Ws};
+use crate::routes::{calendar, projects, records, routines};
+use crate::webhooks::Events;
+use crate::{ApiError, time};
+
+/// A tool's answer: the text the model reads, the JSON an action keeps as
+/// its result, and whether it failed.
+pub(super) struct Reply {
+    pub(super) text: String,
+    pub(super) structured: Option<Value>,
+    pub(super) error: bool,
+}
+
+/// What a write leaves to do once it is kept: the change log, and pages
+/// whose publication went offline, which are announced after it is saved.
+pub(super) struct Writes {
+    pub(super) changes: Changes,
+    pub(super) announce: Vec<Uuid>,
+}
+
+impl Writes {
+    pub(super) fn new(account: Uuid) -> Self {
+        Self {
+            changes: Changes::new(account),
+            announce: Vec::new(),
+        }
+    }
+}
+
+/// One of `McpWorkspace::AGENT_TOOLS`.
+pub(super) struct Tool {
+    pub(super) name: &'static str,
+    /// The `ApiScope` an MCP token needs, or [`ANY_READ`].
+    pub(super) scope: &'static str,
+    pub(super) write: bool,
+    pub(super) description: &'static str,
+    pub(super) input_schema: Value,
+}
+
+/// `ApiScope::ANY_READ`: any read scope will do.
+pub(super) const ANY_READ: &str = "any read";
+/// `McpWorkspace::AI_TOOLS`, which MCP clients never see.
+pub(super) const AI_TOOLS: &[&str] = &["notes_move", "notes_archive"];
+/// Run at once by `publication`, outside the change list.
+pub(super) const PUBLICATION_TOOLS: &[&str] =
+    &["notes_publication_get", "notes_publish", "notes_unpublish"];
+
+const STATUSES: [&str; 3] = ["inbox", "planned", "done"];
+const RECORD_REFS_LIMIT: usize = 20;
+
+/// `McpWorkspace::AGENT_TOOLS`: `TOOLS` in order, then `AI_TOOLS`.
+pub(super) fn tools() -> Vec<Tool> {
+    let text = json!({ "type": "string" });
+    let id = json!({ "type": "string", "description": "The record's id" });
+    let tags = json!({ "type": "array", "items": { "type": "string" }, "description": "Tag names; replaces the record's tags" });
+    let record_refs = json!({
+        "type": "array",
+        "maxItems": RECORD_REFS_LIMIT,
+        "items": { "type": "string" },
+        "description": "Linked records, each \"<extension id>/<record id>\" (for example a person from the People extension, or \"aquamarine/note-<id>\" for a note); replaces the record's links",
+    });
+    let task_fields = json!({
+        "title": text,
+        "notes": { "type": "string", "description": "Markdown" },
+        "priority": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "due_on": { "type": "string", "description": "YYYY-MM-DD" },
+        "scheduled_at": { "type": "string", "description": "ISO 8601 time" },
+        "duration_minutes": { "type": "integer" },
+        "project_id": id,
+        "page_id": id,
+        "parent_id": id,
+        "tags": tags,
+        "record_refs": record_refs,
+    });
+    let page_fields = json!({
+        "title": text,
+        "body": { "type": "string", "description": "Markdown; Obsidian frontmatter is kept" },
+        "parent_id": id,
+        "tags": tags,
+    });
+    let event_fields = json!({
+        "title": text,
+        "starts_at": { "type": "string", "description": "ISO 8601 time" },
+        "ends_at": { "type": "string", "description": "ISO 8601 time" },
+        "all_day": { "type": "boolean" },
+        "location": text,
+        "meeting_url": text,
+        "tags": tags,
+        "record_refs": record_refs,
+    });
+    let with_id = |fields: &Value| {
+        let mut properties = Map::new();
+        properties.insert("id".into(), id.clone());
+        if let Value::Object(fields) = fields {
+            properties.extend(fields.clone());
+        }
+        Value::Object(properties)
+    };
+    let display: Map<String, Value> = DISPLAY
+        .iter()
+        .map(|key| (key.to_string(), json!({ "type": "boolean" })))
+        .collect();
+    let publication_fields = json!({
+        "display": { "type": "object", "description": "What the public page shows; each key is true or false", "properties": display },
+        "password": { "type": "string", "description": "4 to 72 characters; an empty string removes it" },
+        "expires_at": { "type": "string", "description": "ISO 8601 time; an empty string clears it" },
+        "slug": { "type": "string", "description": "Lowercase a-z, 0-9 and dashes, 3 to 80 characters; the old address redirects here" },
+        "domain_id": { "type": "string", "description": "A verified custom domain's id; an empty string is the main address" },
+    });
+    let mut publish_fields = json!({ "id": id, "confirm": { "type": "boolean" } });
+    if let (Some(fields), Value::Object(extra)) =
+        (publish_fields.as_object_mut(), &publication_fields)
+    {
+        fields.extend(extra.clone());
+    }
+    let only_id = json!({ "id": id });
+    let tool = |name, scope, description, properties: Value, required: &[&str]| Tool {
+        name,
+        scope,
+        // Every scope but a read is proposed, including ones added later.
+        write: scope != ANY_READ && !scope.starts_with("read:"),
+        description,
+        input_schema: json!({ "type": "object", "properties": properties, "required": required }),
+    };
+    vec![
+        tool(
+            "notes_list",
+            "read:notes",
+            "List active notes, newest first, without bodies. `query` searches titles and bodies.",
+            json!({ "query": text, "limit": { "type": "integer", "minimum": 1, "maximum": 200 } }),
+            &[],
+        ),
+        tool(
+            "notes_get",
+            "read:notes",
+            "A note with its body, tags and links.",
+            only_id.clone(),
+            &["id"],
+        ),
+        tool(
+            "notes_create",
+            "write:notes",
+            "Create a note.",
+            page_fields.clone(),
+            &["title"],
+        ),
+        tool(
+            "notes_update",
+            "write:notes",
+            "Change a note's title, body, parent or tags.",
+            with_id(&page_fields),
+            &["id"],
+        ),
+        tool(
+            "notes_publication_get",
+            "read:notes",
+            "A note's publication, or null, and the links that would not work for visitors if it were published now.",
+            only_id.clone(),
+            &["id"],
+        ),
+        tool(
+            "notes_publish",
+            "publish:notes",
+            "Publish a note, or republish it with its current text. Keeps the URL and settings. When links would not work for visitors it fails with the list; call again with `confirm: true` to publish anyway.",
+            publish_fields,
+            &["id"],
+        ),
+        tool(
+            "notes_unpublish",
+            "publish:notes",
+            "Take a published note offline. When other published notes link to it, it fails with their list; call again with `confirm_takedown: true`.",
+            json!({ "id": id, "confirm_takedown": { "type": "boolean" } }),
+            &["id"],
+        ),
+        tool(
+            "tasks_list",
+            "read:tasks",
+            "List top-level tasks. `status` is inbox, planned or done; `date` lists the tasks scheduled on a day. `limit` defaults to 50.",
+            json!({
+                "status": { "type": "string", "enum": STATUSES },
+                "date": { "type": "string", "description": "YYYY-MM-DD" },
+                "limit": { "type": "integer", "minimum": 1, "maximum": 200 },
+            }),
+            &[],
+        ),
+        tool(
+            "tasks_get",
+            "read:tasks",
+            "A task with its subtasks.",
+            only_id.clone(),
+            &["id"],
+        ),
+        tool(
+            "tasks_create",
+            "write:tasks",
+            "Create a task.",
+            task_fields.clone(),
+            &["title"],
+        ),
+        tool(
+            "tasks_update",
+            "write:tasks",
+            "Change a task's fields.",
+            with_id(&task_fields),
+            &["id"],
+        ),
+        tool(
+            "tasks_complete",
+            "write:tasks",
+            "Mark a task done.",
+            only_id.clone(),
+            &["id"],
+        ),
+        tool(
+            "tasks_reopen",
+            "write:tasks",
+            "Reopen a done task.",
+            only_id.clone(),
+            &["id"],
+        ),
+        tool(
+            "routines_list",
+            "read:routines",
+            "List active routines with their steps.",
+            json!({}),
+            &[],
+        ),
+        tool(
+            "routines_get",
+            "read:routines",
+            "A routine with its steps and the id of its running run.",
+            only_id.clone(),
+            &["id"],
+        ),
+        tool(
+            "routines_start",
+            "write:routines",
+            "Start a routine, or answer the run already going.",
+            json!({ "id": id, "finish_by": { "type": "string", "description": "ISO 8601 time to finish by" } }),
+            &["id"],
+        ),
+        tool(
+            "events_list",
+            "read:calendar",
+            "List calendar events overlapping a range of days, 14 days from today by default.",
+            json!({
+                "from": { "type": "string", "description": "YYYY-MM-DD" },
+                "to": { "type": "string", "description": "YYYY-MM-DD, inclusive" },
+            }),
+            &[],
+        ),
+        tool(
+            "events_create",
+            "write:calendar",
+            "Create a calendar event.",
+            event_fields.clone(),
+            &["title", "starts_at", "ends_at"],
+        ),
+        tool(
+            "events_update",
+            "write:calendar",
+            "Change or reschedule a calendar event.",
+            with_id(&event_fields),
+            &["id"],
+        ),
+        tool(
+            "events_delete",
+            "write:calendar",
+            "Delete a calendar event.",
+            only_id,
+            &["id"],
+        ),
+        tool(
+            "search",
+            ANY_READ,
+            "Search notes, tasks, projects and routines; only the families the token can read are searched.",
+            json!({ "query": text }),
+            &["query"],
+        ),
+        tool(
+            "notes_move",
+            "write:notes",
+            "Move a page or folder into a folder or section, or to the top level when `parent_id` is null.",
+            json!({
+                "id": id,
+                "parent_id": { "type": ["string", "null"], "description": "The new parent's id, or null for the top level" },
+                "position": { "type": "integer", "minimum": 0 },
+            }),
+            &["id", "parent_id"],
+        ),
+        tool(
+            "notes_archive",
+            "write:notes",
+            "Archive a page or folder. A folder's pages move up to where the folder was.",
+            json!({ "id": id }),
+            &["id"],
+        ),
+    ]
+}
+
+/// Runs one tool. A refusal the API would answer with a 4xx status is the
+/// tool's failure; anything else is an error.
+pub(super) async fn run(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    writes: &mut Writes,
+    name: &str,
+    args: &Map<String, Value>,
+) -> Result<Reply, ApiError> {
+    reply(result(conn, ws, writes, name, args).await)
+}
+
+/// The publication tools, which run at once with the API's own code: a
+/// publication is not in the change list.
+pub(super) async fn publication(
+    pool: &sqlx::PgPool,
+    by: &Publisher<'_>,
+    name: &str,
+    args: &Map<String, Value>,
+) -> Result<Reply, ApiError> {
+    if name == "notes_publication_get" {
+        let id = args.get("id").map(params::to_s).unwrap_or_default();
+        let mut conn = pool.acquire().await?;
+        return reply(publications::publication_state(&mut conn, by, &id).await);
+    }
+    let mut tx = pool.begin().await?;
+    match change_publication(&mut tx, by, name, args).await {
+        Ok((body, events)) => {
+            tx.commit().await?;
+            events.send(pool);
+            reply(Ok(body))
+        }
+        Err(error) => reply(Err(error)),
+    }
+}
+
+/// `notes_publish` or `notes_unpublish` on `conn`, with the API's own code.
+pub(super) async fn change_publication(
+    conn: &mut PgConnection,
+    by: &Publisher<'_>,
+    name: &str,
+    args: &Map<String, Value>,
+) -> Result<(Value, Events), ApiError> {
+    let id = args.get("id").map(params::to_s).unwrap_or_default();
+    let keys: &[&str] = if name == "notes_publish" {
+        &[
+            "confirm",
+            "display",
+            "password",
+            "expires_at",
+            "slug",
+            "domain_id",
+        ]
+    } else {
+        &["confirm_takedown"]
+    };
+    let sent = Params(
+        args.iter()
+            .filter(|(key, _)| keys.contains(&key.as_str()))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+    );
+    if name == "notes_publish" {
+        publications::publish(conn, by, &id, &sent, false).await
+    } else {
+        publications::take_down(conn, by, &id, &sent).await
+    }
+}
+
+/// An event's id, ciphertext and key version, sealed by the app when the
+/// user accepted an events_create on an encrypted calendar.
+pub(super) struct SealedEvent {
+    pub(super) id: Uuid,
+    pub(super) ciphertext: String,
+    pub(super) key_version: i32,
+}
+
+/// `CalendarEvent.sealed_fields`.
+pub(super) const SEALED_EVENT_FIELDS: &[&str] =
+    &["title", "location", "meeting_url", "record_refs"];
+
+/// `run(name, args, sealed:)` of an events_create: the event keeps its
+/// times and tags, and its text is the app's ciphertext.
+pub(super) async fn create_sealed_event(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    writes: &mut Writes,
+    args: &Map<String, Value>,
+    sealed: &SealedEvent,
+) -> Result<Reply, ApiError> {
+    let mut args = args.clone();
+    for field in SEALED_EVENT_FIELDS {
+        args.remove(*field);
+    }
+    let created = async {
+        let params = event_params(ws, &args)?;
+        calendar::create_sealed_event(
+            conn,
+            &mut writes.changes,
+            ws.account_id,
+            ws.zone,
+            &params,
+            (sealed.id, sealed.ciphertext.clone(), sealed.key_version),
+        )
+        .await
+    };
+    reply(created.await)
+}
+
+/// `event_attrs`.
+fn event_params(ws: &Ws, args: &Map<String, Value>) -> Result<Params, ApiError> {
+    let mut attrs = Map::new();
+    for key in ["title", "all_day", "location", "meeting_url"] {
+        if let Some(value) = args.get(key) {
+            attrs.insert(key.into(), value.clone());
+        }
+    }
+    for key in ["starts_at", "ends_at"] {
+        if present(args, key) {
+            let value = text(args, key);
+            if time::parse_time(&value, ws.zone).is_none() {
+                return Err(refused(&format!("{key} is not a time")));
+            }
+            attrs.insert(key.into(), Value::String(value));
+        }
+    }
+    if args.contains_key("tags") {
+        attrs.insert("tag_names".into(), tag_names(args));
+    }
+    if args.contains_key("record_refs") {
+        let refs = array(args.get("record_refs"))
+            .iter()
+            .map(|r| Value::String(params::to_s(r)))
+            .collect();
+        attrs.insert("record_refs".into(), Value::Array(refs));
+    }
+    Ok(Params(attrs))
+}
+
+/// A tool's result as its answer, or a 4xx refusal as its failure. The
+/// API's `locked` flag is left out, as `ExtensionRecord::Locked` has none.
+pub(super) fn reply(result: Result<Value, ApiError>) -> Result<Reply, ApiError> {
+    match result {
+        Ok(data) => Ok(answer(data)),
+        Err(error) if error.status().is_client_error() => {
+            let mut details = error.body().as_object().cloned().unwrap_or_default();
+            let message = details
+                .remove("error")
+                .map(|e| params::to_s(&e))
+                .unwrap_or_default();
+            details.remove("locked");
+            Ok(failure(&message, details))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// JSON for the model to read: compact, and without null fields, which
+/// every later turn would read again.
+pub(super) fn compact(data: &Value) -> String {
+    serde_json::to_string(&without_nulls(data)).unwrap_or_default()
+}
+
+/// What the agent's model reads of a reply: a JSON answer without its nulls.
+pub(super) fn for_model(reply: Reply) -> (String, bool) {
+    if reply.error {
+        return (reply.text, true);
+    }
+    match serde_json::from_str::<Value>(&reply.text) {
+        Ok(data) => (compact(&data), false),
+        Err(_) => (reply.text, false),
+    }
+}
+
+fn without_nulls(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .filter(|(_, v)| !v.is_null())
+                .map(|(k, v)| (k.clone(), without_nulls(v)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(without_nulls).collect()),
+        other => other.clone(),
+    }
+}
+
+/// `answer`: the result as JSON text, and as an object. MCP clients expect
+/// the text to be the object as is, nulls included.
+fn answer(data: Value) -> Reply {
+    let text = serde_json::to_string(&data).unwrap_or_default();
+    let structured = if data.is_object() {
+        data
+    } else {
+        json!({ "items": data })
+    };
+    Reply {
+        text,
+        structured: Some(structured),
+        error: false,
+    }
+}
+
+/// `failure`: the message, and the details as pretty JSON.
+pub(super) fn failure(message: &str, details: Map<String, Value>) -> Reply {
+    let text = if details.is_empty() {
+        message.to_string()
+    } else {
+        format!(
+            "{message}\n{}",
+            serde_json::to_string(&Value::Object(details)).unwrap_or_default()
+        )
+    };
+    Reply {
+        text,
+        structured: None,
+        error: true,
+    }
+}
+
+fn refused(message: &str) -> ApiError {
+    ApiError::new(axum::http::StatusCode::UNPROCESSABLE_ENTITY, message)
+}
+
+/// `value.to_i`.
+pub(super) fn to_i(value: &Value) -> i64 {
+    match value {
+        Value::Number(n) => n
+            .as_i64()
+            .or_else(|| n.as_f64().map(|f| f as i64))
+            .unwrap_or(0),
+        Value::String(s) => {
+            let s = s.trim_start();
+            let (sign, digits) = match s.strip_prefix('-') {
+                Some(rest) => (-1, rest),
+                None => (1, s.strip_prefix('+').unwrap_or(s)),
+            };
+            let digits: String = digits.chars().take_while(char::is_ascii_digit).collect();
+            digits.parse::<i64>().map_or(0, |n| sign * n)
+        }
+        _ => 0,
+    }
+}
+
+fn arg<'a>(args: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
+    args.get(key).filter(|v| !v.is_null())
+}
+
+fn present(args: &Map<String, Value>, key: &str) -> bool {
+    args.get(key).is_some_and(params::present)
+}
+
+fn text(args: &Map<String, Value>, key: &str) -> String {
+    args.get(key).map(params::to_s).unwrap_or_default()
+}
+
+/// `Array(value)`.
+fn array(value: Option<&Value>) -> Vec<Value> {
+    match value {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => items.clone(),
+        Some(other) => vec![other.clone()],
+    }
+}
+
+/// `Array(args[:tags]).join(",")`.
+fn tag_names(args: &Map<String, Value>) -> Value {
+    Value::String(
+        array(args.get("tags"))
+            .iter()
+            .map(params::to_s)
+            .collect::<Vec<_>>()
+            .join(","),
+    )
+}
+
+/// The id of a record of the workspace, or not found.
+pub(super) async fn find_id(
+    conn: &mut PgConnection,
+    table: &'static str,
+    account: Uuid,
+    id: &str,
+) -> Result<Uuid, ApiError> {
+    let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
+    sqlx::query_scalar(&format!(
+        "SELECT id FROM {table} WHERE account_id = $1 AND id = $2"
+    ))
+    .bind(account)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(ApiError::not_found)
+}
+
+/// Records of one type as the API answers them, in the order of `ids`.
+pub(super) async fn serialized(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    record_type: &str,
+    ids: &[Uuid],
+) -> Result<Vec<Value>, ApiError> {
+    let mut found: HashMap<Uuid, Value> = records::by_ids(conn, ws, record_type, ids)
+        .await?
+        .unwrap_or_default();
+    Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
+}
+
+/// One record as the API answers it, or not found.
+pub(super) async fn one(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    record_type: &str,
+    id: Uuid,
+) -> Result<Value, ApiError> {
+    serialized(conn, ws, record_type, &[id])
+        .await?
+        .pop()
+        .ok_or_else(ApiError::not_found)
+}
+
+/// `serialize(page).except(:body, :ciphertext)`.
+fn without_body(mut page: Value) -> Value {
+    if let Some(fields) = page.as_object_mut() {
+        fields.remove("body");
+        fields.remove("ciphertext");
+    }
+    page
+}
+
+/// `Page.matching` without a key ring: active pages whose title or body
+/// holds the query, newest first.
+async fn matching(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    query: &str,
+    limit: i64,
+) -> Result<Vec<Value>, ApiError> {
+    let pattern = format!("%{}%", like_escape(params::strip(query)));
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM pages WHERE account_id = $1 AND archived_at IS NULL \
+         AND (title ILIKE $2 OR body ILIKE $2) ORDER BY updated_at DESC LIMIT $3",
+    )
+    .bind(ws.account_id)
+    .bind(pattern)
+    .bind(limit)
+    .fetch_all(&mut *conn)
+    .await?;
+    let pages = serialized(conn, ws, "Page", &ids).await?;
+    Ok(pages.into_iter().map(without_body).collect())
+}
+
+async fn result(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    writes: &mut Writes,
+    name: &str,
+    args: &Map<String, Value>,
+) -> Result<Value, ApiError> {
+    let account = ws.account_id;
+    let id = text(args, "id");
+    Ok(match name {
+        "notes_list" => {
+            let limit = arg(args, "limit").map_or(50, to_i).clamp(1, 200);
+            if present(args, "query") {
+                Value::Array(matching(conn, ws, &text(args, "query"), limit).await?)
+            } else {
+                let ids: Vec<Uuid> = sqlx::query_scalar(
+                    "SELECT id FROM pages WHERE account_id = $1 AND archived_at IS NULL \
+                     ORDER BY updated_at DESC LIMIT $2",
+                )
+                .bind(account)
+                .bind(limit)
+                .fetch_all(&mut *conn)
+                .await?;
+                let pages = serialized(conn, ws, "Page", &ids).await?;
+                Value::Array(pages.into_iter().map(without_body).collect())
+            }
+        }
+        "notes_get" => {
+            let page = find_id(conn, "pages", account, &id).await?;
+            one(conn, ws, "Page", page).await?
+        }
+        "notes_create" | "notes_update" => {
+            let mut attrs = Map::new();
+            for key in ["title", "body"] {
+                if let Some(value) = args.get(key) {
+                    attrs.insert(key.into(), value.clone());
+                }
+            }
+            if present(args, "parent_id") {
+                let parent = find_id(conn, "pages", account, &text(args, "parent_id")).await?;
+                attrs.insert("parent_id".into(), json!(parent.to_string()));
+            }
+            if args.contains_key("tags") {
+                attrs.insert("tag_names".into(), tag_names(args));
+            }
+            let target = if name == "notes_update" {
+                Some(find_id(conn, "pages", account, &id).await?.to_string())
+            } else {
+                None
+            };
+            let page = save_page(
+                conn,
+                account,
+                &mut writes.changes,
+                None,
+                target.as_deref(),
+                &Params(attrs),
+            )
+            .await?;
+            one(conn, ws, "Page", page).await?
+        }
+        "notes_move" => {
+            let page = find_id(conn, "pages", account, &id).await?;
+            let parent = if present(args, "parent_id") {
+                json!(
+                    find_id(conn, "pages", account, &text(args, "parent_id"))
+                        .await?
+                        .to_string()
+                )
+            } else {
+                Value::Null
+            };
+            let mut attrs = Map::new();
+            attrs.insert("parent_id".into(), parent);
+            if let Some(position) = args
+                .get("position")
+                .filter(|p| !matches!(p, Value::Null | Value::Bool(false)))
+            {
+                attrs.insert("position".into(), position.clone());
+            }
+            let page = save_page(
+                conn,
+                account,
+                &mut writes.changes,
+                None,
+                Some(&page.to_string()),
+                &Params(attrs),
+            )
+            .await?;
+            without_body(one(conn, ws, "Page", page).await?)
+        }
+        "notes_archive" => {
+            let (page, taken_down) =
+                archive_page(conn, account, &mut writes.changes, None, &id, false).await?;
+            if taken_down {
+                writes.announce.push(page);
+            }
+            without_body(one(conn, ws, "Page", page).await?)
+        }
+        "events_list" => {
+            let day = |key: &str| -> Result<Option<chrono::NaiveDate>, ApiError> {
+                if !present(args, key) {
+                    return Ok(None);
+                }
+                time::parse_date(&text(args, key))
+                    .map(Some)
+                    .ok_or_else(|| refused("invalid date"))
+            };
+            let from = day("from")?.unwrap_or_else(|| time::today(ws.zone));
+            let to = match day("to")? {
+                Some(to) => to,
+                None => from + Days::new(13),
+            };
+            let start = time::local(ws.zone, from.and_time(NaiveTime::MIN));
+            let end = time::local(ws.zone, (to + Days::new(1)).and_time(NaiveTime::MIN));
+            Value::Array(calendar::occurring_json(conn, account, start, end, ws.zone, 500).await?)
+        }
+        "events_create" | "events_update" => {
+            let params = event_params(ws, args)?;
+            if name == "events_create" {
+                calendar::create_event(conn, &mut writes.changes, account, ws.zone, &params, None)
+                    .await?
+            } else {
+                calendar::update_event(conn, &mut writes.changes, account, ws.zone, &id, &params)
+                    .await?
+            }
+        }
+        "events_delete" => {
+            calendar::destroy_event(conn, &mut writes.changes, account, ws.zone, &id).await?
+        }
+        "tasks_list" => {
+            let status = present(args, "status").then(|| text(args, "status"));
+            let range = if present(args, "date") {
+                let date =
+                    time::parse_date(&text(args, "date")).ok_or_else(|| refused("invalid date"))?;
+                Some(tasks::day_range(date, ws.zone))
+            } else {
+                None
+            };
+            let rows = sqlx::query(&format!(
+                "SELECT {} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
+                 AND ($2::text IS NULL OR status = $2) \
+                 AND ($3::timestamp IS NULL OR scheduled_at BETWEEN $3 AND $4) \
+                 ORDER BY position, created_at LIMIT $5",
+                tasks::COLUMNS
+            ))
+            .bind(account)
+            .bind(status)
+            .bind(range.map(|r| r.0))
+            .bind(range.map(|r| r.1))
+            .bind(arg(args, "limit").map_or(50, to_i).clamp(1, 200))
+            .fetch_all(&mut *conn)
+            .await?;
+            task_values(conn, ws, &tasks::rows(&rows)?).await?
+        }
+        "tasks_get" => {
+            let task = tasks::find(conn, ws, &id).await?;
+            let rows = sqlx::query(&format!(
+                "SELECT {} FROM tasks WHERE parent_id = $1 ORDER BY position, created_at",
+                tasks::COLUMNS
+            ))
+            .bind(task.id)
+            .fetch_all(&mut *conn)
+            .await?;
+            let subtasks = task_values(conn, ws, &tasks::rows(&rows)?).await?;
+            let mut body = task_values(conn, ws, std::slice::from_ref(&task)).await?;
+            let mut body = body
+                .as_array_mut()
+                .and_then(|a| a.pop())
+                .unwrap_or_default();
+            if let Some(fields) = body.as_object_mut() {
+                fields.insert("subtasks".into(), subtasks);
+            }
+            body
+        }
+        "tasks_create" | "tasks_update" => {
+            let params = task_params(args);
+            let task = if name == "tasks_create" {
+                let mut task = tasks::Stored::new();
+                let tag_names = task.assign(&params, conn, ws).await?;
+                tasks::insert(conn, &mut writes.changes, ws, task, tag_names).await?
+            } else {
+                let before = tasks::find(conn, ws, &id).await?;
+                let mut task = before.clone();
+                let tag_names = task.assign(&params, conn, ws).await?;
+                tasks::save(conn, &mut writes.changes, ws, &before, task, tag_names).await?
+            };
+            one(conn, ws, "Task", task.id).await?
+        }
+        "tasks_complete" | "tasks_reopen" => {
+            let before = tasks::find(conn, ws, &id).await?;
+            let task = if name == "tasks_complete" {
+                tasks::complete_task(conn, &mut writes.changes, ws, &before).await?
+            } else {
+                tasks::reopen_task(conn, &mut writes.changes, ws, &before).await?
+            };
+            one(conn, ws, "Task", task.id).await?
+        }
+        "routines_list" => {
+            let ids: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM routines WHERE account_id = $1 AND archived_at IS NULL \
+                 ORDER BY position, created_at",
+            )
+            .bind(account)
+            .fetch_all(&mut *conn)
+            .await?;
+            Value::Array(serialized(conn, ws, "Routine", &ids).await?)
+        }
+        "routines_get" => {
+            let routine = find_id(conn, "routines", account, &id).await?;
+            let running = routines::running_run(conn, routine).await?;
+            let mut body = one(conn, ws, "Routine", routine).await?;
+            if let Some(fields) = body.as_object_mut() {
+                fields.insert(
+                    "running_run_id".into(),
+                    running.map_or(Value::Null, |r| json!(r.to_string())),
+                );
+            }
+            body
+        }
+        "routines_start" => {
+            let routine = find_id(conn, "routines", account, &id).await?;
+            let run = match routines::running_run(conn, routine).await? {
+                Some(run) => run,
+                None => {
+                    let finish_by = present(args, "finish_by")
+                        .then(|| routines::moment(&text(args, "finish_by"), ws.zone))
+                        .flatten();
+                    routines::start(conn, &mut writes.changes, account, routine, finish_by).await?
+                }
+            };
+            one(conn, ws, "RoutineRun", run).await?
+        }
+        "search" => search(conn, ws, &text(args, "query"), |_| true).await?,
+        _ => return Err(ApiError::not_found()),
+    })
+}
+
+async fn task_values(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    stored: &[tasks::Stored],
+) -> Result<Value, ApiError> {
+    Ok(json!(tasks::serialize(conn, ws, stored).await?))
+}
+
+/// `task_attrs`: the ids it names are looked up in the workspace.
+fn task_params(args: &Map<String, Value>) -> Params {
+    let mut attrs = Map::new();
+    for key in [
+        "title",
+        "notes",
+        "priority",
+        "due_on",
+        "scheduled_at",
+        "duration_minutes",
+    ] {
+        if let Some(value) = args.get(key) {
+            attrs.insert(key.into(), value.clone());
+        }
+    }
+    for key in ["project_id", "page_id", "parent_id"] {
+        if present(args, key) {
+            attrs.insert(key.into(), Value::String(text(args, key)));
+        }
+    }
+    if args.contains_key("tags") {
+        attrs.insert("tag_names".into(), tag_names(args));
+    }
+    if args.contains_key("record_refs") {
+        let refs = array(args.get("record_refs"))
+            .iter()
+            .map(|r| Value::String(params::to_s(r)))
+            .collect();
+        attrs.insert("record_refs".into(), Value::Array(refs));
+    }
+    Params(attrs)
+}
+
+/// `search`: the families whose read scope `reads` allows; the in-app
+/// assistant reads them all.
+pub(super) async fn search(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    query: &str,
+    reads: impl Fn(&str) -> bool,
+) -> Result<Value, ApiError> {
+    let account = ws.account_id;
+    let pages = if reads("read:notes") {
+        matching(conn, ws, query, 20).await?
+    } else {
+        Vec::new()
+    };
+    let tasks = if reads("read:tasks") {
+        let tasks_pattern = format!("%{}%", like_escape(params::strip(query)));
+        let rows = sqlx::query(&format!(
+            "SELECT {} FROM tasks WHERE account_id = $1 AND (title ILIKE $2 OR notes ILIKE $2) \
+             ORDER BY status ASC, updated_at DESC LIMIT 20",
+            tasks::COLUMNS
+        ))
+        .bind(account)
+        .bind(&tasks_pattern)
+        .fetch_all(&mut *conn)
+        .await?;
+        task_values(conn, ws, &tasks::rows(&rows)?).await?
+    } else {
+        json!([])
+    };
+    let pattern = format!("%{}%", like_escape(query));
+    let projects: Vec<Value> = if reads("read:projects") {
+        let rows = sqlx::query(&format!(
+            "SELECT {} FROM projects WHERE account_id = $1 AND archived_at IS NULL AND name ILIKE $2 \
+             ORDER BY position, created_at",
+            projects::COLUMNS
+        ))
+        .bind(account)
+        .bind(&pattern)
+        .fetch_all(&mut *conn)
+        .await?;
+        rows.iter()
+            .map(|row| Ok(json!(projects::Stored::from(row)?.json(ws.zone))))
+            .collect::<Result<_, sqlx::Error>>()?
+    } else {
+        Vec::new()
+    };
+    let routines = if reads("read:routines") {
+        let ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM routines WHERE account_id = $1 AND archived_at IS NULL AND name ILIKE $2 \
+             ORDER BY position, created_at",
+        )
+        .bind(account)
+        .bind(&pattern)
+        .fetch_all(&mut *conn)
+        .await?;
+        serialized(conn, ws, "Routine", &ids).await?
+    } else {
+        Vec::new()
+    };
+    Ok(json!({
+        "pages": pages,
+        "tasks": tasks,
+        "projects": projects,
+        "routines": routines,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn to_i_reads_numbers_as_ruby_does() {
+        assert_eq!(to_i(&json!(7)), 7);
+        assert_eq!(to_i(&json!(7.9)), 7);
+        assert_eq!(to_i(&json!("12abc")), 12);
+        assert_eq!(to_i(&json!("-3")), -3);
+        assert_eq!(to_i(&json!("abc")), 0);
+        assert_eq!(to_i(&json!(true)), 0);
+    }
+
+    #[test]
+    fn the_agent_reads_answers_without_nulls() {
+        let reply = answer(json!([{ "id": "a", "due_on": null, "tags": [] }]));
+        assert!(reply.text.contains("null"));
+        assert_eq!(
+            for_model(reply),
+            (r#"[{"id":"a","tags":[]}]"#.to_string(), false)
+        );
+    }
+
+    #[test]
+    fn a_failure_lists_its_details_under_the_message() {
+        let mut details = Map::new();
+        details.insert("publications".into(), json!(["a"]));
+        let reply = failure("published", details);
+        assert_eq!(reply.text, "published\n{\"publications\":[\"a\"]}");
+        assert!(reply.error);
+    }
+}

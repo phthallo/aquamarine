@@ -1,0 +1,115 @@
+# Locked records
+
+## Summary
+
+A record is locked on a device that has no key for its collection: the device is not approved, or the key was never shared with it. The device still receives the record as ciphertext. Screens show a placeholder instead of the content, and actions that need the text are refused. Locked state is not stored; it is worked out from the record and this device's keys, so it ends as soon as the device is approved ([approve a device](approve-a-device.md)).
+
+## The simple case
+
+On a new browser the user opens a note in an encrypted workspace. The tree shows "Untitled". The note opens to "This note is end-to-end encrypted and this device has no key for it. Approve this device under Settings, Account key." There is no editor and no source mode.
+
+## The interaction, event by event
+
+```mermaid
+stateDiagram-v2
+    [*] --> Locked: record has no key on this device
+    Locked --> Open: device approved or key shared
+    Open --> Locked: keys dropped (sign-out)
+    Locked --> Locked: edit or action needing text (refused)
+```
+
+### Starting
+
+A locked page has `locked` set, a null body and an empty title. Where it appears:
+
+- **Page tree and links:** "Untitled".
+- **Note screen:** the message above. Edit and Source are blocked.
+- **Reference pill** to a record that cannot be read: "<saved name> cannot be read right now". In an extension's view a record that cannot be read shows as "Unavailable".
+- **Search and wikilinks:** the note has no title or body text on this device, so it matches nothing by text. An empty title may match a search. Not confirmed.
+- **Record links field:** the chip reads "Unavailable".
+- **Settings:** the core collection hint adds "; this device has no key".
+- **Extension collections:** a device with no key cannot read the collection.
+
+### Ending at once
+
+Opening and leaving a locked note changes nothing.
+
+### Becoming extended
+
+Not applicable; nothing is typed.
+
+### While extended
+
+Not applicable.
+
+### Finishing
+
+Actions that need the text throw "This page is end-to-end encrypted and this device has no key for it." with a locked flag, and show as an error note: publishing, duplicating, today's daily note on a locked note, importing over one. A write refused with a locked 403 from the server (encryption turned on elsewhere) reloads keys and retries once ([records and sync](../foundations/records-and-sync.md)). A rename from the tree or the editor of a locked note is refused for the same reason ([rename a page](../notes/rename-a-page.md)).
+
+## Modifiers
+
+| Variant | Set at the start | Changed while extended |
+|---|---|---|
+| Device not approved | All encrypted records locked. | Approval unlocks them on the next key load. |
+| Key for pages only | Extension records still locked. | No effect. |
+| Web app | Same placeholders. | No effect. |
+| Narrow window | Same. | No effect. |
+| Member | Locked until shared. | No effect. |
+| Note open in a tab when keys drop | Shows the message. | No effect. |
+
+## Cancel and interrupt
+
+| Event | Before extended | While extended |
+|---|---|---|
+| Escape | No effect. | No effect. |
+| Click outside | No effect. | No effect. |
+| Navigate away | Leaves the message. | Same. |
+| Switch workspace | Other workspace's keys apply. | Same. |
+| Window hidden or closed | Nothing to keep. | Same. |
+| Server unreachable | Placeholder stays; ciphertext on device. | Same. |
+| Signed out | Keys are dropped; every encrypted record is locked until sign-in. | Same. |
+| Key unavailable | This is the state. | Same. |
+| Changed elsewhere | An approval elsewhere unlocks on the next key load. | Same. |
+| Deleted elsewhere | "This page was deleted." | Same. |
+| Input changes | No effect. | No effect. |
+
+## Interactions with other systems
+
+**Permissions.** Locking is by key, not role.
+
+**Encryption.** Owned here for what each screen shows; the server side is in the [privacy model](../../privacy-model.md).
+
+**Offline and sync.** Ciphertext syncs as usual.
+
+**Other devices and members.** The same record is readable on a device with the key.
+
+**History and undo.** None.
+
+**Containers.** A locked page stays in its place in the tree.
+
+**Archived and locked state.** Owned here.
+
+**Workspace folder.** Locked notes cannot be written as readable files. Not confirmed.
+
+**Publishing.** Refused on a locked page.
+
+**Extensions.** A host call to an encrypted collection without a key fails. Extensions never see which note refers to a record.
+
+**AI and MCP.** A key token reads only collections it carries keys for.
+
+**Notifications and webhooks.** Not confirmed.
+
+**Preferences.** None.
+
+## Edge cases
+
+- A locked note can be moved or dragged in the tree where the feature allows; text changes are refused.
+- The code comment at `clients/app/src/screens/pages.tsx:164` says a locked note can be renamed; it cannot.
+
+## Open questions and verification
+
+- **Looks like a bug (medium): rename of a locked note is refused.** Already listed in the [rename a page](../notes/rename-a-page.md#open-questions-and-verification) pilot.
+- Whether search matches locked notes by an empty title: Not confirmed (`clients/app/src/store.ts`, search over this device).
+- Kept tests (`clients/app/test/extensions.test.tsx`): "cannot read an encrypted collection on a device that holds no key for it", "keeps a body it has no key for locked, and sends no plain text in its place", "shows a reference whose record cannot be read as not available".
+
+Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

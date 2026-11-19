@@ -1,0 +1,158 @@
+name: Image
+
+# Builds the Rust server image (docker/server.Dockerfile) and pushes it to
+# ghcr.io, where Coolify pulls it. The production server never compiles.
+on:
+  push:
+    # feat/rust-server until it merges: Coolify runs its sha tag from the cutover on.
+    branches: [ main, feat/rust-server ]
+    # A commit that only bumps the tag Coolify deploys builds nothing.
+    paths: [ 'docker/**', '!docker/coolify.Dockerfile', 'crates/**', 'clients/app/**', '!clients/app/src-tauri/**', 'community/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/image.yml', '.github/actions/rust/**' ]
+  # Pull requests build the image without pushing it.
+  pull_request:
+    paths: [ 'docker/**', '!docker/coolify.Dockerfile', 'crates/**', 'clients/app/**', '!clients/app/src-tauri/**', 'community/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/image.yml', '.github/actions/rust/**' ]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # The client build (clients/app), served at /:account/app. It is cached by
+  # its inputs: the client without the Tauri shell.
+  web:
+    name: Build the web app
+    # feat/rust-server's pushes already build the same commit.
+    if: github.event_name != 'pull_request' || github.head_ref != 'feat/rust-server'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Restore the client build
+        id: dist
+        uses: actions/cache@v4
+        with:
+          path: clients/app/dist
+          key: client-dist-${{ hashFiles('clients/app/**', '!clients/app/src-tauri/**', '!clients/app/node_modules/**', '!clients/app/dist/**') }}
+
+      - name: Set up pnpm
+        if: steps.dist.outputs.cache-hit != 'true'
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Set up Node
+        if: steps.dist.outputs.cache-hit != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: clients/app/pnpm-lock.yaml
+
+      # A cached build keeps the commit it was built at in dist/version.json,
+      # which GET /version reports as web_commit.
+      - name: Build the client
+        if: steps.dist.outputs.cache-hit != 'true'
+        working-directory: clients/app
+        env:
+          AQUAMARINE_GIT_SHA: ${{ github.sha }}
+        run: |
+          pnpm install --frozen-lockfile
+          AQUAMARINE_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) pnpm build
+
+      - name: Upload the client build
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: clients/app/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  server:
+    name: Build the server
+    if: github.event_name != 'pull_request' || github.head_ref != 'feat/rust-server'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust
+        with:
+          cache-key: image-server
+
+      - name: Build the server
+        env:
+          CARGO_INCREMENTAL: "0"
+          AQUAMARINE_GIT_SHA: ${{ github.sha }}
+        run: AQUAMARINE_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) cargo build --release --locked -p aquamarine-server --bin aquamarine-server
+
+      - name: Upload the server
+        uses: actions/upload-artifact@v4
+        with:
+          name: server
+          path: target/release/aquamarine-server
+          if-no-files-found: error
+          retention-days: 1
+
+  image:
+    name: Build and push the server image
+    needs: [ web, server ]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/phthallo/aquamarine
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Download the web build
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: ci-out/web-dist
+
+      - name: Download the server
+        uses: actions/download-artifact@v4
+        with:
+          name: server
+          path: ci-out
+
+      # Artifacts do not keep file modes.
+      - name: Make the server executable
+        run: chmod 755 ci-out/aquamarine-server
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to ghcr.io
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/server.Dockerfile
+          build-args: BIN_SOURCE=prebuilt
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          # A manual run from another branch pushes only its sha tag.
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ github.ref == 'refs/heads/main' && format('{0}:latest', env.IMAGE) || '' }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

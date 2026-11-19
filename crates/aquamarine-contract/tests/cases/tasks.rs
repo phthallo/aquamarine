@@ -1,0 +1,462 @@
+//! /tasks, /captures and /parse.
+use aquamarine_contract::{Env, Outcome, Workspace};
+use serde_json::{Value, json};
+
+use super::{Case, case, today};
+
+pub const CASES: &[Case] = &[
+    case("tasks/create", create),
+    case("tasks/update", update),
+    case("tasks/pause-and-resume", pause_resume),
+    case("tasks/complete-and-reopen", complete_reopen),
+    case("tasks/unschedule", unschedule),
+    case("tasks/reorder", reorder),
+    case("tasks/autoplan", autoplan),
+    case("tasks/autoplan-preview", autoplan_preview),
+    case("tasks/autoplan-apply-times", autoplan_apply_times),
+    case("tasks/show-and-destroy", show_destroy),
+    case("tasks/index", index),
+    case("tasks/index-by-reference", index_reference),
+    case("tasks/refuse-other-workspaces", other_workspace),
+    case("tasks/change-feed", change_feed),
+    case("tasks/captures-create", capture),
+    case("tasks/captures-bullets", capture_bullets),
+    case("tasks/parse", parse),
+];
+
+fn plant(ws: &Workspace) -> Result<String, String> {
+    let project = ws.create(
+        "/projects",
+        json!({ "name": "Garden", "color": "green", "keyword": "garden" }),
+    )?;
+    ws.create(
+        "/tasks",
+        json!({ "title": "Plant tomatoes", "project_id": project, "priority": 2, "duration_minutes": 45,
+            "scheduled_at": format!("{}T09:00:00Z", today()), "tags": ["garden", "outside"], "location": "Allotment" }),
+    )
+}
+
+fn create(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let project = ws.create("/projects", json!({ "name": "Garden" }))?;
+    let resp = ws.post(
+        "/tasks",
+        json!({ "title": "Plant tomatoes", "project_id": project, "priority": 2, "duration_minutes": 45,
+            "scheduled_at": format!("{}T09:00:00Z", today()), "tags": ["garden", "outside"], "location": "Allotment" }),
+    )?;
+    env.expect(&resp, "tasks_create")?;
+    resp.same("/title", json!("Plant tomatoes"))?;
+    resp.same("/project_id", json!(project))?;
+    resp.same("/tags", json!(["garden", "outside"]))?;
+    resp.same("/scheduled_at", json!(format!("{}T09:00:00.000Z", today())))?;
+    let child = ws.post(
+        "/tasks",
+        json!({ "title": "Water", "parent_id": resp.at("/id") }),
+    )?;
+    child.status(201)?;
+    child.same("/parent_id", resp.at("/id").clone())?;
+    ws.post(
+        "/tasks",
+        json!({ "title": " ", "priority": 7, "duration_minutes": 0, "recurrence": "yearly",
+            "board_column": 9, "record_refs": ["not a ref"] }),
+    )?
+    .refused(
+        422,
+        "Title can't be blank, Record refs must be at most 20 \"<extension>/<record id>\" links, \
+         Priority is not included in the list, Duration minutes must be in 1..1440, \
+         Recurrence is not included in the list, and Board column is not included in the list",
+    )?;
+    ws.post(
+        "/tasks",
+        json!({ "title": "Twice", "tags": ["Home", "home"] }),
+    )?
+    .refused(422, "Taggings is invalid")
+}
+
+fn update(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ws.create(
+        "/tasks",
+        json!({ "title": "Call the bank", "notes": "About the card" }),
+    )?;
+    let resp = ws.patch(
+        &format!("/tasks/{id}"),
+        json!({ "title": "Call the bank today", "priority": 1, "category": "errand" }),
+    )?;
+    env.expect(&resp, "tasks_update")?;
+    resp.same("/title", json!("Call the bank today"))?;
+    resp.same("/notes", json!("About the card"))?;
+    resp.same("/category", json!("errand"))
+}
+
+fn pause_resume(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = plant(&ws)?;
+    let paused = ws.post(&format!("/tasks/{id}/pause"), json!({}))?;
+    env.expect(&paused, "tasks_pause")?;
+    if paused.at("/paused_at").is_null() {
+        return Err("pause left paused_at empty".into());
+    }
+    let resumed = ws.post(&format!("/tasks/{id}/resume"), json!({}))?;
+    env.expect(&resumed, "tasks_resume")?;
+    resumed.same("/paused_at", Value::Null)
+}
+
+fn complete_reopen(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let yesterday = (today() - chrono::Days::new(1)).to_string();
+    let id = ws.create(
+        "/tasks",
+        json!({ "title": "Mow the lawn", "recurrence": "weekly", "due_on": yesterday, "tags": ["garden"] }),
+    )?;
+    let done = ws.post(&format!("/tasks/{id}/complete"), json!({}))?;
+    env.expect(&done, "tasks_complete")?;
+    done.same("/status", json!("done"))?;
+    // A recurring task leaves its next occurrence, a week on.
+    let next = ws.get("/tasks?status=inbox")?;
+    next.same("/0/title", json!("Mow the lawn"))?;
+    next.same(
+        "/0/due_on",
+        json!((today() + chrono::Days::new(6)).to_string()),
+    )?;
+    next.same("/0/recurrence", json!("weekly"))?;
+    next.same("/0/tags", json!(["garden"]))?;
+    let reopened = ws.post(&format!("/tasks/{id}/reopen"), json!({}))?;
+    env.expect(&reopened, "tasks_reopen")?;
+    if reopened.at("/status") == &json!("done") {
+        return Err("reopen left the task done".into());
+    }
+    Ok(())
+}
+
+fn unschedule(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = plant(&ws)?;
+    let resp = ws.post(&format!("/tasks/{id}/unschedule"), json!({}))?;
+    env.expect(&resp, "tasks_unschedule")?;
+    resp.same("/scheduled_at", Value::Null)
+}
+
+fn reorder(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let a = ws.create("/tasks", json!({ "title": "A" }))?;
+    let b = ws.create("/tasks", json!({ "title": "B" }))?;
+    let resp = ws.post(
+        "/tasks/reorder",
+        json!({ "ids": [b, a], "board_column": 1 }),
+    )?;
+    env.expect(&resp, "tasks_reorder")?;
+    let shown = ws.get(&format!("/tasks/{b}"))?;
+    shown.same("/board_column", json!(1))?;
+    shown.same("/position", json!(0))?;
+    // Moving into the done column completes the task.
+    ws.post("/tasks/reorder", json!({ "ids": [a], "board_column": 3 }))?
+        .status(204)?;
+    let done = ws.get(&format!("/tasks/{a}"))?;
+    done.same("/status", json!("done"))?;
+    if done.at("/completed_at").is_null() {
+        return Err("a move into the done column left completed_at empty".into());
+    }
+    Ok(())
+}
+
+fn autoplan(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.create(
+        "/tasks",
+        json!({ "title": "Call the bank", "duration_minutes": 30 }),
+    )?;
+    let from = today().to_string();
+    let to = (today() + chrono::Days::new(1)).to_string();
+    let resp = ws.post("/tasks/autoplan", json!({ "from": from, "to": to }))?;
+    env.expect(&resp, "tasks_autoplan")?;
+    resp.same("/from", json!(from))?;
+    resp.same("/to", json!(to))
+}
+
+/// A preview saves nothing; applying the ids kept from it saves exactly
+/// those placements, at the times the preview showed.
+fn autoplan_preview(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let first = ws.create(
+        "/tasks",
+        json!({ "title": "Call the bank", "duration_minutes": 30, "priority": 3 }),
+    )?;
+    let second = ws.create(
+        "/tasks",
+        json!({ "title": "Book the dentist", "duration_minutes": 30, "priority": 2 }),
+    )?;
+    let long = ws.create(
+        "/tasks",
+        json!({ "title": "Write the report", "duration_minutes": 600 }),
+    )?;
+    // Two days ahead in any zone, so the plan starts at work start rather
+    // than the current minute.
+    let day = (today() + chrono::Days::new(2)).to_string();
+    let range = json!({ "from": day, "to": day, "preview": true });
+    let preview = ws.post("/tasks/autoplan", range.clone())?;
+    env.expect(&preview, "tasks_autoplan_preview")?;
+    preview.same("/preview", json!(true))?;
+    if preview.pluck("/placements", "id") != vec![json!(first), json!(second)] {
+        return Err(format!("placements: {}", preview.at("/placements")));
+    }
+    preview.same("/unplaced/0/id", json!(long))?;
+    preview.same("/unplaced/0/reason", json!("too_long"))?;
+    for id in [&first, &second] {
+        ws.get(&format!("/tasks/{id}"))?
+            .same("/scheduled_at", Value::Null)?;
+    }
+
+    let mut keep = range;
+    keep["preview"] = json!(false);
+    keep["ids"] = json!([second]);
+    let applied = ws.post("/tasks/autoplan", keep)?;
+    env.expect(&applied, "tasks_autoplan")?;
+    applied.same("/planned", json!(1))?;
+    applied.same("/placements/0", preview.at("/placements/1").clone())?;
+    let kept = ws.get(&format!("/tasks/{second}"))?;
+    kept.same("/status", json!("planned"))?;
+    if time_of(kept.at("/scheduled_at")) != time_of(preview.at("/placements/1/scheduled_at")) {
+        return Err(format!(
+            "saved at {}, previewed at {}",
+            kept.at("/scheduled_at"),
+            preview.at("/placements/1/scheduled_at")
+        ));
+    }
+    ws.get(&format!("/tasks/{first}"))?
+        .same("/scheduled_at", Value::Null)?;
+
+    // Days that are over: nothing planned, nothing listed as left over.
+    let gone = (today() - chrono::Days::new(3)).to_string();
+    let over = ws.post(
+        "/tasks/autoplan",
+        json!({ "from": gone, "to": gone, "preview": true }),
+    )?;
+    env.expect(&over, "tasks_autoplan_preview")?;
+    over.same("/past", json!(true))?;
+    over.same("/placements", json!([]))?;
+    over.same("/unplaced", json!([]))?;
+    preview.same("/past", json!(false))
+}
+
+/// Applying with the preview's placements saves them at the previewed
+/// times even when a fresh plan would shift them; one whose time was taken
+/// meanwhile is planned again and counted in `moved`.
+fn autoplan_apply_times(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let first = ws.create(
+        "/tasks",
+        json!({ "title": "Call the bank", "duration_minutes": 30, "priority": 3 }),
+    )?;
+    let second = ws.create(
+        "/tasks",
+        json!({ "title": "Book the dentist", "duration_minutes": 30, "priority": 2 }),
+    )?;
+    let day = (today() + chrono::Days::new(2)).to_string();
+    let preview = ws.post(
+        "/tasks/autoplan",
+        json!({ "from": day, "to": day, "preview": true }),
+    )?;
+    if preview.pluck("/placements", "id") != vec![json!(first), json!(second)] {
+        return Err(format!("placements: {}", preview.at("/placements")));
+    }
+    let taken = preview.at("/placements/0/scheduled_at").clone();
+    let start = time_of(&taken).ok_or("first placement has no time")?;
+    ws.create(
+        "/calendar_events",
+        json!({ "title": "Standup", "starts_at": taken,
+            "ends_at": (start + chrono::TimeDelta::minutes(30)).to_rfc3339() }),
+    )?;
+    let sent: Vec<Value> = [0, 1]
+        .iter()
+        .map(|i| {
+            json!({ "id": preview.at(&format!("/placements/{i}/id")),
+                "scheduled_at": preview.at(&format!("/placements/{i}/scheduled_at")) })
+        })
+        .collect();
+    let applied = ws.post(
+        "/tasks/autoplan",
+        json!({ "from": day, "to": day, "placements": sent }),
+    )?;
+    env.expect(&applied, "tasks_autoplan")?;
+    applied.same("/planned", json!(2))?;
+    applied.same("/moved", json!(1))?;
+    let kept = ws.get(&format!("/tasks/{second}"))?;
+    if time_of(kept.at("/scheduled_at")) != time_of(preview.at("/placements/1/scheduled_at")) {
+        return Err(format!(
+            "saved at {}, previewed at {}",
+            kept.at("/scheduled_at"),
+            preview.at("/placements/1/scheduled_at")
+        ));
+    }
+    let moved = time_of(ws.get(&format!("/tasks/{first}"))?.at("/scheduled_at"));
+    if moved.is_none() || moved == Some(start) {
+        return Err(format!("first task saved at {moved:?}, its time was taken"));
+    }
+    Ok(())
+}
+
+fn time_of(value: &Value) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+    chrono::DateTime::parse_from_rfc3339(value.as_str()?).ok()
+}
+
+fn show_destroy(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = plant(&ws)?;
+    let child = ws.create("/tasks", json!({ "title": "Buy stakes", "parent_id": id }))?;
+    let resp = ws.get(&format!("/tasks/{id}"))?;
+    env.expect(&resp, "tasks_show")?;
+    resp.same("/location", json!("Allotment"))?;
+    resp.same("/subtasks/0/id", json!(child))?;
+    // Subtasks go with their task.
+    let deleted = ws.delete(&format!("/tasks/{id}"))?;
+    env.expect(&deleted, "tasks_destroy")?;
+    ws.get(&format!("/tasks/{id}"))?.refused(404, "not found")?;
+    ws.get(&format!("/tasks/{child}"))?
+        .refused(404, "not found")
+}
+
+fn index(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    plant(&ws)?;
+    ws.create("/tasks", json!({ "title": "Call the bank" }))?;
+    let resp = ws.get("/tasks")?;
+    env.expect(&resp, "tasks_index")?;
+    let mut titles = resp.pluck("", "title");
+    titles.sort_by_key(|v| v.to_string());
+    if titles != vec![json!("Call the bank"), json!("Plant tomatoes")] {
+        return Err(format!("tasks: {titles:?}"));
+    }
+    let titles = |path: &str| ws.get(path).map(|r| r.pluck("", "title"));
+    if titles("/tasks?status=inbox")? != vec![json!("Call the bank")] {
+        return Err(format!("inbox: {:?}", titles("/tasks?status=inbox")?));
+    }
+    let on_day = format!("/tasks?date={}", today());
+    if titles(&on_day)? != vec![json!("Plant tomatoes")] {
+        return Err(format!("scheduled today: {:?}", titles(&on_day)?));
+    }
+    let tomorrow = format!("/tasks?date={}", today() + chrono::Days::new(1));
+    if !titles(&tomorrow)?.is_empty() {
+        return Err(format!("scheduled tomorrow: {:?}", titles(&tomorrow)?));
+    }
+    Ok(())
+}
+
+fn index_reference(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    // Refs are checked for their form only, so no record is needed.
+    let reference = "people/7f73f511-80dc-46ee-b740-81f42efa8db7";
+    ws.create(
+        "/tasks",
+        json!({ "title": "Call Lee", "record_refs": [reference] }),
+    )?;
+    ws.create("/tasks", json!({ "title": "Call the bank" }))?;
+    let encoded = reference.replace('/', "%2F");
+    let resp = ws.get(&format!("/tasks?reference={encoded}"))?;
+    env.expect(&resp, "tasks_index_reference")?;
+    if resp.pluck("", "title") != vec![json!("Call Lee")] {
+        return Err(format!("tasks: {:?}", resp.pluck("", "title")));
+    }
+    resp.same("/0/record_refs", json!([reference]))
+}
+
+fn other_workspace(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let other = env.workspace()?;
+    let theirs = other.create("/tasks", json!({ "title": "Theirs" }))?;
+    ws.get(&format!("/tasks/{theirs}"))?
+        .refused(404, "not found")?;
+    ws.patch(&format!("/tasks/{theirs}"), json!({ "title": "Hijacked" }))?
+        .refused(404, "not found")?;
+    other
+        .get(&format!("/tasks/{theirs}"))?
+        .same("/title", json!("Theirs"))?;
+    let project = other.create("/projects", json!({ "name": "Their project" }))?;
+    ws.post(
+        "/tasks",
+        json!({ "title": "Sneaky", "project_id": project }),
+    )?
+    .refused(404, "not found")?;
+    ws.get("/tasks")?.same("", json!([]))
+}
+
+/// Every write leaves one row per record in the log `GET /changes` reads.
+fn change_feed(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let made = ws.made(
+        "POST",
+        "/tasks",
+        json!({ "title": "Prune", "tags": ["garden"] }),
+    )?;
+    let id = aquamarine_contract::id_of(&made)?;
+    ws.patch(&format!("/tasks/{id}"), json!({ "title": "Prune roses" }))?
+        .status(200)?;
+    ws.delete(&format!("/tasks/{id}"))?.status(204)?;
+    let rows = |record_type: &str, action: &str| {
+        ws.env.exec(
+            sqlx::query(
+                "SELECT 1 FROM changes WHERE account_id = $1 AND record_type = $2 AND action = $3",
+            )
+            .bind(ws.account_id)
+            .bind(record_type.to_string())
+            .bind(action.to_string()),
+        )
+    };
+    let logged = [
+        ("Task", "created", rows("Task", "created")?),
+        ("Task", "updated", rows("Task", "updated")?),
+        ("Task", "deleted", rows("Task", "deleted")?),
+        ("Tag", "created", rows("Tag", "created")?),
+    ];
+    if logged.iter().any(|(_, _, n)| *n != 1) {
+        return Err(format!("changes logged: {logged:?}"));
+    }
+    Ok(())
+}
+
+fn capture(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let resp = ws.post(
+        "/captures",
+        json!({ "text": "Email Sam tomorrow 3pm #work", "source": "api" }),
+    )?;
+    env.expect(&resp, "captures_create")?;
+    resp.same("/tasks/0/title", json!("Email Sam"))?;
+    let tomorrow = today() + chrono::Days::new(1);
+    resp.same(
+        "/tasks/0/scheduled_at",
+        json!(format!("{tomorrow}T15:00:00.000Z")),
+    )
+}
+
+/// A paste makes one task per bullet, its heading line dropped; blank text
+/// is a missing parameter. Only the status is checked: Rails' test
+/// environment renders that error as an HTML debug page.
+fn capture_bullets(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let resp = ws.post(
+        "/captures",
+        json!({ "text": "Shopping\n- milk\n- eggs 10m\n* bread #home", "source": "android" }),
+    )?;
+    resp.status(201)?;
+    if resp.pluck("/tasks", "title") != vec![json!("milk"), json!("eggs"), json!("bread")] {
+        return Err(format!("titles: {:?}", resp.pluck("/tasks", "title")));
+    }
+    resp.same("/tasks/1/duration_minutes", json!(10))?;
+    resp.same("/tasks/2/tags", json!(["home"]))?;
+    ws.post("/captures", json!({ "text": "  " }))?.status(400)
+}
+
+fn parse(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let resp = ws.post(
+        "/parse",
+        json!({ "text": "Run 5k every monday 7am 30m !2 #health" }),
+    )?;
+    env.expect(&resp, "parses_create")?;
+    resp.same("/recurrence", json!("weekly"))?;
+    resp.same("/duration_minutes", json!(30))?;
+    resp.same("/tags", json!(["health"]))?;
+    // Parsing makes no task.
+    ws.get("/tasks")?.same("", json!([]))
+}

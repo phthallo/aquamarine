@@ -1,10 +1,11 @@
 import type {
-  Answer, AskSettings, Calendar, CalendarEvent, Change, Device, FocusSession, FocusThen,ImportResult, Me, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
+  Answer, AskSettings, Autoplan, Calendar, CalendarEvent, Change, Device, FocusSession, FocusThen,ImportResult, Me, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
   SearchResults, TagUse, Task, Today, Webhook
 } from "./types";
-import type { GithubWebStart, Onboarding, OnboardingStep, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
-import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiWebSearch } from "./types";
+import type { GithubWebStart, Onboarding, OnboardingStep, OnboardingUpdate, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
+import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, NoteComment, NoteCommentData, SuggestionDecision } from "./types";
 import type { Sealing } from "./sealing";
+import { recordRequestFailure, type ServerVersion } from "./diagnostics";
 
 // Plain http only to this machine: anywhere else the token and note text
 // would cross the network unencrypted.
@@ -40,6 +41,8 @@ export class ApiError extends Error {
 
 type Query = Record<string, string>;
 type Fetch = typeof globalThis.fetch;
+
+const PAGE_NOTES = 200;
 
 export interface ApiOptions {
   server: string;
@@ -92,6 +95,7 @@ export class Api {
     if (this.account) headers["X-Aquamarine-Account"] = this.account;
 
     let response: Response;
+    const started = performance.now();
     try {
       response = await this.fetch(url.toString(), {
         method,
@@ -100,9 +104,11 @@ export class Api {
         signal: AbortSignal.timeout(multipart ? 120000 : 20000)
       });
     } catch {
+      recordRequestFailure(method, url.pathname, 0, null, performance.now() - started);
       throw new ApiError(0, `Could not reach ${this.server}`);
     }
     if (response.status >= 400) {
+      recordRequestFailure(method, url.pathname, response.status, response.headers?.get("x-request-id") ?? null, performance.now() - started);
       let data: any = null;
       try { data = JSON.parse(await response.text()); } catch { /* an error page: the status is the message */ }
       const error = new ApiError(response.status, data && typeof data.error === "string" ? data.error : `Request failed (${response.status})`, data);
@@ -134,6 +140,12 @@ export class Api {
 
   // Sign-in
   serverInfo() { return this.get("/server"); }
+  // Outside /api/v1 and without a token.
+  async serverVersion(): Promise<ServerVersion> {
+    const response = await this.fetch(`${this.server}/version`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(20000) });
+    if (!response.ok) throw new ApiError(response.status, `Request failed (${response.status})`);
+    return response.json();
+  }
   requestCode(email: string) { return this.post("/session/code", { email_address: email }); }
   redeemCode(email: string, code: string, deviceName: string) { return this.post<SignInResult>("/session", { email_address: email, code, device_name: deviceName }); }
   githubDeviceCode() { return this.post("/session/github/device"); }
@@ -151,7 +163,7 @@ export class Api {
   createProfile(name: string, timezone: string) { return this.post<SignInResult>("/profile", { name, timezone }); }
   createWorkspace(name: string) { return this.post<Me["accounts"][number]>("/accounts", { name }); }
   acceptInvitation(id: string) { return this.post<Me["accounts"][number]>(`/invitations/${id}/accept`, {}); }
-  declineInvitation(id: string) { return this.send("DELETE", `/invitations/${id}`); }
+  declineInvitation(id: string) { return this.delete(`/invitations/${id}`); }
   // Owner only; every record in the workspace goes with it.
   // Published pages go offline with it, which the caller has confirmed.
   deleteWorkspace(id: string, confirmTakedown = false) {
@@ -162,7 +174,7 @@ export class Api {
   onboarding() { return this.get<Onboarding>("/onboarding"); }
   // `step` saves that step's answers; `at` records the step now shown. A
   // call with only `at` saves nothing else.
-  updateOnboarding(step: OnboardingStep | null, body: { preferences?: Record<string, unknown>; projects?: string[]; starter?: boolean; at?: OnboardingStep }) {
+  updateOnboarding(step: OnboardingStep | null, body: OnboardingUpdate) {
     return this.patch<Onboarding>("/onboarding", { ...(step ? { step } : {}), ...body });
   }
 
@@ -212,7 +224,26 @@ export class Api {
   reorderProjects(ids: string[]) { return this.post("/projects/reorder", { ids }); }
   deleteProject(id: string) { return this.delete(`/projects/${id}`); }
   // Archived pages come too, so the pages screen can restore them.
-  pages() { return this.get<Page[]>("/pages", { archived: "1" }); }
+  // Notes come PAGE_NOTES at a time from `offset`; folders and sections all come on the first page.
+  async pages() {
+    const isNote = (p: Page) => p.kind !== "folder" && p.kind !== "section";
+    const rows: Page[] = [];
+    const seen = new Set<string>();
+    let notes = 0;
+    for (;;) {
+      const page = await this.get<Page[]>("/pages", notes ? { archived: "1", offset: String(notes) } : { archived: "1" });
+      let newNotes = 0;
+      for (const p of page) {
+        if (seen.has(p.id)) continue;
+        seen.add(p.id);
+        rows.push(p);
+        if (isNote(p)) newNotes++;
+      }
+      notes += newNotes;
+      // A server that does not page answers the same notes again.
+      if (page.filter(isNote).length < PAGE_NOTES || newNotes === 0) return rows;
+    }
+  }
   // Notes that refer to an extension's record, "<extension>/<record id>".
   pagesReferring(ref: string) { return this.get<Page[]>("/pages", { reference: ref }); }
   page(id: string) { return this.get<Page>(`/pages/${id}`); }
@@ -230,6 +261,22 @@ export class Api {
     const current = "title" in attrs && "body" in attrs ? {} : await this.page(id);
     return this.patch<Page>(`/pages/${id}`, await this.sealing.page(id, attrs, current, tags));
   }
+  suggestionDecisions(pageId: string) { return this.get<SuggestionDecision[]>(`/pages/${pageId}/suggestion_decisions`); }
+  // The device picks the id, which a sealed decision's ciphertext is bound to.
+  async createSuggestionDecision(pageId: string, row: Pick<SuggestionDecision, "id" | "kind" | "decision" | "data">) {
+    const { data, ...rest } = row;
+    const body = this.sealing && (await this.sealing.encrypts("pages")) ? { ...rest, ...(await this.sealing.wrapped(row.id, data)) } : row;
+    return this.post<SuggestionDecision>(`/pages/${pageId}/suggestion_decisions`, body);
+  }
+  deleteSuggestionDecision(pageId: string, id: string) { return this.delete(`/pages/${pageId}/suggestion_decisions/${id}`); }
+  aiComments(pageId: string) { return this.get<NoteComment[]>(`/pages/${pageId}/ai_comments`); }
+  // The device picks the id, which a sealed answer's ciphertext is bound to.
+  async saveAiComment(pageId: string, id: string, data: NoteCommentData, exists: boolean) {
+    const body = this.sealing && (await this.sealing.encrypts("pages")) ? await this.sealing.wrapped(id, data) : { data };
+    return exists ? this.patch<NoteComment>(`/pages/${pageId}/ai_comments/${id}`, body) : this.post<NoteComment>(`/pages/${pageId}/ai_comments`, { ...body, id });
+  }
+  deleteAiComment(pageId: string, id: string) { return this.delete(`/pages/${pageId}/ai_comments/${id}`); }
+  suggestionDecisionCounts() { return this.get<Record<string, { accepted: number; skipped: number }>>("/suggestion_decisions/counts"); }
   // A published page needs `confirmTakedown`, or the server answers 409.
   archivePage(id: string, confirmTakedown = false) {
     return this.post<Page>(`/pages/${id}/archive`, confirmTakedown ? { confirm_takedown: true } : undefined);
@@ -291,9 +338,10 @@ export class Api {
   // Ids in their new order; with a board column the tasks move into it too.
   reorderTasks(ids: string[], boardColumn?: number) { return this.post("/tasks/reorder", boardColumn == null ? { ids } : { ids, board_column: boardColumn }); }
   // Schedules unscheduled open tasks into the free time of the days from
-  // `from` to `to` (default: today only).
-  autoplan(from?: string, to?: string) {
-    return this.post<{ from: string; to: string; planned: number }>("/tasks/autoplan", { ...(from && { from }), ...(to && { to }) });
+  // `from` to `to` (default: today only). With `preview` nothing is saved;
+  // with `placements` only those tasks are, at those times while free.
+  autoplan(from?: string, to?: string, options: { preview?: boolean; placements?: { id: string; scheduled_at: string }[] } = {}) {
+    return this.post<Autoplan>("/tasks/autoplan", { ...(from && { from }), ...(to && { to }), ...options });
   }
 
   startRun(routineId: string, finishBy?: string | null) { return this.post(`/routines/${routineId}/runs`, finishBy ? { finish_by: finishBy } : {}); }
@@ -383,7 +431,7 @@ export class Api {
 
   // AI, per user
   aiSettings() { return this.get<AiSettings>("/ai/settings"); }
-  updateAiSettings(attrs: { ai_enabled: boolean }) { return this.patch<AiSettings>("/ai/settings", attrs); }
+  updateAiSettings(attrs: { ai_enabled?: boolean; ai_instructions?: string; decision_format?: string; decision_base_url?: string; decision_model?: string; decision_api_key?: string; clear_decision_key?: boolean }) { return this.patch<AiSettings>("/ai/settings", attrs); }
   createAiProvider(attrs: Partial<AiProvider> & { api_key?: string }) { return this.post<AiProvider>("/ai/providers", attrs); }
   // A blank `api_key` keeps the saved one; `clear_key` removes it.
   updateAiProvider(id: string, attrs: Partial<AiProvider> & { api_key?: string; clear_key?: boolean }) { return this.patch<AiProvider>(`/ai/providers/${id}`, attrs); }
@@ -417,7 +465,26 @@ export class Api {
     const { ciphertext, key_version } = await this.sealing!.event(id, { title: "", ...action.arguments });
     return this.post<AiAction>(`/ai/actions/${action.id}/apply`, { sealed: { id, ciphertext, key_version } });
   }
+  // Decides each action in order on the server; one failing leaves the rest decided.
+  async decideAiActions(actions: AiAction[], decision: "accept" | "skip" | "undo") {
+    const sealed: Record<string, { id: string; ciphertext: string; key_version: number }> = {};
+    if (decision === "accept" && actions.some((a) => a.tool === "events_create") && (await this.sealing?.encrypts("calendar_events"))) {
+      for (const action of actions.filter((a) => a.tool === "events_create")) {
+        const id = crypto.randomUUID();
+        const { ciphertext, key_version } = await this.sealing!.event(id, { title: "", ...action.arguments });
+        sealed[action.id] = { id, ciphertext, key_version };
+      }
+    }
+    return this.post<{ results: { id: string; status: number; action?: AiAction; error?: string }[] }>("/ai/actions/batch", {
+      ids: actions.map((a) => a.id), decision, ...(Object.keys(sealed).length ? { sealed } : {})
+    });
+  }
+  editAiAction(id: string, args: Record<string, unknown>) { return this.patch<AiAction>(`/ai/actions/${id}`, { arguments: args }); }
+  aiProposals() { return this.get<AiAction[]>("/ai/actions?status=proposed"); }
   rejectAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/reject`); }
   undoAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/undo`); }
   mcpChanges() { return this.get<AiAction[]>("/ai/actions"); }
+  aiSuggestions(request: AiSuggestionRequest) {
+    return this.post<AiSuggestionAnswer>("/ai/suggestions", request);
+  }
 }

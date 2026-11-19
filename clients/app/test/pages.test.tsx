@@ -1,10 +1,15 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
-import { fakeServer, memoryStorage } from "./fake_server.js";
+import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
+import { askAbout } from "../src/note_comments";
 import { pageScreen, pagesScreen } from "../src/screens/pages";
 import type { Nav } from "../src/screens/shell";
 import { EditorView } from "@codemirror/view";
+import { encryptPages } from "./account_key_fixture";
+import { saveAutonomy, saveSuggestions } from "../src/suggest_setting";
+import type { Autonomy } from "../src/suggest_policy";
+import type { AiSuggestionRequest } from "../src/types";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const q = <T extends HTMLElement = HTMLInputElement>(root: Element, selector: string) => root.querySelector<T>(selector)!;
@@ -13,6 +18,15 @@ const type = (input: HTMLInputElement | HTMLTextAreaElement, value: string) => {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 };
 const nav = { page: vi.fn(), newPage: vi.fn(), replace: vi.fn() } as unknown as Nav;
+// The open suggestion panel, the labels of the buttons it shows, and a
+// click on one by its label, opening More options first when it is there.
+const panel = () => q<HTMLElement>(document.body, ".suggest-menu");
+const shownButtons = () => [...panel().querySelectorAll<HTMLButtonElement>("button")].map((b) => b.textContent || b.getAttribute("aria-label"));
+const choose = (label: string) => {
+  const find = () => [...panel().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label);
+  if (!find()) q<HTMLButtonElement>(panel(), "[aria-label='More options']").click();
+  find()!.click();
+};
 // The editors load lazily, so a switch into edit or source mode waits for one.
 const cycleMode = async (screen: { el: Element; shortcut?: (e: KeyboardEvent) => boolean }) => {
   screen.shortcut!(new KeyboardEvent("keydown", { key: "e", ctrlKey: true }));
@@ -108,6 +122,571 @@ describe("page", () => {
     expect(store.outbox.map((e) => ("attrs" in e ? e.attrs : e.kind))).toEqual([{ title: "Home base", body: "Hi" }]);
     screen.dispose!();
   });
+
+  it("keeps a body that arrives from another device mid-edit as a conflict copy", async () => {
+    const { server, store, screen, el } = await open([{ id: "p1", title: "Home", body: "Hi", updated_at: "2026-11-01T10:00:00Z" }], "p1");
+    await cycleMode(screen);
+    await cycleMode(screen);
+    typeSource(el, "Hi from here");
+    const theirs = { ...server.state.pages.find((p: { id: string }) => p.id === "p1"), body: "Hi from there", updated_at: "2026-11-03T12:00:00Z" };
+    server.state.pages = [theirs];
+    server.change("Page", theirs);
+    await store.sync();
+    screen.dispose!();
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+    expect(server.state.pages.map((p: { title: string; body: string }) => [p.title, p.body])).toEqual([["Home", "Hi from here"], ["Home (conflict copy)", "Hi from there"]]);
+  });
+
+  it("underlines a known note's name outside code and links in both editors, and its menu writes the link", async () => {
+    const body = "Met Ada Lovelace. See `Ada Lovelace` and [[Ada Lovelace]].\n\nThe party was on december 4th last year.\n";
+    const { screen, el } = await open([
+      { id: "p1", title: "Trip", body, updated_at: "2026-11-01T10:00:00Z" },
+      { id: "p2", title: "Ada Lovelace", body: "", updated_at: "2026-11-01T10:00:00Z" }
+    ], "p1");
+    // jsdom does no layout; Link scrolls the rich editor to its selection.
+    Range.prototype.getClientRects ??= () => [new DOMRect(10, 10, 1, 16)] as unknown as DOMRectList;
+    Range.prototype.getBoundingClientRect ??= () => new DOMRect(10, 10, 1, 16);
+    const marks = (host: string) => [...el.querySelectorAll(`${host} .suggest`)].map((s) => s.textContent);
+    const unchecked = (host: string) => [...el.querySelectorAll(`${host} [spellcheck="false"]`)].map((s) => s.textContent);
+    const pick = (host: string) => {
+      q<HTMLElement>(el, `${host} .suggest`).click();
+      choose("Link");
+    };
+
+    await cycleMode(screen);
+    await vi.waitFor(() => expect(marks(".rich-host")).toEqual(["Ada Lovelace"]));
+    // The underline is the only mark on the words, not the spell checker's too.
+    expect(q<HTMLElement>(el, ".rich-host .suggest").getAttribute("spellcheck")).toBe("false");
+    // A day phrase is left out of spell checking without a suggestion on it.
+    expect(unchecked(".rich-host")).toEqual(["Ada Lovelace", "december 4th"]);
+    q<HTMLElement>(el, ".rich-host .suggest").click();
+    expect(q<HTMLElement>(panel(), "[role=group]").getAttribute("aria-label")).toBe("Ada Lovelace");
+    expect(shownButtons()).toEqual(["Link", "Dismiss", "More options"]);
+    q<HTMLButtonElement>(panel(), "[aria-label='More options']").click();
+    expect(shownButtons().slice(3)).toEqual(["Open", "Find related"]);
+    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    q<HTMLElement>(el, ".rich-host .ProseMirror").dispatchEvent(escape);
+    expect(escape.defaultPrevented).toBe(true);
+    expect(document.querySelector(".suggest-menu")).toBeNull();
+    pick(".rich-host");
+
+    await cycleMode(screen);
+    expect(source(el).state.doc.toString()).toBe("Met [[Ada Lovelace]]. See `Ada Lovelace` and [[Ada Lovelace]].\n\nThe party was on december 4th last year.\n");
+    await vi.waitFor(() => expect(unchecked(".source-host")).toContain("december 4th"));
+    typeSource(el, "See Ada Lovelace again.\n");
+    await vi.waitFor(() => expect(marks(".source-host")).toEqual(["Ada Lovelace"]));
+    expect(q<HTMLElement>(el, ".source-host .suggest").getAttribute("spellcheck")).toBe("false");
+    const press = (key: string, altKey = false) => source(el).contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key, altKey, bubbles: true, cancelable: true }));
+    source(el).dispatch({ selection: { anchor: 6 } });
+    press("Enter", true);
+    expect(shownButtons()[0]).toBe("Link");
+    press("Enter");
+    expect(source(el).state.doc.toString()).toBe("See [[Ada Lovelace]] again.\n");
+    screen.dispose!();
+  });
+
+  it("stores a dismissal on the server, and a note opened elsewhere leaves that suggestion out", async () => {
+    const pages = [
+      { id: "p8", title: "Trip", body: "Met Ada Lovelace.\n", updated_at: "2026-11-01T10:00:00Z" },
+      { id: "p9", title: "Plans", body: "Call Ada Lovelace.\n", updated_at: "2026-11-01T10:00:00Z" },
+      { id: "p2", title: "Ada Lovelace", body: "", updated_at: "2026-11-01T10:00:00Z" }
+    ];
+    const server = fakeServer({ pages });
+    const device = async (id: string) => {
+      const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+      await store.refresh();
+      const screen = pageScreen(store, nav, id);
+      document.body.append(screen.el);
+      await cycleMode(screen);
+      return Object.assign(screen, { store });
+    };
+    const marks = (el: Element) => [...el.querySelectorAll(".rich-host .suggest")].map((s) => s.textContent);
+    const first = await device("p8");
+    await vi.waitFor(() => expect(marks(first.el)).toEqual(["Ada Lovelace"]));
+    q<HTMLElement>(first.el, ".rich-host .suggest").click();
+    choose("Dismiss");
+    await vi.waitFor(() => expect(server.state.decisions).toHaveLength(1));
+    const [dismissal] = server.state.decisions;
+    expect(dismissal).toMatchObject({ page_id: "p8", kind: "link", decision: "dismissed", data: { text: "Ada Lovelace" } });
+    await wait(50);
+    expect(marks(first.el)).toEqual([]);
+    // Show again, from the note's suggestion history.
+    const press = (el: Element) => el.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 }));
+    press(q(first.el, "[aria-label='Note options']"));
+    const history = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent === "Suggestion history")!);
+    history.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    const again = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent?.includes("Show again"))!);
+    expect(again.textContent).toBe("Dismissed Ada LovelaceShow again");
+    again.focus();
+    again.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await vi.waitFor(() => expect(marks(first.el)).toEqual(["Ada Lovelace"]));
+    await vi.waitFor(() => expect(server.state.requests.some((r: { method: string; path: string }) => r.method === "DELETE" && r.path === `/pages/p8/suggestion_decisions/${dismissal.id}`)).toBe(true));
+    first.dispose!();
+    // The same words dismissed in another note, as another device left them.
+    server.state.decisions.push({ ...dismissal, id: "d2", page_id: "p9" });
+    const second = await device("p9");
+    await wait(100);
+    expect(marks(second.el)).toEqual([]);
+    second.dispose!();
+  });
+
+  it("keeps an answer about words in the note on the server, beside those words, until it is dismissed", async () => {
+    Range.prototype.getClientRects ??= () => [new DOMRect(10, 10, 1, 16)] as unknown as DOMRectList;
+    Range.prototype.getBoundingClientRect ??= () => new DOMRect(10, 10, 1, 16);
+    const server = fakeServer({ pages: [{ id: "p1", title: "Trip", body: "Book the ferry to Hydra.\n", updated_at: "2026-11-01T10:00:00Z" }] });
+    server.me.user.ai_enabled = true;
+    const ai = fakeAi(server, [], { reply: "About two hours." });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
+    await store.refresh();
+    const screen = pageScreen(store, nav, "p1");
+    document.body.append(screen.el);
+    await cycleMode(screen);
+
+    expect(await askAbout(store, "p1", "ferry to Hydra", "How long is the crossing?")).toBe(true);
+    await vi.waitFor(() => expect(server.state.comments[0].data).toMatchObject({ quote: "ferry to Hydra", question: "How long is the crossing?", answer: "About two hours." }), { timeout: 3000 });
+    expect(ai.requests.find((r) => r.path === "/ai/runs")!.body).toMatchObject({ prompt: "How long is the crossing?", context: { selection: "ferry to Hydra", page_id: "p1" } });
+    screen.dispose!();
+
+    // Another session reads it back from the server.
+    const again = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a2" }), { fetch: ai.fetch });
+    await again.refresh();
+    const reopened = pageScreen(again, nav, "p1");
+    document.body.append(reopened.el);
+    await cycleMode(reopened);
+    const row = await vi.waitFor(() => q<HTMLButtonElement>(reopened.el, ".sg-row[aria-label='How long is the crossing?']") ?? Promise.reject(new Error("no row")));
+    row.click();
+    expect(panel().textContent).toContain("About two hours.");
+    expect(panel().textContent).toContain("ferry to Hydra");
+    choose("Dismiss");
+    await vi.waitFor(() => expect(server.state.comments).toEqual([]));
+    await vi.waitFor(() => expect(reopened.el.querySelector(".sg-row[aria-label='How long is the crossing?']")).toBeNull());
+    reopened.dispose!();
+    localStorage.clear();
+  });
+
+  it("underlines nothing in an encrypted workspace until suggestions are turned on, and never sends the line to be parsed", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const { id } = await encryptPages(server, store, "Ask Bob about it on Friday 3pm.\n");
+    await store.loadPage(id);
+    const screen = pageScreen(store, nav, id);
+    document.body.append(screen.el);
+    await cycleMode(screen);
+    await wait(100);
+    expect(screen.el.querySelector(".suggest")).toBeNull();
+    saveSuggestions(store, true);
+    await vi.waitFor(() => expect([...screen.el.querySelectorAll(".rich-host .suggest")].map((s) => s.textContent)).toEqual(["Bob", "on Friday 3pm"]));
+
+    // A day's underline opens its card straight away; the other kind is
+    // under More options.
+    const card = (kind: "event" | "task") => {
+      [...screen.el.querySelectorAll<HTMLElement>(".rich-host .suggest")].at(-1)!.click();
+      const label = `New ${kind}`;
+      if (!panel().querySelector(`[aria-label='${label}']`)) choose(kind === "event" ? "Create event…" : "Create task…");
+      const el = q<HTMLElement>(panel(), `[aria-label='${label}']`);
+      expect(q<HTMLInputElement>(el, "input[aria-label=Title]").value).toBe("Ask Bob about it");
+      return el;
+    };
+
+    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    q(card("event"), "input[aria-label=Title]").dispatchEvent(escape);
+    expect(escape.defaultPrevented).toBe(true);
+    expect(document.querySelector(".suggest-menu")).toBeNull();
+    expect(document.querySelector(".event-editor")).toBeNull();
+
+    card("event");
+    choose("Add event");
+    card("task");
+    choose("More…");
+    const form = await vi.waitFor(() => {
+      const f = document.querySelector<HTMLFormElement>(".task-editor form");
+      expect(f).not.toBeNull();
+      return f!;
+    }, { timeout: 5000 });
+    expect(q(form, "input").value).toBe("Ask Bob about it");
+    form.requestSubmit();
+    const created = () => server.state.requests.filter((r: { method: string; path: string }) => r.method === "POST" && (r.path === "/calendar_events" || r.path === "/tasks")) as { body: { title: string } }[];
+    await vi.waitFor(() => expect(created().map((r) => r.body.title)).toEqual(["Ask Bob about it", "Ask Bob about it"]));
+    expect(server.state.requests.filter((r: { path: string }) => r.path === "/parse")).toEqual([]);
+    // Add puts a link to the event, by the server's id, in place of the
+    // words its title came from; More… leaves the words.
+    const event = server.state.events[0] as { id: string };
+    await vi.waitFor(() => expect(q<HTMLElement>(screen.el, ".rich-host a.ref").dataset.ref).toBe(`aquamarine/event-${event.id}`));
+    const words = () => {
+      const p = q<HTMLElement>(screen.el, ".rich-host p").cloneNode(true) as HTMLElement;
+      p.querySelectorAll(".suggest-line, .suggest-plan").forEach((e) => e.remove());
+      return p.textContent;
+    };
+    expect(words()).toBe("Ask Bob about it.");
+    // "Added · Undo" removes the event and puts the words back.
+    const added = [...screen.el.querySelectorAll<HTMLElement>(".rich-host .suggest-line")].find((l) => l.textContent?.startsWith("Added"))!;
+    q<HTMLButtonElement>(added, ".suggest-line-action").click();
+    await vi.waitFor(() => expect(server.state.events).toHaveLength(0));
+    expect(screen.el.querySelector(".rich-host a.ref")).toBeNull();
+    expect(words()).toBe("Ask Bob about it on Friday 3pm.");
+    // What was done with them is sealed too, and opens again when read.
+    const sent = server.state.decisions as Record<string, unknown>[];
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.filter((d) => typeof d.ciphertext !== "string" || "data" in d)).toEqual([]);
+    const read = await store.api.suggestionDecisions(id);
+    expect(read.filter((d) => d.locked || !d.data?.text.includes("Ask Bob"))).toEqual([]);
+
+    saveSuggestions(store, false);
+    await vi.waitFor(() => expect(screen.el.querySelector(".suggest")).toBeNull());
+    screen.dispose!();
+    localStorage.clear();
+  });
+
+  it("asks the AI about changed paragraphs only, and links words it says are the same as an existing task", async () => {
+    const server = fakeServer({
+      pages: [{ id: "p1", title: "Trip", body: "Written before today.\n", updated_at: "2026-11-01T10:00:00Z" }],
+      tasks: [{ id: "t9", title: "Weekly review", status: "inbox", position: 1, tags: [] }]
+    });
+    server.me.user.ai_enabled = true;
+    const asked: AiSuggestionRequest[] = [];
+    const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      if (!String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
+      const body = JSON.parse(String(init.body)) as AiSuggestionRequest;
+      asked.push(body);
+      const p = body.paragraphs[0];
+      const at = p.text.indexOf("weekly review");
+      const suggestion = { paragraph_id: p.id, span: [at, at + 13], kind: "task", fields: { title: "Weekly review" }, blanks: [], confidence: 0.8, label: "Task · Weekly review", same_as: { id: "t9", p: 0.85 } };
+      return new Response(JSON.stringify({ suggestions: at < 0 ? [] : [suggestion] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const screen = pageScreen(store, nav, "p1");
+    document.body.append(screen.el);
+    await wait(20);
+    await cycleMode(screen);
+    await cycleMode(screen);
+    typeSource(screen.el, "Written before today.\nPrep slides for the weekly review.\n");
+
+    const mark = await vi.waitFor(() => {
+      const m = screen.el.querySelector<HTMLElement>(".source-host .suggest-ai");
+      expect(m).not.toBeNull();
+      return m!;
+    });
+    expect(mark.textContent).toBe("weekly review");
+    expect(mark.getAttribute("spellcheck")).toBe("false");
+    expect(asked.map((r) => r.paragraphs.map((p) => p.text))).toEqual([["Prep slides for the weekly review."]]);
+    expect(asked[0].candidates?.map((c) => c.id)).toContain("t9");
+
+    mark.click();
+    const card = q<HTMLElement>(panel(), "[aria-label='New task']");
+    expect(card.textContent).toContain("Same as Weekly review");
+    // Link is the card's primary action.
+    expect(q<HTMLButtonElement>(card, ".sg-actions button").textContent).toBe("Link");
+    choose("Link");
+    expect(source(screen.el).state.doc.toString()).toBe("Written before today.\nPrep slides for the [Weekly review](aquamarine:aquamarine/task-t9).\n");
+    // Undo after the paragraph puts the words back.
+    const undo = await vi.waitFor(() => {
+      const line = [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-line")].find((l) => l.textContent?.startsWith("Linked"));
+      expect(line).toBeDefined();
+      return q<HTMLButtonElement>(line!, ".suggest-line-action");
+    });
+    undo.click();
+    await vi.waitFor(() => expect(source(screen.el).state.doc.toString()).toBe("Written before today.\nPrep slides for the weekly review.\n"));
+    screen.dispose!();
+    localStorage.clear();
+  });
+
+  it("keeps the create card open when the AI's answer arrives over its words", async () => {
+    const server = fakeServer({ pages: [{ id: "p1", title: "Week", body: "", updated_at: "2026-11-01T10:00:00Z" }], tasks: [] });
+    server.me.user.ai_enabled = true;
+    const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      if (!String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
+      const p = (JSON.parse(String(init.body)) as AiSuggestionRequest).paragraphs[0];
+      await vi.waitFor(() => expect(document.querySelector(".suggest-menu [role=dialog]")).not.toBeNull(), { timeout: 8000 });
+      const suggestion = { paragraph_id: p.id, span: [0, p.text.length], kind: "event", fields: { title: "Call the landlord", starts_at: "2026-11-20" }, blanks: ["time"], confidence: 0.8, label: "Event · Fri" };
+      return new Response(JSON.stringify({ suggestions: [suggestion] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    saveAutonomy(store, "task", "suggest");
+    const screen = pageScreen(store, nav, "p1");
+    document.body.append(screen.el);
+    await wait(20);
+    await cycleMode(screen);
+    await cycleMode(screen);
+    typeSource(screen.el, "Call the landlord on friday\n");
+    const mark = await vi.waitFor(() => {
+      const m = [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest")].find((s) => s.textContent === "on friday");
+      expect(m).toBeDefined();
+      return m!;
+    });
+    mark.click();
+    if (!panel().querySelector("[aria-label='New event']")) choose("Create event…");
+    await vi.waitFor(() => expect(screen.el.querySelector(".source-host .suggest-ai")).not.toBeNull(), { timeout: 8000 });
+    expect(document.querySelector(".suggest-menu [aria-label='New event']")).not.toBeNull();
+    screen.dispose!();
+    localStorage.clear();
+  }, 15000);
+
+  const LEAD_IN_LIST = "Written before today.\nnext week i need to:\n- pay rent\n- call the landlord friday\n- book flights\n";
+
+  async function writeLeadInList(tasks: Autonomy) {
+    const server = fakeServer({ pages: [{ id: "p1", title: "2026-11-16", body: "Written before today.\n", updated_at: "2026-11-01T10:00:00Z" }], tasks: [] });
+    server.me.user.ai_enabled = true;
+    const titles: Record<string, [string, string]> = { "- pay rent": ["Pay rent", ""], "- call the landlord friday": ["Call the landlord", "2026-11-27"], "- book flights": ["Book flights", ""] };
+    const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      if (!String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
+      const body = JSON.parse(String(init.body)) as AiSuggestionRequest;
+      const suggestions = body.paragraphs.filter((p) => titles[p.text]).map((p) => {
+        const [title, due_on] = titles[p.text];
+        return { paragraph_id: p.id, span: [2, p.text.length], kind: "task", fields: { title, ...(due_on ? { due_on } : {}) }, blanks: due_on ? [] : ["due_on"], confidence: 0.8, label: "Task" };
+      });
+      return new Response(JSON.stringify({ suggestions }), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    saveAutonomy(store, "task", tasks);
+    const screen = pageScreen(store, nav, "p1");
+    document.body.append(screen.el);
+    await wait(20);
+    await cycleMode(screen);
+    await cycleMode(screen);
+    typeSource(screen.el, LEAD_IN_LIST);
+    return { server, screen };
+  }
+
+  it("adds each task under one lead-in on Auto, with one Undo line for them all", async () => {
+    const { server, screen } = await writeLeadInList("auto");
+    await vi.waitFor(() => expect(server.state.tasks.map((t: { title: string; due_on: string }) => [t.title, t.due_on]).sort()).toEqual([["Book flights", "2026-11-23"], ["Call the landlord", "2026-11-27"], ["Pay rent", "2026-11-23"]]), { timeout: 6000 });
+    const line = await vi.waitFor(() => {
+      const l = [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-line")];
+      expect(l.map((x) => x.textContent)).toEqual(["Added 3 tasks · Undo"]);
+      return l[0];
+    });
+    await vi.waitFor(() => expect(source(screen.el).state.doc.toString()).not.toContain("- pay rent\n"));
+    q<HTMLButtonElement>(line, ".suggest-line-action").click();
+    await vi.waitFor(() => expect(server.state.tasks).toHaveLength(0));
+    expect(source(screen.el).state.doc.toString()).toBe(LEAD_IN_LIST);
+    await wait(100);
+    expect(server.state.tasks).toHaveLength(0);
+    screen.dispose!();
+    localStorage.clear();
+  }, 15000);
+
+  it("offers the tasks under one lead-in as one card, and adds only the rows left checked", async () => {
+    const { server, screen } = await writeLeadInList("suggest");
+
+    const marks = await vi.waitFor(() => {
+      const m = [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-ai")];
+      expect(m).toHaveLength(3);
+      return m;
+    });
+    marks[0].click();
+    const card = q<HTMLElement>(panel(), "[aria-label='Create 3 tasks for next week']");
+    const rows = [...card.querySelectorAll("li")];
+    expect(rows.map((r) => q(r, "span[title]").textContent)).toEqual(["Pay rent", "Call the landlord", "Book flights"]);
+    q<HTMLInputElement>(rows[2], "input").click();
+    expect(shownButtons()).toContain("Add 2");
+    choose("Add 2");
+    const created = () => server.state.requests.filter((r: { method: string; path: string }) => r.method === "POST" && r.path === "/tasks") as { body: { title: string; due_on?: string } }[];
+    await vi.waitFor(() => expect(created().map((r) => [r.body.title, r.body.due_on])).toEqual([["Pay rent", "2026-11-23"], ["Call the landlord", "2026-11-27"]]));
+    await vi.waitFor(() => expect(screen.el.querySelectorAll(".source-host .suggest-ai")).toHaveLength(1));
+    screen.dispose!();
+    localStorage.clear();
+  });
+
+  it("opens the grouped card of a lead-in from an item's plan label", async () => {
+    const { screen } = await writeLeadInList("suggest");
+    await vi.waitFor(() => expect(screen.el.querySelectorAll(".source-host .suggest-ai")).toHaveLength(3));
+    const view = source(screen.el);
+    view.focus();
+    view.dispatch({ selection: { anchor: LEAD_IN_LIST.indexOf("- pay rent") + "- pay rent".length } });
+    const part = await vi.waitFor(() => {
+      const i = screen.el.querySelector<HTMLElement>(".source-host .suggest-plan [data-plan]");
+      expect(i).not.toBeNull();
+      return i!;
+    });
+    part.click();
+    const card = q<HTMLElement>(panel(), "[aria-label='Create 3 tasks for next week']");
+    expect([...card.querySelectorAll("li span[title]")].map((r) => r.textContent)).toEqual(["Pay rent", "Call the landlord", "Book flights"]);
+    screen.dispose!();
+    localStorage.clear();
+  });
+
+  it("names a day under the AI's task once in the plan label, as the AI's part", async () => {
+    const server = fakeServer({ pages: [{ id: "p1", title: "Week", body: "", updated_at: "2026-11-01T10:00:00Z" }], tasks: [] });
+    server.me.user.ai_enabled = true;
+    const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      if (!String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
+      const body = JSON.parse(String(init.body)) as AiSuggestionRequest;
+      const suggestions = body.paragraphs.filter((p) => p.text.startsWith("Call Sam")).map((p) => ({ paragraph_id: p.id, span: [0, p.text.indexOf(".")], kind: "task", fields: { title: "Call Sam", due_on: "2026-11-20" }, blanks: [], confidence: 0.8, label: "Task · Call Sam" }));
+      return new Response(JSON.stringify({ suggestions }), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    saveAutonomy(store, "task", "suggest");
+    const screen = pageScreen(store, nav, "p1");
+    document.body.append(screen.el);
+    await wait(20);
+    await cycleMode(screen);
+    await cycleMode(screen);
+    const view = source(screen.el);
+    view.focus();
+    const text = "Call Sam on friday. ";
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: text.length } });
+    await vi.waitFor(() => expect(screen.el.querySelector(".source-host .suggest-ai")).not.toBeNull(), { timeout: 6000 });
+    expect(q<HTMLElement>(screen.el, ".source-host .suggest-plan").title).toBe("Task · Call Sam");
+    screen.dispose!();
+    localStorage.clear();
+  });
+
+  it("opens a day's card from its plan label with the missing time ready to fill", async () => {
+    const { screen, el } = await open([{ id: "p1", title: "Week", body: "", updated_at: "2026-11-01T10:00:00Z" }], "p1");
+    await cycleMode(screen);
+    await cycleMode(screen);
+    const view = source(el);
+    view.focus();
+    const text = "Dinner with the landlord on friday. ";
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: text.length } });
+    const item = await vi.waitFor(() => {
+      const i = el.querySelector<HTMLElement>(".source-host .suggest-plan [data-plan]");
+      expect(i?.textContent).toMatch(/^event · \S+ · add time$/);
+      return i!;
+    });
+    item.click();
+    const card = q<HTMLElement>(panel(), "[aria-label='New event']");
+    expect(q<HTMLInputElement>(card, "input[aria-label=Title]").value).toBe("Dinner with the landlord");
+    expect(card.querySelector("input[type=datetime-local]")).not.toBeNull();
+    screen.dispose!();
+  });
+
+  // Auto only applies away from the paragraph being written, so the caret
+  // ends on the empty line after it.
+  const write = (el: Element, text: string) => {
+    const view = source(el);
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: text.length } });
+  };
+
+  async function autoTask() {
+    const server = fakeServer({ pages: [{ id: "p1", title: "Trip", body: "", updated_at: "2026-11-01T10:00:00Z" }], tasks: [] });
+    server.me.user.ai_enabled = true;
+    const asked: string[] = [];
+    const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      if (!String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
+      const body = JSON.parse(String(init.body)) as AiSuggestionRequest;
+      asked.push(...body.paragraphs.map((p) => p.text));
+      const suggestions = body.paragraphs.filter((p) => p.text.startsWith("Call Sam")).map((p) => ({ paragraph_id: p.id, span: [0, p.text.length - 1], kind: "task", fields: { title: p.text.slice(0, -1) }, blanks: [], confidence: 0.97, label: "Task" }));
+      return new Response(JSON.stringify({ suggestions }), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    saveAutonomy(store, "task", "auto");
+    const screen = pageScreen(store, nav, "p1");
+    document.body.append(screen.el);
+    await wait(20);
+    await cycleMode(screen);
+    await cycleMode(screen);
+    write(screen.el, "Call Sam about the lease.\n");
+    const line = await vi.waitFor(() => {
+      const l = screen.el.querySelector<HTMLElement>(".source-host .suggest-line");
+      expect(l?.textContent).toContain("Added automatically");
+      return l!;
+    });
+    expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(["Call Sam about the lease"]);
+    return { server, screen, line, asked, store };
+  }
+
+  it("adds a task on Auto once, and an edited sentence offers to update it instead of adding a second", async () => {
+    const { server, screen, asked } = await autoTask();
+    write(screen.el, "Call Sam about the new lease.\n");
+    await vi.waitFor(() => expect(asked).toContain("Call Sam about the new lease."), { timeout: 6000 });
+    const mark = await vi.waitFor(() => {
+      const m = screen.el.querySelector<HTMLElement>(".source-host .suggest-outdated");
+      expect(m).not.toBeNull();
+      return m!;
+    });
+    mark.click();
+    expect(shownButtons()[0]).toBe("Update task");
+    expect(server.state.tasks).toHaveLength(1);
+    screen.dispose!();
+    localStorage.clear();
+  }, 15000);
+
+  it("links the words to a task added on Auto, and Undo removes the task and puts the words back, for good", async () => {
+    const { server, screen, line, store, asked } = await autoTask();
+    const task = server.state.tasks[0] as { id: string };
+    await vi.waitFor(() => expect(source(screen.el).state.doc.toString()).toBe(`[Call Sam about the lease](aquamarine:aquamarine/task-${task.id}).\n`));
+    q<HTMLButtonElement>(line, ".suggest-line-action").click();
+    await vi.waitFor(() => expect(server.state.tasks).toHaveLength(0));
+    expect(source(screen.el).state.doc.toString()).toBe("Call Sam about the lease.\n");
+    screen.dispose!();
+    // Opened again: the kept answer is offered, not added a second time.
+    await vi.waitFor(() => expect(server.state.pages.find((p: { id: string }) => p.id === "p1").body).toBe("Call Sam about the lease.\n"));
+    const sent = asked.length;
+    const again = pageScreen(store, nav, "p1");
+    document.body.append(again.el);
+    await wait(20);
+    await cycleMode(again);
+    await cycleMode(again);
+    await vi.waitFor(() => expect(again.el.querySelector(".source-host .suggest-plan")?.textContent).toBe("task · add due date"));
+    await wait(100);
+    expect(server.state.tasks).toHaveLength(0);
+    expect(asked).toHaveLength(sent);
+    again.dispose!();
+    localStorage.clear();
+  });
+
+  async function writeTodo(tasks?: Autonomy) {
+    const server = fakeServer({ pages: [{ id: "p1", title: "Week", body: "", updated_at: "2026-11-01T10:00:00Z" }], tasks: [] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    if (tasks) saveAutonomy(store, "task", tasks);
+    const screen = pageScreen(store, nav, "p1");
+    document.body.append(screen.el);
+    await wait(20);
+    await cycleMode(screen);
+    await cycleMode(screen);
+    write(screen.el, "call the landlord on friday\n");
+    return { server, screen };
+  }
+
+  it("adds a task for an instruction with a day without AI, and Undo removes it and puts the words back", async () => {
+    const { server, screen } = await writeTodo();
+    const line = await vi.waitFor(() => {
+      const l = screen.el.querySelector<HTMLElement>(".source-host .suggest-line");
+      expect(l?.textContent).toBe("Added automatically · Undo");
+      return l!;
+    });
+    const task = server.state.tasks[0] as { id: string; title: string; due_on: string };
+    expect(task.title).toBe("Call the landlord");
+    expect(new Date(`${task.due_on}T12:00`).getDay()).toBe(5);
+    await vi.waitFor(() => expect(source(screen.el).state.doc.toString()).toBe(`[Call the landlord](aquamarine:aquamarine/task-${task.id})\n`));
+    q<HTMLButtonElement>(line, ".suggest-line-action").click();
+    await vi.waitFor(() => expect(server.state.tasks).toHaveLength(0));
+    expect(source(screen.el).state.doc.toString()).toBe("call the landlord on friday\n");
+    await wait(50);
+    expect(server.state.tasks).toHaveLength(0);
+    screen.dispose!();
+    localStorage.clear();
+  });
+
+  it("only underlines that day when tasks are set to Suggest", async () => {
+    const { server, screen } = await writeTodo("suggest");
+    await vi.waitFor(() => expect([...screen.el.querySelectorAll(".source-host .suggest")].map((m) => m.textContent)).toEqual(["on friday"]));
+    expect(screen.el.querySelector(".source-host .suggest-line")).toBeNull();
+    expect(server.state.tasks).toEqual([]);
+    screen.dispose!();
+    localStorage.clear();
+  });
+
+  it("shows a note's newest conflict copy and opens it", async () => {
+    const { screen, el } = await open([
+      { id: "p1", title: "Home", body: "Hi", updated_at: "2026-11-01T10:00:00Z" },
+      { id: "p2", title: "Home (conflict copy)", body: "older", updated_at: "2026-11-02T10:00:00Z" },
+      { id: "p3", title: "Home (conflict copy)", body: "newer", updated_at: "2026-11-03T10:00:00Z" }
+    ], "p1");
+    const notice = q<HTMLElement>(el, ".conflict-notice");
+    expect(notice.textContent).toContain("Another device changed this note at the same time.");
+    q<HTMLButtonElement>(notice, "button").click();
+    expect(nav.page).toHaveBeenLastCalledWith("p3");
+    screen.dispose!();
+  });
 });
 
 describe("pages tree", () => {
@@ -154,6 +733,32 @@ describe("pages tree", () => {
     await store.updatePreferences({ double_click_new_tab: false });
     row().dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
     expect(editing()).not.toBeNull();
+    screen.dispose!();
+  });
+
+  it("renaming a note rewrites links to its title in other notes, not links by an alias or in locked notes", async () => {
+    const server = fakeServer({ pages: [
+      { id: "plan", kind: "page", title: "Plan", body: "---\naliases: P\n---\n", aliases: ["P"], updated_at: at },
+      { id: "a", kind: "page", title: "A", body: "[[plan#Goals|the plan]] `[[Plan]]`", links: ["plan"], updated_at: at },
+      { id: "c", kind: "page", title: "C", body: "[[P]]", links: ["P"], updated_at: at },
+      { id: "l", kind: "page", title: "Locked", locked: true, links: ["Plan"], updated_at: at }
+    ] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const screen = pagesScreen(store, nav);
+    document.body.append(screen.el);
+    await wait(20);
+    const row = [...screen.el.querySelectorAll<HTMLElement>(".tree-row.note")].find((r) => r.textContent?.includes("Plan"))!;
+    row.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true, cancelable: true }));
+    const input = q<HTMLInputElement>(screen.el, ".page-tree input");
+    input.value = "Roadmap";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await wait(20);
+
+    expect(store.pages.get("plan")?.title).toBe("Roadmap");
+    expect(store.pages.get("a")?.body).toBe("[[Roadmap#Goals|the plan]] `[[Plan]]`");
+    expect(server.state.requests.filter((r) => r.method === "PATCH").map((r) => r.path).sort()).toEqual(["/pages/a", "/pages/plan"]);
+    expect(document.body.textContent).toContain("1 note still links to [[Plan]]");
     screen.dispose!();
   });
 

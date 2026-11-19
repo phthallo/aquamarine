@@ -4,8 +4,8 @@ import { hostFor } from "../extensions/host";
 import { viewRoute, VIEW_ICONS } from "../extensions/view";
 import { useStore } from "../solid";
 import type { Store } from "../store";
-import type { AiContext, Page, Project, Routine, Task } from "../types";
-import { AiBar, collectContext } from "./ai_bar";
+import type { Page, Project, Routine, Task } from "../types";
+import { AiBar } from "./ai_bar";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { Logo } from "~/ui/logo";
@@ -17,9 +17,12 @@ import { Notifications } from "./notifications";
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Palette, Glyph, isPaletteKey, keyLabel, paletteKeys, type Command, type Icon, type PaletteItem } from "./palette";
 import { SETTINGS_TABS, confirmSignOut } from "./settings";
+import { checkServerVersion, copyDiagnostics, updateAvailable, versionsTitle } from "./settings/about";
+import { Bug } from "lucide-solid";
+import { confirmLeave } from "./confirm";
 import { inTauri, openExternal, reloadApp } from "../platform";
 import { screenFor } from "./routes";
-import { currentRoute, INBOX_FILTER } from "../merged_routes";
+import { currentRoute } from "../merged_routes";
 import { projectEditor } from "./projects";
 import { tagRoute } from "./tag";
 import { TagMenu } from "./tag_menu";
@@ -32,6 +35,10 @@ import { bridgeTaskDrag, draggable } from "../dnd";
 import { activePane, listKey } from "../keys";
 import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
 import { SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
+
+// The web page has <base href="/client/">, which a bare "#/route" would
+// resolve against, leaving an address the server does not serve.
+const hashUrl = (route: string) => `${location.pathname}${location.search}#/${route}`;
 
 // What the shell builds into the active tab. Screens still ported from the
 // old DOM code keep this contract; Solid screens mount under it.
@@ -63,6 +70,8 @@ export interface Nav {
   // Opens a tab's route the way the click in progress asks: in the current
   // tab, or a new tab on a double click. Outside a click, in a new tab.
   open(path: string, extra?: Record<string, unknown>): void;
+  // Shows the AI bar.
+  ai?(): void;
 }
 
 const NAV: [string, string, Icon][] = [
@@ -75,6 +84,7 @@ const NAV: [string, string, Icon][] = [
 // Reached from a task or the palette. The palette and notifications open
 // over the app from the sidebar header instead.
 const MORE: [string, string, Icon][] = [
+  ["projects", "Projects", Folder],
   ["focus", "Focus", Timer]
 ];
 
@@ -93,7 +103,9 @@ export function Shell(props: { store: Store }) {
   const [menuOpen, setMenuOpen] = createSignal(false);
   const [newWorkspaceOpen, setNewWorkspaceOpen] = createSignal(false);
   const [paletteOpen, setPaletteOpen] = createSignal(false);
-  const [aiContext, setAiContext] = createSignal<AiContext | null>(null);
+  const [aiOpen, setAiOpen] = createSignal(false);
+  let focusAi: (() => void) | undefined;
+  const openAi = () => { if (aiOpen()) focusAi?.(); else setAiOpen(true); };
   const [notifOpen, setNotifOpen] = createSignal(false);
   // The sidebar as a drawer over the content, on narrow screens.
   const [drawer, setDrawer] = createSignal(false);
@@ -114,7 +126,7 @@ export function Shell(props: { store: Store }) {
     go: (path) => opener.open({ path }, () => goNow(path)),
     // Changes the URL for the current screen without rebuilding it.
     replace: (path) => {
-      history.replaceState(null, "", `#/${path}`);
+      history.replaceState(null, "", hashUrl(path));
       setRoute(path);
     },
     task: (id) => taskSheet(s, id),
@@ -130,7 +142,8 @@ export function Shell(props: { store: Store }) {
     daily: () => attempt(async () => nav.page((await s.dailyPage()).id)),
     capture: () => captureDialog(s),
     openTab: (path, extra) => ws.openTab(path, extra),
-    open: (path, extra) => opener.open({ path, extra }, () => ws.openTab(path, extra))
+    open: (path, extra) => opener.open({ path, extra }, () => ws.openTab(path, extra)),
+    ai: () => openAi()
   };
   // Launched without a route: the saved active tab decides what opens.
   const ws = workspace(s, nav, { onTabChange, restoreTab: !location.hash });
@@ -200,17 +213,22 @@ export function Shell(props: { store: Store }) {
     if (e.defaultPrevented) return;
     if (e.key === "Escape" && drawer()) { setDrawer(false); return; }
     if (document.querySelector("dialog[open], [role=dialog]")) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === "j" && s.aiEnabled) {
+      e.preventDefault();
+      // From inside the bar it folds away; from the screen it opens or takes focus.
+      if (aiOpen() && (e.target as Element | null)?.closest?.(".ai-bar")) setAiOpen(false);
+      else openAi();
+      return;
+    }
+    // Typing in the bar is not a screen shortcut.
+    if ((e.target as Element | null)?.closest?.(".ai-bar")) return;
     if (screen?.shortcut?.(e)) return;
     if (ws.shortcut(e)) return;
     if (listKey(e, activePane(ws.main), { focusTask: (id) => attempt(async () => { await s.startFocus(id); nav.go("focus"); }) })) return;
-    const mod = e.ctrlKey || e.metaKey;
     if (isPaletteKey(e)) {
       e.preventDefault();
       setPaletteOpen(true);
-    } else if (mod && e.key.toLowerCase() === "j" && s.aiEnabled) {
-      // Read before the dialog takes focus and clears the selection.
-      e.preventDefault();
-      setAiContext(collectContext(route(), e.shiftKey));
     } else if (mod && !e.altKey && (e.key === "k" || e.key === "p" || (e.shiftKey && e.key.toLowerCase() === "f"))) {
       // The palette's earlier shortcuts, kept.
       e.preventDefault();
@@ -287,7 +305,7 @@ export function Shell(props: { store: Store }) {
   document.addEventListener("keydown", keydown);
   document.addEventListener("click", tagClick, true);
   document.addEventListener("contextmenu", tagContextMenu, true);
-  if (!location.hash) history.replaceState(null, "", `#/${routeFromHash()}`);
+  if (!location.hash) history.replaceState(null, "", hashUrl(routeFromHash()));
   navigate();
 
   createEffect(on(store, () => {
@@ -334,6 +352,11 @@ export function Shell(props: { store: Store }) {
   window.addEventListener("hashchange", closePopups);
   onCleanup(() => window.removeEventListener("hashchange", closePopups));
 
+  const checkVersion = () => { if (document.visibilityState === "visible") checkServerVersion(s); };
+  checkVersion();
+  document.addEventListener("visibilitychange", checkVersion);
+  onCleanup(() => document.removeEventListener("visibilitychange", checkVersion));
+
   const go = (label: string, glyph: string | Icon, path: string, keys?: string): PaletteItem => ({ label, kind: "Go", glyph, keys, run: () => nav.go(path) });
   const THEMES: [string, string, Icon, string[]][] = [
     ["light", "Light theme", Sun, ["light mode"]],
@@ -352,17 +375,17 @@ export function Shell(props: { store: Store }) {
       go("Settings", Settings, "settings"),
       ...SETTINGS_TABS.map((tab) => go(`Settings: ${tab}`, Settings, `settings/${tab.toLowerCase()}`)),
       go("Search", Search, "search"),
-      { label: "Inbox", kind: "Go", glyph: Inbox, aliases: ["unscheduled"], run: () => nav.open("tasks/list", { filter: { ...INBOX_FILTER } }) },
+      { ...go("Inbox", Inbox, "inbox"), aliases: ["unscheduled"] },
       { label: "Notifications", kind: "Go", glyph: Bell, run: () => setNotifOpen(true) },
       { label: "Capture", kind: "Do", glyph: Plus, keys: "Mod+N", aliases: ["quick add"], run: () => captureDialog(s) },
       { label: "New task", kind: "Do", glyph: SquareCheck, aliases: ["add task"], run: () => nav.newTask() },
       { label: "New page", kind: "Do", glyph: Plus, aliases: ["new note", "new file"], run: () => nav.newPage() },
-      { label: "New project", kind: "Do", glyph: Folder, run: () => projectEditor(s).then((id) => id && nav.open("tasks/list", { filter: { project_id: id } })) },
+      { label: "New project", kind: "Do", glyph: Folder, run: () => projectEditor(s).then((id) => id && nav.go(`project/${id}`)) },
       { label: "New folder", kind: "Do", glyph: FolderPlus, run: () => tree?.create("folder") },
       { label: "New section", kind: "Do", glyph: Rows3, run: () => tree?.create("section") },
       { label: "Daily note", kind: "Do", glyph: NotebookPen, aliases: ["journal", "today's note"], run: () => nav.daily() },
       { label: "New tab", kind: "Do", glyph: SquarePlus, keys: "Mod+T", run: () => ws.openTab(s.pref("start_page") || "today") },
-      ...(s.aiEnabled ? [{ label: "Ask AI", kind: "Do", glyph: Sparkles, keys: "Mod+J", aliases: ["assistant"], run: () => setAiContext(collectContext(route(), false)) }] : []),
+      ...(s.aiEnabled ? [{ label: "Ask AI", kind: "Do", glyph: Sparkles, keys: "Mod+J", aliases: ["assistant"], run: openAi }] : []),
       focus
         ? { label: "Stop focus session", kind: "Do", glyph: CircleStop, aliases: ["timer"], run: () => attempt(() => s.finishFocus(focus.id, "stopped")) }
         : { label: "Start focus session", kind: "Do", glyph: Timer, aliases: ["timer", "pomodoro"], run: () => attempt(async () => { await s.startFocus(s.currentBlockTask?.id || null); nav.go("focus"); }) },
@@ -371,16 +394,17 @@ export function Shell(props: { store: Store }) {
       })),
       { label: "Sync now", kind: "Do", glyph: RefreshCw, keys: "Mod+R", run: () => s.refresh() },
       { label: "Reload app", kind: "Do", glyph: RotateCw, aliases: ["reload client", "restart", "refresh window"], run: reloadApp },
+      { label: "Copy diagnostics", kind: "Do", glyph: Bug, aliases: ["version", "bug report", "debug"], run: () => copyDiagnostics(s) },
       ...(vault?.enabled && vault.fs.openFolder ? [{ label: "Open workspace folder", kind: "Do", glyph: FolderOpen, aliases: ["files", "reveal"], run: () => attempt(() => vault.fs.openFolder!(vault.path)) }] : []),
       ...st.accounts.filter((a: { id: string }) => a.id !== s.accountId).map((a: { id: string; name: string }) => ({
-        label: `Switch to ${a.name}`, kind: "Workspace", glyph: ArrowLeftRight, run: () => s.switchWorkspace(a.id)
+        label: `Switch to ${a.name}`, kind: "Workspace", glyph: ArrowLeftRight, run: async () => { if (await confirmLeave(s, "Switch")) s.switchWorkspace(a.id); }
       })),
       { label: "New workspace", kind: "Workspace", glyph: Plus, run: () => setNewWorkspaceOpen(true) },
       { label: "Sign out", kind: "Do", glyph: LogOut, aliases: ["log out"], run: () => confirmSignOut(s) },
       ...(hostFor(s)?.views() || []).map((v) => go(v.name, VIEW_ICONS[v.icon] || Puzzle, viewRoute(v.extensionId, v.id))),
       ...(hostFor(s)?.commands() || []).map((c) => ({ label: `${c.extensionName}: ${c.name}`, kind: "Extension", glyph: Puzzle, run: () => attempt(() => hostFor(s)!.runCommand(c.extensionId, c.id)) })),
       ...(s.pageList as Page[]).map((p) => ({ label: p.title, kind: "Page", glyph: p.icon || FileText, run: () => nav.page(p.id) })),
-      ...st.projectList.map((p: Project) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => nav.open("tasks/list", { filter: { project_id: p.id } }) })),
+      ...st.projectList.map((p: Project) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => nav.go(`project/${p.id}`) })),
       ...(s.routineList as Routine[]).map((r) => ({ label: r.name, kind: "Routine", glyph: r.icon || Repeat, run: () => nav.routine(r.id) })),
       ...(s.openTasks as Task[]).map((t) => ({ label: t.title, kind: "Task", glyph: "○", run: () => taskSheet(s, t.id) }))
     ];
@@ -425,7 +449,7 @@ export function Shell(props: { store: Store }) {
           </Popover>
           <button class="tool" onClick={() => captureDialog(s)} title="Capture (Ctrl N)" aria-label="Capture"><Plus size={16} /></button>
         </div>
-        <SidebarNav store={s} items={navItems()} route={route()} badge={badge} go={nav.go} openTab={(path) => nav.openTab(path)} />
+        <SidebarNav store={s} items={navItems()} route={["inbox", "projects", "project"].includes(head()) ? "tasks" : route()} badge={badge} go={nav.go} openTab={(path) => nav.openTab(path)} />
         <div class="tree-head">
           Pages
           <button class="icon-btn" onClick={() => nav.daily()} title="Daily note" aria-label="Daily note"><NotebookPen size={13} /></button>
@@ -438,12 +462,24 @@ export function Shell(props: { store: Store }) {
         </div>
       </aside>
       <main class="content">{ws.el}</main>
+      <Show when={aiOpen() && store().aiEnabled}>
+        <AiBar store={s} nav={nav} route={route} onClose={() => setAiOpen(false)} register={(focus) => (focusAi = focus)} />
+      </Show>
       <footer class="status">
-        <button class={store().offline ? "sync offline" : store().error ? "sync error" : "sync"} onClick={() => s.refresh()} title={store().error || "Sync now"}>
+        <button class={store().offline ? "sync offline" : store().error ? "sync error" : "sync"} onClick={() => s.refresh()} title={`${store().error || "Sync now"}\n${versionsTitle()}`}>
           <Show when={store().offline} fallback={<RefreshCw size={12} class={store().syncing ? "spin" : ""} />}><CloudOff size={12} /></Show>
           {syncLabel()}
         </button>
+        <Show when={updateAvailable()}>
+          <a href="#/settings/about" class="update" title={versionsTitle()}><span class="dot" aria-hidden="true" />Update available</a>
+        </Show>
         <span class="spacer" />
+        <Show when={!aiOpen() && store().aiEnabled && (store().ai.busy || store().ai.proposals.length)}>
+          <button type="button" class="ai-pill" title="Show the AI bar (Ctrl J)" onClick={() => setAiOpen(true)}>
+            <Sparkles size={12} />
+            {store().ai.busy ? "Working…" : `${store().ai.proposals.length} pending`}
+          </button>
+        </Show>
         <Show when={store().runningFocus}>{(f) => (
           <a href="#/focus" aria-current={current("focus")} class="running" {...draggable({ type: "route", route: "focus" }, "Focus")}><Timer size={12} />{f().task_title || "Focus"}</a>
         )}</Show>
@@ -455,7 +491,7 @@ export function Shell(props: { store: Store }) {
           <DialogTitle>Workspaces</DialogTitle>
           <div class="workspace-list">
             <For each={store().accounts}>{(a) => (
-              <button aria-current={a.id === s.accountId ? "true" : undefined} onClick={() => { setMenuOpen(false); if (a.id !== s.accountId) s.switchWorkspace(a.id); }}>
+              <button aria-current={a.id === s.accountId ? "true" : undefined} onClick={async () => { setMenuOpen(false); if (a.id !== s.accountId && await confirmLeave(s, "Switch")) s.switchWorkspace(a.id); }}>
                 <span class="name">
                   {a.name}
                   <Show when={store().vault?.available}>
@@ -471,7 +507,7 @@ export function Shell(props: { store: Store }) {
           <For each={store().me?.invitations || []}>{(invite) => (
             <div class="workspace-invitation">
               <span class="name">{invite.account_name}<span class="hint">Invitation</span></span>
-              <Button size="sm" onClick={() => { setMenuOpen(false); void attempt(() => s.acceptInvitation(invite.id)); }}>Join</Button>
+              <Button size="sm" onClick={async () => { setMenuOpen(false); if (await confirmLeave(s, "Switch")) void attempt(() => s.acceptInvitation(invite.id)); }}>Join</Button>
               <Button size="sm" variant="ghost" onClick={() => void attempt(() => s.declineInvitation(invite.id))}>Decline</Button>
             </div>
           )}</For>
@@ -486,9 +522,6 @@ export function Shell(props: { store: Store }) {
       </Show>
       <Show when={tagMenu()} keyed>{(m) => (
         <TagMenu store={s} name={m.name} x={m.x} y={m.y} within={m.within} onClose={() => setTagMenu(null)} onOpen={() => { setTagMenu(null); nav.go(tagRoute(m.name)); }} />
-      )}</Show>
-      <Show when={aiContext()}>{(context) => (
-        <AiBar store={s} context={context()} onClose={() => setAiContext(null)} />
       )}</Show>
     </div>
   );

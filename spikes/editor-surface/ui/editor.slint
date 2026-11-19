@@ -1,0 +1,211 @@
+// One text surface for the whole note. Rust lays the text out with parley and
+// hands Slint positioned pieces: approach A as `Text` runs, approach B as one
+// pre-rasterised image per paragraph. Caret, selection and inline items are
+// Slint elements in both.
+
+export struct Run {
+    x: length,
+    y: length,
+    text: string,
+    size: length,
+    weight: int,
+}
+
+export struct Para {
+    y: length,
+    h: length,
+    runs: [Run],
+    img: image,
+    img-w: length,
+}
+
+export struct Mark {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    // 0 selection, 1 preedit underline
+    kind: int,
+}
+
+export struct Item {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    // 0 reference pill, 1 task checkbox
+    kind: int,
+    label: string,
+    checked: bool,
+    src: int,
+}
+
+export component Editor inherits Window {
+    in property <bool> raster;
+    in property <[Para]> paras;
+    in property <[Mark]> marks;
+    in property <[Item]> items;
+    in property <Mark> caret;
+    in property <length> scroll;
+    in property <string> plain;
+
+    // Returns true when Rust handled the key; the hidden input never sees it.
+    callback key(string, bool, bool) -> bool;
+    callback typed(string);
+    callback preedit-changed(string);
+    callback press(length, length, bool);
+    callback drag(length, length);
+    callback toggle(int);
+
+    public function focus-editor() {
+        ime.focus();
+    }
+
+    // Copy goes through the hidden input, the only public way to reach the
+    // system clipboard: Rust stages the selected source, the input copies it.
+    public function stage-copy(text: string) {
+        ime.text = text;
+        ime.select-all();
+    }
+
+    public function clear-stage() {
+        ime.text = "";
+        ime.set-selection-offsets(0, 0);
+    }
+
+    width: 1100px;
+    height: 740px;
+    background: #ffffff;
+    default-font-size: 15px;
+
+    surface := FocusScope {
+        // Screen readers: the surface is the text field. Value is the whole
+        // source; caret and selection have no accessible property to carry them.
+        accessible-role: text-input;
+        accessible-value: root.plain;
+        accessible-label: "Note";
+
+        capture-key-pressed(e) => {
+            root.key(e.text, e.modifiers.shift, e.modifiers.control) ? EventResult.accept : EventResult.reject
+        }
+
+        content := Rectangle {
+            y: -root.scroll;
+            width: root.width;
+            height: 100000px;
+
+            for m in root.marks: Rectangle {
+                x: m.x;
+                y: m.y;
+                width: m.w;
+                height: m.h;
+                background: m.kind == 0 ? #b4d5fe : #1a1a1a;
+            }
+
+            if !root.raster: Rectangle {
+                for p in root.paras: Rectangle {
+                    y: p.y;
+                    height: p.h;
+                    for r in p.runs: Text {
+                        x: r.x;
+                        y: r.y;
+                        text: r.text;
+                        font-size: r.size;
+                        font-weight: r.weight;
+                        color: #1a1a1a;
+                        wrap: no-wrap;
+                    }
+                }
+            }
+
+            if root.raster: Rectangle {
+                for p in root.paras: Image {
+                    x: 48px;
+                    y: p.y;
+                    width: p.img-w;
+                    height: p.h;
+                    source: p.img;
+                }
+            }
+
+            TouchArea {
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                        ime.focus();
+                        root.press(self.mouse-x, self.mouse-y, e.modifiers.shift);
+                    }
+                }
+                moved => {
+                    if self.pressed {
+                        root.drag(self.mouse-x, self.mouse-y);
+                    }
+                }
+            }
+
+            for it in root.items: Rectangle {
+                x: it.x;
+                y: it.y;
+                width: it.w;
+                height: it.h;
+                if it.kind == 0: Rectangle {
+                    x: 2px;
+                    width: parent.width - 4px;
+                    border-radius: self.height / 2;
+                    background: #e3ecfb;
+                    Text {
+                        text: it.label;
+                        color: #1d4fa8;
+                        font-size: 13px;
+                    }
+                }
+                if it.kind == 1: Rectangle {
+                    x: 0px;
+                    y: (parent.height - 15px) / 2;
+                    width: 15px;
+                    height: 15px;
+                    border-radius: 3px;
+                    border-width: 1.5px;
+                    border-color: #6b6b6b;
+                    background: it.checked ? #2f6fde : transparent;
+                    TouchArea {
+                        clicked => {
+                            root.toggle(it.src);
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                x: root.caret.x;
+                y: root.caret.y;
+                width: root.caret.w;
+                height: root.caret.h;
+                background: #1a1a1a;
+            }
+
+            // Takes focus, plain typing and IME composition. Placed on the
+            // caret so the input method's cursor rectangle lands there.
+            ime := TextInput {
+                x: root.caret.x;
+                y: root.caret.y;
+                width: 2px;
+                height: root.caret.h;
+                font-size: 15px;
+                color: transparent;
+                selection-background-color: transparent;
+                selection-foreground-color: transparent;
+                text-cursor-width: 0px;
+                single-line: false;
+                accessible-role: none;
+                edited => {
+                    root.typed(self.text);
+                    self.text = "";
+                    self.set-selection-offsets(0, 0);
+                }
+                changed preedit-text => {
+                    root.preedit-changed(self.preedit-text);
+                }
+            }
+        }
+    }
+}

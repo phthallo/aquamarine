@@ -1,0 +1,16 @@
+{
+  "method": "PATCH",
+  "path": "/settings/ask",
+  "status": 200,
+  "request": {
+    "ai_enabled": true,
+    "ai_model": "claude-sonnet-4-5",
+    "ai_api_key": "sk-fake-1234"
+  },
+  "response": {
+    "ai_enabled": true,
+    "ai_model": "claude-sonnet-4-5",
+    "key_set": true,
+    "key_hint": "fake-key-hint"
+  }
+}

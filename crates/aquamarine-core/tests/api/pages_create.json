@@ -1,0 +1,37 @@
+{
+  "method": "POST",
+  "path": "/pages",
+  "status": 201,
+  "request": {
+    "title": "Diary",
+    "body": "---\naliases: [Log]\n---\nMet [[Ideas]] #friends\n\n[[people/00000000-0000-4000-8000-000000000013]]",
+    "kind": "page",
+    "parent_id": "00000000-0000-4000-8000-000000000024"
+  },
+  "response": {
+    "id": "00000000-0000-4000-8000-000000000025",
+    "kind": "page",
+    "title": "Diary",
+    "icon": null,
+    "body": "---\naliases: [Log]\n---\nMet [[Ideas]] #friends\n\n[[people/00000000-0000-4000-8000-000000000013]]",
+    "parent_id": "00000000-0000-4000-8000-000000000024",
+    "position": 0,
+    "template": false,
+    "favorite": false,
+    "archived_at": null,
+    "updated_at": "2026-11-12T00:00:00.000Z",
+    "tags": [
+      "friends"
+    ],
+    "links": [
+      "Ideas",
+      "people/00000000-0000-4000-8000-000000000013"
+    ],
+    "aliases": [
+      "Log"
+    ],
+    "category": null,
+    "date": null,
+    "publication": null
+  }
+}

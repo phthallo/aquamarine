@@ -1,0 +1,101 @@
+# syntax=docker/dockerfile:1
+# check=error=true
+
+# The server image. Built from the repo root:
+#   docker build -f docker/server.Dockerfile .
+# The context is filtered by docker/server.Dockerfile.dockerignore.
+#
+# The Image workflow builds the server and the web app outside Docker, where
+# its caches work better, and passes them in:
+#   docker build -f docker/server.Dockerfile --build-arg BIN_SOURCE=prebuilt .
+# with the binary at ci-out/aquamarine-server and the client build at
+# ci-out/web-dist. BuildKit then skips the build stages. A local build can
+# pass --build-arg AQUAMARINE_GIT_SHA=<sha> to report its commit.
+ARG BIN_SOURCE=server
+
+# The toolchain from rust-toolchain.toml.
+FROM docker.io/library/rust:1.95.0-slim-trixie AS toolchain
+WORKDIR /src
+RUN apt-get update -qq && \
+    apt-get install --no-install-recommends -y ca-certificates curl pkg-config && \
+    rm -rf /var/lib/apt/lists /var/cache/apt/archives
+COPY rust-toolchain.toml ./
+RUN rustup toolchain install && \
+    cargo install --locked cargo-chef --version 0.1.78
+
+# cargo-chef's recipe: the manifests and Cargo.lock with every source file
+# left out, so the dependency layer below rebuilds only when it changes.
+FROM toolchain AS planner
+COPY Cargo.toml Cargo.lock ./
+COPY crates crates
+RUN cargo chef prepare --recipe-path recipe.json
+
+# Third-party crates for the server build. The cook takes the build's
+# profile and package, or the build compiles them again.
+FROM toolchain AS deps
+ENV CARGO_INCREMENTAL=0
+COPY --from=planner /src/recipe.json recipe.json
+RUN CARGO_BUILD_JOBS=2 cargo chef cook --locked --recipe-path recipe.json \
+      --release -p aquamarine-server --bin aquamarine-server
+
+# The client build: one Vite bundle serves the Tauri app and the web app at
+# /:account/app, which reads it from clients/app/dist.
+FROM docker.io/library/node:22-slim AS client
+WORKDIR /client
+RUN npm install -g pnpm@10
+COPY clients/app/package.json clients/app/pnpm-lock.yaml clients/app/pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY clients/app .
+# The commit and build time the app and GET /version report; "dev" without them.
+ARG AQUAMARINE_GIT_SHA= AQUAMARINE_BUILT_AT=
+RUN pnpm build && mkdir -p /src/clients/app && mv dist /src/clients/app/dist
+
+FROM deps AS server
+ENV CARGO_BUILD_JOBS=2
+COPY Cargo.toml Cargo.lock ./
+COPY crates crates
+# Files the server embeds with include_str!.
+COPY docs/extensions docs/extensions
+COPY community community
+COPY clients/app/src/extensions/relay.js clients/app/src/extensions/relay.js
+ARG AQUAMARINE_GIT_SHA= AQUAMARINE_BUILT_AT=
+RUN cargo build --release --locked -p aquamarine-server --bin aquamarine-server && \
+    install -D target/release/aquamarine-server /out/aquamarine-server && \
+    rm -rf target
+# After the build, so a client change does not rebuild the server.
+COPY --from=client /src/clients/app/dist /src/clients/app/dist
+
+# The same two outputs at the same paths, built by the Image workflow.
+FROM scratch AS prebuilt
+COPY ci-out/aquamarine-server /out/aquamarine-server
+COPY ci-out/web-dist /src/clients/app/dist
+
+FROM ${BIN_SOURCE} AS built
+
+FROM docker.io/library/debian:trixie-slim
+
+# curl is for the health check, Coolify's included.
+RUN apt-get update -qq && \
+    apt-get install --no-install-recommends -y ca-certificates curl && \
+    rm -rf /var/lib/apt/lists /var/cache/apt/archives
+
+RUN groupadd --system --gid 1000 aquamarine && \
+    useradd aquamarine --uid 1000 --gid 1000 --no-create-home --shell /usr/sbin/nologin
+
+WORKDIR /app
+COPY --from=built /out/aquamarine-server /usr/local/bin/aquamarine-server
+COPY --from=built /src/clients/app/dist clients/app/dist
+COPY community community
+
+# Docker lets unprivileged users bind ports below 1024 inside the container
+# (net.ipv4.ip_unprivileged_port_start=0).
+ENV AQUAMARINE_ENV=production \
+    AQUAMARINE_BIND=0.0.0.0:80 \
+    AQUAMARINE_WEB_DIST=/app/clients/app/dist \
+    AQUAMARINE_COMMUNITY_DIR=/app/community
+
+USER 1000:1000
+EXPOSE 80
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s \
+    CMD curl -fsS -o /dev/null http://127.0.0.1/up || exit 1
+CMD ["aquamarine-server"]

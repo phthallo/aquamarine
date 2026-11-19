@@ -1,4 +1,4 @@
-import { createSignal, onMount, For, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { PublishingDomain } from "../../types";
 import { Button } from "~/ui/button";
@@ -6,18 +6,18 @@ import { attempt, note } from "../../notify";
 import { fmtRelative } from "../../format";
 import { confirm } from "../confirm";
 import { shortList } from "../takedown";
-import { Row } from "./row";
+import { LoadState, Row, useLoad } from "./row";
 
 const STATUS = { pending: "Waiting for DNS", verified: "Verified", failed: "Failed" } as const;
 
 // Custom domains for published pages. A domain is usable once its TXT
 // record is found; the server keeps checking for a week.
 export function Domains(props: { store: Store }) {
-  const [domains, setDomains] = createSignal<PublishingDomain[]>([]);
+  const { value: loaded, setValue: setDomains, error, load } = useLoad(() => props.store.api.publishingDomains());
+  const domains = (): PublishingDomain[] => loaded() || [];
   const [host, setHost] = createSignal("");
   const [checking, setChecking] = createSignal<string>();
   const api = () => props.store.api;
-  onMount(() => attempt(async () => setDomains(await api().publishingDomains())));
 
   const replace = (d: PublishingDomain) => setDomains(domains().map((x) => (x.id === d.id ? d : x)));
 
@@ -57,6 +57,7 @@ export function Domains(props: { store: Store }) {
   return (
     <div class="group">
       <h2>Custom domains</h2>
+      <Show when={!loaded()}><LoadState error={error()} retry={load} /></Show>
       <For each={domains()}>{(d) => (
         <>
           <Row label={d.host} hint={hint(d)}>

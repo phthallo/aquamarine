@@ -1,0 +1,15 @@
+{
+  "method": "POST",
+  "path": "/settings/import",
+  "status": 200,
+  "request": {
+    "multipart": [
+      "notes[]"
+    ]
+  },
+  "response": {
+    "created": 1,
+    "updated": 0,
+    "skipped": 0
+  }
+}

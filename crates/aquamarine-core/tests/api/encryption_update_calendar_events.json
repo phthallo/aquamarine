@@ -1,0 +1,60 @@
+{
+  "method": "PUT",
+  "path": "/extensions/aquamarine/encryption/calendar_events",
+  "status": 200,
+  "request": {
+    "key_version": 1,
+    "records": [
+      {
+        "id": "00000000-0000-4000-8000-000000000033",
+        "updated_at": "2026-11-12T00:00:00.000Z",
+        "ciphertext": "v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000032",
+        "updated_at": "2026-11-12T00:00:00.000Z",
+        "ciphertext": "v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000031",
+        "updated_at": "2026-11-12T00:00:00.000Z",
+        "ciphertext": "v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      }
+    ],
+    "grants": [
+      {
+        "extension_id": "aquamarine",
+        "collection": "calendar_events",
+        "key_version": 1,
+        "ephemeral_public_key": "fake-ephemeral-public-key",
+        "wrapped_key": "fake-wrapped-key",
+        "signature": "fake-signature",
+        "identity_key_id": "00000000-0000-4000-8000-000000000007"
+      },
+      {
+        "extension_id": "aquamarine",
+        "collection": "calendar_events",
+        "key_version": 1,
+        "ephemeral_public_key": "fake-ephemeral-public-key",
+        "wrapped_key": "fake-wrapped-key",
+        "signature": "fake-signature",
+        "identity_key_id": "00000000-0000-4000-8000-000000000011"
+      }
+    ]
+  },
+  "response": {
+    "extension_id": "aquamarine",
+    "name": "Aquamarine",
+    "version": "1.0.0",
+    "updated_at": "2026-11-12T00:00:00.000Z",
+    "encrypted_collections": {
+      "pages": 1,
+      "calendar_events": 1
+    },
+    "collections": [
+      "pages",
+      "calendar_events"
+    ],
+    "tools": []
+  }
+}

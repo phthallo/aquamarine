@@ -1,0 +1,13 @@
+{
+  "method": "PATCH",
+  "path": "/settings/passkeys/00000000-0000-4000-8000-000000000054",
+  "status": 200,
+  "request": {
+    "name": "Blue key"
+  },
+  "response": {
+    "id": "00000000-0000-4000-8000-000000000054",
+    "name": "Blue key",
+    "created_at": "2026-11-12T00:00:00.000Z"
+  }
+}

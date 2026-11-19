@@ -1,0 +1,521 @@
+//! `/ai/actions` (`Api::V1::Ai::ActionsController` and `AiAction`):
+//! accepting, rejecting and undoing what the assistant proposed, and
+//! listing what MCP clients changed. Only the user who ran the request sees
+//! its changes, and only in the workspace it ran in.
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, patch, post};
+use axum::{Json, Router};
+use chrono::NaiveDateTime;
+use chrono_tz::Tz;
+use serde_json::{Value, json};
+use sqlx::postgres::{PgQueryResult, PgRow};
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use super::executor::{self, Failure};
+use super::workspace::{SEALED_EVENT_FIELDS, SealedEvent};
+use super::{require_ai_enabled, toolbox};
+use crate::auth::{Controller, Ctx, Rule};
+use crate::params::{self, Params};
+use crate::routes::pages::publications::Publisher;
+use crate::routes::sealed;
+use crate::routes::tasks::Ws;
+use crate::{ApiError, AppState, time};
+
+pub struct ActionsController;
+
+impl Controller for ActionsController {
+    const PATH: &'static str = "ai/actions";
+    const READ: Rule = Rule::Refused;
+    const WRITE: Rule = Rule::Refused;
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/ai/actions", get(index))
+        .route("/ai/actions/batch", post(batch))
+        .route("/ai/actions/{id}", patch(edit))
+        .route("/ai/actions/{id}/apply", post(apply))
+        .route("/ai/actions/{id}/reject", post(reject))
+        .route("/ai/actions/{id}/undo", post(undo))
+}
+
+const COLUMNS: &str = "a.id, a.ai_run_id, a.user_id, a.remote_mcp_server_id, a.tool, a.arguments, \
+    a.summary, a.status, a.result, a.undo, a.error, a.applied_at, a.client, a.created_at, \
+    s.name AS server_name";
+const FROM: &str = "ai_actions a LEFT JOIN remote_mcp_servers s ON s.id = a.remote_mcp_server_id";
+
+pub(super) struct Action {
+    pub(super) id: Uuid,
+    pub(super) user_id: Uuid,
+    pub(super) remote_mcp_server_id: Option<Uuid>,
+    pub(super) tool: String,
+    pub(super) arguments: Value,
+    summary: String,
+    pub(super) status: String,
+    result: Option<Value>,
+    pub(super) undo: Option<Value>,
+    error: Option<String>,
+    applied_at: Option<NaiveDateTime>,
+    client: Option<String>,
+    created_at: NaiveDateTime,
+    server_name: Option<String>,
+}
+
+impl Action {
+    fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            user_id: row.try_get("user_id")?,
+            remote_mcp_server_id: row.try_get("remote_mcp_server_id")?,
+            tool: row.try_get("tool")?,
+            arguments: row.try_get("arguments")?,
+            summary: row.try_get("summary")?,
+            status: row.try_get("status")?,
+            result: row.try_get("result")?,
+            undo: row.try_get("undo")?,
+            error: row.try_get("error")?,
+            applied_at: row.try_get("applied_at")?,
+            client: row.try_get("client")?,
+            created_at: row.try_get("created_at")?,
+            server_name: row.try_get("server_name")?,
+        })
+    }
+
+    pub(super) fn remote(&self) -> bool {
+        self.remote_mcp_server_id.is_some() || self.tool.contains("__")
+    }
+
+    /// `undoable?`.
+    pub(super) fn undoable(&self) -> bool {
+        self.status == "applied" && self.undo.as_ref().is_some_and(params::present)
+    }
+
+    pub(super) fn json(&self, zone: Tz) -> Value {
+        json!({
+            "id": self.id.to_string(),
+            "tool": self.tool,
+            "summary": self.summary,
+            "arguments": self.arguments,
+            "status": self.status,
+            "error": self.error,
+            "result": self.result,
+            "remote": self.remote(),
+            "server": self.server_name,
+            "undoable": self.undoable(),
+            "applied_at": self.applied_at.map(|at| time::json(at, zone)),
+            "client": self.client,
+            "created_at": time::json(self.created_at, zone),
+        })
+    }
+}
+
+/// The actions of runs, in the order a run lists them.
+pub(super) async fn of_runs(
+    conn: &mut PgConnection,
+    runs: &[Uuid],
+) -> Result<Vec<(Uuid, Action)>, sqlx::Error> {
+    let rows = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM {FROM} WHERE a.ai_run_id = ANY($1) ORDER BY a.created_at, a.id"
+    ))
+    .bind(runs)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.iter()
+        .map(|row| Ok((row.try_get("ai_run_id")?, Action::from(row)?)))
+        .collect()
+}
+
+/// `set_action`, locked for the change: `with_lock` reloads the row.
+async fn locked(
+    conn: &mut PgConnection,
+    user: Uuid,
+    account: Uuid,
+    id: &str,
+) -> Result<Action, ApiError> {
+    let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
+    let row = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM {FROM} WHERE a.id = $1 AND a.user_id = $2 AND a.account_id = $3 \
+         FOR UPDATE OF a"
+    ))
+    .bind(id)
+    .bind(user)
+    .bind(account)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    Ok(Action::from(&row)?)
+}
+
+pub(super) async fn reload(conn: &mut PgConnection, id: Uuid) -> Result<Action, ApiError> {
+    let row = sqlx::query(&format!("SELECT {COLUMNS} FROM {FROM} WHERE a.id = $1"))
+        .bind(id)
+        .fetch_one(&mut *conn)
+        .await?;
+    Ok(Action::from(&row)?)
+}
+
+/// `GET /ai/actions`: what MCP clients changed, newest first. With
+/// `status=proposed`, the changes the assistant proposed in this workspace
+/// that are still waiting, so the app can show them again after a reload.
+async fn index(
+    ctx: Ctx<ActionsController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Json<Vec<Value>>, ApiError> {
+    let filter = if params.get("status").and_then(Value::as_str) == Some("proposed") {
+        "a.ai_run_id IS NOT NULL AND a.status = 'proposed'"
+    } else {
+        "a.client IS NOT NULL AND a.status IN ('applied', 'undone')"
+    };
+    let rows = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM {FROM} WHERE a.user_id = $1 AND a.account_id = $2 \
+         AND {filter} ORDER BY a.created_at DESC, a.id DESC LIMIT 100"
+    ))
+    .bind(ctx.user.id)
+    .bind(ctx.account.id)
+    .fetch_all(&state.pool)
+    .await?;
+    let actions = rows
+        .iter()
+        .map(|row| Ok(Action::from(row)?.json(ctx.zone)))
+        .collect::<Result<Vec<_>, sqlx::Error>>()?;
+    Ok(Json(actions))
+}
+
+/// `sealed_event`: an event the app encrypted when accepting it. Answers
+/// it, if one was sent. Rails raises `ActionController::BadRequest`, whose
+/// own message is not rendered.
+fn sealed_event(sealed: Option<&Value>) -> Result<Option<SealedEvent>, ApiError> {
+    let Some(sealed) = sealed.filter(|s| !s.is_null()) else {
+        return Ok(None);
+    };
+    let field = |key: &str| sealed.get(key).map(params::to_s).unwrap_or_default();
+    let id = field("id");
+    let uuid = id.len() == 36
+        && id.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        });
+    let blank = |key: &str| sealed.get(key).is_none_or(|v| !params::present(v));
+    if !uuid || blank("ciphertext") || blank("key_version") {
+        return Err(params::bad_request());
+    }
+    // `assign_ciphertext` stores `version.to_i`; a value past an int column
+    // fails the save, which Rails answers with a server error.
+    let key_version = sealed
+        .get("key_version")
+        .map(crate::preferences::integer)
+        .unwrap_or_default();
+    Ok(Some(SealedEvent {
+        id: Uuid::parse_str(&id).map_err(|_| params::bad_request())?,
+        ciphertext: field("ciphertext"),
+        key_version: i32::try_from(key_version)
+            .map_err(|_| super::internal("key_version out of range"))?,
+    }))
+}
+
+enum Step {
+    /// The sealed event is checked once the action is found.
+    Apply(Result<Option<SealedEvent>, ApiError>),
+    Reject,
+    Undo,
+}
+
+async fn apply(
+    ctx: Ctx<ActionsController>,
+    state: State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Response, ApiError> {
+    require_ai_enabled(&ctx.user)?;
+    decide(
+        ctx,
+        state,
+        id,
+        Step::Apply(sealed_event(params.get("sealed"))),
+    )
+    .await
+}
+
+async fn reject(
+    ctx: Ctx<ActionsController>,
+    state: State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    require_ai_enabled(&ctx.user)?;
+    decide(ctx, state, id, Step::Reject).await
+}
+
+async fn undo(
+    ctx: Ctx<ActionsController>,
+    state: State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    decide(ctx, state, id, Step::Undo).await
+}
+
+async fn decide(
+    ctx: Ctx<ActionsController>,
+    State(state): State<AppState>,
+    id: String,
+    step: Step,
+) -> Result<Response, ApiError> {
+    Ok(match decide_one(&ctx, &state, &id, step).await? {
+        Decided::Done(body) => Json(body).into_response(),
+        Decided::Refused(message, body) => (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": message, "action": body })),
+        )
+            .into_response(),
+    })
+}
+
+enum Decided {
+    Done(Value),
+    /// The refusal and the action as it stands.
+    Refused(String, Value),
+}
+
+/// One decision in its own transaction, under the action's row lock. A
+/// refusal rolls back.
+async fn decide_one(
+    ctx: &Ctx<ActionsController>,
+    state: &AppState,
+    id: &str,
+    step: Step,
+) -> Result<Decided, ApiError> {
+    let ws = Ws::of(ctx);
+    let mut tx = state.pool.begin().await?;
+    let action = locked(&mut tx, ctx.user.id, ctx.account.id, id).await?;
+    let outcome = match step {
+        Step::Apply(sealed) => {
+            let by = Publisher {
+                account_id: ctx.account.id,
+                preferences: &ctx.account.preferences,
+                user_id: ctx.user.id,
+                user_name: &ctx.user.name,
+                zone: ctx.zone,
+                full_session: ctx.session.full(),
+            };
+            executor::apply(&mut tx, &action, &ws, sealed?, &by).await
+        }
+        Step::Undo => executor::undo(&mut tx, &action, &ws).await,
+        Step::Reject => reject_action(&mut tx, &action, ctx.account.id)
+            .await
+            .map(|()| crate::webhooks::Events::new(ctx.account.id)),
+    };
+    match outcome {
+        Ok(events) => {
+            let body = reload(&mut tx, action.id).await?.json(ctx.zone);
+            tx.commit().await?;
+            events.send(&state.pool);
+            Ok(Decided::Done(body))
+        }
+        Err(Failure::Api(error)) => Err(error),
+        Err(Failure::Refused(message)) => {
+            tx.rollback().await?;
+            let mut conn = state.pool.acquire().await?;
+            let body = reload(&mut conn, action.id).await?.json(ctx.zone);
+            Ok(Decided::Refused(message, body))
+        }
+    }
+}
+
+const BATCH_LIMIT: usize = 100;
+
+/// `POST /ai/actions/batch {ids, decision, sealed?}`: decides each change in
+/// order, each in its own transaction, so one refusal leaves the others
+/// decided. `sealed` maps an event's action id to its encrypted event.
+/// Answers each id's status with the action or the error.
+async fn batch(
+    ctx: Ctx<ActionsController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Response, ApiError> {
+    let decision = params.get("decision").and_then(Value::as_str).unwrap_or("");
+    if decision != "undo" {
+        require_ai_enabled(&ctx.user)?;
+    }
+    let unprocessable = |message: &str| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message);
+    if !["accept", "skip", "undo"].contains(&decision) {
+        return Err(unprocessable("Decision must be accept, skip or undo."));
+    }
+    let ids: Vec<String> = match params.get("ids") {
+        Some(Value::Array(ids)) => ids.iter().map(params::to_s).collect(),
+        _ => return Err(unprocessable("Name the changes to decide.")),
+    };
+    if ids.is_empty() || ids.len() > BATCH_LIMIT {
+        return Err(unprocessable(&format!(
+            "Decide 1 to {BATCH_LIMIT} changes at a time."
+        )));
+    }
+    let mut results = Vec::with_capacity(ids.len());
+    for id in ids {
+        let step = match decision {
+            "accept" => Step::Apply(sealed_event(params.get("sealed").and_then(|s| s.get(&id)))),
+            "skip" => Step::Reject,
+            _ => Step::Undo,
+        };
+        results.push(match decide_one(&ctx, &state, &id, step).await {
+            Ok(Decided::Done(action)) => json!({ "id": id, "status": 200, "action": action }),
+            Ok(Decided::Refused(error, action)) => {
+                json!({ "id": id, "status": 409, "error": error, "action": action })
+            }
+            Err(error) => {
+                let mut result = json!({ "id": id, "status": error.status().as_u16() });
+                result["error"] = error.body().get("error").cloned().unwrap_or(Value::Null);
+                result
+            }
+        });
+    }
+    Ok(Json(json!({ "results": results })).into_response())
+}
+
+/// `PATCH /ai/actions/:id {arguments}`: changes what a proposal will do
+/// before it is decided, checked against the tool's input schema the way a
+/// proposal is.
+async fn edit(
+    ctx: Ctx<ActionsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Response, ApiError> {
+    require_ai_enabled(&ctx.user)?;
+    let unprocessable = |message: String| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message);
+    let Some(Value::Object(arguments)) = params.get("arguments") else {
+        return Err(unprocessable("Arguments must be an object.".into()));
+    };
+    let mut tx = state.pool.begin().await?;
+    let action = locked(&mut tx, ctx.user.id, ctx.account.id, &id).await?;
+    if action.status != "proposed" {
+        let body = action.json(ctx.zone);
+        return Ok((
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": format!("This change was already {}.", action.status),
+                "action": body,
+            })),
+        )
+            .into_response());
+    }
+    let key_ring = ctx.session.token_secret().is_some();
+    let tool = if action.remote() {
+        None
+    } else {
+        toolbox::workspace_tool(&mut tx, ctx.account.id, &action.tool, key_ring).await?
+    };
+    let Some(tool) = tool else {
+        return Err(unprocessable("This change cannot be edited.".into()));
+    };
+    if let Some(problem) = toolbox::argument_problem(&tool.input_schema, arguments) {
+        return Err(unprocessable(problem));
+    }
+    let args = tool.sent_args(&Value::Object(arguments.clone()));
+    let summary = toolbox::summary(
+        &mut tx,
+        &tool,
+        &args,
+        ctx.account.id,
+        ctx.zone,
+        Some(&ctx.session),
+    )
+    .await?;
+    let done = sqlx::query(&format!(
+        "UPDATE ai_actions SET arguments = $2, summary = $3, updated_at = $4 \
+         WHERE id = $1 AND {VALID}"
+    ))
+    .bind(action.id)
+    .bind(Value::Object(args))
+    .bind(&summary)
+    .bind(time::now())
+    .execute(&mut *tx)
+    .await?;
+    saved(&done)?;
+    let body = reload(&mut tx, action.id).await?.json(ctx.zone);
+    tx.commit().await?;
+    Ok(Json(body).into_response())
+}
+
+/// `reject`: an undecided change is skipped. A skipped event for an end-to-
+/// end encrypted calendar forgets its text.
+async fn reject_action(
+    conn: &mut PgConnection,
+    action: &Action,
+    account: Uuid,
+) -> Result<(), Failure> {
+    if action.status != "proposed" {
+        return Err(Failure::Refused(format!(
+            "This change was already {}.",
+            action.status
+        )));
+    }
+    set_status(conn, action.id, "rejected").await?;
+    if action.tool == "events_create"
+        && sealed::current_version(conn, account, "calendar_events")
+            .await?
+            .is_some()
+    {
+        forget_sealed_text(conn, action).await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn set_status(
+    conn: &mut PgConnection,
+    id: Uuid,
+    status: &str,
+) -> Result<(), ApiError> {
+    let done = sqlx::query(&format!(
+        "UPDATE ai_actions SET status = $2, updated_at = $3 WHERE id = $1 AND {VALID}"
+    ))
+    .bind(id)
+    .bind(status)
+    .bind(time::now())
+    .execute(&mut *conn)
+    .await?;
+    saved(&done)
+}
+
+/// `validates :ai_run, presence: true, unless: :client`, as a condition on
+/// an update; the foreign key cascades, so a run is missing only when its
+/// id is.
+pub(super) const VALID: &str = "(client IS NOT NULL OR ai_run_id IS NOT NULL)";
+
+/// `update!` of an action that is not [`VALID`] matches no row and fails.
+pub(super) fn saved(done: &PgQueryResult) -> Result<(), ApiError> {
+    if done.rows_affected() == 0 {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Ai run can't be blank",
+        ));
+    }
+    Ok(())
+}
+
+/// `forget_sealed_text!`.
+pub(super) async fn forget_sealed_text(
+    conn: &mut PgConnection,
+    action: &Action,
+) -> Result<(), ApiError> {
+    let mut arguments = action.arguments.as_object().cloned().unwrap_or_default();
+    for field in SEALED_EVENT_FIELDS {
+        arguments.remove(*field);
+    }
+    let done = sqlx::query(&format!(
+        "UPDATE ai_actions SET arguments = $2, \
+         result = CASE WHEN result IS NULL THEN NULL \
+                       WHEN result ? 'id' THEN jsonb_build_object('id', result -> 'id') \
+                       ELSE '{{}}'::jsonb END, \
+         summary = 'Create event (end-to-end encrypted)', updated_at = $3 \
+         WHERE id = $1 AND {VALID}"
+    ))
+    .bind(action.id)
+    .bind(Value::Object(arguments))
+    .bind(time::now())
+    .execute(&mut *conn)
+    .await?;
+    saved(&done)
+}

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect } from "vitest";
+import { beforeAll, describe, it, expect } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { workspace } from "../src/screens/workspace";
@@ -44,10 +44,14 @@ async function setup(layout) {
   const ws = workspace(store, nav, { onTabChange: () => { changes++; } });
   // Pointer events reach the window only from an attached tree.
   document.body.replaceChildren(ws.el);
-  return { store, ws, tabChanges: () => changes };
+  return { server, store, ws, tabChanges: () => changes };
 }
 
 describe("workspace", () => {
+  // Routine tabs import their screen lazily. A cold import can finish after
+  // the file's jsdom is torn down, where Solid's module setup needs `window`.
+  beforeAll(() => import("../src/screens/routines"));
+
   it("lays leaves out as nested splits and follows the open note", async () => {
     const { ws } = await setup({
       root: { type: "split", dir: "row", children: [leaf({ kind: "toc" }), { type: "split", dir: "col", children: [leaf({ kind: "counts" }), { type: "main" }, leaf({ kind: "recent" })], sizes: [1, 4, 1] }, leaf({ kind: "links" })], sizes: [1, 3, 1] }
@@ -65,6 +69,26 @@ describe("workspace", () => {
     expect([...ws.el.querySelectorAll('[data-kind="toc"] .toc a')].map((a) => a.textContent)).toEqual(["Plan", "Days"]);
     expect([...ws.el.querySelectorAll('[data-kind="links"] a')].map((a) => a.textContent)).toEqual(["Packing", "Packing"]);
     expect(ws.el.querySelector('[data-kind="recent"] .recent span').textContent).toBe("Packing");
+  });
+
+  it("keeps the same tiled panes with widgets inside the main panel", async () => {
+    const saved = { root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }, { kind: "counts" }), { type: "main" }, leaf({ kind: "links" })], sizes: [0.3, 0.4, 0.3] } };
+    const { server, store, ws } = await setup(saved);
+    ws.setRoute("today");
+    const before = JSON.parse(JSON.stringify(store.preferences.layout));
+    const place = async (value) => { await store.updatePreferences({ widget_placement: value }); ws.update(); };
+
+    await place("inside");
+    expect(ws.el.classList.contains("inside")).toBe(true);
+    expect(kinds(ws)).toEqual(["tags+counts", "main", "links"]);
+    expect(ws.el.querySelectorAll(".divider")).toHaveLength(2);
+
+    await place("panes");
+    expect(ws.el.classList.contains("inside")).toBe(false);
+    expect(kinds(ws)).toEqual(["tags+counts", "main", "links"]);
+    await wait(450);
+    expect(store.preferences.layout).toEqual(before);
+    expect(server.state.requests.some((r) => r.method === "PATCH" && r.body.preferences.layout)).toBe(false);
   });
 
   it("keeps a divider drag when an earlier save lands mid-drag", async () => {

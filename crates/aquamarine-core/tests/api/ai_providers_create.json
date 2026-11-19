@@ -1,0 +1,23 @@
+{
+  "method": "POST",
+  "path": "/ai/providers",
+  "status": 201,
+  "request": {
+    "name": "Claude",
+    "kind": "anthropic",
+    "model": "claude-sonnet-4-5",
+    "api_key": "sk-fake-5678"
+  },
+  "response": {
+    "id": "00000000-0000-4000-8000-000000000058",
+    "name": "Claude",
+    "kind": "anthropic",
+    "base_url": null,
+    "endpoint": "https://api.anthropic.com",
+    "model": "claude-sonnet-4-5",
+    "selected": true,
+    "key_set": true,
+    "key_hint": "fake-key-hint",
+    "created_at": "2026-11-12T00:00:00.000Z"
+  }
+}

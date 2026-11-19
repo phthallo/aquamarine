@@ -1,0 +1,923 @@
+//! `Ai::Toolbox` and `Ai::Summary`: the tools one user's assistant can call
+//! in one workspace, and the line a proposed change shows the user.
+use std::collections::HashSet;
+
+use chrono_tz::Tz;
+use serde_json::{Map, Value, json};
+use sqlx::{PgConnection, PgPool};
+use uuid::Uuid;
+
+use super::blocks::{self, SHOW_RECORDS, SUGGEST_ACTIONS};
+use super::extension_tools::{self, Declared};
+use super::workspace::{self, Writes};
+use super::{internal, servers, web_search};
+use crate::auth::Session;
+use crate::routes::pages::publications::Publisher;
+use crate::routes::sealed;
+use crate::routes::tasks::Ws;
+use crate::{ApiError, params, time};
+
+pub(super) const ASK: &str = "ask_user";
+pub(super) const FIND_TOOLS: &str = "find_tools";
+const WEB_SEARCH: &str = "web_search";
+/// Names the assistant's own tools take, which no other tool may use.
+const RESERVED: &[&str] = &[ASK, FIND_TOOLS, WEB_SEARCH, SHOW_RECORDS, SUGGEST_ACTIONS];
+const NAME_LIMIT: usize = 64;
+pub(super) const RESULT_LIMIT: usize = 20_000;
+
+/// Tools whose arguments or undo snapshot hold a note's body or an event's
+/// text, by the collection that seals them.
+const SEALED_TEXT_TOOLS: &[(&str, &str)] = &[
+    ("notes_create", "pages"),
+    ("notes_update", "pages"),
+    ("notes_publish", "pages"),
+    ("events_update", "calendar_events"),
+    ("events_delete", "calendar_events"),
+];
+
+#[derive(Clone)]
+pub(super) struct Tool {
+    pub(super) name: String,
+    pub(super) description: String,
+    pub(super) input_schema: Value,
+    pub(super) write: bool,
+    pub(super) server: Option<servers::Stored>,
+    pub(super) remote_name: Option<String>,
+    pub(super) extension: Option<Declared>,
+}
+
+impl Tool {
+    /// The name stored on an action: remote tools are keyed by server id.
+    pub(super) fn action_tool(&self) -> String {
+        match (&self.server, &self.remote_name) {
+            (Some(server), Some(remote)) => format!("{}__{remote}", server.id),
+            _ => self.name.clone(),
+        }
+    }
+
+    /// The input reduced to the fields the tool declares.
+    pub(super) fn sent_args(&self, input: &Value) -> Map<String, Value> {
+        let input = input.as_object().cloned().unwrap_or_default();
+        match self.input_schema.get("properties") {
+            Some(Value::Object(properties)) => input
+                .into_iter()
+                .filter(|(key, _)| properties.contains_key(key))
+                .collect(),
+            _ => input,
+        }
+    }
+}
+
+/// What is wrong with a tool call's arguments under the tool's input
+/// schema: missing required fields first, then any other problem.
+pub(super) fn argument_problem(schema: &Value, args: &Map<String, Value>) -> Option<String> {
+    let missing: Vec<&str> = schema
+        .get("required")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|key| !args.contains_key(*key))
+        .collect();
+    if !missing.is_empty() {
+        return Some(format!(
+            "Missing required arguments: {}",
+            missing.join(", ")
+        ));
+    }
+    let mut schema = schema.clone();
+    if schema.get("type").is_none() {
+        schema["type"] = json!("object");
+    }
+    let problems = crate::json_schema::problems(&schema, &Value::Object(args.clone()));
+    (!problems.is_empty()).then(|| format!("Invalid arguments: {}", problems.join(", ")))
+}
+
+/// `ASK_TOOL`.
+fn ask_definition() -> Value {
+    json!({
+        "name": ASK,
+        "description": "Ask the user a question and stop until they answer. Use it when the request could mean more than one thing, such as which kind of record it concerns, instead of guessing. It is the only place to ask the user anything: never ask in your reply or in a page you write. Give 2 to 4 short options they can pick with one click, such as \"7022 Computer Science\"; they can also type their own answer.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "question": { "type": "string", "description": "One short question" },
+                "options": { "type": "array", "maxItems": 4, "items": { "type": "string", "maxLength": 60 }, "description": "Answers the user can pick" },
+            },
+            "required": ["question"],
+        },
+    })
+}
+
+/// `workspace_tool`: a workspace or extension tool by name, without loading
+/// remote servers. `key_ring`: whether the request's token carries keys.
+pub(super) async fn workspace_tool(
+    conn: &mut PgConnection,
+    account: Uuid,
+    name: &str,
+    key_ring: bool,
+) -> Result<Option<Tool>, ApiError> {
+    if let Some(tool) = workspace::tools().into_iter().find(|t| t.name == name) {
+        return Ok(Some(from_workspace(tool)));
+    }
+    Ok(extension_tools(conn, account, key_ring)
+        .await?
+        .into_iter()
+        .find(|t| t.name == name))
+}
+
+fn from_workspace(tool: workspace::Tool) -> Tool {
+    Tool {
+        name: tool.name.into(),
+        description: tool.description.into(),
+        input_schema: tool.input_schema,
+        write: tool.write,
+        server: None,
+        remote_name: None,
+        extension: None,
+    }
+}
+
+/// The extension tools of `workspace_tools`, after the workspace tools.
+async fn extension_tools(
+    conn: &mut PgConnection,
+    account: Uuid,
+    key_ring: bool,
+) -> Result<Vec<Tool>, ApiError> {
+    let mut taken: HashSet<String> = workspace::tools()
+        .iter()
+        .map(|t| t.name.to_string())
+        .collect();
+    taken.extend(RESERVED.iter().map(|n| n.to_string()));
+    let mut tools = Vec::new();
+    for declared in extension_tools::declared(conn, account).await? {
+        // Without a key ring (the in-app assistant) a proposed write would
+        // store the record's text in plain form.
+        if declared.encrypted() && !key_ring {
+            continue;
+        }
+        if !taken.insert(declared.name.clone()) {
+            continue;
+        }
+        tools.push(Tool::of_extension(declared));
+    }
+    Ok(tools)
+}
+
+impl Tool {
+    pub(super) fn of_extension(declared: Declared) -> Self {
+        let description = format!(
+            "[{} extension] {}",
+            declared.install.name,
+            declared.description()
+        );
+        let mut input_schema = Map::new();
+        input_schema.insert("type".into(), json!("object"));
+        if let Value::Object(input) = declared.input() {
+            input_schema.extend(input);
+        }
+        Self {
+            name: declared.name.clone(),
+            description: description.chars().take(1_000).collect(),
+            input_schema: Value::Object(input_schema),
+            write: declared.write(),
+            server: None,
+            remote_name: None,
+            extension: Some(declared),
+        }
+    }
+}
+
+/// The user a publication is made by: `Current.user` in `Ai::RunJob`.
+pub(super) struct Author {
+    pub(super) pool: PgPool,
+    pub(super) id: Uuid,
+    pub(super) name: String,
+    pub(super) preferences: Value,
+}
+
+/// `find_tools`: loads other services' tools for the rest of the run.
+fn find_definition() -> Value {
+    json!({
+        "name": FIND_TOOLS,
+        "description": "Search the tools of the user's other services (listed in the system prompt) by name and description. Matching tools can be called for the rest of the conversation.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "query": { "type": "string", "description": "Words to look for, such as a service name or an action" },
+            },
+            "required": ["query"],
+        },
+    })
+}
+
+/// Tools that `find_tools` answers at most per call.
+const FOUND_LIMIT: usize = 10;
+
+/// The tools of `remote` that best match `query`: every word of the query
+/// found in a tool's name or description counts once.
+fn matching<'a>(remote: &'a [Tool], query: &str) -> Vec<&'a Tool> {
+    let words: Vec<String> = query
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect();
+    let mut scored: Vec<(usize, &Tool)> = remote
+        .iter()
+        .filter_map(|tool| {
+            let text = format!(
+                "{} {}",
+                tool.name.replace(['_', '-'], " "),
+                tool.description
+            )
+            .to_lowercase();
+            let score = words.iter().filter(|w| text.contains(w.as_str())).count();
+            (score > 0).then_some((score, tool))
+        })
+        .collect();
+    scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    scored
+        .into_iter()
+        .take(FOUND_LIMIT)
+        .map(|(_, t)| t)
+        .collect()
+}
+
+pub(super) struct Toolbox {
+    tools: Vec<Tool>,
+    /// Other services' tools; only those in `loaded` are offered.
+    remote: Vec<Tool>,
+    loaded: Vec<String>,
+    search: Option<web_search::Stored>,
+    author: Author,
+    /// Without ask_user and the display blocks, for an answer shown as text.
+    bare: bool,
+}
+
+impl Toolbox {
+    pub(super) async fn load(
+        conn: &mut PgConnection,
+        author: Author,
+        account: Uuid,
+    ) -> Result<Self, ApiError> {
+        let user = author.id;
+        let mut tools = Vec::new();
+        // Without a key ring the assistant cannot change encrypted notes or
+        // events: undo would keep their old text in plain form.
+        for tool in workspace::tools() {
+            let sealed = match SEALED_TEXT_TOOLS.iter().find(|(n, _)| *n == tool.name) {
+                Some((_, collection)) => sealed::current_version(conn, account, collection)
+                    .await?
+                    .is_some(),
+                None => false,
+            };
+            if !sealed {
+                tools.push(from_workspace(tool));
+            }
+        }
+        // The in-app assistant has no key ring.
+        let extension = extension_tools(conn, account, false).await?;
+        let mut taken: HashSet<String> = workspace::tools()
+            .iter()
+            .map(|t| t.name.to_string())
+            .chain(extension.iter().map(|t| t.name.clone()))
+            .collect();
+        taken.extend(RESERVED.iter().map(|n| n.to_string()));
+        tools.extend(extension);
+        let search = web_search::find(conn, user).await?;
+        if search.is_some() {
+            tools.push(Tool {
+                name: WEB_SEARCH.into(),
+                description: "Search the web. Answers each result's title, URL and an excerpt. Use it for facts outside the workspace or newer than your training, and cite the URLs you used.".into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "query": { "type": "string", "description": "What to search for" },
+                        "count": { "type": "integer", "minimum": 1, "maximum": web_search::MAX_RESULTS, "description": "How many results, 5 if left out" },
+                    },
+                    "required": ["query"],
+                }),
+                write: false,
+                server: None,
+                remote_name: None,
+                extension: None,
+            });
+        }
+        let mut others = Vec::new();
+        for server in servers::of_user(conn, user).await? {
+            if !server.enabled || !server.authorized() {
+                continue;
+            }
+            for tool in server.tools.as_array().into_iter().flatten() {
+                let remote = tool.get("name").map(params::to_s).unwrap_or_default();
+                let name: String = format!("{}__{remote}", server.slug())
+                    .chars()
+                    .map(|c| {
+                        if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                            c
+                        } else {
+                            '_'
+                        }
+                    })
+                    .take(NAME_LIMIT)
+                    .collect();
+                if !taken.insert(name.clone()) {
+                    continue;
+                }
+                let description = format!(
+                    "[{}] {}",
+                    server.name(),
+                    tool.get("description")
+                        .map(params::to_s)
+                        .unwrap_or_default()
+                );
+                others.push(Tool {
+                    name,
+                    description: description.chars().take(1_000).collect(),
+                    input_schema: tool
+                        .get("input_schema")
+                        .filter(|s| !s.is_null())
+                        .cloned()
+                        .unwrap_or_else(|| json!({ "type": "object" })),
+                    write: !server.allowed_tool(tool.get("name").unwrap_or(&Value::Null)),
+                    server: Some(server.clone()),
+                    remote_name: Some(remote),
+                    extension: None,
+                });
+            }
+        }
+        Ok(Self {
+            tools,
+            remote: others,
+            loaded: Vec::new(),
+            search,
+            author,
+            bare: false,
+        })
+    }
+
+    /// The tools sent to the model: `ask_user`, the answer's lists and
+    /// buttons, the workspace's own tools, and, when other services are
+    /// connected, `find_tools` and the tools it loaded.
+    pub(super) fn definitions(&self) -> Vec<Value> {
+        let definition = |t: &Tool| json!({ "name": t.name, "description": t.description, "input_schema": t.input_schema });
+        let mut out = Vec::new();
+        if !self.bare {
+            out.push(ask_definition());
+            out.extend(blocks::definitions());
+        }
+        out.extend(self.tools.iter().map(definition));
+        if !self.remote.is_empty() {
+            out.push(find_definition());
+        }
+        out.extend(self.loaded_tools().map(definition));
+        out
+    }
+
+    fn loaded_tools(&self) -> impl Iterator<Item = &Tool> {
+        self.loaded
+            .iter()
+            .filter_map(|name| self.remote.iter().find(|t| &t.name == name))
+    }
+
+    /// Keeps only the workspace's own tools that change nothing, for an
+    /// answer shown as text.
+    pub(super) fn read_only(&mut self) {
+        self.bare = true;
+        self.tools
+            .retain(|t| !t.write && t.server.is_none() && t.extension.is_none());
+        self.remote.clear();
+        self.loaded.clear();
+    }
+
+    /// A tool the model was offered.
+    pub(super) fn find(&self, name: &str) -> Option<&Tool> {
+        self.tools
+            .iter()
+            .find(|t| t.name == name)
+            .or_else(|| self.loaded_tools().find(|t| t.name == name))
+    }
+
+    /// Whether `name` is another service's tool that is not loaded yet.
+    pub(super) fn unloaded(&self, name: &str) -> bool {
+        self.remote.iter().any(|t| t.name == name) && !self.loaded.iter().any(|n| n == name)
+    }
+
+    /// The names `find_tools` loaded, in the order it loaded them.
+    pub(super) fn loaded(&self) -> &[String] {
+        &self.loaded
+    }
+
+    /// Loads tools a previous run in the conversation loaded, skipping
+    /// those the user's services no longer offer.
+    pub(super) fn carry(&mut self, names: &[String]) {
+        for name in names {
+            if self.unloaded(name) {
+                self.loaded.push(name.clone());
+            }
+        }
+    }
+
+    /// `find_tools`: loads the matching tools and lists them.
+    pub(super) fn find_tools(&mut self, input: &Value) -> (String, bool) {
+        let query = input.get("query").map(params::to_s).unwrap_or_default();
+        if params::blank(&query) {
+            return ("Give words to search for.".into(), true);
+        }
+        let found: Vec<(String, String)> = matching(&self.remote, &query)
+            .into_iter()
+            .map(|t| (t.name.clone(), t.description.clone()))
+            .collect();
+        if found.is_empty() {
+            return (format!("No tools match {query}."), false);
+        }
+        let mut lines = Vec::new();
+        for (name, description) in found {
+            if !self.loaded.contains(&name) {
+                self.loaded.push(name.clone());
+            }
+            lines.push(format!("{name}: {description}"));
+        }
+        (
+            format!(
+                "Loaded these tools; call them directly.\n{}",
+                lines.join("\n")
+            ),
+            false,
+        )
+    }
+
+    /// One line per connected service for the system prompt: its name,
+    /// tool prefix, and a few of its tools.
+    pub(super) fn services(&self) -> Vec<String> {
+        let mut lines: Vec<(Uuid, String, Vec<&str>)> = Vec::new();
+        for tool in &self.remote {
+            let (Some(server), Some(remote)) = (&tool.server, &tool.remote_name) else {
+                continue;
+            };
+            match lines.iter_mut().find(|(id, _, _)| *id == server.id) {
+                Some((_, _, names)) => names.push(remote),
+                None => lines.push((
+                    server.id,
+                    format!("{} ({}__)", server.name(), server.slug()),
+                    vec![remote],
+                )),
+            }
+        }
+        lines
+            .into_iter()
+            .map(|(_, label, names)| {
+                let count = names.len();
+                let some = names.iter().take(5).copied().collect::<Vec<_>>().join(", ");
+                let noun = if count == 1 { "tool" } else { "tools" };
+                format!("- {label}: {count} {noun}, including {some}")
+            })
+            .collect()
+    }
+
+    /// Runs a read now: the text, cut to `RESULT_LIMIT`, and whether it
+    /// failed.
+    pub(super) async fn call(
+        &self,
+        conn: &mut PgConnection,
+        ws: &Ws,
+        tool: &Tool,
+        input: &Value,
+    ) -> Result<(String, bool), ApiError> {
+        let args = tool.sent_args(input);
+        let (text, error) = if let (Some(server), Some(remote)) = (&tool.server, &tool.remote_name)
+        {
+            servers::call_tool(conn, server, remote, Value::Object(args))
+                .await?
+                .unwrap_or_else(|message| (message, true))
+        } else if let Some(declared) = &tool.extension {
+            // Reads only: whatever a read logs is dropped.
+            let mut writes = Writes::new(ws.account_id);
+            let reply = extension_tools::run(
+                conn,
+                ws.account_id,
+                ws.zone,
+                None,
+                &mut writes.changes,
+                declared,
+                &args,
+            )
+            .await?;
+            (reply.text, reply.error)
+        } else if tool.name == WEB_SEARCH {
+            self.web_search(&args).await?
+        } else if workspace::PUBLICATION_TOOLS.contains(&tool.name.as_str()) {
+            let by = Publisher {
+                account_id: ws.account_id,
+                preferences: &self.author.preferences,
+                user_id: self.author.id,
+                user_name: &self.author.name,
+                zone: ws.zone,
+                full_session: true,
+            };
+            let reply = workspace::publication(&self.author.pool, &by, &tool.name, &args).await?;
+            workspace::for_model(reply)
+        } else {
+            // Reads only: whatever a read logs is dropped.
+            let mut writes = Writes::new(ws.account_id);
+            let reply = workspace::run(conn, ws, &mut writes, &tool.name, &args).await?;
+            workspace::for_model(reply)
+        };
+        Ok((text.chars().take(RESULT_LIMIT).collect(), error))
+    }
+
+    async fn web_search(&self, args: &Map<String, Value>) -> Result<(String, bool), ApiError> {
+        let query =
+            params::strip(&args.get("query").map(params::to_s).unwrap_or_default()).to_string();
+        if query.is_empty() {
+            return Ok(("Give a query to search for.".into(), true));
+        }
+        let Some(search) = self.search.clone() else {
+            return Ok(("There is no tool called web_search.".into(), true));
+        };
+        let count = args
+            .get("count")
+            .filter(|c| !c.is_null())
+            .map_or(5, workspace::to_i)
+            .clamp(1, web_search::MAX_RESULTS) as usize;
+        let asked = query.clone();
+        let found = tokio::task::spawn_blocking(move || web_search::run(&search, &asked, count))
+            .await
+            .map_err(|_| internal("the web search panicked"))?;
+        Ok(match found {
+            Err(message) => (message, true),
+            Ok(hits) if hits.is_empty() => (format!("No results for {query}."), false),
+            Ok(hits) => (
+                hits.iter()
+                    .enumerate()
+                    .map(|(i, h)| {
+                        params::strip(&format!("{}. {}\n{}\n{}", i + 1, h.title, h.url, h.snippet))
+                            .to_string()
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n\n"),
+                false,
+            ),
+        })
+    }
+}
+
+/// `Ai::Summary.for`. `session`: an MCP client's, whose token may carry
+/// keys.
+pub(super) async fn summary(
+    conn: &mut PgConnection,
+    tool: &Tool,
+    args: &Map<String, Value>,
+    account: Uuid,
+    zone: Tz,
+    session: Option<&Session>,
+) -> Result<String, ApiError> {
+    if let Some(declared) = &tool.extension {
+        return extension_tools::summary(conn, account, zone, session, declared, args).await;
+    }
+    if let (Some(server), Some(remote)) = (&tool.server, &tool.remote_name) {
+        let hint = args
+            .values()
+            .find(|v| v.as_str().is_some_and(|s| !params::blank(s)))
+            .map(|v| format!(" {}", quoted(&params::to_s(v))))
+            .unwrap_or_default();
+        return Ok(format!(
+            "{}: {}{hint}",
+            server.name(),
+            remote.replace('_', " ")
+        ));
+    }
+    let arg = |key: &str| args.get(key).map(params::to_s).unwrap_or_default();
+    let has = |key: &str| args.get(key).is_some_and(params::present);
+    let text = match tool.name.as_str() {
+        "notes_create" => {
+            let parent = if has("parent_id") {
+                format!(" in {}", page(conn, account, &arg("parent_id")).await?)
+            } else {
+                String::new()
+            };
+            format!("Create page {}{parent}", quoted(&arg("title")))
+        }
+        "notes_update" => {
+            let before = match Uuid::parse_str(&arg("id")) {
+                Ok(id) if has("body") => sqlx::query_scalar::<_, String>(
+                    "SELECT body FROM pages WHERE account_id = $1 AND id = $2",
+                )
+                .bind(account)
+                .bind(id)
+                .fetch_optional(&mut *conn)
+                .await?
+                .unwrap_or_default(),
+                _ => String::new(),
+            };
+            let mut parts = Vec::new();
+            if has("title") {
+                parts.push(format!("rename to {}", quoted(&arg("title"))));
+            }
+            if has("body") {
+                parts.push(body_change(&before, &arg("body")));
+            }
+            if has("parent_id") {
+                parts.push("move".into());
+            }
+            if args.contains_key("tags") {
+                parts.push("tags".into());
+            }
+            let name = page(conn, account, &arg("id")).await?;
+            if parts.is_empty() {
+                format!("Edit {name}")
+            } else {
+                format!("Edit {name}: {}", parts.join(", "))
+            }
+        }
+        "notes_move" => {
+            let to = if has("parent_id") {
+                format!("into {}", page(conn, account, &arg("parent_id")).await?)
+            } else {
+                "to the top level".into()
+            };
+            format!("Move {} {to}", page(conn, account, &arg("id")).await?)
+        }
+        "notes_archive" => format!("Archive {}", page(conn, account, &arg("id")).await?),
+        "notes_publish" => format!(
+            "Publish {} on the web",
+            page(conn, account, &arg("id")).await?
+        ),
+        "notes_unpublish" => format!(
+            "Take {} off the web",
+            page(conn, account, &arg("id")).await?
+        ),
+        "tasks_create" => {
+            let when = if has("due_on") {
+                format!(" on {}", arg("due_on"))
+            } else if has("scheduled_at") {
+                format!(" at {}", moment(&arg("scheduled_at"), zone))
+            } else {
+                String::new()
+            };
+            format!("Create task {}{when}", quoted(&arg("title")))
+        }
+        "tasks_update" => format!(
+            "Change task {}: {}",
+            named(conn, "tasks", "title", account, &arg("id"), "unknown task").await?,
+            fields(args)
+        ),
+        "tasks_complete" => format!(
+            "Complete task {}",
+            named(conn, "tasks", "title", account, &arg("id"), "unknown task").await?
+        ),
+        "tasks_reopen" => format!(
+            "Reopen task {}",
+            named(conn, "tasks", "title", account, &arg("id"), "unknown task").await?
+        ),
+        "events_create" => format!(
+            "Create event {} at {}",
+            quoted(&arg("title")),
+            moment(&arg("starts_at"), zone)
+        ),
+        "events_update" => format!(
+            "Change event {}: {}",
+            named(
+                conn,
+                "calendar_events",
+                "title",
+                account,
+                &arg("id"),
+                "unknown event"
+            )
+            .await?,
+            fields(args)
+        ),
+        "events_delete" => format!(
+            "Delete event {}",
+            named(
+                conn,
+                "calendar_events",
+                "title",
+                account,
+                &arg("id"),
+                "unknown event"
+            )
+            .await?
+        ),
+        "routines_start" => format!(
+            "Start routine {}",
+            named(conn, "routines", "name", account, &arg("id"), "").await?
+        ),
+        name => capitalize(&name.replace('_', " ")),
+    };
+    Ok(text.chars().take(300).collect())
+}
+
+/// `quoted`: squished, truncated to 80 characters, or "untitled".
+pub(super) fn quoted(text: &str) -> String {
+    let squished = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cut = if squished.chars().count() > 80 {
+        format!("{}...", squished.chars().take(77).collect::<String>())
+    } else {
+        squished
+    };
+    let shown = if cut.is_empty() {
+        "untitled".into()
+    } else {
+        cut
+    };
+    format!("“{shown}”")
+}
+
+/// `String#capitalize`.
+fn capitalize(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first
+            .to_uppercase()
+            .chain(chars.flat_map(char::to_lowercase))
+            .collect(),
+        None => String::new(),
+    }
+}
+
+/// `fields`: what an update changes.
+fn fields(args: &Map<String, Value>) -> String {
+    let list = args
+        .iter()
+        .filter(|(key, _)| key.as_str() != "id")
+        .map(|(key, value)| {
+            if key == "title" {
+                format!("title to {}", quoted(&params::to_s(value)))
+            } else {
+                key.replace('_', " ")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    if list.is_empty() {
+        "no changes".into()
+    } else {
+        list
+    }
+}
+
+/// What a new page body adds and removes, line by line: "+ 2 sections,
+/// + 1 link, − 3 lines".
+fn body_change(before: &str, after: &str) -> String {
+    let lines = |text: &str| -> Vec<String> {
+        text.lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(String::from)
+            .collect()
+    };
+    let (old, new) = (lines(before), lines(after));
+    let (had, has): (HashSet<&String>, HashSet<&String>) =
+        (old.iter().collect(), new.iter().collect());
+    let added: Vec<&String> = new.iter().filter(|l| !had.contains(l)).collect();
+    let removed = old.iter().filter(|l| !has.contains(l)).count();
+    let sections = added.iter().filter(|l| l.starts_with('#')).count();
+    let links = added.iter().map(|l| l.matches("](").count()).sum::<usize>();
+    let other = added.len() - sections;
+    let count =
+        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let mut parts = Vec::new();
+    if sections > 0 {
+        parts.push(format!("+ {}", count(sections, "section", "sections")));
+    }
+    if links > 0 {
+        parts.push(format!("+ {}", count(links, "link", "links")));
+    }
+    if other > 0 && sections == 0 {
+        parts.push(format!("+ {}", count(other, "line", "lines")));
+    }
+    if removed > 0 {
+        parts.push(format!("− {}", count(removed, "line", "lines")));
+    }
+    if parts.is_empty() {
+        "no text changes".into()
+    } else {
+        parts.join(", ")
+    }
+}
+
+/// `time`: a time the model gave, in the workspace's zone.
+fn moment(text: &str, zone: Tz) -> String {
+    match time::parse_time(text, zone) {
+        Some(at) => {
+            use chrono::TimeZone;
+            zone.from_utc_datetime(&at)
+                .format("%a %-d %b %H:%M")
+                .to_string()
+        }
+        None => text.to_string(),
+    }
+}
+
+/// `page`: the page's display title, quoted.
+async fn page(conn: &mut PgConnection, account: Uuid, id: &str) -> Result<String, ApiError> {
+    let title = match Uuid::parse_str(id) {
+        Ok(id) => sqlx::query_scalar::<_, Option<String>>(
+            "SELECT title FROM pages WHERE account_id = $1 AND id = $2",
+        )
+        .bind(account)
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .map(|t| {
+            t.filter(|t| !params::blank(t))
+                .unwrap_or_else(|| "Untitled".into())
+        }),
+        Err(_) => None,
+    };
+    Ok(quoted(&title.unwrap_or_else(|| "unknown page".into())))
+}
+
+/// A record's title or name, quoted, or `missing` when there is none.
+async fn named(
+    conn: &mut PgConnection,
+    table: &'static str,
+    column: &'static str,
+    account: Uuid,
+    id: &str,
+    missing: &str,
+) -> Result<String, ApiError> {
+    let found = match Uuid::parse_str(id) {
+        Ok(id) => sqlx::query_scalar::<_, Option<String>>(&format!(
+            "SELECT {column} FROM {table} WHERE account_id = $1 AND id = $2"
+        ))
+        .bind(account)
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .flatten(),
+        Err(_) => None,
+    };
+    Ok(quoted(&found.unwrap_or_else(|| missing.into())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quoted_squishes_and_truncates_as_rails_does() {
+        assert_eq!(quoted("  Water\n the  beds "), "“Water the beds”");
+        assert_eq!(quoted(""), "“untitled”");
+        let long = "a".repeat(81);
+        assert_eq!(quoted(&long), format!("“{}...”", "a".repeat(77)));
+        assert_eq!(quoted(&"a".repeat(80)), format!("“{}”", "a".repeat(80)));
+    }
+
+    #[test]
+    fn fields_names_what_an_update_changes() {
+        let args = json!({ "id": "x", "title": "New", "due_on": "2026-11-13" });
+        assert_eq!(fields(args.as_object().unwrap()), "due on, title to “New”");
+        assert_eq!(
+            fields(json!({ "id": "x" }).as_object().unwrap()),
+            "no changes"
+        );
+    }
+
+    #[test]
+    fn body_change_counts_added_sections_links_and_removed_lines() {
+        let before = "# Semester plan\n\n## Courses\n\n## Weekly rhythm\n";
+        let after = "# Semester plan\n\n## Courses\n\n- COMP1511\n- MATH1131\n\n## Source\n\n[UNSW 2026 T1 progression plan (PDF)](https://example.edu/plan.pdf)\n";
+        assert_eq!(
+            body_change(before, after),
+            "+ 1 section, + 1 link, − 1 line"
+        );
+        assert_eq!(body_change("", "one\ntwo"), "+ 2 lines");
+        assert_eq!(body_change("same", "same"), "no text changes");
+    }
+
+    #[test]
+    fn find_tools_ranks_tools_by_the_query_words_they_contain() {
+        let tool = |name: &str, description: &str| Tool {
+            name: name.into(),
+            description: description.into(),
+            input_schema: json!({ "type": "object" }),
+            write: false,
+            server: None,
+            remote_name: None,
+            extension: None,
+        };
+        let remote = [
+            tool("slack__post_message", "[Slack] Post a message to a channel"),
+            tool("slack__search", "[Slack] Search messages"),
+            tool("github__create_issue", "[GitHub] Open an issue"),
+        ];
+        let names = |query: &str| -> Vec<String> {
+            matching(&remote, query)
+                .into_iter()
+                .map(|t| t.name.clone())
+                .collect()
+        };
+        assert_eq!(
+            names("search Slack messages"),
+            ["slack__search", "slack__post_message"]
+        );
+        assert_eq!(names("CREATE issue"), ["github__create_issue"]);
+        assert_eq!(names("calendar"), Vec::<String>::new());
+        let many: Vec<Tool> = (0..15).map(|i| tool(&format!("x__t{i}"), "[X]")).collect();
+        assert_eq!(matching(&many, "x").len(), FOUND_LIMIT);
+    }
+}

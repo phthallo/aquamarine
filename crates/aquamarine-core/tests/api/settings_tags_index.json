@@ -1,0 +1,32 @@
+{
+  "method": "GET",
+  "path": "/settings/tags",
+  "status": 200,
+  "request": null,
+  "response": [
+    {
+      "id": "00000000-0000-4000-8000-000000000088",
+      "name": "friends",
+      "color": "gray",
+      "uses": 2
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000055",
+      "name": "garden",
+      "color": "green",
+      "uses": 3
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000089",
+      "name": "private",
+      "color": "gray",
+      "uses": 1
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000090",
+      "name": "work",
+      "color": "gray",
+      "uses": 1
+    }
+  ]
+}

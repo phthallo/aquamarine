@@ -1,0 +1,12 @@
+{
+  "method": "PATCH",
+  "path": "/pages/00000000-0000-4000-8000-000000000026",
+  "status": 403,
+  "request": {
+    "title": "Plain title"
+  },
+  "response": {
+    "error": "pages are end-to-end encrypted, and this request does not carry their key",
+    "locked": true
+  }
+}

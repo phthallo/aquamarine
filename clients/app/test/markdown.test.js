@@ -29,6 +29,15 @@ describe("markdown", () => {
     expect(html).toContain('class="wikilink missing" data-wiki="Gone">Gone</a>');
   });
 
+  it("labels a link written as its own address with the file or page name", () => {
+    const pdf = "https://www.handbook.unsw.edu.au/files/Computer%20Science%20-%20T1%202026%20Start.pdf";
+    const html = render(`[%20Computer%20Science%20-%20T1%202026%20Start.pdf](${pdf}), ${pdf.replace("files", "x")} and [the handbook](https://unsw.edu.au/h)`);
+    expect(html).toContain(`title="${pdf}">Computer Science - T1 2026 Start (PDF)</a>`);
+    expect(html).toContain(">Computer Science - T1 2026 Start (PDF)</a> and");
+    expect(html).toContain('<a href="https://unsw.edu.au/h">the handbook</a>');
+    expect(render("<https://unsw.edu.au/study/handbook>")).toContain(">unsw.edu.au/handbook</a>");
+  });
+
   it("renders callouts, highlights and task lists", () => {
     const html = render("> [!warning] Mind the gap\n> Stay back\n\n==hot== text\n\n- [x] done\n- [ ] todo");
     expect(html).toContain('<div class="callout" data-callout="warning"><p class="callout-title">Mind the gap</p>');

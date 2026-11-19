@@ -1,0 +1,506 @@
+//! `/settings/devices` (`Api::V1::Settings::DevicesController`): every
+//! session of the signed-in identity. A new token is in the create answer
+//! only.
+use std::collections::HashMap;
+use std::net::SocketAddr;
+
+use aquamarine_core::api::keys::HeldKey;
+use aquamarine_core::api::settings::{NewSession, Session};
+use axum::extract::{ConnectInfo, FromRequestParts, Path, State};
+use axum::http::StatusCode;
+use axum::http::request::Parts;
+use axum::routing::{delete, get};
+use axum::{Json, Router};
+use chrono_tz::Tz;
+use serde_json::Value;
+use sqlx::Row;
+use sqlx::postgres::PgRow;
+use uuid::Uuid;
+
+use aquamarine_core::{crypto, messages};
+
+use super::keys;
+use crate::auth::{ALL_SCOPES, Controller, Ctx, Rule};
+use crate::params::{self, Params};
+use crate::{ApiError, AppState, time, token};
+
+pub struct DevicesController;
+
+impl Controller for DevicesController {
+    const PATH: &'static str = "settings/devices";
+    /// A scoped token may mint a narrower one, but not list or sign out
+    /// other devices.
+    const READ: Rule = Rule::Refused;
+    const WRITE: Rule = Rule::All(&["write:settings"]);
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/settings/devices", get(index).post(create))
+        .route("/settings/devices/{id}", delete(destroy))
+}
+
+const COLUMNS: &str = "id, kind, name, user_agent, ip_address, last_used_at, last_used_ip, \
+                       created_at, expires_at, scopes, extension_id, public_key, \
+                       token_certificate, token_signer_id, secret_digest";
+const TOKEN_LENGTH: usize = 36;
+
+/// `Current.user_agent` and `Current.ip_address`, which a new session keeps.
+pub struct RequestDetails {
+    user_agent: Option<String>,
+    ip_address: Option<String>,
+}
+
+impl FromRequestParts<AppState> for RequestDetails {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, _: &AppState) -> Result<Self, ApiError> {
+        Ok(Self {
+            user_agent: parts
+                .headers
+                .get("user-agent")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string),
+            ip_address: parts
+                .extensions
+                .get::<ConnectInfo<SocketAddr>>()
+                .map(|ConnectInfo(addr)| addr.ip().to_string()),
+        })
+    }
+}
+
+/// `serialize(session)`; `collection_keys` are its keys in this workspace.
+fn serialize(
+    row: &PgRow,
+    current: Uuid,
+    keys: &mut HashMap<Uuid, Vec<HeldKey>>,
+    zone: Tz,
+) -> Result<Session, sqlx::Error> {
+    let id: Uuid = row.try_get("id")?;
+    let at = |column: &str| -> Result<Option<String>, sqlx::Error> {
+        Ok(row
+            .try_get::<Option<chrono::NaiveDateTime>, _>(column)?
+            .map(|t| time::json(t, zone)))
+    };
+    Ok(Session {
+        id: id.to_string(),
+        kind: row.try_get("kind")?,
+        name: row.try_get("name")?,
+        user_agent: row.try_get("user_agent")?,
+        ip_address: row.try_get("ip_address")?,
+        last_used_at: at("last_used_at")?,
+        last_used_ip: row.try_get("last_used_ip")?,
+        created_at: time::json(row.try_get("created_at")?, zone),
+        expires_at: at("expires_at")?,
+        scopes: row.try_get("scopes")?,
+        extension_id: row.try_get("extension_id")?,
+        public_key: row.try_get("public_key")?,
+        token_certificate: row.try_get("token_certificate")?,
+        token_signer_id: row
+            .try_get::<Option<Uuid>, _>("token_signer_id")?
+            .map(|id| id.to_string()),
+        current: id == current,
+        carries_keys: row
+            .try_get::<Option<String>, _>("secret_digest")?
+            .is_some_and(|d| !params::blank(&d)),
+        collection_keys: keys.remove(&id).unwrap_or_default(),
+    })
+}
+
+async fn index(
+    ctx: Ctx<DevicesController>,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<Session>>, ApiError> {
+    let rows = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM sessions WHERE identity_id = $1 ORDER BY created_at DESC"
+    ))
+    .bind(ctx.session.identity_id)
+    .fetch_all(&state.pool)
+    .await?;
+    let ids = rows
+        .iter()
+        .map(|row| row.try_get("id"))
+        .collect::<Result<Vec<Uuid>, _>>()?;
+    let mut keys: HashMap<Uuid, Vec<HeldKey>> = HashMap::new();
+    let key_rows = sqlx::query(
+        "SELECT session_id, extension_id, collection, key_version FROM collection_keys \
+         WHERE session_id = ANY($1) AND account_id = $2",
+    )
+    .bind(&ids)
+    .bind(ctx.account.id)
+    .fetch_all(&state.pool)
+    .await?;
+    for row in key_rows {
+        keys.entry(row.try_get("session_id")?)
+            .or_default()
+            .push(HeldKey {
+                extension_id: row.try_get("extension_id")?,
+                collection: row.try_get("collection")?,
+                key_version: u32::try_from(row.try_get::<i32, _>("key_version")?).unwrap_or(0),
+            });
+    }
+    let sessions = rows
+        .iter()
+        .map(|row| serialize(row, ctx.session.id, &mut keys, ctx.zone))
+        .collect::<Result<_, _>>()?;
+    Ok(Json(sessions))
+}
+
+/// `Array(params[:scopes]).map(&:to_s)`.
+fn scope_list(value: &Value) -> Vec<String> {
+    match value {
+        Value::Null => Vec::new(),
+        Value::Array(items) => items
+            .iter()
+            .filter(|v| !v.is_null())
+            .map(params::to_s)
+            .collect(),
+        other => vec![params::to_s(other)],
+    }
+}
+
+async fn create(
+    ctx: Ctx<DevicesController>,
+    State(state): State<AppState>,
+    details: RequestDetails,
+    params: Params,
+) -> Result<(StatusCode, Json<NewSession>), ApiError> {
+    let session = &ctx.session;
+    let scopes = match params.get("scopes") {
+        Some(value) => Some(scope_list(value)),
+        None => session.scopes().map(<[String]>::to_vec),
+    };
+    if let Some(scopes) = &scopes
+        && !scopes.iter().all(|s| session.allows(s))
+    {
+        let missing: Vec<&str> = scopes
+            .iter()
+            .filter(|s| !session.allows(s))
+            .map(String::as_str)
+            .collect();
+        return Err(ApiError::forbidden(format!(
+            "this token cannot grant {}",
+            missing.join(" ")
+        )));
+    }
+    let kind = if params.text("kind") == "extension" {
+        "extension"
+    } else {
+        "device"
+    };
+    let extension_id = params
+        .get("extension_id")
+        .filter(|v| params::present(v))
+        .and_then(params::string);
+    if let Some(extension_id) = &extension_id
+        && !(session.allows("read:extensions") && session.allows("write:extensions"))
+        && session.extension_id() != Some(extension_id.as_str())
+    {
+        return Err(ApiError::forbidden(format!(
+            "this token cannot grant access to {extension_id}'s records"
+        )));
+    }
+    let account = match scopes {
+        None => session.account_id(),
+        Some(_) => Some(ctx.account.id),
+    };
+    if params.has("key_token") {
+        let device = create_key_token(&ctx, &state, &details, &params, scopes).await?;
+        return Ok((
+            StatusCode::CREATED,
+            Json(NewSession {
+                session: device,
+                token: None,
+            }),
+        ));
+    }
+    if let Some(scopes) = &scopes
+        && !scopes.iter().all(|s| ALL_SCOPES.contains(&s.as_str()))
+    {
+        return Err(params::invalid(&[format!(
+            "Scopes must be from {}",
+            ALL_SCOPES.join(", ")
+        )]));
+    }
+    let name = params
+        .get("name")
+        .filter(|v| params::present(v))
+        .and_then(params::string)
+        .unwrap_or_else(|| "Device".into());
+    let token = token::secure_token(TOKEN_LENGTH)?;
+    let now = time::now();
+    let row = sqlx::query(&format!(
+        "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, scopes, \
+         extension_id, account_id, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10) RETURNING {COLUMNS}"
+    ))
+    .bind(session.identity_id)
+    .bind(crate::auth::token_digest(&token))
+    .bind(kind)
+    .bind(&name)
+    .bind(&details.user_agent)
+    .bind(&details.ip_address)
+    .bind(&scopes)
+    .bind(&extension_id)
+    .bind(account)
+    .bind(now)
+    .fetch_one(&state.pool)
+    .await?;
+    let device = serialize(&row, session.id, &mut HashMap::new(), ctx.zone)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(NewSession {
+            session: device,
+            token: Some(token),
+        }),
+    ))
+}
+
+/// `create_key_token`: a token that carries collection keys. The device
+/// made its secret, key pair and wrapped keys; the server keeps the
+/// secret's digest, the public key, the private key encrypted under the
+/// secret and the wrapped keys, and answers the session the device builds
+/// the token from.
+async fn create_key_token(
+    ctx: &Ctx<DevicesController>,
+    state: &AppState,
+    details: &RequestDetails,
+    params: &Params,
+    scopes: Option<Vec<String>>,
+) -> Result<Session, ApiError> {
+    if !ctx.session.full() {
+        return Err(ApiError::forbidden(
+            "only the app's own sessions can make a token that carries keys",
+        ));
+    }
+    let mut tx = state.pool.begin().await?;
+    let identity = ctx.session.identity_id;
+    let signer = keys::current_key(&mut tx, identity).await?;
+    let full = match &signer {
+        Some(key) => keys::full_grant(&mut tx, key.id, ctx.session.id).await?,
+        None => false,
+    };
+    if !full {
+        return Err(ApiError::forbidden(
+            "only a desktop device that holds the whole account key can make a token that carries keys",
+        ));
+    }
+    let key = params.require("key_token")?;
+    let field = |name: &str| key.get(name).filter(|v| !v.is_null());
+    let grants = match field("grants") {
+        Some(Value::Object(_)) => vec![key["grants"].clone()],
+        other => keys::array(other),
+    };
+    if !scopes
+        .as_ref()
+        .is_some_and(|s| s.iter().any(|s| s.starts_with("read:")))
+    {
+        return Err(keys::refuse("a token that carries keys needs a read scope"));
+    }
+    if grants.is_empty() {
+        return Err(keys::refuse(
+            "a token that carries keys needs at least one key",
+        ));
+    }
+    if !grants.iter().all(Value::is_object) {
+        return Err(keys::refuse("each grant must be an object"));
+    }
+    let text = |name: &str| field(name).and_then(params::string);
+    let secret_digest = text("secret_digest");
+    let public_key = text("public_key");
+    let encrypted_private_key = text("encrypted_private_key");
+    let certificate = text("certificate");
+    let signer_id = field("signer_id")
+        .map(params::to_s)
+        .and_then(|s| Uuid::parse_str(&s).ok());
+    let expires_at = field("expires_at")
+        .map(params::to_s)
+        .and_then(|t| time::parse_time(&t, Tz::UTC));
+    let scopes = scopes.unwrap_or_default();
+    let mut errors = Vec::new();
+    if !scopes.iter().all(|s| ALL_SCOPES.contains(&s.as_str())) {
+        errors.push(format!("Scopes must be from {}", ALL_SCOPES.join(", ")));
+    }
+    let blank = |s: &Option<String>| s.as_deref().is_none_or(params::blank);
+    if blank(&secret_digest) {
+        // Without a digest it is no key token, and only the grants refuse it.
+        if !blank(&public_key) && !public_key_ok(public_key.as_deref()) {
+            errors.push("Public key is not a P-256 public key".into());
+        }
+    } else {
+        let digest = secret_digest.as_deref().unwrap_or_default();
+        if !(digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit())) {
+            errors.push("Secret digest must be a SHA-256 hex digest".into());
+        }
+        if !(scopes.iter().any(|s| s.starts_with("read:"))
+            && scopes
+                .iter()
+                .all(|s| KEY_TOKEN_SCOPES.contains(&s.as_str())))
+        {
+            errors.push(format!(
+                "Scopes must be from {}, with at least one read scope, for a token that carries keys",
+                KEY_TOKEN_SCOPES.join(", ")
+            ));
+        }
+        if !public_key_ok(public_key.as_deref()) {
+            errors.push("Public key is not a P-256 public key".into());
+        }
+        if !crypto::well_formed(encrypted_private_key.as_deref().unwrap_or_default()) {
+            errors.push("Encrypted private key is not an encrypted value".into());
+        }
+        let now = time::now();
+        match expires_at {
+            None => errors.push("Expires at is required for a token that carries keys".into()),
+            Some(at) if at <= now || at > now + chrono::Duration::days(366) => {
+                errors.push("Expires at must be within the next 365 days".into())
+            }
+            Some(_) => {}
+        }
+        let signing_key: Option<String> = match signer_id {
+            Some(id) => {
+                sqlx::query_scalar(
+                    "SELECT signing_public_key FROM identity_keys WHERE id = $1 \
+                     AND identity_id = $2 AND retired_at IS NULL",
+                )
+                .bind(id)
+                .bind(identity)
+                .fetch_optional(&mut *tx)
+                .await?
+            }
+            None => None,
+        };
+        let message = messages::key_token(
+            &ctx.account.id.to_string(),
+            public_key.as_deref().unwrap_or_default(),
+        );
+        let certified = signing_key.is_some_and(|signing| {
+            certificate
+                .as_deref()
+                .is_some_and(|c| crypto::verify(&signing, c, &message))
+        });
+        if !certified {
+            errors.push("Token certificate does not verify with your account key".into());
+        }
+    }
+    if !errors.is_empty() {
+        return Err(params::invalid(&errors));
+    }
+    let name = params
+        .get("name")
+        .filter(|v| params::present(v))
+        .and_then(params::string)
+        .unwrap_or_else(|| "MCP client".into());
+    let token = token::secure_token(TOKEN_LENGTH)?;
+    let now = time::now();
+    let row = sqlx::query(&format!(
+        "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, scopes, \
+         account_id, secret_digest, public_key, encrypted_private_key, expires_at, \
+         token_certificate, token_signer_id, created_at, updated_at) \
+         VALUES ($1, $2, 'device', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14) \
+         RETURNING {COLUMNS}"
+    ))
+    .bind(identity)
+    .bind(crate::auth::token_digest(&token))
+    .bind(&name)
+    .bind(&details.user_agent)
+    .bind(&details.ip_address)
+    .bind(&scopes)
+    .bind(ctx.account.id)
+    .bind(&secret_digest)
+    .bind(&public_key)
+    .bind(&encrypted_private_key)
+    .bind(expires_at)
+    .bind(&certificate)
+    .bind(signer_id)
+    .bind(now)
+    .fetch_one(&mut *tx)
+    .await?;
+    let device: Uuid = row.try_get("id")?;
+    let raws: Vec<Value> = grants
+        .into_iter()
+        .map(|mut grant| {
+            grant["session_id"] = Value::String(device.to_string());
+            grant
+        })
+        .collect();
+    keys::Grants {
+        account: ctx.account.id,
+        identity,
+        granter: Some(ctx.session.id),
+        signer: signer.as_ref(),
+        tokens: &[],
+    }
+    .add(&mut tx, &raws)
+    .await?;
+    let held = sqlx::query(
+        "SELECT extension_id, collection, key_version FROM collection_keys \
+         WHERE session_id = $1 AND account_id = $2 ORDER BY created_at, id",
+    )
+    .bind(device)
+    .bind(ctx.account.id)
+    .fetch_all(&mut *tx)
+    .await?
+    .iter()
+    .map(|row| {
+        Ok(HeldKey {
+            extension_id: row.try_get("extension_id")?,
+            collection: row.try_get("collection")?,
+            key_version: u32::try_from(row.try_get::<i32, _>("key_version")?).unwrap_or(0),
+        })
+    })
+    .collect::<Result<Vec<_>, sqlx::Error>>()?;
+    let mut held = HashMap::from([(device, held)]);
+    let session = serialize(&row, ctx.session.id, &mut held, ctx.zone)?;
+    tx.commit().await?;
+    Ok(session)
+}
+
+/// `Session::KEY_TOKEN_SCOPES`.
+const KEY_TOKEN_SCOPES: &[&str] = &[
+    "read:extensions",
+    "write:extensions",
+    "read:notes",
+    "write:notes",
+    "read:calendar",
+    "write:calendar",
+];
+
+/// `CollectionCrypto.public_key?`.
+fn public_key_ok(text: Option<&str>) -> bool {
+    text.is_some_and(|t| crypto::public_key(t).is_ok())
+}
+
+/// The session making the request signs out through `DELETE /session`.
+async fn destroy(
+    ctx: Ctx<DevicesController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    if !ctx.session.full() {
+        return Err(ApiError::forbidden(
+            "this needs a signed-in device, not a scoped token",
+        ));
+    }
+    let id = Uuid::parse_str(&id).map_err(|_| ApiError::not_found())?;
+    let mut tx = state.pool.begin().await?;
+    let found: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM sessions WHERE identity_id = $1 AND id = $2 FOR UPDATE")
+            .bind(ctx.session.identity_id)
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let id = found.ok_or_else(ApiError::not_found)?;
+    if id == ctx.session.id {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "This device is the one you are using. Sign out instead.",
+        ));
+    }
+    // collection_keys and identity_key_grants go with it (ON DELETE CASCADE).
+    sqlx::query("DELETE FROM sessions WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}

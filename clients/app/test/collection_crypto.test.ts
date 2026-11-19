@@ -7,7 +7,7 @@ import * as cc from "../src/collection_crypto";
 // The server encrypts with OpenSSL (app/models/collection_crypto.rb); the
 // "ruby" vector was made there. test/models/collection_crypto_test.rb reads
 // the "javascript" one.
-const VECTOR = JSON.parse(readFileSync(resolve(fileURLToPath(import.meta.url), "../../../../test/fixtures/files/collection_crypto_vectors.json"), "utf8")).ruby;
+const VECTOR = JSON.parse(readFileSync(resolve(fileURLToPath(import.meta.url), "../../../../crates/aquamarine-core/tests/fixtures/collection_crypto_vectors.json"), "utf8")).ruby;
 
 describe("collection crypto", () => {
   it("opens a token, its grant and a record made by the server", async () => {

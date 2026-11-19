@@ -1,0 +1,20 @@
+{
+  "method": "POST",
+  "path": "/projects",
+  "status": 201,
+  "request": {
+    "name": "Garden",
+    "color": "green",
+    "keyword": "garden"
+  },
+  "response": {
+    "id": "00000000-0000-4000-8000-000000000015",
+    "name": "Garden",
+    "color": "green",
+    "keyword": "garden",
+    "page_id": null,
+    "position": 0,
+    "archived_at": null,
+    "updated_at": "2026-11-12T00:00:00.000Z"
+  }
+}

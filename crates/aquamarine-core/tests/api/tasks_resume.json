@@ -1,0 +1,36 @@
+{
+  "method": "POST",
+  "path": "/tasks/00000000-0000-4000-8000-000000000017/resume",
+  "status": 200,
+  "request": {},
+  "response": {
+    "id": "00000000-0000-4000-8000-000000000017",
+    "title": "Plant tomatoes",
+    "notes": "",
+    "status": "planned",
+    "priority": 2,
+    "duration_minutes": 45,
+    "due_on": null,
+    "scheduled_at": "2026-11-12T00:00:00.000Z",
+    "recurrence": null,
+    "board_column": 0,
+    "location": "Allotment",
+    "category": null,
+    "record_refs": [
+      "people/00000000-0000-4000-8000-000000000013"
+    ],
+    "project_id": "00000000-0000-4000-8000-000000000015",
+    "parent_id": null,
+    "page_id": null,
+    "completed_at": null,
+    "paused_at": null,
+    "position": 0,
+    "created_at": "2026-11-12T00:00:00.000Z",
+    "updated_at": "2026-11-12T00:00:00.000Z",
+    "tags": [
+      "garden",
+      "outside"
+    ],
+    "scheduled_end": "2026-11-12T00:00:00.000Z"
+  }
+}

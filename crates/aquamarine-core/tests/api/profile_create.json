@@ -1,0 +1,21 @@
+{
+  "method": "POST",
+  "path": "/profile",
+  "status": 201,
+  "request": {
+    "name": "Noor",
+    "timezone": "Europe/London"
+  },
+  "response": {
+    "user": {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "name": "Noor"
+    },
+    "accounts": [
+      {
+        "id": "00000000-0000-4000-8000-000000000005",
+        "name": "Noor's workspace"
+      }
+    ]
+  }
+}

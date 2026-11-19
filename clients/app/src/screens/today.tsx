@@ -5,8 +5,10 @@ import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { CalendarEvent, Task, Today as Day } from "../types";
-import { fmtDate, fmtMinutes, fmtSecondsShort, fmtTime, isoDate } from "../format";
-import { TaskRow, autoplan } from "./tasks";
+import { fmtDate, fmtMinutes, fmtSecondsShort, fmtTime, isoDate, parseTime } from "../format";
+import { PendingTasks, pendingTasks } from "./ai_inline";
+import { TaskRow } from "./tasks";
+import { autoplanSheet } from "./autoplan";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { WIDGETS, widgetByKind, widgetTitle, pickRecord, type WidgetProps } from "./widgets";
 import { taskDay, dayOf } from "../views/task_views";
@@ -16,8 +18,6 @@ import {
   TODAY_CARDS, EXCLUDED_WIDGETS, addCard, defaultDashboard, moveCard, normalizeDashboard, removeCard, toggleWide, withWeekCard,
   type Card, type Dashboard
 } from "../today_dashboard";
-import { WeekCard } from "./week_card";
-import { INBOX_FILTER } from "../merged_routes";
 import { attempt } from "../notify";
 
 export function Section(props: { title: string; count?: number; children: JSX.Element }) {
@@ -37,7 +37,7 @@ interface CardProps {
 
 const ADDABLE: { kind: string; name: string; needs?: "page" | "task" | "routine" }[] = [
   ...TODAY_CARDS.map((c) => ({ kind: c.kind, name: c.name })),
-  ...WIDGETS.filter((w) => !EXCLUDED_WIDGETS.has(w.kind)).map((w) => ({ kind: w.kind, name: w.name, needs: w.needs }))
+  ...WIDGETS.filter((w) => !EXCLUDED_WIDGETS.has(w.kind) && !TODAY_CARDS.some((c) => c.kind === w.kind)).map((w) => ({ kind: w.kind, name: w.name, needs: w.needs }))
 ];
 
 function cardName(store: Store, card: Card) {
@@ -79,7 +79,7 @@ export function Today(props: { store: Store; nav: Nav }) {
           { label: "Done", icon: Check, collapse: "never", primary: true, run: () => { setEditing(false); setAdding(false); } }
         ] : [
           { label: "This week", icon: ChartColumn, run: showWeek },
-          { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline, run: () => autoplan(props.store, day()?.date) },
+          { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline, run: () => autoplanSheet(props.store, day()?.date) },
           { label: "Edit", icon: Pencil, collapse: "never", title: "Add, remove, move and resize cards", disabled: !store().me, run: () => setEditing(true) }
         ]} />
       </header>
@@ -123,6 +123,7 @@ function DashboardCard(props: CardProps & {
     return (props.card.wide ? e.clientY < r.top + r.height / 2 : e.clientX < r.left + r.width / 2) ? "before" : "after";
   };
   const [size, setSize] = createSignal<TileSize>("full");
+  const [head, setHead] = createSignal<HTMLElement>();
   onMount(() => {
     onCleanup(observeTile(el, setSize));
     onCleanup(dropTarget(el, {
@@ -137,7 +138,8 @@ function DashboardCard(props: CardProps & {
     store: props.store, nav: props.nav, config: props.card,
     view: () => ({ route: "today", pageId: null }),
     tools: { save: props.onSave },
-    size
+    size,
+    head
   });
 
   return (
@@ -147,6 +149,7 @@ function DashboardCard(props: CardProps & {
           <button class="icon-btn handle" aria-label="Drag to move" {...draggable(() => ({ type: "card", index: props.index }), () => cardName(store(), props.card))}><GripVertical size={14} /></button>
         </Show>
         <h2>{cardName(store(), props.card)}</h2>
+        <div class="leaf-tools" ref={setHead} />
         <Show when={props.editing}>
           <div class="card-tools">
             <button class="icon-btn" aria-label="Move earlier" disabled={props.index === 0} onClick={() => props.onMove(props.index, props.index - 1)}><ArrowLeft size={14} /></button>
@@ -202,7 +205,7 @@ function SummaryCard(props: CardProps) {
       <div class="counts">
         <Stat n={stats().left} label="Left today" onClick={() => props.nav.open("tasks/list", { filter: { from: props.day.date, to: props.day.date } })} />
         <Stat n={stats().overdue} label="Overdue" warn onClick={() => props.nav.open("tasks/list", { filter: { to: dayBefore(props.day.date) } })} />
-        <Stat n={stats().inbox} label="Inbox" onClick={() => props.nav.open("tasks/list", { filter: { ...INBOX_FILTER } })} />
+        <Stat n={stats().inbox} label="Inbox" onClick={() => props.nav.open("inbox")} />
         <Stat n={fmtMinutes(stats().planned) || "0 min"} label="Planned" />
       </div>
     </div>
@@ -248,11 +251,24 @@ function ScheduleCard(props: CardProps) {
     ];
     return items.sort((a, b) => a.at.localeCompare(b.at));
   };
-  return <For each={timeline()} fallback={<div class="empty">Nothing scheduled</div>}>{(x) => x.row}</For>;
+  const scheduledToday = (t: Task) => { const at = parseTime(t.scheduled_at); return !!at && isoDate(at) === props.day.date && !t.parent_id; };
+  return (
+    <>
+      <PendingTasks store={props.store} bulkKey="today:schedule" where={scheduledToday} showTime />
+      <For each={timeline()} fallback={<Show when={!pendingTasks(store(), scheduledToday).length}><div class="empty">Nothing scheduled</div></Show>}>{(x) => x.row}</For>
+    </>
+  );
 }
 
 function DueCard(props: CardProps) {
-  return <For each={props.day.due} fallback={<div class="empty">Nothing due</div>}>{(t) => <TaskRow store={props.store} task={t} />}</For>;
+  const store = useStore(props.store);
+  const dueToday = (t: Task) => t.due_on === props.day.date && !t.scheduled_at && !t.parent_id;
+  return (
+    <>
+      <PendingTasks store={props.store} bulkKey="today:due" where={dueToday} />
+      <For each={props.day.due} fallback={<Show when={!pendingTasks(store(), dueToday).length}><div class="empty">Nothing due</div></Show>}>{(t) => <TaskRow store={props.store} task={t} />}</For>
+    </>
+  );
 }
 
 function OverdueCard(props: CardProps) {
@@ -272,7 +288,7 @@ function RoutinesCard(props: CardProps) {
 }
 
 const OWN: Record<string, Component<CardProps>> = {
-  summary: SummaryCard, next: NextCard, schedule: ScheduleCard, due: DueCard, overdue: OverdueCard, routines: RoutinesCard, week: WeekCard
+  summary: SummaryCard, next: NextCard, schedule: ScheduleCard, due: DueCard, overdue: OverdueCard, routines: RoutinesCard
 };
 
 function EventRow(props: { event: CalendarEvent; timeFormat: string }) {

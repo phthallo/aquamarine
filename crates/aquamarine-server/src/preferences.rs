@@ -1,0 +1,369 @@
+//! A workspace's preferences as `Account::Preferences#preference` reads
+//! them from the `accounts.preferences` column: the stored value or the
+//! default, cast by kind.
+use serde_json::{Map, Value, json};
+
+const BOOLEANS: &[&str] = &[
+    "inbox_zero_required",
+    "daily_report_email",
+    "weekly_report_email",
+    "routine_reminders",
+    "routine_halfway_cue",
+    "ai_enabled",
+    "double_click_new_tab",
+    "custom_css_in_extensions",
+];
+const INTEGERS: &[&str] = &[
+    "focus_minutes",
+    "break_minutes",
+    "default_task_minutes",
+    "sync_interval_minutes",
+    "double_click_ms",
+];
+const LISTS: &[&str] = &["work_days"];
+/// Hash preferences; only the task filter has a fixed set of keys.
+const HASHES: &[(&str, Option<&[&str]>)] = &[
+    (
+        "task_filter",
+        Some(&[
+            "status",
+            "tag",
+            "project_id",
+            "from",
+            "to",
+            "priority",
+            "text",
+        ]),
+    ),
+    ("layout", None),
+    ("today_dashboard", None),
+    ("theme_tokens", None),
+    ("themes", None),
+];
+
+/// `Account::Preferences::DEFAULTS`, in its order.
+fn defaults() -> [(&'static str, Value); 36] {
+    [
+        ("theme", json!("system")),
+        ("accent", json!("blue")),
+        ("font", json!("sans")),
+        ("density", json!("comfortable")),
+        ("panels", json!("flush")),
+        ("widget_placement", json!("panes")),
+        ("start_page", json!("today")),
+        ("task_view", json!("list")),
+        ("timezone", json!("UTC")),
+        ("week_start", json!("monday")),
+        ("time_format", json!("24h")),
+        ("date_format", json!("day_month")),
+        ("work_start", json!("09:00")),
+        ("work_end", json!("17:00")),
+        (
+            "work_days",
+            json!(["monday", "tuesday", "wednesday", "thursday", "friday"]),
+        ),
+        ("focus_minutes", json!(25)),
+        ("break_minutes", json!(5)),
+        ("default_task_minutes", json!(30)),
+        ("inbox_zero_required", json!(false)),
+        ("daily_report_email", json!(false)),
+        ("weekly_report_email", json!(true)),
+        ("routine_reminders", json!(true)),
+        ("routine_halfway_cue", json!(true)),
+        ("sync_interval_minutes", json!(15)),
+        ("double_click_new_tab", json!(true)),
+        ("double_click_ms", json!(225)),
+        ("custom_css", json!("")),
+        ("custom_css_in_extensions", json!(false)),
+        ("ai_enabled", json!(false)),
+        ("ai_model", json!("claude-opus-5-5")),
+        ("task_filter", json!({})),
+        ("layout", json!({})),
+        ("today_dashboard", json!({})),
+        ("theme_tokens", json!({})),
+        ("theme_style", json!("")),
+        ("themes", json!({})),
+    ]
+}
+
+/// How a request may send a preference: a scalar, a list of scalars, or a
+/// hash.
+#[derive(Clone, Copy)]
+pub(crate) enum Shape {
+    Scalar,
+    List,
+    Hash,
+}
+
+/// Every preference name with its shape, in `DEFAULTS` order.
+pub(crate) fn shapes() -> impl Iterator<Item = (&'static str, Shape)> {
+    defaults().into_iter().map(|(key, _)| {
+        let shape = if LISTS.contains(&key) {
+            Shape::List
+        } else if HASHES.iter().any(|(name, _)| *name == key) {
+            Shape::Hash
+        } else {
+            Shape::Scalar
+        };
+        (key, shape)
+    })
+}
+
+/// Every preference, stored or default, keyed by name.
+pub fn all(stored: &Value) -> Map<String, Value> {
+    defaults()
+        .into_iter()
+        .map(|(key, default)| {
+            let value = stored.get(key).cloned().unwrap_or(default);
+            (key.to_string(), cast(key, value))
+        })
+        .collect()
+}
+
+/// One preference, stored or default.
+pub fn get(stored: &Value, key: &str) -> Value {
+    all(stored).remove(key).unwrap_or(Value::Null)
+}
+
+fn cast(key: &str, value: Value) -> Value {
+    if BOOLEANS.contains(&key) {
+        Value::Bool(boolean(&value))
+    } else if INTEGERS.contains(&key) {
+        json!(integer(&value))
+    } else if LISTS.contains(&key) {
+        let items = match value {
+            Value::Null => vec![],
+            Value::Array(items) => items,
+            other => vec![other],
+        };
+        Value::Array(
+            items
+                .iter()
+                .map(text)
+                .filter(|s| !s.trim().is_empty())
+                .map(Value::String)
+                .collect(),
+        )
+    } else if let Some((_, keys)) = HASHES.iter().find(|(name, _)| *name == key) {
+        let Value::Object(map) = value else {
+            return json!({});
+        };
+        match keys {
+            None => Value::Object(map),
+            Some(keys) => Value::Object(
+                map.into_iter()
+                    .filter(|(k, _)| keys.contains(&k.as_str()))
+                    .map(|(k, v)| (k, Value::String(text(&v).chars().take(200).collect())))
+                    .collect(),
+            ),
+        }
+    } else {
+        Value::String(text(&value))
+    }
+}
+
+/// `write_preference`: stores the value cast as reading casts it.
+pub(crate) fn write(stored: &mut Value, key: &str, value: Value) {
+    if !stored.is_object() {
+        *stored = json!({});
+    }
+    if let Value::Object(map) = stored {
+        map.insert(key.to_string(), cast(key, value));
+    }
+}
+
+/// `Account::Preferences`' validations, in order, as full messages.
+pub(crate) fn errors(stored: &Value) -> Vec<String> {
+    let prefs = all(stored);
+    let text = |key: &str| prefs.get(key).map(text).unwrap_or_default();
+    let int = |key: &str| prefs.get(key).map(integer).unwrap_or_default();
+    let mut errors = Vec::new();
+    let mut add = |key: &str, message: &str| {
+        errors.push(format!("{} {message}", humanize(key)));
+    };
+    let inclusions: [(&str, &[&str]); 11] = [
+        ("theme", &["system", "light", "dark"]),
+        (
+            "accent",
+            &["blue", "teal", "green", "amber", "rose", "violet", "gray"],
+        ),
+        ("font", &["sans", "serif", "mono"]),
+        ("density", &["comfortable", "compact"]),
+        ("panels", &["flush", "rounded"]),
+        ("widget_placement", &["panes", "inside"]),
+        (
+            "start_page",
+            &["today", "tasks", "calendar", "pages", "routines"],
+        ),
+        (
+            "task_view",
+            &[
+                "list", "kanban", "grid", "planner", "skyline", "stream", "workload", "matrix",
+                "calendar",
+            ],
+        ),
+        ("week_start", &["monday", "sunday"]),
+        ("time_format", &["24h", "12h"]),
+        (
+            "date_format",
+            &["day_month", "month_day", "dmy", "mdy", "iso"],
+        ),
+    ];
+    for (key, allowed) in inclusions {
+        if !allowed.contains(&text(key).as_str()) {
+            add(key, "is not included in the list");
+        }
+    }
+    if !crate::zones::valid(&text("timezone")) {
+        add("timezone", "is not included in the list");
+    }
+    let clock = regex::Regex::new(r"^[0-9]{2}:[0-9]{2}$").expect("a valid pattern");
+    for key in ["work_start", "work_end"] {
+        if !clock.is_match(&text(key)) {
+            add(key, "is invalid");
+        }
+    }
+    for (key, min, max) in [
+        ("focus_minutes", 5, 240),
+        ("default_task_minutes", 5, 240),
+        ("break_minutes", 0, 60),
+        ("sync_interval_minutes", 5, 120),
+        ("double_click_ms", 150, 800),
+    ] {
+        if !(min..=max).contains(&int(key)) {
+            add(key, &format!("must be in {min}..{max}"));
+        }
+    }
+    if text("custom_css").chars().count() > 20_000 {
+        add("custom_css", "is too long (maximum is 20000 characters)");
+    }
+    let style = regex::Regex::new(r"^[a-z0-9-]{0,40}$").expect("a valid pattern");
+    if !style.is_match(&text("theme_style")) {
+        add("theme_style", "is invalid");
+    }
+    let model = text("ai_model");
+    let word = regex::Regex::new(r"^[A-Za-z0-9_.-]+$").expect("a valid pattern");
+    if !word.is_match(&model) {
+        add("ai_model", "is invalid");
+    }
+    if model.chars().count() > 80 {
+        add("ai_model", "is too long (maximum is 80 characters)");
+    }
+    for (key, max) in [
+        ("layout", 50_000),
+        ("today_dashboard", 20_000),
+        ("theme_tokens", 5_000),
+        ("themes", 200_000),
+    ] {
+        if prefs.get(key).map_or(0, json_bytes) > max {
+            add(key, "is too large");
+        }
+    }
+    errors
+}
+
+/// `to_json.bytesize`: ActiveSupport escapes `<`, `>`, `&`, U+2028 and
+/// U+2029 as `\uXXXX`, which serde_json writes as they are.
+fn json_bytes(value: &Value) -> usize {
+    let json = value.to_string();
+    let escaped: usize = json
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | '&' => 5,
+            '\u{2028}' | '\u{2029}' => 3,
+            _ => 0,
+        })
+        .sum();
+    json.len() + escaped
+}
+
+/// `human_attribute_name`.
+fn humanize(key: &str) -> String {
+    let words = key.replace('_', " ");
+    let mut chars = words.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+/// `ActiveModel::Type::Boolean#cast`, with nil as false.
+pub(crate) fn boolean(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64() != Some(0.0),
+        Value::String(s) => !matches!(
+            s.as_str(),
+            "" | "0" | "f" | "F" | "false" | "FALSE" | "off" | "OFF"
+        ),
+        Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
+/// Ruby's `to_i`: a string's leading integer, a number truncated.
+pub(crate) fn integer(value: &Value) -> i64 {
+    match value {
+        Value::Number(n) => n
+            .as_i64()
+            .or_else(|| n.as_f64().map(|f| f.trunc() as i64))
+            .unwrap_or(0),
+        Value::String(s) => {
+            let s = s.trim_start();
+            let (sign, digits) = match s.as_bytes().first() {
+                Some(b'-') => (-1, &s[1..]),
+                Some(b'+') => (1, &s[1..]),
+                _ => (1, s),
+            };
+            let end = digits
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(digits.len());
+            digits[..end].parse::<i64>().map_or(0, |n| sign * n)
+        }
+        _ => 0,
+    }
+}
+
+/// Ruby's `to_s` for the scalars JSON holds.
+pub(crate) fn text(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stored_values_are_cast_like_rails_and_missing_ones_default() {
+        let stored = json!({
+            "theme": "dark",
+            "focus_minutes": "40 minutes",
+            "break_minutes": 7.9,
+            "weekly_report_email": "0",
+            "routine_reminders": "yes",
+            "work_days": ["monday", "", null, 3],
+            "task_filter": { "status": "open", "text": "x".repeat(250), "colour": "red" },
+            "layout": { "panes": [["today"]] },
+            "custom_css": null
+        });
+        let prefs = all(&stored);
+        assert_eq!(prefs.len(), 36);
+        assert_eq!(prefs["theme"], "dark");
+        assert_eq!(prefs["accent"], "blue");
+        assert_eq!(prefs["focus_minutes"], 40);
+        assert_eq!(prefs["break_minutes"], 7);
+        assert_eq!(prefs["weekly_report_email"], false);
+        assert_eq!(prefs["routine_reminders"], true);
+        assert_eq!(prefs["work_days"], json!(["monday", "3"]));
+        assert_eq!(prefs["task_filter"]["status"], "open");
+        assert_eq!(prefs["task_filter"]["text"].as_str().unwrap().len(), 200);
+        assert!(prefs["task_filter"].get("colour").is_none());
+        assert_eq!(prefs["layout"], json!({ "panes": [["today"]] }));
+        assert_eq!(prefs["custom_css"], "");
+        assert_eq!(get(&json!({}), "timezone"), "UTC");
+    }
+}

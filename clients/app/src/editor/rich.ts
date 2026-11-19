@@ -1,5 +1,5 @@
 import { EditorState, Plugin, type Command, type Transaction } from "prosemirror-state";
-import { EditorView, type NodeView } from "prosemirror-view";
+import { Decoration, DecorationSet, EditorView, type NodeView } from "prosemirror-view";
 import type { MarkType, Node, NodeType } from "prosemirror-model";
 import { baseKeymap, chainCommands, exitCode, lift, setBlockType, toggleMark, wrapIn } from "prosemirror-commands";
 import { history, redo, undo } from "prosemirror-history";
@@ -9,6 +9,7 @@ import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirr
 import { schema } from "./markdown_doc";
 import { fillPill } from "../extensions/icons";
 import type { Pill } from "../links";
+import { isRawLabel, urlLabel } from "../link_label";
 
 // Commands, keys and input rules of the rich editor. Every command maps to
 // Markdown the serializer can write.
@@ -287,12 +288,46 @@ class RawView implements NodeView {
   ignoreMutation() { return true; }
 }
 
-export function createState(doc: Node, options: Pick<RichOptions, "placeholder">) {
+// A link labelled with its own address shows a readable label instead,
+// until the cursor enters it; the text in the page stays as written.
+function urlLabels() {
+  return new Plugin({
+    props: {
+      decorations(state) {
+        const { from: at, to: end } = state.selection;
+        const found: Decoration[] = [];
+        state.doc.descendants((node, pos) => {
+          if (!node.isText) return;
+          const link = m.link.isInSet(node.marks);
+          if (!link) return;
+          const href = String(link.attrs.href);
+          const to = pos + node.nodeSize;
+          if (end >= pos && at <= to) return;
+          const label = isRawLabel(node.text!, href) && urlLabel(href);
+          if (!label) return;
+          found.push(Decoration.inline(pos, to, { class: "url-raw" }));
+          found.push(Decoration.widget(pos, () => {
+            const span = document.createElement("span");
+            span.className = "url-label";
+            span.title = href;
+            span.textContent = label;
+            return span;
+          }, { marks: [link], key: `${href}\n${label}` }));
+        });
+        return found.length ? DecorationSet.create(state.doc, found) : null;
+      }
+    }
+  });
+}
+
+export function createState(doc: Node, options: Pick<RichOptions, "placeholder"> & { plugins?: Plugin[] }) {
   const keys: Record<string, Command> = {};
   for (const [key, format] of Object.entries(KEYS)) keys[key] = command(format);
   return EditorState.create({
     doc,
     plugins: [
+      ...(options.plugins ?? []),
+      urlLabels(),
       rules(),
       history(),
       keymap({

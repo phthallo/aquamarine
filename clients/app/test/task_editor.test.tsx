@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { taskEditor, type TaskEditorOptions } from "../src/screens/task_editor";
@@ -69,6 +69,7 @@ describe("task editor", () => {
     const pages = () => first.store.pages.size;
     const before = pages();
     type(q(first.dialog, "#task-title"), "Read the lease");
+    button(first.dialog, "Page").click();
     button(first.dialog, "New").click();
     button(first.dialog, "Close").click();
     expect(await first.closed).toBeNull();
@@ -78,6 +79,7 @@ describe("task editor", () => {
     await wait(0);
     const dialog = document.querySelector<HTMLElement>(".task-editor")!;
     type(q(dialog, "#task-title"), "Read the lease");
+    button(dialog, "Page").click();
     button(dialog, "New").click();
     submit(dialog);
     expect(await closed).toBe(true);
@@ -109,14 +111,68 @@ describe("task editor", () => {
     type(q(dialog, "#task-notes"), "Light and warm");
     submit(dialog);
     await wait(10);
-    expect(request(server, "PATCH", "/tasks/t1").body).toMatchObject({ title: "Pack", notes: "Light and warm", priority: 2, tags: ["trip"] });
+    expect(request(server, "PATCH", "/tasks/t1").body).toEqual({ notes: "Light and warm" });
+  });
+
+  it("closes an open suggestion list on Escape before the sheet, keeping what was typed", async () => {
+    const tasks = [{ id: "t9", title: "Socks", status: "inbox", position: 1, tags: [] }];
+    const { dialog, closed } = await open({}, { tasks });
+    const escape = () => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true }));
+    type(q(dialog, "#task-title"), "Pack");
+
+    button(dialog, "Links").click();
+    type(q(dialog, "#task-record_refs"), "Soc");
+    await vi.waitFor(() => expect(dialog.querySelector("#task-record_refs-list")).not.toBeNull());
+    escape();
+    await wait(0);
+    expect(dialog.querySelector("#task-record_refs-list")).toBeNull();
+
+    button(dialog, "Tags").click();
+    type(q(dialog, "#task-tags"), "trip");
+    expect(dialog.querySelector("#task-tags-list")).not.toBeNull();
+    escape();
+    await wait(0);
+    expect(dialog.querySelector("#task-tags-list")).toBeNull();
+    expect(document.querySelector(".task-editor")).not.toBeNull();
+    expect(q(dialog, "#task-title").value).toBe("Pack");
+
+    escape();
+    expect(await closed).toBeNull();
+  });
+
+  it("keeps empty extra fields behind the Add row until one is picked", async () => {
+    const { server, dialog, closed } = await open({});
+    const added = () => [...dialog.querySelectorAll(".te-add button")].map((b) => b.textContent?.trim());
+    expect(dialog.querySelector("#task-location")).toBeNull();
+    expect(added()).toContain("Location");
+
+    button(dialog, "Location").click();
+    expect(document.activeElement).toBe(q(dialog, "#task-location"));
+    expect(added()).not.toContain("Location");
+
+    button(dialog, "Subtasks").click();
+    const sub = q(dialog, "#task-subtask");
+    expect(document.activeElement).toBe(sub);
+    type(sub, "Charger");
+    sub.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true, bubbles: true }));
+    type(q(dialog, "#task-title"), "Pack");
+    submit(dialog);
+    expect(await closed).toBe(true);
+    const created = () => server.state.requests.filter((r: Request) => r.method === "POST" && r.path === "/tasks").map((r: Request) => r.body.title);
+    await vi.waitFor(() => expect(created()).toEqual(["Pack", "Charger"]));
   });
 
   it("asks before deleting and resolves once the task is gone", async () => {
     const tasks = [{ id: "t1", title: "Pack", status: "inbox", position: 1, tags: [] }];
     const { dialog, store, closed } = await open({ id: "t1" }, { tasks });
-    button(dialog, "Delete").click();
-    await wait(0);
+    const more = q<HTMLButtonElement>(dialog, "[aria-label='More actions']");
+    more.focus();
+    more.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await wait(10);
+    const item = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent?.trim() === "Delete")!;
+    item.focus();
+    item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await vi.waitFor(() => expect(document.querySelector(".confirm")).not.toBeNull());
     const ask = document.querySelector<HTMLElement>(".confirm")!;
     expect(ask.textContent).toContain("Delete “Pack”?");
     button(ask, "Delete").click();

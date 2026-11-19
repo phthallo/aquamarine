@@ -1,0 +1,13 @@
+[workspace]
+members = ["crates/*"]
+exclude = ["clients/app/src-tauri", "spikes"]
+resolver = "2"
+
+[workspace.package]
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[profile.dev]
+# Fewer codegen units per crate keeps the build within the machine's memory.
+codegen-units = 4

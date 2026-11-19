@@ -1,0 +1,151 @@
+# Theme
+
+## Summary
+
+The "Theme" tab in Settings changes how the whole app looks: a preset (a colour palette or a full style), overrides for individual colours and the corner radius, custom CSS, and saved themes that can be applied, exported and imported. Every change is applied on this device as soon as it is made and saved to the workspace in the background, so the app itself is the preview. There is no Save button for the live theme.
+
+The theme is a workspace preference: every member sees the same one ([preferences](preferences.md)). Settings and its tabs are described in [preferences](preferences.md). Font, density and panels are on the "Appearance" tab and are not part of a preset.
+
+The tab has four parts: "Preset", "Colours and shape", "Saved themes" (with a row for each saved theme), and a sample card ("Page title", "Muted text and a link", "Button", "Raised surface") that shows the colours.
+
+## The simple case
+
+The user opens Settings, then "Theme". Under "Preset", in the "Colours" group, they click a palette card. The whole app changes colour at once. A row of variant buttons appears under the groups if the family has more than one. They click "Dark" among the variants and the app switches to the dark variant. Nothing else needs to be done; the choice is saved.
+
+## The interaction, event by event
+
+```mermaid
+stateDiagram-v2
+    [*] --> Shown
+    Shown --> Shown: click a preset, variant, Apply or Reset (commit at once)
+    Shown --> Previewing: drag in a colour picker
+    Previewing --> Shown: picker closes (commit)
+    Shown --> Dirty: type in a colour or radius field
+    Dirty --> Shown: focus leaves or Enter (commit)
+    Shown --> Confirming: Import with custom CSS, or Delete
+    Confirming --> Shown: confirm or cancel
+    Shown --> Reverted: server refuses
+    Reverted --> Shown: error note, theme goes back
+```
+
+### Starting
+
+**Preset.** Two groups of cards: "Colours" (palettes) and "Styles" (palettes that also restyle the layout to look like other apps). Each card shows the colours of the variant in use, or of the variant that choosing it would apply (light or dark, following the current scheme). The card for the family in use is pressed. Clicking a pressed card does nothing. Clicking another card applies that family's variant for the scheme on screen.
+
+When the family in use has more than one variant, a row of buttons for its variants shows below the groups, labelled with the variant's name. Clicking one applies it.
+
+A preset sets the theme (light, dark or system), the accent colour, and for styles also the style CSS. Hint: "Colours change the palette; styles also restyle the layout after other apps. Your custom CSS still applies on top. Font, density and panels stay as they are."
+
+**Colours and shape.** Hint: "Editing the light scheme. A blank field keeps the theme's own value." (or "dark"). The scheme is the one currently showing, so with the theme on "system" the fields edit whichever the system uses. There is one row per token: "Background", "Surface", "Raised surface", "Border", "Text", "Muted text", "Accent", "Text on accent" and "Corner radius". Colour tokens have a colour picker and a text field; "Corner radius" has only a text field. The text field shows the computed value as a placeholder. A "×" button ("Reset") appears when an override is set.
+
+**Saved themes.** A name field (placeholder "Name", at most 60 characters), "Save current", "Export" and "Import". Each saved theme shows as a row with its name and a description such as "dark · blue · sans · 2 overrides · custom CSS", and "Apply", "Export" and "Delete".
+
+### Ending at once
+
+Typing in a field and leaving it with the same text sends nothing. Clicking the pressed preset card sends nothing. "Save current" does nothing while the name is blank (the button is disabled). Opening the colour picker and closing it on the same colour saves the same value.
+
+### Becoming extended
+
+Dragging inside a colour picker applies the colour to the app and to open extension views at once, without saving. The saved value stays the old one until the picker closes. Typing in a text field changes nothing until it commits.
+
+### While extended
+
+The app shows the previewed colour. Other tokens and the rest of the screen work normally. Closing the picker commits the last colour shown.
+
+### Finishing
+
+Committing a token writes the whole set of overrides for the scheme on screen, so one write is queued and sent in the background ([records and sync](../foundations/records-and-sync.md)). An empty text field removes the override. The values accepted are hex colours, `rgb()`, `hsl()` and similar colour forms for colour tokens and a length such as `10px` for Radius. Anything with other characters is dropped when the theme is read, so a rejected value does nothing.
+
+When the server refuses the write, the theme goes back to the server's version and an error note shows for 6 seconds.
+
+**Save current.** Stores the preset, accent, font, density, panels, colours and custom CSS under the typed name and clears the field. A name already used is replaced without asking.
+
+**Apply** on a saved theme replaces the live theme with the saved one: preset, accent, font, density, panels, colours and custom CSS. The custom CSS is replaced even when the saved theme's CSS is empty, so any custom CSS typed in the live theme is lost with no prompt.
+
+**Export** saves a file named `<name>.theme.json` ("Theme.theme.json" if the name field is blank), with the name's characters `\ / : * ? " < > |` replaced by `-`. The note "Saved <file>" shows. The file holds the format name `aquamarine-theme`, version 1, the name, the look, the colours, the CSS and the style.
+
+**Import** opens a file picker for `.json`. A theme with custom CSS asks first: the title is `Import "<name>" with its custom CSS?`, the body is "Custom CSS can restyle or hide any part of the app, and load images or fonts from the web.", the buttons are "Import" and "Cancel". On accepting, or when the file has no CSS, the theme is applied and added to the saved themes, and the note "Imported <name>" shows. A file that is not a theme shows an error note with the reason and changes nothing. Importing applies the theme at once, replacing the live theme including its custom CSS.
+
+**Delete** on a saved theme asks `Delete the theme "<name>"?` with "Delete" and "Cancel"; it removes only the saved copy.
+
+### Custom CSS
+
+"Custom CSS" is a text area on this tab, after the colours; its hint is "Tokens: --bg, --surface, --ink, --accent, --radius, --font." It commits when focus leaves it. It is applied on top of the colours and the preset's style, as a stylesheet attached to the page. Below it, the box "Apply custom CSS to extension views and widgets" (hint: "Extension tabs and widgets always follow the theme. Turn on to restyle them with your CSS too.") decides whether extension views also get it.
+
+## Modifiers
+
+| Variant | Set at the start | Changed while extended |
+|---|---|---|
+| Theme "system" | The scheme follows the operating system; the fields edit the scheme in use. | A change of the system scheme while the tab is open changes which scheme the fields edit. Not confirmed. |
+| Theme "light" or "dark" | The fields edit that scheme. | No effect. |
+| Colour picker versus text field | The picker previews while dragged and commits on close; the text field commits on leaving. | No effect. |
+| Narrow window | Same. | No effect. |
+| Web app | Same. Export downloads a file. | No effect. |
+| Desktop app | Same. Export opens a save dialog. The theme is also written to the workspace folder. | No effect. |
+| Encrypted workspace | Same. The theme is not encrypted. | No effect. |
+| Member, owner or admin | Same for all. | No effect. |
+| Token scope | `write:settings` is needed to change the theme. | No effect. |
+
+## Cancel and interrupt
+
+| Event | Before extended | While extended |
+|---|---|---|
+| Escape | No effect on the tab. A confirmation dialog treats it as Cancel. | A text field keeps its text. A colour picker closing by Escape reverts the preview in the browser; whether the app does too is not confirmed. |
+| Click outside | No effect. A confirmation dialog treats it as Cancel. | Commits a text field. Closes a colour picker and commits it. |
+| Navigate away | The tab closes; nothing is lost that was committed. | A previewed colour that was never committed is applied again from the saved theme when the preferences are next read. Not confirmed. |
+| Switch workspace | The other workspace's theme is applied. | An uncommitted preview or typed text is lost, and so is a committed change still queued ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
+| Window hidden or closed | Nothing to keep. | Hiding commits a focused text field. Closing loses an uncommitted one; a queued change is kept and sent next time. |
+| Server unreachable | No effect. | The theme changes on this device and the write waits in the outbox. Export and import still work. |
+| Signed out | The app returns to sign-in. | Uncommitted input and queued changes are lost. |
+| Key unavailable | Cannot happen. The theme is not encrypted. | Cannot happen. |
+| Changed elsewhere | The theme on screen changes at the next sync. | The fields may redraw while the user is typing. Not confirmed. |
+| Deleted elsewhere | Cannot happen. Saved themes are part of the preferences; deleting one elsewhere removes its row at the next sync. | Same. |
+| Input changes | No effect. | No effect. |
+
+After any of these the user is left on the Theme tab or the screen they chose, with the theme either as it was or as committed.
+
+## Interactions with other systems
+
+**Permissions.** Every member can change the workspace's theme. Tokens need `write:settings`.
+
+**Encryption.** No interaction. The theme is stored readable.
+
+**Offline and sync.** Theme changes apply on this device at once and are queued like any preference. A theme changed on another device is picked up at the next sync and applied without reloading.
+
+**Other devices and members.** All members see the same theme. The last write wins.
+
+**History and undo.** No undo. A saved theme is the only way to return to an earlier look; "Apply" restores it.
+
+**Containers.** Each workspace has its own theme and saved themes.
+
+**Archived and locked state.** No interaction.
+
+**Workspace folder.** On the desktop app the custom CSS is written to `.aquamarine/theme.css`, and the look (theme, accent, font, density, panels, colours, preset, saved themes) to `.aquamarine/settings.json`. Edits to those files are not read back.
+
+**Publishing.** The theme does not apply to published pages.
+
+**Extensions.** Extension views and widgets in frames receive the colours and font, and they are updated live while a colour picker is dragged. Custom CSS reaches them only when the extension switch allows it.
+
+**AI and MCP.** An MCP client with `write:settings` can change any theme preference.
+
+**Notifications and webhooks.** None.
+
+**Preferences.** All of this is the `theme`, `accent`, `theme_tokens`, `themes`, `custom_css` and preset preferences ([preferences](preferences.md)).
+
+## Edge cases
+
+- **Two schemes.** Overrides are kept per scheme. Editing a colour in light does not change dark. With the theme on "system" the user sees only one scheme at a time.
+- **Rejected values.** A value with characters outside the allowed set (anything that could escape the colour) is dropped, so the field goes back to empty after the next read.
+- **Import twice.** Importing a file whose name is already saved replaces the saved theme.
+- **Saved name collision.** "Save current" with an existing name overwrites it silently.
+- **Big CSS.** The server limits the size of custom CSS and the number of saved themes; a write over the limit is refused and the theme goes back.
+- **Blank "Radius".** Clears the override and the theme's own radius applies.
+
+## Open questions and verification
+
+- **Looks like a bug: Apply and Import overwrite custom CSS.** Applying a saved theme or importing a file replaces `custom_css` even when the theme has none, with no warning (`clients/app/src/theme.ts` `snapshotPrefs`). Expected: keep or ask.
+- **Looks like a bug: there is no accent control.** The accent preference can only be changed by a preset (which resets it to blue) or by the Accent colour override.
+- **Not confirmed:** the effect of Escape on the colour picker's preview; what happens to the previewed colour on navigation; whether a field being typed in is redrawn by a change from another device.
+- Kept tests, `clients/app/test/settings.test.tsx`: "applies a preset, then overrides and resets one of its tokens"; "picks a preset family in the current scheme, then switches its variant"; "saves the look under a name, brings it back, exports it and imports a file". `clients/app/test/theme.test.ts`: "keeps only known tokens with well-formed values"; "writes one block per scheme, with the system theme following the OS"; "puts the look on the document, with preset CSS between the tokens and custom CSS"; "resolves the system theme from the OS"; "applies a preset to its own scheme and recognises it afterwards"; "switches preset CSS with the preset and leaves custom CSS alone"; "round-trips a theme through its file and rejects other files".
+
+Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

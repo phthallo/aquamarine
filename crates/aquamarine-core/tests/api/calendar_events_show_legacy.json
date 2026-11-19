@@ -1,0 +1,25 @@
+{
+  "method": "GET",
+  "path": "/calendar_events/00000000-0000-4000-8000-000000000033",
+  "status": 200,
+  "request": null,
+  "response": {
+    "id": "00000000-0000-4000-8000-000000000033",
+    "title": null,
+    "starts_at": "2026-11-13T00:00:00.000Z",
+    "ends_at": "2026-11-13T00:00:00.000Z",
+    "all_day": false,
+    "location": null,
+    "meeting_url": null,
+    "source": "aquamarine",
+    "task_id": null,
+    "extension_id": null,
+    "record_id": null,
+    "recurrence": null,
+    "updated_at": "2026-11-12T00:00:00.000Z",
+    "tags": [],
+    "record_refs": "people/00000000-0000-4000-8000-000000000013",
+    "ciphertext": "v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "key_version": 1
+  }
+}

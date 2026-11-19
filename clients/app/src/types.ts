@@ -28,6 +28,33 @@ export interface Task {
   [key: string]: unknown;
 }
 
+// `POST /tasks/autoplan`: the tasks given a time (or that would be, in a
+// preview) and the ones left without one.
+export interface AutoplanPlacement {
+  id: string;
+  title: string;
+  scheduled_at: string;
+  duration_minutes: number;
+}
+export interface AutoplanUnplaced {
+  id: string;
+  title: string;
+  duration_minutes: number;
+  reason: "too_long" | "no_room" | string;
+}
+export interface Autoplan {
+  from: string;
+  to: string;
+  preview: boolean;
+  // Every day asked for is before today, so nothing was planned.
+  past: boolean;
+  planned: number;
+  // Sent placements whose time was taken, so they were planned again.
+  moved: number;
+  placements: AutoplanPlacement[];
+  unplaced: AutoplanUnplaced[];
+}
+
 // What the server's capture parser reads out of a title.
 export interface Parsed {
   title: string;
@@ -314,15 +341,31 @@ export interface Me {
 }
 
 // Onboarding state: the step last reached on any device, the preferences its
-// steps edit and the projects made so far.
+// steps edit, the projects made so far and the first step's answers.
 export interface Onboarding {
   done: boolean;
   step: OnboardingStep;
   preferences: Record<string, unknown>;
   projects: string[];
+  answers: OnboardingAnswers;
+}
+
+// Ids from USES and HOURS in onboarding_plan.ts.
+export interface OnboardingAnswers {
+  uses: string[];
+  hours: string | null;
 }
 
 export type OnboardingStep = "workday" | "look" | "first";
+
+// `answers` saves alongside any step.
+export interface OnboardingUpdate {
+  preferences?: Record<string, unknown>;
+  projects?: string[];
+  starter?: boolean;
+  at?: OnboardingStep;
+  answers?: OnboardingAnswers;
+}
 
 // Where a GitHub sign-in through the system browser starts: the page to open
 // and the code the client polls with.
@@ -473,6 +516,12 @@ export interface AiSettings {
   providers: AiProvider[];
   servers: AiServer[];
   web_search: AiWebSearch | null;
+  ai_instructions: string;
+  decision_format: "system_one" | "cloudflare";
+  /** Null means the format's default. */
+  decision_base_url: string | null;
+  decision_model: string | null;
+  decision_key_set: boolean;
 }
 
 export interface AiAction {
@@ -481,14 +530,112 @@ export interface AiAction {
   summary: string;
   // Exactly what is sent when the action is accepted.
   arguments: Record<string, unknown>;
-  status: "proposed" | "applied" | "rejected" | "failed" | "undone";
+  status: "proposed" | "applied" | "rejected" | "failed" | "undone" | "replaced";
   error: string | null;
+  // The record the change made or changed, once accepted.
+  result?: { id?: string } | null;
   remote: boolean;
   server: string | null;
   undoable: boolean;
   // The device token's name when an MCP client made the change.
   client: string | null;
   created_at: string;
+}
+
+export type AiSuggestionKind = "task" | "event" | "note" | "person" | "link";
+
+// How a request that reached a model went, by count; null when every
+// paragraph was answered from the server's memory.
+export interface AiSuggestionTrace { labelled_by: string; flagged: number; proposed: number; kept: number }
+
+// `note_kind` is what the model reads the note as ("fiction draft"), null
+// for the writer's own notes.
+export interface AiSuggestionAnswer { suggestions: AiSuggestion[]; trace?: AiSuggestionTrace | null; note_kind?: string | null; checks?: AiCheck[]; unchecked?: string[] }
+
+// A factual mistake the model points out, at `span` (UTF-16, within the
+// paragraph) where `quote` is written; `fix` is empty when it has none.
+export interface AiCheck { paragraph_id: string; span: [number, number]; quote: string; message: string; fix: string }
+
+// What the person did with one suggestion on a note. `data` is null on a
+// sealed one this device has no key for (`locked`).
+export type SuggestionVerdict = "accepted" | "dismissed" | "auto" | "kept" | "undone";
+export interface SuggestionDecision {
+  id: string;
+  kind: "link" | "task" | "event" | "note" | "person" | "check";
+  decision: SuggestionVerdict;
+  // `key` keeps a dismissed suggestion dismissed when its words move.
+  data: { key: string; text: string } | null;
+  created_at: string;
+  locked?: boolean;
+}
+
+// A question asked about words in a note and its answer, kept beside the
+// note until dismissed. `answer` is null while the model works on it.
+export interface NoteCommentData {
+  quote: string;
+  question: string;
+  answer: string | null;
+  run_id: string | null;
+  failed?: boolean;
+}
+export interface NoteComment {
+  id: string;
+  page_id: string;
+  data: NoteCommentData | null;
+  created_at: string;
+  locked?: boolean;
+}
+
+// Spans are [start, end) in UTF-16 code units of the paragraph text.
+export interface AiSuggestionRequest {
+  page_id?: string | null;
+  // At most 8, each at most 2,000 characters. `context` is the lines the
+  // paragraph sits under (headings, a line ending in ":", parent bullets),
+  // at most 300 characters; it is read but never quoted.
+  paragraphs: { id: string; text: string; hash: string; context?: string }[];
+  // The note's own day, YYYY-MM-DD; relative dates are read from it instead
+  // of today.
+  anchor_date?: string;
+  // Matches the editor already shows; suggestions overlapping one are left out.
+  // Without paragraph_id an item applies only when one paragraph is sent.
+  known?: { paragraph_id?: string; span: [number, number]; kind: string; ref?: string }[];
+  // Sends text from an encrypted workspace to the model; otherwise 409.
+  allow_sealed?: boolean;
+  // The note the paragraphs are from: title (at most 200 characters), tags
+  // (at most 20, each at most 60) and what the app reads it as (at most
+  // 60), so actions it only describes are not proposed.
+  note?: { title?: string; tags?: string[]; kind?: string | null };
+  // Records the text may be about, for `same_as`. Times are local
+  // "YYYY-MM-DDTHH:MM", `due` a day.
+  candidates?: (AiCandidate | AiEntryCandidate)[];
+  // Also point out factual mistakes in the paragraphs.
+  checks?: boolean;
+  // Only check: no records are read, and no suggestions come back.
+  checks_only?: boolean;
+}
+
+export interface AiCandidate { id: string; kind: "task" | "event"; title: string; start?: string; end?: string; due?: string }
+// Someone in People, or an entry in another collection, named by the
+// collection's display name.
+export interface AiEntryCandidate { id: string; kind: "person" | "record"; title: string; collection: string }
+
+export interface AiSuggestion {
+  paragraph_id: string;
+  span: [number, number];
+  kind: AiSuggestionKind;
+  // task: title, due_on, scheduled_at; event: title, starts_at, ends_at;
+  // note: title; person: name; link: title, url. Dates are YYYY-MM-DD or YYYY-MM-DDTHH:MM.
+  fields: Record<string, string>;
+  // Fields the text does not state, left out of fields for the user to fill.
+  blanks: string[];
+  confidence: number;
+  label: string;
+  // A candidate this is the same thing as, and how likely.
+  same_as?: { id: string; p: number } | null;
+  // Shared by suggestions about the same thing.
+  group?: string | null;
+  // How likely this is the writer's own plan, not one the note describes.
+  owner?: number;
 }
 
 export interface AiRun {
@@ -500,9 +647,29 @@ export interface AiRun {
   error: string | null;
   // A question the model asked; the next message in the conversation answers it.
   question: { text: string; options: string[] } | null;
+  // The answer in the order it shows: the reply, lists of records the model
+  // looked up, where the proposed changes go, and follow-up buttons.
+  blocks?: AiBlock[];
   actions: AiAction[];
   created_at: string;
 }
+
+export interface AiRecordItem {
+  kind: "task" | "event" | "note";
+  id: string;
+  title: string | null;
+  // A task's scheduled time or due date, an event's start.
+  when: string | null;
+  all_day: boolean;
+  status: string | null;
+}
+
+export type AiBlock =
+  | { type: "text"; text: string }
+  | { type: "records"; title: string; empty: string | null; items: AiRecordItem[] }
+  | { type: "proposals" }
+  | { type: "question"; text: string; options: string[] }
+  | { type: "actions"; items: { label: string; prompt: string }[] };
 
 // A past conversation as its first run, with how many runs it holds.
 export type AiConversation = Omit<AiRun, "actions"> & { runs: number };
@@ -513,6 +680,8 @@ export interface AiContext {
   page_id?: string;
   screen?: string;
   extension_id?: string;
+  // A question about a quote: read-only tools, the page around the quote.
+  light?: boolean;
   task_ids?: string[];
   event_ids?: string[];
   page_ids?: string[];

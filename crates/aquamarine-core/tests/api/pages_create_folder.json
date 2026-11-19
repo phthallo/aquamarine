@@ -1,0 +1,28 @@
+{
+  "method": "POST",
+  "path": "/pages",
+  "status": 201,
+  "request": {
+    "title": "Journal",
+    "kind": "folder"
+  },
+  "response": {
+    "id": "00000000-0000-4000-8000-000000000024",
+    "kind": "folder",
+    "title": "Journal",
+    "icon": null,
+    "body": "",
+    "parent_id": null,
+    "position": 0,
+    "template": false,
+    "favorite": false,
+    "archived_at": null,
+    "updated_at": "2026-11-12T00:00:00.000Z",
+    "tags": [],
+    "links": [],
+    "aliases": [],
+    "category": null,
+    "date": null,
+    "publication": null
+  }
+}

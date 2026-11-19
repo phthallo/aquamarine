@@ -3,7 +3,9 @@ import { render } from "solid-js/web";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
-import type { Calendar, CalendarDay, CalendarEvent, Parsed, Task } from "../types";
+import type { AiAction, Autoplan, AutoplanPlacement, Calendar, CalendarDay, CalendarEvent, Parsed, Task } from "../types";
+import { pendingEvent } from "../ai_session";
+import { Decide, ProposalBar, marks } from "./ai_inline";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { draggable, dropTarget, type Payload } from "../dnd";
@@ -14,20 +16,23 @@ import { confirm } from "./confirm";
 import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
 import { taskEditor } from "./task_editor";
 import { openRecord } from "./open_reference";
-import { autoplan } from "./tasks";
+import { PAST, UnplacedList, addLabel, applyPlan, placementEnd, previewPlan } from "./autoplan";
+import { CalendarSources } from "./settings/connections";
 import { Clock, Ellipsis, Link2, MapPin, Tag, Trash2, Video } from "lucide-solid";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
 import { coreRef } from "../links";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { atMost, useTileSize } from "~/ui/responsive";
 import { fmtFullDate, fmtRange, fmtTime, fmtWeekday, isoDate, parseTime } from "../format";
-import { HOUR_HEIGHT, addDays, blockStyle, lanes, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, type Timed } from "../calendar";
+import { HOUR_HEIGHT, addDays, blockStyle, isShort, lanes, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, type Timed } from "../calendar";
 
 type Mode = "day" | "three" | "week";
 const DAYS: Record<Mode, number> = { day: 1, three: 3, week: 7 };
 const MODE_LABEL: Record<Mode, string> = { day: "Day", three: "3 days", week: "Week" };
 const STEP_LABEL: Record<Mode, string> = { day: "day", three: "3 days", week: "week" };
-type Item = { kind: "event"; event: CalendarEvent } | { kind: "task"; task: Task };
+// "proposed" is a block an Autoplan preview would add; an event with an
+// `action` is one the AI proposes.
+type Item = { kind: "event"; event: CalendarEvent; action?: AiAction } | { kind: "task"; task: Task } | { kind: "proposed"; placement: AutoplanPlacement };
 
 // A block takes the colour of its first coloured tag, and right-clicking it
 // opens that tag's menu (or the first tag's, when none is coloured).
@@ -35,7 +40,7 @@ function tagClass(tags: string[] | undefined, colors: Record<string, string>) {
   const color = (tags || []).map((t) => colors[t]).find(Boolean);
   return color ? ` tagged c-${color}` : "";
 }
-const blockTags = (item: Item) => (item.kind === "event" ? item.event.tags : item.task.tags);
+const blockTags = (item: Item) => (item.kind === "event" ? item.event.tags : item.kind === "task" ? item.task.tags : undefined);
 function menuTag(tags: string[] | undefined, colors: Record<string, string>) {
   return (tags || []).find((t) => colors[t]) || tags?.[0];
 }
@@ -62,7 +67,7 @@ const MIN_FIT_HOUR = 8;
 const MIN_ROW = 24;
 const ROW_SPANS = [1, 2, 3, 4, 6];
 function storedFit() {
-  try { return localStorage.getItem(FIT_KEY) === "1"; } catch { return false; }
+  try { return localStorage.getItem(FIT_KEY) !== "0"; } catch { return true; }
 }
 
 export function CalendarView(props: { store: Store; nav: Nav }) {
@@ -81,6 +86,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
   const [data, setData] = createSignal<Calendar | null>(null);
   const [error, setError] = createSignal("");
   const [version, setVersion] = createSignal(0);
+  const [sourcesOpen, setSourcesOpen] = createSignal(false);
   const measure = (el: HTMLElement) => {
     head = el;
     const observer = new ResizeObserver(() => setWidth(el.clientWidth));
@@ -112,20 +118,75 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
 
   const reload = () => setVersion((v) => v + 1);
   const step = (by: number) => setAnchor(addDays(range().from, by * DAYS[mode()]));
+
+  // An Autoplan preview of the days shown: its blocks are drawn dashed over
+  // the calendar until it is added or cancelled. Showing other days drops it.
+  const [plan, setPlan] = createSignal<Autoplan | null>(null);
+  const [dropped, setDropped] = createSignal<ReadonlySet<string>>(new Set());
+  const [planning, setPlanning] = createSignal(false);
+  const [showUnplaced, setShowUnplaced] = createSignal(false);
+  const planCount = (kept: number, all: number) =>
+    !all ? "No task fits the free time" : kept === all ? `${all} ${all === 1 ? "block" : "blocks"}` : `${kept} of ${all} blocks`;
+  const kept = () => (plan()?.placements || []).filter((p) => !dropped().has(p.id));
+  const toggleDrop = (id: string) => {
+    const next = new Set(dropped());
+    if (!next.delete(id)) next.add(id);
+    setDropped(next);
+  };
+  createEffect(on(range, () => setPlan(null), { defer: true }));
+  const planRange = async () => {
+    setPlanning(true);
+    const { from, to } = range();
+    const next = await previewPlan(props.store, from, to);
+    setPlanning(false);
+    if (range().from !== from || range().to !== to) return;
+    setDropped(new Set<string>());
+    setShowUnplaced(false);
+    setPlan(next);
+  };
+  const addPlan = async () => {
+    const p = plan();
+    if (!p) return;
+    setPlanning(true);
+    const ok = await applyPlan(props.store, p.from, p.to, kept());
+    setPlanning(false);
+    if (ok) { setPlan(null); reload(); }
+  };
+  const onPlanKey = (e: KeyboardEvent) => {
+    if (e.key === "Escape" && plan() && !e.defaultPrevented && !document.querySelector("[role=dialog]")) setPlan(null);
+  };
+  window.addEventListener("keydown", onPlanKey);
+  onCleanup(() => window.removeEventListener("keydown", onPlanKey));
   const switchMode = (next: Mode) => { lastMode = next; setPicked(next); };
 
+  // Events the AI proposes, drawn dashed where they would go. Compared by
+  // id, so other store changes keep the blocks.
+  const proposed = createMemo(
+    () => store().ai.proposals.filter((a) => a.tool === "events_create"),
+    [],
+    { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) }
+  );
+  const proposedOn = (ymd: string) => proposed()
+    .map((action) => ({ action, event: pendingEvent(action) }))
+    .filter(({ event }) => { const at = parseTime(event.starts_at); return !!at && isoDate(at) === ymd; });
   const timed = (day: CalendarDay): Timed<Item>[] => {
     const out: Timed<Item>[] = [];
-    for (const event of day.events) {
+    const all = [...day.events.map((event) => ({ event, action: undefined as AiAction | undefined })), ...proposedOn(day.date)];
+    for (const { event, action } of all) {
       if (event.all_day) continue;
       const start = parseTime(event.starts_at);
       const end = parseTime(event.ends_at);
-      if (start && end) out.push({ item: { kind: "event", event }, start, end });
+      if (start && end) out.push({ item: { kind: "event", event, action }, start, end });
     }
     for (const task of day.scheduled) {
       const start = parseTime(task.scheduled_at);
       const end = parseTime(task.scheduled_end) || (start && new Date(start.getTime() + Number(task.duration_minutes || 30) * 60000));
       if (start && end) out.push({ item: { kind: "task", task }, start, end });
+    }
+    for (const placement of plan()?.placements || []) {
+      const start = parseTime(placement.scheduled_at);
+      const end = parseTime(placementEnd(placement));
+      if (start && end && isoDate(start) === day.date) out.push({ item: { kind: "proposed", placement }, start, end });
     }
     return out;
   };
@@ -171,7 +232,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
     return c ? lanes(c.timed, hourHeight()) : [];
   };
   const firstHour = () => hours()[0] ?? 8;
-  const hasAllDay = createMemo(() => items().some(({ day }) => day.due.length > 0 || day.events.some((e) => e.all_day)));
+  const hasAllDay = createMemo(() => items().some(({ day }) => day.due.length > 0 || day.events.some((e) => e.all_day) || proposedOn(day.date).some((p) => p.event.all_day)));
 
   const [now, setNow] = createSignal(new Date());
   const clock = setInterval(() => setNow(new Date()), 30000);
@@ -190,7 +251,8 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
     eventEditor(props.store, { ...options, locations }).then((changed) => { if (changed) reload(); });
   };
   const open = (item: Item) => {
-    if (item.kind === "task") props.nav.task(item.task.id);
+    if (item.kind === "proposed") toggleDrop(item.placement.id);
+    else if (item.kind === "task") props.nav.task(item.task.id);
     else if (item.event.extension_id && item.event.record_id) openRecord(props.store, props.nav, item.event.extension_id, item.event.record_id);
     else editEvent({ event: item.event });
   };
@@ -270,11 +332,6 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
     props.nav.go("focus");
   });
 
-  const planRange = async () => {
-    await autoplan(props.store, range().from, range().to);
-    reload();
-  };
-
   const newEvent = () => {
     const [hh, mm] = store().pref("work_start").split(":").map(Number);
     const start = localDate(mode() === "day" ? anchor() : today());
@@ -320,20 +377,53 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
                   <DropdownMenuSeparator />
                 </Show>
                 <DropdownMenuCheckboxItem checked={fit()} onChange={toggleFit}>Fit day</DropdownMenuCheckboxItem>
-                <DropdownMenuItem disabled={store().offline} onSelect={planRange}>Autoplan</DropdownMenuItem>
+                <DropdownMenuItem disabled={store().offline || planning()} onSelect={planRange}>Autoplan</DropdownMenuItem>
                 <DropdownMenuItem onSelect={focusNow}>Focus</DropdownMenuItem>
                 <DropdownMenuItem onSelect={newEvent}>New event</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setSourcesOpen(true)}>Calendars</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           }>
             <Button size="sm" variant="ghost" aria-pressed={fit()} title="Fit the whole day in the pane" onClick={toggleFit}>Fit day</Button>
-            <Button size="sm" variant="ghost" title={store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into the free time of the days shown"} disabled={store().offline} onClick={planRange}>Autoplan</Button>
+            <Button size="sm" variant="ghost" title={store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into the free time of the days shown"} disabled={store().offline || planning()} onClick={planRange}>Autoplan</Button>
             <Button size="sm" variant="ghost" title="Focus on the task scheduled now" onClick={focusNow}>Focus</Button>
             <Button size="sm" variant="outline" onClick={newEvent}>New event</Button>
+            <Button size="sm" variant="ghost" onClick={() => setSourcesOpen(true)}>Calendars</Button>
           </Show>
         </div>
       </header>
+      <Dialog open={sourcesOpen()} onOpenChange={setSourcesOpen}>
+        <DialogContent>
+          <DialogTitle>Calendars</DialogTitle>
+          <CalendarSources store={props.store} onSynced={reload} />
+        </DialogContent>
+      </Dialog>
+      <Show when={plan()}>{(p) => (
+        <section class="plan-bar" aria-label="Autoplan preview">
+          <div class="plan-actions">
+            <span class="plan-count" aria-live="polite">
+              <Show when={!p().past} fallback={PAST}>
+                {planCount(kept().length, p().placements.length)}
+                <Show when={p().unplaced.length}>
+                  {" · "}
+                  <button type="button" class="link" aria-expanded={showUnplaced()} aria-controls="plan-unplaced" onClick={() => setShowUnplaced(!showUnplaced())}>
+                    {p().unplaced.length} left for later {showUnplaced() ? "▾" : "▸"}
+                  </button>
+                </Show>
+              </Show>
+            </span>
+            <Button size="sm" variant="outline" onClick={() => setPlan(null)}>Cancel</Button>
+            <Button size="sm" disabled={planning() || !kept().length} onClick={addPlan}>{addLabel(kept().length)}</Button>
+          </div>
+          <Show when={showUnplaced() && p().unplaced.length}>
+            <div class="left-for-later"><UnplacedList id="plan-unplaced" unplaced={p().unplaced} /></div>
+          </Show>
+        </section>
+      )}</Show>
       <Show when={data()} fallback={<div class="empty">{error() || "Loading"}</div>}>
+        <Show when={proposed().length > 1 || store().ai.bulks.get("calendar")}>
+          <ProposalBar store={props.store} bulkKey="calendar" actions={proposed()} label={`${proposed().length} proposed events`} />
+        </Show>
         <div class="week-wrap">
           <div
             class="week"
@@ -357,6 +447,12 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
               <div class="allday">
                 <For each={dayOf(date)?.events.filter((e) => e.all_day)}>{(event) => (
                   <button type="button" class={`block event${tagClass(event.tags, store().tagColors)}`} data-tag-menu={menuTag(event.tags, store().tagColors)} title={event.title} onClick={() => open({ kind: "event", event })}>{event.title}</button>
+                )}</For>
+                <For each={proposedOn(date).filter((p) => p.event.all_day)}>{(p) => (
+                  <div class="block proposed ai-pending" title={`Proposed: ${p.event.title}`} {...marks(p.action)}>
+                    <span class="n">{p.event.title}</span>
+                    <Decide store={props.store} action={p.action} icons />
+                  </div>
                 )}</For>
                 <For each={dayOf(date)?.due}>{(task) => (
                   <button type="button" class={`block${tagClass(task.tags, store().tagColors)}`} data-tag-menu={menuTag(task.tags, store().tagColors)} title={`Due: ${task.title}`} onClick={() => props.nav.task(task.id)} {...draggable({ type: "task", task_id: task.id }, task.title)}>{task.title}</button>
@@ -389,14 +485,39 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
                 <Show when={nowOffset(date) !== null}>
                   <div class="now" style={{ top: `${nowOffset(date)}px` }} aria-hidden="true" />
                 </Show>
-                <For each={blocksOf(date)}>{(block) => (
+                <For each={blocksOf(date)}>{(block) => block.item.kind === "event" && block.item.action ? (
+                  <div class={`block proposed ai-pending${isShort(block, hourHeight()) ? " short" : ""}`} style={blockStyle(block, firstHour(), hourHeight())} title={`Proposed: ${block.item.event.title}`} {...marks(block.item.action)}>
+                    <span class="n">{block.item.event.title}</span>
+                    <span class="t">{fmtTime(block.start.toISOString(), store().timeFormat)}</span>
+                    <Decide store={props.store} action={block.item.action} icons />
+                  </div>
+                ) : block.item.kind === "proposed" ? (() => {
+                  const p = block.item.placement;
+                  const off = () => dropped().has(p.id);
+                  return (
+                    <button
+                      type="button"
+                      class="block proposed"
+                      classList={{ dropped: off(), short: isShort(block, hourHeight()) }}
+                      style={blockStyle(block, firstHour(), hourHeight())}
+                      aria-pressed={!off()}
+                      aria-label={`${p.title || "Untitled"}, ${fmtTime(block.start.toISOString(), store().timeFormat)}`}
+                      title={off() ? "Put back in the plan" : "Drop from the plan"}
+                      onClick={() => open(block.item)}
+                    >
+                      <span class="n">{p.title || "Untitled"}</span>
+                      <span class="t">{fmtTime(block.start.toISOString(), store().timeFormat)}</span>
+                    </button>
+                  );
+                })() : (
                   <button
                     type="button"
                     class={(block.item.kind === "event" ? "block event" : `block${block.item.task.status === "done" ? " done" : ""}`)
-                      + tagClass(blockTags(block.item), store().tagColors)}
+                      + tagClass(blockTags(block.item), store().tagColors)
+                      + (isShort(block, hourHeight()) ? " short" : "")}
                     data-tag-menu={menuTag(blockTags(block.item), store().tagColors)}
                     style={blockStyle(block, firstHour(), hourHeight())}
-                    title={block.item.kind === "event" ? block.item.event.title : block.item.task.title}
+                    title={`${block.item.kind === "event" ? block.item.event.title : block.item.task.title}, ${fmtTime(block.start.toISOString(), store().timeFormat)}`}
                     data-ref={block.item.kind === "event" ? `event:${block.item.event.id}` : undefined}
                     onClick={() => open(block.item)}
                     {...(block.item.kind === "task" ? draggable({ type: "task", task_id: block.item.task.id }, block.item.task.title) : {})}
@@ -425,6 +546,14 @@ export interface EventEditorOptions {
   event?: CalendarEvent;
   start?: Date;
   end?: Date;
+  // A new event's title and linked records.
+  title?: string;
+  recordRefs?: string[];
+  // False when `title`'s day and time were already read on the device: it
+  // is not sent to the server to be parsed unless it is retyped.
+  parseTitle?: boolean;
+  // Called with the new event's id, or the task's when it was made a task.
+  onCreated?: (kind: "task" | "event", id: string) => void;
   // Locations of the events on screen, offered as suggestions.
   locations?: string[];
 }
@@ -438,9 +567,9 @@ export function eventEditor(store: Store, options: EventEditorOptions): Promise<
         queueMicrotask(dispose);
         resolve(result);
       };
-      const asTask = (patch: Partial<Task>) => {
+      const asTask = (patch: Partial<Task>, parseTitle: boolean) => {
         queueMicrotask(dispose);
-        taskEditor(store, { patch }).then((saved) => resolve(saved === true));
+        taskEditor(store, { patch, parseTitle, onCreated: options.onCreated }).then((saved) => resolve(saved === true));
       };
       return (
         <Dialog open onOpenChange={(next) => { if (!next) close(false); }}>
@@ -453,15 +582,15 @@ export function eventEditor(store: Store, options: EventEditorOptions): Promise<
   });
 }
 
-function EventEditor(props: { store: Store; options: EventEditorOptions; onClose: (result: boolean) => void; onTask: (patch: Partial<Task>) => void }) {
+function EventEditor(props: { store: Store; options: EventEditorOptions; onClose: (result: boolean) => void; onTask: (patch: Partial<Task>, parseTitle: boolean) => void }) {
   const existing = props.options.event;
-  const [title, setTitle] = createSignal(existing?.title || "");
+  const [title, setTitle] = createSignal(existing?.title || props.options.title || "");
   const [starts, setStarts] = createSignal(toLocalInput(existing ? parseTime(existing.starts_at) : props.options.start));
   const [ends, setEnds] = createSignal(toLocalInput(existing ? parseTime(existing.ends_at) : props.options.end));
   const [allDay, setAllDay] = createSignal(existing?.all_day === true);
   const [location, setLocation] = createSignal(existing?.location || "");
   const [meetingUrl, setMeetingUrl] = createSignal(existing?.meeting_url || "");
-  const [refs, setRefs] = createSignal<string[]>(existing?.record_refs || []);
+  const [refs, setRefs] = createSignal<string[]>(existing?.record_refs || props.options.recordRefs || []);
   const [tags, setTags] = createSignal((existing?.tags || []).join(", "));
   const [status, setStatus] = createSignal("");
   const [parsed, setParsed] = createSignal<(Parsed & { raw: string }) | null>(null);
@@ -475,9 +604,11 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   let parseTimer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(parseTimer));
 
+  const unparsed = (raw: string) => props.options.parseTitle === false && raw === props.options.title?.trim();
+
   async function parseNow() {
     const raw = title().trim();
-    if (!raw || parsed()?.raw === raw) return;
+    if (!raw || parsed()?.raw === raw || unparsed(raw)) return;
     let p: Parsed;
     try { p = await props.store.api.parse(raw); } catch { return; }
     if (title().trim() !== raw) return;
@@ -533,7 +664,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     await parseNow();
     const a = attrs();
     if (existing) props.store.updateEvent(existing.id, a);
-    else props.store.createEvent(a);
+    else props.options.onCreated?.("event", props.store.createEvent(a));
     props.onClose(true);
     return true;
   }
@@ -554,7 +685,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       const minutes = ends() ? Math.round((new Date(ends()).getTime() - start.getTime()) / 60000) : 0;
       if (minutes > 0) patch.duration_minutes = minutes;
     }
-    props.onTask(patch);
+    props.onTask(patch, !unparsed(patch.title!));
   }
 
   return (

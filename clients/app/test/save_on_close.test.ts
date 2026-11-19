@@ -1,0 +1,106 @@
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { mockIPC, mockWindows, clearMocks } from "@tauri-apps/api/mocks";
+import { emit } from "@tauri-apps/api/event";
+import { Store } from "../src/store";
+import { keysFor } from "../src/collection_keys";
+import { saveOnClose } from "../src/save_on_close";
+import { fakeServer, memoryStorage } from "./fake_server.js";
+import { encryptPages } from "./account_key_fixture";
+
+// A workspace whose note text is sealed on this device, with the server out
+// of reach so an edit stays queued.
+async function sealedWorkspace() {
+  const server = fakeServer();
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+  await store.refresh();
+  const { id } = await encryptPages(server, store, "Lunch with Anna");
+  await store.loadPage(id);
+  await store.saveNow();
+  server.state.down = true;
+  return { store, id };
+}
+
+const leave = () => {
+  const e = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(e);
+  return e.defaultPrevented;
+};
+
+let stop: (() => void) | undefined;
+afterEach(() => {
+  stop?.();
+  stop = undefined;
+  clearMocks();
+  // clearMocks leaves the object behind, which would still read as the desktop app.
+  delete window.__TAURI_INTERNALS__;
+  vi.useRealTimers();
+});
+
+describe("saving on close", () => {
+  it("resolves saveNow once the queued edit is stored sealed", async () => {
+    const { store, id } = await sealedWorkspace();
+    const before = store.read("snapshot");
+    await store.updatePage(id, { body: "Dinner with Bob" });
+    expect(store.unsaved).toBe(true);
+    expect(store.read("snapshot")).toBe(before);
+
+    await store.saveNow();
+    expect(store.unsaved).toBe(false);
+    const saved = store.read("snapshot")!;
+    expect(saved).not.toMatch(/Dinner|Lunch|Diary/);
+    expect(JSON.parse(saved).outbox).toEqual([expect.objectContaining({ kind: "page.update", id, sealed: expect.any(Object) })]);
+  });
+
+  it("asks the browser to hold the page only while a sealed save is running", async () => {
+    const { store, id } = await sealedWorkspace();
+    stop = await saveOnClose(store);
+    expect(leave()).toBe(false);
+
+    await store.updatePage(id, { body: "Dinner with Bob" });
+    expect(leave()).toBe(true);
+    await store.saveNow();
+    expect(leave()).toBe(false);
+  });
+
+  it("never holds the page for a workspace that saves without sealing", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    server.state.down = true;
+    stop = await saveOnClose(store);
+    await store.createPage("Plain", "Typed offline", null);
+    expect(leave()).toBe(false);
+    expect(JSON.parse(store.read("snapshot")!).outbox).toEqual([expect.objectContaining({ kind: "page.create" })]);
+  });
+
+  it("closes the desktop window after the edit is stored sealed", async () => {
+    const { store, id } = await sealedWorkspace();
+    let closedWith: string | null | undefined;
+    mockWindows("main");
+    mockIPC((cmd) => { if (cmd === "plugin:window|destroy") closedWith = store.read("snapshot"); }, { shouldMockEvents: true });
+    stop = await saveOnClose(store);
+
+    await store.updatePage(id, { body: "Dinner with Bob" });
+    await emit("tauri://close-requested");
+    await vi.waitFor(() => expect(closedWith).toBeDefined());
+    expect(store.unsaved).toBe(false);
+    expect(JSON.parse(closedWith!).outbox).toEqual([expect.objectContaining({ kind: "page.update", id, sealed: expect.any(Object) })]);
+  });
+
+  it("closes the desktop window after three seconds when sealing hangs", async () => {
+    const { store, id } = await sealedWorkspace();
+    let closed = false;
+    mockWindows("main");
+    mockIPC((cmd) => { if (cmd === "plugin:window|destroy") closed = true; }, { shouldMockEvents: true });
+    stop = await saveOnClose(store);
+    vi.spyOn(keysFor(store), "seal").mockReturnValue(new Promise(() => {}));
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+
+    await store.updatePage(id, { body: "Dinner with Bob" });
+    await emit("tauri://close-requested");
+    await vi.advanceTimersByTimeAsync(2900);
+    expect(closed).toBe(false);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(closed).toBe(true);
+  });
+});

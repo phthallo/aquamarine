@@ -1,0 +1,80 @@
+{
+  "method": "GET",
+  "path": "/settings/connections",
+  "status": 200,
+  "request": null,
+  "response": [
+    {
+      "provider": "slack",
+      "name": "Slack",
+      "summary": "React to a message to send it to your inbox. Post today's plan to a channel.",
+      "configured": false,
+      "settings": [
+        {
+          "key": "emoji",
+          "label": "Capture emoji",
+          "type": "text",
+          "default": "white_check_mark"
+        },
+        {
+          "key": "plan_channel",
+          "label": "Channel for the daily plan",
+          "type": "text",
+          "default": ""
+        },
+        {
+          "key": "reply_on_done",
+          "label": "Reply in the thread when a captured task is done",
+          "type": "boolean",
+          "default": true
+        }
+      ],
+      "connection": null
+    },
+    {
+      "provider": "google_calendar",
+      "name": "Google Calendar",
+      "summary": "Events show in your calendar. Scheduled tasks become events.",
+      "configured": false,
+      "settings": [
+        {
+          "key": "push_tasks",
+          "label": "Add scheduled tasks to the calendar",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "key": "calendar_id",
+          "label": "Calendar",
+          "type": "text",
+          "default": "primary"
+        }
+      ],
+      "connection": null
+    },
+    {
+      "provider": "todoist",
+      "name": "Todoist",
+      "summary": "Tasks and projects sync both ways.",
+      "configured": false,
+      "settings": [
+        {
+          "key": "push_tasks",
+          "label": "Send new Aquamarine tasks to Todoist",
+          "type": "boolean",
+          "default": true
+        }
+      ],
+      "connection": {
+        "status": "error",
+        "connected": false,
+        "team_name": null,
+        "last_synced_at": null,
+        "last_error": "Todoist: Invalid token (retry after 5s)",
+        "settings": {
+          "push_tasks": true
+        }
+      }
+    }
+  ]
+}

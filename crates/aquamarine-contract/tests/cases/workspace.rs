@@ -1,0 +1,445 @@
+//! /me, onboarding, today, search, the week report and the change feed.
+use aquamarine_contract::{Body, Env, Outcome, Workspace};
+use serde_json::json;
+
+use super::{Case, case, today};
+
+pub const CASES: &[Case] = &[
+    case("workspace/me-show", me_show),
+    case("workspace/me-tag-colors-need-read-tags", me_tag_colors),
+    case("workspace/me-update", me_update),
+    case("workspace/onboarding-show", onboarding_show),
+    case("workspace/onboarding-update", onboarding_update),
+    case("workspace/onboarding-first-step", onboarding_first),
+    case(
+        "workspace/onboarding-starter-follows-uses",
+        onboarding_starter,
+    ),
+    case("workspace/onboarding-validates", onboarding_invalid),
+    case("workspace/today-show", today_show),
+    case("workspace/search-show", search_show),
+    case("workspace/report-show", report_show),
+    case("workspace/changes-index", changes_index),
+    case("workspace/search-trims-to-scopes", search_scoped),
+    case("workspace/report-counts-week", report_counts),
+    case("workspace/changes-scoped-and-deleted", changes_scoped),
+];
+
+/// Preferences whose shape the clients own.
+const CLIENT_PREFERENCES: &[&str] = &[
+    "/account/preferences/task_filter",
+    "/account/preferences/layout",
+    "/account/preferences/today_dashboard",
+    "/account/preferences/theme_tokens",
+    "/account/preferences/themes",
+    "/tag_colors",
+];
+
+fn tag(ws: &Workspace, name: &str, color: &str) -> Outcome {
+    ws.env
+        .exec(
+            sqlx::query("INSERT INTO tags (account_id, name, color, created_at, updated_at) VALUES ($1, $2, $3, now(), now())")
+                .bind(ws.account_id)
+                .bind(name.to_string())
+                .bind(color.to_string()),
+        )
+        .map(|_| ())
+}
+
+fn me_show(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    tag(&ws, "garden", "green")?;
+    tag(&ws, "misc", "gray")?;
+    let resp = ws.get("/me")?;
+    env.expect_free(&resp, "me_show", CLIENT_PREFERENCES)?;
+    resp.same("/user/email_address", json!(ws.email))?;
+    resp.same("/user/name", json!("Kim"))?;
+    resp.same("/account/id", json!(ws.account()))?;
+    resp.same("/account/onboarded", json!(true))?;
+    resp.same("/account/preferences/theme", json!("system"))?;
+    resp.same(
+        "/account/preferences/work_days",
+        json!(["monday", "tuesday", "wednesday", "thursday", "friday"]),
+    )?;
+    resp.same(
+        "/accounts",
+        json!([{ "id": ws.account(), "name": "Kim's workspace" }]),
+    )?;
+    resp.same("/cursor", json!(0))?;
+    // Gray is the default, so only coloured tags are listed.
+    resp.same("/tag_colors", json!({ "garden": "green" }))
+}
+
+fn me_tag_colors(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    tag(&ws, "home", "blue")?;
+    let account = ws.account();
+    let with_tags = ws.scoped(&["read:workspace", "read:tags"])?;
+    env.call("GET", "/me", Some(&with_tags), Some(&account), Body::None)?
+        .same("/tag_colors", json!({ "home": "blue" }))?;
+    let without = ws.scoped(&["read:workspace"])?;
+    env.call("GET", "/me", Some(&without), Some(&account), Body::None)?
+        .same("/tag_colors", json!({}))
+}
+
+fn me_update(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let resp = ws.patch(
+        "/me",
+        json!({ "preferences": { "theme": "dark", "work_days": ["monday", "tuesday", "wednesday", "thursday"],
+            "focus_minutes": "40", "task_filter": { "status": "all", "other": "dropped" } } }),
+    )?;
+    env.expect_free(&resp, "me_update", CLIENT_PREFERENCES)?;
+    resp.same("/account/preferences/theme", json!("dark"))?;
+    resp.same("/account/preferences/focus_minutes", json!(40))?;
+    resp.same(
+        "/account/preferences/task_filter",
+        json!({ "status": "all" }),
+    )?;
+    ws.get("/me")?.same(
+        "/account/preferences/work_days",
+        json!(["monday", "tuesday", "wednesday", "thursday"]),
+    )?;
+    ws.patch("/me", json!({ "preferences": { "theme": "neon" } }))?
+        .status(422)
+}
+
+fn onboarding_show(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.create("/projects", json!({ "name": "Garden" }))?;
+    let fresh = ws.get("/onboarding")?;
+    fresh.same("/answers", json!({ "uses": [], "hours": null }))?;
+    ws.patch(
+        "/onboarding",
+        json!({ "answers": { "uses": ["writing", "work"], "hours": "weekdays" } }),
+    )?
+    .status(200)?;
+    let resp = ws.get("/onboarding")?;
+    env.expect(&resp, "onboarding_show")?;
+    resp.same("/done", json!(true))?;
+    resp.same("/projects", json!(["Garden"]))?;
+    resp.same(
+        "/answers",
+        json!({ "uses": ["work", "writing"], "hours": "weekdays" }),
+    )
+}
+
+/// Answers save alongside any step; a key left out keeps its saved value.
+fn onboarding_update(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let resp = ws.patch(
+        "/onboarding",
+        json!({ "step": "workday", "preferences": { "work_start": "08:00" }, "at": "look",
+                "answers": { "uses": ["study"], "hours": "evenings" } }),
+    )?;
+    env.expect(&resp, "onboarding_update")?;
+    resp.same("/preferences/work_start", json!("08:00"))?;
+    resp.same(
+        "/answers",
+        json!({ "uses": ["study"], "hours": "evenings" }),
+    )?;
+    ws.patch("/onboarding", json!({ "answers": { "hours": null } }))?
+        .same("/answers", json!({ "uses": ["study"], "hours": null }))
+}
+
+/// The last step makes up to five projects, the starter content, and
+/// marks the workspace onboarded, once.
+fn onboarding_first(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    env.exec(
+        sqlx::query("UPDATE accounts SET onboarded_at = NULL WHERE id = $1").bind(ws.account_id),
+    )?;
+    let cursor = ws.get("/me")?.at("/cursor").clone();
+    let resp = ws.put(
+        "/onboarding",
+        json!({ "step": "first", "at": "first", "starter": "1", "projects": [" Garden ", "", "A", "B", "C", "D", "E"] }),
+    )?;
+    resp.status(200)?;
+    resp.same("/done", json!(true))?;
+    resp.same("/step", json!("first"))?;
+    resp.same("/projects", json!(["Garden", "A", "B", "C", "D"]))?;
+    let pages = ws.get("/pages")?;
+    let mut titles = pages.pluck("", "title");
+    titles.sort_by_key(|v| v.to_string());
+    if titles != vec![json!("Start here"), json!("Weekly review")] {
+        return Err(format!("starter pages: {titles:?}"));
+    }
+    // Projects, then the account, then the starter records, as Rails' commit
+    // callbacks write them.
+    let ordered = env.exec(
+        sqlx::query(
+            "SELECT 1 FROM (SELECT min(id) AS first, \
+             min(id) FILTER (WHERE record_type = 'Project') AS project, \
+             min(id) FILTER (WHERE record_type = 'Account' AND action = 'updated') AS account, \
+             min(id) FILTER (WHERE record_type = 'Page') AS page \
+             FROM changes WHERE account_id = $1 AND id > $2) c \
+             WHERE project = first AND account < page",
+        )
+        .bind(ws.account_id)
+        .bind(cursor.as_i64().unwrap_or(0)),
+    )?;
+    if ordered != 1 {
+        return Err("change rows are not projects, account, starter content".into());
+    }
+    // Done once: a second "first" step adds nothing.
+    ws.patch(
+        "/onboarding",
+        json!({ "step": "first", "projects": ["Again"] }),
+    )?
+    .same("/projects", json!(["Garden", "A", "B", "C", "D"]))
+}
+
+/// The starter content follows the saved uses; none chosen gives the full
+/// set.
+fn onboarding_starter(env: &Env) -> Outcome {
+    struct Starter {
+        uses: &'static [&'static str],
+        pages: &'static [&'static str],
+        tasks: &'static [&'static str],
+        routines: &'static [&'static str],
+    }
+    let expected = [
+        Starter {
+            uses: &[],
+            pages: &["Start here", "Weekly review"],
+            tasks: &["Plan tomorrow", "Try a focus session"],
+            routines: &["Morning"],
+        },
+        Starter {
+            uses: &["work"],
+            pages: &["Start here", "Weekly review"],
+            tasks: &["Plan tomorrow"],
+            routines: &[],
+        },
+        Starter {
+            uses: &["study"],
+            pages: &["Start here"],
+            tasks: &["Plan a study session"],
+            routines: &[],
+        },
+        Starter {
+            uses: &["personal"],
+            pages: &["Start here"],
+            tasks: &[],
+            routines: &["Morning"],
+        },
+        Starter {
+            uses: &["writing"],
+            pages: &["Drafts", "Start here"],
+            tasks: &[],
+            routines: &[],
+        },
+        Starter {
+            uses: &["study", "writing"],
+            pages: &["Drafts", "Start here"],
+            tasks: &["Plan a study session"],
+            routines: &[],
+        },
+    ];
+    for Starter {
+        uses,
+        pages,
+        tasks,
+        routines,
+    } in expected
+    {
+        let ws = env.workspace()?;
+        env.exec(
+            sqlx::query("UPDATE accounts SET onboarded_at = NULL WHERE id = $1")
+                .bind(ws.account_id),
+        )?;
+        ws.patch("/onboarding", json!({ "answers": { "uses": uses } }))?
+            .status(200)?;
+        ws.patch("/onboarding", json!({ "step": "first", "starter": true }))?
+            .status(200)?;
+        let sorted = |mut names: Vec<serde_json::Value>| {
+            names.sort_by_key(|v| v.to_string());
+            names
+        };
+        let got = (
+            sorted(ws.get("/pages")?.pluck("", "title")),
+            sorted(ws.get("/tasks")?.pluck("", "title")),
+            sorted(ws.get("/routines")?.pluck("", "name")),
+        );
+        let want = (
+            sorted(pages.iter().map(|t| json!(t)).collect()),
+            sorted(tasks.iter().map(|t| json!(t)).collect()),
+            sorted(routines.iter().map(|t| json!(t)).collect()),
+        );
+        if got != want {
+            return Err(format!("starter for {uses:?}: got {got:?}, want {want:?}"));
+        }
+    }
+    Ok(())
+}
+
+fn onboarding_invalid(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.patch("/onboarding", json!({ "at": "nowhere" }))?
+        .refused(422, "Onboarding step is not included in the list")?;
+    ws.patch(
+        "/onboarding",
+        json!({ "at": "look", "answers": { "uses": ["work", "gaming"], "hours": "night" } }),
+    )?
+    .refused(
+        422,
+        "Onboarding uses is not included in the list and Onboarding hours is not included in the list",
+    )?;
+    ws.get("/onboarding")?
+        .same("/answers", json!({ "uses": [], "hours": null }))?;
+    ws.patch(
+        "/onboarding",
+        json!({ "step": "workday", "preferences": { "work_start": "9am", "timezone": "Mars/Olympus" } }),
+    )?
+    .refused(422, "Timezone is not included in the list and Work start is invalid")?;
+    ws.patch(
+        "/onboarding",
+        json!({ "step": "look", "preferences": { "theme": "dark", "theme_tokens": { "accent": "#123456" }, "accent": "rose" } }),
+    )?
+    .same("/preferences/theme", json!("dark"))?;
+    // `accent` is not a look step preference.
+    ws.get("/me")?
+        .same("/account/preferences/accent", json!("blue"))
+}
+
+fn today_show(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.create(
+        "/tasks",
+        json!({ "title": "Plant tomatoes", "scheduled_at": format!("{}T09:00:00Z", today()), "duration_minutes": 45 }),
+    )?;
+    ws.create(
+        "/tasks",
+        json!({ "title": "Mow the lawn", "due_on": (today() - chrono::Days::new(1)).to_string() }),
+    )?;
+    let resp = ws.get("/today")?;
+    env.expect(&resp, "today_show")?;
+    resp.same("/date", json!(today().to_string()))?;
+    if resp.pluck("/scheduled", "title") != vec![json!("Plant tomatoes")] {
+        return Err(format!(
+            "scheduled tasks: {:?}",
+            resp.pluck("/scheduled", "title")
+        ));
+    }
+    if resp.pluck("/overdue", "title") != vec![json!("Mow the lawn")] {
+        return Err(format!(
+            "overdue tasks: {:?}",
+            resp.pluck("/overdue", "title")
+        ));
+    }
+    Ok(())
+}
+
+fn search_show(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.create(
+        "/projects",
+        json!({ "name": "Garden", "color": "green", "keyword": "garden" }),
+    )?;
+    ws.create("/projects", json!({ "name": "Taxes" }))?;
+    let resp = ws.get("/search?q=garden")?;
+    env.expect(&resp, "search_show")?;
+    resp.same("/query", json!("garden"))?;
+    if resp.pluck("/projects", "name") != vec![json!("Garden")] {
+        return Err(format!(
+            "projects found: {:?}",
+            resp.pluck("/projects", "name")
+        ));
+    }
+    Ok(())
+}
+
+fn report_show(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let resp = ws.get("/report")?;
+    env.expect(&resp, "report_show")?;
+    let days = resp.at("/by_day").as_array().map(Vec::len);
+    if days != Some(7) {
+        return Err(format!("by_day has {days:?} days"));
+    }
+    Ok(())
+}
+
+/// A blank query answers empty sections; a token that cannot read a family
+/// gets that section empty.
+fn search_scoped(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.create("/projects", json!({ "name": "Garden" }))?;
+    ws.create("/tasks", json!({ "title": "Water the garden" }))?;
+    ws.get("/search?q=%20")?.same(
+        "",
+        json!({ "query": "", "pages": [], "tasks": [], "projects": [], "routines": [] }),
+    )?;
+    let token = ws.scoped(&["read:tasks"])?;
+    let resp = env.call(
+        "GET",
+        "/search?q=garden",
+        Some(&token),
+        Some(&ws.account()),
+        Body::None,
+    )?;
+    resp.same("/projects", json!([]))?;
+    if resp.pluck("/tasks", "title") != vec![json!("Water the garden")] {
+        return Err(format!("tasks found: {:?}", resp.pluck("/tasks", "title")));
+    }
+    Ok(())
+}
+
+/// A task completed today counts in this week's report; a date that is
+/// not YYYY-MM-DD is refused.
+fn report_counts(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let task = ws.create(
+        "/tasks",
+        json!({ "title": "Prune", "duration_minutes": 20 }),
+    )?;
+    ws.made("POST", &format!("/tasks/{task}/complete"), json!({}))?;
+    let resp = ws.get(&format!("/report?date={}", today()))?;
+    resp.same("/tasks_done", json!(1))?;
+    resp.same("/empty", json!(false))?;
+    resp.same(
+        "/by_project",
+        json!([{ "name": "No project", "minutes": 20, "tasks": 1 }]),
+    )?;
+    ws.get("/report?date=last%20week")?
+        .refused(400, "date must be YYYY-MM-DD")
+}
+
+/// A scoped token sees only the families it reads, with the same cursor;
+/// a deleted record comes back null.
+fn changes_scoped(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.create("/projects", json!({ "name": "Garden" }))?;
+    let task = ws.create("/tasks", json!({ "title": "Weed" }))?;
+    ws.delete(&format!("/tasks/{task}"))?.ok()?;
+    let full = ws.get("/changes")?;
+    let token = ws.scoped(&["read:tasks"])?;
+    let resp = env.call(
+        "GET",
+        "/changes",
+        Some(&token),
+        Some(&ws.account()),
+        Body::None,
+    )?;
+    resp.same("/cursor", full.at("/cursor").clone())?;
+    if resp.pluck("/changes", "type") != vec![json!("Task"), json!("Task")] {
+        return Err(format!("types: {:?}", resp.pluck("/changes", "type")));
+    }
+    resp.same("/changes/1/action", json!("deleted"))?;
+    resp.same("/changes/0/record", json!(null))?;
+    resp.same("/changes/1/record", json!(null))
+}
+
+fn changes_index(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let project = ws.create("/projects", json!({ "name": "Garden" }))?;
+    let resp = ws.get("/changes?since=0")?;
+    env.expect_free(&resp, "changes_index", &["/changes/*/record/data"])?;
+    resp.same("/changes/0/record_id", json!(project))?;
+    resp.same("/changes/0/type", json!("Project"))?;
+    resp.same("/changes/0/action", json!("created"))?;
+    let cursor = resp.at("/cursor").clone();
+    ws.get("/me")?.same("/cursor", cursor.clone())?;
+    let later = ws.get(&format!("/changes?since={cursor}"))?;
+    later.same("/changes", json!([]))
+}

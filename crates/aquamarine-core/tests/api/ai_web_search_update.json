@@ -1,0 +1,17 @@
+{
+  "method": "PATCH",
+  "path": "/ai/web_search",
+  "status": 200,
+  "request": {
+    "kind": "searxng",
+    "base_url": "http://127.0.0.1:9",
+    "api_key": ""
+  },
+  "response": {
+    "kind": "searxng",
+    "base_url": "http://127.0.0.1:9",
+    "endpoint": "http://127.0.0.1:9",
+    "key_set": false,
+    "key_hint": null
+  }
+}

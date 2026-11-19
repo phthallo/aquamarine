@@ -1,0 +1,23 @@
+{
+  "method": "POST",
+  "path": "/session",
+  "status": 201,
+  "request": {
+    "code": "fake-code",
+    "email_address": "kim@example.com",
+    "device_name": "Phone"
+  },
+  "response": {
+    "token": "fake-token",
+    "user": {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "Kim"
+    },
+    "accounts": [
+      {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "name": "Kim's workspace"
+      }
+    ]
+  }
+}

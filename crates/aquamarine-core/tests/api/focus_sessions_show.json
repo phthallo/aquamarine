@@ -1,0 +1,17 @@
+{
+  "method": "GET",
+  "path": "/focus_sessions/00000000-0000-4000-8000-000000000043",
+  "status": 200,
+  "request": null,
+  "response": {
+    "id": "00000000-0000-4000-8000-000000000043",
+    "task_id": "00000000-0000-4000-8000-000000000017",
+    "started_at": "2026-11-12T00:00:00.000Z",
+    "ended_at": "2026-11-12T00:00:00.000Z",
+    "planned_minutes": 30,
+    "outcome": "finished",
+    "auto_extend": true,
+    "task_title": "Plant tomatoes",
+    "task_scheduled_at": "2026-11-12T00:00:00.000Z"
+  }
+}

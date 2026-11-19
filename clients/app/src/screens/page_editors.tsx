@@ -1,11 +1,13 @@
 import { createEffect, createSignal, on, onCleanup, onMount, For, Show } from "solid-js";
 import { Portal } from "solid-js/web";
-import { Bold, Code, Heading1, Heading2, Heading3, Italic, Link, List, ListOrdered, ListTodo, Quote, Strikethrough } from "lucide-solid";
+import { Bold, Code, Heading1, Heading2, Heading3, Italic, Link, List, ListOrdered, ListTodo, MessageCircle, Quote, Strikethrough } from "lucide-solid";
 import type { EditorView as RichView } from "prosemirror-view";
 import type { EditorView as SourceView } from "@codemirror/view";
 import { schema, fromMarkdown, toMarkdown, type Parsed } from "../editor/markdown_doc";
 import { active, createState, createView, markRange, runFormat, setLink, KEYS, type Format } from "../editor/rich";
 import { createSource, syncSource } from "../editor/source";
+import { refreshRichSuggestions, refreshSourceSuggestions, richSuggestions, sourceSuggestions } from "../editor/suggest";
+import { noteSuggestions, type SuggestSource } from "./note_suggestions";
 import { render, splitFrontmatter } from "../markdown";
 import { parseReference, referenceHref, referenceLabel, referenceMarkdown } from "../references";
 import { referencePicker, type ReferenceSource } from "./reference_picker";
@@ -14,6 +16,7 @@ import "prosemirror-view/style/prosemirror.css";
 type Open = (link: { wiki?: string; href?: string; text?: string }) => void;
 
 const KEY_LABEL = Object.fromEntries(Object.entries(KEYS).map(([key, format]) => [format, key]));
+const firstLine = (text: string) => text.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
 const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
 const keyLabel = (key?: string) => key?.replace("Mod", isMac ? "⌘" : "Ctrl").replace("Alt", isMac ? "⌥" : "Alt").replace(/-/g, "+");
 
@@ -40,18 +43,76 @@ const BUTTONS: { format: Format; label: string; icon: typeof Bold; key?: string 
 
 // Edit mode: the page formatted as it reads, edited in place. The
 // frontmatter is not part of the editor; the property fields above edit it.
-export function RichEditor(props: { body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; references?: ReferenceSource | null; ref?: (focus: () => void) => void }) {
+export function RichEditor(props: { body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; references?: ReferenceSource | null; suggest?: SuggestSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void }) {
   let host!: HTMLDivElement;
   let view: RichView | undefined;
   let parsed: Parsed;
   let [front, rest] = splitFrontmatter(props.body);
   const [menu, setMenu] = createSignal<{ top: number; left: number } | null>(null);
   const [linking, setLinking] = createSignal<string | null>(null);
+  // The selected words while the toolbar asks about them.
+  const [asking, setAsking] = createSignal<string | null>(null);
+  let askInput: HTMLInputElement | undefined;
   const [tick, setTick] = createSignal(0);
   let menuEl: HTMLDivElement | undefined;
   let linkInput: HTMLInputElement | undefined;
 
-  const options = { placeholder: "Start writing" };
+  const suggestions = noteSuggestions(() => props.suggest ?? null, {
+    link(from, to, link) {
+      if (!view) return;
+      const { tr } = view.state;
+      if (link.kind === "wikilink") tr.replaceWith(from, to, schema.nodes.wikilink.create({ raw: link.markdown }));
+      else if (link.kind === "reference") tr.replaceWith(from, to, schema.nodes.reference.create({ raw: link.markdown, href: link.href, label: link.label }));
+      else tr.insertText(link.markdown, from, to);
+      view.dispatch(tr.scrollIntoView());
+    },
+    unlink(markdown, text) {
+      if (!view) return;
+      let at: number | null = null;
+      let size = 0;
+      view.state.doc.descendants((node, pos) => {
+        if (at != null) return false;
+        if ((node.type === schema.nodes.wikilink || node.type === schema.nodes.reference) && node.attrs.raw === markdown) { at = pos; size = node.nodeSize; return false; }
+        if (node.isText && node.text!.includes(markdown)) { at = pos + node.text!.indexOf(markdown); size = markdown.length; }
+        return true;
+      });
+      if (at != null) view.dispatch(view.state.tr.insertText(text, at, at + size));
+    },
+    text: (from, to) => {
+      try { return view!.state.doc.textBetween(from, to, undefined, "￼"); } catch { return ""; }
+    },
+    caret: () => view?.state.selection.head ?? null,
+    anchor: (pos) => {
+      try {
+        const c = view!.coordsAtPos(pos);
+        return new DOMRect(c.left, c.top, 0, c.bottom - c.top);
+      } catch {
+        return view!.dom.getBoundingClientRect();
+      }
+    },
+    focus: () => view?.focus(),
+    refresh: () => { if (view) refreshRichSuggestions(view); },
+    composing: () => view?.composing ?? false,
+    focused: () => view?.hasFocus() ?? false,
+    host: () => view?.dom.closest<HTMLElement>(".doc") ?? null,
+    find: (text) => {
+      const needle = firstLine(text);
+      if (!view || !needle) return null;
+      let at: number | null = null;
+      view.state.doc.descendants((node, pos) => {
+        if (at != null) return false;
+        if (!node.isTextblock) return true;
+        const i = node.textBetween(0, node.content.size, undefined, "￼").indexOf(needle);
+        if (i >= 0) at = pos + 1 + i;
+        return false;
+      });
+      return at;
+    },
+    end: () => Math.max(0, (view?.state.doc.content.size ?? 1) - 1)
+  });
+
+  props.suggestRef?.(suggestions.openAtCaret);
+  const options = { placeholder: "Start writing", plugins: [richSuggestions(suggestions.hooks)] };
 
   const picker = referencePicker(() => props.references ?? null, (from, to, claim, match) => {
     if (!view) return;
@@ -80,7 +141,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     picker.update(typed(v));
     const sel = v.state.selection;
     const idle = sel.empty || !v.hasFocus() || v.state.doc.nodeAt(sel.from)?.type === schema.nodes.raw;
-    if (linking() == null && idle) { setMenu(null); return; }
+    if (linking() == null && asking() == null && idle) { setMenu(null); return; }
     const start = v.coordsAtPos(sel.from);
     const end = v.coordsAtPos(sel.to);
     const width = menuEl?.offsetWidth || 360;
@@ -95,6 +156,23 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     setLinking(range?.href ?? "");
     place(v);
     queueMicrotask(() => { linkInput?.focus(); linkInput?.select(); });
+  }
+
+  function openAsk(v: RichView) {
+    const { from, to } = v.state.selection;
+    const words = v.state.doc.textBetween(from, to, "\n", "￼").trim();
+    if (!words) return;
+    setAsking(words);
+    queueMicrotask(() => askInput?.focus());
+  }
+
+  function sendAsk(question: string) {
+    const words = asking();
+    const ask = props.suggest?.ask;
+    setAsking(null);
+    setMenu(null);
+    view?.focus();
+    if (words && question.trim() && ask) ask(question.trim(), words);
   }
 
   function applyLink(href: string) {
@@ -122,7 +200,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       onSelection: place,
       onLinkKey: openLink,
       onOpen: props.onOpen,
-      onKey: picker.key,
+      onKey: (e) => picker.key(e) || suggestions.key(e),
       referenceLabel: (href, saved) => {
         const ref = parseReference(href);
         return ref && props.references ? props.references.label(ref.extensionId, ref.recordId, saved) : Promise.resolve({ text: saved, icon: null });
@@ -134,11 +212,13 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     });
     view.dom.addEventListener("blur", (e) => {
       picker.close();
+      if (!suggestions.holdsFocus(e.relatedTarget)) suggestions.close();
       if (menuEl?.contains(e.relatedTarget as globalThis.Node)) return;
       setMenu(null);
       setLinking(null);
+      setAsking(null);
     });
-    const reposition = () => { if (view && menu()) place(view); };
+    const reposition = () => { suggestions.scrolled(); if (view && menu()) place(view); };
     document.addEventListener("scroll", reposition, true);
     onCleanup(() => document.removeEventListener("scroll", reposition, true));
     props.ref?.(() => view?.focus());
@@ -161,6 +241,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     <>
       <div class="rich-host" ref={host} />
       {picker.view}
+      {suggestions.view}
       <Show when={menu()}>
         {(at) => (
           <Portal>
@@ -172,6 +253,18 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
               style={{ top: `${at().top}px`, left: `${at().left}px` }}
               onMouseDown={(e) => { if (!(e.target as HTMLElement).closest("input")) e.preventDefault(); }}
             >
+              <Show when={asking() == null} fallback={
+                <form class="link-form" onSubmit={(e) => { e.preventDefault(); sendAsk(askInput!.value); }}>
+                  <input
+                    ref={askInput}
+                    type="text"
+                    aria-label="Ask AI about this"
+                    placeholder="Ask about this…"
+                    onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); setAsking(null); view?.focus(); } }}
+                    onBlur={(e) => { if (!menuEl?.contains(e.relatedTarget as globalThis.Node)) setAsking(null); }}
+                  />
+                </form>
+              }>
               <Show
                 when={linking() == null}
                 fallback={
@@ -209,6 +302,13 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
                     }}</For>
                   </>
                 )}</For>
+                <Show when={props.suggest?.ask}>
+                  <span class="sep" />
+                  <button type="button" aria-label="Ask about this" title="Ask about this" onClick={() => { if (view) openAsk(view); }}>
+                    <MessageCircle size={15} />
+                  </button>
+                </Show>
+              </Show>
               </Show>
             </div>
           </Portal>
@@ -219,9 +319,36 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
 }
 
 // Source mode: the whole body, frontmatter included, as Markdown text.
-export function SourceEditor(props: { body: string; onBody: (body: string) => void; references?: ReferenceSource | null; ref?: (focus: () => void) => void }) {
+export function SourceEditor(props: { body: string; onBody: (body: string) => void; references?: ReferenceSource | null; suggest?: SuggestSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void }) {
   let host!: HTMLDivElement;
   let view: SourceView | undefined;
+  const suggestions = noteSuggestions(() => props.suggest ?? null, {
+    link(from, to, link) {
+      view?.dispatch({ changes: { from, to, insert: link.markdown }, scrollIntoView: true, userEvent: "input.complete" });
+    },
+    unlink(markdown, text) {
+      const at = view?.state.doc.toString().indexOf(markdown) ?? -1;
+      if (at >= 0) view!.dispatch({ changes: { from: at, to: at + markdown.length, insert: text } });
+    },
+    text: (from, to) => view?.state.sliceDoc(from, to) ?? "",
+    caret: () => view?.state.selection.main.head ?? null,
+    anchor: (pos) => {
+      const c = view!.coordsAtPos(pos);
+      return c ? new DOMRect(c.left, c.top, 0, c.bottom - c.top) : view!.dom.getBoundingClientRect();
+    },
+    focus: () => view?.focus(),
+    refresh: () => { if (view) refreshSourceSuggestions(view); },
+    composing: () => view?.composing ?? false,
+    focused: () => view?.hasFocus ?? false,
+    host: () => host?.closest<HTMLElement>(".doc") ?? null,
+    find: (text) => {
+      const needle = firstLine(text);
+      const at = needle && view ? view.state.doc.toString().indexOf(needle) : -1;
+      return at >= 0 ? at : null;
+    },
+    end: () => view?.state.doc.length ?? 0
+  });
+  props.suggestRef?.(suggestions.openAtCaret);
   const picker = referencePicker(() => props.references ?? null, (from, to, claim, match) => {
     if (!view) return;
     const insert = `${referenceMarkdown(claim.prefix, match.saved ?? match.title, claim.extensionId, match.id)} `;
@@ -243,12 +370,17 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
     view = createSource(host, props.body, {
       placeholder: "Write in Markdown. [[Link]] pages, #tag lines, > [!note] callouts.",
       onChange: (doc) => { if (doc !== props.body) props.onBody(doc); },
-      onKey: picker.key,
-      onCursor: (v) => picker.update(typed(v))
+      onKey: (e) => picker.key(e) || suggestions.key(e),
+      onCursor: (v) => picker.update(typed(v)),
+      extensions: [sourceSuggestions(suggestions.hooks)]
     });
+    view.contentDOM.addEventListener("blur", (e) => { if (!suggestions.holdsFocus(e.relatedTarget)) suggestions.close(); });
+    const scrolled = () => suggestions.scrolled();
+    document.addEventListener("scroll", scrolled, true);
+    onCleanup(() => document.removeEventListener("scroll", scrolled, true));
     props.ref?.(() => view?.focus());
   });
   createEffect(on(() => props.body, (body) => { if (view) syncSource(view, body); }, { defer: true }));
   onCleanup(() => view?.destroy());
-  return <><div class="source-host" ref={host} />{picker.view}</>;
+  return <><div class="source-host" ref={host} />{picker.view}{suggestions.view}</>;
 }

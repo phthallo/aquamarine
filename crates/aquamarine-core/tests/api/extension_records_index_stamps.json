@@ -1,0 +1,16 @@
+{
+  "method": "GET",
+  "path": "/extensions/recipes/records/recipes",
+  "status": 200,
+  "request": null,
+  "response": [
+    {
+      "id": "00000000-0000-4000-8000-000000000069",
+      "updated_at": "2026-11-12T00:00:00.000000Z"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000070",
+      "updated_at": "2026-11-12T00:00:00.000000Z"
+    }
+  ]
+}

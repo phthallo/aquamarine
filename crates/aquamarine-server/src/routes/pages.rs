@@ -1,0 +1,1511 @@
+//! `/pages` for plain pages, as `Api::V1::PagesController` and the `Page`
+//! model serve them: notes, folders and sections, the daily note, archive
+//! and restore with the page's publication, favourites and duplicates.
+//!
+//! A sealed page (`Sealed`, see `super::sealed`) is shown with its title and
+//! body to an aqm_ token that carries the pages key, which also seals what
+//! it writes; any other request sees blanks and the ciphertext, and may
+//! send a ciphertext a device sealed in place of the title and body.
+use std::collections::HashMap;
+
+use aquamarine_core::markdown::publish;
+use axum::Router;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use chrono::{NaiveDate, NaiveDateTime};
+use chrono_tz::Tz;
+use serde_json::{Value, json};
+use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use super::sealed;
+use crate::auth::{Controller, Ctx, Rule, Storage};
+use crate::changes::Changes;
+use crate::key_ring::Keys;
+use crate::params::{self, Params};
+use crate::webhooks::Events;
+use crate::{ApiError, AppState, site, tags, time};
+
+pub(crate) mod publications;
+mod text;
+pub mod vault;
+mod yaml;
+
+pub struct PagesController;
+
+impl Controller for PagesController {
+    const PATH: &'static str = "pages";
+    const READ: Rule = Rule::All(&["read:notes"]);
+    const WRITE: Rule = Rule::All(&["write:notes"]);
+    const KEY_TOKENS: bool = true;
+    const STORAGE: Storage = Storage::Sealed;
+}
+
+type PageCtx = Ctx<PagesController>;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/pages/daily", get(daily))
+        .route("/pages", get(index).post(create))
+        .route("/pages/{id}", get(show).patch(update).put(update))
+        .route("/pages/{id}/archive", post(archive))
+        .route("/pages/{id}/restore", post(restore))
+        .route("/pages/{id}/favorite", post(favorite))
+        .route("/pages/{id}/duplicate", post(duplicate))
+        .merge(publications::router())
+}
+
+const KINDS: &[&str] = &["page", "folder", "section"];
+const NOTE_LIMIT: i64 = 200;
+const MAX_OFFSET: i64 = 1_000_000;
+const DAILY_FOLDER: &str = "Daily notes";
+const DAILY_TEMPLATE: &str = "Daily note";
+
+const COLUMNS: &str = "id, account_id, parent_id, title, body, icon, template, favorite, position, \
+                       archived_at, updated_at, aliases, kind, link_titles, category, note_date, \
+                       ciphertext, key_version, record_refs";
+
+#[derive(Clone, PartialEq)]
+struct PageRow {
+    id: Uuid,
+    parent_id: Option<Uuid>,
+    title: String,
+    body: String,
+    icon: Option<String>,
+    template: bool,
+    favorite: bool,
+    position: i32,
+    archived_at: Option<NaiveDateTime>,
+    updated_at: NaiveDateTime,
+    aliases: Vec<String>,
+    kind: String,
+    link_titles: Vec<String>,
+    category: Option<String>,
+    note_date: Option<String>,
+    ciphertext: Option<String>,
+    key_version: Option<i32>,
+    record_refs: Vec<String>,
+    /// The title and body columns of a sealed page the request opened,
+    /// whose `title` and `body` then hold the opened text.
+    stored: Option<(String, String)>,
+}
+
+impl PageRow {
+    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            parent_id: row.try_get("parent_id")?,
+            title: row.try_get("title")?,
+            body: row.try_get("body")?,
+            icon: row.try_get("icon")?,
+            template: row.try_get("template")?,
+            favorite: row.try_get("favorite")?,
+            position: row.try_get("position")?,
+            archived_at: row.try_get("archived_at")?,
+            updated_at: row.try_get("updated_at")?,
+            aliases: row.try_get("aliases")?,
+            kind: row.try_get("kind")?,
+            link_titles: row.try_get("link_titles")?,
+            category: row.try_get("category")?,
+            note_date: row.try_get("note_date")?,
+            ciphertext: row.try_get("ciphertext")?,
+            key_version: row.try_get("key_version")?,
+            record_refs: row.try_get("record_refs")?,
+            stored: None,
+        })
+    }
+
+    /// A page as `Page.new` makes it, before attributes are assigned.
+    fn new() -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            parent_id: None,
+            title: String::new(),
+            body: String::new(),
+            icon: None,
+            template: false,
+            favorite: false,
+            position: 0,
+            archived_at: None,
+            updated_at: time::now(),
+            aliases: Vec::new(),
+            kind: "page".into(),
+            link_titles: Vec::new(),
+            category: None,
+            note_date: None,
+            ciphertext: None,
+            key_version: None,
+            record_refs: Vec::new(),
+            stored: None,
+        }
+    }
+
+    fn sealed(&self) -> bool {
+        self.ciphertext
+            .as_deref()
+            .is_some_and(|c| !params::blank(c))
+    }
+
+    fn readable(&self) -> bool {
+        !self.sealed() || self.stored.is_some()
+    }
+
+    /// `open_sealed`: a field the ciphertext does not hold keeps its column.
+    fn open(&mut self, keys: Option<&Keys>) {
+        let Some(fields) =
+            sealed::open(keys, self.id, self.key_version, self.ciphertext.as_deref())
+        else {
+            return;
+        };
+        self.stored = Some((self.title.clone(), self.body.clone()));
+        if let Some(title) = sealed::field(&fields, "title") {
+            self.title = title;
+        }
+        if let Some(body) = sealed::field(&fields, "body") {
+            self.body = body;
+        }
+    }
+
+    /// The row as its columns hold it.
+    fn columns(&self) -> PageRow {
+        let mut row = self.clone();
+        if let Some((title, body)) = row.stored.take() {
+            row.title = title;
+            row.body = body;
+        }
+        row
+    }
+
+    fn container(&self) -> bool {
+        self.kind != "page"
+    }
+
+    fn display_title(&self) -> &str {
+        if params::blank(&self.title) {
+            "Untitled"
+        } else {
+            &self.title
+        }
+    }
+
+    /// `Page#rendered_body`.
+    fn rendered_body(&self, title: &str, today: NaiveDate) -> String {
+        self.body
+            .replace("{{date}}", &today.to_string())
+            .replace("{{title}}", title)
+    }
+}
+
+async fn find(conn: &mut PgConnection, account: Uuid, id: &str) -> Result<PageRow, ApiError> {
+    let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
+    let row = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM pages WHERE account_id = $1 AND id = $2"
+    ))
+    .bind(account)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    Ok(PageRow::from_row(&row)?)
+}
+
+async fn reload(conn: &mut PgConnection, id: Uuid) -> Result<PageRow, ApiError> {
+    let row = sqlx::query(&format!("SELECT {COLUMNS} FROM pages WHERE id = $1"))
+        .bind(id)
+        .fetch_one(&mut *conn)
+        .await?;
+    Ok(PageRow::from_row(&row)?)
+}
+
+// ---------------------------------------------------------------------------
+// Serializing
+
+struct PublicationRow {
+    slug: String,
+    host: Option<String>,
+    title: String,
+    body: String,
+    edited_at: NaiveDateTime,
+    published_at: NaiveDateTime,
+    expires_at: Option<NaiveDateTime>,
+    taken_down_at: Option<NaiveDateTime>,
+}
+
+impl PublicationRow {
+    fn stale(&self, page: &PageRow) -> bool {
+        if !page.readable() {
+            return page.updated_at > self.edited_at;
+        }
+        page.display_title() != self.title || publish::snapshot(&page.body) != self.body
+    }
+}
+
+pub(crate) fn live(
+    taken_down_at: Option<NaiveDateTime>,
+    expires_at: Option<NaiveDateTime>,
+) -> bool {
+    taken_down_at.is_none() && expires_at.is_none_or(|at| at > time::now())
+}
+
+/// `Publication#path`: under the domain's root, or `/p/` on this server.
+fn path(slug: &str, host: Option<&str>) -> String {
+    match host {
+        Some(_) => format!("/{slug}"),
+        None => format!("/p/{slug}"),
+    }
+}
+
+/// `Api::V1::Serializer.serialize` for pages; `listed` drops the body and
+/// ciphertext as `GET /pages` does.
+async fn serialize_all(
+    conn: &mut PgConnection,
+    pages: &[PageRow],
+    zone: Tz,
+    listed: bool,
+) -> Result<Vec<Value>, ApiError> {
+    let ids: Vec<Uuid> = pages.iter().map(|p| p.id).collect();
+    let tags = tags::names(conn, "Page", &ids).await?;
+    let mut publications: HashMap<Uuid, PublicationRow> = HashMap::new();
+    let rows = sqlx::query(
+        "SELECT p.page_id, p.slug, d.host, p.title, p.body, p.edited_at, p.published_at, \
+         p.expires_at, p.taken_down_at FROM publications p \
+         LEFT JOIN publishing_domains d ON d.id = p.domain_id WHERE p.page_id = ANY($1)",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    for row in rows {
+        publications.insert(
+            row.try_get("page_id")?,
+            PublicationRow {
+                slug: row.try_get("slug")?,
+                host: row.try_get("host")?,
+                title: row.try_get("title")?,
+                body: row.try_get("body")?,
+                edited_at: row.try_get("edited_at")?,
+                published_at: row.try_get("published_at")?,
+                expires_at: row.try_get("expires_at")?,
+                taken_down_at: row.try_get("taken_down_at")?,
+            },
+        );
+    }
+    let uuid = |id: Option<Uuid>| id.map(|id| id.to_string());
+    let at = |at: Option<NaiveDateTime>| at.map(|at| time::json(at, zone));
+    Ok(pages
+        .iter()
+        .map(|page| {
+            let publication = publications.get(&page.id).map(|p| {
+                json!({
+                    "path": path(&p.slug, p.host.as_deref()),
+                    "domain": p.host,
+                    "live": live(p.taken_down_at, p.expires_at),
+                    "stale": p.stale(page),
+                    "published_at": time::json(p.published_at, zone),
+                })
+            });
+            let mut out = json!({
+                "id": page.id.to_string(),
+                "kind": page.kind,
+                "title": page.title,
+                "icon": page.icon,
+                "body": page.body,
+                "parent_id": uuid(page.parent_id),
+                "position": page.position,
+                "template": page.template,
+                "favorite": page.favorite,
+                "archived_at": at(page.archived_at),
+                "updated_at": time::json(page.updated_at, zone),
+                "tags": tags.get(&page.id).cloned().unwrap_or_default(),
+                "links": page.link_titles,
+                "aliases": page.aliases,
+                "category": page.category,
+                "date": page.note_date,
+                "publication": publication,
+            });
+            let map = out.as_object_mut().expect("an object");
+            if !page.readable() {
+                // A sealed field the request cannot open is null, never blank.
+                let presence = |s: &str| (!params::blank(s)).then(|| s.to_string());
+                map.insert("title".into(), json!(presence(&page.title)));
+                map.insert("body".into(), json!(presence(&page.body)));
+                map.insert("ciphertext".into(), json!(page.ciphertext));
+                map.insert("key_version".into(), json!(page.key_version));
+            }
+            if listed {
+                map.remove("body");
+                map.remove("ciphertext");
+            }
+            out
+        })
+        .collect())
+}
+
+async fn serialize(conn: &mut PgConnection, page: &PageRow, zone: Tz) -> Result<Value, ApiError> {
+    Ok(serialize_all(conn, std::slice::from_ref(page), zone, false)
+        .await?
+        .remove(0))
+}
+
+// ---------------------------------------------------------------------------
+// Saving
+
+/// A page being saved, as `Page#save!` runs its callbacks.
+struct Save {
+    page: PageRow,
+    /// The row as it was; `None` for a new page.
+    before: Option<PageRow>,
+    /// `tag_names=`: the names to replace the tags with.
+    tag_names: Option<String>,
+    /// A null or out-of-range value sent for a column that cannot hold it,
+    /// which the database refuses once the model's validations pass.
+    unstorable: bool,
+    /// A device sent the title and body sealed (`assign_ciphertext`).
+    client_sealed: bool,
+}
+
+impl Save {
+    fn create(page: PageRow) -> Self {
+        Self {
+            page,
+            before: None,
+            tag_names: None,
+            unstorable: false,
+            client_sealed: false,
+        }
+    }
+
+    fn update(page: PageRow) -> Self {
+        Self {
+            before: Some(page.clone()),
+            page,
+            tag_names: None,
+            unstorable: false,
+            client_sealed: false,
+        }
+    }
+
+    /// `assign_sealed` and `Page#assign_sealed_body`: the device parsed the
+    /// body before sealing it and sends what the derived columns hold.
+    fn assign_sealed(&mut self, params: &Params) -> Result<(), ApiError> {
+        let Some((ciphertext, version)) = sealed::client_ciphertext(params, &["title", "body"])?
+        else {
+            return Ok(());
+        };
+        self.client_sealed = true;
+        let page = &mut self.page;
+        page.title.clear();
+        page.body.clear();
+        page.stored = None;
+        page.ciphertext = Some(ciphertext);
+        page.key_version = Some(version);
+        page.link_titles.clear();
+        page.aliases.clear();
+        let presence = |key: &str| {
+            params
+                .get(key)
+                .map(params::to_s)
+                .filter(|s| !params::blank(s))
+        };
+        page.category = presence("category");
+        page.note_date = presence("date");
+        if let Some(names) = params.get("tag_names").filter(|v| !v.is_null()) {
+            self.tag_names = Some(params::to_s(names));
+        }
+        Ok(())
+    }
+
+    /// `page_params` (and `kind` on create) assigned to the page.
+    async fn assign(
+        &mut self,
+        conn: &mut PgConnection,
+        account: Uuid,
+        params: &Params,
+        with_kind: bool,
+    ) -> Result<(), ApiError> {
+        // `page_params` looks the parent up before anything is assigned.
+        if let Some(value) = params.scalar("parent_id") {
+            self.page.parent_id = if params::present(value) {
+                Some(find(conn, account, &params::to_s(value)).await?.id)
+            } else {
+                None
+            };
+        }
+        let page = &mut self.page;
+        let mut unstorable = false;
+        let mut text = |key: &str, field: &mut String| {
+            if let Some(value) = params.scalar(key) {
+                match params::string(value) {
+                    Some(value) => *field = value,
+                    None => unstorable = true,
+                }
+            }
+        };
+        text("title", &mut page.title);
+        text("body", &mut page.body);
+        if with_kind {
+            text("kind", &mut page.kind);
+        }
+        if let Some(value) = params.scalar("icon") {
+            page.icon = params::string(value);
+        }
+        if let Some(value) = params.scalar("position") {
+            match params::integer(value).map(i32::try_from) {
+                Some(Ok(position)) => page.position = position,
+                _ => unstorable = true,
+            }
+        }
+        for (key, field) in [
+            ("template", &mut page.template),
+            ("favorite", &mut page.favorite),
+        ] {
+            if let Some(value) = params.scalar(key) {
+                match params::boolean(value) {
+                    Some(flag) => *field = flag,
+                    None => unstorable = true,
+                }
+            }
+        }
+        if let Some(value) = params.scalar("tag_names") {
+            self.tag_names = Some(params::to_s(value));
+        }
+        self.unstorable |= unstorable;
+        Ok(())
+    }
+
+    /// Runs the save, noting what it changed in `changes`; answers the saved
+    /// page.
+    async fn run(
+        mut self,
+        conn: &mut PgConnection,
+        account: Uuid,
+        changes: &mut Changes,
+        keys: Option<&Keys>,
+    ) -> Result<PageRow, ApiError> {
+        let stamp = time::now();
+        let current = sealed::current_version(conn, account, SEALED).await?;
+        let sealing = current.is_some();
+        let sealed_field_changed = match &self.before {
+            Some(before) => before.title != self.page.title || before.body != self.page.body,
+            None => !self.page.title.is_empty() || !self.page.body.is_empty(),
+        };
+        // `require_key_for_sealed_change`; `seal_fields` then seals the text
+        // under the current key.
+        let mut seal_under = None;
+        if !self.client_sealed && sealed_field_changed && (self.page.sealed() || sealing) {
+            let version = current.and_then(|v| i32::try_from(v).ok());
+            if !keys.is_some_and(|keys| keys.holds(version)) {
+                return Err(locked(&sealed::locked_message(SEALED)));
+            }
+            seal_under = version;
+        }
+        let mut tag_ids: Option<Vec<Uuid>> = None;
+        if let Some(names) = &self.tag_names {
+            let ids = tags::find_or_create(conn, changes, account, &tags::split(names)).await?;
+            tag_ids = Some(unique(ids));
+        }
+        let body_changed = match &self.before {
+            Some(before) => before.body != self.page.body,
+            None => !self.page.body.is_empty(),
+        };
+        if body_changed && !self.client_sealed {
+            // Links and aliases name other notes, so a sealed page keeps none.
+            let parsed = text::parse(&self.page.body);
+            self.page.link_titles = if sealing {
+                Vec::new()
+            } else {
+                parsed.link_titles
+            };
+            self.page.category = parsed.category;
+            self.page.note_date = parsed.note_date;
+            self.page.aliases = if sealing { Vec::new() } else { parsed.aliases };
+            if !parsed.tag_names.is_empty() {
+                let mut ids = match tag_ids.take() {
+                    Some(ids) => ids,
+                    None => current_tags(conn, self.page.id).await?,
+                };
+                ids.extend(tags::find_or_create(conn, changes, account, &parsed.tag_names).await?);
+                tag_ids = Some(unique(ids));
+            }
+        }
+        let ciphertext_changed = match &self.before {
+            Some(before) => before.ciphertext != self.page.ciphertext,
+            None => self.page.ciphertext.is_some(),
+        };
+        if body_changed || ciphertext_changed {
+            self.page.record_refs = if self.page.sealed() || sealing {
+                Vec::new()
+            } else {
+                text::record_refs(&self.page.body)
+            };
+        }
+        let mut errors = Vec::new();
+        if self.client_sealed {
+            let ciphertext = self.page.ciphertext.as_deref().unwrap_or_default();
+            let version = self.page.key_version.unwrap_or_default();
+            errors.extend(sealed::ciphertext_problem(
+                SEALED, current, ciphertext, version,
+            )?);
+        }
+        errors.extend(validate(conn, &self.page).await?);
+        if !errors.is_empty() {
+            return Err(params::invalid(&errors));
+        }
+        if self.unstorable {
+            return Err(ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error",
+            ));
+        }
+        let page = &self.page;
+        // What the columns get: the text sealed, or a page this request
+        // opened keeps its stored columns.
+        let mut row = page.columns();
+        if let Some(version) = seal_under {
+            let text = [("title", page.title.as_str()), ("body", page.body.as_str())];
+            row.ciphertext = Some(sealed::seal(keys, SEALED, page.id, version, &text)?);
+            row.key_version = Some(version);
+            row.title.clear();
+            row.body.clear();
+        }
+        let before_columns = self.before.as_ref().map(PageRow::columns);
+        let key_changed = match &before_columns {
+            Some(before) => {
+                before.ciphertext != row.ciphertext || before.key_version != row.key_version
+            }
+            None => row.ciphertext.is_some() || row.key_version.is_some(),
+        };
+        if key_changed || sealed_field_changed {
+            let plain = row.title.is_empty() && row.body.is_empty();
+            sealed::match_current_key(
+                conn,
+                account,
+                SEALED,
+                row.ciphertext.as_deref(),
+                row.key_version,
+                plain,
+            )
+            .await?;
+        }
+        match &before_columns {
+            None => {
+                row.updated_at = stamp;
+                insert(conn, account, &row, stamp).await?;
+                changes.created("Page", row.id);
+            }
+            Some(before) => {
+                let mut compare = before.clone();
+                compare.updated_at = row.updated_at;
+                if compare != row {
+                    row.updated_at = stamp;
+                    update_row(conn, &row).await?;
+                }
+                // Rails records an update even when nothing changed.
+                changes.updated("Page", row.id);
+            }
+        }
+        if let Some(ids) = tag_ids {
+            tags::replace(conn, account, "Page", row.id, &ids).await?;
+        }
+        let links_changed = match &self.before {
+            Some(before) => before.body != page.body || before.link_titles != page.link_titles,
+            None => body_changed || !page.link_titles.is_empty(),
+        };
+        if links_changed {
+            refresh_links(conn, account, &row, stamp).await?;
+        }
+        let mut saved = reload(conn, row.id).await?;
+        saved.open(keys);
+        Ok(saved)
+    }
+}
+
+/// The collection pages are sealed under.
+const SEALED: &str = "pages";
+
+fn unique(ids: Vec<Uuid>) -> Vec<Uuid> {
+    let mut out = Vec::with_capacity(ids.len());
+    for id in ids {
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
+}
+
+/// `ExtensionRecord::Locked` as the API renders it.
+pub(crate) fn locked(message: &str) -> ApiError {
+    ApiError::with(
+        StatusCode::FORBIDDEN,
+        json!({ "error": message, "locked": true }),
+    )
+}
+
+/// `Page`'s validations, in the order Rails runs them.
+async fn validate(conn: &mut PgConnection, page: &PageRow) -> Result<Vec<String>, ApiError> {
+    let mut errors = Vec::new();
+    if page.title.chars().count() > 200 {
+        errors.push("Title is too long (maximum is 200 characters)".to_string());
+    }
+    if page.icon.as_deref().is_some_and(|i| i.chars().count() > 8) {
+        errors.push("Icon is too long (maximum is 8 characters)".to_string());
+    }
+    if !KINDS.contains(&page.kind.as_str()) {
+        errors.push("Kind is not included in the list".to_string());
+    }
+    let Some(parent_id) = page.parent_id else {
+        return Ok(errors);
+    };
+    let parent = sqlx::query("SELECT kind, parent_id FROM pages WHERE id = $1")
+        .bind(parent_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    let Some(parent) = parent else {
+        return Ok(errors);
+    };
+    let parent_kind: String = parent.try_get("kind")?;
+    let grandparent: Option<Uuid> = parent.try_get("parent_id")?;
+    if parent_id == page.id {
+        errors.push("Parent cannot be the page itself".to_string());
+    }
+    // `parent.ancestors`: at most 50 pages up from the parent's parent.
+    let descendant: bool = sqlx::query_scalar(
+        "WITH RECURSIVE up(id, parent_id, depth) AS ( \
+           SELECT id, parent_id, 1 FROM pages WHERE id = $1 \
+           UNION ALL SELECT p.id, p.parent_id, up.depth + 1 FROM pages p \
+           JOIN up ON p.id = up.parent_id WHERE up.depth < 50) \
+         SELECT EXISTS (SELECT 1 FROM up WHERE id = $2)",
+    )
+    .bind(grandparent)
+    .bind(page.id)
+    .fetch_one(&mut *conn)
+    .await?;
+    if descendant {
+        errors.push("Parent cannot be one of its own subpages".to_string());
+    }
+    if page.kind == "section" {
+        errors.push("Parent must be empty for a section".to_string());
+    } else if page.kind == "folder" && parent_kind == "page" {
+        errors.push("Parent of a folder must be a folder or section".to_string());
+    }
+    Ok(errors)
+}
+
+async fn insert(
+    conn: &mut PgConnection,
+    account: Uuid,
+    page: &PageRow,
+    stamp: NaiveDateTime,
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "INSERT INTO pages (id, account_id, parent_id, title, body, icon, template, favorite, \
+         position, archived_at, aliases, kind, link_titles, category, note_date, record_refs, \
+         ciphertext, key_version, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $18, \
+         $19, $17, $17)",
+    )
+    .bind(page.id)
+    .bind(account)
+    .bind(page.parent_id)
+    .bind(&page.title)
+    .bind(&page.body)
+    .bind(&page.icon)
+    .bind(page.template)
+    .bind(page.favorite)
+    .bind(page.position)
+    .bind(page.archived_at)
+    .bind(&page.aliases)
+    .bind(&page.kind)
+    .bind(&page.link_titles)
+    .bind(&page.category)
+    .bind(&page.note_date)
+    .bind(&page.record_refs)
+    .bind(stamp)
+    .bind(&page.ciphertext)
+    .bind(page.key_version)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+async fn update_row(conn: &mut PgConnection, page: &PageRow) -> Result<(), ApiError> {
+    sqlx::query(
+        "UPDATE pages SET parent_id = $2, title = $3, body = $4, icon = $5, template = $6, \
+         favorite = $7, position = $8, archived_at = $9, aliases = $10, link_titles = $11, \
+         category = $12, note_date = $13, record_refs = $14, updated_at = $15, ciphertext = $16, \
+         key_version = $17 WHERE id = $1",
+    )
+    .bind(page.id)
+    .bind(page.parent_id)
+    .bind(&page.title)
+    .bind(&page.body)
+    .bind(&page.icon)
+    .bind(page.template)
+    .bind(page.favorite)
+    .bind(page.position)
+    .bind(page.archived_at)
+    .bind(&page.aliases)
+    .bind(&page.link_titles)
+    .bind(&page.category)
+    .bind(&page.note_date)
+    .bind(&page.record_refs)
+    .bind(page.updated_at)
+    .bind(&page.ciphertext)
+    .bind(page.key_version)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+async fn current_tags(conn: &mut PgConnection, page: Uuid) -> Result<Vec<Uuid>, ApiError> {
+    Ok(sqlx::query_scalar(
+        "SELECT tag_id FROM taggings WHERE taggable_type = 'Page' AND taggable_id = $1 \
+         ORDER BY created_at, id",
+    )
+    .bind(page)
+    .fetch_all(&mut *conn)
+    .await?)
+}
+
+/// `Page#refresh_links`: a link row to the first active note titled or
+/// aliased as each `[[link]]`, by id as `.first` orders them.
+async fn refresh_links(
+    conn: &mut PgConnection,
+    account: Uuid,
+    page: &PageRow,
+    stamp: NaiveDateTime,
+) -> Result<(), ApiError> {
+    let titles = if page.sealed() {
+        Vec::new()
+    } else {
+        text::wikilink_titles(&page.body)
+    };
+    let mut targets: Vec<Uuid> = Vec::new();
+    for title in titles {
+        let target: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM pages WHERE account_id = $1 AND archived_at IS NULL AND kind = 'page' \
+             AND (LOWER(title) = $2 OR EXISTS (SELECT 1 FROM unnest(aliases) a WHERE LOWER(a) = $2)) \
+             ORDER BY id LIMIT 1",
+        )
+        .bind(account)
+        .bind(title.to_lowercase())
+        .fetch_optional(&mut *conn)
+        .await?;
+        if let Some(target) = target
+            && !targets.contains(&target)
+        {
+            targets.push(target);
+        }
+    }
+    sqlx::query("DELETE FROM page_links WHERE source_page_id = $1 AND target_page_id <> ALL($2)")
+        .bind(page.id)
+        .bind(&targets)
+        .execute(&mut *conn)
+        .await?;
+    for target in targets {
+        sqlx::query(
+            "INSERT INTO page_links (account_id, source_page_id, target_page_id, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $4) ON CONFLICT (source_page_id, target_page_id) DO NOTHING",
+        )
+        .bind(account)
+        .bind(page.id)
+        .bind(target)
+        .bind(stamp)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// `Tracked#announce_change`, which a publication's commit sends for its
+/// page after the page's own change row.
+pub(crate) async fn announce(
+    conn: &mut PgConnection,
+    account: Uuid,
+    page: Uuid,
+) -> Result<Events, ApiError> {
+    let mut changes = Changes::new(account);
+    changes.updated("Page", page);
+    Ok(changes.save(conn).await?)
+}
+
+/// The page as a webhook payload carries it, in UTC; `None` once deleted.
+pub(crate) async fn webhook_record(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<String>, ApiError> {
+    let Some(row) = sqlx::query(&format!("SELECT {COLUMNS} FROM pages WHERE id = $1"))
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let page = serialize(conn, &PageRow::from_row(&row)?, Tz::UTC).await?;
+    Ok(Some(page.to_string()))
+}
+
+// ---------------------------------------------------------------------------
+// Routes
+
+pub(crate) fn json_response(status: StatusCode, value: Value) -> Response {
+    (status, axum::Json(value)).into_response()
+}
+
+/// `GET /pages`: active pages, or all with `archived`. Without `reference`
+/// or `q`, every folder and section comes first on the first page (offset
+/// 0), unordered as Rails loads them; notes come 200 at a time, newest
+/// first, from `offset`.
+async fn index(
+    ctx: PageCtx,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Response, ApiError> {
+    let offset = params.text("offset");
+    let offset = if !offset.is_empty() && offset.bytes().all(|b| b.is_ascii_digit()) {
+        offset.parse::<i64>().unwrap_or(MAX_OFFSET).min(MAX_OFFSET)
+    } else {
+        0
+    };
+    let scope = if params.present("archived") {
+        ""
+    } else {
+        "AND archived_at IS NULL"
+    };
+    let mut conn = state.pool.acquire().await?;
+    let notes = |filter: &str| {
+        format!(
+            "SELECT {COLUMNS} FROM pages WHERE account_id = $1 {scope} AND kind = 'page' {filter} \
+             ORDER BY updated_at DESC, id LIMIT {NOTE_LIMIT} OFFSET {offset}"
+        )
+    };
+    let rows = if params.present("reference") {
+        sqlx::query(&notes("AND record_refs @> ARRAY[$2]::varchar[]"))
+            .bind(ctx.account.id)
+            .bind(params.text("reference"))
+            .fetch_all(&mut *conn)
+            .await?
+    } else if params.present("q") {
+        let like = format!("%{}%", like_escape(params::strip(&params.text("q"))));
+        sqlx::query(&notes("AND (title ILIKE $2 OR body ILIKE $2)"))
+            .bind(ctx.account.id)
+            .bind(like)
+            .fetch_all(&mut *conn)
+            .await?
+    } else {
+        let mut rows = if offset == 0 {
+            sqlx::query(&format!(
+                "SELECT {COLUMNS} FROM pages WHERE account_id = $1 {scope} AND kind <> 'page'"
+            ))
+            .bind(ctx.account.id)
+            .fetch_all(&mut *conn)
+            .await?
+        } else {
+            Vec::new()
+        };
+        rows.extend(
+            sqlx::query(&notes(""))
+                .bind(ctx.account.id)
+                .fetch_all(&mut *conn)
+                .await?,
+        );
+        rows
+    };
+    let mut pages = rows
+        .iter()
+        .map(PageRow::from_row)
+        .collect::<Result<Vec<_>, _>>()?;
+    let keys = ring(&mut conn, &ctx).await?;
+    pages.iter_mut().for_each(|p| p.open(keys.as_ref()));
+    let out = serialize_all(&mut conn, &pages, ctx.zone, true).await?;
+    Ok(json_response(StatusCode::OK, Value::Array(out)))
+}
+
+/// The pages keys the request's aqm_ token carries.
+async fn ring(conn: &mut PgConnection, ctx: &PageCtx) -> Result<Option<Keys>, ApiError> {
+    sealed::keys(conn, &ctx.session, ctx.account.id, SEALED).await
+}
+
+/// `set_page`, opening a sealed page with the request's keys.
+async fn find_opened(
+    conn: &mut PgConnection,
+    ctx: &PageCtx,
+    keys: Option<&Keys>,
+    id: &str,
+) -> Result<PageRow, ApiError> {
+    let mut page = find(conn, ctx.account.id, id).await?;
+    page.open(keys);
+    Ok(page)
+}
+
+/// `sanitize_sql_like`.
+pub(crate) fn like_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if matches!(c, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+async fn show(
+    ctx: PageCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let keys = ring(&mut conn, &ctx).await?;
+    let page = find_opened(&mut conn, &ctx, keys.as_ref(), &id).await?;
+    let out = serialize(&mut conn, &page, ctx.zone).await?;
+    Ok(json_response(StatusCode::OK, out))
+}
+
+/// `POST /pages`; `kind` is fixed when the page is made. A device sending
+/// a ciphertext picks the page's `id`.
+async fn create(
+    ctx: PageCtx,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Response, ApiError> {
+    let account = ctx.account.id;
+    let mut tx = state.pool.begin().await?;
+    let keys = ring(&mut tx, &ctx).await?;
+    let mut changes = Changes::new(account);
+    let mut save = Save::create(PageRow::new());
+    save.assign(&mut tx, account, &params, true).await?;
+    if params.present("ciphertext") {
+        save.page.id = sealed::client_id(&params)?;
+    }
+    save.assign_sealed(&params)?;
+    let page = save
+        .run(&mut tx, account, &mut changes, keys.as_ref())
+        .await?;
+    let events = changes.save(&mut tx).await?;
+    let out = serialize(&mut tx, &page, ctx.zone).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(json_response(StatusCode::CREATED, out))
+}
+
+/// `account.pages.create!` for pages the server makes itself.
+pub(crate) async fn create_page(
+    conn: &mut PgConnection,
+    account: Uuid,
+    changes: &mut Changes,
+    title: &str,
+    icon: &str,
+    body: &str,
+    template: bool,
+) -> Result<Uuid, ApiError> {
+    let mut page = PageRow::new();
+    page.title = title.into();
+    page.icon = Some(icon.into());
+    page.body = body.into();
+    page.template = template;
+    Ok(Save::create(page)
+        .run(conn, account, changes, None)
+        .await?
+        .id)
+}
+
+/// `PATCH` and `PUT /pages/:id`.
+async fn update(
+    ctx: PageCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Response, ApiError> {
+    let account = ctx.account.id;
+    let mut tx = state.pool.begin().await?;
+    let keys = ring(&mut tx, &ctx).await?;
+    let page = find_opened(&mut tx, &ctx, keys.as_ref(), &id).await?;
+    let mut changes = Changes::new(account);
+    let mut save = Save::update(page);
+    save.assign(&mut tx, account, &params, false).await?;
+    save.assign_sealed(&params)?;
+    let page = save
+        .run(&mut tx, account, &mut changes, keys.as_ref())
+        .await?;
+    let events = changes.save(&mut tx).await?;
+    let out = serialize(&mut tx, &page, ctx.zone).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(json_response(StatusCode::OK, out))
+}
+
+/// `Page.titled`: the first active page matching `filter` titled `title`.
+/// Sealed titles are compared once opened, which needs the request's keys.
+async fn titled(
+    conn: &mut PgConnection,
+    account: Uuid,
+    keys: Option<&Keys>,
+    filter: &str,
+    title: &str,
+) -> Result<Option<PageRow>, ApiError> {
+    let scope = format!("FROM pages WHERE account_id = $1 AND archived_at IS NULL {filter}");
+    let row = sqlx::query(&format!("SELECT {COLUMNS} {scope} AND title = $2 LIMIT 1"))
+        .bind(account)
+        .bind(title)
+        .fetch_optional(&mut *conn)
+        .await?;
+    if let Some(row) = row {
+        let mut page = PageRow::from_row(&row)?;
+        page.open(keys);
+        return Ok(Some(page));
+    }
+    if keys.is_none() {
+        return Ok(None);
+    }
+    let rows = sqlx::query(&format!(
+        "SELECT {COLUMNS} {scope} AND ciphertext IS NOT NULL AND ciphertext <> '' \
+         ORDER BY created_at"
+    ))
+    .bind(account)
+    .fetch_all(&mut *conn)
+    .await?;
+    for row in &rows {
+        let mut page = PageRow::from_row(row)?;
+        page.open(keys);
+        if page.title == title {
+            return Ok(Some(page));
+        }
+    }
+    Ok(None)
+}
+
+/// `GET /pages/daily`: today's note in the workspace's zone, under "Daily
+/// notes" and from the "Daily note" template, made when missing (201).
+async fn daily(ctx: PageCtx, State(state): State<AppState>) -> Result<Response, ApiError> {
+    let account = ctx.account.id;
+    let day = time::today(ctx.zone);
+    let title = day.format("%Y-%m-%d").to_string();
+    let mut tx = state.pool.begin().await?;
+    let keys = ring(&mut tx, &ctx).await?;
+    let keys = keys.as_ref();
+    let existing = titled(
+        &mut tx,
+        account,
+        keys,
+        "AND kind = 'page' AND template = false",
+        &title,
+    )
+    .await?;
+    let mut changes = Changes::new(account);
+    let (page, created) = match existing {
+        Some(page) => (page, false),
+        None => {
+            let folder = titled(
+                &mut tx,
+                account,
+                keys,
+                "AND parent_id IS NULL AND template = false AND kind IN ('page', 'folder')",
+                DAILY_FOLDER,
+            )
+            .await?;
+            let folder = match folder {
+                Some(folder) => folder,
+                None => {
+                    let mut page = PageRow::new();
+                    page.title = DAILY_FOLDER.into();
+                    page.kind = "folder".into();
+                    Save::create(page)
+                        .run(&mut tx, account, &mut changes, keys)
+                        .await?
+                }
+            };
+            let template = titled(
+                &mut tx,
+                account,
+                keys,
+                "AND template = true",
+                DAILY_TEMPLATE,
+            )
+            .await?;
+            let mut page = PageRow::new();
+            page.body = template
+                .map(|t| t.rendered_body(&title, day))
+                .unwrap_or_default();
+            page.title = title;
+            page.parent_id = Some(folder.id);
+            let page = Save::create(page)
+                .run(&mut tx, account, &mut changes, keys)
+                .await?;
+            (page, true)
+        }
+    };
+    let events = changes.save(&mut tx).await?;
+    let mut out = serialize(&mut tx, &page, ctx.zone).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    out["created"] = json!(created);
+    let status = if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok(json_response(status, out))
+}
+
+/// A page's publication, for archiving and restoring it.
+struct Publication {
+    id: Uuid,
+    slug: String,
+    title: String,
+    host: Option<String>,
+    expires_at: Option<NaiveDateTime>,
+    taken_down_at: Option<NaiveDateTime>,
+    takedown_reason: Option<String>,
+}
+
+/// A publication as `Publication.guard!` lists it.
+pub(crate) fn link(title: &str, slug: &str, host: Option<&str>) -> Value {
+    json!({ "title": title, "path": path(slug, host), "url": url(slug, host) })
+}
+
+/// `Publication#url`.
+fn url(slug: &str, host: Option<&str>) -> String {
+    let path = path(slug, host);
+    match host {
+        Some(host) => format!("https://{host}{path}"),
+        None => format!("{}{path}", site::origin()),
+    }
+}
+
+async fn publication_of(
+    conn: &mut PgConnection,
+    page: Uuid,
+) -> Result<Option<Publication>, ApiError> {
+    let row = sqlx::query(
+        "SELECT p.id, p.slug, p.title, d.host, p.expires_at, p.taken_down_at, p.takedown_reason \
+         FROM publications p LEFT JOIN publishing_domains d ON d.id = p.domain_id WHERE p.page_id = $1",
+    )
+    .bind(page)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    Ok(Some(Publication {
+        id: row.try_get("id")?,
+        slug: row.try_get("slug")?,
+        title: row.try_get("title")?,
+        host: row.try_get("host")?,
+        expires_at: row.try_get("expires_at")?,
+        taken_down_at: row.try_get("taken_down_at")?,
+        takedown_reason: row.try_get("takedown_reason")?,
+    }))
+}
+
+/// `Publication.guard!` for one publication: 409 with what would go
+/// offline and the live pages linking to it.
+async fn guard(
+    conn: &mut PgConnection,
+    publication: &Publication,
+    page: Uuid,
+) -> Result<ApiError, ApiError> {
+    let rows = sqlx::query(
+        "SELECT p.slug, p.title, d.host FROM publications p \
+         LEFT JOIN publishing_domains d ON d.id = p.domain_id \
+         WHERE p.taken_down_at IS NULL AND (p.expires_at IS NULL OR p.expires_at > $1) \
+         AND p.linked_page_ids && ARRAY[$2]::uuid[] AND p.id <> $3",
+    )
+    .bind(time::now())
+    .bind(page)
+    .bind(publication.id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut linked_from = Vec::new();
+    for row in rows {
+        let host: Option<String> = row.try_get("host")?;
+        linked_from.push(link(
+            row.try_get("title")?,
+            row.try_get("slug")?,
+            host.as_deref(),
+        ));
+    }
+    Ok(ApiError::with(
+        StatusCode::CONFLICT,
+        json!({
+            "error": "This takes a published page offline.",
+            "publications": [link(&publication.title, &publication.slug, publication.host.as_deref())],
+            "linked_from": linked_from,
+        }),
+    ))
+}
+
+async fn set(
+    conn: &mut PgConnection,
+    account: Uuid,
+    changes: &mut Changes,
+    page: PageRow,
+    keys: Option<&Keys>,
+    change: impl FnOnce(&mut PageRow),
+) -> Result<PageRow, ApiError> {
+    let mut save = Save::update(page);
+    change(&mut save.page);
+    save.run(conn, account, changes, keys).await
+}
+
+/// `POST /pages/:id/archive`. What a folder or section held moves up to
+/// where it was; a live publication goes offline with the page, which needs
+/// `confirm_takedown`.
+async fn archive(
+    ctx: PageCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Response, ApiError> {
+    let account = ctx.account.id;
+    let mut tx = state.pool.begin().await?;
+    let keys = ring(&mut tx, &ctx).await?;
+    let keys = keys.as_ref();
+    let confirmed = params
+        .get("confirm_takedown")
+        .and_then(params::boolean)
+        .unwrap_or(false);
+    let mut changes = Changes::new(account);
+    let (page, taken_down) =
+        archive_page(&mut tx, account, &mut changes, keys, &id, confirmed).await?;
+    let mut events = changes.save(&mut tx).await?;
+    if taken_down {
+        events.extend(announce(&mut tx, account, page).await?);
+    }
+    let mut page = reload(&mut tx, page).await?;
+    page.open(keys);
+    let out = serialize(&mut tx, &page, ctx.zone).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(json_response(StatusCode::OK, out))
+}
+
+/// `Page#archive!`: what a folder or section held moves up to where it
+/// was; a live publication goes offline with the page, which needs
+/// `confirmed`. Answers the page and whether a publication went offline,
+/// which the caller announces after saving `changes`.
+pub(crate) async fn archive_page(
+    conn: &mut PgConnection,
+    account: Uuid,
+    changes: &mut Changes,
+    keys: Option<&Keys>,
+    id: &str,
+    confirmed: bool,
+) -> Result<(Uuid, bool), ApiError> {
+    let mut page = find(conn, account, id).await?;
+    page.open(keys);
+    let publication = publication_of(conn, page.id).await?;
+    if let Some(publication) = &publication
+        && live(publication.taken_down_at, publication.expires_at)
+        && !confirmed
+    {
+        return Err(guard(conn, publication, page.id).await?);
+    }
+    if page.container() {
+        let children = sqlx::query(&format!(
+            "SELECT {COLUMNS} FROM pages WHERE parent_id = $1 AND archived_at IS NULL \
+             ORDER BY position, created_at"
+        ))
+        .bind(page.id)
+        .fetch_all(&mut *conn)
+        .await?;
+        for child in &children {
+            let child = PageRow::from_row(child)?;
+            let parent = page.parent_id;
+            set(conn, account, changes, child, keys, |c| {
+                c.parent_id = parent
+            })
+            .await?;
+        }
+    }
+    let stamp = time::now();
+    let page = set(conn, account, changes, page, keys, |p| {
+        p.archived_at = Some(stamp)
+    })
+    .await?;
+    let Some(publication) = publication.filter(|p| p.taken_down_at.is_none()) else {
+        return Ok((page.id, false));
+    };
+    sqlx::query(
+        "UPDATE publications SET taken_down_at = $2, takedown_reason = 'archived', updated_at = $2 \
+         WHERE id = $1",
+    )
+    .bind(publication.id)
+    .bind(stamp)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "UPDATE published_slugs SET released_at = $2 WHERE publication_id = $1 AND released_at IS NULL",
+    )
+    .bind(publication.id)
+    .bind(stamp)
+    .execute(&mut *conn)
+    .await?;
+    Ok((page.id, true))
+}
+
+/// `POST /pages/:id/restore`.
+async fn restore(
+    ctx: PageCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    let account = ctx.account.id;
+    let mut tx = state.pool.begin().await?;
+    let keys = ring(&mut tx, &ctx).await?;
+    let keys = keys.as_ref();
+    let mut changes = Changes::new(account);
+    let (page, revived) = restore_page(&mut tx, account, &mut changes, keys, &id).await?;
+    let mut events = changes.save(&mut tx).await?;
+    if revived {
+        events.extend(announce(&mut tx, account, page).await?);
+    }
+    let mut page = reload(&mut tx, page).await?;
+    page.open(keys);
+    let out = serialize(&mut tx, &page, ctx.zone).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(json_response(StatusCode::OK, out))
+}
+
+/// `Page#restore!`, bringing back the publication the archive took down
+/// if no one has claimed its slug since. Answers the page and whether the
+/// publication came back, which the caller announces after saving
+/// `changes`.
+pub(crate) async fn restore_page(
+    conn: &mut PgConnection,
+    account: Uuid,
+    changes: &mut Changes,
+    keys: Option<&Keys>,
+    id: &str,
+) -> Result<(Uuid, bool), ApiError> {
+    let mut page = find(conn, account, id).await?;
+    page.open(keys);
+    let page = set(conn, account, changes, page, keys, |p| p.archived_at = None).await?;
+    let Some(publication) = publication_of(conn, page.id)
+        .await?
+        .filter(|p| p.takedown_reason.as_deref() == Some("archived"))
+    else {
+        return Ok((page.id, false));
+    };
+    let held: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
+        "SELECT id, publication_id FROM published_slugs WHERE host = $1 AND slug = $2",
+    )
+    .bind(publication.host.clone().unwrap_or_default())
+    .bind(&publication.slug)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((held, Some(owner))) = held else {
+        return Ok((page.id, false));
+    };
+    if owner != publication.id {
+        return Ok((page.id, false));
+    }
+    let stamp = time::now();
+    sqlx::query(
+        "UPDATE publications SET taken_down_at = NULL, takedown_reason = NULL, updated_at = $2 \
+         WHERE id = $1",
+    )
+    .bind(publication.id)
+    .bind(stamp)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query("UPDATE published_slugs SET released_at = NULL, updated_at = $2 WHERE id = $1")
+        .bind(held)
+        .bind(stamp)
+        .execute(&mut *conn)
+        .await?;
+    Ok((page.id, true))
+}
+
+/// A page made (`id` is `None`) or changed with `page_params`, as
+/// `create!` and `update!` save it. Without `keys`, a change to sealed
+/// text is refused as locked.
+pub(crate) async fn save_page(
+    conn: &mut PgConnection,
+    account: Uuid,
+    changes: &mut Changes,
+    keys: Option<&Keys>,
+    id: Option<&str>,
+    params: &Params,
+) -> Result<Uuid, ApiError> {
+    let mut save = match id {
+        Some(id) => {
+            let mut page = find(conn, account, id).await?;
+            page.open(keys);
+            Save::update(page)
+        }
+        None => Save::create(PageRow::new()),
+    };
+    save.assign(conn, account, params, false).await?;
+    Ok(save.run(conn, account, changes, keys).await?.id)
+}
+
+/// `POST /pages/:id/favorite` toggles it.
+async fn favorite(
+    ctx: PageCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    let account = ctx.account.id;
+    let mut tx = state.pool.begin().await?;
+    let keys = ring(&mut tx, &ctx).await?;
+    let page = find_opened(&mut tx, &ctx, keys.as_ref(), &id).await?;
+    let mut changes = Changes::new(account);
+    let page = set(&mut tx, account, &mut changes, page, keys.as_ref(), |p| {
+        p.favorite = !p.favorite
+    })
+    .await?;
+    let events = changes.save(&mut tx).await?;
+    let out = serialize(&mut tx, &page, ctx.zone).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(json_response(StatusCode::OK, out))
+}
+
+/// `POST /pages/:id/duplicate`: a new note with the title, icon and tags,
+/// and the body with its `{{date}}` and `{{title}}` filled in.
+async fn duplicate(
+    ctx: PageCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    let account = ctx.account.id;
+    let mut tx = state.pool.begin().await?;
+    let keys = ring(&mut tx, &ctx).await?;
+    let keys = keys.as_ref();
+    let original = find_opened(&mut tx, &ctx, keys, &id).await?;
+    if !original.readable() {
+        return Err(locked(
+            "this page is end-to-end encrypted; copy it on a device that holds the key",
+        ));
+    }
+    let tag_names = tags::names(&mut tx, "Page", &[original.id])
+        .await?
+        .remove(&original.id)
+        .unwrap_or_default();
+    let mut copy = PageRow::new();
+    copy.title = original.title.clone();
+    copy.body = original.body.clone();
+    copy.icon = original.icon.clone();
+    let mut save = Save::create(copy);
+    save.tag_names = Some(tag_names.join(", "));
+    // Rails creates the copy and fills its body in two commits, so each
+    // logs its own change.
+    let mut changes = Changes::new(account);
+    let copy = save.run(&mut tx, account, &mut changes, keys).await?;
+    let mut events = changes.save(&mut tx).await?;
+    let rendered = original.rendered_body(original.display_title(), time::today(ctx.zone));
+    let mut changes = Changes::new(account);
+    let copy = set(&mut tx, account, &mut changes, copy, keys, |c| {
+        c.body = rendered
+    })
+    .await?;
+    events.extend(changes.save(&mut tx).await?);
+    let out = serialize(&mut tx, &copy, ctx.zone).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(json_response(StatusCode::CREATED, out))
+}

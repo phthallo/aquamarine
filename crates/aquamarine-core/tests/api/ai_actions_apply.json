@@ -1,0 +1,47 @@
+{
+  "method": "POST",
+  "path": "/ai/actions/00000000-0000-4000-8000-000000000061/apply",
+  "status": 200,
+  "request": {},
+  "response": {
+    "id": "00000000-0000-4000-8000-000000000061",
+    "tool": "tasks_create",
+    "summary": "Create task Water beds",
+    "arguments": {
+      "title": "Water beds"
+    },
+    "status": "applied",
+    "error": null,
+    "result": {
+      "id": "00000000-0000-4000-8000-000000000062",
+      "title": "Water beds",
+      "notes": "",
+      "status": "inbox",
+      "priority": 0,
+      "duration_minutes": null,
+      "due_on": null,
+      "scheduled_at": null,
+      "recurrence": null,
+      "board_column": 0,
+      "location": null,
+      "category": null,
+      "record_refs": [],
+      "project_id": null,
+      "parent_id": null,
+      "page_id": null,
+      "completed_at": null,
+      "paused_at": null,
+      "position": 0,
+      "created_at": "2026-11-12T00:00:00.000Z",
+      "updated_at": "2026-11-12T00:00:00.000Z",
+      "tags": [],
+      "scheduled_end": null
+    },
+    "remote": false,
+    "server": null,
+    "undoable": true,
+    "applied_at": "2026-11-12T00:00:00.000Z",
+    "client": null,
+    "created_at": "2026-11-12T00:00:00.000Z"
+  }
+}

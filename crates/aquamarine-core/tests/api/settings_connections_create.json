@@ -1,0 +1,11 @@
+{
+  "method": "POST",
+  "path": "/settings/connections",
+  "status": 422,
+  "request": {
+    "provider": "todoist"
+  },
+  "response": {
+    "error": "Todoist is not configured on this server."
+  }
+}

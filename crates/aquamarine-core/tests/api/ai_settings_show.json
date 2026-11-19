@@ -1,0 +1,77 @@
+{
+  "method": "GET",
+  "path": "/ai/settings",
+  "status": 200,
+  "request": null,
+  "response": {
+    "ai_enabled": true,
+    "ready": true,
+    "providers": [
+      {
+        "id": "00000000-0000-4000-8000-000000000058",
+        "name": "Claude",
+        "kind": "anthropic",
+        "base_url": null,
+        "endpoint": "https://api.anthropic.com",
+        "model": "claude-opus-4-1",
+        "selected": true,
+        "key_set": true,
+        "key_hint": "fake-key-hint",
+        "created_at": "2026-11-12T00:00:00.000Z"
+      }
+    ],
+    "servers": [
+      {
+        "id": "00000000-0000-4000-8000-000000000059",
+        "name": "Local tools",
+        "url": "http://127.0.0.1:9/mcp",
+        "enabled": false,
+        "auth_kind": "header",
+        "header_name": "X-Key",
+        "header_set": true,
+        "oauth_client_id": null,
+        "oauth_client_secret_set": false,
+        "status": "disabled",
+        "last_error": "Local tools answered with an error: Internal error handling initialize request",
+        "tools": [],
+        "tools_refreshed_at": null,
+        "created_at": "2026-11-12T00:00:00.000Z"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000060",
+        "name": "Wiki",
+        "url": "http://127.0.0.1:9/oauth-mcp",
+        "enabled": true,
+        "auth_kind": "oauth",
+        "header_name": null,
+        "header_set": false,
+        "oauth_client_id": "aquamarine",
+        "oauth_client_secret_set": false,
+        "status": "needs_sign_in",
+        "last_error": null,
+        "tools": [
+          {
+            "name": "search",
+            "description": "Search the wiki",
+            "read_only": true,
+            "allowed": false
+          }
+        ],
+        "tools_refreshed_at": "2026-11-12T00:00:00.000Z",
+        "created_at": "2026-11-12T00:00:00.000Z"
+      }
+    ],
+    "web_search": {
+      "kind": "searxng",
+      "base_url": "http://127.0.0.1:9",
+      "endpoint": "http://127.0.0.1:9",
+      "key_set": false,
+      "key_hint": null
+    },
+    "ai_instructions": "Answer in French.",
+    "decision_format": "system_one",
+    "decision_base_url": null,
+    "decision_model": null,
+    "decision_key_set": false
+  }
+}

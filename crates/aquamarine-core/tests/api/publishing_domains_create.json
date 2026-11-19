@@ -1,0 +1,30 @@
+{
+  "method": "POST",
+  "path": "/publishing_domains",
+  "status": 201,
+  "request": {
+    "host": "notes.example.org"
+  },
+  "response": {
+    "id": "00000000-0000-4000-8000-000000000092",
+    "host": "notes.example.org",
+    "status": "pending",
+    "failure": null,
+    "checked_at": null,
+    "verified_at": null,
+    "created_at": "2026-11-12T00:00:00.000Z",
+    "records": [
+      {
+        "type": "CNAME",
+        "name": "notes.example.org",
+        "value": "localhost"
+      },
+      {
+        "type": "TXT",
+        "name": "_aquamarine.notes.example.org",
+        "value": "aquamarine-verify=fake"
+      }
+    ],
+    "publications": []
+  }
+}

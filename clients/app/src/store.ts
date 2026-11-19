@@ -1,21 +1,24 @@
 import { Api, ApiError, secureAddress, type SignInResult } from "./api";
 import type { Account, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
-import type { ImportResult, OnboardingStep, PagePublication, Publication, PublicationSettings } from "./types";
+import type { AutoplanPlacement, ImportResult, OnboardingStep, OnboardingUpdate, PagePublication, Publication, PublicationSettings } from "./types";
 import { isoDate, setDateFormat } from "./format";
 import { addDays } from "./calendar";
-import { CORE, forgetKeys, keysFor } from "./collection_keys";
+import { CORE, forgetKeys, keysFor, loadedKeys } from "./collection_keys";
 import { forgetLinkIndex } from "./link_index";
-import { EVENT_FIELDS, Sealing } from "./sealing";
+import { EVENT_FIELDS, PAGE_FIELDS, Sealing } from "./sealing";
 import { derivedFields, linkTargets } from "./markdown";
-import { readVault } from "./vault_import";
+import { readVault, type ImportPlanItem } from "./vault_import";
+import { inTauri } from "./platform";
 import type { PublishedText } from "./api";
+import { AiSession } from "./ai_session";
 
-const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", panels: "flush", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "" };
+const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", panels: "flush", widget_placement: "panes", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "" };
 const SYNC_EVERY = 30000;
 // A snapshot older than this is refetched in full on start; the server
 // prunes the change feed after 90 days, and the page list is capped.
 const REFRESH_EVERY = 24 * 60 * 60 * 1000;
 const CALENDARS_KEPT = 12;
+const CONFLICT_COPY = " (conflict copy)";
 // A focus session started without a task or a length.
 export const FOCUS_MINUTES = 25;
 // A scheduled task without a length, as the calendar draws it.
@@ -51,17 +54,25 @@ export interface StoreOptions {
   deviceName?: string;
 }
 
+// Text kept in the snapshot sealed with the workspace's key for pages or
+// events, bound to `id`. `loaded`: a page's body is its own, not a blank
+// stand-in for one never fetched.
+interface SavedSeal { id: string; ciphertext: string; key_version: number; loaded?: boolean }
+type Sealable = "pages" | "calendar_events";
+
 // A write waiting for the server. Entries flush in order; an id that
 // starts with `local-` is a record made on this device and is replaced by
-// the server's id once its create flushes.
-type Entry =
+// the server's id once its create flushes. `sealed`: the entry's text, as
+// restored from the snapshot and not yet opened on this device.
+type Entry = { sealed?: SavedSeal } & (
   | { kind: "task.create"; id: string; attrs: Partial<Task> }
   | { kind: "task.update"; id: string; attrs: Partial<Task> }
   | { kind: "task.complete" | "task.reopen" | "task.delete" | "task.pause" | "task.resume" | "task.unschedule"; id: string }
   | { kind: "task.reorder"; ids: string[] }
   | { kind: "capture"; id: string; text: string }
   | { kind: "page.create"; id: string; title: string; body: string; parent_id?: string | null; page_kind?: PageKind }
-  | { kind: "page.update"; id: string; attrs: Partial<Page>; base: string | undefined }
+  // `base_body`: the body the edit started from, for a body edit.
+  | { kind: "page.update"; id: string; attrs: Partial<Page>; base_body?: string }
   | { kind: "page.archive"; id: string; confirm_takedown?: boolean }
   | { kind: "page.restore" | "page.favorite"; id: string }
   | { kind: "project.create" | "project.update"; id: string; attrs: Partial<Project> }
@@ -79,7 +90,7 @@ type Entry =
   // `external`: from a connected calendar, so its text is never encrypted.
   | { kind: "event.update"; id: string; attrs: Partial<CalendarEvent>; external?: boolean }
   | { kind: "event.delete"; id: string }
-  | { kind: "prefs"; prefs: Record<string, unknown> };
+  | { kind: "prefs"; prefs: Record<string, unknown> });
 
 export const isLocal = (id: unknown): id is string => typeof id === "string" && id.startsWith("local-");
 const localId = () => `local-${crypto.randomUUID()}`;
@@ -124,8 +135,10 @@ export class Store extends EventTarget {
   setAiEnabled(on: boolean) {
     if (!this._me) return;
     this._me = { ...this._me, user: { ...this._me.user, ai_enabled: on } };
+    if (on) void this.ai.loadProposals();
     this.changed();
   }
+  ai = new AiSession(this);
   today: Today | null = null;
   tasks = new Map<string, Task>();
   projects = new Map<string, Project>();
@@ -162,10 +175,26 @@ export class Store extends EventTarget {
   private _batching = false;
   // The snapshot as last written to storage.
   private _snapshot: string | null = null;
+  // Whether the stored snapshot holds sealed text.
+  private _sealedAtRest = false;
+  // Counts snapshot() calls; a sealed save writes only if it is the latest.
+  private _saveSeq = 0;
+  // The last _saveSeq whose save has finished, written or not.
+  private _savedSeq = 0;
+  private _saving: Promise<void> = Promise.resolve();
+  // Records restored sealed, standing in for their text until it opens.
+  private _unopened = new Map<object, SavedSeal>();
+  private _opening: Promise<void> | null = null;
+  // The last sealed form of each record's text, reused while it is unchanged.
+  private _sealCache = new WeakMap<object, { plain: string; form: SavedSeal }>();
   // Bumped on workspace switch and sign-out so a fetch started before
   // the change throws its results away instead of writing them into the
   // new workspace.
   private _generation = 0;
+  // The desktop app's session token, held by the system keychain; undefined
+  // where localStorage holds it instead.
+  private _keychainToken: string | null | undefined = undefined;
+  private _tokenDropped: Promise<void> = Promise.resolve();
 
   constructor(storage: Storage, { fetch: fetchFn, deviceName = "Desktop app" }: StoreOptions = {}) {
     super();
@@ -179,11 +208,14 @@ export class Store extends EventTarget {
   read(key: string) { return this.storage.getItem(key); }
   write(key: string, value: unknown) {
     value == null ? this.storage.removeItem(key) : this.storage.setItem(key, String(value));
-    if (key === "snapshot") this._snapshot = value == null ? null : String(value);
+    if (key === "snapshot") {
+      this._snapshot = value == null ? null : String(value);
+      this._sealedAtRest = this._snapshot?.includes('"sealed":{') ?? false;
+    }
   }
 
   get server() { return this.read("server"); }
-  get token() { return this.read("token"); }
+  get token() { return this._keychainToken !== undefined ? this._keychainToken : this.read("token"); }
   get accountId() { return this.read("account"); }
   get cursor() { return Number(this.read("cursor") || 0); }
 
@@ -227,9 +259,54 @@ export class Store extends EventTarget {
 
   static load(storage: Storage, options?: StoreOptions) {
     const store = new Store(storage, options);
-    store.restore();
-    if (store.signedIn && store.hasWorkspace) store.start();
+    store.begin();
     return store;
+  }
+
+  // As load, with the desktop app's session token read from the system
+  // keychain first.
+  static async open(storage: Storage, options?: StoreOptions) {
+    const store = new Store(storage, options);
+    if (inTauri()) await store.takeKeychainToken();
+    store.begin();
+    return store;
+  }
+
+  private begin() {
+    this.restore();
+    if (this.signedIn && this.hasWorkspace) {
+      if (this._snapshot) void this.openSaved();
+      this.start();
+    }
+  }
+
+  // Reads the token from the keychain, moving one an earlier version kept
+  // in localStorage there. A keychain that cannot be used leaves the token
+  // in localStorage.
+  private async takeKeychainToken() {
+    const legacy = this.read("token");
+    try {
+      let token = await keychain<string | null>("session_token_get");
+      if (token == null && legacy) {
+        await keychain("session_token_set", { token: legacy });
+        token = legacy;
+      }
+      this._keychainToken = token;
+      this.storage.removeItem("token");
+    } catch {
+      this._keychainToken = undefined;
+    }
+  }
+
+  // Desktop: kept in the keychain. A keychain that fails to store it keeps
+  // it in memory, so the next launch asks to sign in again.
+  private async setToken(token: string | null) {
+    if (this._keychainToken === undefined) {
+      this.write("token", token);
+      return;
+    }
+    this._keychainToken = token;
+    await keychain("session_token_set", { token }).catch(() => {});
   }
 
   // Connection and sign-in -------------------------------------------------
@@ -284,7 +361,7 @@ export class Store extends EventTarget {
   }
 
   async finishSignIn(result: SignInResult) {
-    this.write("token", result.token);
+    await this.setToken(result.token ?? null);
     this.write("needs_profile", result.user == null);
     this._api = null;
     this.takeAccounts(result);
@@ -355,6 +432,7 @@ export class Store extends EventTarget {
   async signOut() {
     this.stop();
     const api = this.api;
+    const server = this.server;
     this.dropSession();
     this.changed();
     try {
@@ -362,11 +440,32 @@ export class Store extends EventTarget {
     } catch {
       // The token is dropped locally either way.
     }
+    await this._tokenDropped;
+    await this.endBrowserSession(server);
+  }
+
+  // The web build is opened from the server's own pages, inside a browser
+  // session that would sign the app straight back in; that session ends
+  // too. The page carries the CSRF token the server wants for it.
+  private async endBrowserSession(server: string | null) {
+    const csrf = typeof document === "undefined" ? null : document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content;
+    if (!csrf || !server || inTauri()) return;
+    try {
+      await (this.fetchFn ?? fetch)(`${server}/session`, {
+        method: "DELETE",
+        headers: { "X-CSRF-Token": csrf, Accept: "application/json" },
+        credentials: "same-origin",
+        redirect: "manual"
+      });
+    } catch {
+      // Unreachable: the session ends when it expires.
+    }
   }
 
   // Forgets the token and the workspace data on this device.
   dropSession() {
     for (const key of ["token", "account", "cursor", "refreshed_at", "needs_profile", "link_index"]) this.write(key, null);
+    if (this._keychainToken !== undefined) this._tokenDropped = this.setToken(null);
     this._api = null;
     this._generation++;
     this.syncing = false;
@@ -438,7 +537,7 @@ export class Store extends EventTarget {
       // Bodies come from the page endpoint; the list leaves them out, and
       // gives an encrypted title as null until loadEncryptedBodies opens it.
       this.replaceRecords(this.pages, pages.map((p) => {
-        const known = this.pages.get(p.id);
+        const known = this.knownPage(p.id);
         return { ...known, ...p, ...(p.title == null ? { title: known?.title ?? "" } : {}) };
       }));
       this.replaceRecords(this.routines, routines);
@@ -521,6 +620,7 @@ export class Store extends EventTarget {
   private takeMe(me: Me) {
     const pending = this.outbox.flatMap((e) => (e.kind === "prefs" ? [e.prefs] : []));
     this.me = pending.length ? { ...me, account: { ...me.account, preferences: Object.assign({}, me.account.preferences, ...pending) } } : me;
+    if (this.aiEnabled) void this.ai.loadProposals();
   }
 
   apply(change: Change): boolean {
@@ -544,9 +644,18 @@ export class Store extends EventTarget {
       map.delete(id);
       return true;
     } else {
-      map.set(id, type === "Page" ? { ...this.pages.get(id), ...record } : record);
+      map.set(id, type === "Page" ? { ...this.knownPage(id), ...record } : record);
     }
     return touchesToday;
+  }
+
+  // The page on this device to lay the server's fields over. One restored
+  // sealed is locked only until it opens, so the server's answer decides.
+  private knownPage(id: string): Partial<Page> | undefined {
+    const page = this.pages.get(id);
+    if (!page || !this._unopened.has(page)) return page;
+    const { locked: _locked, ...rest } = page;
+    return rest;
   }
 
   // Records a failed request. A 401 signs this device out; the Api calls
@@ -596,6 +705,7 @@ export class Store extends EventTarget {
     const id = localId();
     this.placeOnToday(id, { source: "aquamarine", ...attrs, id } as CalendarEvent);
     this.enqueue({ kind: "event.create", id, attrs });
+    return id;
   }
 
   updateEvent(id: string, attrs: Partial<CalendarEvent>) {
@@ -712,6 +822,10 @@ export class Store extends EventTarget {
     const generation = this._generation;
     while (this.outbox.length && !this.stale(generation)) {
       const entry = this.outbox[0];
+      // Restored sealed: it waits until this device can open it.
+      if (entry.sealed) await this.openSaved();
+      if (this.stale(generation)) return;
+      if (entry.sealed) return;
       try {
         await this.send(entry);
         if (this.stale(generation)) return;
@@ -853,22 +967,27 @@ export class Store extends EventTarget {
       case "page.create": {
         const page = await api.createPage(entry.title, entry.body, entry.parent_id, entry.page_kind);
         this.adopt(entry.id, page.id);
-        this.rebase(page);
+        this.rebase(page.id, entry.body);
         this.accept(this.pages, page);
         break;
       }
       case "page.update": {
-        // A body edited on another device since this one was read is
-        // kept as a copy; this device's version goes on the page.
-        if (entry.attrs.body != null && entry.base != null) {
+        // A body changed elsewhere since this edit began is kept as a
+        // copy; this device's version goes on the page. The edit is then
+        // based on that body, so a retry after a failed send makes no
+        // second copy.
+        if (entry.attrs.body != null && entry.base_body != null) {
           const current = await api.page(entry.id);
-          if (current.updated_at !== entry.base && current.body !== entry.attrs.body) {
-            const copy = await api.createPage(`${current.title} (conflict copy)`, current.body || "");
+          if (current.body != null && current.body !== entry.base_body && current.body !== entry.attrs.body) {
+            const copy = await api.createPage(`${current.title}${CONFLICT_COPY}`, current.body);
             this.pages.set(copy.id, copy);
+            entry.base_body = current.body;
+            this.snapshot();
+            this.changed();
           }
         }
         const page = await api.updatePage(entry.id, entry.attrs, this.pages.get(entry.id)?.tags ?? []);
-        this.rebase(page);
+        if (entry.attrs.body != null) this.rebase(page.id, entry.attrs.body);
         this.accept(this.pages, page);
         break;
       }
@@ -876,7 +995,6 @@ export class Store extends EventTarget {
       case "page.restore":
       case "page.favorite": {
         const page = await (entry.kind === "page.archive" ? api.archivePage(entry.id, entry.confirm_takedown) : entry.kind === "page.restore" ? api.restorePage(entry.id) : api.favoritePage(entry.id));
-        this.rebase(page);
         this.accept(this.pages, page);
         break;
       }
@@ -971,11 +1089,11 @@ export class Store extends EventTarget {
     }
   }
 
-  // Edits queued behind a page write were based on this device's own
-  // unsent version, so the server's answer is their base, not a conflict.
-  private rebase(page: Page) {
+  // Edits queued behind a page write were made on top of the body it
+  // sent, so that body is their base now, not a conflict.
+  private rebase(id: string, body: string) {
     for (const entry of this.outbox.slice(1)) {
-      if (entry.kind === "page.update" && entry.id === page.id) entry.base = page.updated_at;
+      if (entry.kind === "page.update" && entry.id === id && entry.base_body != null) entry.base_body = body;
     }
   }
 
@@ -1079,17 +1197,26 @@ export class Store extends EventTarget {
     this.enqueue({ kind: "task.reorder", ids });
   }
 
+  // What Autoplan would place in the days from `from` to `to`, saving
+  // nothing.
+  autoplanPreview(from?: string, to?: string) {
+    return this.api.autoplan(from, to, { preview: true });
+  }
+
   // Schedules unscheduled open tasks into the free time of the days from
   // `from` to `to` on the server and takes the result; answers how many
-  // were placed.
-  async autoplan(from?: string, to?: string) {
-    const result = await this.api.autoplan(from, to);
+  // were placed and how many of `placements` had to move. With
+  // `placements` from a preview, only those tasks are placed, at those
+  // times while they are still free.
+  async autoplan(from?: string, to?: string, placements?: AutoplanPlacement[]) {
+    const sent = placements?.map(({ id, scheduled_at }) => ({ id, scheduled_at }));
+    const result = await this.api.autoplan(from, to, sent ? { placements: sent } : {});
     const [tasks, today] = await Promise.all([this.api.tasks(), this.api.today()]);
     this.replaceRecords(this.tasks, tasks);
     this.today = today;
     this.snapshot();
     this.changed();
-    return result.planned;
+    return { planned: result.planned, moved: result.moved };
   }
 
   private patchTask(id: string, attrs: Partial<Task>): Task {
@@ -1139,14 +1266,19 @@ export class Store extends EventTarget {
       for (let p: Page | undefined = parent; p; p = p.parent_id ? this.pages.get(p.parent_id) : undefined) if (p.id === id) return;
     }
     this.patchPage(id, { parent_id: parentId });
-    this.enqueue({ kind: "page.update", id, attrs: { parent_id: parentId }, base: undefined });
+    this.enqueue({ kind: "page.update", id, attrs: { parent_id: parentId } });
   }
 
-  async updatePage(id: string, attrs: Partial<Page>) {
+  // `base`: the body the edit started from, when an editor took it before
+  // a change from elsewhere replaced the one on this device. The server's
+  // body is kept as a conflict copy when it differs from both that and
+  // the body sent.
+  async updatePage(id: string, attrs: Partial<Page>, { base }: { base?: string } = {}) {
     const known = this.pages.get(id);
     const page = { ...(known || { id, title: "", tags: [], links: [] }), ...attrs, id, updated_at: new Date().toISOString() } as Page;
     this.pages.set(id, page);
-    this.enqueue({ kind: "page.update", id, attrs, base: known?.updated_at });
+    const baseBody = attrs.body != null ? base ?? known?.body : undefined;
+    this.enqueue({ kind: "page.update", id, attrs, ...(baseBody != null ? { base_body: baseBody } : {}) });
     return page;
   }
 
@@ -1305,18 +1437,8 @@ export class Store extends EventTarget {
       if (result.created || result.updated) await this.refresh();
       return result;
     }
-    if (!keysFor(this).holds(CORE, "pages")) throw new ApiError(403, "Notes are end-to-end encrypted and this device has no key for them.");
-    const { notes, skipped } = await readVault(files);
-    // Titles and bodies are only known once the encrypted pages are open here.
-    await this._encryptedLoad;
-    const key = (parent: string | null, title: string) => `${parent ?? ""}\n${title.toLowerCase()}`;
-    const folders = new Map<string, Page>();
-    const existing = new Map<string, Page>();
-    for (const p of this.pages.values()) {
-      if (p.archived_at) continue;
-      if (p.kind === "folder" || isNote(p)) { const k = key(p.parent_id ?? null, p.title.trim()); if (!folders.has(k)) folders.set(k, p); }
-      if (isNote(p)) { const k = key(p.parent_id ?? null, p.title); if (!existing.has(k)) existing.set(k, p); }
-    }
+    const { notes, skipped } = await this.readImport(files, true);
+    const { folders, existing, key } = this.importIndex();
     const result: ImportResult = { created: 0, updated: 0, skipped };
     this._batching = true;
     try {
@@ -1347,6 +1469,59 @@ export class Store extends EventTarget {
     }
     await this.flush();
     return result;
+  }
+
+  // What importNotes(files) would do with each file, by path, without
+  // writing anything.
+  async previewImport(files: File[]): Promise<ImportPlanItem[]> {
+    const { notes, rejected } = await this.readImport(files, await this.encryptsPages());
+    const { folders, existing, key } = this.importIndex();
+    const items: ImportPlanItem[] = rejected.map(({ path, reason }) => ({ path, outcome: reason }));
+    // Lowercased folders and title to the item planned for them, the note
+    // it writes (null: a new one) and that note's text before the import.
+    const planned = new Map<string, { item: ImportPlanItem; page: Page | null; base: string | undefined }>();
+    for (const note of notes) {
+      const id = [...note.folders, note.title].map((s) => s.toLowerCase()).join("\n");
+      const earlier = planned.get(id);
+      let page: Page | null, base: string | undefined;
+      if (earlier) {
+        earlier.item.outcome = "replaced";
+        ({ page, base } = earlier);
+      } else {
+        // undefined once a folder on the path does not exist yet.
+        let parent: string | null | undefined = null;
+        for (const name of note.folders) parent = parent === undefined ? undefined : folders.get(key(parent, name))?.id;
+        page = parent === undefined ? null : existing.get(key(parent, note.title)) ?? null;
+        base = page ? (page.body ?? (await this.loadPage(page.id).catch(() => undefined))?.body ?? undefined) : undefined;
+      }
+      const item: ImportPlanItem = { path: note.path, outcome: !page ? "create" : base === note.body ? "unchanged" : "overwrite" };
+      planned.set(id, { item, page, base });
+      items.push(item);
+    }
+    return items.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  }
+
+  private async readImport(files: File[], encrypted: boolean) {
+    if (!encrypted) return readVault(files);
+    if (!keysFor(this).holds(CORE, "pages")) throw new ApiError(403, "Notes are end-to-end encrypted and this device has no key for them.");
+    const read = await readVault(files);
+    // Titles and bodies are only known once the encrypted pages are open here.
+    await this._encryptedLoad;
+    return read;
+  }
+
+  // Active folders and notes by parent and lowercased title, as an import
+  // matches them.
+  private importIndex() {
+    const key = (parent: string | null, title: string) => `${parent ?? ""}\n${title.toLowerCase()}`;
+    const folders = new Map<string, Page>();
+    const existing = new Map<string, Page>();
+    for (const p of this.pages.values()) {
+      if (p.archived_at) continue;
+      if (p.kind === "folder" || isNote(p)) { const k = key(p.parent_id ?? null, p.title.trim()); if (!folders.has(k)) folders.set(k, p); }
+      if (isNote(p)) { const k = key(p.parent_id ?? null, p.title); if (!existing.has(k)) existing.set(k, p); }
+    }
+    return { folders, existing, key };
   }
 
   private patchPage(id: string, attrs: Partial<Page>): Page {
@@ -1475,7 +1650,7 @@ export class Store extends EventTarget {
   // fetches with a refresh.
   onboarding() { return this.api.onboarding(); }
 
-  async onboardingStep(step: OnboardingStep | null, body: { preferences?: Record<string, unknown>; projects?: string[]; starter?: boolean; at?: OnboardingStep }) {
+  async onboardingStep(step: OnboardingStep | null, body: OnboardingUpdate) {
     const state = await this.api.updateOnboarding(step, body);
     if (this.me) this.me = { ...this.me, account: { ...this.me.account, onboarded: state.done, preferences: { ...this.me.account.preferences, ...state.preferences } } };
     this.changed();
@@ -1691,12 +1866,25 @@ export class Store extends EventTarget {
   // The lowercased names `page` links to.
   linksOf(page: Page) { return [...namesOf(page).links]; }
 
+  // Each note outside the trash with its lowercased aliases.
+  noteNames(): { page: Page; aliases: string[] }[] {
+    return [...this.pages.values()].filter((p) => isNote(p) && !p.archived_at && p.title?.trim()).map((page) => ({ page, aliases: namesOf(page).aliases }));
+  }
+
   // Pages with a link that goes to `page`.
   backlinksOf(page: Page): Page[] {
     const names = this.linkNames();
     return [...this.pages.values()]
       .filter((p) => p.id !== page.id && [...namesOf(p).links].some((name) => names.get(name) === page.id))
       .sort((a, b) => a.title.localeCompare(b.title));
+  }
+
+  // The copies kept of `page` when another device's body would have been
+  // overwritten, newest first. A copy is titled with the note's title when
+  // it was made, so one made before a rename is not found.
+  conflictCopiesOf(page: Page): Page[] {
+    const wanted = `${page.title}${CONFLICT_COPY}`;
+    return this.pageList.filter((p) => p.title === wanted);
   }
 
   // Lowercased name => note id, ranked as linkTarget says.
@@ -1713,9 +1901,15 @@ export class Store extends EventTarget {
 
   // Persistence ------------------------------------------------------------
 
-  // Storage writes are synchronous, so an unchanged snapshot is not written again.
-  snapshot() {
-    const text = JSON.stringify({
+  // Writes the workspace's records and outbox to storage. Page and event
+  // text is sealed with the workspace's key while it encrypts them, which
+  // makes the write asynchronous; the promise settles once it is stored.
+  // Text this device has no key for yet stays as it was restored. An
+  // unchanged snapshot is not written again.
+  snapshot(): Promise<void> {
+    const seq = ++this._saveSeq;
+    const generation = this._generation;
+    const data = {
       me: this.me,
       today: this.today,
       tasks: [...this.tasks.values()],
@@ -1725,27 +1919,136 @@ export class Store extends EventTarget {
       focusSessions: [...this.focusSessions.values()],
       notifications: [...this.notifications.values()],
       calendars: [...this.calendars],
-      outbox: this.outbox,
+      outbox: [...this.outbox],
       adopted: [...this.adopted]
+    };
+    const sealing = () => {
+      const keys = loadedKeys(this);
+      return { pages: keys?.holds(CORE, "pages") ?? false, calendar_events: keys?.holds(CORE, "calendar_events") ?? false };
+    };
+    const store = (text: string) => { if (text !== this._snapshot) this.write("snapshot", text); };
+    // Until the workspace's keys load it is not known which text to seal;
+    // a snapshot that held sealed text waits for them.
+    const waiting = !loadedKeys(this)?.loaded && this._sealedAtRest;
+    if (!waiting && !sealing().pages && !sealing().calendar_events) {
+      store(this.savedText(data, new Map()));
+      this._savedSeq = seq;
+      return Promise.resolve();
+    }
+    this._saving = this._saving.then(async () => {
+      if (waiting) await keysFor(this).ready().catch(() => {});
+      if (seq !== this._saveSeq || this.stale(generation)) return;
+      const swaps = await this.sealedRecords(data, sealing());
+      if (seq !== this._saveSeq || this.stale(generation)) return;
+      store(this.savedText(data, swaps));
+    }).catch(() => {
+      // Nothing is written; the snapshot before stays until the next save.
+    }).then(() => {
+      if (seq === this._saveSeq) this._savedSeq = seq;
     });
-    if (text !== this._snapshot) this.write("snapshot", text);
+    return this._saving;
+  }
+
+  // A sealed save is still running, so closing now would lose the latest
+  // changes.
+  get unsaved() { return this._savedSeq !== this._saveSeq; }
+
+  // Asks open editors for drafts still waiting on their timers ("save-drafts"
+  // event), then resolves once the newest state is in storage.
+  saveNow(): Promise<void> {
+    this.dispatchEvent(new Event("save-drafts"));
+    if (this._batching) this.snapshot();
+    return this._saving;
+  }
+
+  // The snapshot's JSON with each record in `swaps` written as its sealed
+  // form, and each record still unopened as the form it was restored from.
+  private savedText(data: object, swaps: Map<object, unknown>) {
+    return JSON.stringify(data, (_key, value) => {
+      if (value && typeof value === "object") {
+        const swap = swaps.get(value);
+        if (swap) return swap;
+        const unopened = this._unopened.get(value);
+        if (unopened) return { ...value, sealed: unopened };
+      }
+      return value;
+    });
+  }
+
+  // The sealed form of every page, event and queued write whose text the
+  // workspace encrypts.
+  private async sealedRecords(data: { pages: Page[]; today: Today | null; calendars: [string, Calendar][]; outbox: Entry[] }, sealing: Record<Sealable, boolean>) {
+    const swaps = new Map<object, unknown>();
+    const work: Promise<void>[] = [];
+    // `unsealed`: what to save when sealing fails; undefined keeps the record plain.
+    const add = (record: object, collection: Sealable, id: string | null, text: Record<string, unknown>, saved: (form: SavedSeal) => unknown, unsealed?: unknown) => {
+      if (!sealing[collection] || this._unopened.has(record) || swaps.has(record)) return;
+      swaps.set(record, null);
+      work.push(this.sealText(record, collection, id, text).then(
+        (form) => { swaps.set(record, saved(form)); },
+        () => { if (unsealed === undefined) swaps.delete(record); else swaps.set(record, unsealed); }
+      ));
+    };
+    // A page or event whose text fails to seal is saved without it, marked
+    // to be left out on restore; the server still has it.
+    for (const page of data.pages) {
+      if (page.locked) continue;
+      const loaded = page.body != null;
+      add(page, "pages", page.id, { title: page.title, body: page.body ?? "" }, (form) => ({ ...withoutText(page, PAGE_FIELDS), sealed: { ...form, loaded } }), { ...withoutText(page, PAGE_FIELDS), text_dropped: true });
+    }
+    const days = [...(data.today ? [{ events: data.today.events }] : []), ...data.calendars.flatMap(([, c]) => c.days)];
+    for (const event of days.flatMap((d) => d.events)) {
+      if (event.locked || (event.source != null && event.source !== "aquamarine")) continue;
+      add(event, "calendar_events", event.id, pick(event, EVENT_FIELDS), (form) => ({ ...withoutText(event, EVENT_FIELDS), sealed: form }), { ...withoutText(event, EVENT_FIELDS), text_dropped: true });
+    }
+    // A queued write that fails to seal stays plain: leaving its text out
+    // would lose an edit the server does not have yet.
+    for (const entry of data.outbox) {
+      if (entry.sealed) continue;
+      const split = splitEntry(entry);
+      if (split) add(entry, split.collection, null, split.text, (form) => ({ ...split.rest, sealed: form }));
+    }
+    await Promise.all(work);
+    return swaps;
+  }
+
+  // Seals `text` for `record`, under `id` or, for a queued write, an id of
+  // its own. The last form is reused while the text and key are unchanged.
+  private async sealText(record: object, collection: Sealable, id: string | null, text: Record<string, unknown>): Promise<SavedSeal> {
+    const keys = keysFor(this);
+    const plain = JSON.stringify([collection, id, keys.version(CORE, collection), text]);
+    const cached = this._sealCache.get(record);
+    if (cached?.plain === plain) return cached.form;
+    const sealed = await keys.seal(CORE, collection, id ?? `outbox-${crypto.randomUUID()}`, text);
+    const form = { id: sealed.id, ciphertext: sealed.ciphertext, key_version: sealed.key_version };
+    this._sealCache.set(record, { plain, form });
+    return form;
   }
 
   restore() {
     const raw = this.read("snapshot");
     this._snapshot = raw;
+    this._sealedAtRest = raw?.includes('"sealed":{') ?? false;
     if (!raw) return;
     try {
       const data = JSON.parse(raw);
       this.me = data.me;
-      this.today = data.today;
+      // Saved without its text; the next sync fetches everything again.
+      const kept = (r: object) => {
+        const dropped = "text_dropped" in r;
+        if (dropped) this.write("refreshed_at", null);
+        return !dropped;
+      };
+      const events = (list: CalendarEvent[]) => list.filter(kept).map((e) => this.unopened(e, EVENT_FIELDS));
+      const days = (list: CalendarDay[]) => list.map((d) => ({ ...d, events: events(d.events) }));
+      this.today = data.today && { ...data.today, events: events(data.today.events || []) };
       this.replaceRecords(this.tasks, data.tasks || []);
       this.replaceRecords(this.projects, data.projects || []);
-      this.replaceRecords(this.pages, data.pages || []);
+      this.replaceRecords(this.pages, (data.pages || []).filter(kept).map((p: Page) => this.unopened(p, PAGE_FIELDS)));
       this.replaceRecords(this.routines, data.routines || []);
       this.replaceRecords(this.focusSessions, data.focusSessions || []);
       this.replaceRecords(this.notifications, data.notifications || []);
-      this.calendars = new Map(Array.isArray(data.calendars) ? data.calendars : []);
+      this.calendars = new Map(Array.isArray(data.calendars) ? data.calendars.map(([k, c]: [string, Calendar]) => [k, { ...c, days: days(c.days) }]) : []);
       this.outbox = Array.isArray(data.outbox) ? data.outbox : [];
       this.adopted = new Map(Array.isArray(data.adopted) ? data.adopted : []);
       this.accounts = this.me?.accounts || [];
@@ -1754,11 +2057,80 @@ export class Store extends EventTarget {
     }
   }
 
+  // A record restored with its text sealed: locked, with blank text, until
+  // openSaved opens it.
+  private unopened<T extends object>(record: T, fields: readonly string[]): T {
+    const { sealed, ...rest } = record as T & { sealed?: SavedSeal };
+    if (!sealed) return record;
+    const blank = Object.fromEntries(fields.map((f) => [f, f === "title" ? "" : f === "record_refs" ? [] : undefined]));
+    const placeholder = { ...rest, ...blank, locked: true } as unknown as T;
+    this._unopened.set(placeholder, sealed);
+    return placeholder;
+  }
+
+  // Opens the text the snapshot kept sealed, once this device has the
+  // workspace's keys, and saves again: sealed, if the snapshot was plain.
+  openSaved(): Promise<void> {
+    this._opening ??= this.runOpenSaved().finally(() => { this._opening = null; });
+    return this._opening;
+  }
+
+  private async runOpenSaved() {
+    const generation = this._generation;
+    const keys = keysFor(this);
+    try {
+      await keys.ready();
+    } catch {
+      return;
+    }
+    if (this.stale(generation)) return;
+    const days = () => [...(this.today ? [{ events: this.today.events }] : []), ...[...this.calendars.values()].flatMap((c) => c.days)];
+    const pages = [...this.pages.values()].filter((p) => this._unopened.has(p));
+    const events = [...new Set(days().flatMap((d) => d.events).filter((e) => this._unopened.has(e)))];
+    const entries = this.outbox.filter((e) => e.sealed);
+    const sealed: [object, Sealable, SavedSeal][] = [
+      ...pages.map((p): [object, Sealable, SavedSeal] => [p, "pages", this._unopened.get(p)!]),
+      ...events.map((e): [object, Sealable, SavedSeal] => [e, "calendar_events", this._unopened.get(e)!]),
+      ...entries.map((e): [object, Sealable, SavedSeal] => [e, e.kind.startsWith("page.") ? "pages" : "calendar_events", e.sealed!])
+    ];
+    const opened = await Promise.all(sealed.map(([, collection, form]) =>
+      keys.open({ id: form.id, extension_id: CORE, collection, created_at: "", updated_at: "", ciphertext: form.ciphertext, key_version: form.key_version })
+        .then((row) => row.data ?? null, () => null)));
+    if (this.stale(generation)) return;
+    const openedEvents = new Map<object, CalendarEvent>();
+    sealed.forEach(([record, , form], i) => {
+      const text = opened[i];
+      if (!text) return;
+      this._unopened.delete(record);
+      if (pages.includes(record as Page)) {
+        const page = record as Page;
+        if (this.pages.get(page.id) !== page) return;
+        const { locked: _locked, ...rest } = page;
+        this.pages.set(page.id, { ...rest, title: String(text.title ?? ""), body: form.loaded ? String(text.body ?? "") : undefined });
+      } else if (entries.includes(record as Entry)) {
+        joinEntry(record as Entry, text);
+      } else {
+        const { locked: _locked, ...rest } = record as CalendarEvent;
+        openedEvents.set(record, { ...rest, ...text } as CalendarEvent);
+      }
+    });
+    if (openedEvents.size) {
+      const swap = (list: CalendarEvent[]) => list.map((e) => openedEvents.get(e) ?? e);
+      if (this.today) this.today = { ...this.today, events: swap(this.today.events) };
+      for (const calendar of this.calendars.values()) for (const day of calendar.days) day.events = swap(day.events);
+    }
+    this.changed();
+    await this.snapshot();
+  }
+
   clearRecords() {
+    this.ai.clear();
     this.today = null;
     this.outbox = [];
     this.adopted.clear();
     this.calendars.clear();
+    this._unopened = new Map();
+    this._savedSeq = ++this._saveSeq;
     for (const map of [this.tasks, this.projects, this.pages, this.routines, this.focusSessions, this.notifications] as Map<string, unknown>[]) map.clear();
     this.write("snapshot", null);
   }
@@ -1785,6 +2157,50 @@ function placeEvent(days: { date: string; events: CalendarEvent[] }[], event: Ca
       day.events = [...day.events, event].sort((a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime());
     }
   }
+}
+
+// A command of the desktop app's Rust side (src-tauri/src/session_token.rs).
+async function keychain<T = void>(command: string, args?: Record<string, unknown>): Promise<T> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<T>(command, args);
+}
+
+function pick(record: object, fields: readonly string[]) {
+  return Object.fromEntries(fields.filter((f) => f in record).map((f) => [f, (record as Record<string, unknown>)[f]]));
+}
+
+function withoutText<T extends object>(record: T, fields: readonly string[]) {
+  const rest = { ...record } as Record<string, unknown>;
+  for (const f of fields) delete rest[f];
+  delete rest.locked;
+  return rest;
+}
+
+// The text a queued write carries, which is kept sealed at rest while its
+// collection is encrypted, and the entry without it. Null for a write
+// with no text, or with text that is never encrypted.
+function splitEntry(entry: Entry): { collection: Sealable; text: Record<string, unknown>; rest: object } | null {
+  if (entry.kind === "page.create") {
+    const { title, body, ...rest } = entry;
+    return { collection: "pages", text: { title, body }, rest };
+  }
+  if (entry.kind !== "page.update" && entry.kind !== "event.create" && !(entry.kind === "event.update" && !entry.external)) return null;
+  const page = entry.kind === "page.update";
+  const attrs = pick(entry.attrs, page ? PAGE_FIELDS : EVENT_FIELDS);
+  const base = page && entry.base_body != null ? { base_body: entry.base_body } : {};
+  if (!Object.keys(attrs).length && !("base_body" in base)) return null;
+  const { base_body: _base, ...rest } = entry as Entry & { base_body?: string };
+  return { collection: page ? "pages" : "calendar_events", text: { attrs, ...base }, rest: { ...rest, attrs: withoutText(entry.attrs, page ? PAGE_FIELDS : EVENT_FIELDS) } };
+}
+
+// Puts back the text splitEntry took out of `entry`.
+function joinEntry(entry: Entry, text: Record<string, unknown>) {
+  if (entry.kind === "page.create") Object.assign(entry, text);
+  else if ("attrs" in entry) {
+    entry.attrs = { ...entry.attrs, ...(text.attrs as object) };
+    if (entry.kind === "page.update" && typeof text.base_body === "string") entry.base_body = text.base_body;
+  }
+  delete entry.sealed;
 }
 
 function byPosition(a: { position?: number; created_at?: string }, b: { position?: number; created_at?: string }) {

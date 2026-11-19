@@ -1,0 +1,155 @@
+{
+  "method": "GET",
+  "path": "/identity_key",
+  "status": 200,
+  "request": null,
+  "response": {
+    "identity_id": "00000000-0000-4000-8000-000000000008",
+    "keys": [
+      {
+        "id": "00000000-0000-4000-8000-000000000007",
+        "identity_id": "00000000-0000-4000-8000-000000000008",
+        "version": 1,
+        "encryption_public_key": "fake-encryption-public-key",
+        "signing_public_key": "fake-signing-public-key",
+        "recovery_public_key": "fake-recovery-public-key",
+        "self_signature": "fake-self-signature",
+        "rotation_signature": null,
+        "recovery_check": "fake-recovery-check",
+        "retired_at": null
+      }
+    ],
+    "grant": {
+      "id": "00000000-0000-4000-8000-000000000082",
+      "identity_key_id": "00000000-0000-4000-8000-000000000007",
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "ephemeral_public_key": "fake-ephemeral-public-key",
+      "wrapped_key": "fake-wrapped-key",
+      "wrapped_signing_key": "fake-wrapped-signing-key",
+      "certificate": "fake-certificate"
+    },
+    "recovery_grant": {
+      "id": "00000000-0000-4000-8000-000000000083",
+      "identity_key_id": "00000000-0000-4000-8000-000000000007",
+      "session_id": null,
+      "ephemeral_public_key": "fake-ephemeral-public-key",
+      "wrapped_key": "fake-wrapped-key",
+      "wrapped_signing_key": "fake-wrapped-signing-key",
+      "certificate": null
+    },
+    "devices": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "kind": "device",
+        "name": "Desktop",
+        "user_agent": null,
+        "public_key": "fake-public-key",
+        "created_at": "2026-11-12T00:00:00.000Z",
+        "last_used_at": "2026-11-12T00:00:00.000Z",
+        "current": true,
+        "approved": true,
+        "signing": true,
+        "certificate": "fake-certificate"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "kind": "device",
+        "name": "Laptop",
+        "user_agent": null,
+        "public_key": "fake-public-key",
+        "created_at": "2026-11-12T00:00:00.000Z",
+        "last_used_at": "2026-11-12T00:00:00.000Z",
+        "current": false,
+        "approved": true,
+        "signing": false,
+        "certificate": "fake-certificate"
+      }
+    ],
+    "members": [
+      {
+        "identity_id": "00000000-0000-4000-8000-000000000080",
+        "name": "Ana",
+        "email_address": "ana@example.com",
+        "keys": [
+          {
+            "id": "00000000-0000-4000-8000-000000000011",
+            "identity_id": "00000000-0000-4000-8000-000000000080",
+            "version": 1,
+            "encryption_public_key": "fake-encryption-public-key",
+            "signing_public_key": "fake-signing-public-key",
+            "recovery_public_key": "fake-recovery-public-key",
+            "self_signature": "fake-self-signature",
+            "rotation_signature": null,
+            "recovery_check": "fake-recovery-check",
+            "retired_at": null
+          }
+        ],
+        "signatures": [
+          {
+            "signer_id": "00000000-0000-4000-8000-000000000007",
+            "subject_id": "00000000-0000-4000-8000-000000000011",
+            "signature": "fake-signature"
+          }
+        ]
+      },
+      {
+        "identity_id": "00000000-0000-4000-8000-000000000081",
+        "name": "Bo",
+        "email_address": "bo@example.com",
+        "keys": [
+          {
+            "id": "00000000-0000-4000-8000-000000000073",
+            "identity_id": "00000000-0000-4000-8000-000000000081",
+            "version": 1,
+            "encryption_public_key": "fake-encryption-public-key",
+            "signing_public_key": "fake-signing-public-key",
+            "recovery_public_key": "fake-recovery-public-key",
+            "self_signature": "fake-self-signature",
+            "rotation_signature": null,
+            "recovery_check": "fake-recovery-check",
+            "retired_at": null
+          }
+        ],
+        "signatures": []
+      }
+    ],
+    "collection_keys": [
+      {
+        "id": "00000000-0000-4000-8000-000000000078",
+        "identity_key_id": "00000000-0000-4000-8000-000000000007",
+        "account_id": "00000000-0000-4000-8000-000000000003",
+        "extension_id": "aquamarine",
+        "collection": "calendar_events",
+        "key_version": 1,
+        "ephemeral_public_key": "fake-ephemeral-public-key",
+        "wrapped_key": "fake-wrapped-key",
+        "signer_id": "00000000-0000-4000-8000-000000000007",
+        "signature": "fake-signature"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000079",
+        "identity_key_id": "00000000-0000-4000-8000-000000000007",
+        "account_id": "00000000-0000-4000-8000-000000000003",
+        "extension_id": "aquamarine",
+        "collection": "pages",
+        "key_version": 1,
+        "ephemeral_public_key": "fake-ephemeral-public-key",
+        "wrapped_key": "fake-wrapped-key",
+        "signer_id": "00000000-0000-4000-8000-000000000007",
+        "signature": "fake-signature"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000076",
+        "identity_key_id": "00000000-0000-4000-8000-000000000007",
+        "account_id": "00000000-0000-4000-8000-000000000003",
+        "extension_id": "recipes",
+        "collection": "recipes",
+        "key_version": 1,
+        "ephemeral_public_key": "fake-ephemeral-public-key",
+        "wrapped_key": "fake-wrapped-key",
+        "signer_id": "00000000-0000-4000-8000-000000000007",
+        "signature": "fake-signature"
+      }
+    ]
+  }
+}

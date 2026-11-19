@@ -1,0 +1,35 @@
+{
+  "method": "POST",
+  "path": "/settings/devices",
+  "status": 201,
+  "request": {
+    "name": "Raycast",
+    "scopes": [
+      "read:tasks",
+      "write:tasks"
+    ]
+  },
+  "response": {
+    "id": "00000000-0000-4000-8000-000000000046",
+    "kind": "device",
+    "name": "Raycast",
+    "user_agent": "curl/8.15.0",
+    "ip_address": "127.0.0.1",
+    "last_used_at": null,
+    "last_used_ip": null,
+    "created_at": "2026-11-12T00:00:00.000Z",
+    "expires_at": null,
+    "scopes": [
+      "read:tasks",
+      "write:tasks"
+    ],
+    "extension_id": null,
+    "public_key": null,
+    "token_certificate": null,
+    "token_signer_id": null,
+    "current": false,
+    "carries_keys": false,
+    "collection_keys": [],
+    "token": "fake-token"
+  }
+}

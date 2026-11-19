@@ -87,6 +87,8 @@ export function validateManifest(raw: unknown, appVersion = APP_VERSION): Manife
   for (const [key, value] of Object.entries(collections)) {
     if (!NAME.test(key)) throw new Error(`manifest.json collection "${key}" must be lowercase letters, digits and underscores`);
     if (!value || typeof value.schema !== "object") throw new Error(`manifest.json collection "${key}" needs a schema`);
+    const properties = (value.schema as { properties?: unknown } | null)?.properties;
+    if (properties && typeof properties === "object" && Object.hasOwn(properties, "tags")) throw new Error(`manifest.json collection "${key}" must not declare tags, which every record has`);
   }
   const tools = (m.tools ?? []) as Manifest["tools"];
   if (!Array.isArray(tools)) throw new Error('manifest.json "tools" must be a list');

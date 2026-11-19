@@ -1,0 +1,31 @@
+{
+  "method": "GET",
+  "path": "/pages/00000000-0000-4000-8000-000000000026/publication",
+  "status": 200,
+  "request": null,
+  "response": {
+    "path": "/p/ideas-fake",
+    "domain": null,
+    "live": true,
+    "stale": false,
+    "published_at": "2026-11-12T00:00:00.000Z",
+    "id": "00000000-0000-4000-8000-000000000030",
+    "slug": "ideas-fake",
+    "author_name": "Kim",
+    "display": {
+      "badge": true,
+      "author": true,
+      "counts": false,
+      "edited": true,
+      "outline": true,
+      "published": true,
+      "properties": false
+    },
+    "edited_at": "2026-11-12T00:00:00.000Z",
+    "taken_down_at": null,
+    "takedown_reason": null,
+    "expires_at": null,
+    "domain_id": null,
+    "password": false
+  }
+}

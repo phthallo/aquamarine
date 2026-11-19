@@ -1,0 +1,21 @@
+{
+  "method": "POST",
+  "path": "/identity_key/signatures",
+  "status": 201,
+  "request": {
+    "signatures": [
+      {
+        "subject_id": "00000000-0000-4000-8000-000000000011",
+        "signature": "fake-signature"
+      }
+    ]
+  },
+  "response": [
+    {
+      "id": "00000000-0000-4000-8000-000000000012",
+      "signer_id": "00000000-0000-4000-8000-000000000007",
+      "subject_id": "00000000-0000-4000-8000-000000000011",
+      "signature": "fake-signature"
+    }
+  ]
+}

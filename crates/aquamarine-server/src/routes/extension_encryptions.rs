@@ -1,0 +1,1002 @@
+//! `PUT /extensions/:extension_id/encryption/:collection` and
+//! `GET /extensions/aquamarine/encryption/:collection/records`
+//! (`Api::V1::ExtensionEncryptionsController`).
+//!
+//! The PUT moves a collection to a new key: the first time from plain
+//! records to end-to-end encryption, after that a re-key. The device sends
+//! every record encrypted under the new key with the `updated_at` it read,
+//! and the new key wrapped for every key holder that keeps access. In one
+//! transaction the server checks nothing changed since, stores the
+//! ciphertext as sent, drops the old key versions and signs out the
+//! sessions in `revoke_session_ids`. `aquamarine` is the built-in install
+//! whose collections are the workspace's pages and its own calendar events.
+use std::collections::HashMap;
+
+use aquamarine_core::crypto;
+use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, State};
+use axum::http::StatusCode;
+use axum::http::request::Parts;
+use axum::routing::{get, put};
+use axum::{Json, Router};
+use chrono::{DateTime, NaiveDateTime};
+use serde_json::{Map, Value, json};
+use sqlx::{PgConnection, PgPool, Row};
+use uuid::Uuid;
+
+use super::extensions::{self, CORE, Install};
+use super::keys::{self, Grants, refuse};
+use crate::auth::{Controller, Ctx, Rule};
+use crate::changes::Changes;
+use crate::params::{self, Params};
+use crate::{ApiError, AppState, preferences, time};
+
+pub struct ExtensionEncryptionsController;
+
+impl Controller for ExtensionEncryptionsController {
+    const PATH: &'static str = "extension_encryptions";
+    const READ: Rule = Rule::Refused;
+    const WRITE: Rule = Rule::Refused;
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/extensions/aquamarine/encryption/pages/attached",
+            get(core_attached),
+        )
+        .route(
+            "/extensions/aquamarine/encryption/{collection}/records",
+            get(core_records),
+        )
+        .route(
+            "/extensions/{extension_id}/encryption/{collection}",
+            put(update).layer(DefaultBodyLimit::max(MAX_BODY_BYTES)),
+        )
+}
+
+/// Rails takes a body of any size; this server holds one in memory, and a
+/// re-key carries every record of the collection.
+const MAX_BODY_BYTES: usize = 256 * 1024 * 1024;
+const PAGE: i64 = 500;
+/// `SealedRows::BATCH` and `MAX_STAMPS`.
+const BATCH: usize = 100;
+const MAX_STAMPS: i64 = 20_000;
+/// `ExtensionRecord::MAX_CIPHERTEXT_BYTES` and `Sealed::MAX_CIPHERTEXT_BYTES`.
+const RECORD_MAX_CIPHERTEXT_BYTES: usize = 256 * 1024 * 4 / 3 + 64;
+const SEALED_MAX_CIPHERTEXT_BYTES: usize = 8 * 1024 * 1024;
+
+/// A collection of the core install (`ExtensionInstall::CORE_COLLECTIONS`
+/// and `CORE_TOOLS`) with the fields `Sealed` seals.
+struct Core {
+    table: &'static str,
+    record_type: &'static str,
+    fields: &'static [&'static str],
+    /// Narrows the table to the rows the collection holds.
+    scope: &'static str,
+    tools: &'static [&'static str],
+}
+
+const PAGES: Core = Core {
+    table: "pages",
+    record_type: "Page",
+    fields: &["title", "body"],
+    scope: "",
+    tools: &[
+        "notes_get",
+        "notes_create",
+        "notes_update",
+        "notes_list",
+        "search",
+    ],
+};
+
+/// Events from Google stay plain.
+const EVENTS: Core = Core {
+    table: "calendar_events",
+    record_type: "CalendarEvent",
+    fields: &["title", "location", "meeting_url", "record_refs"],
+    scope: " AND source = 'aquamarine'",
+    tools: &[
+        "events_list",
+        "events_create",
+        "events_update",
+        "events_delete",
+    ],
+};
+
+fn core(collection: &str) -> Option<&'static Core> {
+    match collection {
+        "pages" => Some(&PAGES),
+        "calendar_events" => Some(&EVENTS),
+        _ => None,
+    }
+}
+
+fn conflict() -> ApiError {
+    ApiError::new(
+        StatusCode::CONFLICT,
+        "records changed since they were read; read them again and retry",
+    )
+}
+
+/// Ruby's `to_i` on a parameter.
+fn to_i(value: Option<&Value>) -> i64 {
+    match value {
+        Some(value @ (Value::Number(_) | Value::String(_))) => preferences::integer(value),
+        _ => 0,
+    }
+}
+
+/// `Time#iso8601(3)` in UTC, as the device echoes it back.
+fn millis(at: NaiveDateTime) -> String {
+    at.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+}
+
+/// `Time.iso8601(text)` truncated to the millisecond, or `None` where Ruby
+/// raises.
+fn parse_millis(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let at = DateTime::parse_from_rfc3339(text)
+        .map(|t| t.naive_utc())
+        .or_else(|_| NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%S%.f"))
+        .ok()?;
+    Some(at.and_utc().timestamp_millis())
+}
+
+/// `ExtensionInstall.core_for`: the workspace's built-in install, made on
+/// first use with the encryption its stored keys name.
+async fn core_for(pool: &PgPool, account: Uuid) -> Result<Install, ApiError> {
+    let mut conn = pool.acquire().await?;
+    if let Some(install) = extensions::find(&mut conn, account, CORE).await? {
+        return Ok(install);
+    }
+    let encrypted = extensions::restored_encryption(&mut conn, account, CORE).await?;
+    let schema = json!({ "schema": { "type": "object" } });
+    let declaration = json!({
+        "collections": { "pages": schema, "calendar_events": schema },
+        "tools": [],
+    });
+    sqlx::query(
+        "INSERT INTO extension_installs (account_id, extension_id, name, version, declaration, \
+         encrypted_collections, created_at, updated_at) VALUES ($1, $2, 'Aquamarine', '1.0.0', $3, $4, $5, $5) \
+         ON CONFLICT (account_id, extension_id) DO NOTHING",
+    )
+    .bind(account)
+    .bind(CORE)
+    .bind(&declaration)
+    .bind(&encrypted)
+    .bind(time::now())
+    .execute(&mut *conn)
+    .await?;
+    extensions::find(&mut conn, account, CORE)
+        .await?
+        .ok_or_else(|| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error"))
+}
+
+/// `GET /extensions/aquamarine/encryption/:collection/records`: every page
+/// or app calendar event as moving to a new key reads extension records,
+/// the sealed fields as `data` when plain, else the ciphertext. `stamps`
+/// and `ids` work as they do for records.
+async fn core_records(
+    ctx: Ctx<ExtensionEncryptionsController>,
+    State(state): State<AppState>,
+    Path(collection): Path<String>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    let install = core_for(&state.pool, ctx.account.id).await?;
+    let core = core(&collection)
+        .filter(|_| install.collection(&collection))
+        .ok_or_else(ApiError::not_found)?;
+    let table = core.table;
+    let scope = core.scope;
+
+    if params.present("stamps") {
+        let rows = sqlx::query(&format!(
+            "SELECT id, updated_at FROM {table} WHERE account_id = $1{scope} \
+             AND ciphertext IS NOT NULL AND ciphertext <> '' ORDER BY id LIMIT {MAX_STAMPS}"
+        ))
+        .bind(ctx.account.id)
+        .fetch_all(&state.pool)
+        .await?;
+        let stamps = rows
+            .iter()
+            .map(|row| {
+                let at: NaiveDateTime = row.try_get("updated_at")?;
+                Ok(json!({
+                    "id": row.try_get::<Uuid, _>("id")?.to_string(),
+                    "updated_at": at.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string(),
+                }))
+            })
+            .collect::<Result<Vec<_>, sqlx::Error>>()?;
+        return Ok(Json(Value::Array(stamps)));
+    }
+
+    let columns = format!(
+        "id, updated_at, ciphertext, key_version, {}",
+        core.fields.join(", ")
+    );
+    let rows = if params.has("ids") {
+        let text = params.text("ids");
+        let ids: Vec<Uuid> = text
+            .split(',')
+            .filter(|id| super::extension_records::uuid_text(id))
+            .take(BATCH)
+            .filter_map(|id| Uuid::parse_str(id).ok())
+            .collect();
+        sqlx::query(&format!(
+            "SELECT {columns} FROM {table} WHERE account_id = $1{scope} AND id = ANY($2) ORDER BY id"
+        ))
+        .bind(ctx.account.id)
+        .bind(&ids)
+        .fetch_all(&state.pool)
+        .await?
+    } else {
+        let offset = to_i(params.get("offset")).max(0);
+        sqlx::query(&format!(
+            "SELECT {columns} FROM {table} WHERE account_id = $1{scope} ORDER BY id LIMIT {PAGE} OFFSET $2"
+        ))
+        .bind(ctx.account.id)
+        .bind(offset)
+        .fetch_all(&state.pool)
+        .await?
+    };
+
+    let mut out = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let updated_at: NaiveDateTime = row.try_get("updated_at")?;
+        let ciphertext: Option<String> = row.try_get("ciphertext")?;
+        let mut fields = Map::new();
+        for field in core.fields {
+            fields.insert(
+                (*field).to_string(),
+                json!(row.try_get::<Option<String>, _>(*field)?),
+            );
+        }
+        let mut item = json!({
+            "id": row.try_get::<Uuid, _>("id")?.to_string(),
+            "updated_at": millis(updated_at),
+        });
+        if ciphertext.as_deref().is_some_and(|c| !params::blank(c)) {
+            item["ciphertext"] = json!(ciphertext);
+            item["key_version"] = json!(row.try_get::<Option<i32>, _>("key_version")?);
+            // A field sealed before it joined the sealed ones (a page's
+            // title) is still plain; the device adds it to what it
+            // re-encrypts.
+            fields.retain(|_, v| v.as_str().is_some_and(|s| !s.is_empty()));
+            if !fields.is_empty() {
+                item["data"] = Value::Object(fields);
+            }
+        } else {
+            item["data"] = Value::Object(fields);
+        }
+        out.push(item);
+    }
+    Ok(Json(Value::Array(out)))
+}
+
+/// The `:extension_id` and `:collection` of the PUT, with the route
+/// constraint checked before authentication as Rails' router does.
+struct Target {
+    extension_id: String,
+    collection: String,
+}
+
+impl FromRequestParts<AppState> for Target {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        let Path((extension_id, collection)) =
+            Path::<(String, String)>::from_request_parts(parts, state)
+                .await
+                .map_err(|_| ApiError::not_found())?;
+        if !extensions::routable(&extension_id) {
+            return Err(ApiError::not_found());
+        }
+        Ok(Self {
+            extension_id,
+            collection,
+        })
+    }
+}
+
+/// A member whose account key held the old key, or who gets the first.
+struct Person {
+    key_id: Uuid,
+    name: String,
+}
+
+/// A member's key token that held the old key.
+struct Token {
+    id: Uuid,
+    name: Option<String>,
+}
+
+/// The workspace members' identities, for `account.users`.
+const MEMBER_IDENTITIES: &str = "SELECT u.identity_id FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.account_id = $1";
+
+/// Names as `identity.user&.name || identity.email_address`.
+const PERSON_COLUMNS: &str = "k.id, COALESCE(u.name, i.email_address) AS name FROM identity_keys k \
+    JOIN identities i ON i.id = k.identity_id LEFT JOIN users u ON u.identity_id = i.id";
+
+fn people(rows: &[sqlx::postgres::PgRow]) -> Result<Vec<Person>, sqlx::Error> {
+    rows.iter()
+        .map(|row| {
+            Ok(Person {
+                key_id: row.try_get("id")?,
+                name: row.try_get("name")?,
+            })
+        })
+        .collect()
+}
+
+/// `previous_people`: members whose current account key held `version`.
+async fn previous_people(
+    conn: &mut PgConnection,
+    account: Uuid,
+    extension_id: &str,
+    collection: &str,
+    version: i32,
+) -> Result<Vec<Person>, ApiError> {
+    let rows = sqlx::query(&format!(
+        "SELECT {PERSON_COLUMNS} WHERE k.retired_at IS NULL AND k.identity_id IN ({MEMBER_IDENTITIES}) \
+         AND k.id IN (SELECT identity_key_id FROM collection_keys WHERE account_id = $1 \
+         AND extension_id = $2 AND collection = $3 AND key_version = $4) ORDER BY k.created_at"
+    ))
+    .bind(account)
+    .bind(extension_id)
+    .bind(collection)
+    .bind(version)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(people(&rows)?)
+}
+
+/// `everyone`: every member's current account key; refused while a member
+/// has none.
+async fn everyone(conn: &mut PgConnection, account: Uuid) -> Result<Vec<Person>, ApiError> {
+    let lacking: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT u.name FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.account_id = $1 \
+         AND NOT EXISTS (SELECT 1 FROM identity_keys k WHERE k.identity_id = u.identity_id \
+         AND k.retired_at IS NULL) ORDER BY m.created_at",
+    )
+    .bind(account)
+    .fetch_all(&mut *conn)
+    .await?;
+    if !lacking.is_empty() {
+        let names: Vec<String> = lacking.into_iter().map(Option::unwrap_or_default).collect();
+        return Err(refuse(format!(
+            "{} must set up an account key before this workspace can encrypt",
+            names.join(", ")
+        )));
+    }
+    let rows = sqlx::query(&format!(
+        "SELECT {PERSON_COLUMNS} WHERE k.retired_at IS NULL AND k.identity_id IN ({MEMBER_IDENTITIES}) \
+         ORDER BY k.created_at"
+    ))
+    .bind(account)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(people(&rows)?)
+}
+
+/// `previous_tokens`: members' key tokens that held `version`, less the
+/// revoked ones. A token from before certificates is left out: the device
+/// re-keying cannot tell it from one the server added.
+async fn previous_tokens(
+    conn: &mut PgConnection,
+    account: Uuid,
+    extension_id: &str,
+    collection: &str,
+    version: i32,
+    revoked: &[Uuid],
+) -> Result<Vec<Token>, ApiError> {
+    let rows = sqlx::query(&format!(
+        "SELECT s.id, s.name FROM sessions s WHERE s.identity_id IN ({MEMBER_IDENTITIES}) \
+         AND s.secret_digest IS NOT NULL AND s.public_key IS NOT NULL AND s.token_certificate IS NOT NULL \
+         AND s.id IN (SELECT session_id FROM collection_keys WHERE account_id = $1 \
+         AND extension_id = $2 AND collection = $3 AND key_version = $4) \
+         AND NOT (s.id = ANY($5)) ORDER BY s.created_at"
+    ))
+    .bind(account)
+    .bind(extension_id)
+    .bind(collection)
+    .bind(version)
+    .bind(revoked)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|row| {
+            Ok(Token {
+                id: row.try_get("id")?,
+                name: row.try_get("name")?,
+            })
+        })
+        .collect::<Result<_, sqlx::Error>>()?)
+}
+
+/// `PUT /extensions/:extension_id/encryption/:collection`.
+async fn update(
+    target: Target,
+    ctx: Ctx<ExtensionEncryptionsController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    let Target {
+        extension_id,
+        collection,
+    } = target;
+    let account = ctx.account.id;
+    let install = if extension_id == CORE {
+        core_for(&state.pool, account).await?
+    } else {
+        let mut conn = state.pool.acquire().await?;
+        extensions::find(&mut conn, account, &extension_id)
+            .await?
+            .ok_or_else(ApiError::not_found)?
+    };
+    if !install.collection(&collection) {
+        return Err(ApiError::not_found());
+    }
+
+    let mut tx = state.pool.begin().await?;
+    // Adding a member takes the same lock, so no member joins between this
+    // check and the commit.
+    sqlx::query("SELECT id FROM accounts WHERE id = $1 FOR UPDATE")
+        .bind(account)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("SELECT id FROM extension_installs WHERE id = $1 FOR UPDATE")
+        .bind(install.id)
+        .execute(&mut *tx)
+        .await?;
+    let install = extensions::find(&mut tx, account, &extension_id)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    let current = install
+        .key_version(&collection)
+        .filter(|v| !v.is_null())
+        .map(preferences::integer);
+
+    let identity = ctx.session.identity_id;
+    let mine = keys::current_key(&mut tx, identity).await?;
+    let full = match &mine {
+        Some(key) => keys::full_grant(&mut tx, key.id, ctx.session.id).await?,
+        None => false,
+    };
+    let Some(mine) = mine.filter(|_| full) else {
+        return Err(refuse(
+            "only a desktop device that holds the whole account key can change a collection's encryption",
+        ));
+    };
+    let version = current.unwrap_or(0) + 1;
+    if to_i(params.get("key_version")) != version {
+        return Err(refuse(format!("key version must be {version}")));
+    }
+    let version_column =
+        i32::try_from(version).map_err(|_| refuse(format!("key version must be {version}")))?;
+    if let Some(current) = current
+        && !keys::holds(
+            &mut tx,
+            ctx.session.id,
+            identity,
+            account,
+            &extension_id,
+            &collection,
+            current,
+        )
+        .await?
+    {
+        return Err(refuse(
+            "only a device that holds the current key can move the collection to a new one",
+        ));
+    }
+
+    let asked: Vec<Uuid> = keys::array(params.get("revoke_session_ids"))
+        .iter()
+        .filter_map(|v| keys::uuid_of(Some(v)))
+        .collect();
+    let revoked: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM sessions WHERE identity_id = $1 AND id = ANY($2)")
+            .bind(identity)
+            .bind(&asked)
+            .fetch_all(&mut *tx)
+            .await?;
+    if revoked.contains(&ctx.session.id) {
+        return Err(refuse(
+            "the session making this change cannot revoke itself",
+        ));
+    }
+    // Turning encryption on gives every member the key; a re-key keeps
+    // everyone who held the old one, except revoked tokens.
+    let (people, tokens) = match current {
+        Some(current) => {
+            let current = i32::try_from(current).unwrap_or(i32::MAX);
+            (
+                previous_people(&mut tx, account, &extension_id, &collection, current).await?,
+                previous_tokens(
+                    &mut tx,
+                    account,
+                    &extension_id,
+                    &collection,
+                    current,
+                    &revoked,
+                )
+                .await?,
+            )
+        }
+        None => (everyone(&mut tx, account).await?, Vec::new()),
+    };
+
+    sqlx::query(
+        "UPDATE extension_installs SET encrypted_collections = encrypted_collections || \
+         jsonb_build_object($2::text, $3::integer), updated_at = $4 WHERE id = $1",
+    )
+    .bind(install.id)
+    .bind(&collection)
+    .bind(version_column)
+    .bind(time::now())
+    .execute(&mut *tx)
+    .await?;
+
+    // Another member's token gets the new key only if it held the old one.
+    let token_ids: Vec<Uuid> = tokens.iter().map(|t| t.id).collect();
+    let raws = keys::array(Some(params.require("grants")?));
+    let grants = Grants {
+        account,
+        identity,
+        granter: None,
+        signer: Some(&mine),
+        tokens: &token_ids,
+    }
+    .add(&mut tx, &raws)
+    .await?;
+    let missing: Vec<String> = people
+        .iter()
+        .filter(|p| !grants.iter().any(|g| g.identity_key_id == Some(p.key_id)))
+        .map(|p| p.name.clone())
+        .chain(
+            tokens
+                .iter()
+                .filter(|t| !grants.iter().any(|g| g.session_id == Some(t.id)))
+                .map(|t| t.name.clone().unwrap_or_else(|| "a token".into())),
+        )
+        .collect();
+    if !missing.is_empty() {
+        return Err(refuse(format!(
+            "the new key must be wrapped for {} too",
+            missing.join(", ")
+        )));
+    }
+    if !grants.iter().any(|g| g.identity_key_id == Some(mine.id)) {
+        return Err(refuse("the new key must be wrapped for your account key"));
+    }
+
+    let mut changes = Changes::new(account);
+    rewrite_records(
+        &mut tx,
+        account,
+        &install,
+        &collection,
+        version_column,
+        &params,
+        &mut changes,
+    )
+    .await?;
+    if version == 1 {
+        redact_ai_history(&mut tx, account, &install, &collection).await?;
+    }
+    if install.core() && collection == PAGES.table {
+        rewrite_attached(&mut tx, account, version_column, &params).await?;
+    }
+    sqlx::query(
+        "DELETE FROM collection_keys WHERE account_id = $1 AND extension_id = $2 \
+         AND collection = $3 AND key_version < $4",
+    )
+    .bind(account)
+    .bind(&extension_id)
+    .bind(&collection)
+    .bind(version_column)
+    .execute(&mut *tx)
+    .await?;
+    // Grants and collection keys to these sessions go with them (foreign
+    // keys cascade, as `Session` `dependent: :delete_all` does).
+    sqlx::query("DELETE FROM sessions WHERE id = ANY($1)")
+        .bind(&revoked)
+        .execute(&mut *tx)
+        .await?;
+    let rekey: Value =
+        sqlx::query_scalar("SELECT collections_to_rekey FROM accounts WHERE id = $1")
+            .bind(account)
+            .fetch_one(&mut *tx)
+            .await?;
+    let rekey: Vec<Value> = match rekey {
+        Value::Array(items) => items
+            .into_iter()
+            .filter(|item| {
+                !(item.get("extension_id").and_then(Value::as_str) == Some(extension_id.as_str())
+                    && item.get("collection").and_then(Value::as_str) == Some(collection.as_str()))
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    sqlx::query("UPDATE accounts SET collections_to_rekey = $2 WHERE id = $1")
+        .bind(account)
+        .bind(Value::Array(rekey))
+        .execute(&mut *tx)
+        .await?;
+    let install = extensions::find(&mut tx, account, &extension_id)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(Json(install.json(ctx.zone)))
+}
+
+/// One stored record of the collection, locked for the move.
+struct Stored {
+    id: Uuid,
+    updated_at: NaiveDateTime,
+    /// A page whose body was plain text, whose links go with it.
+    had_body: bool,
+}
+
+/// `rewrite_records`: every record of the collection, as sent, read at the
+/// `updated_at` it still has, else 409. The ciphertext is stored as sent
+/// and the plain fields are blanked.
+async fn rewrite_records(
+    tx: &mut PgConnection,
+    account: Uuid,
+    install: &Install,
+    collection: &str,
+    version: i32,
+    params: &Params,
+    changes: &mut Changes,
+) -> Result<(), ApiError> {
+    let mut sent: HashMap<String, Map<String, Value>> = HashMap::new();
+    for raw in keys::array(params.get("records")) {
+        let Value::Object(raw) = raw else {
+            return Err(conflict());
+        };
+        let id = raw.get("id").map(params::to_s).unwrap_or_default();
+        sent.insert(id, raw);
+    }
+
+    let core = if install.core() {
+        core(collection)
+    } else {
+        None
+    };
+    let rows = match core {
+        Some(core) => {
+            let body = if core.table == "pages" {
+                "body <> ''"
+            } else {
+                "false"
+            };
+            sqlx::query(&format!(
+                "SELECT id, updated_at, {body} AS had_body FROM {} WHERE account_id = $1{} ORDER BY id FOR UPDATE",
+                core.table, core.scope
+            ))
+            .bind(account)
+            .fetch_all(&mut *tx)
+            .await?
+        }
+        None => sqlx::query(
+            "SELECT id, updated_at, false AS had_body FROM extension_records WHERE account_id = $1 \
+                 AND extension_id = $2 AND collection = $3 ORDER BY id FOR UPDATE",
+        )
+        .bind(account)
+        .bind(&install.extension_id)
+        .bind(collection)
+        .fetch_all(&mut *tx)
+        .await?,
+    };
+    let stored = rows
+        .iter()
+        .map(|row| {
+            Ok(Stored {
+                id: row.try_get("id")?,
+                updated_at: row.try_get("updated_at")?,
+                had_body: row.try_get("had_body")?,
+            })
+        })
+        .collect::<Result<Vec<_>, sqlx::Error>>()?;
+
+    let mut ids: Vec<String> = stored.iter().map(|r| r.id.to_string()).collect();
+    ids.sort();
+    let mut named: Vec<&String> = sent.keys().collect();
+    named.sort();
+    if ids.iter().ne(named.iter().copied()) {
+        return Err(conflict());
+    }
+    for record in &stored {
+        let raw = &sent[&record.id.to_string()];
+        let at = parse_millis(&raw.get("updated_at").map(params::to_s).unwrap_or_default())
+            .ok_or_else(conflict)?;
+        if at != record.updated_at.and_utc().timestamp_millis() {
+            return Err(conflict());
+        }
+    }
+
+    let now = time::now();
+    for record in &stored {
+        let ciphertext = sent[&record.id.to_string()]
+            .get("ciphertext")
+            .map(params::to_s)
+            .unwrap_or_default();
+        let (limit, too_large) = match core {
+            Some(_) => (
+                SEALED_MAX_CIPHERTEXT_BYTES,
+                "Ciphertext is larger than 8 MB",
+            ),
+            None => (
+                RECORD_MAX_CIPHERTEXT_BYTES,
+                "Ciphertext is larger than 256 KB",
+            ),
+        };
+        let mut errors = Vec::new();
+        if ciphertext.len() > limit {
+            errors.push(too_large.to_string());
+        } else if !crypto::well_formed(&ciphertext) {
+            errors.push("Ciphertext is not an encrypted value".to_string());
+        }
+        // An event whose ciphertext is blank is not sealed, so its title
+        // must be present.
+        if core.is_some_and(|c| c.table == "calendar_events") && params::blank(&ciphertext) {
+            errors.push("Title can't be blank".to_string());
+        }
+        if !errors.is_empty() {
+            return Err(params::invalid(&errors));
+        }
+        let (sql, record_type) = match core {
+            Some(core) if core.table == "pages" => (
+                "UPDATE pages SET title = '', body = '', record_refs = '{}', ciphertext = $2, \
+                 key_version = $3, updated_at = $4 WHERE id = $1",
+                core.record_type,
+            ),
+            Some(core) => (
+                "UPDATE calendar_events SET title = '', location = '', meeting_url = '', record_refs = '', \
+                 ciphertext = $2, key_version = $3, updated_at = $4 WHERE id = $1",
+                core.record_type,
+            ),
+            None => (
+                "UPDATE extension_records SET data = NULL, ciphertext = $2, key_version = $3, \
+                 updated_at = $4 WHERE id = $1",
+                "ExtensionRecord",
+            ),
+        };
+        sqlx::query(sql)
+            .bind(record.id)
+            .bind(&ciphertext)
+            .bind(version)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+        // `refresh_links`: a sealed page links nowhere the server can see.
+        if record.had_body {
+            sqlx::query("DELETE FROM page_links WHERE source_page_id = $1")
+                .bind(record.id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        changes.updated(record_type, record.id);
+    }
+    Ok(())
+}
+
+/// Rows sealed under the pages key beside the pages themselves: what each
+/// member did with a note suggestion, and the answers kept on notes.
+const ATTACHED: &[&str] = &["suggestion_decisions", "page_ai_comments"];
+const ATTACHED_MAX_CIPHERTEXT_BYTES: usize = 128 * 1024;
+
+fn attached_union(columns: &str) -> String {
+    ATTACHED
+        .iter()
+        .map(|t| format!("SELECT {columns} FROM {t} WHERE account_id = $1"))
+        .collect::<Vec<_>>()
+        .join(" UNION ALL ")
+}
+
+/// `GET /extensions/aquamarine/encryption/pages/attached`: every member's
+/// rows of `ATTACHED`, as `core_records` answers pages, for the device
+/// moving pages to a new key to re-seal them too.
+async fn core_attached(
+    ctx: Ctx<ExtensionEncryptionsController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    let offset = to_i(params.get("offset")).max(0);
+    let rows = sqlx::query(&format!(
+        "SELECT * FROM ({}) a ORDER BY id LIMIT {PAGE} OFFSET $2",
+        attached_union("id, updated_at, data, ciphertext, key_version")
+    ))
+    .bind(ctx.account.id)
+    .bind(offset)
+    .fetch_all(&state.pool)
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let ciphertext: Option<String> = row.try_get("ciphertext")?;
+        let mut item = json!({
+            "id": row.try_get::<Uuid, _>("id")?.to_string(),
+            "updated_at": millis(row.try_get("updated_at")?),
+        });
+        if ciphertext.as_deref().is_some_and(|c| !params::blank(c)) {
+            item["ciphertext"] = json!(ciphertext);
+            item["key_version"] = json!(row.try_get::<Option<i32>, _>("key_version")?);
+        } else {
+            // What a device seals for these rows is `{"data": ...}`.
+            item["data"] = json!({ "data": row.try_get::<Option<Value>, _>("data")? });
+        }
+        out.push(item);
+    }
+    Ok(Json(Value::Array(out)))
+}
+
+/// The `attached` rows of a pages re-key, each sealed under the new key:
+/// refused, like the pages, unless they are exactly the rows stored now
+/// with the `updated_at` the device read.
+async fn rewrite_attached(
+    tx: &mut PgConnection,
+    account: Uuid,
+    version: i32,
+    params: &Params,
+) -> Result<(), ApiError> {
+    let mut sent: HashMap<String, Map<String, Value>> = HashMap::new();
+    for raw in keys::array(params.get("attached")) {
+        let Value::Object(raw) = raw else {
+            return Err(conflict());
+        };
+        let id = raw.get("id").map(params::to_s).unwrap_or_default();
+        sent.insert(id, raw);
+    }
+    for table in ATTACHED {
+        sqlx::query(&format!(
+            "SELECT id FROM {table} WHERE account_id = $1 ORDER BY id FOR UPDATE"
+        ))
+        .bind(account)
+        .execute(&mut *tx)
+        .await?;
+    }
+    let rows = sqlx::query(&format!(
+        "SELECT * FROM ({}) a ORDER BY id",
+        attached_union("id, updated_at, tableoid::regclass::text AS source")
+    ))
+    .bind(account)
+    .fetch_all(&mut *tx)
+    .await?;
+    if rows.len() != sent.len() {
+        return Err(conflict());
+    }
+    let now = time::now();
+    for row in &rows {
+        let id: Uuid = row.try_get("id")?;
+        let at: NaiveDateTime = row.try_get("updated_at")?;
+        let source: String = row.try_get("source")?;
+        let raw = sent.get(&id.to_string()).ok_or_else(conflict)?;
+        let read = parse_millis(&raw.get("updated_at").map(params::to_s).unwrap_or_default())
+            .ok_or_else(conflict)?;
+        if read != at.and_utc().timestamp_millis() {
+            return Err(conflict());
+        }
+        let ciphertext = raw.get("ciphertext").map(params::to_s).unwrap_or_default();
+        if ciphertext.len() > ATTACHED_MAX_CIPHERTEXT_BYTES || !crypto::well_formed(&ciphertext) {
+            return Err(params::invalid(&[
+                "Ciphertext is not an encrypted value".into()
+            ]));
+        }
+        let table = ATTACHED
+            .iter()
+            .find(|t| **t == source)
+            .ok_or_else(conflict)?;
+        sqlx::query(&format!(
+            "UPDATE {table} SET data = NULL, ciphertext = $2, key_version = $3, updated_at = $4 \
+             WHERE id = $1"
+        ))
+        .bind(id)
+        .bind(&ciphertext)
+        .bind(version)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
+}
+
+/// `ExtensionInstall#redact_ai_history`: earlier AI changes to a collection
+/// that is now end-to-end encrypted kept its data in their arguments,
+/// summary, result and undo snapshot, and a run that called one of its
+/// tools kept what they returned in its transcript.
+async fn redact_ai_history(
+    tx: &mut PgConnection,
+    account: Uuid,
+    install: &Install,
+    collection: &str,
+) -> Result<(), ApiError> {
+    let names: Vec<String> = match core(collection).filter(|_| install.core()) {
+        Some(core) => core.tools.iter().map(|t| (*t).to_string()).collect(),
+        None if install.core() => Vec::new(),
+        None => match install.declaration.get("tools") {
+            Some(Value::Array(tools)) => tools
+                .iter()
+                .filter(|t| t.get("collection").and_then(Value::as_str) == Some(collection))
+                .map(|t| extensions::tool_name(&install.extension_id, t))
+                .collect(),
+            _ => Vec::new(),
+        },
+    };
+    if names.is_empty() {
+        return Ok(());
+    }
+    let prefix = format!("{}_", install.extension_id.replace('-', "_"));
+    for name in &names {
+        let short = name.strip_prefix(&prefix).unwrap_or(name).replace('_', " ");
+        sqlx::query(
+            "UPDATE ai_actions SET arguments = CASE WHEN jsonb_typeof(arguments) = 'object' \
+             AND arguments ? 'id' THEN jsonb_build_object('id', arguments -> 'id') ELSE '{}'::jsonb END, \
+             result = NULL, undo = NULL, summary = $3 WHERE account_id = $1 AND tool = $2",
+        )
+        .bind(account)
+        .bind(name)
+        .bind(format!(
+            "{}: {short} (end-to-end encrypted record)",
+            install.name
+        ))
+        .execute(&mut *tx)
+        .await?;
+    }
+    // Every provider's transcript names a tool as a JSON string.
+    let patterns: Vec<String> = names
+        .iter()
+        .map(|name| format!("%{}%", like_escape(&Value::from(name.as_str()).to_string())))
+        .collect();
+    sqlx::query(
+        "UPDATE ai_runs SET transcript = '[]'::jsonb, question = NULL, reply = $3, updated_at = $4 \
+         WHERE account_id = $1 AND transcript::text LIKE ANY($2)",
+    )
+    .bind(account)
+    .bind(&patterns)
+    .bind(format!(
+        "Removed: this answer read {} records that are now end-to-end encrypted.",
+        install.name
+    ))
+    .bind(time::now())
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
+}
+
+/// `sanitize_sql_like`.
+fn like_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if matches!(c, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_compare_to_the_millisecond_as_ruby_prints_them() {
+        let at = parse_millis("2026-11-12T09:11:57.252Z");
+        assert_eq!(at, parse_millis("2026-11-12T09:11:57.252999Z"));
+        assert_eq!(at, parse_millis("2026-11-12T10:11:57.252+01:00"));
+        assert_ne!(at, parse_millis("2026-11-12T09:11:57.253Z"));
+        assert_eq!(parse_millis("yesterday"), None);
+        assert_eq!(parse_millis(""), None);
+    }
+
+    #[test]
+    fn like_patterns_match_tool_names_literally() {
+        assert_eq!(like_escape("\"notes_get\""), "\"notes\\_get\"");
+        assert_eq!(like_escape("100%"), "100\\%");
+    }
+}

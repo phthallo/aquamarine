@@ -1,0 +1,14 @@
+{
+  "method": "PATCH",
+  "path": "/settings/tags/00000000-0000-4000-8000-000000000055",
+  "status": 200,
+  "request": {
+    "color": "green"
+  },
+  "response": {
+    "id": "00000000-0000-4000-8000-000000000055",
+    "name": "garden",
+    "color": "green",
+    "uses": 3
+  }
+}

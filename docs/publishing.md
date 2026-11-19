@@ -69,10 +69,12 @@ The `Page` JSON gains `publication: { url, published_at, stale }`, where
 ## Rendering published pages
 
 Rails serves an HTML page at `/p/:slug` (default host) or `/:slug` (a
-verified custom domain). Markdown is turned into HTML in the browser by a
-second Vite entry, `clients/app/src/published.ts`, which imports the same
-`markdown.ts` and `theme.ts` as the app. That gives one renderer, not two
-that drift apart.
+verified custom domain). Rails sends a shell, and Markdown is turned into
+HTML in the browser by a second Vite entry,
+`clients/app/src/published.ts`, which imports the same `markdown.ts` and
+`theme.ts` as the app. The Rust server renders the page itself with
+`aquamarine-core`'s Markdown renderer and sends finished HTML with no
+script (`routes/published.rs`, `routes/published/page.rs`).
 
 The server never sends the raw snapshot. At view time it builds a
 **view body**:
@@ -93,13 +95,13 @@ The server never sends the raw snapshot. At view time it builds a
 - `%%…%%` and `<!-- … -->` are stripped at publish time, so they never
   reach the snapshot at all.
 
-The response embeds `{ view_body, title, look, display, author, edited_at,
-published_at, counts }` as JSON in a `type="application/json"` script tag. `published.ts`
-renders it. `<noscript>` shows the view body as escaped preformatted
-text. The meta description is the first 160 plain characters, plus
-Open Graph tags.
+Rails embeds `{ view_body, title, look, display, author, edited_at,
+published_at, counts }` as JSON in a `type="application/json"` script tag.
+`published.ts` renders it. `<noscript>` shows the view body as escaped
+preformatted text. The meta description is the first 160 plain characters,
+plus Open Graph tags.
 
-Headers and CSP for published pages:
+Headers and CSP for published pages in Rails:
 `script-src 'self'`, `style-src 'self' 'unsafe-inline'` (published.ts
 writes the theme tokens and custom CSS into style tags at runtime, which a
 per-response nonce can't cover), `img-src https: data:`, `connect-src
@@ -107,6 +109,20 @@ per-response nonce can't cover), `img-src https: data:`, `connect-src
 cookies are HttpOnly and never needed here. An optional `PUBLISH_HOST`
 env var serves published pages from a separate host. That is
 recommended in production but not required.
+
+The Rust server sends no script and no JSON embed. `<html>` carries the
+look's `data-theme`, `data-accent`, `data-font`, `data-density` and
+`data-panels`. The theme tokens are written as CSS variables in a `<style>`
+block with the same checks as `theme.ts`, and the author's custom CSS is a
+second `<style>` block. The favicon is an inline SVG data URL made from the
+accent. Every h1 to h3 gets an id, so the table of contents works. Raw HTML
+in a body is shown as text, except simple formatting tags without
+attributes, and only http, https, mailto and relative links are kept. The
+shared CSS is served at `/assets/published.css?v=<hash>` with a one-year
+immutable cache, also on custom domains. The CSP is `default-src 'none'`,
+`script-src 'none'`, `style-src 'self' 'nonce-N'`, `img-src 'self' data:
+https:`, `font-src 'self' data:`, `form-action 'self'`, `base-uri 'none'`,
+`frame-ancestors 'none'`, with the nonce on every `<style>`.
 
 ## What a published page shows
 
@@ -121,7 +137,8 @@ source toolbar:
   wide screens and collapsed above the body on narrow ones
 - footer counts: words, characters, backlinks
 - "Written with Aquamarine" badge, bottom-right corner, dismissible per
-  visitor (localStorage, wrapped in try/catch)
+  visitor (localStorage, wrapped in try/catch). The Rust server closes it
+  with a CSS-only checkbox and does not remember it across visits.
 
 Backlinks counts only pages whose own publications are live at view time.
 Private backlinks are never counted, so the count can't reveal private
@@ -294,7 +311,8 @@ automatically.
   and the presets from `theme.ts`. It applies at once via `applyTheme` and
   is remembered in localStorage (try/catch). Home and docs use the
   `site.ts` bundle; published pages and their password screen use
-  `published.ts`.
+  `published.ts` in Rails. The Rust server has no selector there: it
+  writes the publication's theme as CSS variables on the server.
 
 ## Docs
 

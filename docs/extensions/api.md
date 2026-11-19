@@ -30,8 +30,8 @@ scoped REST tokens.
 | `write:notifications` | Change notifications |
 | `read:workspace` | Read the workspace's name, members' names, preferences, today, the week report and the change feed |
 | `write:workspace` | Change the workspace's name, members' names, preferences, today, the week report and the change feed |
-| `read:settings` | Read preferences, new narrower tokens, webhooks, members, invitations and connections |
-| `write:settings` | Change preferences, new narrower tokens, webhooks, members, invitations and connections |
+| `read:settings` | Read preferences, webhooks, members, invitations and connections |
+| `write:settings` | Change preferences, webhooks, members, invitations and connections, and make narrower tokens |
 | `read:extensions` | Read the records every extension stores, such as recipes and people |
 | `write:extensions` | Change the records every extension stores, such as recipes and people |
 | `publish:notes` | Publish and unpublish pages |
@@ -90,7 +90,7 @@ in order. Records have the shape the REST API answers.
 
 | Method | Scope | Returns | Description |
 | --- | --- | --- | --- |
-| `tags.list()` | `read:tags` | { name, count }[] | Tags in use on synced pages and tasks, most used first. |
+| `tags.list()` | `read:tags` | { name, count }[] | Tags in use on pages, tasks, events and extension records, most used first. |
 
 ### `aquamarine.workspace`
 
@@ -112,10 +112,10 @@ in order. Records have the shape the REST API answers.
 
 | Method | Scope | Returns | Description |
 | --- | --- | --- | --- |
-| `records.list(collection, { query, filter, limit, offset })` | none | Record[] | The extension's own records in a collection its manifest declares, newest first. `query` matches any text; `filter` keeps records whose data contains it; `offset` skips that many matches, for the next page. |
+| `records.list(collection, { query, filter, tag, limit, offset })` | none | Record[] | The extension's own records in a collection its manifest declares, newest first. `query` matches any text or tag; `filter` keeps records whose data contains it; `tag` keeps records with that tag; `offset` skips that many matches, for the next page. |
 | `records.get(collection, id)` | none | Record | One of the extension's records. Fails with the message `not found` when it was deleted, so a view can say so: a note or calendar event can still link to it. |
-| `records.create(collection, data)` | none | Record | Stores a record; the server checks `data` against the collection's schema. |
-| `records.update(collection, id, data)` | none | Record | Merges `data` into the record; a field set to null is removed. |
+| `records.create(collection, data, { tags })` | none | Record | Stores a record; the server checks `data` against the collection's schema. `tags` names workspace tags, the ones pages and tasks use, made when missing. A record's `tags` are never end-to-end encrypted. |
+| `records.update(collection, id, data, { tags })` | none | Record | Merges `data` into the record; a field set to null is removed. `tags`, when given, replaces the record's tags. |
 | `records.delete(collection, id)` | none |  | Deletes one of the extension's records. |
 
 ### `aquamarine.files`
@@ -133,7 +133,7 @@ in order. Records have the shape the REST API answers.
 | `aquamarine.widgets.register` | `{ kind, name, render }` | Adds a widget to the tray. `render({ view, note, size })` returns HTML; it runs again when the workspace or the active tab changes, and when `size`, the size class of the widget's pane (`compact`, `medium` or `full`), changes. `view` is what the active tab shows when the extension holds `read:workspace`, else an empty route. `note` is the open page when the extension holds `read:notes`. Elements with `data-command="<id>"` run that command when clicked. |
 | `aquamarine.commands.register` | `{ id, name, run }` | Adds a command to the palette (Ctrl+K), shown as "<extension name>: <name>". |
 | `aquamarine.views.register` | `{ id, name, icon, render, action }` | Adds a tab to the sidebar. `render({ path, size })` returns HTML for the view; `path` is what follows the view in the route `ext/<extension>/<view>/<path>`, and `size` is the size class of the pane showing it (`compact`, `medium` or `full`). Views may use forms and tables; the app cleans the HTML as it does a widget's, removing `href` (use `data-url` for an `https:` page, opened in the browser, or a `mailto:` or `tel:` address), styles and any form field named `name` or `id` after a form property. A field named `x[]` arrives as a list. An element with `data-go="<path>"` opens that path; a form with `data-action="<name>"` calls `action(name, fields, { path })` on submit, and a button, select, input or textarea with it calls `action(name, { value }, { path })` on click or change (a textarea changes when it loses focus after an edit), where `value` is its `data-value` or its value. A checkbox's `value` is true or false, with its `data-value` as `item`. `action` may return `{ go: path, toast }`, where `toast` is text for the status line or `{ text, undo: { action, value, label } }` for one with a button that runs that action. An element with `data-key="<key>"` is clicked when that key is pressed outside a text field, and one with `data-note="<page id>"` opens that page. The view renders again after an action, when the extension's records change and when `size` changes. `icon` is one of chef-hat, users, book, heart, star, box. |
-| `aquamarine.ui.crud` | `{ id, name, icon, collection, singular, title, subtitle, columns, sorts, filters, pageSize, fields, defaults, detail, beforeSave, action }` | Registers a whole view over one collection: a searchable list, a record page, a form for new and edited records built from the collection's schema, and Delete with a confirmation and Undo. See [components](components.md#uicrud). |
+| `aquamarine.ui.crud` | `{ id, name, icon, collection, singular, title, subtitle, columns, sorts, filters, pageSize, fields, defaults, detail, beforeSave, action, tags }` | Registers a whole view over one collection: a searchable list, a record page, a form for new and edited records built from the collection's schema, and Delete with a confirmation and Undo. `tags: true` adds the record's workspace tags to the form and page. See [components](components.md#uicrud). |
 | `aquamarine.ui.list` | `{ id, placeholder, text, sorts, filters, pageSize }` | A search box, sort menu and filter menus for a view's list, run by the app so the view's `action` never sees their actions. Returns `{ apply(items), search, sort, filter(id), clearAction }`; `apply` answers `{ items, total, active, toolbar, more }`. See [components](components.md#uilist). |
 | `aquamarine.ui.table` | `items, { id, columns, row, empty }` | A table whose column headers sort it when it has an `id`. Each column is `{ id, label, value(item), html(item), align, sort }`. See [components](components.md#uitable). |
 | `aquamarine.ui.form` | `collection or schema, values, { action, submit, cancel, title, fields, errors, error, confirm }` | A form built from a JSON Schema or a declared collection's schema. Read what it sends with `ui.readForm`. See [components](components.md#uiform). |
@@ -151,6 +151,7 @@ in order. Records have the shape the REST API answers.
 | `aquamarine.ui.imageInput` | `name, { label }` | A form field for choosing a photo. The app shrinks it to at most 1024 pixels a side and sends it as a JPEG `data:` URL, ready for `files.put`; nothing is sent when no photo was chosen. |
 | `aquamarine.ui.notePicker` | `name, pageId, { placeholder, required }` | A form field for choosing a page by title; it sends the page's id. The extension sees only the page it is given. |
 | `aquamarine.ui.tagPicker` | `name, tags, { placeholder }` | A form field for tags, suggesting the workspace's own; it sends `name[]`, a list. |
+| `aquamarine.ui.tag` | `name, { link }` | A workspace tag chip in the tag's colour, which opens that tag's page, as a tag on a note does. `link: false` draws the chip alone, for inside a row that is itself a button. |
 | `aquamarine.ui.recordPicker` | `name, refs, { placeholder }` | A form field for linking notes, tasks, calendar events and the records of any running extension that lets notes refer to them (its manifest's `references`). The app suggests and names them; the extension only gets `name[]`, a list of `"<extension>/<record id>"`, where a note, task or event is `"aquamarine/note-<id>"`, `"aquamarine/task-<id>"` or `"aquamarine/event-<id>"`. |
 | `aquamarine.ui.recordLink` | `ref` | A link to the record `"<extension>/<record id>"` names, which the app labels with the record's current title and opens in its extension's tab. It reads "Unavailable" when that extension is off or the record is gone. |
 | `aquamarine.ui.choicesPicker` | `name, [{ value, label }], selected, { label }` | A form field for choosing several of the given options as chips, found by typing; it sends `name[]`, the chosen values. |
@@ -172,13 +173,17 @@ is enabled. Records are stored encrypted, scoped to the workspace.
 | `GET /api/v1/extensions` | The registered extensions, with their collections and MCP tool names |
 | `PUT /api/v1/extensions/<id>` | Registers `{ name, version, collections, tools }`; needs `write:settings` |
 | `DELETE /api/v1/extensions/<id>` | Removes the registration and its tools; the records stay |
-| `GET /api/v1/extensions/<id>/records/<collection>` | Records, newest first; `query` matches any text, `filter` (a JSON object) keeps records that contain it, `limit` up to 500, `offset` skips that many matches |
-| `POST /api/v1/extensions/<id>/records/<collection>` | Creates a record from `{ data }` |
+| `GET /api/v1/extensions/<id>/records/<collection>` | Records, newest first; `query` matches any text or tag, `filter` (a JSON object) keeps records that contain it, `tag` keeps records with that tag, `limit` up to 500, `offset` skips that many matches |
+| `POST /api/v1/extensions/<id>/records/<collection>` | Creates a record from `{ data, tags }` |
 | `GET /api/v1/extensions/<id>/records/<collection>/<record id>` | One record |
-| `PATCH /api/v1/extensions/<id>/records/<collection>/<record id>` | Merges `{ data }` into the record; a `null` field removes it |
-| `DELETE /api/v1/extensions/<id>/records/<collection>/<record id>` | Deletes the record |
+| `PATCH /api/v1/extensions/<id>/records/<collection>/<record id>` | Merges `{ data }` into the record; a `null` field removes it. `tags`, when sent, replaces the record's tags |
+| `DELETE /api/v1/extensions/<id>/records/<collection>/<record id>` | Deletes the record and its tags |
 
-A record answers `{ id, extension_id, collection, data, created_at, updated_at }`.
+A record answers `{ id, extension_id, collection, data, tags, created_at, updated_at }`.
+`tags` are workspace tags, shared with pages and tasks: renaming, recolouring
+or deleting one in Settings changes every record that has it. They are
+stored in the clear, also in end-to-end encrypted collections, so a
+collection's schema must not declare its own `tags` property.
 An extension's own token reaches its own records without a scope and no
 one else's; any other token needs `read:extensions` or `write:extensions`.
 A collection holds at most 5000 records of at most 256 KB each.
@@ -186,8 +191,8 @@ A collection holds at most 5000 records of at most 256 KB each.
 Each declared tool becomes the MCP tool `<id>_<name>` (dashes in the id
 become underscores), shown to tokens with `read:extensions` for `list`
 and `get` and `write:extensions` for the rest. `list` takes `query`,
-`filter`, `limit` and `offset`; `get` and `delete` take `id`; `create` takes the
-collection's schema; `update` takes `id` and any of the schema's fields.
+`filter`, `tag`, `limit` and `offset`; `get` and `delete` take `id`; `create` takes the
+collection's schema and `tags`; `update` takes `id`, `tags` and any of the schema's fields.
 
 ## MCP server
 
@@ -215,7 +220,7 @@ show only what the token can use.
 | `notes_publication_get` | `read:notes` | `id` | A note's publication, or null, and the links that would not work for visitors if it were published now. |
 | `notes_publish` | `publish:notes` | `id`, `confirm?`, `display?`, `password?`, `expires_at?`, `slug?`, `domain_id?` | Publish a note, or republish it with its current text. Keeps the URL and settings. When links would not work for visitors it fails with the list; call again with `confirm: true` to publish anyway. |
 | `notes_unpublish` | `publish:notes` | `id`, `confirm_takedown?` | Take a published note offline. When other published notes link to it, it fails with their list; call again with `confirm_takedown: true`. |
-| `tasks_list` | `read:tasks` | `status?`, `date?` | List top-level tasks. `status` is inbox, planned or done; `date` lists the tasks scheduled on a day. |
+| `tasks_list` | `read:tasks` | `status?`, `date?`, `limit?` | List top-level tasks. `status` is inbox, planned or done; `date` lists the tasks scheduled on a day. `limit` defaults to 50, at most 200. |
 | `tasks_get` | `read:tasks` | `id` | A task with its subtasks. |
 | `tasks_create` | `write:tasks` | `title`, `notes?`, `priority?`, `due_on?`, `scheduled_at?`, `duration_minutes?`, `project_id?`, `page_id?`, `parent_id?`, `tags?`, `record_refs?` | Create a task. |
 | `tasks_update` | `write:tasks` | `id`, `title?`, `notes?`, `priority?`, `due_on?`, `scheduled_at?`, `duration_minutes?`, `project_id?`, `page_id?`, `parent_id?`, `tags?`, `record_refs?` | Change a task's fields. |

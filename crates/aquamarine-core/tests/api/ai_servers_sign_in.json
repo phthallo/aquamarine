@@ -1,0 +1,9 @@
+{
+  "method": "POST",
+  "path": "/ai/servers/00000000-0000-4000-8000-000000000060/sign_in",
+  "status": 200,
+  "request": {},
+  "response": {
+    "url": "http://127.0.0.1:3998/integrations/mcp/start?token=fake"
+  }
+}

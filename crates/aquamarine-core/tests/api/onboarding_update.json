@@ -1,0 +1,49 @@
+{
+  "method": "PATCH",
+  "path": "/onboarding",
+  "status": 200,
+  "request": {
+    "step": "workday",
+    "preferences": {
+      "work_start": "08:00"
+    },
+    "at": "look",
+    "answers": {
+      "uses": [
+        "study"
+      ],
+      "hours": "evenings"
+    }
+  },
+  "response": {
+    "done": true,
+    "step": "look",
+    "preferences": {
+      "timezone": "UTC",
+      "work_start": "08:00",
+      "work_end": "17:00",
+      "time_format": "24h",
+      "week_start": "monday",
+      "work_days": [
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday"
+      ],
+      "theme": "dark",
+      "font": "sans",
+      "theme_tokens": {},
+      "theme_style": ""
+    },
+    "projects": [
+      "Taxes 2026",
+      "Garden"
+    ],
+    "answers": {
+      "uses": [
+        "study"
+      ],
+      "hours": "evenings"
+    }
+  }
+}

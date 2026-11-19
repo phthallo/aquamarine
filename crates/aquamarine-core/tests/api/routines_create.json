@@ -1,0 +1,73 @@
+{
+  "method": "POST",
+  "path": "/routines",
+  "status": 201,
+  "request": {
+    "name": "Morning",
+    "icon": "☀",
+    "color": "blue",
+    "days": [
+      "monday",
+      "tuesday",
+      "wednesday",
+      "thursday",
+      "friday"
+    ],
+    "finish_by": "08:30",
+    "halfway_cue": true,
+    "steps_attributes": [
+      {
+        "name": "Stretch",
+        "estimated_seconds": 300
+      },
+      {
+        "name": "Journal",
+        "estimated_minutes": 10,
+        "page_id": "00000000-0000-4000-8000-000000000025",
+        "optional": true
+      }
+    ]
+  },
+  "response": {
+    "id": "00000000-0000-4000-8000-000000000034",
+    "name": "Morning",
+    "icon": "☀",
+    "color": "blue",
+    "days": [
+      "monday",
+      "tuesday",
+      "wednesday",
+      "thursday",
+      "friday"
+    ],
+    "halfway_cue": true,
+    "sound": true,
+    "position": 0,
+    "archived_at": null,
+    "updated_at": "2026-11-12T00:00:00.000Z",
+    "finish_by": "08:30",
+    "predicted_seconds": 900,
+    "steps": [
+      {
+        "id": "00000000-0000-4000-8000-000000000035",
+        "name": "Stretch",
+        "icon": null,
+        "estimated_seconds": 300,
+        "optional": false,
+        "position": 0,
+        "page_id": null,
+        "predicted_seconds": 300
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000036",
+        "name": "Journal",
+        "icon": null,
+        "estimated_seconds": 600,
+        "optional": true,
+        "position": 0,
+        "page_id": "00000000-0000-4000-8000-000000000025",
+        "predicted_seconds": 600
+      }
+    ]
+  }
+}

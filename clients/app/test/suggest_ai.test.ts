@@ -1,0 +1,268 @@
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { decide, linkWins } from "../src/suggest_policy";
+import { localSameAs, pickCandidates, sentenceTitle, titleBounds } from "../src/suggest_card";
+import { updateProposal } from "../src/screens/suggest_records";
+import { AiSuggester, CHECK_PAUSE_MS, PAUSE_MS, SENTENCE_PAUSE_MS } from "../src/ai_suggest";
+import { ApiError } from "../src/api";
+import { answerStore, type AnswerStore } from "../src/ai_answers";
+import type { AiCandidate, AiSuggestion, AiSuggestionRequest } from "../src/types";
+import type { Block } from "../src/suggestions";
+
+describe("suggestion policy", () => {
+  it("shows at a settle point what it holds back mid-sentence, and the setting always wins", () => {
+    const at = (moment: "settle" | "typing", autonomy: "off" | "suggest" | "auto" = "suggest", p = 0.4) => decide({ kind: "task", p, autonomy, moment });
+    expect(at("settle")).toBe("show");
+    expect(at("typing")).toBe("hide");
+    expect(at("settle", "off", 1)).toBe("hide");
+    expect(at("settle", "suggest", 1)).toBe("show");
+  });
+
+  it("applies Auto only when the gain outweighs undoing, which costs more for an event than a link", () => {
+    const auto = (kind: "link" | "event" | "person", p: number) => decide({ kind, p, autonomy: "auto", moment: "settle" });
+    expect(auto("link", 0.3)).toBe("auto");
+    expect(auto("event", 0.3)).toBe("show");
+    expect(auto("event", 0.7)).toBe("auto");
+    // A new person needs more than an event does.
+    expect(auto("person", 0.7)).toBe("show");
+    expect(auto("person", 0.9)).toBe("auto");
+  });
+
+  it("moves p toward what was accepted and skipped on this device", () => {
+    const p = 0.3;
+    expect(decide({ kind: "link", p, autonomy: "suggest", moment: "settle" })).toBe("show");
+    expect(decide({ kind: "link", p, autonomy: "suggest", moment: "settle", counts: { accepted: 0, skipped: 20 } })).toBe("hide");
+  });
+
+  it("prefers linking to an existing record once it is likely the same thing", () => {
+    expect(linkWins("event", 0.8, 0.7)).toBe(true);
+    expect(linkWins("event", 0.8, 0.2)).toBe(false);
+  });
+});
+
+describe("titles from a sentence", () => {
+  it.each([
+    ["go ahead, so they rescheduled for tomorrow. The meeting moved", "tomorrow", "They rescheduled"],
+    ["- [ ] Call the dentist on Friday", "on Friday", "Call the dentist"],
+    ["Ask Bob about it on Friday 3pm.", "on Friday 3pm", "Ask Bob about it"],
+    ["Lunch with Ada, Bob and Carol at 1pm", "at 1pm", "Lunch with Ada, Bob and Carol"],
+    ["Tomorrow.", "Tomorrow", ""]
+  ])("%s", (text, phrase, title) => {
+    const from = text.indexOf(phrase);
+    expect(sentenceTitle(text, from, from + phrase.length)).toBe(title);
+  });
+
+  it.each([
+    ["go ahead, so they rescheduled for tomorrow. The meeting moved", "tomorrow", "they rescheduled for tomorrow"],
+    ["- [ ] Call the dentist on Friday", "on Friday", "Call the dentist on Friday"],
+    ["call the landlord on friday", "on friday", "call the landlord on friday"],
+    ["Ask Bob about it on Friday 3pm.", "on Friday 3pm", "Ask Bob about it on Friday 3pm"],
+    ["Tomorrow.", "Tomorrow", "Tomorrow"]
+  ])("links replace the words of the title: %s", (text, phrase, words) => {
+    const from = text.indexOf(phrase);
+    const [start, end] = titleBounds(text, from, from + phrase.length);
+    expect(text.slice(start, end)).toBe(words);
+  });
+
+  it("is cut at a word near 60 characters", () => {
+    const text = "Write up the long quarterly planning notes for the whole team and send them round on Monday";
+    const from = text.indexOf("on Monday");
+    const title = sentenceTitle(text, from, from + 9);
+    expect(title.length).toBeLessThanOrEqual(60);
+    expect(text.startsWith(title)).toBe(true);
+    expect(text[title.length]).toBe(" ");
+  });
+});
+
+describe("same as", () => {
+  const review: AiCandidate = { id: "e1", kind: "event", title: "Weekly review", start: "2026-11-09T10:00", end: "2026-11-09T11:00" };
+  const far: AiCandidate = { id: "e2", kind: "event", title: "Dentist", start: "2026-12-20T10:00" };
+  const shared: AiCandidate = { id: "t1", kind: "task", title: "Send the review notes" };
+
+  it("sends records near a day the paragraph names or sharing its words, at most 20", () => {
+    expect(pickCandidates([far, review, shared], ["2026-11-15"], "We talked about the meeting").map((c) => c.id)).toEqual(["e1"]);
+    expect(pickCandidates([far, review, shared], [], "the review went well").map((c) => c.id)).toEqual(["e1", "t1"]);
+    const many = Array.from({ length: 30 }, (_, i) => ({ ...review, id: `x${i}` }));
+    expect(pickCandidates(many, ["2026-11-09"], "")).toHaveLength(20);
+  });
+
+  it("guesses on the device only with two shared words on the same day, or every word of the title", () => {
+    expect(localSameAs([review], "2026-11-09", "the weekly review went long")?.p).toBe(0.7);
+    expect(localSameAs([review], "2026-11-09", "the review last week")).toBeNull();
+    expect(localSameAs([review], "2026-11-10", "the review last week")).toBeNull();
+    expect(localSameAs([review], null, "our weekly review")?.record.id).toBe("e1");
+    expect(localSameAs([review], "2026-11-09", "the meeting")).toBeNull();
+  });
+});
+
+describe("updating an accepted record", () => {
+  it("proposes the fields that changed in the note, never one changed by hand", () => {
+    const written = { title: "Call Ada", due_on: "2026-11-20" };
+    expect(updateProposal(written, written, { title: "Call Ada", due_on: "2026-11-21" })).toEqual({ due_on: "2026-11-21" });
+    expect(updateProposal(written, { title: "Call Ada", due_on: "2026-11-25" }, { title: "Call Ada", due_on: "2026-11-21" })).toBeNull();
+  });
+});
+
+describe("AiSuggester", () => {
+  afterEach(() => vi.useRealTimers());
+
+  const block = (text: string, from = 0): Block => ({ from, text });
+  const answer = (s: Partial<AiSuggestion>): AiSuggestion => ({ paragraph_id: "0", span: [0, 4], kind: "task", fields: { title: "Call" }, blanks: [], confidence: 0.9, label: "Task · Call", ...s });
+
+  function setup(reply: (body: AiSuggestionRequest) => Promise<{ suggestions: AiSuggestion[] }>, candidates?: AiCandidate[]) {
+    const request = vi.fn(reply);
+    const ai = new AiSuggester({ request, allowed: () => ({ allowSealed: false }), pageId: () => "p1", changed: () => {}, ...(candidates ? { candidates: () => candidates } : {}) });
+    return { ai, request };
+  }
+
+  it("sends only paragraphs changed since the note opened, once a short pause follows a sentence", async () => {
+    vi.useFakeTimers();
+    const { ai, request } = setup(async () => ({ suggestions: [answer({})] }));
+    const old = block("An old paragraph that is long enough.");
+    ai.observe({ blocks: [old, block("", old.text.length + 1)], caret: null, changed: false }, [], false);
+    const at = (text: string) => {
+      const typed = block(text, old.text.length + 1);
+      ai.observe({ blocks: [old, typed], caret: typed.from + typed.text.length, changed: true }, [], false);
+      return typed;
+    };
+    // Typing on into the next sentence sends nothing for the first.
+    at("Call Ada tomorrow about the plan.");
+    await vi.advanceTimersByTimeAsync(SENTENCE_PAUSE_MS / 2);
+    at("Call Ada tomorrow about the plan. Then");
+    await vi.advanceTimersByTimeAsync(SENTENCE_PAUSE_MS + 10);
+    expect(request).not.toHaveBeenCalled();
+    const typed = at("Call Ada tomorrow about the plan. Then email Bob.");
+    await vi.advanceTimersByTimeAsync(SENTENCE_PAUSE_MS + 10);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0][0].paragraphs.map((p) => p.text)).toEqual([typed.text]);
+    expect(ai.items([old, typed]).map((i) => i.text)).toEqual(["Call"]);
+    // A space after the full stop is the same paragraph.
+    at(`${typed.text} `);
+    await vi.advanceTimersByTimeAsync(PAUSE_MS + 10);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a reopened note's answers from the device without asking again, and keeps none where it may not", async () => {
+    const request = vi.fn(async (_: AiSuggestionRequest) => ({ suggestions: [answer({})] }));
+    const open = (answers: () => AnswerStore | null) => new AiSuggester({ request, allowed: () => ({ allowSealed: false }), pageId: () => "p1", changed: () => {}, answers });
+    const typed = block("Call Ada tomorrow about the plan.");
+    const first = open(() => answerStore("a1"));
+    first.observe({ blocks: [], caret: null, changed: false }, [], false);
+    first.observe({ blocks: [typed], caret: typed.text.length, changed: true }, [], false);
+    await vi.waitFor(() => expect(first.items([typed]).map((i) => i.text)).toEqual(["Call"]));
+    const again = open(() => answerStore("a1"));
+    again.observe({ blocks: [typed], caret: null, changed: false }, [], false);
+    await vi.waitFor(() => expect(again.items([typed]).map((i) => i.text)).toEqual(["Call"]));
+    // Typed again in another note: answered from the device too.
+    const elsewhere = open(() => answerStore("a1"));
+    elsewhere.observe({ blocks: [], caret: null, changed: false }, [], false);
+    elsewhere.observe({ blocks: [typed], caret: typed.text.length, changed: true }, [], false);
+    await vi.waitFor(() => expect(elsewhere.items([typed]).map((i) => i.text)).toEqual(["Call"]));
+    expect(request).toHaveBeenCalledTimes(1);
+
+    const other = block("Email Bob the slides on Friday.");
+    const sealed = open(() => null);
+    sealed.observe({ blocks: [], caret: null, changed: false }, [], false);
+    sealed.observe({ blocks: [other], caret: other.text.length, changed: true }, [], false);
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    expect((await answerStore("a1").get([...new Set(request.mock.calls[1][0].paragraphs.map((p) => p.hash))])).size).toBe(0);
+  });
+
+  it("waits out a pause only while no match is being typed", async () => {
+    vi.useFakeTimers();
+    const { ai, request } = setup(async () => ({ suggestions: [] }));
+    const b = block("Call Ada about the plan");
+    ai.observe({ blocks: [block("")], caret: 0, changed: false }, [], false);
+    ai.observe({ blocks: [b], caret: b.text.length, changed: true }, [], true);
+    vi.advanceTimersByTime(PAUSE_MS + 10);
+    expect(request).not.toHaveBeenCalled();
+    ai.observe({ blocks: [b], caret: b.text.length, changed: true }, [], false);
+    vi.advanceTimersByTime(PAUSE_MS + 10);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks a paragraph for mistakes once, after the caret leaves it or the writer pauses", async () => {
+    vi.useFakeTimers();
+    const request = vi.fn(async (body: AiSuggestionRequest) => ({
+      suggestions: [],
+      checks: body.checks ? body.paragraphs.filter((p) => p.text.includes("1066")).map((p) => ({ paragraph_id: p.id, span: [p.text.indexOf("1066"), p.text.indexOf("1066") + 4] as [number, number], quote: "1066", message: "The Magna Carta was sealed in 1215.", fix: "1215" })) : []
+    }));
+    const ai = new AiSuggester({ request, allowed: () => ({ allowSealed: false }), pageId: () => "p1", changed: () => {}, checks: () => true });
+    const checked = () => request.mock.calls.filter(([b]) => b.checks).map(([b]) => b.paragraphs.map((p) => p.text));
+    const fact = block("The Magna Carta was sealed in 1066 by King John");
+    ai.observe({ blocks: [block("")], caret: 0, changed: false }, [], false);
+    ai.observe({ blocks: [fact], caret: fact.text.length, changed: true }, [], false);
+    await vi.advanceTimersByTimeAsync(PAUSE_MS + 10);
+    // Answered for records while still being written, but not checked.
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(checked()).toEqual([]);
+    const next = block("then", fact.text.length + 1);
+    ai.observe({ blocks: [fact, next], caret: next.from + next.text.length, changed: true }, [], false);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(checked()).toEqual([[fact.text]]);
+    expect(ai.checks([fact, next]).map((c) => [c.check.quote, c.check.fix])).toEqual([["1066", "1215"]]);
+    // A long pause in the next paragraph checks it, and nothing twice.
+    await vi.advanceTimersByTimeAsync(CHECK_PAUSE_MS + 10);
+    ai.observe({ blocks: [fact, next], caret: 0, changed: false }, [], false);
+    await vi.advanceTimersByTimeAsync(CHECK_PAUSE_MS + 10);
+    expect(checked()).toEqual([[fact.text]]);
+    // Words changed under a mistake: it is not shown on the new words.
+    const fixed = block("The Magna Carta was sealed in 1215 by King John");
+    expect(ai.checks([fixed])).toEqual([]);
+  });
+
+  it.each([
+    [403, null],
+    [409, null],
+    [422, null],
+    [429, "paused"],
+    [502, "paused"]
+  ])("after %i the status is %s", async (status, shown) => {
+    const { ai } = setup(() => Promise.reject(new ApiError(status, "no")));
+    const b = block("Call Ada tomorrow about the plan.");
+    ai.observe({ blocks: [], caret: null, changed: false }, [], false);
+    ai.observe({ blocks: [b], caret: b.text.length, changed: true }, [], false);
+    await vi.waitFor(() => expect(ai.status([b])?.status ?? null).toBe(shown));
+  });
+
+  it("sends the lines a paragraph sits under and the note's day, and asks again when they change", async () => {
+    const request = vi.fn(async (_: AiSuggestionRequest) => ({ suggestions: [] as AiSuggestion[] }));
+    let anchor = "2026-11-10";
+    const ai = new AiSuggester({ request, allowed: () => ({ allowSealed: false }), pageId: () => "p1", changed: () => {}, anchor: () => anchor });
+    const lead = block("next week i need to:");
+    const item = (text: string): Block => ({ from: lead.text.length + 1, text, level: 0 });
+    ai.observe({ blocks: [lead], caret: null, changed: false }, [], false);
+    const rent = item("- pay rent");
+    ai.observe({ blocks: [lead, rent], caret: null, changed: true }, [], false);
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    expect(request.mock.calls[0][0]).toMatchObject({ anchor_date: "2026-11-10", paragraphs: [{ text: "- pay rent", context: "next week i need to:" }] });
+    const other = block("this week i need to:");
+    ai.observe({ blocks: [other, rent], caret: null, changed: true }, [], false);
+    void ai.send();
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    expect(request.mock.calls[1][0].paragraphs).toEqual([expect.objectContaining({ text: "- pay rent", context: "this week i need to:" })]);
+    anchor = "2026-11-11";
+    ai.observe({ blocks: [other, rent], caret: null, changed: true }, [], false);
+    void ai.send();
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(3));
+    ai.dispose();
+  });
+
+  it("sends candidates and keeps one answer's groups apart from the next", async () => {
+    const candidates: AiCandidate[] = [{ id: "e1", kind: "event", title: "Weekly review", start: "2026-11-09T10:00" }];
+    const { ai, request } = setup(async () => ({ suggestions: [answer({ group: "g1" })] }), candidates);
+    ai.observe({ blocks: [], caret: null, changed: false }, [], false);
+    const one = block("Call about the weekly review.");
+    ai.observe({ blocks: [one], caret: one.text.length, changed: true }, [], false);
+    await vi.waitFor(() => expect(ai.items([one])).toHaveLength(1));
+    const two = block("Call them again about the review.");
+    ai.observe({ blocks: [one, two], caret: one.text.length + two.text.length, changed: true }, [], false);
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    expect(request.mock.calls[0][0].candidates).toEqual(candidates);
+    const both = await vi.waitFor(() => {
+      const items = ai.items([one, { ...two, from: one.text.length + 1 }]);
+      expect(items).toHaveLength(2);
+      return items;
+    });
+    expect(both[0].suggestion.group).not.toBe(both[1].suggestion.group);
+  });
+});

@@ -1,0 +1,2689 @@
+//! /ai: per-user settings, model providers, web search, MCP servers, runs and
+//! proposed actions. Nothing here reaches a real model: runs, the provider
+//! and web search tests talk to a local listener, and Ask is only refused.
+use aquamarine_contract::{Body, Env, Outcome, Workspace};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::{Case, case, rust_only};
+
+pub const CASES: &[Case] = &[
+    case("ai/settings", settings),
+    case("ai/providers", providers),
+    case("ai/provider-and-search-tests", provider_and_search_tests),
+    case("ai/provider-refusals-and-selection", provider_refusals),
+    case("ai/web-search", web_search),
+    case("ai/web-search-keys", web_search_keys),
+    case("ai/servers", servers),
+    case("ai/server-refresh", server_refresh),
+    case("ai/server-refusals", server_refusals),
+    case("ai/server-oauth-sign-in", server_oauth_sign_in),
+    case("ai/server-oauth-refresh", server_oauth_refresh),
+    case("ai/runs", runs),
+    case("ai/actions", actions),
+    case("ai/refuses-scoped-tokens", scoped),
+    case("ai/needs-ai-on", needs_ai_on),
+    case("ai/run-refusals", run_refusals),
+    case("ai/action-refusals", action_refusals),
+    case("ai/extension-record-undo", extension_record_undo),
+    case("ai/orphan-action-refused", orphan_action_refused),
+    case("ai/ask-refusals", ask_refusals),
+    // Rails' test adapter never runs the job that calls the model.
+    rust_only("ai/proposed-actions-listed", proposed_listed),
+    rust_only("ai/action-batch", action_batch),
+    rust_only("ai/action-edit", action_edit),
+    rust_only("ai/run-against-a-local-model", run_against_local_model),
+    rust_only("ai/publish-is-proposed", publish_is_proposed),
+    rust_only("ai/answer-blocks", answer_blocks),
+    rust_only("ai/instructions-and-memory", instructions_and_memory),
+    rust_only(
+        "ai/find-tools-loads-other-services",
+        find_tools_loads_other_services,
+    ),
+    // Rails has no suggestions route.
+    rust_only("ai/suggestions-from-a-local-model", suggestions),
+    rust_only("ai/suggestion-refusals", suggestion_refusals),
+    rust_only(
+        "ai/suggestions-labelled-by-decision-model",
+        suggestions_by_decision_model,
+    ),
+    rust_only(
+        "ai/suggestions-without-decision-model",
+        suggestions_without_decision_model,
+    ),
+    rust_only(
+        "ai/suggestions-labelled-by-clef-without-key",
+        suggestions_by_clef,
+    ),
+    rust_only("ai/decision-model-refusals", decision_model_refusals),
+    rust_only("ai/suggestion-references", suggestion_references),
+    rust_only("ai/suggestions-in-prose", suggestions_in_prose),
+    rust_only(
+        "ai/suggestions-of-collection-entries",
+        suggestions_of_collection_entries,
+    ),
+];
+
+/// Tool arguments and results: each tool has its own shape.
+const FREE: &[&str] = &[
+    "/arguments",
+    "/result",
+    "/*/arguments",
+    "/*/result",
+    "/actions/*/arguments",
+    "/actions/*/result",
+    "/*/actions/*/arguments",
+    "/*/actions/*/result",
+];
+
+/// A workspace whose user has turned AI on.
+fn enabled(env: &Env) -> Result<Workspace<'_>, String> {
+    let ws = env.workspace()?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
+    Ok(ws)
+}
+
+fn needs_ai_on(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    // Listing and cleaning up stay open; anything that runs a model or a
+    // remote tool does not.
+    let server = ws.create(
+        "/ai/servers",
+        json!({ "name": "Local tools", "url": "http://127.0.0.1:9/mcp" }),
+    )?;
+    ws.post(&format!("/ai/servers/{server}/refresh"), json!({}))?
+        .refused(403, "Turn on AI in Settings > AI first.")?;
+    let (_, second) = conversation(&ws)?;
+    ws.get(&format!("/ai/runs/{second}"))?
+        .refused(403, "Turn on AI in Settings > AI first.")?;
+    ws.get("/ai/runs")?.status(200)?;
+    ws.get("/ai/actions")?.status(200)
+}
+
+fn settings(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let updated = ws.patch("/ai/settings", json!({ "ai_enabled": true }))?;
+    env.expect(&updated, "ai_settings_update")?;
+    updated.same("/ai_enabled", json!(true))?;
+    updated.same("/ready", json!(false))?;
+    ws.create("/ai/providers", json!({ "name": "Claude", "kind": "anthropic", "model": "claude-sonnet-4-5", "api_key": "sk-contract-5678" }))?;
+    let shown = ws.get("/ai/settings")?;
+    env.expect(&shown, "ai_settings_show")?;
+    shown.same("/providers/0/name", json!("Claude"))
+}
+
+fn providers(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let created = ws.post(
+        "/ai/providers",
+        json!({ "name": "Claude", "kind": "anthropic", "model": "claude-sonnet-4-5", "api_key": "sk-contract-5678" }),
+    )?;
+    env.expect(&created, "ai_providers_create")?;
+    created.same("/key_set", json!(true))?;
+    let id = aquamarine_contract::id_of(&created.body)?;
+    // An empty key keeps the old one.
+    let updated = ws.patch(
+        &format!("/ai/providers/{id}"),
+        json!({ "model": "claude-opus-4-1", "api_key": "" }),
+    )?;
+    env.expect(&updated, "ai_providers_update")?;
+    updated.same("/model", json!("claude-opus-4-1"))?;
+    updated.same("/key_set", json!(true))?;
+    let spare = ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3" }),
+    )?;
+    ws.delete(&format!("/ai/providers/{spare}"))?.status(204)?;
+    let index = ws.get("/ai/providers")?;
+    env.expect(&index, "ai_providers_index")?;
+    if index.pluck("", "id") != vec![json!(id)] {
+        return Err(format!("providers: {:?}", index.pluck("", "name")));
+    }
+    if index.body.to_string().contains("sk-contract-5678") {
+        return Err("the provider key came back in full".into());
+    }
+    Ok(())
+}
+
+fn web_search(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let updated = ws.patch(
+        "/ai/web_search",
+        json!({ "kind": "searxng", "base_url": "http://127.0.0.1:9", "api_key": "" }),
+    )?;
+    env.expect(&updated, "ai_web_search_update")?;
+    updated.same("/kind", json!("searxng"))?;
+    ws.delete("/ai/web_search")?.status(204)?;
+    ws.get("/ai/settings")?.same("/web_search", Value::Null)
+}
+
+/// One answer that reads as an Anthropic message, an OpenAI chat
+/// completion and a SearXNG result page, with two results that have a URL.
+const ANSWER: &str = r#"{"id":"msg_contract","type":"message","role":"assistant","model":"contract","content":[{"type":"text","text":"OK"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1},"choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],"results":[{"url":"https://example.com/a","title":"A","content":"a"},{"url":"https://example.com/b","title":"B","content":"b"},{"title":"No link"}]}"#;
+
+/// The provider and web search tests send the saved settings to the
+/// endpoint, with the key as a bearer token, and only once AI is on.
+fn provider_and_search_tests(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = super::settings::listen_answering(requests.clone(), stop.clone(), ANSWER)?;
+    let result = (|| {
+        let ws = env.workspace()?;
+        // A pasted request URL is cut back to the base URL.
+        let openai = ws.made(
+            "POST",
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3989/v1/chat/completions/", "model": "llama3", "api_key": "sk-contract-1111" }),
+        )?;
+        if openai["base_url"] != json!("http://127.0.0.1:3989/v1") {
+            return Err(format!("openai base_url: {}", openai["base_url"]));
+        }
+        let anthropic = ws.made(
+            "POST",
+            "/ai/providers",
+            json!({ "name": "Claude", "kind": "anthropic", "base_url": "http://127.0.0.1:3989/v1/messages", "model": "claude-contract", "api_key": "sk-contract-2222" }),
+        )?;
+        if anthropic["base_url"] != json!("http://127.0.0.1:3989") {
+            return Err(format!("anthropic base_url: {}", anthropic["base_url"]));
+        }
+        let openai = aquamarine_contract::id_of(&openai)?;
+        let anthropic = aquamarine_contract::id_of(&anthropic)?;
+        ws.patch(
+            "/ai/web_search",
+            json!({ "kind": "searxng", "base_url": "http://127.0.0.1:3989" }),
+        )?
+        .ok()?;
+        ws.post(&format!("/ai/providers/{openai}/test"), json!({}))?
+            .refused(403, "Turn on AI in Settings > AI first.")?;
+        ws.post("/ai/web_search/test", json!({}))?
+            .refused(403, "Turn on AI in Settings > AI first.")?;
+        ws.patch("/ai/settings", json!({ "ai_enabled": true }))?
+            .ok()?;
+        let tested = ws.post(&format!("/ai/providers/{openai}/test"), json!({}))?;
+        tested.status(200)?;
+        tested.same("", json!({ "ok": true, "reply": "OK" }))?;
+        let tested = ws.post(&format!("/ai/providers/{anthropic}/test"), json!({}))?;
+        tested.status(200)?;
+        tested.same("", json!({ "ok": true, "reply": "OK" }))?;
+        let searched = ws.post("/ai/web_search/test", json!({}))?;
+        searched.status(200)?;
+        searched.same("", json!({ "ok": true, "count": 2 }))?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while requests.lock().unwrap().len() < 3 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let requests = requests.lock().unwrap();
+        let lines: Vec<&str> = requests
+            .iter()
+            .map(|r| r.head.lines().next().unwrap_or(""))
+            .collect();
+        let [chat, messages, search] = lines.as_slice() else {
+            return Err(format!("the listener took {} requests", lines.len()));
+        };
+        if !chat.starts_with("POST /v1/chat/completions ")
+            || !messages.starts_with("POST /v1/messages ")
+            || !search.starts_with("GET /search?")
+            || !search.contains("format=json")
+        {
+            return Err(format!("requests: {lines:?}"));
+        }
+        if requests[0].header("authorization") != Some("Bearer sk-contract-1111")
+            || requests[1].header("authorization") != Some("Bearer sk-contract-2222")
+            || requests[1].header("anthropic-version").is_none()
+            || requests[2].header("authorization").is_some()
+        {
+            return Err("a test sent the wrong credentials".into());
+        }
+        let body: Value = serde_json::from_str(&requests[0].body).map_err(|e| e.to_string())?;
+        if body["model"] != json!("llama3") {
+            return Err(format!("the openai test asked for {}", body["model"]));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// Invalid providers are refused with Rails' messages, selecting one
+/// deselects the rest, and another member cannot see or touch them.
+fn provider_refusals(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.post(
+        "/ai/providers",
+        json!({ "kind": "gemini", "model": "bad model" }),
+    )?
+    .refused(
+        422,
+        "Name can't be blank, Kind is not included in the list, and Model is invalid",
+    )?;
+    for (url, problem) in [
+        ("ftp://127.0.0.1/v1", "must be an http or https URL"),
+        (
+            "http://user:secret@127.0.0.1:9/v1",
+            "must not contain a user name or password",
+        ),
+    ] {
+        ws.post(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": url, "model": "llama3" }),
+        )?
+        .refused(422, &format!("Base url {problem}"))?;
+    }
+    let first = ws.create(
+        "/ai/providers",
+        json!({ "name": "Claude", "kind": "anthropic", "model": "claude-contract" }),
+    )?;
+    let second = ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3", "selected": true }),
+    )?;
+    let index = ws.get("/ai/providers")?;
+    if index.pluck("", "selected") != vec![json!(false), json!(true)] {
+        return Err(format!("after selecting: {:?}", index.pluck("", "name")));
+    }
+    let (_, ana, _, token) = env.identity("ana", Some("Ana"))?;
+    env.member(ws.account_id, ana.ok_or("no user")?, 0)?;
+    let as_ana = |method: &str, path: &str| {
+        env.call(method, path, Some(&token), Some(&ws.account()), Body::None)
+    };
+    as_ana("GET", "/ai/providers")?.same("", json!([]))?;
+    for (method, path) in [
+        ("PATCH", format!("/ai/providers/{first}")),
+        ("DELETE", format!("/ai/providers/{first}")),
+        ("POST", format!("/ai/providers/{first}/test")),
+    ] {
+        as_ana(method, &path)?.refused(404, "not found")?;
+    }
+    ws.patch("/ai/providers/not-a-provider", json!({}))?
+        .refused(404, "not found")?;
+    ws.delete(&format!("/ai/providers/{second}"))?.status(204)?;
+    let index = ws.get("/ai/providers")?;
+    if index.pluck("", "id") != vec![json!(first)] || index.at("/0/selected") != &json!(true) {
+        return Err("deleting the selected provider did not select the other".into());
+    }
+    Ok(())
+}
+
+/// The web search key is write-only, kept when left blank and dropped when
+/// the kind changes.
+fn web_search_keys(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.post("/ai/web_search/test", json!({}))?
+        .refused(403, "Turn on AI in Settings > AI first.")?;
+    ws.patch("/ai/settings", json!({ "ai_enabled": true }))?
+        .ok()?;
+    ws.post("/ai/web_search/test", json!({}))?.status(404)?;
+    ws.patch("/ai/web_search", json!({}))?.refused(
+        422,
+        "Kind is not included in the list and Api key can't be blank",
+    )?;
+    ws.patch("/ai/web_search", json!({ "kind": "searxng" }))?
+        .refused(422, "Base url is required for SearXNG")?;
+    let saved = ws.patch(
+        "/ai/web_search",
+        json!({ "kind": "brave", "api_key": "brave-contract-1234" }),
+    )?;
+    saved.same(
+        "",
+        json!({ "kind": "brave", "base_url": null, "endpoint": "https://api.search.brave.com/res/v1", "key_set": true, "key_hint": "…1234" }),
+    )?;
+    ws.patch("/ai/web_search", json!({ "api_key": "" }))?
+        .same("/key_hint", json!("…1234"))?;
+    ws.patch("/ai/web_search", json!({ "kind": "tavily" }))?
+        .refused(422, "Api key can't be blank")?;
+    let switched = ws.patch(
+        "/ai/web_search",
+        json!({ "kind": "searxng", "base_url": "http://127.0.0.1:9/search" }),
+    )?;
+    switched.same("/key_set", json!(false))?;
+    switched.same("/base_url", json!("http://127.0.0.1:9"))
+}
+
+fn servers(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let created = ws.post(
+        "/ai/servers",
+        json!({ "name": "Local tools", "url": "http://127.0.0.1:9/mcp", "auth_kind": "header", "header_name": "X-Key", "header_value": "contract" }),
+    )?;
+    env.expect(&created, "ai_servers_create")?;
+    created.same("/header_set", json!(true))?;
+    let id = aquamarine_contract::id_of(&created.body)?;
+    let updated = ws.patch(
+        &format!("/ai/servers/{id}"),
+        json!({ "enabled": false, "allowed_tools": [] }),
+    )?;
+    env.expect(&updated, "ai_servers_update")?;
+    updated.same("/enabled", json!(false))?;
+    // Nothing answers MCP on port 9, so the refresh fails.
+    let refreshed = ws.post(&format!("/ai/servers/{id}/refresh"), json!({}))?;
+    env.expect(&refreshed, "ai_servers_refresh")?;
+    let oauth = ws.create(
+        "/ai/servers",
+        json!({ "name": "Wiki", "url": "http://127.0.0.1:9/oauth-mcp", "auth_kind": "oauth", "oauth_client_id": "aquamarine" }),
+    )?;
+    let sign_in = ws.post(&format!("/ai/servers/{oauth}/sign_in"), json!({}))?;
+    env.expect(&sign_in, "ai_servers_sign_in")?;
+    let index = ws.get("/ai/servers")?;
+    env.expect(&index, "ai_servers_index")?;
+    ws.delete(&format!("/ai/servers/{oauth}"))?.status(204)?;
+    if ws.get("/ai/servers")?.pluck("", "id") != vec![json!(id)] {
+        return Err("deleting a server left it listed".into());
+    }
+    Ok(())
+}
+
+/// One answer that serves every request of an MCP refresh: it has no
+/// `supportedVersions`, so the client falls back to `initialize`, and it
+/// lists two tools.
+const MCP_ANSWER: &str = r#"{"jsonrpc":"2.0","id":"1","result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"contract","version":"1"},"tools":[{"name":"search","description":"Find pages","inputSchema":{"type":"object","properties":{"q":{"type":"string"}}},"annotations":{"readOnlyHint":true}},{"name":"write","inputSchema":{"type":"object"}}]}}"#;
+
+/// A refresh runs the MCP handshake with the server's header, caches the
+/// tools, and keeps a tool allowed only while the server lists it at the
+/// same URL.
+fn server_refresh(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = super::settings::listen_answering(requests.clone(), stop.clone(), MCP_ANSWER)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let id = ws.create(
+            "/ai/servers",
+            json!({ "name": "Local tools", "url": "http://127.0.0.1:3989/mcp", "auth_kind": "header", "header_name": "X-Key", "header_value": "contract-key" }),
+        )?;
+        ws.patch(
+            &format!("/ai/servers/{id}"),
+            json!({ "allowed_tools": ["search"] }),
+        )?
+        .refused(422, "Allowed tools can only name tools this server lists")?;
+        let refreshed = ws.post(&format!("/ai/servers/{id}/refresh"), json!({}))?;
+        refreshed.status(200)?;
+        refreshed.same("/status", json!("ready"))?;
+        refreshed.same(
+            "/tools",
+            json!([
+                { "name": "search", "description": "Find pages", "read_only": true, "allowed": false },
+                { "name": "write", "description": "", "read_only": false, "allowed": false },
+            ]),
+        )?;
+        ws.patch(
+            &format!("/ai/servers/{id}"),
+            json!({ "allowed_tools": ["search"] }),
+        )?
+        .same("/tools/0/allowed", json!(true))?;
+        ws.post(&format!("/ai/servers/{id}/refresh"), json!({}))?
+            .same("/tools/0/allowed", json!(true))?;
+        ws.patch(
+            &format!("/ai/servers/{id}"),
+            json!({ "url": "http://127.0.0.1:3989/other" }),
+        )?
+        .same("/tools/0/allowed", json!(false))?;
+
+        let requests = requests.lock().unwrap();
+        let methods: Vec<Value> = requests
+            .iter()
+            .take(4)
+            .map(|r| {
+                serde_json::from_str::<Value>(&r.body).map_or(Value::Null, |b| b["method"].clone())
+            })
+            .collect();
+        if methods
+            != [
+                json!("server/discover"),
+                json!("initialize"),
+                json!("notifications/initialized"),
+                json!("tools/list"),
+            ]
+        {
+            return Err(format!("the first refresh sent {methods:?}"));
+        }
+        if requests
+            .iter()
+            .any(|r| r.header("x-key") != Some("contract-key"))
+        {
+            return Err("a request went without the server's header".into());
+        }
+        if requests[0].header("mcp-protocol-version") != Some("2026-07-28")
+            || requests[3].header("mcp-protocol-version") != Some("2025-06-18")
+        {
+            return Err("the protocol version headers do not follow the handshake".into());
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// Invalid servers are refused with Rails' messages, a blank secret keeps
+/// the saved one, an OAuth server must be signed in before a refresh, and
+/// another member cannot see or touch a user's servers.
+fn server_refusals(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    ws.post("/ai/servers", json!({}))?.refused(
+        422,
+        "Name can't be blank, Url can't be blank, and Url must be an http or https URL",
+    )?;
+    ws.post(
+        "/ai/servers",
+        json!({ "name": "Local", "url": "http://127.0.0.1:9/mcp", "auth_kind": "header", "header_name": "Bad Name" }),
+    )?
+    .refused(422, "Header name is invalid and Header value can't be blank")?;
+    ws.post(
+        "/ai/servers",
+        json!({ "name": "Local", "url": "http://127.0.0.1:9/mcp", "auth_kind": "basic" }),
+    )?
+    .refused(422, "Auth kind is not included in the list")?;
+    let header = ws.create(
+        "/ai/servers",
+        json!({ "name": "Local", "url": "http://127.0.0.1:9/mcp", "auth_kind": "header", "header_name": "X-Key", "header_value": "contract-key" }),
+    )?;
+    let kept = ws.patch(
+        &format!("/ai/servers/{header}"),
+        json!({ "header_value": "", "name": "Renamed" }),
+    )?;
+    kept.same("/header_set", json!(true))?;
+    kept.same("/name", json!("Renamed"))?;
+    ws.post(&format!("/ai/servers/{header}/sign_in"), json!({}))?
+        .refused(422, "This server does not use OAuth.")?;
+    let oauth = ws.create(
+        "/ai/servers",
+        json!({ "name": "Wiki", "url": "http://127.0.0.1:9/mcp", "auth_kind": "oauth" }),
+    )?;
+    let refused = ws.post(&format!("/ai/servers/{oauth}/refresh"), json!({}))?;
+    refused.status(422)?;
+    refused.same("/error", json!("Sign in to Wiki first."))?;
+    refused.same("/server/status", json!("needs_sign_in"))?;
+    refused.same("/server/last_error", json!("Sign in to Wiki first."))?;
+
+    let (_, ana, _, token) = env.identity("ana", Some("Ana"))?;
+    env.member(ws.account_id, ana.ok_or("no user")?, 0)?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ana))?;
+    let as_ana = |method: &str, path: &str| {
+        env.call(method, path, Some(&token), Some(&ws.account()), Body::None)
+    };
+    as_ana("GET", "/ai/servers")?.same("", json!([]))?;
+    for (method, path) in [
+        ("PATCH", format!("/ai/servers/{header}")),
+        ("DELETE", format!("/ai/servers/{header}")),
+        ("POST", format!("/ai/servers/{header}/refresh")),
+        ("POST", format!("/ai/servers/{oauth}/sign_in")),
+    ] {
+        as_ana(method, &path)?.refused(404, "not found")?;
+    }
+    ws.delete("/ai/servers/not-a-server")?
+        .refused(404, "not found")
+}
+
+/// The MCP server and its authorization server on one local port.
+const OAUTH_STUB: u16 = 3960;
+const STUB_PRM: &str = r#"{"resource":"http://127.0.0.1:3960/mcp","authorization_servers":["http://127.0.0.1:3960/auth"],"scopes_supported":["notes.read"]}"#;
+const STUB_AS: &str = r#"{"issuer":"http://127.0.0.1:3960/auth","authorization_endpoint":"http://127.0.0.1:3960/auth/authorize","token_endpoint":"http://127.0.0.1:3960/auth/token","registration_endpoint":"http://127.0.0.1:3960/auth/register","code_challenge_methods_supported":["S256"],"scopes_supported":["notes.read","offline_access"]}"#;
+const STUB_CLIENT: &str = r#"{"client_id":"registered-client"}"#;
+const STUB_TOKENS: &str = r#"{"access_token":"contract-access","token_type":"Bearer","refresh_token":"contract-refresh"}"#;
+
+fn oauth_stub(request: &super::settings::Delivery, _: usize) -> (u16, &'static str) {
+    let line = request.head.lines().next().unwrap_or("");
+    match line.split(' ').take(2).collect::<Vec<_>>().as_slice() {
+        ["GET", "/.well-known/oauth-protected-resource/mcp"] => (200, STUB_PRM),
+        ["GET", "/.well-known/oauth-authorization-server/auth"] => (200, STUB_AS),
+        ["POST", "/auth/register"] => (201, STUB_CLIENT),
+        ["POST", "/auth/token"] => (200, STUB_TOKENS),
+        ["POST", "/mcp"] => (200, MCP_ANSWER),
+        _ => (404, "{}"),
+    }
+}
+
+/// OAuth sign-in to an MCP server: the start discovers the authorization
+/// server, registers a client and sends the browser there with PKCE; the
+/// callback, from the browser that started it and with its state, trades
+/// the code for tokens and lists the tools with them. A callback with no
+/// matching attempt changes nothing.
+fn server_oauth_sign_in(env: &Env) -> Outcome {
+    use super::integrations::{Jar, browse, location, query_param, redirects_to_path};
+    use base64::Engine;
+    use sha2::Digest;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_with(OAUTH_STUB, requests.clone(), stop.clone(), oauth_stub)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let id = ws.create(
+            "/ai/servers",
+            json!({ "name": "Wiki", "url": "http://127.0.0.1:3960/mcp", "auth_kind": "oauth" }),
+        )?;
+        let url = ws.post(&format!("/ai/servers/{id}/sign_in"), json!({}))?;
+        let url = url.at("/url").as_str().ok_or("no sign-in url")?.to_string();
+        let path = &url[url
+            .find("/integrations/mcp/start?")
+            .ok_or("not the start route")?..];
+
+        let mut jar = Jar::default();
+        let started = browse(&ws, &mut jar, path)?;
+        let target = location(&started)?.to_string();
+        if !target.starts_with("http://127.0.0.1:3960/auth/authorize?") {
+            return Err("start should send the browser to the authorization endpoint".into());
+        }
+        for (key, value) in [
+            ("response_type", "code"),
+            ("client_id", "registered-client"),
+            (
+                "redirect_uri",
+                "http%3A%2F%2Flocalhost%3A3000%2Fintegrations%2Fmcp%2Fcallback",
+            ),
+            ("code_challenge_method", "S256"),
+            ("scope", "notes.read+offline_access"),
+            ("resource", "http%3A%2F%2F127.0.0.1%3A3960%2Fmcp"),
+        ] {
+            if query_param(&target, key).as_deref() != Some(value) {
+                return Err(format!("the authorize URL's {key} is wrong"));
+            }
+        }
+        let state = query_param(&target, "state").ok_or("no state")?;
+        let challenge = query_param(&target, "code_challenge").ok_or("no code_challenge")?;
+        if state.len() != 43 || challenge.len() != 43 {
+            return Err("the state and the challenge should be 32 bytes in base64url".into());
+        }
+
+        let mut stranger = Jar::default();
+        let unmatched = browse(
+            &ws,
+            &mut stranger,
+            &format!("/integrations/mcp/callback?code=contract-code&state={state}"),
+        )?;
+        redirects_to_path(&unmatched, "/accounts")?;
+
+        let finished = browse(
+            &ws,
+            &mut jar,
+            &format!("/integrations/mcp/callback?code=contract-code&state={state}"),
+        )?;
+        redirects_to_path(&finished, &format!("/{}/app", ws.account_id))?;
+        let listed = ws.get("/ai/servers")?;
+        listed.same("/0/status", json!("ready"))?;
+        listed.same("/0/tools/0/name", json!("search"))?;
+        let replayed = browse(
+            &ws,
+            &mut jar,
+            &format!("/integrations/mcp/callback?code=contract-code&state={state}"),
+        )?;
+        redirects_to_path(&replayed, "/accounts")?;
+
+        // A sign-in the web app started lands on its AI settings.
+        let web = super::integrations::web_app_device(&ws)?;
+        let url = web.post(&format!("/ai/servers/{id}/sign_in"), json!({}))?;
+        let url = url.at("/url").as_str().ok_or("no sign-in url")?.to_string();
+        let path = &url[url
+            .find("/integrations/mcp/start?")
+            .ok_or("not the start route")?..];
+        let mut web_jar = Jar::default();
+        let started = browse(&web, &mut web_jar, path)?;
+        let state = query_param(location(&started)?, "state").ok_or("no state")?;
+        let declined = browse(
+            &web,
+            &mut web_jar,
+            &format!("/integrations/mcp/callback?error=access_denied&state={state}"),
+        )?;
+        redirects_to_path(&declined, &format!("/{}/app/settings/ai", ws.account_id))?;
+
+        let requests = requests.lock().unwrap();
+        let sent = |method_path: &str| {
+            requests
+                .iter()
+                .filter(|r| r.head.starts_with(method_path))
+                .collect::<Vec<_>>()
+        };
+        let registration: Value = serde_json::from_str(
+            &sent("POST /auth/register ")
+                .first()
+                .ok_or("no client registration")?
+                .body,
+        )
+        .map_err(|e| e.to_string())?;
+        if registration["redirect_uris"]
+            != json!(["http://localhost:3000/integrations/mcp/callback"])
+            || registration["token_endpoint_auth_method"] != json!("none")
+        {
+            return Err(
+                "the registration does not describe a public client with the callback".into(),
+            );
+        }
+        let token_requests = sent("POST /auth/token ");
+        let [exchange] = token_requests.as_slice() else {
+            return Err(format!(
+                "expected one token request, got {}",
+                token_requests.len()
+            ));
+        };
+        let form: std::collections::HashMap<String, String> = exchange
+            .body
+            .split('&')
+            .filter_map(|pair| pair.split_once('='))
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let verifier = form.get("code_verifier").ok_or("no code_verifier")?;
+        let derived = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(sha2::Sha256::digest(verifier.as_bytes()));
+        if derived != challenge
+            || form.get("grant_type").map(String::as_str) != Some("authorization_code")
+            || form.get("code").map(String::as_str) != Some("contract-code")
+            || form.get("client_id").map(String::as_str) != Some("registered-client")
+        {
+            return Err(
+                "the code exchange does not carry the code, client and PKCE verifier".into(),
+            );
+        }
+        let calls = sent("POST /mcp ");
+        if calls.is_empty()
+            || calls
+                .iter()
+                .any(|r| r.header("authorization") != Some("Bearer contract-access"))
+        {
+            return Err("the tool listing should use the access token".into());
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// A second OAuth stub, whose tokens expire on request.
+const REFRESH_STUB: u16 = 3961;
+const FRESH_TOKENS: &str = r#"{"access_token":"contract-fresh","token_type":"Bearer","refresh_token":"contract-refresh-2"}"#;
+
+/// When an MCP server refuses the access token, the session trades the
+/// refresh token for a new one, keeps it and asks again. When the
+/// authorization server refuses the refresh token, the tokens are dropped
+/// and the server needs a new sign-in.
+fn server_oauth_refresh(env: &Env) -> Outcome {
+    use super::integrations::{Jar, browse, location, query_param, redirects_to_path};
+    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let on_port = |s: &str| -> &'static str { s.replace("3960", "3961").leak() };
+    let (prm, auth) = (on_port(STUB_PRM), on_port(STUB_AS));
+    // 0: tokens work; 1: only the refreshed token works; 2: nothing works.
+    let phase = Arc::new(AtomicU8::new(0));
+    let answer_phase = phase.clone();
+    let stub = move |request: &super::settings::Delivery, _: usize| {
+        let phase = answer_phase.load(Ordering::Relaxed);
+        let line = request.head.lines().next().unwrap_or("");
+        match line.split(' ').take(2).collect::<Vec<_>>().as_slice() {
+            ["GET", "/.well-known/oauth-protected-resource/mcp"] => (200, prm),
+            ["GET", "/.well-known/oauth-authorization-server/auth"] => (200, auth),
+            ["POST", "/auth/register"] => (201, STUB_CLIENT),
+            ["POST", "/auth/token"] if request.body.contains("grant_type=refresh_token") => {
+                match phase {
+                    1 => (200, FRESH_TOKENS),
+                    _ => (400, r#"{"error":"invalid_grant"}"#),
+                }
+            }
+            ["POST", "/auth/token"] => (200, STUB_TOKENS),
+            ["POST", "/mcp"] => match (phase, request.header("authorization")) {
+                (0, _) | (1, Some("Bearer contract-fresh")) => (200, MCP_ANSWER),
+                _ => (401, "{}"),
+            },
+            _ => (404, "{}"),
+        }
+    };
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_with(REFRESH_STUB, requests.clone(), stop.clone(), stub)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let id = ws.create(
+            "/ai/servers",
+            json!({ "name": "Wiki", "url": "http://127.0.0.1:3961/mcp", "auth_kind": "oauth" }),
+        )?;
+        let url = ws.post(&format!("/ai/servers/{id}/sign_in"), json!({}))?;
+        let url = url.at("/url").as_str().ok_or("no sign-in url")?.to_string();
+        let path = &url[url
+            .find("/integrations/mcp/start?")
+            .ok_or("not the start route")?..];
+        let mut jar = Jar::default();
+        let started = browse(&ws, &mut jar, path)?;
+        let state = query_param(location(&started)?, "state").ok_or("no state")?;
+        let finished = browse(
+            &ws,
+            &mut jar,
+            &format!("/integrations/mcp/callback?code=contract-code&state={state}"),
+        )?;
+        redirects_to_path(&finished, &format!("/{}/app", ws.account_id))?;
+
+        phase.store(1, Ordering::Relaxed);
+        let refresh = format!("/ai/servers/{id}/refresh");
+        ws.post(&refresh, json!({}))?
+            .same("/status", json!("ready"))?;
+        ws.post(&refresh, json!({}))?
+            .same("/status", json!("ready"))?;
+        {
+            let requests = requests.lock().unwrap();
+            let refreshes: Vec<_> = requests
+                .iter()
+                .filter(|r| r.body.contains("grant_type=refresh_token"))
+                .collect();
+            let [refreshed] = refreshes.as_slice() else {
+                return Err(format!(
+                    "the refreshed token should be kept, so one refresh is enough; saw {}",
+                    refreshes.len()
+                ));
+            };
+            for part in [
+                "refresh_token=contract-refresh",
+                "resource=http%3A%2F%2F127.0.0.1%3A3961%2Fmcp",
+            ] {
+                if !refreshed.body.split('&').any(|pair| pair == part) {
+                    return Err(format!("the refresh request lacks {part}"));
+                }
+            }
+        }
+
+        phase.store(2, Ordering::Relaxed);
+        let failed = ws.post(&refresh, json!({}))?;
+        failed.refused(422, "Wiki needs you to sign in again.")?;
+        failed.same("/server/status", json!("needs_sign_in"))?;
+        ws.get("/ai/servers")?
+            .same("/0/status", json!("needs_sign_in"))
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// A finished run and a follow-up that asks a question, written straight
+/// to the database since starting a run calls a model.
+fn conversation(ws: &Workspace) -> Result<(Uuid, Uuid), String> {
+    let first = Uuid::new_v4();
+    let second = Uuid::new_v4();
+    for (id, prompt, reply, question) in [
+        (first, "Plan my garden week", "Here is a plan.", Value::Null),
+        (
+            second,
+            "Add watering",
+            "Which days?",
+            json!({ "text": "Which days?", "options": ["Mon", "Thu"] }),
+        ),
+    ] {
+        ws.env.exec(
+            sqlx::query("INSERT INTO ai_runs (id, user_id, account_id, conversation_id, prompt, reply, status, question, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, 'done', $7, now(), now())")
+                .bind(id)
+                .bind(ws.user_id)
+                .bind(ws.account_id)
+                .bind(first)
+                .bind(prompt.to_string())
+                .bind(reply.to_string())
+                .bind(if question.is_null() { None } else { Some(question) }),
+        )?;
+    }
+    Ok((first, second))
+}
+
+fn proposal(ws: &Workspace, run: Option<Uuid>, title: &str) -> Result<Uuid, String> {
+    ws.env.insert(
+        sqlx::query("INSERT INTO ai_actions (ai_run_id, user_id, account_id, tool, arguments, summary, created_at, updated_at) VALUES ($1, $2, $3, 'tasks_create', $4, $5, now(), now()) RETURNING id")
+            .bind(run)
+            .bind(ws.user_id)
+            .bind(ws.account_id)
+            .bind(json!({ "title": title }))
+            .bind(format!("Create task {title}")),
+    )
+}
+
+fn runs(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let (first, second) = conversation(&ws)?;
+    proposal(&ws, Some(second), "Water beds")?;
+    let index = ws.get("/ai/runs")?;
+    env.expect_free(&index, "ai_runs_index", FREE)?;
+    let shown = ws.get(&format!("/ai/runs/{second}"))?;
+    env.expect_free(&shown, "ai_runs_show", FREE)?;
+    shown.same("/question/options", json!(["Mon", "Thu"]))?;
+    let thread = ws.get(&format!("/ai/runs/{second}/conversation"))?;
+    env.expect_free(&thread, "ai_runs_conversation", FREE)?;
+    if thread.pluck("", "id") != vec![json!(first.to_string()), json!(second.to_string())] {
+        return Err(format!("conversation: {:?}", thread.pluck("", "prompt")));
+    }
+    ws.delete(&format!("/ai/runs/{first}"))?.status(204)?;
+    ws.get(&format!("/ai/runs/{first}"))?
+        .refused(404, "not found")
+}
+
+fn actions(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let (_, second) = conversation(&ws)?;
+    let water = proposal(&ws, Some(second), "Water beds")?;
+    let weed = proposal(&ws, Some(second), "Weed")?;
+    let applied = ws.post(&format!("/ai/actions/{water}/apply"), json!({}))?;
+    env.expect_free(&applied, "ai_actions_apply", FREE)?;
+    applied.same("/status", json!("applied"))?;
+    if ws.get("/tasks")?.pluck("", "title") != vec![json!("Water beds")] {
+        return Err("applying tasks_create made no task".into());
+    }
+    let rejected = ws.post(&format!("/ai/actions/{weed}/reject"), json!({}))?;
+    env.expect_free(&rejected, "ai_actions_reject", FREE)?;
+    rejected.same("/status", json!("rejected"))?;
+    let undone = ws.post(&format!("/ai/actions/{water}/undo"), json!({}))?;
+    env.expect_free(&undone, "ai_actions_undo", FREE)?;
+    undone.same("/status", json!("undone"))?;
+    ws.get("/tasks")?.same("", json!([]))?;
+    let index = ws.get("/ai/actions")?;
+    env.expect_free(&index, "ai_actions_index", FREE)
+}
+
+fn scoped(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let every: Vec<String> = [
+        "notes",
+        "tasks",
+        "projects",
+        "routines",
+        "tags",
+        "calendar",
+        "focus",
+        "notifications",
+        "workspace",
+        "settings",
+        "extensions",
+    ]
+    .iter()
+    .flat_map(|f| [format!("read:{f}"), format!("write:{f}")])
+    .collect();
+    let token = ws.scoped(&every.iter().map(String::as_str).collect::<Vec<_>>())?;
+    for path in [
+        "/ai/settings",
+        "/ai/providers",
+        "/ai/runs",
+        "/collection_keys",
+        "/identity_key",
+    ] {
+        env.call(
+            "GET",
+            path,
+            Some(&token),
+            Some(&ws.account()),
+            aquamarine_contract::Body::None,
+        )?
+        .status(403)?;
+    }
+    Ok(())
+}
+
+/// A run needs a provider and a prompt, and a reply waits for the last
+/// answer and stops at 30 runs. None of these saves a run.
+fn run_refusals(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    ws.post("/ai/runs", json!({ "prompt": "Plan my week" }))?
+        .refused(422, "Add an AI provider in Settings > AI first.")?;
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3" }),
+    )?;
+    ws.post("/ai/runs", json!({ "prompt": "  " }))?
+        .refused(422, "Ask something first.")?;
+    ws.post("/ai/runs", json!({ "prompt": "a".repeat(8_001) }))?
+        .refused(422, "Prompt is too long (maximum is 8000 characters)")?;
+    ws.post(
+        "/ai/runs",
+        json!({ "prompt": "Plan", "conversation_id": Uuid::new_v4().to_string() }),
+    )?
+    .refused(404, "not found")?;
+    let (first, second) = conversation(&ws)?;
+    env.exec(sqlx::query("UPDATE ai_runs SET status = 'running' WHERE id = $1").bind(second))?;
+    ws.post(
+        "/ai/runs",
+        json!({ "prompt": "And?", "conversation_id": first.to_string() }),
+    )?
+    .refused(409, "The last answer is still being written.")?;
+    env.exec(sqlx::query("UPDATE ai_runs SET status = 'done' WHERE id = $1").bind(second))?;
+    env.exec(
+        sqlx::query(
+            "INSERT INTO ai_runs (user_id, account_id, conversation_id, prompt, reply, status, created_at, updated_at) \
+             SELECT $1, $2, $3, 'More', 'OK', 'done', now(), now() FROM generate_series(1, 28)",
+        )
+        .bind(ws.user_id)
+        .bind(ws.account_id)
+        .bind(first),
+    )?;
+    ws.post(
+        "/ai/runs",
+        json!({ "prompt": "And?", "conversation_id": second.to_string() }),
+    )?
+    .refused(409, "This conversation is long enough; start a new one.")?;
+    let thread = ws.get(&format!("/ai/runs/{first}/conversation"))?;
+    if thread.at("").as_array().map(Vec::len) != Some(30) {
+        return Err("a refused run was saved".into());
+    }
+    ws.get("/ai/runs")?.same("/0/runs", json!(30))
+}
+
+/// A decided change cannot be decided again, an edit after it blocks undo,
+/// and a sealed event must name its id and ciphertext.
+fn action_refusals(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let (_, second) = conversation(&ws)?;
+    let water = proposal(&ws, Some(second), "Water beds")?;
+    let weed = proposal(&ws, Some(second), "Weed")?;
+    ws.post(&format!("/ai/actions/{weed}/undo"), json!({}))?
+        .refused(409, "This change cannot be undone.")?;
+    ws.post(&format!("/ai/actions/{water}/apply"), json!({}))?
+        .ok()?;
+    let again = ws.post(&format!("/ai/actions/{water}/apply"), json!({}))?;
+    again.refused(409, "This change was already applied.")?;
+    again.same("/action/status", json!("applied"))?;
+    again.same("/action/undoable", json!(true))?;
+    ws.post(&format!("/ai/actions/{water}/reject"), json!({}))?
+        .refused(409, "This change was already applied.")?;
+    let task = aquamarine_contract::id_of(ws.get("/tasks")?.at("/0"))?;
+    ws.patch(
+        &format!("/tasks/{task}"),
+        json!({ "title": "Water the beds" }),
+    )?
+    .ok()?;
+    let blocked = ws.post(&format!("/ai/actions/{water}/undo"), json!({}))?;
+    blocked.refused(
+        409,
+        "This was edited after the change, so undo would lose that edit.",
+    )?;
+    blocked.same("/action/status", json!("applied"))?;
+    ws.get("/tasks")?
+        .same("/0/title", json!("Water the beds"))?;
+    // Rails raises ActionController::BadRequest, which the test environment
+    // renders as an HTML error page, so only the status is compared.
+    for sealed in [
+        json!({ "id": "not-a-uuid", "ciphertext": "x", "key_version": 1 }),
+        json!({ "id": Uuid::new_v4().to_string(), "ciphertext": "x" }),
+    ] {
+        ws.post(
+            &format!("/ai/actions/{weed}/apply"),
+            json!({ "sealed": sealed }),
+        )?
+        .status(400)?;
+    }
+    ws.post(
+        &format!("/ai/actions/{}/apply", Uuid::new_v4()),
+        json!({ "sealed": { "id": "not-a-uuid" } }),
+    )?
+    .refused(404, "not found")?;
+    ws.post(&format!("/ai/actions/{weed}/reject"), json!({}))?
+        .same("/status", json!("rejected"))
+}
+
+fn proposed(ws: &Workspace, run: Uuid, tool: &str, arguments: Value) -> Result<Uuid, String> {
+    ws.env.insert(
+        sqlx::query("INSERT INTO ai_actions (ai_run_id, user_id, account_id, tool, arguments, summary, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, now(), now()) RETURNING id")
+            .bind(run)
+            .bind(ws.user_id)
+            .bind(ws.account_id)
+            .bind(tool.to_string())
+            .bind(arguments)
+            .bind(format!("People: {tool}")),
+    )
+}
+
+/// Undoing an extension tool's change deletes what it created and puts
+/// back what it overwrote.
+fn extension_record_undo(env: &Env) -> Outcome {
+    const PEOPLE: &str = "/extensions/people/records/people";
+    let ws = enabled(env)?;
+    super::extensions::install(&ws, "people")?;
+    let (_, second) = conversation(&ws)?;
+    let add = proposed(&ws, second, "people_add", json!({ "name": "Lee" }))?;
+    ws.post(&format!("/ai/actions/{add}/apply"), json!({}))?
+        .same("/status", json!("applied"))?;
+    if ws.get(PEOPLE)?.pluck("", "data") != vec![json!({ "name": "Lee" })] {
+        return Err("applying people_add made no person".into());
+    }
+    ws.post(&format!("/ai/actions/{add}/undo"), json!({}))?
+        .same("/status", json!("undone"))?;
+    ws.get(PEOPLE)?.same("", json!([]))?;
+
+    let mo = ws.create(PEOPLE, json!({ "data": { "name": "Mo", "nickname": "M" } }))?;
+    let rename = proposed(
+        &ws,
+        second,
+        "people_update",
+        json!({ "id": mo, "name": "Maureen" }),
+    )?;
+    ws.post(&format!("/ai/actions/{rename}/apply"), json!({}))?
+        .same("/status", json!("applied"))?;
+    let path = format!("{PEOPLE}/{mo}");
+    ws.get(&path)?
+        .same("/data", json!({ "name": "Maureen", "nickname": "M" }))?;
+    ws.post(&format!("/ai/actions/{rename}/undo"), json!({}))?
+        .same("/status", json!("undone"))?;
+    ws.get(&path)?
+        .same("/data", json!({ "name": "Mo", "nickname": "M" }))
+}
+
+/// `status=proposed` lists this workspace's waiting proposals, newest first,
+/// and leaves out decided ones and those of other workspaces.
+fn proposed_listed(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let other = enabled(env)?;
+    let (_, second) = conversation(&ws)?;
+    let (_, theirs) = conversation(&other)?;
+    let water = proposal(&ws, Some(second), "Water beds")?;
+    let weed = proposal(&ws, Some(second), "Weed")?;
+    let mulch = proposal(&ws, Some(second), "Mulch")?;
+    proposal(&other, Some(theirs), "Not mine")?;
+    ws.post(&format!("/ai/actions/{weed}/reject"), json!({}))?
+        .ok()?;
+    let listed = ws.get("/ai/actions?status=proposed")?;
+    listed.status(200)?;
+    if listed.pluck("", "id") != vec![json!(mulch.to_string()), json!(water.to_string())] {
+        return Err(format!("proposed: {:?}", listed.pluck("", "summary")));
+    }
+    listed.same("/0/status", json!("proposed"))?;
+    // Without the filter it still lists only what MCP clients changed.
+    ws.get("/ai/actions")?.same("", json!([]))
+}
+
+/// A batch decides each change on its own: a refused or unknown id is
+/// answered beside the others, which stay decided.
+fn action_batch(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let (_, second) = conversation(&ws)?;
+    let water = proposal(&ws, Some(second), "Water beds")?;
+    let weed = proposal(&ws, Some(second), "Weed")?;
+    let mulch = proposal(&ws, Some(second), "Mulch")?;
+    ws.post(&format!("/ai/actions/{weed}/reject"), json!({}))?
+        .ok()?;
+    let missing = Uuid::new_v4();
+    let ids = [water, weed, missing, mulch].map(|id| id.to_string());
+    let accepted = ws.post(
+        "/ai/actions/batch",
+        json!({ "ids": ids, "decision": "accept" }),
+    )?;
+    accepted.status(200)?;
+    if accepted.pluck("/results", "status") != vec![json!(200), json!(409), json!(404), json!(200)]
+    {
+        return Err(format!("batch: {}", accepted.at("/results")));
+    }
+    accepted.same("/results/0/action/status", json!("applied"))?;
+    accepted.same(
+        "/results/1/error",
+        json!("This change was already rejected."),
+    )?;
+    accepted.same("/results/1/action/status", json!("rejected"))?;
+    accepted.same("/results/2/error", json!("not found"))?;
+    let mut titles = ws.get("/tasks")?.pluck("", "title");
+    titles.sort_by_key(Value::to_string);
+    if titles != vec![json!("Mulch"), json!("Water beds")] {
+        return Err(format!("tasks after the batch: {titles:?}"));
+    }
+    let undone = ws.post(
+        "/ai/actions/batch",
+        json!({ "ids": [water.to_string(), mulch.to_string()], "decision": "undo" }),
+    )?;
+    if undone.pluck("/results", "status") != vec![json!(200), json!(200)] {
+        return Err(format!("undo batch: {}", undone.at("/results")));
+    }
+    ws.get("/tasks")?.same("", json!([]))?;
+    ws.post(
+        "/ai/actions/batch",
+        json!({ "ids": [water.to_string()], "decision": "maybe" }),
+    )?
+    .refused(422, "Decision must be accept, skip or undo.")?;
+    ws.post(
+        "/ai/actions/batch",
+        json!({ "ids": [], "decision": "skip" }),
+    )?
+    .refused(422, "Decide 1 to 100 changes at a time.")
+}
+
+/// A proposal's arguments can change until it is decided, and only to
+/// arguments its tool accepts.
+fn action_edit(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let (_, second) = conversation(&ws)?;
+    let water = proposal(&ws, Some(second), "Water beds")?;
+    let path = format!("/ai/actions/{water}");
+    let edited = ws.patch(
+        &path,
+        json!({ "arguments": { "title": "Water the beds", "unknown": 1 } }),
+    )?;
+    edited.status(200)?;
+    edited.same("/arguments", json!({ "title": "Water the beds" }))?;
+    edited.same("/status", json!("proposed"))?;
+    if !edited
+        .at("/summary")
+        .as_str()
+        .is_some_and(|s| s.contains("Water the beds"))
+    {
+        return Err(format!("summary: {}", edited.at("/summary")));
+    }
+    ws.patch(&path, json!({ "arguments": {} }))?
+        .refused(422, "Missing required arguments: title")?;
+    let wrong = ws.patch(&path, json!({ "arguments": { "title": 5 } }))?;
+    wrong.status(422)?;
+    if !wrong
+        .at("/error")
+        .as_str()
+        .is_some_and(|e| e.starts_with("Invalid arguments: "))
+    {
+        return Err(format!("invalid arguments: {}", wrong.at("/error")));
+    }
+    ws.patch(&path, json!({ "arguments": "Water" }))?
+        .refused(422, "Arguments must be an object.")?;
+    ws.post(&format!("{path}/apply"), json!({}))?.ok()?;
+    ws.get("/tasks")?
+        .same("/0/title", json!("Water the beds"))?;
+    let late = ws.patch(&path, json!({ "arguments": { "title": "Too late" } }))?;
+    late.refused(409, "This change was already applied.")?;
+    late.same("/action/arguments", json!({ "title": "Water the beds" }))?;
+    ws.patch(
+        &format!("/ai/actions/{}", Uuid::new_v4()),
+        json!({ "arguments": { "title": "x" } }),
+    )?
+    .refused(404, "not found")
+}
+
+/// An action needs a run unless an MCP client made it, so deciding one with
+/// neither fails and changes nothing.
+fn orphan_action_refused(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let water = proposal(&ws, None, "Water beds")?;
+    ws.post(&format!("/ai/actions/{water}/apply"), json!({}))?
+        .refused(422, "Ai run can't be blank")?;
+    ws.get("/tasks")?.same("", json!([]))?;
+    ws.post(&format!("/ai/actions/{water}/reject"), json!({}))?
+        .refused(422, "Ai run can't be blank")?;
+    let status = env.insert(
+        sqlx::query("SELECT id FROM ai_actions WHERE id = $1 AND status = 'proposed'").bind(water),
+    );
+    status
+        .map(|_| ())
+        .map_err(|_| "a refused decision changed the action".to_string())
+}
+
+/// Ask needs the workspace's key and model, a question, and some notes.
+/// Answering calls Anthropic, so no case reaches it.
+fn ask_refusals(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.post("/ask", json!({ "question": "What did I plant?" }))?
+        .refused(403, "ask not set up")?;
+    ws.patch(
+        "/settings/ask",
+        json!({ "ai_enabled": true, "ai_api_key": "sk-contract-ask-4444" }),
+    )?
+    .ok()?;
+    let blank = ws.post("/ask", json!({ "question": " " }))?;
+    blank.refused(422, "Ask something first.")?;
+    blank.same("/sources", json!([]))?;
+    let empty = ws.post("/ask", json!({ "question": "What did I plant?" }))?;
+    empty.refused(422, "No pages yet. Write some notes, then ask again.")?;
+    empty.same("/sources", json!([]))
+}
+
+/// A local stand-in for a chat completions endpoint that gives `answers`
+/// in turn, then the last one again, and keeps each request.
+fn listen_in_turn(
+    port: u16,
+    requests: std::sync::Arc<std::sync::Mutex<Vec<super::settings::Delivery>>>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    answers: &'static [&'static str],
+) -> Result<std::thread::JoinHandle<()>, String> {
+    listen_with(port, requests, stop, move |_, seen| {
+        (200, answers[seen.min(answers.len() - 1)])
+    })
+}
+
+/// A local listener that answers each request with `answer(request, number
+/// of requests before it)`'s status and JSON body, and keeps each request.
+fn listen_with(
+    port: u16,
+    requests: std::sync::Arc<std::sync::Mutex<Vec<super::settings::Delivery>>>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    answer: impl Fn(&super::settings::Delivery, usize) -> (u16, &'static str) + Send + 'static,
+) -> Result<std::thread::JoinHandle<()>, String> {
+    use std::io::{Read, Write};
+    use std::sync::atomic::Ordering;
+
+    let listener = std::net::TcpListener::bind(("127.0.0.1", port))
+        .map_err(|e| format!("cannot listen on 127.0.0.1:{port}: {e}"))?;
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    Ok(std::thread::spawn(move || {
+        while !stop.load(Ordering::Relaxed) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                continue;
+            };
+            let _ = stream.set_nonblocking(false);
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+            let mut data = Vec::new();
+            let mut buf = [0u8; 8192];
+            let request = loop {
+                let Ok(n) = stream.read(&mut buf) else {
+                    break None;
+                };
+                if n == 0 {
+                    break None;
+                }
+                data.extend_from_slice(&buf[..n]);
+                let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") else {
+                    continue;
+                };
+                let head = String::from_utf8_lossy(&data[..end]).to_string();
+                let length = super::settings::Delivery {
+                    head: head.clone(),
+                    body: String::new(),
+                }
+                .header("content-length")
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(0);
+                if data.len() >= end + 4 + length {
+                    let body =
+                        String::from_utf8_lossy(&data[end + 4..end + 4 + length]).to_string();
+                    break Some(super::settings::Delivery { head, body });
+                }
+            };
+            let mut requests = requests.lock().unwrap();
+            let unread = super::settings::Delivery {
+                head: String::new(),
+                body: String::new(),
+            };
+            let (status, json) = answer(request.as_ref().unwrap_or(&unread), requests.len());
+            let _ = stream.write_all(
+                format!(
+                    "HTTP/1.1 {status} Answer\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json}",
+                    json.len()
+                )
+                .as_bytes(),
+            );
+            if let Some(request) = request {
+                requests.push(request);
+            }
+        }
+    }))
+}
+
+/// The run once it stops running, or as it is after 20 seconds.
+fn finished(ws: &Workspace, run: &str) -> Result<aquamarine_contract::Resp, String> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let shown = ws.get(&format!("/ai/runs/{run}"))?;
+        if shown.at("/status") != &json!("running") || std::time::Instant::now() > deadline {
+            return Ok(shown);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// A model that replies at once.
+const REPLY: &[&str] = &[
+    r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}"#,
+];
+
+/// The settings answer the default instructions until the user saves their
+/// own, and a run's system prompt carries them and the "memory" note.
+fn instructions_and_memory(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_in_turn(3991, requests.clone(), stop.clone(), REPLY)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let shown = ws.get("/ai/settings")?;
+        if !shown
+            .at("/ai_instructions")
+            .as_str()
+            .is_some_and(|s| s.starts_with("i have adhd and juggle many projects."))
+        {
+            return Err(format!(
+                "default instructions: {}",
+                shown.at("/ai_instructions")
+            ));
+        }
+        ws.patch(
+            "/ai/settings",
+            json!({ "ai_instructions": "x".repeat(10_001) }),
+        )?
+        .refused(
+            422,
+            "Ai instructions is too long (maximum is 10000 characters)",
+        )?;
+        let updated = ws.patch(
+            "/ai/settings",
+            json!({ "ai_instructions": "Answer in French." }),
+        )?;
+        env.expect(&updated, "ai_settings_update")?;
+        updated.same("/ai_instructions", json!("Answer in French."))?;
+        ws.get("/ai/settings")?
+            .same("/ai_instructions", json!("Answer in French."))?;
+
+        let remembered = format!("likes tea{}", "m".repeat(2_100));
+        ws.create("/pages", json!({ "title": "Memory", "body": remembered }))?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3991/v1", "model": "llama3" }),
+        )?;
+        let started = ws.post("/ai/runs", json!({ "prompt": "Hi" }))?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        finished(&ws, &run)?.same("/status", json!("done"))?;
+        let requests = requests.lock().unwrap();
+        let first: Value = serde_json::from_str(&requests.first().ok_or("no request")?.body)
+            .map_err(|e| e.to_string())?;
+        let system = first["messages"][0]["content"].as_str().unwrap_or_default();
+        let kept: String = remembered.chars().take(2_000).collect();
+        if !system.contains("Answer in French.")
+            || !system.contains(&format!("<memory>\n{kept}\n</memory>"))
+        {
+            return Err(format!(
+                "system prompt: {}",
+                aquamarine_contract::excerpt(&first)
+            ));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// The names of the tools in an OpenAI request.
+fn tool_names(request: &Value) -> Vec<String> {
+    request["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t["function"]["name"].as_str().map(str::to_string))
+        .collect()
+}
+
+/// Another service's tools are not sent until find_tools loads them; then
+/// they stay loaded for the rest of the run and for a reply in the same
+/// conversation.
+fn find_tools_loads_other_services(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let mcp_requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mcp = super::settings::listen_answering(mcp_requests, stop.clone(), MCP_ANSWER)?;
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let mut model = None;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let server = ws.create(
+            "/ai/servers",
+            json!({ "name": "Local tools", "url": "http://127.0.0.1:3989/mcp", "auth_kind": "header", "header_name": "X-Key", "header_value": "contract-key" }),
+        )?;
+        ws.post(&format!("/ai/servers/{server}/refresh"), json!({}))?
+            .same("/status", json!("ready"))?;
+        let prefix = format!("local_tools_{}__", &server[..4]);
+        let search = format!("{prefix}search");
+        let answers: Vec<&'static str> = vec![
+            format!(
+                r#"{{"choices":[{{"index":0,"message":{{"role":"assistant","content":null,"tool_calls":[{{"id":"call_early","type":"function","function":{{"name":"{search}","arguments":"{{}}"}}}}]}},"finish_reason":"tool_calls"}}]}}"#
+            ),
+            r#"{"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_find","type":"function","function":{"name":"find_tools","arguments":"{\"query\":\"pages\"}"}}]},"finish_reason":"tool_calls"}]}"#.into(),
+            r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"Found it."},"finish_reason":"stop"}]}"#.into(),
+            r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}"#.into(),
+        ]
+        .into_iter()
+        .map(|a| &*Box::leak(a.into_boxed_str()))
+        .collect();
+        model = Some(listen_in_turn(
+            3992,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3992/v1", "model": "llama3" }),
+        )?;
+        let started = ws.post("/ai/runs", json!({ "prompt": "Look it up" }))?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        finished(&ws, &run)?.same("/reply", json!("Found it."))?;
+        let reply = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "Thanks", "conversation_id": run }),
+        )?;
+        let reply = aquamarine_contract::id_of(&reply.body)?;
+        finished(&ws, &reply)?.same("/reply", json!("OK"))?;
+
+        let requests = requests.lock().unwrap();
+        let bodies: Vec<Value> = requests
+            .iter()
+            .map(|r| serde_json::from_str(&r.body).unwrap_or(Value::Null))
+            .collect();
+        let [early, finding, found, replied] = bodies.as_slice() else {
+            return Err(format!("the model took {} requests", bodies.len()));
+        };
+        let remote = |r: &Value| -> Vec<String> {
+            tool_names(r)
+                .into_iter()
+                .filter(|n| n.starts_with(&prefix))
+                .collect()
+        };
+        let system = early["messages"][0]["content"].as_str().unwrap_or_default();
+        if !tool_names(early).contains(&"find_tools".to_string())
+            || !remote(early).is_empty()
+            || !system.contains(&format!(
+                "- Local tools ({prefix}): 2 tools, including search, write"
+            ))
+        {
+            return Err(format!(
+                "first request: {}",
+                aquamarine_contract::excerpt(early)
+            ));
+        }
+        let refused = finding["messages"]
+            .as_array()
+            .and_then(|m| m.last())
+            .cloned()
+            .unwrap_or_default();
+        if refused["content"]
+            != json!(format!(
+                "Error: {search} is not loaded. Load it with find_tools first."
+            ))
+            || !remote(finding).is_empty()
+        {
+            return Err(format!(
+                "second request: {}",
+                aquamarine_contract::excerpt(finding)
+            ));
+        }
+        if remote(found) != [search.clone()] || remote(replied) != [search.clone()] {
+            return Err(format!(
+                "after find_tools: {:?}, in the reply: {:?}",
+                remote(found),
+                remote(replied)
+            ));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = mcp.join();
+    if let Some(model) = model {
+        let _ = model.join();
+    }
+    result
+}
+
+/// A model that reads the tasks and proposes one, then replies.
+const TURNS: &[&str] = &[
+    r#"{"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_list","type":"function","function":{"name":"tasks_list","arguments":"{}"}},{"id":"call_make","type":"function","function":{"name":"tasks_create","arguments":"{\"title\":\"Weed\",\"color\":\"red\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+    r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"Proposed a weeding task."},"finish_reason":"stop"}]}"#,
+];
+
+/// A run reads with the model's tools, proposes the write it asked for, and
+/// finishes with its reply; the selection and the tool results reach the
+/// model, and nothing is written until the change is accepted.
+fn run_against_local_model(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_in_turn(3990, requests.clone(), stop.clone(), TURNS)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create("/tasks", json!({ "title": "Water beds" }))?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3990/v1", "model": "llama3", "api_key": "sk-contract-3333" }),
+        )?;
+        let started = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "Add weeding", "context": { "selection": "the beds", "other": 1 } }),
+        )?;
+        started.status(202)?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        let finished = finished(&ws, &run)?;
+        finished.same("/status", json!("done"))?;
+        finished.same("/reply", json!("Proposed a weeding task."))?;
+        finished.same("/conversation_id", json!(run))?;
+        finished.same("/actions/0/tool", json!("tasks_create"))?;
+        finished.same("/actions/0/status", json!("proposed"))?;
+        finished.same("/actions/0/summary", json!("Create task “Weed”"))?;
+        finished.same("/actions/0/arguments", json!({ "title": "Weed" }))?;
+        ws.get("/tasks")?.same("/1", Value::Null)?;
+        let requests = requests.lock().unwrap();
+        let [first, second] = requests.as_slice() else {
+            return Err(format!("the model took {} requests", requests.len()));
+        };
+        if first.header("authorization") != Some("Bearer sk-contract-3333") {
+            return Err("the run sent the wrong key".into());
+        }
+        let first: Value = serde_json::from_str(&first.body).map_err(|e| e.to_string())?;
+        let second: Value = serde_json::from_str(&second.body).map_err(|e| e.to_string())?;
+        let asked = first["messages"][1]["content"].as_str().unwrap_or_default();
+        if first["messages"][0]["role"] != json!("system")
+            || first["messages"][0]["content"]
+                .as_str()
+                .is_none_or(|s| s.contains("Now is"))
+            || !asked.starts_with("Add weeding\n\n<selection>\nthe beds\n</selection>\n\nNow is ")
+            || first["tools"][0]["function"]["name"] != json!("ask_user")
+        {
+            return Err(format!(
+                "first request: {}",
+                aquamarine_contract::excerpt(&first)
+            ));
+        }
+        let results: Vec<&Value> = second["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|m| m["role"] == json!("tool"))
+            .collect();
+        let [listed, proposed] = results.as_slice() else {
+            return Err(format!(
+                "second request: {}",
+                aquamarine_contract::excerpt(&second)
+            ));
+        };
+        let proposed_text = proposed["content"].as_str().unwrap_or_default();
+        if listed["tool_call_id"] != json!("call_list")
+            || !listed["content"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Water beds")
+            || proposed["tool_call_id"] != json!("call_make")
+            || !proposed_text.starts_with("Proposed as change ")
+            || !proposed_text.contains("Create task “Weed”. Nothing has changed yet")
+        {
+            return Err(format!("tool results: {listed} {proposed}"));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// A model that asks to publish a note proposes it; the page goes on the
+/// web only when the user accepts.
+fn publish_is_proposed(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut model = None;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let page = ws.create("/pages", json!({ "title": "Ideas", "body": "Grow beans" }))?;
+        let publish = json!({ "id": page, "confirm": true }).to_string();
+        let answers: Vec<&'static str> = [
+            json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+                { "id": "call_publish", "type": "function", "function": { "name": "notes_publish", "arguments": publish } },
+            ] } }] }),
+            json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Proposed." } }] }),
+        ]
+        .into_iter()
+        .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
+        .collect();
+        model = Some(listen_in_turn(
+            3996,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3996/v1", "model": "llama3" }),
+        )?;
+        let started = ws.post("/ai/runs", json!({ "prompt": "publish my ideas" }))?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        let done = finished(&ws, &run)?;
+        done.same("/actions/0/tool", json!("notes_publish"))?;
+        done.same("/actions/0/status", json!("proposed"))?;
+        done.same("/actions/0/summary", json!("Publish “Ideas” on the web"))?;
+        let publication = format!("/pages/{page}/publication");
+        ws.get(&publication)?.status(404)?;
+        let action = done
+            .at("/actions/0/id")
+            .as_str()
+            .ok_or("the action has no id")?
+            .to_string();
+        ws.post(&format!("/ai/actions/{action}/apply"), json!({}))?
+            .same("/status", json!("applied"))?;
+        ws.get(&publication)?.same("/live", json!(true))
+    })();
+    stop.store(true, Ordering::Relaxed);
+    if let Some(model) = model {
+        let _ = model.join();
+    }
+    result
+}
+
+/// A model that lists what it found, proposes a task, offers buttons with
+/// its reply, and ends with an empty turn. The run's blocks put the reply,
+/// the lists, the proposals and the buttons in that order; a record of
+/// another workspace is left out of a list, and a reply in the same
+/// conversation continues after the buttons' tool result.
+fn answer_blocks(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut model = None;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let call = ws.create("/tasks", json!({ "title": "Call landlord" }))?;
+        let review = ws.create("/pages", json!({ "title": "Weekly review" }))?;
+        let elsewhere = env
+            .workspace()?
+            .create("/tasks", json!({ "title": "Not mine" }))?;
+        let show = |id: &str, args: Value| json!({ "id": id, "type": "function", "function": { "name": "show_records", "arguments": args.to_string() } });
+        let answers: Vec<&'static str> = [
+            json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+                show("call_week", json!({ "title": "Next week · Nov 23–29", "empty": "Nothing scheduled", "records": [
+                    { "kind": "task", "id": call }, { "kind": "task", "id": elsewhere },
+                ] })),
+                show("call_note", json!({ "title": "Review", "records": [{ "kind": "note", "id": review }] })),
+                { "id": "call_make", "type": "function", "function": { "name": "tasks_create", "arguments": "{\"title\":\"Pay rent\"}" } },
+            ] } }] }),
+            json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": "One thing next week.", "tool_calls": [
+                { "id": "call_next", "type": "function", "function": { "name": "suggest_actions", "arguments": json!({ "actions": [
+                    { "label": "Add both to next week", "prompt": "Add the landlord call and rent to next week" },
+                    { "label": "Show this week" },
+                ] }).to_string() } },
+            ] } }] }),
+            json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "" } }] }),
+            json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+                { "id": "call_again", "type": "function", "function": { "name": "tasks_create", "arguments": "{\"title\":\"Pay rent\",\"due_on\":\"2026-11-23\"}" } },
+            ] } }] }),
+            json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "OK" } }] }),
+        ]
+        .into_iter()
+        .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
+        .collect();
+        model = Some(listen_in_turn(
+            3995,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3995/v1", "model": "llama3" }),
+        )?;
+        let started = ws.post("/ai/runs", json!({ "prompt": "what do i have next week?" }))?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        let done = finished(&ws, &run)?;
+        env.expect_free(&done, "ai_runs_show", FREE)?;
+        done.same("/reply", json!("One thing next week."))?;
+        done.same(
+            "/blocks",
+            json!([
+                { "type": "text", "text": "One thing next week." },
+                { "type": "records", "title": "Next week · Nov 23–29", "empty": "Nothing scheduled", "items": [
+                    { "kind": "task", "id": call, "title": "Call landlord", "when": null, "all_day": false, "status": "inbox" },
+                ] },
+                { "type": "records", "title": "Review", "empty": null, "items": [
+                    { "kind": "note", "id": review, "title": "Weekly review", "when": null, "all_day": false, "status": null },
+                ] },
+                { "type": "proposals" },
+                { "type": "actions", "items": [
+                    { "label": "Add both to next week", "prompt": "Add the landlord call and rent to next week" },
+                    { "label": "Show this week", "prompt": "Show this week" },
+                ] },
+            ]),
+        )?;
+        done.same("/actions/0/summary", json!("Create task “Pay rent”"))?;
+
+        let reply = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "Add the landlord call and rent to next week", "conversation_id": run }),
+        )?;
+        let reply = aquamarine_contract::id_of(&reply.body)?;
+        let replied_run = finished(&ws, &reply)?;
+        replied_run.same("/reply", json!("OK"))?;
+        replied_run.same("/actions/0/status", json!("proposed"))?;
+        // The same task proposed again replaces the one still waiting.
+        ws.get(&format!("/ai/runs/{run}"))?
+            .same("/actions/0/status", json!("replaced"))?;
+
+        let requests = requests.lock().unwrap();
+        let bodies: Vec<Value> = requests
+            .iter()
+            .map(|r| serde_json::from_str(&r.body).unwrap_or(Value::Null))
+            .collect();
+        let [first, listed, _, replied, _] = bodies.as_slice() else {
+            return Err(format!("the model took {} requests", bodies.len()));
+        };
+        let tools = tool_names(first);
+        if tools[..3] != ["ask_user", "show_records", "suggest_actions"] {
+            return Err(format!("tools: {tools:?}"));
+        }
+        let week = listed["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|m| m["tool_call_id"] == json!("call_week"))
+            .and_then(|m| m["content"].as_str())
+            .unwrap_or_default();
+        if week
+            != "Shown under your reply as \"Next week · Nov 23–29\" with 1 record. Do not list them again in your reply. 1 id(s) were not found and are left out."
+        {
+            return Err(format!("show_records result: {week}"));
+        }
+        let messages = replied["messages"].as_array().cloned().unwrap_or_default();
+        let roles: Vec<&str> = messages
+            .iter()
+            .rev()
+            .take(4)
+            .map(|m| m["role"].as_str().unwrap_or_default())
+            .collect();
+        if roles != ["user", "assistant", "tool", "assistant"]
+            || messages[messages.len() - 2]["content"] != json!("")
+            || messages[messages.len() - 3]["tool_call_id"] != json!("call_next")
+        {
+            return Err(format!(
+                "reply request: {}",
+                aquamarine_contract::excerpt(replied)
+            ));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    if let Some(model) = model {
+        let _ = model.join();
+    }
+    result
+}
+
+/// The labelling model's answer: only the first paragraph scores high.
+const LABELS: &str = r#"{"content":[{"type":"text","text":"{\"paragraphs\":[{\"id\":\"1\",\"scores\":[{\"choice\":\"task\",\"p\":0.9},{\"choice\":\"person\",\"p\":0.6}]},{\"id\":\"2\",\"scores\":[{\"choice\":\"note\",\"p\":0.1}]}]}"}],"stop_reason":"end_turn"}"#;
+
+/// The user's model: a task with a guessed due date and no date words, a
+/// person, and a note below the confidence floor.
+const PROPOSALS: &str = r#"{"content":[{"type":"text","text":"{\"suggestions\":[{\"paragraph\":\"1\",\"quote\":\"Call Sam about the lease\",\"kind\":\"task\",\"title\":\"Call Sam about the lease\",\"due_on\":\"2026-12-01\",\"scheduled_at\":\"\",\"starts_at\":\"\",\"ends_at\":\"\",\"name\":\"\",\"url\":\"\",\"date_words\":\"\",\"blanks\":[],\"confidence\":0.8},{\"paragraph\":\"1\",\"quote\":\"Sam\",\"kind\":\"person\",\"title\":\"\",\"due_on\":\"\",\"scheduled_at\":\"\",\"starts_at\":\"\",\"ends_at\":\"\",\"name\":\"Sam\",\"url\":\"\",\"date_words\":\"\",\"blanks\":[],\"confidence\":0.7},{\"paragraph\":\"1\",\"quote\":\"the lease\",\"kind\":\"note\",\"title\":\"Lease\",\"due_on\":\"\",\"scheduled_at\":\"\",\"starts_at\":\"\",\"ends_at\":\"\",\"name\":\"\",\"url\":\"\",\"date_words\":\"\",\"blanks\":[],\"confidence\":0.2}]}"}],"stop_reason":"end_turn"}"#;
+
+/// `PROPOSALS` for a note the app described: the task's owner out of
+/// range, the person's left out, and a padded label over 60 characters.
+const NOTE_PROPOSALS: &str = r#"{"content":[{"type":"text","text":"{\"note_kind\":\"  Tabletop RPG session notes for the long-running Curse of Strahd campaign\",\"suggestions\":[{\"paragraph\":\"1\",\"quote\":\"Call Sam about the lease\",\"kind\":\"task\",\"title\":\"Call Sam about the lease\",\"due_on\":\"2026-12-01\",\"scheduled_at\":\"\",\"starts_at\":\"\",\"ends_at\":\"\",\"name\":\"\",\"url\":\"\",\"date_words\":\"\",\"blanks\":[],\"confidence\":0.8,\"owner\":1.7},{\"paragraph\":\"1\",\"quote\":\"Sam\",\"kind\":\"person\",\"title\":\"\",\"due_on\":\"\",\"scheduled_at\":\"\",\"starts_at\":\"\",\"ends_at\":\"\",\"name\":\"Sam\",\"url\":\"\",\"date_words\":\"\",\"blanks\":[],\"confidence\":0.7}]}"}],"stop_reason":"end_turn"}"#;
+
+/// Paragraphs go to the cheap model first and only the flagged one reaches
+/// the user's model. A guessed date becomes a blank, a low-confidence
+/// proposal is dropped, an unchanged paragraph is answered without a
+/// model, and a match the app already shows is left out.
+fn suggestions(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_with(3993, requests.clone(), stop.clone(), |request, _| {
+        let haiku = request.body.contains(r#""model":"claude-haiku-5-5""#);
+        let described = request.body.contains("About this note: titled");
+        (
+            200,
+            match (haiku, described) {
+                (true, _) => LABELS,
+                (false, true) => NOTE_PROPOSALS,
+                (false, false) => PROPOSALS,
+            },
+        )
+    })?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Claude", "kind": "anthropic", "base_url": "http://127.0.0.1:3993", "model": "claude-contract", "api_key": "sk-contract-4444" }),
+        )?;
+        let paragraphs = json!([
+            { "id": "p1", "text": "Call Sam about the lease", "hash": "a" },
+            { "id": "p2", "text": "The weather was nice.", "hash": "b" },
+        ]);
+        let task = json!({
+            "paragraph_id": "p1", "span": [0, 24], "kind": "task",
+            "fields": { "title": "Call Sam about the lease" }, "blanks": ["due_on"],
+            "confidence": 0.8, "label": "task · due ___",
+        });
+        let person = json!({
+            "paragraph_id": "p1", "span": [5, 8], "kind": "person",
+            "fields": { "title": "Sam", "name": "Sam" }, "blanks": [], "confidence": 0.7,
+            "label": "person · Sam",
+        });
+        let first = ws.post(
+            "/ai/suggestions",
+            json!({ "page_id": null, "paragraphs": paragraphs, "known": [] }),
+        )?;
+        first.status(200)?;
+        first.same("/suggestions", json!([task, person]))?;
+        first.same("/note_kind", Value::Null)?;
+        {
+            let requests = requests.lock().unwrap();
+            let [labels, proposals] = requests.as_slice() else {
+                return Err(format!("the model took {} requests", requests.len()));
+            };
+            let labels: Value = serde_json::from_str(&labels.body).map_err(|e| e.to_string())?;
+            let proposals: Value =
+                serde_json::from_str(&proposals.body).map_err(|e| e.to_string())?;
+            let asked = |v: &Value| {
+                v["messages"][0]["content"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string()
+            };
+            if labels["model"] != json!("claude-haiku-5-5")
+                || labels["output_config"]["format"]["type"] != json!("json_schema")
+                || !asked(&labels).contains("The weather was nice.")
+            {
+                return Err(format!("labels: {}", aquamarine_contract::excerpt(&labels)));
+            }
+            if proposals["model"] != json!("claude-contract")
+                || !asked(&proposals).contains("Call Sam about the lease")
+                || asked(&proposals).contains("weather")
+            {
+                return Err(format!(
+                    "proposals: {}",
+                    aquamarine_contract::excerpt(&proposals)
+                ));
+            }
+        }
+        let again = ws.post(
+            "/ai/suggestions",
+            json!({
+                "paragraphs": paragraphs,
+                "known": [{ "paragraph_id": "p1", "span": [5, 8], "kind": "record", "ref": "x" }],
+            }),
+        )?;
+        again.status(200)?;
+        again.same("/suggestions", json!([task]))?;
+        let count = requests.lock().unwrap().len();
+        if count != 2 {
+            return Err(format!(
+                "the cached paragraphs reached the model: {count} requests"
+            ));
+        }
+        // The same text under other lines, in a dated note the app
+        // describes, is asked again, with the lines, the date, the user's
+        // date order and the note's title, tags and kind in the prompt but
+        // never quoted. The model's label and owner come back in range.
+        ws.patch("/me", json!({ "preferences": { "date_format": "mdy" } }))?
+            .status(200)?;
+        let described = json!({
+            "paragraphs": [{ "id": "p1", "text": "Call Sam about the lease", "context": "# Flat\nnext week i need to:" }],
+            "anchor_date": "2026-11-10",
+            "note": { "title": "Flat \"move\"\nplan", "tags": ["#home", " admin "], "kind": "a to-do list" },
+        });
+        let under = ws.post("/ai/suggestions", described.clone())?;
+        under.status(200)?;
+        let mut owned = task.clone();
+        owned["owner"] = json!(1.0);
+        let note_kind = json!("Tabletop RPG session notes for the long-running Curse of Str");
+        under.same("/suggestions", json!([owned, person]))?;
+        under.same("/note_kind", note_kind.clone())?;
+        {
+            let requests = requests.lock().unwrap();
+            let [_, _, labels, proposals] = requests.as_slice() else {
+                return Err(format!(
+                    "a paragraph under new lines took {} requests in all",
+                    requests.len()
+                ));
+            };
+            let asked: Value = serde_json::from_str(&proposals.body).map_err(|e| e.to_string())?;
+            let asked = asked["messages"][0]["content"].as_str().unwrap_or("");
+            if !labels
+                .body
+                .contains("(under: # Flat / next week i need to:)")
+                || !asked.contains(
+                    "<context>\n# Flat\nnext week i need to:\n</context>\nCall Sam about the lease",
+                )
+                || !asked.contains("The note is dated Tuesday 10 November 2026 (2026-11-10)")
+                || !asked.contains("The user writes numeric dates as month/day")
+                || !asked.contains(
+                    "\nAbout this note: titled \"Flat \\\"move\\\"\\nplan\", tagged \"home\", \"admin\"; the app reads it as a to-do list.\n",
+                )
+            {
+                return Err(format!("context prompts: {} {asked}", labels.body));
+            }
+        }
+        // Answered from memory, the note keeps its label.
+        let again = ws.post("/ai/suggestions", described)?;
+        again.same("/note_kind", note_kind)?;
+        let count = requests.lock().unwrap().len();
+        if count != 4 {
+            return Err(format!(
+                "the described note was asked again: {count} requests"
+            ));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// AI off, no provider, too many paragraphs, a scoped token, and an
+/// encrypted workspace without the opt-in are refused before any model
+/// is asked; with the opt-in the request goes on to the provider.
+fn suggestion_refusals(env: &Env) -> Outcome {
+    let one = json!({ "paragraphs": [{ "id": "p1", "text": "Call Sam", "hash": "a" }] });
+    let off = env.workspace()?;
+    off.post("/ai/suggestions", one.clone())?
+        .refused(403, "Turn on AI in Settings > AI first.")?;
+    let ws = enabled(env)?;
+    ws.post("/ai/suggestions", one.clone())?
+        .refused(422, "Add an AI provider in Settings > AI first.")?;
+    let token = ws.scoped(&["read:notes", "write:notes"])?;
+    env.call(
+        "POST",
+        "/ai/suggestions",
+        Some(&token),
+        Some(&ws.account()),
+        Body::Json(&one),
+    )?
+    .status(403)?;
+    let nine: Vec<Value> = (0..9)
+        .map(|i| json!({ "id": format!("p{i}"), "text": "x", "hash": "h" }))
+        .collect();
+    ws.post("/ai/suggestions", json!({ "paragraphs": nine }))?
+        .refused(422, "Paragraphs are too many (maximum is 8)")?;
+    ws.post(
+        "/ai/suggestions",
+        json!({ "paragraphs": [{ "id": "p1", "text": "x".repeat(2_001) }] }),
+    )?
+    .refused(422, "Paragraph is too long (maximum is 2000 characters)")?;
+    ws.post(
+        "/ai/suggestions",
+        json!({ "paragraphs": [{ "id": "p1", "text": "x", "context": "y".repeat(301) }] }),
+    )?
+    .refused(
+        422,
+        "Paragraph context is too long (maximum is 300 characters)",
+    )?;
+    let mut titled = one.clone();
+    titled["note"] = json!({ "title": "t".repeat(201) });
+    ws.post("/ai/suggestions", titled)?
+        .refused(422, "Note title is too long (maximum is 200 characters)")?;
+    let mut undated = one.clone();
+    undated["anchor_date"] = json!("next tuesday");
+    ws.post("/ai/suggestions", undated)?
+        .refused(422, "Anchor date must be a date (YYYY-MM-DD)")?;
+    let many: Vec<Value> = (0..21)
+        .map(|i| json!({ "id": format!("c{i}"), "kind": "task", "title": "Call Sam" }))
+        .collect();
+    let mut crowded = one.clone();
+    crowded["candidates"] = json!(many);
+    ws.post("/ai/suggestions", crowded)?
+        .refused(422, "Candidates are too many (maximum is 20)")?;
+    let mut unnamed = one.clone();
+    unnamed["candidates"] = json!([{ "id": "recipes/r1", "kind": "record", "title": "Hot wings" }]);
+    ws.post("/ai/suggestions", unnamed)?
+        .refused(422, "Candidate collection can't be blank")?;
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3" }),
+    )?;
+    super::keys::install(env, ws.account_id, json!({ "pages": 1 }))?;
+    ws.post("/ai/suggestions", one.clone())?.refused(
+        409,
+        "Notes in this workspace are encrypted, so they are not sent to a model.",
+    )?;
+    let mut opted = one;
+    opted["allow_sealed"] = json!(true);
+    ws.post("/ai/suggestions", opted)?
+        .refused(502, "Could not reach Local.")
+}
+
+/// Jev's answer for the two paragraphs of `suggestions`: only the first
+/// scores high, for a task and a person.
+const JEV_LABELS: &str = r#"{"answers":{"p0_task":{"noul":0.9},"p0_event":{"noul":0.1},"p0_note":{"noul":0.1},"p0_person":{"noul":0.6},"p0_link":{"noul":0.02},"p1_task":{"noul":0.05},"p1_event":{"noul":0.1},"p1_note":{"noul":0.2},"p1_person":{"noul":0.01},"p1_link":{"noul":0.01}}}"#;
+
+/// Jev's answer about the task suggestion: likely an existing record, and
+/// most likely `t1`.
+const JEV_REFERENCES: &str = r#"{"answers":{"s0_existing":{"type":"noul","noul":0.8},"s0_which":{"type":"choice","choice":"t1","confidence":0.6,"probabilities":{"t1":0.75,"t2":0.25}}}}"#;
+
+/// `JEV_LABELS` as Workers AI's REST API may wrap it.
+const CLEF_LABELS: &str = r#"{"result":{"answers":{"p0_task":{"noul":0.9},"p0_event":{"noul":0.1},"p0_note":{"noul":0.1},"p0_person":{"noul":0.6},"p0_link":{"noul":0.02},"p1_task":{"noul":0.05},"p1_event":{"noul":0.1},"p1_note":{"noul":0.2},"p1_person":{"noul":0.01},"p1_link":{"noul":0.01}}}}"#;
+
+/// Every kind unlikely for one paragraph.
+const JEV_LOW: &str = r#"{"answers":{"p0_task":{"noul":0.1},"p0_event":{"noul":0.1},"p0_note":{"noul":0.1},"p0_person":{"noul":0.1},"p0_link":{"noul":0.1}}}"#;
+
+const DECISION_KEY: &str = "decision-contract-7777";
+/// The decision model's stand-in, the user's own endpoint.
+const DECISION_URL: &str = "http://127.0.0.1:3994";
+
+/// The requests each local listener got.
+fn taken(
+    requests: &std::sync::Mutex<Vec<super::settings::Delivery>>,
+) -> Vec<super::settings::Delivery> {
+    requests
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|d| super::settings::Delivery {
+            head: d.head.clone(),
+            body: d.body.clone(),
+        })
+        .collect()
+}
+
+/// Points the decision model at the stand-in with a key, and checks the
+/// key is only ever answered as set.
+fn save_decision_model(ws: &Workspace<'_>) -> Outcome {
+    let saved = ws.patch(
+        "/ai/settings",
+        json!({ "decision_base_url": format!("{DECISION_URL}/v1/systemone/"), "decision_api_key": DECISION_KEY }),
+    )?;
+    saved.status(200)?;
+    saved.same("/decision_key_set", json!(true))?;
+    saved.same("/decision_base_url", json!(DECISION_URL))?;
+    saved.same("/decision_format", json!("system_one"))?;
+    saved.same("/decision_model", Value::Null)?;
+    let shown = ws.get("/ai/settings")?;
+    shown.same("/decision_key_set", json!(true))?;
+    for body in [&saved.body, &shown.body] {
+        if body.to_string().contains(DECISION_KEY) {
+            return Err("the decision model's key was answered".into());
+        }
+    }
+    let kept = ws.patch("/ai/settings", json!({ "decision_api_key": "" }))?;
+    kept.same("/decision_key_set", json!(true))
+}
+
+/// With a decision model at the user's own base URL, it labels the
+/// paragraphs in one request with the user's key, only the paragraph it
+/// flags reaches the user's model, and it decides in one more request
+/// which candidate a suggestion is.
+fn suggestions_by_decision_model(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let model = Arc::new(Mutex::new(Vec::new()));
+    let jev = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let model_listener = listen_with(3993, model.clone(), stop.clone(), |request, _| {
+        let haiku = request.body.contains(r#""model":"claude-haiku-5-5""#);
+        (200, if haiku { LABELS } else { PROPOSALS })
+    })?;
+    let jev_listener = listen_with(3994, jev.clone(), stop.clone(), |request, _| {
+        let references = request.body.contains("s0_which");
+        (
+            200,
+            if references {
+                JEV_REFERENCES
+            } else {
+                JEV_LABELS
+            },
+        )
+    });
+    let result = (|| {
+        let _ = jev_listener.as_ref().map_err(String::clone)?;
+        let ws = enabled(env)?;
+        save_decision_model(&ws)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Claude", "kind": "anthropic", "base_url": "http://127.0.0.1:3993", "model": "claude-contract", "api_key": "sk-contract-4444" }),
+        )?;
+        let found = ws.post(
+            "/ai/suggestions",
+            json!({
+                "paragraphs": [
+                    { "id": "p1", "text": "Call Sam about the lease", "hash": "a" },
+                    { "id": "p2", "text": "The weather was nice.", "hash": "b" },
+                ],
+                "candidates": [
+                    { "id": "t1", "kind": "task", "title": "Call Sam" },
+                    { "id": "t2", "kind": "task", "title": "Renew the lease" },
+                ],
+            }),
+        )?;
+        found.status(200)?;
+        found.same("/suggestions/0/kind", json!("task"))?;
+        found.same("/suggestions/1/kind", json!("person"))?;
+        // The user's model named no record, so this is the decision model's
+        // answer: the Noul's 0.8 times the Choice's 0.75.
+        found.same("/suggestions/0/same_as/id", json!("t1"))?;
+        let p = found.at("/suggestions/0/same_as/p").as_f64().unwrap_or(0.0);
+        if (p - 0.6).abs() > 1e-9 {
+            return Err(format!("same_as p is {p}, expected 0.6"));
+        }
+        found.same("/suggestions/1/same_as", Value::Null)?;
+        found.same(
+            "/trace",
+            json!({ "labelled_by": "decision", "flagged": 1, "proposed": 3, "kept": 2 }),
+        )?;
+        let jev = taken(&jev);
+        let [labels, references] = jev.as_slice() else {
+            return Err(format!("the decision model took {} requests", jev.len()));
+        };
+        if !labels.head.starts_with("POST /v1/systemone ") {
+            return Err(format!("labels went to {:?}", labels.head.lines().next()));
+        }
+        let references: Value =
+            serde_json::from_str(&references.body).map_err(|e| e.to_string())?;
+        if references["questions"]["s0_which"]["type"] != json!("choice")
+            || references["questions"]["s0_which"]["criteria"]["t2"]["title"]
+                != json!("Renew the lease")
+            || references["questions"]["s0_existing"]["type"] != json!("noul")
+            || references["questions"].as_object().map_or(0, |q| q.len()) != 2
+        {
+            return Err(format!(
+                "references: {}",
+                aquamarine_contract::excerpt(&references)
+            ));
+        }
+        if labels.header("authorization") != Some(format!("Bearer {DECISION_KEY}").as_str()) {
+            return Err("the decision model was not sent the user's key".into());
+        }
+        let labels: Value = serde_json::from_str(&labels.body).map_err(|e| e.to_string())?;
+        let questions = labels["questions"].as_object().map_or(0, |q| q.len());
+        if labels["model"] != json!("jev-1.14.0")
+            || labels["state"]["p1"] != json!("The weather was nice.")
+            || questions != 10
+            || labels["questions"]["p0_task"]["type"] != json!("noul")
+        {
+            return Err(format!("labels: {}", aquamarine_contract::excerpt(&labels)));
+        }
+        let model = taken(&model);
+        let [proposals] = model.as_slice() else {
+            return Err(format!("the model took {} requests", model.len()));
+        };
+        if proposals.body.contains("claude-haiku-5-5")
+            || !proposals.body.contains("Call Sam about the lease")
+            || proposals.body.contains("weather")
+        {
+            return Err("the user's model was not asked about the flagged paragraph only".into());
+        }
+        let removed = ws.patch("/ai/settings", json!({ "clear_decision_key": true }))?;
+        removed.same("/decision_key_set", json!(false))?;
+        removed.same("/decision_base_url", json!(DECISION_URL))
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = model_listener.join();
+    if let Ok(listener) = jev_listener {
+        let _ = listener.join();
+    }
+    result
+}
+
+/// Cloudflare's Clef with no key, as behind a proxy that adds its own: the
+/// model goes in the path under the account's base URL, no Authorization
+/// header is sent, and answers wrapped in `result` are read.
+fn suggestions_by_clef(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let model = Arc::new(Mutex::new(Vec::new()));
+    let clef = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let model_listener = listen_with(3993, model.clone(), stop.clone(), |request, _| {
+        let haiku = request.body.contains(r#""model":"claude-haiku-5-5""#);
+        (200, if haiku { LABELS } else { PROPOSALS })
+    })?;
+    let clef_listener = listen_with(3994, clef.clone(), stop.clone(), |_, _| (200, CLEF_LABELS));
+    let result = (|| {
+        let _ = clef_listener.as_ref().map_err(String::clone)?;
+        let ws = enabled(env)?;
+        ws.patch(
+            "/ai/settings",
+            json!({ "decision_format": "cloudflare", "decision_base_url": "" }),
+        )?
+        .refused(422, "Decision base url can't be blank for this format")?;
+        let saved = ws.patch(
+            "/ai/settings",
+            json!({
+                "decision_format": "cloudflare",
+                "decision_base_url": format!("{DECISION_URL}/client/v4/accounts/acct/ai/run"),
+                "decision_model": "@cf/cloudflare/clef",
+            }),
+        )?;
+        saved.status(200)?;
+        saved.same("/decision_format", json!("cloudflare"))?;
+        saved.same("/decision_model", json!("clef"))?;
+        saved.same("/decision_key_set", json!(false))?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Claude", "kind": "anthropic", "base_url": "http://127.0.0.1:3993", "model": "claude-contract", "api_key": "sk-contract-4444" }),
+        )?;
+        let found = ws.post(
+            "/ai/suggestions",
+            json!({ "paragraphs": [
+                { "id": "p1", "text": "Call Sam about the lease", "hash": "a" },
+                { "id": "p2", "text": "The weather was nice.", "hash": "b" },
+            ] }),
+        )?;
+        found.status(200)?;
+        found.same("/suggestions/0/kind", json!("task"))?;
+        let clef = taken(&clef);
+        let [labels] = clef.as_slice() else {
+            return Err(format!("Clef took {} requests", clef.len()));
+        };
+        if !labels
+            .head
+            .starts_with("POST /client/v4/accounts/acct/ai/run/@cf/cloudflare/clef ")
+            || labels.header("authorization").is_some()
+            || !labels.body.contains(r#""model":"clef""#)
+        {
+            return Err(format!("labels: {:?}", labels.head.lines().next()));
+        }
+        // Labelled by Clef, so only the flagged paragraph reached the model.
+        let model = taken(&model);
+        if model.len() != 1 || model[0].body.contains("weather") {
+            return Err(format!("the model took {} requests", model.len()));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = model_listener.join();
+    if let Ok(listener) = clef_listener {
+        let _ = listener.join();
+    }
+    result
+}
+
+/// A decision model's base URL is checked like a provider's: refused when
+/// it is not http(s) and, unless the server allows private hosts, when it
+/// points at a private address. A format outside the list is refused.
+fn decision_model_refusals(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.patch(
+        "/ai/settings",
+        json!({ "decision_base_url": "ftp://127.0.0.1/v1" }),
+    )?
+    .refused(422, "Decision base url must be an http or https URL")?;
+    ws.patch("/ai/settings", json!({ "decision_format": "openai" }))?
+        .refused(422, "Decision format is not included in the list")?;
+    ws.patch("/ai/settings", json!({ "decision_model": "bad model" }))?
+        .refused(422, "Decision model is invalid")?;
+    let private = ws.patch(
+        "/ai/settings",
+        json!({ "decision_base_url": "https://127.0.0.1:9" }),
+    )?;
+    let allowed = std::env::var("AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS")
+        .is_ok_and(|v| matches!(v.as_str(), "1" | "true" | "t" | "yes" | "on"));
+    if allowed {
+        private.same("/decision_base_url", json!("https://127.0.0.1:9"))
+    } else {
+        private.refused(
+            422,
+            "Decision base url points at a private or local address",
+        )
+    }
+}
+
+/// When the decision model fails the default model labels the paragraphs
+/// instead. An encrypted workspace sends the decision model text only with
+/// the opt-in that lets it reach the user's own model.
+fn suggestions_without_decision_model(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let model = Arc::new(Mutex::new(Vec::new()));
+    let jev = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let model_listener = listen_with(3993, model.clone(), stop.clone(), |request, _| {
+        let haiku = request.body.contains(r#""model":"claude-haiku-5-5""#);
+        (200, if haiku { LABELS } else { PROPOSALS })
+    })?;
+    let jev_listener = listen_with(3994, jev.clone(), stop.clone(), |request, _| {
+        if request.body.contains("Pay the rent") {
+            (200, JEV_LOW)
+        } else {
+            (500, r#"{"error":"down"}"#)
+        }
+    });
+    let result = (|| {
+        let _ = jev_listener.as_ref().map_err(String::clone)?;
+        let ws = enabled(env)?;
+        save_decision_model(&ws)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Claude", "kind": "anthropic", "base_url": "http://127.0.0.1:3993", "model": "claude-contract", "api_key": "sk-contract-4444" }),
+        )?;
+        let paragraphs = json!([
+            { "id": "p1", "text": "Call Sam about the lease", "hash": "a" },
+            { "id": "p2", "text": "The weather was nice.", "hash": "b" },
+        ]);
+        let fallen = ws.post("/ai/suggestions", json!({ "paragraphs": paragraphs }))?;
+        fallen.status(200)?;
+        fallen.same("/suggestions/0/kind", json!("task"))?;
+        fallen.same(
+            "/trace/labelled_by",
+            json!("default after the decision model failed"),
+        )?;
+        fallen.same("/trace/flagged", json!(1))?;
+        fallen.same("/trace/kept", json!(2))?;
+        let (jev_count, model_count) = (taken(&jev).len(), taken(&model).len());
+        if (jev_count, model_count) != (1, 2) {
+            return Err(format!(
+                "the decision model took {jev_count} requests and the model {model_count}"
+            ));
+        }
+        // Low scores for every kind: the default labeller is asked as well.
+        let low = ws.post(
+            "/ai/suggestions",
+            json!({ "paragraphs": [{ "id": "p1", "text": "Pay the rent and call Sam", "hash": "c" }] }),
+        )?;
+        low.status(200)?;
+        // PROPOSALS quotes "Call Sam about the lease", which is not in this
+        // text, so only its person is kept.
+        low.same("/suggestions/0/kind", json!("person"))?;
+        low.same(
+            "/trace/labelled_by",
+            json!("default after the decision model flagged nothing"),
+        )?;
+        let (jev_count, model_count) = (taken(&jev).len(), taken(&model).len());
+        if (jev_count, model_count) != (2, 4) {
+            return Err(format!(
+                "low scores: the decision model took {jev_count} requests and the model {model_count}"
+            ));
+        }
+        let again = ws.post(
+            "/ai/suggestions",
+            json!({ "paragraphs": [{ "id": "p1", "text": "Pay the rent and call Sam", "hash": "c" }] }),
+        )?;
+        again.same("/trace", Value::Null)?;
+        super::keys::install(env, ws.account_id, json!({ "pages": 1 }))?;
+        ws.post("/ai/suggestions", json!({ "paragraphs": paragraphs }))?
+            .refused(
+                409,
+                "Notes in this workspace are encrypted, so they are not sent to a model.",
+            )?;
+        if (taken(&jev).len(), taken(&model).len()) != (2, 4) {
+            return Err("sealed without the opt-in reached a model".into());
+        }
+        // New text: the first answer is cached for the same words.
+        let sealed = ws.post(
+            "/ai/suggestions",
+            json!({
+                "paragraphs": [{ "id": "p3", "text": "Call Sam about the lease today", "hash": "c" }],
+                "allow_sealed": true,
+            }),
+        )?;
+        sealed.status(200)?;
+        sealed.same("/suggestions/0/kind", json!("task"))?;
+        let (jev_count, model_count) = (taken(&jev).len(), taken(&model).len());
+        if (jev_count, model_count) != (3, 6) {
+            return Err(format!(
+                "sealed: the decision model took {jev_count} requests and the model {model_count}"
+            ));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = model_listener.join();
+    if let Ok(listener) = jev_listener {
+        let _ = listener.join();
+    }
+    result
+}
+
+/// Both paragraphs are about events.
+const REF_LABELS: &str = r#"{"content":[{"type":"text","text":"{\"paragraphs\":[{\"id\":\"1\",\"scores\":[{\"choice\":\"event\",\"p\":0.9}]},{\"id\":\"2\",\"scores\":[{\"choice\":\"event\",\"p\":0.8}]}]}"}],"stop_reason":"end_turn"}"#;
+
+/// The same meeting twice: once named as the candidate `e1`, once as an id
+/// the app never sent.
+const REF_PROPOSALS: &str = r#"{"content":[{"type":"text","text":"{\"suggestions\":[{\"paragraph\":\"1\",\"quote\":\"Budget meeting with Ana\",\"kind\":\"event\",\"title\":\"Budget meeting with Ana\",\"due_on\":\"\",\"scheduled_at\":\"\",\"starts_at\":\"\",\"ends_at\":\"\",\"name\":\"\",\"url\":\"\",\"date_words\":\"\",\"blanks\":[],\"confidence\":0.8,\"same_as\":\"e1\",\"same_as_p\":0.9},{\"paragraph\":\"2\",\"quote\":\"budget meeting\",\"kind\":\"event\",\"title\":\"Budget meeting\",\"due_on\":\"\",\"scheduled_at\":\"\",\"starts_at\":\"\",\"ends_at\":\"\",\"name\":\"\",\"url\":\"\",\"date_words\":\"\",\"blanks\":[],\"confidence\":0.7,\"same_as\":\"e9\",\"same_as_p\":0.95}]}"}],"stop_reason":"end_turn"}"#;
+
+/// The owner's example of a paragraph about several things.
+const PROSE: &str = "I have a meeting next week with the design team, and on Saturday I'm cooking wings with Greg. There's also an apartment inspection next Wednesday with Alice for Bob.";
+
+/// An Anthropic answer whose text is `body` as JSON.
+fn anthropic_text(body: Value) -> String {
+    json!({ "content": [{ "type": "text", "text": body.to_string() }], "stop_reason": "end_turn" })
+        .to_string()
+}
+
+static PROSE_LABELS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    anthropic_text(json!({ "paragraphs": [{ "id": "1", "scores": [
+        { "choice": "event", "p": 0.9 }, { "choice": "person", "p": 0.8 },
+    ] }] }))
+});
+
+/// The stand-in's proposals for PROSE: an event for each thing, and each
+/// person, every one quoting its own words.
+static PROSE_PROPOSALS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let one = |kind: &str, quote: &str, title: &str, name: &str| {
+        json!({
+            "paragraph": "1", "quote": quote, "kind": kind, "title": title, "due_on": "",
+            "scheduled_at": "", "starts_at": "", "ends_at": "", "name": name, "url": "",
+            "date_words": "", "blanks": [], "confidence": 0.8,
+        })
+    };
+    anthropic_text(json!({ "suggestions": [
+        one("event", "a meeting next week with the design team", "Design team meeting", ""),
+        one("event", "cooking wings with Greg", "Cook wings with Greg", ""),
+        one("person", "Greg", "Greg", "Greg"),
+        one("event", "an apartment inspection next Wednesday", "Apartment inspection", ""),
+        one("person", "Alice", "Alice", "Alice"),
+        one("person", "Bob", "Bob", "Bob"),
+    ] }))
+});
+
+/// A paragraph about several things gets a suggestion for each, each over
+/// its own words, none merged into another.
+fn suggestions_in_prose(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let model = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_with(3993, model.clone(), stop.clone(), |request, _| {
+        let haiku = request.body.contains(r#""model":"claude-haiku-5-5""#);
+        (
+            200,
+            if haiku {
+                PROSE_LABELS.as_str()
+            } else {
+                PROSE_PROPOSALS.as_str()
+            },
+        )
+    })?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Claude", "kind": "anthropic", "base_url": "http://127.0.0.1:3993", "model": "claude-contract", "api_key": "sk-contract-4444" }),
+        )?;
+        let found = ws.post(
+            "/ai/suggestions",
+            json!({ "paragraphs": [{ "id": "p1", "text": PROSE }] }),
+        )?;
+        found.status(200)?;
+        let shown: Vec<(String, String)> = found
+            .at("/suggestions")
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|s| {
+                let span = |i: usize| s["span"][i].as_u64().unwrap_or(0) as usize;
+                (
+                    s["kind"].as_str().unwrap_or("").to_string(),
+                    PROSE[span(0)..span(1)].to_string(),
+                )
+            })
+            .collect();
+        let want: Vec<(String, String)> = [
+            ("event", "a meeting next week with the design team"),
+            ("event", "cooking wings with Greg"),
+            ("person", "Greg"),
+            ("event", "an apartment inspection next Wednesday"),
+            ("person", "Alice"),
+            ("person", "Bob"),
+        ]
+        .iter()
+        .map(|(k, q)| (k.to_string(), q.to_string()))
+        .collect();
+        if shown != want {
+            return Err(format!("suggestions over: {shown:?}"));
+        }
+        if found
+            .at("/suggestions")
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|s| !s["group"].is_null())
+        {
+            return Err("different things were grouped as one".into());
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+const ENTRIES: &str = "cooking wings with greg and sam";
+
+static ENTRY_LABELS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    anthropic_text(json!({ "paragraphs": [{ "id": "1", "scores": [
+        { "choice": "person", "p": 0.9 }, { "choice": "link", "p": 0.8 },
+    ] }] }))
+});
+
+/// The stand-in's proposals for ENTRIES: greg as someone in People, the
+/// wings as a recipe, and sam as a recipe, which a person cannot be.
+static ENTRY_PROPOSALS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let one = |kind: &str, quote: &str, title: &str, name: &str, same_as: &str| {
+        json!({
+            "paragraph": "1", "quote": quote, "kind": kind, "title": title, "due_on": "",
+            "scheduled_at": "", "starts_at": "", "ends_at": "", "name": name, "url": "",
+            "date_words": "", "blanks": [], "confidence": 0.8, "same_as": same_as, "same_as_p": 0.9,
+        })
+    };
+    anthropic_text(json!({ "suggestions": [
+        one("link", "wings", "Hot wings", "", "recipes/r1"),
+        one("person", "greg", "Greg", "Greg", "people/g1"),
+        one("person", "sam", "Sam", "Sam", "recipes/r1"),
+    ] }))
+});
+
+/// Entries in the user's collections sent as candidates: a name is the
+/// person in People and a dish is the recipe, each with its collection
+/// shown to the model.
+fn suggestions_of_collection_entries(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let model = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_with(3993, model.clone(), stop.clone(), |request, _| {
+        let haiku = request.body.contains(r#""model":"claude-haiku-5-5""#);
+        (
+            200,
+            if haiku {
+                ENTRY_LABELS.as_str()
+            } else {
+                ENTRY_PROPOSALS.as_str()
+            },
+        )
+    })?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Claude", "kind": "anthropic", "base_url": "http://127.0.0.1:3993", "model": "claude-contract", "api_key": "sk-contract-4444" }),
+        )?;
+        let found = ws.post(
+            "/ai/suggestions",
+            json!({
+                "paragraphs": [{ "id": "p1", "text": ENTRIES }],
+                "candidates": [
+                    { "id": "people/g1", "kind": "person", "title": "Greg", "collection": "People" },
+                    { "id": "recipes/r1", "kind": "record", "title": "Hot wings", "collection": "Recipes" },
+                ],
+            }),
+        )?;
+        found.status(200)?;
+        let shown: Vec<(String, String, Value)> = found
+            .at("/suggestions")
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|s| {
+                let span = |i: usize| s["span"][i].as_u64().unwrap_or(0) as usize;
+                (
+                    s["kind"].as_str().unwrap_or("").to_string(),
+                    ENTRIES[span(0)..span(1)].to_string(),
+                    s["same_as"]["id"].clone(),
+                )
+            })
+            .collect();
+        let want = vec![
+            ("link".to_string(), "wings".to_string(), json!("recipes/r1")),
+            ("person".to_string(), "greg".to_string(), json!("people/g1")),
+            ("person".to_string(), "sam".to_string(), Value::Null),
+        ];
+        if shown != want {
+            return Err(format!("suggestions: {shown:?}"));
+        }
+        let model = taken(&model);
+        if !model
+            .iter()
+            .any(|d| d.body.contains(r#"\"collection\":\"Recipes\""#))
+        {
+            return Err("the model was not told the recipe's collection".into());
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// A suggestion matched to a candidate names it with its probability, one
+/// naming an id the app did not send names none, and suggestions about the
+/// same meeting in two paragraphs share a group.
+fn suggestion_references(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let model = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_with(3993, model.clone(), stop.clone(), |request, _| {
+        let haiku = request.body.contains(r#""model":"claude-haiku-5-5""#);
+        (200, if haiku { REF_LABELS } else { REF_PROPOSALS })
+    })?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Claude", "kind": "anthropic", "base_url": "http://127.0.0.1:3993", "model": "claude-contract", "api_key": "sk-contract-4444" }),
+        )?;
+        let found = ws.post(
+            "/ai/suggestions",
+            json!({
+                "paragraphs": [
+                    { "id": "p1", "text": "Budget meeting with Ana", "hash": "a" },
+                    { "id": "p2", "text": "Bring the slides to the budget meeting", "hash": "b" },
+                ],
+                "candidates": [
+                    { "id": "e1", "kind": "event", "title": "Budget meeting", "start": "2026-11-20T10:00" },
+                    { "id": "t1", "kind": "task", "title": "Print slides" },
+                ],
+            }),
+        )?;
+        found.status(200)?;
+        found.same("/suggestions/0/same_as", json!({ "id": "e1", "p": 0.9 }))?;
+        found.same("/suggestions/1/same_as", Value::Null)?;
+        found.same("/suggestions/0/group", json!("g1"))?;
+        found.same("/suggestions/1/group", json!("g1"))?;
+        found.same("/suggestions/1/fields/title", json!("Budget meeting"))?;
+        let model = taken(&model);
+        let [_, proposals] = model.as_slice() else {
+            return Err(format!("the model took {} requests", model.len()));
+        };
+        let proposals: Value = serde_json::from_str(&proposals.body).map_err(|e| e.to_string())?;
+        if !proposals.to_string().contains(r#"\"id\":\"e1\""#) {
+            return Err(format!(
+                "the candidates were not sent: {}",
+                aquamarine_contract::excerpt(&proposals)
+            ));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}

@@ -1,0 +1,43 @@
+//! The community extension index: `/extensions/*` serves the files in
+//! `community/` (Rails' `public/extensions` links to it), the index, each
+//! entry's manifest.json and main file, as Rails' static file server does,
+//! with the CORS headers from `crate::cors`. The
+//! folder is read from `AQUAMARINE_COMMUNITY_DIR` (default `community`) on
+//! each request.
+use std::path::PathBuf;
+
+use axum::Router;
+use axum::extract::Path;
+use axum::http::{HeaderMap, HeaderValue, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+
+use super::web_app::{content_type, public_cache_control, safe_path, send_file};
+use crate::{ApiError, AppState};
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/extensions/{*path}", get(file))
+        .method_not_allowed_fallback(super::not_found)
+}
+
+fn dir() -> PathBuf {
+    std::env::var("AQUAMARINE_COMMUNITY_DIR")
+        .unwrap_or_else(|_| "community".into())
+        .into()
+}
+
+/// `GET /extensions/*path`.
+async fn file(Path(path): Path<String>, headers: HeaderMap) -> Response {
+    let mut response = if safe_path(&path) {
+        send_file(&dir().join(&path), &headers, content_type(&path)).await
+    } else {
+        ApiError::not_found().into_response()
+    };
+    let ok = response.status().is_success();
+    let out = response.headers_mut();
+    if ok && let Some(cache) = public_cache_control() {
+        out.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    }
+    response
+}

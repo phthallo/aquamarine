@@ -1,0 +1,27 @@
+{
+  "method": "GET",
+  "path": "/pages/00000000-0000-4000-8000-000000000057",
+  "status": 200,
+  "request": null,
+  "response": {
+    "id": "00000000-0000-4000-8000-000000000057",
+    "kind": "page",
+    "title": "Old title",
+    "icon": null,
+    "body": null,
+    "parent_id": null,
+    "position": 0,
+    "template": false,
+    "favorite": false,
+    "archived_at": null,
+    "updated_at": "2026-11-12T00:00:00.000Z",
+    "tags": [],
+    "links": [],
+    "aliases": [],
+    "category": null,
+    "date": null,
+    "publication": null,
+    "ciphertext": "v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "key_version": 1
+  }
+}

@@ -1,0 +1,1150 @@
+//! `/calendar` and `/calendar_events` (`Api::V1::CalendarController`,
+//! `Api::V1::CalendarEventsController` and the `CalendarEvent` model).
+//! Writes log changes; the Google Calendar push Rails enqueues from the
+//! same callbacks is not ported yet (see docs/server-routes.md).
+//!
+//! A sealed event (`Sealed`, see `super::sealed`) is opened for an aqm_
+//! token that carries the calendar events key, which also seals what it
+//! writes; any other request sees blanks and the ciphertext, and may send a
+//! ciphertext a device sealed in place of the text fields.
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::routing::get;
+use axum::{Json, Router};
+use chrono::{Datelike, Days, NaiveDate, NaiveDateTime};
+use chrono_tz::Tz;
+use serde_json::{Map, Value, json};
+use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use super::pages::{like_escape, locked};
+use super::sealed;
+use super::tasks::{self, Ws};
+use crate::auth::{Controller, Ctx, Rule, Storage};
+use crate::changes::Changes;
+use crate::key_ring::Keys;
+use crate::params::{self, Params};
+use crate::{ApiError, AppState, preferences, tags, time};
+
+pub struct CalendarController;
+
+impl Controller for CalendarController {
+    const PATH: &'static str = "calendar";
+    const READ: Rule = Rule::All(&["read:tasks", "read:calendar"]);
+    const WRITE: Rule = Rule::Refused;
+}
+
+pub struct CalendarEventsController;
+
+impl Controller for CalendarEventsController {
+    const PATH: &'static str = "calendar_events";
+    const READ: Rule = Rule::All(&["read:calendar"]);
+    const WRITE: Rule = Rule::All(&["write:calendar"]);
+    const KEY_TOKENS: bool = true;
+    const STORAGE: Storage = Storage::SealedWhen("calendar_events");
+}
+
+type EventCtx = Ctx<CalendarEventsController>;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/calendar", get(calendar))
+        .route("/calendar_events", get(index).post(create))
+        .route(
+            "/calendar_events/{id}",
+            get(show).patch(update).put(update).delete(destroy),
+        )
+}
+
+const LIMIT: i64 = 200;
+const SOURCES: &[&str] = &["aquamarine", "google"];
+const RECURRENCES: &[&str] = &["yearly"];
+
+const COLUMNS: &str = "id, task_id, title, starts_at, ends_at, all_day, location, meeting_url, \
+                       source, updated_at, ciphertext, key_version, extension_id, record_id, \
+                       recurrence, record_refs";
+
+/// A calendar event row. Columns a request may leave unstorable are
+/// options, so validation (or the database) can refuse them.
+#[derive(Clone, PartialEq)]
+struct Event {
+    id: Uuid,
+    task_id: Option<Uuid>,
+    title: Option<String>,
+    starts_at: Option<NaiveDateTime>,
+    ends_at: Option<NaiveDateTime>,
+    all_day: Option<bool>,
+    location: Option<String>,
+    meeting_url: Option<String>,
+    source: String,
+    updated_at: NaiveDateTime,
+    ciphertext: Option<String>,
+    key_version: Option<i32>,
+    extension_id: Option<String>,
+    record_id: Option<String>,
+    recurrence: Option<String>,
+    /// The refs joined with commas, as the column holds them.
+    record_refs: String,
+    /// The sealed fields' columns of an event the request opened, whose
+    /// fields then hold the opened text.
+    stored: Option<Text>,
+}
+
+/// The fields `Sealed` keeps in the ciphertext.
+#[derive(Clone, PartialEq)]
+struct Text {
+    title: Option<String>,
+    location: Option<String>,
+    meeting_url: Option<String>,
+    record_refs: String,
+}
+
+impl Event {
+    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            task_id: row.try_get("task_id")?,
+            title: row.try_get("title")?,
+            starts_at: row.try_get("starts_at")?,
+            ends_at: row.try_get("ends_at")?,
+            all_day: row.try_get("all_day")?,
+            location: row.try_get("location")?,
+            meeting_url: row.try_get("meeting_url")?,
+            source: row.try_get("source")?,
+            updated_at: row.try_get("updated_at")?,
+            ciphertext: row.try_get("ciphertext")?,
+            key_version: row.try_get("key_version")?,
+            extension_id: row.try_get("extension_id")?,
+            record_id: row.try_get("record_id")?,
+            recurrence: row.try_get("recurrence")?,
+            record_refs: row.try_get("record_refs")?,
+            stored: None,
+        })
+    }
+
+    /// A new event made through the API: the column defaults.
+    fn new() -> Self {
+        Self {
+            id: Uuid::nil(),
+            task_id: None,
+            title: None,
+            starts_at: None,
+            ends_at: None,
+            all_day: Some(false),
+            location: None,
+            meeting_url: None,
+            source: "aquamarine".into(),
+            updated_at: NaiveDateTime::MIN,
+            ciphertext: None,
+            key_version: None,
+            extension_id: None,
+            record_id: None,
+            recurrence: None,
+            record_refs: String::new(),
+            stored: None,
+        }
+    }
+
+    fn sealed(&self) -> bool {
+        self.ciphertext
+            .as_deref()
+            .is_some_and(|c| !params::blank(c))
+    }
+
+    fn readable(&self) -> bool {
+        !self.sealed() || self.stored.is_some()
+    }
+
+    /// `sealable?`: events from Google stay plain.
+    fn sealable(&self) -> bool {
+        self.source == "aquamarine"
+    }
+
+    fn text(&self) -> Text {
+        Text {
+            title: self.title.clone(),
+            location: self.location.clone(),
+            meeting_url: self.meeting_url.clone(),
+            record_refs: self.record_refs.clone(),
+        }
+    }
+
+    fn set_text(&mut self, text: Text) {
+        self.title = text.title;
+        self.location = text.location;
+        self.meeting_url = text.meeting_url;
+        self.record_refs = text.record_refs;
+    }
+
+    /// `open_sealed`: a field the ciphertext does not hold keeps its column.
+    fn open(&mut self, keys: Option<&Keys>) {
+        let Some(fields) =
+            sealed::open(keys, self.id, self.key_version, self.ciphertext.as_deref())
+        else {
+            return;
+        };
+        self.stored = Some(self.text());
+        for (name, field) in [
+            ("title", &mut self.title),
+            ("location", &mut self.location),
+            ("meeting_url", &mut self.meeting_url),
+        ] {
+            if let Some(value) = sealed::field(&fields, name) {
+                *field = Some(value);
+            }
+        }
+        if let Some(refs) = sealed::field(&fields, "record_refs") {
+            self.record_refs = refs;
+        }
+    }
+
+    /// The row as its columns hold it.
+    fn columns(&self) -> Event {
+        let mut row = self.clone();
+        if let Some(text) = row.stored.take() {
+            row.set_text(text);
+        }
+        row
+    }
+
+    /// `ref_list`: Ruby's `split(",")`, which drops trailing empty parts.
+    fn ref_list(&self) -> Vec<String> {
+        let mut refs: Vec<String> = self.record_refs.split(',').map(str::to_string).collect();
+        while refs.last().is_some_and(String::is_empty) {
+            refs.pop();
+        }
+        refs
+    }
+
+    fn json(&self, zone: Tz, tags: Vec<String>) -> Value {
+        let at = |t: Option<NaiveDateTime>| t.map(|t| time::json(t, zone));
+        let mut out = json!({
+            "id": self.id.to_string(),
+            "title": self.title,
+            "starts_at": at(self.starts_at),
+            "ends_at": at(self.ends_at),
+            "all_day": self.all_day,
+            "location": self.location,
+            "meeting_url": self.meeting_url,
+            "source": self.source,
+            "task_id": self.task_id.map(|id| id.to_string()),
+            "extension_id": self.extension_id,
+            "record_id": self.record_id,
+            "recurrence": self.recurrence,
+            "updated_at": time::json(self.updated_at, zone),
+            "tags": tags,
+            "record_refs": self.ref_list(),
+        });
+        // A sealed field the request cannot open is null, never blank.
+        if !self.readable() {
+            let presence = |s: Option<&str>| s.filter(|s| !params::blank(s)).map(str::to_string);
+            out["title"] = json!(presence(self.title.as_deref()));
+            out["location"] = json!(presence(self.location.as_deref()));
+            out["meeting_url"] = json!(presence(self.meeting_url.as_deref()));
+            out["record_refs"] = json!(presence(Some(&self.record_refs)));
+            out["ciphertext"] = json!(self.ciphertext);
+            out["key_version"] = json!(self.key_version);
+        }
+        out
+    }
+
+    /// `CalendarEvent`'s validations, in order.
+    fn validate(&self) -> Result<(), ApiError> {
+        let mut errors = Vec::new();
+        if !self.sealed() {
+            let title = self.title.as_deref().unwrap_or("");
+            if params::blank(title) {
+                errors.push("Title can't be blank".to_string());
+            }
+            if title.chars().count() > 300 {
+                errors.push("Title is too long (maximum is 300 characters)".to_string());
+            }
+        }
+        if !SOURCES.contains(&self.source.as_str()) {
+            errors.push("Source is not included in the list".to_string());
+        }
+        if self
+            .recurrence
+            .as_deref()
+            .is_some_and(|r| !RECURRENCES.contains(&r))
+        {
+            errors.push("Recurrence is not included in the list".to_string());
+        }
+        if self
+            .extension_id
+            .as_deref()
+            .is_some_and(|e| !tasks::valid_extension_id(e))
+        {
+            errors.push("Extension is invalid".to_string());
+        }
+        if self
+            .record_id
+            .as_deref()
+            .is_some_and(|r| !tasks::valid_record_id(r))
+        {
+            errors.push("Record is invalid".to_string());
+        }
+        if let (Some(starts), Some(ends)) = (self.starts_at, self.ends_at)
+            && ends <= starts
+        {
+            errors.push("Ends at must be after the start".to_string());
+        }
+        let refs = self.ref_list();
+        if !self.sealed()
+            && (refs.len() > tasks::REF_LIMIT || refs.iter().any(|r| !tasks::valid_ref(r)))
+        {
+            errors.push(format!(
+                "Record refs must be at most {} \"<extension>/<record id>\" links",
+                tasks::REF_LIMIT
+            ));
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(params::invalid(&errors))
+        }
+    }
+
+    /// Whether a field `Sealed` keeps in the ciphertext changed.
+    fn sealed_field_changed(&self, before: Option<&Event>) -> bool {
+        match before {
+            Some(b) => {
+                b.title != self.title
+                    || b.location != self.location
+                    || b.meeting_url != self.meeting_url
+                    || b.record_refs != self.record_refs
+            }
+            None => {
+                self.title.is_some()
+                    || self.location.is_some()
+                    || self.meeting_url.is_some()
+                    || !self.record_refs.is_empty()
+            }
+        }
+    }
+
+    /// `event_params` assigned to the event; answers the tag names when
+    /// the request set them.
+    fn assign(&mut self, params: &Params, zone: Tz) -> Option<String> {
+        if let Some(value) = params.scalar("title") {
+            self.title = params::string(value);
+        }
+        for (key, field) in [
+            ("starts_at", &mut self.starts_at),
+            ("ends_at", &mut self.ends_at),
+        ] {
+            if let Some(value) = params.scalar(key) {
+                *field = if params::present(value) {
+                    time::parse_time(&params::to_s(value), zone)
+                } else {
+                    None
+                };
+            }
+        }
+        if let Some(value) = params.scalar("all_day") {
+            self.all_day = params::boolean(value);
+        }
+        if let Some(value) = params.scalar("location") {
+            self.location = params::string(value);
+        }
+        if let Some(value) = params.scalar("meeting_url") {
+            self.meeting_url = params::string(value);
+        }
+        if let Some(value) = params.scalar("recurrence") {
+            self.recurrence = params::present(value)
+                .then(|| params::string(value))
+                .flatten();
+        }
+        // `RecordRefs.from_param`: stripped, blanks and repeats dropped.
+        if let Some(items) = params.list("record_refs") {
+            let mut refs: Vec<String> = Vec::new();
+            for item in items {
+                let r = params::strip(&params::to_s(item)).to_string();
+                if !r.is_empty() && !refs.contains(&r) {
+                    refs.push(r);
+                }
+            }
+            self.record_refs = refs.join(",");
+        }
+        // `tags` wins over `tag_names`.
+        if let Some(items) = params.list("tags") {
+            return Some(items.iter().map(params::to_s).collect::<Vec<_>>().join(","));
+        }
+        params.scalar("tag_names").map(params::to_s)
+    }
+}
+
+/// The collection calendar events are sealed under.
+const SEALED: &str = "calendar_events";
+const SEALED_FIELDS: &[&str] = &["title", "location", "meeting_url", "record_refs"];
+
+/// `save!` with `Taggable` and `Sealed` callbacks; `before` is `None` for a
+/// new event, and `client_sealed` when a device sent the text sealed.
+/// Logs the change and answers the saved event, opened with `keys`.
+#[allow(clippy::too_many_arguments)]
+async fn save(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    account: Uuid,
+    keys: Option<&Keys>,
+    before: Option<&Event>,
+    event: Event,
+    client_sealed: bool,
+    tag_names: Option<String>,
+) -> Result<Event, ApiError> {
+    // Tags are made when assigned, before the save runs its checks.
+    let tag_ids = match &tag_names {
+        Some(names) => {
+            Some(tags::find_or_create(conn, changes, account, &tags::split(names)).await?)
+        }
+        None => None,
+    };
+    let current = sealed::current_version(conn, account, SEALED).await?;
+    let sealing = event.sealable() && current.is_some();
+    let sealed_field_changed = event.sealed_field_changed(before);
+    // `require_key_for_sealed_change`; `seal_fields` then seals the text
+    // under the current key.
+    let mut seal_under = None;
+    if !client_sealed && sealed_field_changed && (event.sealed() || sealing) {
+        let version = current.and_then(|v| i32::try_from(v).ok());
+        if !keys.is_some_and(|keys| keys.holds(version)) {
+            return Err(locked(&sealed::locked_message(SEALED)));
+        }
+        seal_under = version.filter(|_| sealing);
+    }
+    if let (Some(before), Some(ids)) = (before, &tag_ids) {
+        if tags::repeats(ids) {
+            return Err(params::invalid(&["Tag has already been taken".to_string()]));
+        }
+        tags::replace(conn, account, "CalendarEvent", before.id, ids).await?;
+    }
+    if client_sealed {
+        let problem = if event.sealable() {
+            sealed::ciphertext_problem(
+                SEALED,
+                current,
+                event.ciphertext.as_deref().unwrap_or_default(),
+                event.key_version.unwrap_or_default(),
+            )?
+        } else {
+            sealed::ciphertext_problem(SEALED, None, "", 0)?
+        };
+        if let Some(problem) = problem {
+            return Err(params::invalid(&[problem]));
+        }
+    }
+    event.validate()?;
+    if before.is_none() && tag_ids.as_deref().is_some_and(tags::repeats) {
+        return Err(params::invalid(&["Taggings is invalid".to_string()]));
+    }
+    // What the columns get: the text sealed, or an event this request
+    // opened keeps its stored columns.
+    let mut row = event.columns();
+    if let Some(version) = seal_under {
+        let refs = event.record_refs.as_str();
+        let empty = String::new();
+        let text = [
+            ("title", event.title.as_ref().unwrap_or(&empty).as_str()),
+            (
+                "location",
+                event.location.as_ref().unwrap_or(&empty).as_str(),
+            ),
+            (
+                "meeting_url",
+                event.meeting_url.as_ref().unwrap_or(&empty).as_str(),
+            ),
+            ("record_refs", refs),
+        ];
+        row.ciphertext = Some(sealed::seal(keys, SEALED, event.id, version, &text)?);
+        row.key_version = Some(version);
+        row.set_text(Text {
+            title: Some(String::new()),
+            location: Some(String::new()),
+            meeting_url: Some(String::new()),
+            record_refs: String::new(),
+        });
+    }
+    let before_columns = before.map(Event::columns);
+    let key_changed = match &before_columns {
+        Some(before) => {
+            before.ciphertext != row.ciphertext || before.key_version != row.key_version
+        }
+        None => row.ciphertext.is_some() || row.key_version.is_some(),
+    };
+    if row.sealable() && (key_changed || sealed_field_changed) {
+        let blank = |s: &Option<String>| s.as_deref().is_none_or(str::is_empty);
+        let plain = blank(&row.title)
+            && blank(&row.location)
+            && blank(&row.meeting_url)
+            && row.record_refs.is_empty();
+        sealed::match_current_key(
+            conn,
+            account,
+            SEALED,
+            row.ciphertext.as_deref(),
+            row.key_version,
+            plain,
+        )
+        .await?;
+    }
+    let mut saved = write(
+        conn,
+        changes,
+        account,
+        before_columns.as_ref(),
+        row,
+        tag_ids,
+    )
+    .await?;
+    saved.open(keys);
+    Ok(saved)
+}
+
+/// The insert or update `save!` runs, as the columns hold the event.
+async fn write(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    account: Uuid,
+    before: Option<&Event>,
+    event: Event,
+    tag_ids: Option<Vec<Uuid>>,
+) -> Result<Event, ApiError> {
+    // Columns that cannot hold null; the database refuses them in Rails.
+    let (Some(title), Some(starts_at), Some(ends_at), Some(all_day)) =
+        (&event.title, event.starts_at, event.ends_at, event.all_day)
+    else {
+        return Err(ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal error",
+        ));
+    };
+    let now = time::now();
+    let saved = match before {
+        None => {
+            let row = sqlx::query(&format!(
+                "INSERT INTO calendar_events (id, account_id, task_id, title, starts_at, ends_at, \
+                 all_day, location, meeting_url, source, extension_id, record_id, recurrence, \
+                 record_refs, ciphertext, key_version, created_at, updated_at) \
+                 VALUES ($15, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $16, $17, \
+                 $14, $14) RETURNING {COLUMNS}"
+            ))
+            .bind(account)
+            .bind(event.task_id)
+            .bind(title)
+            .bind(starts_at)
+            .bind(ends_at)
+            .bind(all_day)
+            .bind(&event.location)
+            .bind(&event.meeting_url)
+            .bind(&event.source)
+            .bind(&event.extension_id)
+            .bind(&event.record_id)
+            .bind(&event.recurrence)
+            .bind(&event.record_refs)
+            .bind(now)
+            .bind(event.id)
+            .bind(&event.ciphertext)
+            .bind(event.key_version)
+            .fetch_one(&mut *conn)
+            .await?;
+            let saved = Event::from_row(&row)?;
+            tags::replace(
+                conn,
+                account,
+                "CalendarEvent",
+                saved.id,
+                tag_ids.as_deref().unwrap_or_default(),
+            )
+            .await?;
+            changes.created("CalendarEvent", saved.id);
+            saved
+        }
+        Some(before) => {
+            // Rails logs an update even when nothing changed.
+            changes.updated("CalendarEvent", event.id);
+            if event == *before {
+                return Ok(event);
+            }
+            let row = sqlx::query(&format!(
+                "UPDATE calendar_events SET title = $2, starts_at = $3, ends_at = $4, all_day = $5, \
+                 location = $6, meeting_url = $7, recurrence = $8, record_id = $9, record_refs = $10, \
+                 updated_at = $11, ciphertext = $12, key_version = $13 WHERE id = $1 \
+                 RETURNING {COLUMNS}"
+            ))
+            .bind(event.id)
+            .bind(title)
+            .bind(starts_at)
+            .bind(ends_at)
+            .bind(all_day)
+            .bind(&event.location)
+            .bind(&event.meeting_url)
+            .bind(&event.recurrence)
+            .bind(&event.record_id)
+            .bind(&event.record_refs)
+            .bind(now)
+            .bind(&event.ciphertext)
+            .bind(event.key_version)
+            .fetch_one(&mut *conn)
+            .await?;
+            Event::from_row(&row)?
+        }
+    };
+    Ok(saved)
+}
+
+async fn serialize_all(
+    conn: &mut PgConnection,
+    events: &[Event],
+    zone: Tz,
+) -> Result<Vec<Value>, sqlx::Error> {
+    let ids: Vec<Uuid> = events.iter().map(|e| e.id).collect();
+    let names = tags::names(conn, "CalendarEvent", &ids).await?;
+    Ok(events
+        .iter()
+        .map(|e| e.json(zone, names.get(&e.id).cloned().unwrap_or_default()))
+        .collect())
+}
+
+async fn serialize(conn: &mut PgConnection, event: &Event, zone: Tz) -> Result<Value, sqlx::Error> {
+    Ok(serialize_all(conn, std::slice::from_ref(event), zone)
+        .await?
+        .remove(0))
+}
+
+fn events(rows: &[PgRow]) -> Result<Vec<Event>, sqlx::Error> {
+    rows.iter().map(Event::from_row).collect()
+}
+
+/// The extension an extension's own token makes and changes events as.
+fn token_extension(ctx: &EventCtx) -> Option<String> {
+    ctx.session.token_extension_id().map(str::to_string)
+}
+
+/// `writable_events.find(id)`: an extension's token reaches only its own.
+async fn find(conn: &mut PgConnection, ctx: &EventCtx, id: &str) -> Result<Event, ApiError> {
+    let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
+    let row = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM calendar_events WHERE account_id = $1 AND id = $2 \
+         AND ($3::text IS NULL OR extension_id = $3)"
+    ))
+    .bind(ctx.account.id)
+    .bind(id)
+    .bind(token_extension(ctx))
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    Ok(Event::from_row(&row)?)
+}
+
+/// `Api::V1::ExtensionRecordsController::UUID`: the hyphenated form only.
+fn uuid_text(text: &str) -> Option<Uuid> {
+    let well_formed = text.len() == 36
+        && text.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        });
+    well_formed.then(|| Uuid::parse_str(text).ok()).flatten()
+}
+
+/// The calendar events keys the request's aqm_ token carries.
+async fn ring(conn: &mut PgConnection, ctx: &EventCtx) -> Result<Option<Keys>, ApiError> {
+    sealed::keys(conn, &ctx.session, ctx.account.id, SEALED).await
+}
+
+/// `assign_sealed`: a ciphertext a device sealed replaces the text fields.
+/// Answers whether the request sent one.
+fn assign_sealed(event: &mut Event, params: &Params) -> Result<bool, ApiError> {
+    let Some((ciphertext, version)) = sealed::client_ciphertext(params, SEALED_FIELDS)? else {
+        return Ok(false);
+    };
+    event.ciphertext = Some(ciphertext);
+    event.key_version = Some(version);
+    event.stored = None;
+    event.set_text(Text {
+        title: Some(String::new()),
+        location: Some(String::new()),
+        meeting_url: Some(String::new()),
+        record_refs: String::new(),
+    });
+    Ok(true)
+}
+
+/// `GET /calendar_events`: an extension's events (its token's, or the
+/// `extension_id` asked for), the plain events linking `reference`, or the
+/// events carrying `tag`; newest first.
+async fn index(
+    ctx: EventCtx,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Json<Vec<Value>>, ApiError> {
+    let account = ctx.account.id;
+    let mut conn = state.pool.acquire().await?;
+    let extension = token_extension(&ctx).or_else(|| {
+        params
+            .get("extension_id")
+            .filter(|v| params::present(v))
+            .map(params::to_s)
+    });
+    let found = if let Some(extension) = extension {
+        let record = params
+            .present("record_id")
+            .then(|| params.text("record_id"));
+        sqlx::query(&format!(
+            "SELECT {COLUMNS} FROM calendar_events WHERE account_id = $1 AND extension_id = $2 \
+             AND ($3::text IS NULL OR record_id = $3) AND ($4::uuid IS NULL OR id = $4) \
+             ORDER BY starts_at DESC LIMIT {LIMIT}"
+        ))
+        .bind(account)
+        .bind(extension)
+        .bind(record)
+        .bind(uuid_text(&params.text("id")))
+        .fetch_all(&mut *conn)
+        .await?
+    } else if params.present("reference") {
+        let pattern = format!("%,{},%", like_escape(&params.text("reference")));
+        sqlx::query(&format!(
+            "SELECT {COLUMNS} FROM calendar_events WHERE account_id = $1 \
+             AND (ciphertext IS NULL OR ciphertext = '') \
+             AND (',' || record_refs || ',') LIKE $2 \
+             ORDER BY starts_at DESC LIMIT {LIMIT}"
+        ))
+        .bind(account)
+        .bind(pattern)
+        .fetch_all(&mut *conn)
+        .await?
+    } else if !params.present("tag") {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "tag or extension_id is required",
+        ));
+    } else {
+        let tag: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM tags WHERE account_id = $1 AND name = $2")
+                .bind(account)
+                .bind(tags::normalize(&params.text("tag")))
+                .fetch_optional(&mut *conn)
+                .await?;
+        let Some(tag) = tag else {
+            return Ok(Json(Vec::new()));
+        };
+        sqlx::query(&format!(
+            "SELECT {COLUMNS} FROM calendar_events WHERE account_id = $1 AND id IN \
+             (SELECT taggable_id FROM taggings WHERE tag_id = $2 AND taggable_type = 'CalendarEvent') \
+             ORDER BY starts_at DESC LIMIT {LIMIT}"
+        ))
+        .bind(account)
+        .bind(tag)
+        .fetch_all(&mut *conn)
+        .await?
+    };
+    let mut found = events(&found)?;
+    let keys = ring(&mut conn, &ctx).await?;
+    found.iter_mut().for_each(|e| e.open(keys.as_ref()));
+    Ok(Json(serialize_all(&mut conn, &found, ctx.zone).await?))
+}
+
+async fn show(
+    ctx: EventCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let keys = ring(&mut conn, &ctx).await?;
+    let mut event = find(&mut conn, &ctx, &id).await?;
+    event.open(keys.as_ref());
+    Ok(Json(serialize(&mut conn, &event, ctx.zone).await?))
+}
+
+/// `POST /calendar_events`: an event from Aquamarine, made as the token's
+/// extension when an extension's token sends it.
+async fn create(
+    ctx: EventCtx,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let account = ctx.account.id;
+    let mut event = Event::new();
+    let tag_names = event.assign(&params, ctx.zone);
+    event.extension_id = token_extension(&ctx).or_else(|| {
+        params
+            .get("extension_id")
+            .filter(|v| params::present(v))
+            .and_then(params::string)
+    });
+    event.record_id = params
+        .get("record_id")
+        .filter(|v| params::present(v))
+        .and_then(params::string);
+    event.id = if params.present("ciphertext") {
+        sealed::client_id(&params)?
+    } else {
+        Uuid::new_v4()
+    };
+    let client_sealed = assign_sealed(&mut event, &params)?;
+    let mut tx = state.pool.begin().await?;
+    let keys = ring(&mut tx, &ctx).await?;
+    let mut changes = Changes::new(account);
+    let event = save(
+        &mut tx,
+        &mut changes,
+        account,
+        keys.as_ref(),
+        None,
+        event,
+        client_sealed,
+        tag_names,
+    )
+    .await?;
+    let body = serialize(&mut tx, &event, ctx.zone).await?;
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok((StatusCode::CREATED, Json(body)))
+}
+
+/// `PATCH` and `PUT /calendar_events/:id`.
+async fn update(
+    ctx: EventCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    let account = ctx.account.id;
+    let mut tx = state.pool.begin().await?;
+    let keys = ring(&mut tx, &ctx).await?;
+    let mut before = find(&mut tx, &ctx, &id).await?;
+    before.open(keys.as_ref());
+    let mut event = before.clone();
+    let tag_names = event.assign(&params, ctx.zone);
+    if params.has("record_id") {
+        event.record_id = params
+            .get("record_id")
+            .filter(|v| params::present(v))
+            .and_then(params::string);
+    }
+    let client_sealed = assign_sealed(&mut event, &params)?;
+    let mut changes = Changes::new(account);
+    let event = save(
+        &mut tx,
+        &mut changes,
+        account,
+        keys.as_ref(),
+        Some(&before),
+        event,
+        client_sealed,
+        tag_names,
+    )
+    .await?;
+    let body = serialize(&mut tx, &event, ctx.zone).await?;
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(Json(body))
+}
+
+async fn destroy(
+    ctx: EventCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let event = find(&mut tx, &ctx, &id).await?;
+    tags::remove_all(&mut tx, "CalendarEvent", event.id).await?;
+    sqlx::query("DELETE FROM calendar_events WHERE id = $1")
+        .bind(event.id)
+        .execute(&mut *tx)
+        .await?;
+    let mut changes = Changes::new(ctx.account.id);
+    changes.deleted("CalendarEvent", event.id);
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `account.calendar_events.create!(event_params)`, with the source and
+/// task a restored event keeps.
+pub(crate) async fn create_event(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    account: Uuid,
+    zone: Tz,
+    params: &Params,
+    kept: Option<(String, Option<Uuid>)>,
+) -> Result<Value, ApiError> {
+    let mut event = Event::new();
+    let tag_names = event.assign(params, zone);
+    if let Some((source, task_id)) = kept {
+        event.source = source;
+        event.task_id = task_id;
+    }
+    let event = save(conn, changes, account, None, None, event, false, tag_names).await?;
+    Ok(serialize(conn, &event, zone).await?)
+}
+
+/// `McpWorkspace#create_sealed_event`: an event whose text the app sealed
+/// under `id`; `params` holds no sealed field.
+pub(crate) async fn create_sealed_event(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    account: Uuid,
+    zone: Tz,
+    params: &Params,
+    (id, ciphertext, key_version): (Uuid, String, i32),
+) -> Result<Value, ApiError> {
+    let mut event = Event::new();
+    let tag_names = event.assign(params, zone);
+    event.id = id;
+    let sealed = Params(Map::from_iter([
+        ("ciphertext".to_string(), Value::String(ciphertext)),
+        ("key_version".to_string(), Value::from(key_version)),
+    ]));
+    assign_sealed(&mut event, &sealed)?;
+    let event = save(conn, changes, account, None, None, event, true, tag_names).await?;
+    Ok(serialize(conn, &event, zone).await?)
+}
+
+/// `account.calendar_events.find(id).update!(event_params)`.
+pub(crate) async fn update_event(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    account: Uuid,
+    zone: Tz,
+    id: &str,
+    params: &Params,
+) -> Result<Value, ApiError> {
+    let before = find_in(conn, account, id).await?;
+    let mut event = before.clone();
+    let tag_names = event.assign(params, zone);
+    let event = save(
+        conn,
+        changes,
+        account,
+        None,
+        Some(&before),
+        event,
+        false,
+        tag_names,
+    )
+    .await?;
+    Ok(serialize(conn, &event, zone).await?)
+}
+
+/// `account.calendar_events.find(id).destroy!`: answers the event as it
+/// was.
+pub(crate) async fn destroy_event(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    account: Uuid,
+    zone: Tz,
+    id: &str,
+) -> Result<Value, ApiError> {
+    let event = find_in(conn, account, id).await?;
+    let body = serialize(conn, &event, zone).await?;
+    tags::remove_all(conn, "CalendarEvent", event.id).await?;
+    sqlx::query("DELETE FROM calendar_events WHERE id = $1")
+        .bind(event.id)
+        .execute(&mut *conn)
+        .await?;
+    changes.deleted("CalendarEvent", event.id);
+    Ok(body)
+}
+
+async fn find_in(conn: &mut PgConnection, account: Uuid, id: &str) -> Result<Event, ApiError> {
+    let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
+    let row = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM calendar_events WHERE account_id = $1 AND id = $2"
+    ))
+    .bind(account)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    Ok(Event::from_row(&row)?)
+}
+
+/// `occurring(from, to)` as the API answers it, at most `limit` events.
+pub(crate) async fn occurring_json(
+    conn: &mut PgConnection,
+    account: Uuid,
+    from: NaiveDateTime,
+    to: NaiveDateTime,
+    zone: Tz,
+    limit: usize,
+) -> Result<Vec<Value>, sqlx::Error> {
+    let mut found = occurring(conn, account, from, to, zone).await?;
+    found.truncate(limit);
+    serialize_all(conn, &found, zone).await
+}
+
+/// `CalendarEvent.occurring`: events overlapping `from..to`, a yearly one
+/// once for each year it falls in, in start order. An occurrence keeps the
+/// event's id with that year's times.
+async fn occurring(
+    conn: &mut PgConnection,
+    account: Uuid,
+    from: NaiveDateTime,
+    to: NaiveDateTime,
+    zone: Tz,
+) -> Result<Vec<Event>, sqlx::Error> {
+    let once = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM calendar_events WHERE account_id = $1 AND recurrence IS NULL \
+         AND starts_at < $3 AND ends_at > $2 ORDER BY starts_at"
+    ))
+    .bind(account)
+    .bind(from)
+    .bind(to)
+    .fetch_all(&mut *conn)
+    .await?;
+    let yearly = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM calendar_events WHERE account_id = $1 AND recurrence IS NOT NULL \
+         AND starts_at < $2"
+    ))
+    .bind(account)
+    .bind(to)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut out = events(&once)?;
+    for event in events(&yearly)? {
+        let (Some(starts), Some(ends)) = (event.starts_at, event.ends_at) else {
+            continue;
+        };
+        let first = time::date_in(starts, zone).year();
+        let years = time::date_in(from, zone).year() - 1..=time::date_in(to, zone).year();
+        for year in years {
+            let shift = year - first;
+            if shift < 0 {
+                continue;
+            }
+            let start = tasks::advance_years(starts, shift, zone);
+            let finish = tasks::advance_years(ends, shift, zone);
+            if start < to && finish > from {
+                let mut copy = event.clone();
+                copy.starts_at = Some(start);
+                copy.ends_at = Some(finish);
+                out.push(copy);
+            }
+        }
+    }
+    out.sort_by_key(|e| e.starts_at);
+    Ok(out)
+}
+
+/// `Week#start`: the week's first day as the workspace sets it.
+fn week_start(preferences: &Value, date: NaiveDate) -> NaiveDate {
+    let back = if preferences::get(preferences, "week_start") == "sunday" {
+        date.weekday().num_days_from_sunday()
+    } else {
+        date.weekday().num_days_from_monday()
+    };
+    date - Days::new(back.into())
+}
+
+/// `Week#hours`: the work day with an hour either side, within the day.
+fn hours(preferences: &Value) -> Vec<i64> {
+    let hour = |key| preferences::integer(&preferences::get(preferences, key));
+    let from = (hour("work_start") - 1).max(0);
+    let to = (hour("work_end") + 1).min(23);
+    (from..=to).collect()
+}
+
+/// `GET /calendar`: events and tasks per day from `from` to `to`, at most
+/// 31 days; without dates, the current week in the workspace's zone.
+async fn calendar(
+    ctx: Ctx<CalendarController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    let bad = || ApiError::new(StatusCode::BAD_REQUEST, "dates must be YYYY-MM-DD");
+    let today = time::today(ctx.zone);
+    let from = if params.present("from") {
+        time::parse_date(&params.text("from")).ok_or_else(bad)?
+    } else {
+        week_start(&ctx.account.preferences, today)
+    };
+    let to = if params.present("to") {
+        time::parse_date(&params.text("to")).ok_or_else(bad)?
+    } else {
+        from + Days::new(6)
+    };
+    let to = to.clamp(from, from + Days::new(tasks::MAX_DAYS - 1));
+    let ws = Ws::new(&ctx.account, ctx.zone);
+    let mut conn = state.pool.acquire().await?;
+    let mut days = Vec::new();
+    let mut date = from;
+    while date <= to {
+        let (start, end) = tasks::day_range(date, ctx.zone);
+        let day_events = occurring(&mut conn, ws.account_id, start, end, ctx.zone).await?;
+        let scheduled = sqlx::query(&format!(
+            "SELECT {} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
+             AND scheduled_at BETWEEN $2 AND $3 ORDER BY scheduled_at",
+            tasks::COLUMNS
+        ))
+        .bind(ws.account_id)
+        .bind(start)
+        .bind(end)
+        .fetch_all(&mut *conn)
+        .await?;
+        let due = sqlx::query(&format!(
+            "SELECT {} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
+             AND status <> 'done' AND scheduled_at IS NULL AND due_on = $2 \
+             ORDER BY position, created_at",
+            tasks::COLUMNS
+        ))
+        .bind(ws.account_id)
+        .bind(date)
+        .fetch_all(&mut *conn)
+        .await?;
+        let scheduled = tasks::serialize(&mut conn, &ws, &tasks::rows(&scheduled)?).await?;
+        let due = tasks::serialize(&mut conn, &ws, &tasks::rows(&due)?).await?;
+        days.push(json!({
+            "date": date.to_string(),
+            "events": serialize_all(&mut conn, &day_events, ctx.zone).await?,
+            "scheduled": scheduled,
+            "due": due,
+        }));
+        date = date + Days::new(1);
+    }
+    Ok(Json(json!({
+        "from": from.to_string(),
+        "to": to.to_string(),
+        "today": today.to_string(),
+        "hours": hours(&ctx.account.preferences),
+        "days": days,
+    })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refs_split_like_ruby_and_ids_need_the_hyphenated_form() {
+        let mut event = Event::new();
+        event.record_refs = "people/a,,people/b,,".into();
+        assert_eq!(event.ref_list(), ["people/a", "", "people/b"]);
+        event.record_refs = String::new();
+        assert!(event.ref_list().is_empty());
+        assert!(uuid_text("7f73f511-80dc-46ee-b740-81f42efa8db7").is_some());
+        assert!(uuid_text("7f73f51180dc46eeb74081f42efa8db7").is_none());
+    }
+
+    #[test]
+    fn weeks_start_on_the_workspace_day_and_hours_pad_the_work_day() {
+        let thursday = NaiveDate::from_ymd_opt(2026, 11, 12).unwrap();
+        assert_eq!(
+            week_start(&json!({}), thursday),
+            NaiveDate::from_ymd_opt(2026, 11, 9).unwrap()
+        );
+        assert_eq!(
+            week_start(&json!({ "week_start": "sunday" }), thursday),
+            NaiveDate::from_ymd_opt(2026, 11, 8).unwrap()
+        );
+        assert_eq!(hours(&json!({})), (8..=18).collect::<Vec<_>>());
+        assert_eq!(
+            hours(&json!({ "work_start": "00:30", "work_end": "23:00" })),
+            (0..=23).collect::<Vec<_>>()
+        );
+    }
+}

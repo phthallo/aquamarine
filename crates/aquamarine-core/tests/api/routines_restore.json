@@ -1,0 +1,21 @@
+{
+  "method": "POST",
+  "path": "/routines/00000000-0000-4000-8000-000000000038/restore",
+  "status": 200,
+  "request": {},
+  "response": {
+    "id": "00000000-0000-4000-8000-000000000038",
+    "name": "Evening",
+    "icon": null,
+    "color": "violet",
+    "days": [],
+    "halfway_cue": true,
+    "sound": true,
+    "position": 1,
+    "archived_at": null,
+    "updated_at": "2026-11-12T00:00:00.000Z",
+    "finish_by": null,
+    "predicted_seconds": 0,
+    "steps": []
+  }
+}

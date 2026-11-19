@@ -1,0 +1,20 @@
+{
+  "method": "PATCH",
+  "path": "/settings/webhooks/00000000-0000-4000-8000-000000000047",
+  "status": 200,
+  "request": {
+    "enabled": false
+  },
+  "response": {
+    "id": "00000000-0000-4000-8000-000000000047",
+    "url": "https://hooks.example.com/aq",
+    "events": [
+      "task.created",
+      "page.updated"
+    ],
+    "enabled": false,
+    "last_delivered_at": null,
+    "last_status": null,
+    "created_at": "2026-11-12T00:00:00.000Z"
+  }
+}

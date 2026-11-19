@@ -1,0 +1,72 @@
+// When a suggestion is shown, and when it is applied without asking, from
+// how likely it is to be wanted (p), what accepting it is worth and what
+// interrupting or undoing costs. Pure functions; the counts are kept by the
+// caller.
+
+export type PolicyKind = "link" | "task" | "event" | "note" | "person";
+export const POLICY_KINDS: PolicyKind[] = ["link", "task", "event", "note", "person"];
+
+// The person's choice per kind in Settings; it always wins over the numbers.
+export type Autonomy = "off" | "suggest" | "auto";
+
+// "settle": the line or sentence is finished, the person paused, or the
+// match is away from the caret. "typing": the caret is still after the
+// match in an unfinished sentence.
+export type Moment = "settle" | "typing";
+
+// Accepted and skipped suggestions of one kind, on this device.
+export interface Counts { accepted: number; skipped: number }
+
+const GAIN: Record<PolicyKind, number> = { link: 1, note: 1.1, person: 1.1, task: 1.3, event: 1.3 };
+// Rises link < note < person < task < event: a wrong event lands on the
+// calendar and may notify, a wrong link is one keystroke to remove.
+const UNDO_COST: Record<PolicyKind, number> = { link: 0.3, note: 0.6, person: 0.9, task: 1.2, event: 1.6 };
+const INTERRUPT_COST: Record<Moment, number> = { settle: 0.25, typing: 0.55 };
+// How many decisions the model's own p counts as when the counts adjust it.
+const PRIOR_WEIGHT = 10;
+
+export function gain(kind: PolicyKind) { return GAIN[kind]; }
+export function undoCost(kind: PolicyKind) { return UNDO_COST[kind]; }
+export function interruptCost(moment: Moment) { return INTERRUPT_COST[moment]; }
+
+// p moved toward this kind's accept rate: the mean of a Beta prior worth
+// PRIOR_WEIGHT decisions centred on p, updated with the counts.
+export function calibrate(p: number, counts: Counts | undefined) {
+  const clamped = Math.min(1, Math.max(0, p));
+  if (!counts) return clamped;
+  const a = Math.max(0, counts.accepted);
+  const s = Math.max(0, counts.skipped);
+  return (clamped * PRIOR_WEIGHT + a) / (PRIOR_WEIGHT + a + s);
+}
+
+export type Decision = "hide" | "show" | "auto";
+
+// A new person is added without asking only when at least this likely:
+// a stray entry in People outlives the note it came from.
+export const AUTO_PERSON_AT = 0.85;
+
+// Below this note-context score a task or event is not suggested at all.
+export const QUIET_BELOW = 0.5;
+
+// `context` is how likely the line's tasks and events are the writer's own
+// (see note_context.ts); below 1 nothing is applied without asking.
+export function decide(input: { kind: PolicyKind; p: number; autonomy: Autonomy; moment: Moment; counts?: Counts; context?: number }): Decision {
+  if (input.autonomy === "off") return "hide";
+  const context = input.context ?? 1;
+  const planned = input.kind === "task" || input.kind === "event";
+  if (planned && context < QUIET_BELOW) return "hide";
+  const p = calibrate(planned ? input.p * context : input.p, input.counts);
+  const worth = p * gain(input.kind);
+  if (input.autonomy === "auto" && context >= 1 && worth > (1 - p) * undoCost(input.kind) && (input.kind !== "person" || p >= AUTO_PERSON_AT)) return "auto";
+  return worth > interruptCost(input.moment) ? "show" : "hide";
+}
+
+// Whether linking the words to an existing record (likely the same thing
+// with probability `same`) is worth more than making a new `kind` record
+// (wanted with probability `p`). A new record that turns out to be a
+// duplicate has to be undone; a wrong link is cheap to take back.
+export function linkWins(kind: PolicyKind, p: number, same: number) {
+  const create = p * (1 - same) * gain(kind) - same * undoCost(kind);
+  const link = same * gain("link") - (1 - same) * undoCost("link");
+  return link > create;
+}

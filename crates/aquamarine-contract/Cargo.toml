@@ -1,0 +1,32 @@
+[package]
+name = "aquamarine-contract"
+version = "0.1.0"
+description = "HTTP-level contract tests for the /api/v1 server, run against Rails or the Rust server"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.22.1"
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+getrandom = "0.2.17"
+hmac = "0.12.1"
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "std"] }
+serde_json = "1.0.154"
+sha2 = "0.10.9"
+sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "uuid", "chrono", "json"] }
+tokio = { version = "1.54.1", features = ["rt"] }
+ureq = "3"
+uuid = { version = "1.29.2", features = ["v4"] }
+
+[dev-dependencies]
+aquamarine-core = { path = "../aquamarine-core" }
+p256 = "0.14.0"
+zip = { version = "9.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+# A runner of its own, not libtest: the cases share one database and report
+# a pass count per backend.
+[[test]]
+name = "contract"
+path = "tests/contract.rs"
+harness = false

@@ -1,0 +1,27 @@
+[package]
+name = "input-spike"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "GPL-3.0-or-later"
+
+# Standalone: not a member of any workspace.
+[workspace]
+
+[[bin]]
+name = "input-spike"
+path = "src/main.rs"
+
+[[bin]]
+name = "im-client"
+path = "src/bin/im_client.rs"
+
+[dependencies]
+slint = { version = "=1.18.1", default-features = false, features = ["compat-1-2", "std", "backend-winit", "renderer-femtovg", "renderer-software", "software-renderer-systemfonts"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+unicode-segmentation = "1"
+wayland-client = "0.31"
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+
+[build-dependencies]
+slint-build = "=1.18.1"

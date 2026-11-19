@@ -1,4 +1,4 @@
-import { createSignal, For, Show, Switch, Match } from "solid-js";
+import { createEffect, createSignal, For, Show, Switch, Match } from "solid-js";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Screen } from "./shell";
@@ -6,7 +6,7 @@ import { Button } from "~/ui/button";
 import { attempt } from "../notify";
 import { fmtRelative } from "../format";
 import { newWorkspace } from "./gate";
-import { confirm } from "./confirm";
+import { confirm, confirmLeave } from "./confirm";
 import { shortList } from "./takedown";
 import { ApiError } from "../api";
 import { Row } from "./settings/row";
@@ -24,6 +24,7 @@ import { Connections } from "./settings/connections";
 import { Extensions } from "./settings/extensions";
 import { ThemeEditor } from "./settings/theme";
 import { Domains } from "./settings/domains";
+import { About } from "./settings/about";
 import { PREFERENCE_GROUPS } from "../preference_fields.js";
 import { PreferenceControl, type PreferenceField } from "./preference_control";
 
@@ -31,7 +32,7 @@ import { PreferenceControl, type PreferenceField } from "./preference_control";
 // preference_fields.js each get a tab of their own; the rest of the
 // workspace's settings are grouped by what they belong to.
 
-export const SETTINGS_TABS = ["Appearance", "Theme", "Preferences", "Workday", "Notifications", "Ask", "AI", "Workspace", "Tags", "Account", "Integrations", "Data"] as const;
+export const SETTINGS_TABS = ["Appearance", "Theme", "Preferences", "Workday", "Notifications", "Ask", "AI", "Workspace", "Tags", "Account", "Integrations", "Data", "About"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 // The tab stays chosen while the app runs, so coming back lands where you were.
@@ -45,6 +46,7 @@ function Control(props: { store: Store; field: PreferenceField }) {
   return (
     <PreferenceControl
       field={props.field}
+      id={`pref-${props.field.key}`}
       value={store().preferences[props.field.key]}
       onChange={(value) => attempt(() => props.store.updatePreferences({ [props.field.key]: value }))}
     />
@@ -61,14 +63,15 @@ function Fields(props: { store: Store; group: string; only?: (field: PreferenceF
   return (
     <div class="group">
       <For each={fields()}>{(field) => (
-        <Row label={field.label} hint={field.type === "css" ? props.hint ?? field.hint : field.hint} block={field.type === "css"}><Control store={props.store} field={field} /></Row>
+        <Row label={field.label} for={`pref-${field.key}`} hint={field.type === "css" ? props.hint ?? field.hint : field.hint} block={field.type === "css"}><Control store={props.store} field={field} /></Row>
       )}</For>
     </div>
   );
 }
 
 export async function confirmSignOut(store: Store) {
-  if (await confirm("Sign out of this device?", { action: "Sign out", danger: true })) store.signOut();
+  const ok = store.pending ? await confirmLeave(store, "Sign out") : await confirm("Sign out of this device?", { action: "Sign out", danger: true });
+  if (ok) store.signOut();
 }
 
 export function Settings(props: { store: Store; extension?: string }) {
@@ -117,10 +120,17 @@ export function Settings(props: { store: Store; extension?: string }) {
       <div class="settings-body">
         <div class="settings-tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical" onKeyDown={onKey}>
           <For each={SETTINGS_TABS}>{(name) => (
-            <button type="button" role="tab" aria-selected={tab() === name} tabIndex={tab() === name ? 0 : -1} onClick={() => setTab(name)}>{name}</button>
+            <button
+              type="button" role="tab" id={`settings-tab-${name.toLowerCase()}`} aria-controls="settings-panel"
+              aria-selected={tab() === name} tabIndex={tab() === name ? 0 : -1} onClick={() => setTab(name)}
+              ref={(el) => createEffect(() => {
+                // At narrow widths the tabs scroll sideways; keep the chosen one in view.
+                if (tab() === name) requestAnimationFrame(() => el.scrollIntoView?.({ block: "nearest", inline: "nearest" }));
+              })}
+            >{name}</button>
           )}</For>
         </div>
-        <div class="settings-panel" role="tabpanel" aria-label={tab()}>
+        <div class="settings-panel" id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${tab().toLowerCase()}`}>
           <Switch>
             <Match when={tab() === "Appearance"}>
               <Fields store={props.store} group="Appearance" only={(f) => !onThemeTab(f) && !setByTheme(f)} />
@@ -143,7 +153,11 @@ export function Settings(props: { store: Store; extension?: string }) {
                 <Row label={store().workspaceName} hint={store().userName}>
                   <div class="row">
                     <Show when={store().accounts.length > 1}>
-                      <select onChange={(e) => props.store.switchWorkspace(e.currentTarget.value)}>
+                      <select aria-label="Switch workspace" onChange={async (e) => {
+                        const select = e.currentTarget;
+                        if (await confirmLeave(props.store, "Switch")) props.store.switchWorkspace(select.value);
+                        else select.value = props.store.accountId ?? "";
+                      }}>
                         <For each={store().accounts}>{(a) => <option value={a.id} selected={a.id === store().accountId}>{a.name}</option>}</For>
                       </select>
                     </Show>
@@ -185,7 +199,7 @@ export function Settings(props: { store: Store; extension?: string }) {
             <Match when={tab() === "Account"}>
               <div class="group">
                 <Row label={`Signed in as ${store().userName}`}>
-                  <Button size="sm" variant="destructive" onClick={signOut}>Sign out</Button>
+                  <Button size="sm" variant="outline" onClick={signOut}>Sign out</Button>
                 </Row>
               </div>
               <Devices store={props.store} />
@@ -210,6 +224,7 @@ export function Settings(props: { store: Store; extension?: string }) {
                 <Import store={props.store} />
               </div>
             </Match>
+            <Match when={tab() === "About"}><About store={props.store} /></Match>
           </Switch>
         </div>
       </div>

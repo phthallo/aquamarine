@@ -1,0 +1,88 @@
+// Windowed run: a text field that receives CJK input from the Wayland input
+// method, plus the text samples drawn by the windowed renderer.
+
+export component ImeWindow inherits Window {
+    in property <string> info;
+    in property <bool> focus-in-init;
+    callback edited(string);
+    callback caret(length, length);
+    callback preedit(string, int);
+
+    public function focus-field() {
+        field.focus();
+    }
+
+    title: "Aquamarine input spike";
+    preferred-width: 640px;
+    preferred-height: 420px;
+    background: white;
+    default-font-size: 20px;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        alignment: start;
+        Rectangle {
+            height: 44px;
+            border-width: 2px;
+            border-color: #2a6ad8;
+            // Placeholder hidden while the input method is composing.
+            Text {
+                x: 8px;
+                visible: field.text == "" && field.preedit-text == "";
+                text: "Type here";
+                color: #aaa;
+                vertical-alignment: center;
+                height: parent.height;
+            }
+
+            field := TextInput {
+                x: 8px;
+                width: parent.width - 16px;
+                single-line: true;
+                vertical-alignment: center;
+                color: #222;
+                init => {
+                    if root.focus-in-init {
+                        self.focus();
+                    }
+                }
+                edited => {
+                    root.edited(self.text);
+                }
+                cursor-position-changed(p) => {
+                    root.caret(self.absolute-position.x + p.x, self.absolute-position.y + p.y);
+                }
+                changed preedit-text => {
+                    root.preedit(self.preedit-text, self.cursor-position-byte-offset);
+                }
+            }
+        }
+
+        Text {
+            text: info;
+            font-size: 13px;
+            color: #555;
+        }
+
+        TextInput {
+            text: "مرحبا بالعالم · שלום עולם · Hello مرحبا world";
+            color: #222;
+            single-line: true;
+            horizontal-alignment: right;
+        }
+
+        TextInput {
+            text: "Hello 世界 · नमस्ते क्षत्रिय · a👩‍👩‍👧‍👦b 👍🏽 🇳🇿 ❤️";
+            color: #222;
+            single-line: true;
+        }
+
+        TextInput {
+            text: "a👩‍👩‍👧‍👦b 👍🏽 🇳🇿 ❤️ (Noto Color Emoji)";
+            color: #222;
+            font-family: "Noto Color Emoji";
+            single-line: true;
+        }
+    }
+}

@@ -1,0 +1,76 @@
+{
+  "method": "PUT",
+  "path": "/identity_key/rotate",
+  "status": 200,
+  "request": {
+    "key": {
+      "encryption_public_key": "fake-encryption-public-key",
+      "signing_public_key": "fake-signing-public-key",
+      "recovery_public_key": "fake-recovery-public-key",
+      "self_signature": "fake-self-signature",
+      "rotation_signature": "fake-rotation-signature"
+    },
+    "grants": [
+      {
+        "ephemeral_public_key": "fake-ephemeral-public-key",
+        "wrapped_key": "fake-wrapped-key",
+        "wrapped_signing_key": "fake-wrapped-signing-key",
+        "session_id": "00000000-0000-4000-8000-000000000001",
+        "certificate": "fake-certificate"
+      }
+    ],
+    "recovery_grant": {
+      "ephemeral_public_key": "fake-ephemeral-public-key",
+      "wrapped_key": "fake-wrapped-key",
+      "wrapped_signing_key": "fake-wrapped-signing-key"
+    },
+    "collection_keys": [
+      {
+        "extension_id": "aquamarine",
+        "collection": "pages",
+        "key_version": 1,
+        "ephemeral_public_key": "fake-ephemeral-public-key",
+        "wrapped_key": "fake-wrapped-key",
+        "signature": "fake-signature",
+        "account_id": "00000000-0000-4000-8000-000000000003"
+      },
+      {
+        "extension_id": "aquamarine",
+        "collection": "calendar_events",
+        "key_version": 1,
+        "ephemeral_public_key": "fake-ephemeral-public-key",
+        "wrapped_key": "fake-wrapped-key",
+        "signature": "fake-signature",
+        "account_id": "00000000-0000-4000-8000-000000000003"
+      },
+      {
+        "extension_id": "recipes",
+        "collection": "recipes",
+        "key_version": 1,
+        "ephemeral_public_key": "fake-ephemeral-public-key",
+        "wrapped_key": "fake-wrapped-key",
+        "signature": "fake-signature",
+        "account_id": "00000000-0000-4000-8000-000000000003"
+      }
+    ],
+    "signatures": [
+      {
+        "subject_id": "00000000-0000-4000-8000-000000000011",
+        "signature": "fake-signature"
+      }
+    ],
+    "revoke_session_ids": []
+  },
+  "response": {
+    "id": "00000000-0000-4000-8000-000000000093",
+    "identity_id": "00000000-0000-4000-8000-000000000008",
+    "version": 2,
+    "encryption_public_key": "fake-encryption-public-key",
+    "signing_public_key": "fake-signing-public-key",
+    "recovery_public_key": "fake-recovery-public-key",
+    "self_signature": "fake-self-signature",
+    "rotation_signature": "fake-rotation-signature",
+    "recovery_check": null,
+    "retired_at": null
+  }
+}

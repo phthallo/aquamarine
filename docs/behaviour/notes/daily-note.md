@@ -1,0 +1,139 @@
+# Daily note
+
+## Summary
+
+The daily note is the note for today's date. One action opens it, and makes it first if it does not exist. It is titled with the ISO date (for example "2026-11-11"), kept in a folder named "Daily notes", and started from the note titled "Daily note" if the workspace has one ([templates](templates.md)). There is no calendar of daily notes and no way to open another day's note from this action.
+
+The action is reached three ways: the "Daily note" button at the top of the sidebar, "Daily note" in the palette (aliases "journal" and "today's note"), and "Daily note" in the menu in the header of the Pages screen. There is no keyboard shortcut. Nothing shows that it is "active"; the user lands on the note.
+
+It works offline and in an encrypted workspace, with differences described below.
+
+## The simple case
+
+The user clicks the "Daily note" button in the sidebar. The current tab shows a note titled "2026-11-11" in read mode. If the workspace has a note called "Daily note", the new note starts with its text, with `{{date}}` and `{{title}}` both replaced by "2026-11-11". The note is in a new folder, "Daily notes", at the top level of the page tree. The next time the user clicks the button that day, the same note opens.
+
+## The interaction, event by event
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Looking: click, palette entry or Pages menu item
+    Looking --> Open: a note titled today's date exists (open it)
+    Looking --> Asking: none on this device, server reachable
+    Asking --> Open: server found or made it
+    Asking --> Local: server cannot be reached (make it here)
+    Asking --> Idle: server refuses (error note)
+    Local --> Open: note and folder made on this device, queued
+```
+
+### Starting
+
+The user clicks the sidebar button, picks "Daily note" in the palette, or picks it in the Pages screen's header menu. A plain click opens at once. There is no double-click wait because the control is a button, not a link ([actions and input](../foundations/actions-and-input.md#starting)).
+
+### Ending at once
+
+If a note titled with today's date is already on this device, the tab shows it at once, with no request. This is the usual case after the first use each day. Nothing is created.
+
+### Becoming extended
+
+If this device has no such note, it asks the server for today's daily note. The tab does not change while the server answers.
+
+- The server looks for any active note titled with today's date, wherever it is in the tree, and ignores notes marked as templates. If it finds one, it returns it.
+- Otherwise it looks for a top-level folder or note titled "Daily notes", makes a folder with that name if there is none, and makes today's note inside it. The body is the template's text with `{{date}}` and `{{title}}` replaced by the date, or empty if there is no active note titled "Daily note" that is marked as a template.
+
+What counts as today is decided by the server, in the workspace's time zone.
+
+### While extended
+
+The user can keep working in the current tab; there is no spinner. If the server is slow, nothing happens until it answers.
+
+If the server cannot be reached, this device makes the note itself, as below.
+
+### Finishing
+
+The tab shows the note, in read mode, in the current tab. A new note is not opened for editing; the user presses the usual edit control to type. The server also tells the app whether it just made the note, and the app ignores that.
+
+**Made on this device.** When the server is unreachable (or the workspace is encrypted, see Encryption), this device finds a top-level folder titled "Daily notes" that is not a section or a template, or makes one, makes a note titled with today's date inside it, and fills it from the active note titled "Daily note" that is marked as a template, if this device has its body. A template whose body this device has never loaded gives an empty note. Both the folder and the note are queued writes like any other ([records and sync](../foundations/records-and-sync.md)); they reach the server later. An error note about being offline shows when the attempt to reach the server fails.
+
+> Technical note: the date comes from the app's last read of today's plan. If the app has never read it, an offline attempt has no date and shows the error instead.
+
+## Modifiers
+
+| Variant | Set at the start | Changed while extended |
+|---|---|---|
+| Sidebar button, palette, or Pages menu | Same result. | No effect. |
+| Ctrl, Cmd, Shift or Alt held | No effect; it opens in the current tab. | No effect. |
+| "Double-click opens in a new tab" | No effect. | No effect. |
+| Narrow window | Same, from the drawer; the drawer closes when the screen opens. | No effect. |
+| Web app | Same. | No effect. |
+| Desktop app | Same. The note is also written to the workspace folder after the next sync. | No effect. |
+| Encrypted workspace, key on this device | Made or found on this device. The server is not asked. | No effect. |
+| Encrypted workspace, no key on this device | Refused with "Notes are end-to-end encrypted and this device has no key for them." | No effect. |
+| Member (not owner) | Same as owner. | No effect. |
+| A note queued for creation on this device | A note already created here but not yet sent is found by its title and opened. | No effect. |
+
+## Cancel and interrupt
+
+| Event | Before extended | While extended |
+|---|---|---|
+| Escape | Cannot happen. The action has no field or dialog. | Cannot happen. |
+| Click outside | Cannot happen. | The request goes on; the note opens when it arrives. |
+| Navigate away | Cannot happen before the request is sent. | If the user opens another screen while the server answers, the answer still opens the daily note in the current tab afterwards. Not confirmed. |
+| Switch workspace | Cannot happen. | The answer belongs to the old workspace. Whether it opens in the new one is not confirmed. |
+| Window hidden or closed | Nothing to keep. | A note the server already made exists on the server and is found next time. A note made on this device is in the outbox and is sent next start. |
+| Server unreachable | The note is made on this device and opened, with an error note. | Same. |
+| Signed out | The app returns to sign-in. | Same. |
+| Key unavailable | Refused with an error note; nothing is made. | Cannot happen. |
+| Changed elsewhere | The note shown is the one this device has; a newer version arrives by sync. | Same. |
+| Deleted elsewhere | If today's note was archived elsewhere, it is not found on this device after sync, and the action makes a new one. | Same. |
+| Input changes | Cannot happen. | Cannot happen. |
+
+After any of these the user is on the daily note, or on the screen they were on with an error note.
+
+## Interactions with other systems
+
+**Permissions.** Any member can open or make the daily note. An API token needs a scope that writes pages for the server to make it; reading only finds an existing note. Not confirmed for each scope.
+
+**Encryption.** The server cannot read sealed titles, so it cannot tell if today's note exists. In an encrypted workspace this device waits for its notes to be opened, looks for a note titled with today's date, and otherwise makes it here, in a "Daily notes" folder found or made here. Without the key it refuses. The folder and the template are matched by title on this device.
+
+**Offline and sync.** The note can be made offline. It is created with a local id and replaced by the server's when the create is accepted. If another device made today's note in the meantime, both exist after sync, with the same title; the app finds the first one it knows. The same can happen if two requests are sent at once.
+
+**Other devices and members.** Members share the workspace, so the daily note is the workspace's, not the user's. Another member opening the daily note the same day gets the same note. A member's own notes in it are visible to all.
+
+**History and undo.** No undo. A daily note can be deleted like any note.
+
+**Containers.** New notes go in the "Daily notes" folder at the top level. An existing note with the date title is found wherever it is, in any folder, section or the top level; moving today's note out of the folder does not make the next click create another.
+
+**Archived and locked state.** An archived note with today's title is ignored; the action makes a new one. Archived folders named "Daily notes" are ignored and a new folder is made.
+
+**Workspace folder.** The folder and note are written as "Daily notes/2026-11-11.md" after the next sync. Renaming the file there makes a new note instead of renaming this one ([workspace folder](../workspace-folder/workspace-folder.md)).
+
+**Publishing.** No interaction. A daily note can be published like any note.
+
+**Extensions.** Whether the extension API lets an extension open the daily note is not confirmed.
+
+**AI and MCP.** The API endpoint for the daily note is available to API clients. MCP use is not confirmed.
+
+**Notifications and webhooks.** Making the note fires no webhook. Editing it fires `page.updated`.
+
+**Preferences.** The date format preference does not change the title, which is always the ISO date. "Start page" and other preferences do not apply.
+
+## Edge cases
+
+- **Found by title, not by place.** Any active note whose title is today's date, in any folder, is "today's daily note". A note by that title the user wrote by hand is used as is.
+- **Renaming.** Renaming today's note means the next click makes a new one; renaming the "Daily notes" folder means a new folder is made next time; renaming the "Daily note" template means new notes start empty ([rename a page](rename-a-page.md#edge-cases)).
+- **A template note by the date's title** is not counted as the daily note.
+- **The folder lookup on this device** also matches a top-level note titled "Daily notes" (not only a folder), so the new note can be placed inside a note.
+- **Midnight.** This device takes the date from its last read of today's plan. Just after midnight, before that read refreshes, a click may open the previous day's note. Not confirmed.
+- **Placeholder dates.** Both `{{date}}` and `{{title}}` become the note's date in a daily note, since its title is the date.
+- **Two clicks in a row** before the first answer can make two notes if the server is slow. Not confirmed.
+
+## Open questions and verification
+
+- **Looks like a bug: duplicate daily notes.** Nothing prevents two devices, or two quick clicks, from each making today's note ([`app/models/page.rb`](../../../app/models/page.rb) `daily_note` finds then creates with no lock). Not confirmed in practice.
+- **Not confirmed.** What the screen shows when the user navigates away before the answer; whether a template note in a section matches; the effect of two "Daily note" templates.
+- The code finds today's note by title anywhere and uses the folder only when making one; [goal.md](../goal.md) fact 29 now says the same.
+- **Product call.** Whether the daily note should open in edit mode when it was just made (the server reports this and the app ignores it), and whether it should be a per-user note rather than a shared one.
+- Kept tests: `test/integration/api_test.rb` "daily finds or creates today's note"; `clients/app/test/store.test.js` "opens the daily note, a cached page and search from this device while the server is down"; `clients/app/test/extensions.test.tsx` "makes the daily note on this device, since the server cannot find it by its encrypted title". No kept test covers the sidebar button, the palette entry or the Pages menu item, the template being used on the server path, or an archived "Daily notes" folder.
+
+Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

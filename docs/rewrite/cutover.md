@@ -1,0 +1,288 @@
+# Cutover runbook: Rails to the Rust server
+
+This swaps the Rails app for `crates/aquamarine-server` in one step. There is
+no shared session, no reverse-proxy split and no data migration (see "Single
+cutover" in [rust-slint-rewrite.md](../rust-slint-rewrite.md), Phase 5). The
+Rust server owns the schema. Its first migration is a baseline equal to the
+final Rails schema, and its second adds two queue tables.
+
+Steps marked **needs the owner's OK** must not run without it.
+
+Production is a Coolify app named `aquamarine` on a shared server. It builds
+the root `Dockerfile` (Rails, Thruster in front of Puma, entrypoint runs
+`bin/rails db:prepare`) from `main`. The health check is `GET /up` on port 80.
+The production server never compiles the Rust image. `.github/workflows/image.yml`
+builds `docker/server.Dockerfile` and pushes it to ghcr.io, and Coolify pulls
+it. Where this runbook says "stop" or "start", use Coolify.
+
+## 1. Before
+
+### Back up the database
+
+Rails uses three databases in production (`config/database.yml`):
+`aquamarine_production` (primary), `aquamarine_production_cache` and
+`aquamarine_production_queue`. The Rust server reads and writes only the
+primary one.
+
+1. Dump `aquamarine_production` with `pg_dump` and keep the file off the
+   database host.
+2. Dump `aquamarine_production_queue` too. Jobs still pending in Solid Queue
+   are not carried over, and the dump is the only record of them.
+3. Check that the dump restores into a scratch database before going on.
+
+### Environment for the Rust server
+
+Set these as real environment variables. Never commit values.
+
+Required in production:
+
+| Variable | What reads it |
+| --- | --- |
+| `AQUAMARINE_ENV` | Set to `production`. Rust's counterpart of `RAILS_ENV` (`site.rs`). Unset means `development`, which turns on the fixed fallback keys. |
+| `DATABASE_URL` | Server start (`lib.rs`). When unset, the server builds it from Rails' `AQUAMARINE_DATABASE_HOST`, `_USER`, `_PASSWORD`, `_PORT` (default 5432) and `_NAME` (default `aquamarine_production`), so Coolify needs no new variable. Must point at `aquamarine_production`, not at the queue or cache database. |
+| `SECRET_KEY_BASE` | Browser cookies and OAuth start tokens (`verifier.rs`). Must be the same value Rails uses, or every session cookie stops working. The server refuses to start in production without it. |
+| `AQUAMARINE_ENCRYPTION_PRIMARY_KEY` | At-rest column encryption (`at_rest.rs`). Must equal Rails' value. |
+| `AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT` | Same. Must equal Rails' value. |
+| `AQUAMARINE_HOST` | Links in mail, OAuth redirect URIs, the passkey relying party id (`site.rs`). Same value as Rails. |
+| `AQUAMARINE_SMTP_ADDRESS` | Mail sender (`mailer.rs`). Production with no address drops mail with a warning. |
+| `AQUAMARINE_SMTP_PORT` | Default 587. |
+| `AQUAMARINE_SMTP_USER` | Optional. When set, the server logs in with PLAIN auth. |
+| `AQUAMARINE_SMTP_PASSWORD` | Used only when the user is set. |
+
+A wrong `SECRET_KEY_BASE` logs everyone out. A wrong encryption key or salt
+is worse: the server cannot read any encrypted column, such as extension
+record data and the stored Ask key. Compare the values with what Rails runs
+with before the switch.
+Optional, with the default when unset:
+
+| Variable | What reads it |
+| --- | --- |
+| `AQUAMARINE_BIND` | Listen address (`lib.rs`). Default `127.0.0.1:3000`. The image sets `0.0.0.0:80`. |
+| `AQUAMARINE_DB_POOL` | Pool size. Default 5. |
+| `AQUAMARINE_LOG` | One log level for all targets. Default `info`. |
+| `AQUAMARINE_SCHEME`, `AQUAMARINE_PORT` | Public origin (`site.rs`). In production the defaults are `https` and no port. |
+| `AQUAMARINE_MAIL_FROM` | The From address. Default `Aquamarine <no-reply@AQUAMARINE_HOST>`. |
+| `AQUAMARINE_WEB_DIST` | Where the client build (`/:account/app` and `/client/*`) is read from. Default `clients/app/dist`, relative to the working directory. The image sets `/app/clients/app/dist`. |
+| `AQUAMARINE_COMMUNITY_DIR` | Source of `/extensions/*`. Default `community`. The image sets `/app/community`. |
+| `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` | Lets webhooks and AI provider URLs reach private addresses. Unset means off in production. |
+| `AQUAMARINE_<PROVIDER>_CLIENT_ID`, `_CLIENT_SECRET`, `_SIGNING_SECRET` | Slack, Google Calendar and Todoist OAuth (`routes/connections.rs`). Names are in `.env.example`. |
+| `AQUAMARINE_GITHUB_CLIENT_ID`, `AQUAMARINE_GITHUB_CLIENT_SECRET` | GitHub sign-in (`routes/sessions.rs`). |
+| `ANTHROPIC_BASE_URL` | Overrides the Anthropic API base URL (`routes/ai/ask.rs`). |
+
+Copy the provider and GitHub values from the Rails environment. Providers
+left blank answer "not set up", as in Rails.
+
+Variables the Rust server does not read:
+
+- `AQUAMARINE_ENCRYPTION_DETERMINISTIC_KEY`. Rails reads it in
+  `config/initializers/encryption.rb`. Keep it set for the rollback.
+- `RAILS_MASTER_KEY`, `RAILS_LOG_LEVEL`, `JOB_CONCURRENCY`,
+  `SOLID_QUEUE_IN_PUMA`, `RAILS_MAX_THREADS`.
+- `AQUAMARINE_MAIL_DIR`. It applies outside production only.
+
+### Files the server reads from disk
+
+The server reads these relative to its working directory unless the variable
+above moves them:
+
+- `clients/app/dist`, built with `pnpm build` in `clients/app`.
+- `community/`.
+
+The server renders published pages itself and does not read
+`clients/app/dist`. In the image, both directories are already in place and
+`AQUAMARINE_WEB_DIST` and `AQUAMARINE_COMMUNITY_DIR` point at them. Outside
+the image, put them in the deployment yourself.
+
+## 2. Schema (needs the owner's OK)
+
+The Rust server has two migrations in `crates/aquamarine-server/migrations/`:
+
+- `20261114110000_create_baseline.sql` (the baseline) equals the primary
+  database schema Rails made at its last migration, `20261111210000`: 43
+  tables, 97 indexes, 42 foreign keys, 1 check constraint and the `pgcrypto`
+  extension. It leaves out Rails' `ar_internal_metadata`, which Rust never
+  reads. The Solid Cache and Solid Queue tables are not in the primary
+  database (they live in `aquamarine_production_cache` and
+  `aquamarine_production_queue`), so they are not in the baseline either.
+  `schema_migrations` is created by `migrate.rs` itself, with the definition
+  Rails uses.
+- `20261114120000_create_queue_jobs.sql` creates `queue_jobs` and
+  `queue_recurring_runs` and nothing else.
+
+`migrate.rs` applies them when the server starts, under an advisory lock. It
+creates `schema_migrations` with `CREATE TABLE IF NOT EXISTS`, then handles the
+baseline in one transaction:
+
+- Version `20261114110000` already recorded: skip.
+- Table `accounts` exists (Rails built the database): check that
+  `20261111210000` is recorded, then insert only the row `20261114110000` into
+  `schema_migrations`. No DDL runs. The log says "schema exists; recorded the
+  baseline without running it". If `20261111210000` is missing, the server
+  stops with an error that says to run Rails' migrations first, and writes
+  nothing.
+- Empty database: run the baseline SQL and record the version. The log says
+  "created the schema from the baseline".
+
+Then it runs the queue migration if `20261114120000` is not recorded, and
+records it.
+
+On the first start against production (`aquamarine_production`, built by
+Rails):
+
+1. `schema_migrations` already exists, so `CREATE TABLE IF NOT EXISTS` does
+   nothing.
+2. `accounts` exists and `20261111210000` is recorded, so the baseline's only
+   effect is one `INSERT` of version `20261114110000` into `schema_migrations`.
+   The baseline creates, alters, renames or drops no table, column, index or
+   constraint.
+3. The queue migration creates `queue_jobs` and `queue_recurring_runs`. These
+   are two new tables, and no existing table is touched. It records
+   `20261114120000`.
+
+Checked on 2026-11-14 against `aquamarine_contract`, which Rails built and
+which already had the queue migration: `pg_dump --schema-only` before and
+after the start was identical, and `schema_migrations` gained the one row
+`20261114110000`. A fresh database the server built dumps the same as that
+one except for `ar_internal_metadata`, and the full contract suite passes on
+it (227 of 227).
+
+There are two ways to do this step:
+
+- Let the first start of the Rust server in step 3 do it. This needs no
+  separate action, but the change happens at the switch.
+- Apply it ahead of the switch, to the `aquamarine_production` database
+  (not the queue database), in one transaction:
+  1. Run
+     `INSERT INTO schema_migrations (version) VALUES ('20261114110000')`.
+     Run no baseline SQL.
+  2. Run the queue SQL file.
+  3. Run
+     `INSERT INTO schema_migrations (version) VALUES ('20261114120000')`.
+  4. Commit.
+
+  After that, the server finds both versions recorded and skips them.
+
+The old `solid_queue_*` tables stay in `aquamarine_production_queue`. Rust
+does not read or write them. Drop them later, after the rollback window.
+
+Before the switch, let Rails drain its queue if you can: stop new traffic,
+then wait until Solid Queue has no ready or scheduled jobs. Jobs left in
+Solid Queue are not run by the Rust server.
+
+## 3. Switch
+
+1. Stop Rails (Puma and Thruster).
+2. Stop the Solid Queue worker (`bin/jobs`, or the Puma plugin if
+   `SOLID_QUEUE_IN_PUMA` is set).
+3. Start `aquamarine-server` with the environment from step 1. There is no
+   separate worker. The server
+   runs its job runner and recurring scheduler in the same process.
+4. Read the log. It should show `listening`. If step 2 left the migrations to
+   the server, it should also show "schema exists; recorded the baseline
+   without running it" and `applied migrations`. Any line starting with
+   "cannot" or a missing-variable error means stop and see step 5.
+
+In production, steps 1 to 3 are the Coolify changes below. Switching the app
+to the new image replaces Rails and its worker in one deploy.
+
+### Coolify
+
+The owner does these by hand in the `aquamarine` app.
+
+1. Check that the image workflow pushed `ghcr.io/phthallo/aquamarine:latest`
+   for the `main` commit being deployed. Look in the Actions tab or on the
+   package page.
+2. Set up pull access. The package is private. Either add registry
+   credentials for `ghcr.io` on the Coolify server (username is the GitHub
+   user, password is a classic personal access token with only
+   `read:packages`), or make the package public in its package settings. Paste
+   the token only into Coolify.
+3. Change the app's build pack from Dockerfile to Docker Image. Set the image
+   to `ghcr.io/phthallo/aquamarine` and the tag to `latest`. Use the commit
+   sha as the tag to pin a build.
+4. Set ports exposed to `80`. The health check stays `GET /up` on port 80.
+5. Set the environment variables. The "Environment for the Rust server"
+   tables in step 1 say what each one is for.
+   - Required: `AQUAMARINE_ENV` (the image already sets `production`),
+     `DATABASE_URL` or the `AQUAMARINE_DATABASE_*` parts, `SECRET_KEY_BASE`,
+     `AQUAMARINE_ENCRYPTION_PRIMARY_KEY`,
+     `AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT`, `AQUAMARINE_HOST`,
+     `AQUAMARINE_SMTP_ADDRESS`, `AQUAMARINE_SMTP_PORT`,
+     `AQUAMARINE_SMTP_USER`, `AQUAMARINE_SMTP_PASSWORD`.
+   - Optional: `AQUAMARINE_MAIL_FROM`, the provider OAuth variables,
+     `AQUAMARINE_GITHUB_CLIENT_ID` and `AQUAMARINE_GITHUB_CLIENT_SECRET`,
+     `ANTHROPIC_BASE_URL`.
+   - Coolify's Rails setup already has `AQUAMARINE_DATABASE_HOST`, `_PORT`,
+     `_USER` and `_PASSWORD`. With `DATABASE_URL` unset, the server builds
+     its URL from them for the primary database `aquamarine_production`.
+   - sqlx is built without TLS, so a `DATABASE_URL` must not require it.
+     `sslmode=require` fails. Coolify's internal network connection is plain.
+   - The image sets `AQUAMARINE_BIND`, `AQUAMARINE_WEB_DIST` and
+     `AQUAMARINE_COMMUNITY_DIR`. Leave them unset in Coolify.
+   - Keep the Rails-only variables for the rollback.
+6. Deploy, then run the checks in step 4.
+
+## 4. Checks after the switch
+
+1. Sign in with the account you normally use.
+2. Open `/:account/app`. The client should load. A 503 means
+   `AQUAMARINE_WEB_DIST` has no `index.html`.
+3. Load one published page. The server renders it itself, so a failure
+   points at the server log.
+4. Send a test magic-link email: sign out and request an emailed sign-in
+   code. It is offered when GitHub sign-in is not set up
+   (`.env.example`). Confirm the mail arrives. If it does not, look for
+   "mail not sent: AQUAMARINE_SMTP_ADDRESS is not set" or an
+   "SMTP delivery failed" line in the log.
+5. Confirm one recurring job ran. `routine_reminders` and `sync_connections`
+   run every 5 minutes. Wait for the next slot, then read
+   `SELECT task, run_at FROM queue_recurring_runs ORDER BY run_at DESC LIMIT 5`
+   and check `queue_jobs` has no row with `failed_at` set.
+6. Make one MCP call: `POST /mcp` with a bearer token that has the scopes you
+   need, for example a `tools/list` request. `GET` and `DELETE` on `/mcp`
+   answer 405 by design.
+
+Also check that an existing encrypted value reads back, such as the AI
+settings page showing the saved Ask provider. This confirms the encryption
+key and salt.
+
+## 5. Rollback
+
+1. Stop the Rust server. It waits up to 10 seconds for running jobs and
+   releases the rest.
+2. Start Rails and the Solid Queue worker again with their old environment.
+3. Point the proxy back at Rails.
+
+In Coolify, switch the app's build pack back to Dockerfile (the root
+`Dockerfile`, branch `main`) and redeploy. Rails' environment variables are
+still there.
+
+`queue_jobs` and `queue_recurring_runs` can stay. Rails does not know about
+them. The two extra `schema_migrations` rows (`20261114110000` and
+`20261114120000`) should be harmless to Rails, which only checks for its own
+versions. This was not checked against a Rails run. Jobs sitting in
+`queue_jobs` are not run while Rails is back, so webhooks and mail queued after the switch are lost
+unless you re-enqueue them. Writes made while the Rust server was live remain
+in the database and Rails reads them.
+
+## 6. After
+
+Each of these needs the owner's OK.
+
+1. Remove Rails: the `app/`, `config/`, `db/` Rails files, the Gemfile and the
+   Rails Dockerfile. Drop the `solid_queue_*` tables and the cache database
+   at the same time, or later.
+2. Remove Tauri (`clients/app`), after the phone test. The Rust server renders
+   published pages itself and does not read `clients/app/dist`. Rails
+   still needs `published.html` from it, so remove Rails first.
+3. Merge to main. The work is on `feat/rust-slint`.
+
+## Known differences from Rails
+
+The full lists are in [server-routes.md](../server-routes.md), under each
+unit's "Known differences from Rails" and "Differences from Rails" notes.
+Two matter at cutover:
+
+- Webhook deliveries are tokio tasks, so a restart loses pending ones.
+- The Rust server applies the outbound-address block list to webhooks
+  (`AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` turns it off), which Rails does not.

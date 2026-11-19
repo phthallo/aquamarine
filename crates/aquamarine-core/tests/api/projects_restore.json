@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/projects/00000000-0000-4000-8000-000000000016/restore",
+  "status": 200,
+  "request": {},
+  "response": {
+    "id": "00000000-0000-4000-8000-000000000016",
+    "name": "Taxes 2026",
+    "color": "blue",
+    "keyword": null,
+    "page_id": null,
+    "position": 1,
+    "archived_at": null,
+    "updated_at": "2026-11-12T00:00:00.000Z"
+  }
+}

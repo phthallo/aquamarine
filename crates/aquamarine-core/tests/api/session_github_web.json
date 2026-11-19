@@ -1,0 +1,11 @@
+{
+  "method": "POST",
+  "path": "/session/github/web",
+  "status": 422,
+  "request": {
+    "device_name": "Phone"
+  },
+  "response": {
+    "error": "GitHub sign-in is not set up on this server."
+  }
+}

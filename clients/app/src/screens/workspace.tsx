@@ -110,6 +110,9 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   const shownPane = () => Math.min(pane(), panes().length - 1);
   const showMain = () => setPane(Math.max(0, leaves(layout).findIndex((n) => n.type === "main")));
   const shown = (node: LayoutNode) => narrow() && panes()[shownPane()] === node;
+  // The `widget_placement` preference: the same panes, drawn on the main
+  // panel's background so the widgets read as part of it.
+  const [inside, setInside] = createSignal(store.pref("widget_placement") === "inside");
 
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   function save() {
@@ -305,6 +308,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     if (head === "page") return id === "new" ? "New note" : store.pages.get(id)?.title || "Note";
     if (head === "routines" && id) return store.routines.get(id)?.name || "Routine";
     if (head === "tag" && id) return `#${decodeURIComponent(id)}`;
+    if (head === "project" && id) return store.projects.get(id)?.name || "Project";
     if (head === "ext") return hostFor(store)?.viewEntry(id, tab.route.split("/")[2] || "")?.name || "Extension";
     if (head === "tasks") {
       const { tag, from, project_id, status } = tab.filter || {};
@@ -499,6 +503,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     leafActive.set(leaf, setActive);
     const widget = () => leaf.widgets[active()];
     const [size, setSize] = createSignal<TileSize>("full");
+    const [head, setHead] = createSignal<HTMLElement>();
     return (
       <section class={`leaf${leaf.widgets.length > 1 ? " many" : ""}`} classList={{ "pane-on": shown(leaf) }} data-kind={widget().kind}>
         <header class="leaf-head" ref={(head) => listTarget(head, ".wtab", (p) => accepts(leaf, "center", p, true), (p, at) => drop(leaf, "center", p, at))}>
@@ -526,11 +531,12 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
               );
             }}</For>
           </div>
+          <div class="leaf-tools" ref={setHead} />
         </header>
         <div class="leaf-body" ref={(body) => { dropBody(leaf, body); onCleanup(observeTile(body, setSize)); }}>
           <Show when={widget()} keyed>{(w) => {
             const def = widgetByKind(w.kind);
-            return def ? <Dynamic component={def.component} store={store} nav={nav} config={w} view={view} tools={tools} size={size} /> : <div class="empty">Unknown widget</div>;
+            return def ? <Dynamic component={def.component} store={store} nav={nav} config={w} view={view} tools={tools} size={size} head={head} /> : <div class="empty">Unknown widget</div>;
           }}</Show>
         </div>
       </section>
@@ -613,6 +619,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     const tree = createMemo(() => { structure(); return <Node node={layout.root} />; });
     createEffect(() => { structure(); el.classList.toggle("has-toc", leaves(layout).some((n) => n.type === "leaf" && n.widgets.some((w) => w.kind === "toc"))); });
     createEffect(() => el.classList.toggle("narrow", narrow()));
+    createEffect(() => el.classList.toggle("inside", inside()));
     return <>{tree()}</>;
   }, el);
   const switcher = document.createElement("div");
@@ -700,6 +707,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         layout = fromServer;
         setStructure((n) => n + 1);
       }
+      setInside(store.pref("widget_placement") === "inside");
       setTick((n) => n + 1);
     },
     shortcut(e) {

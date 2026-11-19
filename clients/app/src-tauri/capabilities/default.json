@@ -1,10 +1,11 @@
 {
   "$schema": "https://schema.tauri.app/config/2/capability",
   "identifier": "default",
-  "description": "The main window may open links in the system browser, and read and write only the folders and files the person picked in a dialog.",
+  "description": "The main window may open links in the system browser, read and write only the folders and files the person picked in a dialog, and close itself once its last changes are saved.",
   "windows": ["main"],
   "permissions": [
     "core:default",
+    "core:window:allow-destroy",
     "opener:allow-open-url",
     "opener:allow-default-urls",
     "dialog:allow-open",

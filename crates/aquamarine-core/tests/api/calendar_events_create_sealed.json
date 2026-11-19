@@ -1,0 +1,31 @@
+{
+  "method": "POST",
+  "path": "/calendar_events",
+  "status": 201,
+  "request": {
+    "id": "00000000-0000-4000-8000-000000000068",
+    "starts_at": "2026-11-12T00:00:00Z",
+    "ends_at": "2026-11-12T00:00:00Z",
+    "ciphertext": "v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "key_version": 1
+  },
+  "response": {
+    "id": "00000000-0000-4000-8000-000000000068",
+    "title": null,
+    "starts_at": "2026-11-12T00:00:00.000Z",
+    "ends_at": "2026-11-12T00:00:00.000Z",
+    "all_day": false,
+    "location": null,
+    "meeting_url": null,
+    "source": "aquamarine",
+    "task_id": null,
+    "extension_id": null,
+    "record_id": null,
+    "recurrence": null,
+    "updated_at": "2026-11-12T00:00:00.000Z",
+    "tags": [],
+    "record_refs": null,
+    "ciphertext": "v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "key_version": 1
+  }
+}

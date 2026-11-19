@@ -1,11 +1,12 @@
 // The app is the web frontend in a system webview. It talks to the
 // Aquamarine server over HTTPS directly, so the Rust side only opens the
 // window and the system browser, gives the local vault its folder, and
-// holds the keys for encrypted collections (the device key in the OS
-// keychain, the account and collection keys in this process).
+// holds the keys for encrypted collections (the device key and the session
+// token in the OS keychain, the account and collection keys in this process).
 mod device_key;
 mod keys;
 mod memory;
+mod session_token;
 
 use tauri::{plugin::TauriPlugin, Runtime, Url};
 use tauri_plugin_fs::FsExt;
@@ -19,7 +20,9 @@ fn app_origin(url: &Url) -> bool {
         "tauri" | "about" => true,
         "http" | "https" => {
             url.host_str() == Some("tauri.localhost")
-                || (cfg!(debug_assertions) && url.host_str() == Some("localhost") && url.port() == Some(1420))
+                || (cfg!(debug_assertions)
+                    && url.host_str() == Some("localhost")
+                    && url.port() == Some(1420))
         }
         _ => false,
     }
@@ -35,11 +38,16 @@ fn navigation_guard<R: Runtime>() -> TauriPlugin<R> {
 // picked (and so is in the fs scope) opens, so the webview cannot have the
 // system open an arbitrary file.
 #[tauri::command]
-fn open_workspace_folder<R: Runtime>(app: tauri::AppHandle<R>, path: std::path::PathBuf) -> Result<(), String> {
+fn open_workspace_folder<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    path: std::path::PathBuf,
+) -> Result<(), String> {
     if !path.is_dir() || !app.fs_scope().is_allowed(&path) {
         return Err("only the workspace folder can be opened".into());
     }
-    app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+    app.opener()
+        .open_path(path.to_string_lossy(), None::<&str>)
+        .map_err(|e| e.to_string())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -77,7 +85,9 @@ pub fn run() {
             keys::keys_rekey,
             keys::keys_share,
             keys::keys_key_token,
-            keys::keys_forget
+            keys::keys_forget,
+            session_token::session_token_get,
+            session_token::session_token_set
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

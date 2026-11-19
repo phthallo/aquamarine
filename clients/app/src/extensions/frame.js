@@ -308,6 +308,8 @@ function tagPicker(input, suggest) {
   var doc = input.ownerDocument;
   var name = `${input.name}[]`;
   var tags = input.value.split(",").map((t) => t.trim()).filter(Boolean);
+  var colors = {};
+  try { colors = JSON.parse(input.dataset.colors || "{}"); } catch { /* uncoloured chips */ }
   var wrap = doc.createElement("div");
   wrap.className = "ext-combo ext-tag-input";
   var chips = doc.createElement("ul");
@@ -315,6 +317,7 @@ function tagPicker(input, suggest) {
   var visible = input.cloneNode();
   visible.removeAttribute("name");
   visible.removeAttribute("data-picker");
+  visible.removeAttribute("data-colors");
   visible.value = "";
   var hiddens = doc.createElement("div");
   hiddens.hidden = true;
@@ -322,7 +325,8 @@ function tagPicker(input, suggest) {
   var paint = () => {
     chips.replaceChildren(...tags.map((tag, i) => {
       var li = doc.createElement("li");
-      li.className = "chip";
+      var color = colors[tag.trim().toLowerCase().replace(/ /g, "-")];
+      li.className = typeof color === "string" && /^[a-z]+$/.test(color) ? `chip tag tinted c-${color}` : "chip tag";
       li.textContent = tag;
       var remove = doc.createElement("button");
       remove.type = "button";
@@ -687,6 +691,8 @@ export function runFrame(root, port, keys, own) {
 
   root.addEventListener("click", (e) => {
     var target = e.target;
+    var tag = target.closest("button[data-tag]");
+    if (tag) { e.preventDefault(); port.post({ t: "tag", name: tag.dataset.tag || "" }); return; }
     var go = target.closest("[data-go]");
     if (go) { e.preventDefault(); port.post({ t: "go", path: go.dataset.go || "" }); return; }
     var ref = target.closest("[data-ref]");

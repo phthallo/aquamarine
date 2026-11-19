@@ -17,12 +17,14 @@ export function fakeServer(options = {}) {
     events: options.events || [],
     devices: options.devices || [{ id: "d1", kind: "device", name: "This desktop", user_agent: null, ip_address: null, last_used_at: null, created_at: "2026-11-01T10:00:00Z", current: true }],
     webhooks: options.webhooks || [],
+    connections: options.connections || [],
     members: options.members || [{ id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-01T10:00:00Z" }],
     invitations: options.invitations || [],
     passkeys: options.passkeys || [],
+    decisions: /** @type {any[]} */ ([]),
     // Registered extension declarations by id, and their records.
     extensions: /** @type {Record<string, any>} */ ({}),
-    records: /** @type {{ id: string, extension_id: string, collection: string, data?: any, ciphertext?: string, key_version?: number }[]} */ (options.records || []),
+    records: /** @type {{ id: string, extension_id: string, collection: string, data?: any, tags?: string[], ciphertext?: string, key_version?: number }[]} */ (options.records || []),
     encrypted: /** @type {Record<string, Record<string, number>>} */ ({}),
     files: /** @type {{ id: string, extension_id: string, ciphertext: string }[]} */ ([]),
     grants: /** @type {any[]} */ ([]),
@@ -33,12 +35,15 @@ export function fakeServer(options = {}) {
     requests: /** @type {{ method: string, path: string, query: string, body: any, headers: any }[]} */ ([]),
     unauthorized: false,
     down: false,
-    onboardingStep: /** @type {string | null} */ (null)
+    onboardingStep: /** @type {string | null} */ (null),
+    onboardingAnswers: /** @type {{ uses: string[], hours: string | null }} */ ({ uses: [], hours: null }),
+    comments: /** @type {any[]} */ ([])
   };
   const me = {
-    user: { id: "u1", name: "Ada" },
+    user: { id: "u1", name: "Ada", ai_enabled: false },
     account: { id: options.accountId || "a1", name: "Personal", onboarded: options.onboarded ?? true, preferences: { theme: "system", time_format: "24h", ...(options.preferences || {}) } },
     accounts: [{ id: "a1", name: "Personal" }],
+    tag_colors: options.tagColors || {},
     cursor: state.cursor
   };
 
@@ -52,7 +57,7 @@ export function fakeServer(options = {}) {
     const u = new URL(url);
     const path = u.pathname.replace(/^\/api\/v1/, "");
     const method = init.method || "GET";
-    const body = init.body ? JSON.parse(init.body) : {};
+    const body = init.body instanceof FormData ? init.body : init.body ? JSON.parse(init.body) : {};
     state.requests.push({ method, path, query: u.search, body, headers: init.headers });
     if (state.hold) await state.hold;
     if (state.down) throw new TypeError("fetch failed");
@@ -77,11 +82,12 @@ export function fakeServer(options = {}) {
       if (state.githubPolls <= state.githubReady) return json({ status: "pending" }, 202);
       return json({ token: "tok", user: options.newUser ? null : me.user, accounts: options.newUser ? [] : me.accounts }, 201);
     }
-    const onboarding = () => ({ done: me.account.onboarded !== false, step: state.onboardingStep || "workday", preferences: me.account.preferences, projects: state.projects.map((p) => p.name) });
+    const onboarding = () => ({ done: me.account.onboarded !== false, step: state.onboardingStep || "workday", preferences: me.account.preferences, projects: state.projects.map((p) => p.name), answers: state.onboardingAnswers });
     if (path === "/onboarding" && method === "GET") return json(onboarding());
     if (path === "/onboarding" && method === "PATCH") {
       Object.assign(me.account.preferences, body.preferences || {});
       if (body.at) state.onboardingStep = body.at;
+      if (body.answers) state.onboardingAnswers = { ...state.onboardingAnswers, ...body.answers };
       if (body.step === "first") {
         for (const name of body.projects || []) state.projects.push({ id: `pr${state.projects.length + 1}`, name, color: "gray", keyword: null, archived_at: null, position: state.projects.length });
         if (body.starter) state.pages.push({ id: "seed", title: "Start here", icon: null, updated_at: "2026-11-01T10:00:00Z" });
@@ -100,6 +106,15 @@ export function fakeServer(options = {}) {
       Object.assign(me.account.preferences, body.preferences);
       return json({ ...me, cursor: state.cursor });
     }
+    if (path === "/settings/import" && method === "POST") return json({ created: 0, updated: 0, skipped: 0 });
+    if (path === "/settings/connections" && method === "GET") return json(state.connections);
+    if (path === "/settings/tags" && method === "GET") {
+      const uses = new Map();
+      for (const t of [...state.pages, ...state.tasks, ...state.records].flatMap((r) => r.tags || [])) uses.set(t, (uses.get(t) || 0) + 1);
+      return json([...uses].map(([name, n]) => ({ id: name, name, color: options.tagColors?.[name] || "gray", uses: n })));
+    }
+    const connectionSync = path.match(/^\/settings\/connections\/([^/]+)\/sync$/);
+    if (connectionSync && method === "POST") return json({ ok: true }, 202);
     if (path === "/settings/devices" && method === "GET") return json(state.devices);
     if (path === "/settings/devices" && method === "POST") {
       const device = { id: `d${state.devices.length + 1}`, kind: body.kind || "device", name: body.name || "Device", scopes: body.scopes || null, extension_id: body.extension_id || null, user_agent: null, ip_address: null, last_used_at: null, created_at: new Date().toISOString(), current: false };
@@ -141,7 +156,12 @@ export function fakeServer(options = {}) {
       const days = [];
       for (let d = new Date(`${from}T00:00:00`); d <= new Date(`${to}T00:00:00`); d.setDate(d.getDate() + 1)) {
         const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-        days.push({ date, events: state.events.filter((e) => e.starts_at.startsWith(date)), scheduled: [], due: [] });
+        const scheduled = state.tasks.filter((t) => {
+          if (!t.scheduled_at) return false;
+          const at = new Date(t.scheduled_at);
+          return at.getFullYear() === d.getFullYear() && at.getMonth() === d.getMonth() && at.getDate() === d.getDate();
+        });
+        days.push({ date, events: state.events.filter((e) => e.starts_at.startsWith(date)), scheduled, due: [] });
       }
       return json({ from, to, today: "2026-11-03", hours: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18], days });
     }
@@ -239,6 +259,37 @@ export function fakeServer(options = {}) {
       }
       return json(page);
     }
+    const decisions = path.match(/^\/pages\/([^/]+)\/suggestion_decisions$/);
+    if (decisions && method === "GET") return json(state.decisions.filter((d) => d.page_id === decisions[1]).reverse());
+    if (decisions && method === "POST") {
+      const row = { ...body, page_id: decisions[1], created_at: new Date().toISOString() };
+      state.decisions.push(row);
+      return json(row, 201);
+    }
+    const decision = path.match(/^\/pages\/([^/]+)\/suggestion_decisions\/([^/]+)$/);
+    if (decision && method === "DELETE") {
+      state.decisions = state.decisions.filter((d) => d.id !== decision[2]);
+      return json(null, 204);
+    }
+    if (path === "/suggestion_decisions/counts") return json({});
+    const comments = path.match(/^\/pages\/([^/]+)\/ai_comments$/);
+    if (comments && method === "GET") return json((state.comments ?? []).filter((c) => c.page_id === comments[1]));
+    if (comments && method === "POST") {
+      const row = { ...body, page_id: comments[1], created_at: new Date().toISOString() };
+      (state.comments ??= []).push(row);
+      return json(row, 201);
+    }
+    const comment = path.match(/^\/pages\/([^/]+)\/ai_comments\/([^/]+)$/);
+    if (comment && method === "PATCH") {
+      const row = (state.comments ?? []).find((c) => c.id === comment[2]);
+      if (!row) return json({ error: "not found" }, 404);
+      row.data = body.data;
+      return json(row);
+    }
+    if (comment && method === "DELETE") {
+      state.comments = (state.comments ?? []).filter((c) => c.id !== comment[2]);
+      return json(null, 204);
+    }
     // Publishing snapshots the body the server holds at that moment.
     const publication = path.match(/^\/pages\/([^/]+)\/publication$/);
     if (publication && method === "PUT") {
@@ -249,7 +300,13 @@ export function fakeServer(options = {}) {
     }
     if (path === "/pages" && method === "GET") {
       const ref = u.searchParams.get("reference");
-      const pages = ref ? state.pages.filter((p) => (p.body || "").includes(`](aquamarine:${ref})`)) : state.pages;
+      let pages = ref ? state.pages.filter((p) => (p.body || "").includes(`](aquamarine:${ref})`)) : state.pages;
+      // Like the server: folders and sections on the first page, notes 200 at a time from `offset`.
+      if (!ref) {
+        const offset = Number(u.searchParams.get("offset") || 0);
+        const notes = pages.filter((p) => p.kind !== "folder" && p.kind !== "section");
+        pages = [...(offset ? [] : pages.filter((p) => !notes.includes(p))), ...notes.slice(offset, offset + 200)];
+      }
       return json(pages.map(({ body: _b, ...p }) => p));
     }
     if (path === "/pages" && method === "POST") {
@@ -371,11 +428,35 @@ export function fakeServer(options = {}) {
       for (const t of state.tasks) if (body.ids.includes(t.id)) t.position = body.ids.indexOf(t.id);
       return json(null, 204);
     }
+    // A stand-in planner: open inbox tasks by priority, one after another
+    // from 09:00 on `from` with a 5 minute gap, up to 17:00.
     if (path === "/tasks/autoplan") {
-      const planned = state.tasks.filter((t) => t.status === "inbox" && !t.scheduled_at);
-      for (const t of planned) Object.assign(t, { status: "planned", scheduled_at: "2026-11-03T09:00:00Z" });
       const from = body.from || "2026-11-03";
-      return json({ from, to: body.to || from, planned: planned.length });
+      const [y, m, d] = from.split("-").map(Number);
+      let cursor = new Date(y, m - 1, d, 9).getTime();
+      const end = new Date(y, m - 1, d, 17).getTime();
+      const placements = [];
+      const unplaced = [];
+      const past = (body.to || from) < "2026-11-03";
+      const candidates = past ? [] : state.tasks
+        .filter((t) => t.status === "inbox" && !t.scheduled_at && !t.parent_id)
+        .sort((a, b) => (b.priority || 0) - (a.priority || 0) || (a.position || 0) - (b.position || 0));
+      for (const t of candidates) {
+        const minutes = t.duration_minutes || 30;
+        const row = { id: t.id, title: t.title, duration_minutes: minutes };
+        if (minutes > 480) unplaced.push({ ...row, reason: "too_long" });
+        else if (cursor + minutes * 60000 > end) unplaced.push({ ...row, reason: "no_room" });
+        else {
+          placements.push({ ...row, scheduled_at: new Date(cursor).toISOString() });
+          cursor += (minutes + 5) * 60000;
+        }
+      }
+      const sent = body.placements && new Map(body.placements.map((p) => [p.id, p.scheduled_at]));
+      const kept = sent ? placements.filter((p) => sent.has(p.id)).map((p) => ({ ...p, scheduled_at: sent.get(p.id) })) : placements;
+      if (!body.preview) {
+        for (const p of kept) Object.assign(state.tasks.find((t) => t.id === p.id), { status: "planned", scheduled_at: p.scheduled_at, duration_minutes: p.duration_minutes });
+      }
+      return json({ date: from, from, to: body.to || from, preview: !!body.preview, past, planned: kept.length, moved: 0, placements: kept, unplaced });
     }
     const taskAction = path.match(/^\/tasks\/([^/]+)\/(complete|reopen|pause|resume|unschedule)$/);
     if (taskAction) {
@@ -459,17 +540,22 @@ export function fakeServer(options = {}) {
       const [, extensionId, collection, recordId] = records;
       if (!state.extensions[extensionId]?.collections?.[collection]) return json({ error: "Not found" }, 404);
       const mine = state.records.filter((r) => r.extension_id === extensionId && r.collection === collection);
+      const tagged = (record) => {
+        if (Array.isArray(body.tags)) record.tags = [...new Set(body.tags.map((t) => String(t).trim().toLowerCase().replace(/ /g, "-")).filter(Boolean))];
+        else record.tags ||= [];
+        return record;
+      };
       if (state.encrypted[extensionId]?.[collection]) {
         if (method === "GET" && (u.searchParams.get("query") || u.searchParams.get("filter"))) return json({ error: "an end-to-end encrypted collection is searched on the device" }, 422);
         if ((method === "POST" || method === "PATCH") && !("ciphertext" in body)) return json({ error: "end-to-end encrypted" }, 403);
         if (method === "POST") {
-          const record = { id: body.id, extension_id: extensionId, collection, ciphertext: body.ciphertext, key_version: body.key_version, updated_at: stamp() };
+          const record = tagged({ id: body.id, extension_id: extensionId, collection, ciphertext: body.ciphertext, key_version: body.key_version, updated_at: stamp() });
           state.records.push(record);
           return json(record, 201);
         }
         if (method === "PATCH") {
           const record = mine.find((r) => r.id === recordId);
-          Object.assign(record, { ciphertext: body.ciphertext, key_version: body.key_version, updated_at: stamp() });
+          Object.assign(tagged(record), { ciphertext: body.ciphertext, key_version: body.key_version, updated_at: stamp() });
           return json(record);
         }
       }
@@ -483,15 +569,17 @@ export function fakeServer(options = {}) {
       if (!recordId && method === "GET") {
         const filter = u.searchParams.get("filter");
         const query = (u.searchParams.get("query") || "").toLowerCase();
+        const tag = u.searchParams.get("tag");
         const offset = Number(u.searchParams.get("offset") || 0);
         const limit = Math.min(Number(u.searchParams.get("limit") || 500), 500);
         return json(mine
+          .filter((r) => !tag || (r.tags || []).includes(tag))
           .filter((r) => !filter || contains(r.data, JSON.parse(filter)))
-          .filter((r) => !query || JSON.stringify(Object.values(r.data)).toLowerCase().includes(query))
+          .filter((r) => !query || JSON.stringify([...Object.values(r.data), ...(r.tags || [])]).toLowerCase().includes(query))
           .slice(offset, offset + limit));
       }
       if (!recordId && method === "POST") {
-        const record = { id: crypto.randomUUID(), extension_id: extensionId, collection, data: body.data };
+        const record = tagged({ id: crypto.randomUUID(), extension_id: extensionId, collection, data: body.data });
         state.records.push(record);
         return json(record, 201);
       }
@@ -499,8 +587,8 @@ export function fakeServer(options = {}) {
       if (!record) return json({ error: "Not found" }, 404);
       if (method === "GET") return json(record);
       if (method === "PATCH") {
-        record.data = Object.fromEntries(Object.entries({ ...record.data, ...body.data }).filter(([, v]) => v !== null));
-        return json(record);
+        if (body.data) record.data = Object.fromEntries(Object.entries({ ...record.data, ...body.data }).filter(([, v]) => v !== null));
+        return json(tagged(record));
       }
       if (method === "DELETE") {
         state.records = state.records.filter((r) => r !== record);
@@ -553,6 +641,97 @@ export function fakeServer(options = {}) {
   }
 
   return { fetch, state, change, me };
+}
+
+// The /ai routes over a fake server: one run that proposes `actions`, and
+// apply, reject and undo that change the server's records the way the
+// tools do. Actions whose id is in `fail` are refused on apply.
+// `saved`: the proposals were made before the app started.
+export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, blocks = /** @type {unknown[] | undefined} */ (undefined) } = {}) {
+  const { state, change } = server;
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  const stored = new Map(actions.map((a) => [a.id, { error: null, remote: false, server: null, undoable: true, result: null, ...a, status: "proposed" }]));
+  const undo = new Map();
+  const requests = [];
+  let prompt = "";
+  function apply(a) {
+    const args = a.arguments;
+    if (a.tool === "tasks_create") {
+      const task = { id: `t-${a.id}`, status: args.scheduled_at ? "planned" : "inbox", position: state.tasks.length + 1, tags: [], ...args };
+      state.tasks.push(task);
+      change("Task", task, "created");
+      undo.set(a.id, () => { state.tasks = state.tasks.filter((t) => t !== task); change("Task", task, "deleted"); });
+      return task;
+    }
+    if (a.tool === "tasks_update" || a.tool === "notes_update") {
+      const [list, type] = a.tool === "tasks_update" ? [state.tasks, "Task"] : [state.pages, "Page"];
+      const record = list.find((r) => r.id === args.id);
+      const before = { ...record };
+      Object.assign(record, args);
+      change(type, record);
+      undo.set(a.id, () => { Object.assign(record, before); change(type, record); });
+      return record;
+    }
+    if (a.tool === "events_create") {
+      const event = { id: `e-${a.id}`, tags: [], all_day: false, ...args };
+      state.events.push(event);
+      change("CalendarEvent", event, "created");
+      undo.set(a.id, () => { state.events = state.events.filter((e) => e !== event); change("CalendarEvent", event, "deleted"); });
+      return event;
+    }
+    return { id: a.id };
+  }
+  const fetch = async (input, init = {}) => {
+    const url = String(input);
+    const path = new URL(url).pathname.replace(/^\/api\/v1/, "");
+    if (!path.startsWith("/ai/")) return server.fetch(url, init);
+    const method = init.method || "GET";
+    requests.push({ method, path, body: init.body ? JSON.parse(init.body) : null });
+    if (path === "/ai/settings") return json({ ai_enabled: true, ready: true, providers: [], servers: [], ai_instructions: "" });
+    if (path === "/ai/runs") prompt = JSON.parse(init.body).prompt;
+    const run = (status) => ({ id: "r1", conversation_id: "r1", prompt, reply, status, error: null, question: null, ...(blocks && status === "done" ? { blocks } : {}), actions: status === "done" ? [...stored.values()] : [] });
+    if (path === "/ai/runs") return json(run("running"), 202);
+    if (path === "/ai/runs/r1") { listed = true; return json(run("done")); }
+    if (path === "/ai/actions" && new URL(url).searchParams.get("status") === "proposed") {
+      return json([...stored.values()].filter((a) => a.status === "proposed" && listed).reverse());
+    }
+    if (path === "/ai/actions/batch") {
+      const { ids, decision } = JSON.parse(init.body);
+      const verb = { accept: "apply", skip: "reject", undo: "undo" }[decision];
+      return json({ results: ids.map((id) => {
+        const [status, body] = decide(id, verb);
+        return status === 200 ? { id, status, action: body } : { id, status, error: body.error };
+      }) });
+    }
+    const edit = path.match(/^\/ai\/actions\/([^/]+)$/);
+    if (edit && method === "PATCH") {
+      const a = stored.get(edit[1]);
+      if (!a) return json({ error: "not found" }, 404);
+      if (a.status !== "proposed") return json({ error: `This change was already ${a.status}.`, action: a }, 409);
+      stored.set(a.id, { ...a, arguments: JSON.parse(init.body).arguments });
+      return json(stored.get(a.id));
+    }
+    const m = path.match(/^\/ai\/actions\/([^/]+)\/(apply|reject|undo)$/);
+    const [status, body] = m ? decide(m[1], m[2]) : [404, { error: "not found" }];
+    return json(body, status);
+  };
+  function decide(id, verb) {
+    const a = stored.get(id);
+    if (!a) return [404, { error: "not found" }];
+    if (verb === "apply") {
+      if (fail[a.id]) return [422, { error: fail[a.id] }];
+      stored.set(a.id, { ...a, status: "applied", result: apply(a) });
+    } else if (verb === "reject") {
+      stored.set(a.id, { ...a, status: "rejected" });
+    } else {
+      undo.get(a.id)();
+      stored.set(a.id, { ...a, status: "undone" });
+    }
+    return [200, stored.get(a.id)];
+  }
+  // Proposals list once a run made them, as the server lists them after a reload.
+  let listed = saved;
+  return { fetch, requests };
 }
 
 export function memoryStorage(initial = {}) {

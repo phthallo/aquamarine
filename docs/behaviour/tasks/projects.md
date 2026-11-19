@@ -1,0 +1,145 @@
+# Projects
+
+## Summary
+
+A project is a named, coloured group of tasks. A task is in at most one project. Projects live in a row of chips above the task views ([task views](task-views.md)): "All", "Inbox", one chip per active project and a "+" button. A chip shows the project's name, its colour and the number of its open tasks. Clicking a chip filters the views to that project ([task filters](task-filters.md)). Dropping a task on a chip moves the task into the project ([drag tasks](drag-tasks.md)).
+
+A project has a name, a colour, an optional keyword and an optional linked page. The keyword lets a typed "#keyword" in a title or capture choose the project ([title parsing](title-parsing.md)). Projects can be created, edited, reordered by dragging, archived, restored and deleted. Archiving hides a project but keeps its tasks in it; deleting removes the project and keeps its tasks without a project.
+
+## The simple case
+
+The user presses "+" in the project row. The "New project" dialog opens with the name selected. They type "Garden", leave the colour on blue and press Enter. The dialog closes and a "Garden" chip appears at the end of the row, already selected, so the views show only Garden tasks (none yet). The project is saved in the background ([records and sync](../foundations/records-and-sync.md)).
+
+## The interaction, event by event
+
+```mermaid
+stateDiagram-v2
+    [*] --> Dialog: "+", double-click a chip, the pencil, or the palette entry "New project"
+    Dialog --> Closed: Escape, click outside (discard)
+    Dialog --> Saved: Save or Enter with a name (commit)
+    Dialog --> Archived: "Archive" (commit, no question)
+    Dialog --> Asking: "Delete"
+    Asking --> Deleted: "Delete" (commit)
+    Asking --> Dialog: Cancel, Escape or click outside (discard)
+    Archived --> Active: "Restore" in "Archived projects" (commit)
+    Saved --> [*]
+    Deleted --> [*]
+```
+
+### Starting
+
+- **New.** The "+" chip (label "New project") or the palette entry "New project". The dialog is titled "New project".
+- **Edit.** Double-click a chip, or press the pencil ("Edit project") that appears at the end of the row when a project is selected. The dialog is titled "Edit project". If the project is gone, it reads "This project was deleted."
+- **Archived list.** The "Archived" chip, with its count, appears only when some project is archived. It opens "Archived projects", which lists each with a "Restore" button, or "Nothing archived.".
+- **Reorder.** Drag a chip left or right ([actions and input](../foundations/actions-and-input.md)).
+- **Open the project page.** The page icon ("Open project page") at the end of the row, when the selected project has a linked page.
+
+### Ending at once
+
+Escape, a click outside or the dialog's close button closes it with nothing saved. In a new project the name must not be blank: "Save" is disabled and Enter does nothing. Choosing "Cancel" in the delete question returns to the dialog.
+
+### Becoming extended
+
+The dialog has these fields:
+
+| Field | Control | Notes |
+|---|---|---|
+| Name | Text | Up to 80 characters. Required. |
+| Colour | Swatches | gray, blue, teal, green, amber, rose, violet. New projects start blue. |
+| Keyword | Tag picker with "#" | One keyword. The hint reads "Captured text with #keyword goes to this project." Saved in lower case. |
+| Page | Page picker | Links a note page; "New" makes a page named after the project when saved. |
+
+For an existing project there are also "Archive" and "Delete" buttons.
+
+### While extended
+
+- Changes apply only on "Save". Nothing is saved while typing.
+- Opening the linked page from the dialog saves the project first, then opens the page ([references and mentions](../notes/references-and-mentions.md)).
+- The dialog does not follow changes made elsewhere.
+
+### Finishing
+
+- **Save.** The chip appears or changes at once on this device and one write is queued. A new project is selected in the row, so the views filter to it. When the server accepts it, nothing visible changes. A new project goes to the end of the order.
+- **Archive.** No question is asked. The chip leaves the row and appears in "Archived projects". Its tasks stay in it and stay visible in other filters, but the project no longer appears in the "Project" drop-downs of the filter and of the task editor, and "#keyword" no longer matches it.
+- **Restore.** The chip returns at its old place in the order.
+- **Delete.** The question reads "Delete <name>?" with "Its tasks stay, without a project." and the buttons "Delete" and "Cancel". After "Delete" the project and its chip are gone, and every task that was in it shows no project at once. The linked page, if any, is not deleted. A project made on this device and never sent is simply forgotten.
+- **Reorder.** Dropping a chip between others puts it there. The new order is queued as one write. Archived projects are not reordered.
+
+If the server refuses a write, the project returns to the server's version and an error note shows ([records and sync](../foundations/records-and-sync.md#finishing)).
+
+## Modifiers
+
+| Variant | Set at the start | Changed while extended |
+|---|---|---|
+| New project | Colour blue, no keyword, no page. | The user can change each field. |
+| Existing project | The saved values. | Same. |
+| Selected project | The pencil and page icon show at the end of the row. | No effect. |
+| Narrow window | The row scrolls or wraps with the screen. Not confirmed. | No effect. |
+| Offline | All actions work and are queued. | Same. |
+| Encrypted workspace | Same; projects are not encrypted. | No effect. |
+| Member (not owner) | Same as owner. | No effect. |
+
+## Cancel and interrupt
+
+| Event | Before extended | While extended |
+|---|---|---|
+| Escape | Closes the dialog; nothing saved. | In the delete question, means Cancel. In the dialog, discards the typed values. |
+| Click outside | Same. | Same. |
+| Navigate away | Cannot happen; the dialog is modal. | Same. |
+| Switch workspace | Not confirmed. | Not confirmed. |
+| Window hidden or closed | Nothing to keep. | Typed values are lost. A saved project in the outbox is kept ([records and sync](../foundations/records-and-sync.md)). |
+| Server unreachable | All actions work offline. | Same. |
+| Signed out | The app returns to sign-in. | Queued changes are lost. |
+| Key unavailable | Cannot happen. Projects are not encrypted. | Cannot happen. |
+| Changed elsewhere | The row follows within 30 seconds. | The dialog keeps its values; Save overwrites name, colour, keyword and page together. |
+| Deleted elsewhere | The chip disappears. | The open dialog stays; Save is refused and an error note shows. Not confirmed. |
+| Input changes | No effect. | No effect. |
+
+## Interactions with other systems
+
+**Permissions.** Any member can create, change, archive and delete projects. An API token needs a scope that writes tasks. Not confirmed.
+
+**Encryption.** No interaction. Projects are not encrypted.
+
+**Offline and sync.** Each action is a queued write. A project made offline has a local id; tasks put into it before it is sent are held until it is accepted ([records and sync](../foundations/records-and-sync.md)).
+
+**Other devices and members.** They see the change within 30 seconds.
+
+**History and undo.** No undo. Archive can be undone with "Restore". Delete cannot.
+
+**Containers.** A project is a container of tasks only. It is not a folder of pages; its page is an ordinary note that the project links to.
+
+**Archived and locked state.** Archived projects are hidden from the row, the drop-downs and the keyword match. Tasks stay in them. A filter that names an archived project still applies. The grid view lists such tasks under "No project" ([task views](task-views.md)).
+
+**Workspace folder.** No interaction. Not confirmed whether the project name appears in task list files.
+
+**Publishing.** No interaction.
+
+**Extensions.** No interaction.
+
+**AI and MCP.** The AI and MCP clients can read projects and set a task's project. Whether they can create projects is not confirmed.
+
+**Notifications and webhooks.** Projects fire no webhook events. A project named in a task shows in a connected calendar or task service only through the task.
+
+**Preferences.** No preference applies.
+
+## Edge cases
+
+- **Count.** A chip counts open top-level tasks in the project, not subtasks, not done tasks.
+- **Same keyword twice.** Nothing stops two projects having the same keyword; the first active one in order wins.
+- **Keyword and name.** "#garden" matches a project by keyword or by its name with spaces turned into hyphens.
+- **A project chip click resets the status** filter to "Open" ([task filters](task-filters.md)).
+- **Clicking a project name on a task** opens a task list for that project instead of the task.
+- **Deleting the selected project** leaves the filter naming a project that no longer exists; the views show nothing until "All" is chosen.
+- **Order after restore.** A restored project returns to its old place, which may now sit between others in a different order.
+- **Empty name.** Blocked by "Save" being disabled; the server also refuses a blank name.
+
+## Open questions and verification
+
+- **Looks like a bug (medium): deleting the selected project leaves the views empty** with no hint. The filter keeps the dead project id.
+- **Looks like a bug (low): archiving closes the dialog even when the write fails,** and Archive gives no question.
+- **Looks like a bug (low): the keyword is not checked for uniqueness,** so a second project with the same keyword can never be reached by "#keyword".
+- **Product question:** should archiving a project ask first, or move its open tasks?
+- Kept tests: `clients/app/test/store.test.js` "reorders and archives projects locally and sends the writes, with the new project's server id, once back online". `test/integration/api_test.rb` "projects are created, edited, reordered, archived and deleted". `test/models/tenant_isolation_test.rb` "a task cannot point at another account's project". No kept test covers the project dialog, the chip row, chip drops or the archived list in the client.
+
+Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

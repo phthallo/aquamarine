@@ -1,15 +1,52 @@
-import { Show, type JSX } from "solid-js";
+import { createSignal, onMount, Show, type JSX } from "solid-js";
+import { Button } from "~/ui/button";
+import { note } from "../../notify";
 
 // One settings line: a label with an optional hint on the left, the control
-// on the right. `block` stacks them for wide controls.
-export function Row(props: { label: JSX.Element; hint?: string | null; block?: boolean; ref?: (el: HTMLDivElement) => void; children: JSX.Element }) {
+// on the right. `block` stacks them for wide controls. `for` names the
+// control's id; its label then gets the id `<for>-label` for grouped
+// controls to point at with aria-labelledby.
+export function Row(props: { label: JSX.Element; hint?: string | null; block?: boolean; for?: string; ref?: (el: HTMLDivElement) => void; children?: JSX.Element }) {
   return (
     <div class={props.block ? "row block" : "row"} ref={props.ref}>
       <div>
-        <label>{props.label}</label>
+        <label for={props.for} id={props.for ? `${props.for}-label` : undefined}>{props.label}</label>
         <Show when={props.hint}><div class="hint">{props.hint}</div></Show>
       </div>
       {props.children}
     </div>
+  );
+}
+
+// A section's list, read on mount: null until it arrives, with the error
+// message when it failed. `load` reads it again; a failure then keeps the
+// list shown and reports in a note.
+export function useLoad<T>(read: () => Promise<T>) {
+  const [value, setValue] = createSignal<T | null>(null);
+  const [error, setError] = createSignal<string | null>(null);
+  async function load() {
+    setError(null);
+    try {
+      const next = await read();
+      setValue(() => next);
+    } catch (e) {
+      const message = (e as Error)?.message || "That didn't work. Try again.";
+      if (value() === null) setError(message);
+      else note(message, "error");
+    }
+  }
+  onMount(load);
+  return { value, setValue, error, load };
+}
+
+// The line a section shows until its list arrives, or with a way to retry
+// when it failed to load.
+export function LoadState(props: { error: string | null; retry: () => void }) {
+  return (
+    <Show when={props.error} fallback={<div class="row loading" role="status">Loading</div>}>
+      <Row label="Failed to load" hint={props.error}>
+        <Button size="sm" variant="outline" onClick={props.retry}>Try again</Button>
+      </Row>
+    </Show>
   );
 }

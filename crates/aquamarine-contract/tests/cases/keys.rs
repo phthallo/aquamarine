@@ -1,0 +1,787 @@
+//! /identity_key and /collection_keys. Every key pair and wrapped value is
+//! generated per run; the server checks only public keys and signatures.
+use aquamarine_contract::{Body, Env, Outcome, Resp, Workspace};
+use aquamarine_core::{IdentityKey, crypto, keys, messages};
+use p256::SecretKey;
+use p256::elliptic_curve::Generate;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::{Case, case};
+
+pub const CASES: &[Case] = &[
+    case("keys/identity-key-lifecycle", lifecycle),
+    case("keys/identity-key-refusals", identity_refusals),
+    case("keys/collection-keys", collection_keys),
+    case("keys/collection-keys-refusals", collection_refusals),
+    case("keys/encryption-pages", encryption_pages),
+    case("keys/encryption-refusals", encryption_refusals),
+];
+
+const EXTENSION: &str = "aquamarine";
+
+pub(super) fn secret() -> SecretKey {
+    SecretKey::generate()
+}
+
+pub(super) fn public() -> String {
+    crypto::public_key_of(&secret())
+}
+
+/// A well-formed encrypted value under a throwaway key.
+pub(super) fn blob() -> Result<String, String> {
+    crypto::encrypt(crypto::random::<32>().as_ref(), b"contract", "contract")
+        .map_err(|e| e.to_string())
+}
+
+/// A session with a registered public key.
+pub(super) struct Device {
+    token: String,
+    id: Uuid,
+    public_key: String,
+}
+
+fn call(
+    env: &Env,
+    ws: &Workspace,
+    token: &str,
+    method: &str,
+    path: &str,
+    body: Value,
+) -> Result<Resp, String> {
+    let body = if body.is_null() {
+        Body::None
+    } else {
+        Body::Json(&body)
+    };
+    env.call(method, path, Some(token), Some(&ws.account()), body)
+}
+
+fn session_id(env: &Env, token: &str) -> Result<Uuid, String> {
+    env.insert(
+        sqlx::query("SELECT id FROM sessions WHERE token = $1")
+            .bind(aquamarine_contract::token_digest(token)),
+    )
+}
+
+pub(super) fn device(env: &Env, ws: &Workspace, token: String) -> Result<Device, String> {
+    let id = session_id(env, &token)?;
+    let public_key = public();
+    call(
+        env,
+        ws,
+        &token,
+        "PUT",
+        "/collection_keys/device",
+        json!({ "public_key": public_key }),
+    )?
+    .ok()?;
+    Ok(Device {
+        token,
+        id,
+        public_key,
+    })
+}
+
+/// An account key and its private signing half.
+pub(super) struct Account {
+    pub(super) key: IdentityKey,
+    pub(super) signing: SecretKey,
+}
+
+fn new_key(identity: Uuid, version: u32) -> Account {
+    let signing = secret();
+    let key = keys::new_key(
+        &identity.to_string(),
+        version,
+        &secret(),
+        &signing,
+        public(),
+    );
+    Account { key, signing }
+}
+
+fn key_params(key: &IdentityKey) -> Value {
+    json!({
+        "encryption_public_key": key.encryption_public_key,
+        "signing_public_key": key.signing_public_key,
+        "recovery_public_key": key.recovery_public_key,
+        "self_signature": key.self_signature,
+        "recovery_check": key.recovery_check,
+        "rotation_signature": key.rotation_signature,
+    })
+}
+
+/// The account key wrapped to `device`, certified by the key; `full` adds
+/// the signing half.
+fn grant(account: &Account, device: &Device, full: bool) -> Result<Value, String> {
+    let key = &account.key;
+    let message = messages::device(
+        &key.identity_id,
+        key.version,
+        &device.id.to_string(),
+        &device.public_key,
+        full,
+    );
+    let mut grant = json!({
+        "session_id": device.id.to_string(),
+        "ephemeral_public_key": public(),
+        "wrapped_key": blob()?,
+        "certificate": crypto::sign(&account.signing, &message),
+    });
+    if full {
+        grant["wrapped_signing_key"] = json!(blob()?);
+    }
+    Ok(grant)
+}
+
+fn recovery_grant() -> Result<Value, String> {
+    Ok(
+        json!({ "ephemeral_public_key": public(), "wrapped_key": blob()?, "wrapped_signing_key": blob()? }),
+    )
+}
+
+/// A first account key sent from `device`, with its stored id once made.
+pub(super) fn create_key(
+    env: &Env,
+    ws: &Workspace,
+    device: &Device,
+) -> Result<(Resp, Account), String> {
+    let mut account = new_key(ws.identity_id, 1);
+    account.key.recovery_check = Some(blob()?);
+    let resp = call(
+        env,
+        ws,
+        &device.token,
+        "POST",
+        "/identity_key",
+        json!({
+            "key": key_params(&account.key),
+            "grant": grant(&account, device, true)?,
+            "recovery_grant": recovery_grant()?,
+        }),
+    )?;
+    account.key.id = resp.at("/id").as_str().unwrap_or_default().to_string();
+    Ok((resp, account))
+}
+
+/// Lee, a member of `workspace`, with an account key of his own.
+fn member_key(env: &Env, workspace: Uuid) -> Result<Account, String> {
+    let (identity, user, _, _) = env.identity("lee", Some("Lee"))?;
+    env.member(workspace, user.ok_or("no user")?, 0)?;
+    let mut account = new_key(identity, 1);
+    let key = &account.key;
+    let id = env
+        .insert(
+            sqlx::query(
+                "INSERT INTO identity_keys (identity_id, version, encryption_public_key, signing_public_key, \
+                 recovery_public_key, self_signature, recovery_check, created_at, updated_at) \
+                 VALUES ($1, 1, $2, $3, $4, $5, $6, now(), now()) RETURNING id",
+            )
+            .bind(identity)
+            .bind(key.encryption_public_key.clone())
+            .bind(key.signing_public_key.clone())
+            .bind(key.recovery_public_key.clone())
+            .bind(key.self_signature.clone())
+            .bind(blob()?),
+        )?;
+    account.key.id = id.to_string();
+    Ok(account)
+}
+
+/// A collection key wrapped to `holder` and signed by `signer`.
+pub(super) fn key_grant(
+    workspace: Uuid,
+    holder: &IdentityKey,
+    signer: &Account,
+    collection: &str,
+    version: u32,
+) -> Result<Value, String> {
+    let ephemeral = public();
+    let wrapped = blob()?;
+    let message = messages::collection_grant(
+        &workspace.to_string(),
+        EXTENSION,
+        collection,
+        version,
+        &holder.encryption_public_key,
+        &ephemeral,
+        &wrapped,
+    );
+    Ok(json!({
+        "account_id": workspace.to_string(),
+        "identity_key_id": holder.id,
+        "extension_id": EXTENSION,
+        "collection": collection,
+        "key_version": version,
+        "ephemeral_public_key": ephemeral,
+        "wrapped_key": wrapped,
+        "signature": crypto::sign(&signer.signing, &message),
+    }))
+}
+
+/// Stores a grant as the extension's install would have.
+pub(super) fn seed_key(env: &Env, grant: &Value, signer: &IdentityKey) -> Result<Uuid, String> {
+    let text = |field: &str| grant[field].as_str().unwrap_or_default().to_string();
+    let uuid = |text: String| Uuid::parse_str(&text).map_err(|e| e.to_string());
+    env.insert(
+        sqlx::query(
+            "INSERT INTO collection_keys (identity_key_id, account_id, extension_id, collection, key_version, \
+             ephemeral_public_key, wrapped_key, signer_id, signature, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), now()) RETURNING id",
+        )
+        .bind(uuid(text("identity_key_id"))?)
+        .bind(uuid(text("account_id"))?)
+        .bind(text("extension_id"))
+        .bind(text("collection"))
+        .bind(grant["key_version"].as_i64().unwrap_or_default() as i32)
+        .bind(text("ephemeral_public_key"))
+        .bind(text("wrapped_key"))
+        .bind(uuid(signer.id.clone())?)
+        .bind(text("signature")),
+    )
+}
+
+/// The extension installed with `encrypted` collections and their key
+/// versions.
+pub(super) fn install(env: &Env, workspace: Uuid, encrypted: Value) -> Outcome {
+    env.exec(
+        sqlx::query(
+            "INSERT INTO extension_installs (account_id, extension_id, name, version, declaration, \
+             encrypted_collections, created_at, updated_at) VALUES ($1, $2, 'Aquamarine', '1.0.0', '{}', $3, now(), now())",
+        )
+        .bind(workspace)
+        .bind(EXTENSION)
+        .bind(encrypted),
+    )?;
+    Ok(())
+}
+
+fn verification(signer: &Account, subject: &IdentityKey) -> Value {
+    json!({ "subject_id": subject.id, "signature": crypto::sign(&signer.signing, &messages::verification(subject)) })
+}
+
+fn lifecycle(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let desktop = device(env, &ws, ws.token.clone())?;
+    let (resp, kim) = create_key(env, &ws, &desktop)?;
+    env.expect(&resp, "identity_key_create")?;
+    resp.same("/version", json!(1))?;
+
+    let phone = device(env, &ws, env.session(ws.identity_id, None, None)?)?;
+    let resp = call(
+        env,
+        &ws,
+        &desktop.token,
+        "POST",
+        "/identity_key/grants",
+        json!({ "grants": [grant(&kim, &phone, false)?] }),
+    )?;
+    env.expect(&resp, "identity_key_grants")?;
+    resp.same("/0/session_id", json!(phone.id.to_string()))?;
+
+    let lee = member_key(env, ws.account_id)?;
+    let resp = call(
+        env,
+        &ws,
+        &desktop.token,
+        "POST",
+        "/identity_key/signatures",
+        json!({ "signatures": [verification(&kim, &lee.key)] }),
+    )?;
+    env.expect(&resp, "identity_key_signatures")?;
+
+    install(env, ws.account_id, json!({ "pages": 1 }))?;
+    seed_key(
+        env,
+        &key_grant(ws.account_id, &kim.key, &kim, "pages", 1)?,
+        &kim.key,
+    )?;
+    let show = call(
+        env,
+        &ws,
+        &desktop.token,
+        "GET",
+        "/identity_key",
+        Value::Null,
+    )?;
+    env.expect(&show, "identity_key_show")?;
+    show.same("/grant/session_id", json!(desktop.id.to_string()))?;
+    if show.pluck("/devices", "signing") != [json!(true), json!(false)] {
+        return Err("devices: the desktop holds the signing half, the phone does not".into());
+    }
+    show.same("/members/0/signatures/0/subject_id", json!(lee.key.id))?;
+
+    let mut next = new_key(ws.identity_id, 2);
+    next.key.rotation_signature = Some(crypto::sign(&kim.signing, &messages::rotation(&next.key)));
+    let mut body = json!({
+        "key": key_params(&next.key),
+        "grants": [grant(&next, &desktop, true)?],
+        "recovery_grant": recovery_grant()?,
+        "revoke_session_ids": [phone.id.to_string()],
+        "signatures": [verification(&next, &lee.key)],
+    });
+    call(
+        env,
+        &ws,
+        &desktop.token,
+        "PUT",
+        "/identity_key/rotate",
+        body.clone(),
+    )?
+    .refused(
+        422,
+        &format!("the new key must also hold {EXTENSION}'s pages"),
+    )?;
+    body["collection_keys"] = json!([key_grant(ws.account_id, &next.key, &next, "pages", 1)?]);
+    let resp = call(
+        env,
+        &ws,
+        &desktop.token,
+        "PUT",
+        "/identity_key/rotate",
+        body,
+    )?;
+    env.expect(&resp, "identity_key_rotate")?;
+    resp.same("/version", json!(2))?;
+    let next_id = resp.at("/id").clone();
+    call(
+        env,
+        &ws,
+        &phone.token,
+        "GET",
+        "/collection_keys",
+        Value::Null,
+    )?
+    .status(401)?;
+
+    let show = call(
+        env,
+        &ws,
+        &desktop.token,
+        "GET",
+        "/identity_key",
+        Value::Null,
+    )?;
+    show.same("/grant/identity_key_id", next_id.clone())?;
+    if show.pluck("/collection_keys", "identity_key_id") != [next_id.clone()] {
+        return Err("the new key holds the pages key in place of the old one".into());
+    }
+    if show.pluck("/members/0/signatures", "signer_id") != [next_id] {
+        return Err("the new key's signature on Lee's key replaces the old one".into());
+    }
+
+    call(
+        env,
+        &ws,
+        &desktop.token,
+        "DELETE",
+        "/identity_key",
+        Value::Null,
+    )?
+    .status(204)?;
+    let show = call(
+        env,
+        &ws,
+        &desktop.token,
+        "GET",
+        "/identity_key",
+        Value::Null,
+    )?;
+    show.same("/grant", Value::Null)?;
+    show.same("/collection_keys", json!([]))?;
+    show.same("/members/0/signatures", json!([]))
+}
+
+fn identity_refusals(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    call(env, &ws, &ws.token, "GET", "/identity_key", Value::Null)?.refused(
+        403,
+        "only a signed-in device with a registered key can manage the account key",
+    )?;
+    let desktop = device(env, &ws, ws.token.clone())?;
+
+    let mut forged = new_key(ws.identity_id, 1);
+    forged.key.recovery_check = Some(blob()?);
+    forged.key.self_signature = crypto::sign(&secret(), &messages::identity_key(&forged.key));
+    call(
+        env,
+        &ws,
+        &desktop.token,
+        "POST",
+        "/identity_key",
+        json!({ "key": key_params(&forged.key), "grant": grant(&forged, &desktop, true)?, "recovery_grant": recovery_grant()? }),
+    )?
+    .refused(422, "Self signature does not verify")?;
+    call(
+        env,
+        &ws,
+        &desktop.token,
+        "PUT",
+        "/identity_key/rotate",
+        json!({}),
+    )?
+    .refused(422, "there is no account key to replace")?;
+
+    let (resp, kim) = create_key(env, &ws, &desktop)?;
+    resp.status(201)?;
+    create_key(env, &ws, &desktop)?
+        .0
+        .refused(422, "an account key already exists; reset it first")?;
+
+    let stranger = Device {
+        token: String::new(),
+        id: Uuid::new_v4(),
+        public_key: public(),
+    };
+    call(
+        env,
+        &ws,
+        &desktop.token,
+        "POST",
+        "/identity_key/grants",
+        json!({ "grants": [grant(&kim, &stranger, false)?] }),
+    )?
+    .refused(422, &format!("unknown device {}", stranger.id))?;
+    call(
+        env,
+        &ws,
+        &desktop.token,
+        "POST",
+        "/identity_key/signatures",
+        json!({ "signatures": [verification(&kim, &kim.key)] }),
+    )?
+    .refused(422, "Subject must be another person's key")?;
+
+    let laptop = device(env, &ws, env.session(ws.identity_id, None, None)?)?;
+    call(env, &ws, &laptop.token, "DELETE", "/identity_key", Value::Null)?.refused(
+        422,
+        "a device that holds the account key is still signed in; reset from it, or sign it out first",
+    )
+}
+
+fn collection_keys(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let token = ws.token.clone();
+    let public_key = public();
+    let resp = call(
+        env,
+        &ws,
+        &token,
+        "PUT",
+        "/collection_keys/device",
+        json!({ "public_key": public_key }),
+    )?;
+    env.expect(&resp, "collection_keys_device")?;
+    resp.same("/public_key", json!(public_key))?;
+    call(
+        env,
+        &ws,
+        &token,
+        "PUT",
+        "/collection_keys/device",
+        json!({ "public_key": public_key }),
+    )?
+    .status(200)?;
+    call(
+        env,
+        &ws,
+        &token,
+        "PUT",
+        "/collection_keys/device",
+        json!({ "public_key": public() }),
+    )?
+    .refused(409, "this session already has a public key")?;
+    let desktop = Device {
+        id: session_id(env, &token)?,
+        token,
+        public_key,
+    };
+
+    let (resp, kim) = create_key(env, &ws, &desktop)?;
+    resp.status(201)?;
+    let lee = member_key(env, ws.account_id)?;
+    install(env, ws.account_id, json!({ "pages": 1 }))?;
+    seed_key(
+        env,
+        &key_grant(ws.account_id, &kim.key, &kim, "pages", 1)?,
+        &kim.key,
+    )?;
+
+    let resp = call(
+        env,
+        &ws,
+        &desktop.token,
+        "POST",
+        "/collection_keys",
+        json!({ "grants": [key_grant(ws.account_id, &lee.key, &kim, "pages", 1)?] }),
+    )?;
+    env.expect(&resp, "collection_keys_create")?;
+    resp.same("/0/identity_key_id", json!(lee.key.id))?;
+    resp.same("/0/signer_id", json!(kim.key.id))?;
+
+    // Lee passed Kim a key; her own key countersigns it.
+    let from_lee = key_grant(ws.account_id, &kim.key, &lee, "notes", 1)?;
+    let id = seed_key(env, &from_lee, &lee.key)?;
+    let message = messages::collection_grant(
+        &ws.account(),
+        EXTENSION,
+        "notes",
+        1,
+        &kim.key.encryption_public_key,
+        from_lee["ephemeral_public_key"]
+            .as_str()
+            .unwrap_or_default(),
+        from_lee["wrapped_key"].as_str().unwrap_or_default(),
+    );
+    let resp = call(
+        env,
+        &ws,
+        &desktop.token,
+        "POST",
+        "/collection_keys/countersign",
+        json!({ "signatures": [{ "id": id.to_string(), "signature": crypto::sign(&kim.signing, &message) }] }),
+    )?;
+    env.expect(&resp, "collection_keys_countersign")?;
+    resp.same("/0/signer_id", json!(kim.key.id))?;
+
+    let rekey = json!([{ "extension_id": EXTENSION, "collection": "pages" }]);
+    env.exec(
+        sqlx::query("UPDATE accounts SET collections_to_rekey = $2 WHERE id = $1")
+            .bind(ws.account_id)
+            .bind(rekey.clone()),
+    )?;
+    let index = call(
+        env,
+        &ws,
+        &desktop.token,
+        "GET",
+        "/collection_keys",
+        Value::Null,
+    )?;
+    env.expect(&index, "collection_keys_index")?;
+    index.same("/identity_key_id", json!(kim.key.id))?;
+    index.same("/collections_to_rekey", rekey)?;
+    let mut collections = index.pluck("/keys", "collection");
+    collections.sort_by_key(Value::to_string);
+    if collections != [json!("notes"), json!("pages")] {
+        return Err(format!(
+            "keys: expected notes and pages, got {collections:?}"
+        ));
+    }
+    let people = index.pluck("/people", "id");
+    if !people.contains(&json!(lee.key.id)) || !people.contains(&json!(kim.key.id)) {
+        return Err("people: both members' account keys are listed".into());
+    }
+    Ok(())
+}
+
+fn collection_refusals(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let desktop = device(env, &ws, ws.token.clone())?;
+    let (resp, kim) = create_key(env, &ws, &desktop)?;
+    resp.status(201)?;
+    let lee = member_key(env, ws.account_id)?;
+    install(env, ws.account_id, json!({ "pages": 1 }))?;
+    seed_key(
+        env,
+        &key_grant(ws.account_id, &kim.key, &kim, "pages", 1)?,
+        &kim.key,
+    )?;
+
+    let pass = |token: &str, grant: Value| {
+        call(
+            env,
+            &ws,
+            token,
+            "POST",
+            "/collection_keys",
+            json!({ "grants": [grant] }),
+        )
+    };
+    pass(
+        &desktop.token,
+        key_grant(ws.account_id, &lee.key, &kim, "pages", 2)?,
+    )?
+    .refused(422, "key version must be 1, the collection's current key")?;
+    pass(
+        &desktop.token,
+        key_grant(ws.account_id, &lee.key, &kim, "tasks", 1)?,
+    )?
+    .refused(
+        422,
+        &format!("{EXTENSION}'s tasks is not end-to-end encrypted"),
+    )?;
+    let laptop = device(env, &ws, env.session(ws.identity_id, None, None)?)?;
+    pass(
+        &laptop.token,
+        key_grant(ws.account_id, &lee.key, &kim, "pages", 1)?,
+    )?
+    .refused(
+        403,
+        "only a desktop device that holds the whole account key can pass on keys",
+    )?;
+    call(
+        env,
+        &ws,
+        &laptop.token,
+        "POST",
+        "/collection_keys/countersign",
+        json!({ "signatures": [] }),
+    )?
+    .refused(
+        403,
+        "only a desktop device that holds the whole account key can countersign",
+    )
+}
+
+const ENCRYPT_PAGES: &str = "/extensions/aquamarine/encryption/pages";
+
+/// Each record read for the move, sealed under a throwaway key.
+fn sealed(read: &Resp) -> Result<Vec<Value>, String> {
+    read.body
+        .as_array()
+        .ok_or("records: expected a list")?
+        .iter()
+        .map(|r| Ok(json!({ "id": r["id"], "updated_at": r["updated_at"], "ciphertext": blob()? })))
+        .collect()
+}
+
+/// Turns on encryption for the workspace's pages as Kim's desktop does,
+/// with Kim the only member.
+pub(super) fn encrypt_pages(env: &Env, ws: &Workspace) -> Outcome {
+    let desktop = device(env, ws, ws.token.clone())?;
+    let (resp, kim) = create_key(env, ws, &desktop)?;
+    resp.status(201)?;
+    let records = sealed(&ws.get(&format!("{ENCRYPT_PAGES}/records"))?)?;
+    let attached = sealed(&ws.get(&format!("{ENCRYPT_PAGES}/attached"))?)?;
+    let grant = key_grant(ws.account_id, &kim.key, &kim, "pages", 1)?;
+    let put = |attached: &[Value]| {
+        call(
+            env,
+            ws,
+            &desktop.token,
+            "PUT",
+            ENCRYPT_PAGES,
+            json!({ "key_version": 1, "records": records, "attached": attached, "grants": [grant] }),
+        )
+    };
+    if !attached.is_empty() {
+        put(&attached[1..])?.refused(
+            409,
+            "records changed since they were read; read them again and retry",
+        )?;
+    }
+    put(&attached)?.same("/encrypted_collections/pages", json!(1))?;
+    let stored = ws.get(&format!("{ENCRYPT_PAGES}/attached"))?;
+    for (row, sent) in stored.body.as_array().into_iter().flatten().zip(&attached) {
+        if row["ciphertext"] != sent["ciphertext"] || row.get("data").is_some() {
+            return Err(format!("{}: not sealed as sent", row["id"]));
+        }
+    }
+    Ok(())
+}
+
+/// Turning on encryption for pages: the device reads every page, sends each
+/// one sealed, and the new key wrapped for every member.
+fn encryption_pages(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let desktop = device(env, &ws, ws.token.clone())?;
+    let (resp, kim) = create_key(env, &ws, &desktop)?;
+    resp.status(201)?;
+    let lee = member_key(env, ws.account_id)?;
+    ws.create("/pages", json!({ "title": "Ideas", "body": "Grow beans" }))?;
+    ws.create("/pages", json!({ "title": "Journal" }))?;
+    ws.create(
+        "/calendar_events",
+        json!({ "title": "Lunch with Lee", "starts_at": "2026-11-12T12:00:00Z",
+                "ends_at": "2026-11-12T13:00:00Z", "location": "Cafe" }),
+    )?;
+    let events = ws.get("/extensions/aquamarine/encryption/calendar_events/records")?;
+    env.expect(&events, "encryption_core_records_calendar_events")?;
+    events.same("/0/data/location", json!("Cafe"))?;
+
+    let read = ws.get(&format!("{ENCRYPT_PAGES}/records"))?;
+    env.expect(&read, "encryption_core_records_pages")?;
+    let records = sealed(&read)?;
+    if records.len() < 2 {
+        return Err(format!(
+            "records: expected both pages, got {}",
+            records.len()
+        ));
+    }
+    let put = |body: Value| call(env, &ws, &desktop.token, "PUT", ENCRYPT_PAGES, body);
+    let to_kim = key_grant(ws.account_id, &kim.key, &kim, "pages", 1)?;
+    let to_lee = key_grant(ws.account_id, &lee.key, &kim, "pages", 1)?;
+    put(json!({ "key_version": 1, "records": records, "grants": [to_kim] }))?
+        .refused(422, "the new key must be wrapped for Lee too")?;
+    let mut stale = records.clone();
+    stale[0]["updated_at"] = json!("2020-01-01T00:00:00.000Z");
+    let changed = "records changed since they were read; read them again and retry";
+    put(json!({ "key_version": 1, "records": stale, "grants": [to_kim, to_lee] }))?
+        .refused(409, changed)?;
+    put(json!({ "key_version": 1, "records": records[1..], "grants": [to_kim, to_lee] }))?
+        .refused(409, changed)?;
+
+    let resp = put(json!({ "key_version": 1, "records": records, "grants": [to_kim, to_lee] }))?;
+    env.expect_free(
+        &resp,
+        "encryption_update_pages",
+        &["/encrypted_collections"],
+    )?;
+    resp.same("/encrypted_collections/pages", json!(1))?;
+
+    let read = ws.get(&format!("{ENCRYPT_PAGES}/records"))?;
+    for (record, sent) in read.body.as_array().into_iter().flatten().zip(&records) {
+        if record["ciphertext"] != sent["ciphertext"] || record["key_version"] != json!(1) {
+            return Err(format!("{}: not stored as sent", record["id"]));
+        }
+        if record.get("data").is_some() {
+            return Err(format!("{}: plain fields are left", record["id"]));
+        }
+    }
+    put(json!({ "key_version": 1, "records": [], "grants": [] }))?
+        .refused(422, "key version must be 2")
+}
+
+fn encryption_refusals(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.get("/extensions/aquamarine/encryption/tasks/records")?
+        .refused(404, "not found")?;
+    let desktop = device(env, &ws, ws.token.clone())?;
+    let (resp, kim) = create_key(env, &ws, &desktop)?;
+    resp.status(201)?;
+    let put = |token: &str, path: &str, body: Value| call(env, &ws, token, "PUT", path, body);
+    put(
+        &desktop.token,
+        "/extensions/recipes/encryption/recipes",
+        json!({}),
+    )?
+    .refused(404, "not found")?;
+
+    let laptop = device(env, &ws, env.session(ws.identity_id, None, None)?)?;
+    put(&laptop.token, ENCRYPT_PAGES, json!({ "key_version": 1 }))?.refused(
+        422,
+        "only a desktop device that holds the whole account key can change a collection's encryption",
+    )?;
+    put(&desktop.token, ENCRYPT_PAGES, json!({ "key_version": 2 }))?
+        .refused(422, "key version must be 1")?;
+    put(
+        &desktop.token,
+        ENCRYPT_PAGES,
+        json!({ "key_version": 1, "revoke_session_ids": [desktop.id.to_string()] }),
+    )?
+    .refused(422, "the session making this change cannot revoke itself")?;
+
+    let (_, lee, _, _) = env.identity("lee", Some("Lee"))?;
+    env.member(ws.account_id, lee.ok_or("no user")?, 0)?;
+    put(
+        &desktop.token,
+        ENCRYPT_PAGES,
+        json!({ "key_version": 1, "records": [], "grants": [key_grant(ws.account_id, &kim.key, &kim, "pages", 1)?] }),
+    )?
+    .refused(
+        422,
+        "Lee must set up an account key before this workspace can encrypt",
+    )
+}

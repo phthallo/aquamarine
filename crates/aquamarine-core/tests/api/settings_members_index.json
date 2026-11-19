@@ -1,0 +1,38 @@
+{
+  "method": "GET",
+  "path": "/settings/members",
+  "status": 200,
+  "request": null,
+  "response": {
+    "members": [
+      {
+        "id": "00000000-0000-4000-8000-000000000048",
+        "role": "owner",
+        "user_id": "00000000-0000-4000-8000-000000000002",
+        "created_at": "2026-11-12T00:00:00.000Z",
+        "name": "Kim",
+        "email_address": "kim@example.com",
+        "you": true
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000049",
+        "role": "member",
+        "user_id": "00000000-0000-4000-8000-000000000050",
+        "created_at": "2026-11-12T00:00:00.000Z",
+        "name": "Ana",
+        "email_address": "ana@example.com",
+        "you": false
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000086",
+        "role": "member",
+        "user_id": "00000000-0000-4000-8000-000000000087",
+        "created_at": "2026-11-12T00:00:00.000Z",
+        "name": "Bo",
+        "email_address": "bo@example.com",
+        "you": false
+      }
+    ],
+    "invitations": []
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "method": "PUT",
+  "path": "/extensions/recipes/encryption/recipes",
+  "status": 200,
+  "request": {
+    "key_version": 1,
+    "records": [
+      {
+        "id": "00000000-0000-4000-8000-000000000069",
+        "updated_at": "2026-11-12T00:00:00.000Z",
+        "ciphertext": "v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      }
+    ],
+    "grants": [
+      {
+        "extension_id": "recipes",
+        "collection": "recipes",
+        "key_version": 1,
+        "ephemeral_public_key": "fake-ephemeral-public-key",
+        "wrapped_key": "fake-wrapped-key",
+        "signature": "fake-signature",
+        "identity_key_id": "00000000-0000-4000-8000-000000000007"
+      },
+      {
+        "extension_id": "recipes",
+        "collection": "recipes",
+        "key_version": 1,
+        "ephemeral_public_key": "fake-ephemeral-public-key",
+        "wrapped_key": "fake-wrapped-key",
+        "signature": "fake-signature",
+        "identity_key_id": "00000000-0000-4000-8000-000000000011"
+      }
+    ]
+  },
+  "response": {
+    "extension_id": "recipes",
+    "name": "Recipes",
+    "version": "1.6.0",
+    "updated_at": "2026-11-12T00:00:00.000Z",
+    "encrypted_collections": {
+      "recipes": 1
+    },
+    "collections": [
+      "recipes"
+    ],
+    "tools": [
+      "recipes_import",
+      "recipes_list",
+      "recipes_get",
+      "recipes_update"
+    ]
+  }
+}

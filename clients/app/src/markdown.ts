@@ -1,6 +1,7 @@
 import { marked, type Tokens } from "marked";
 import DOMPurify from "dompurify";
 import { parseReference } from "./references";
+import { isRawLabel, urlLabel } from "./link_label";
 
 // Obsidian-flavoured Markdown: frontmatter, [[wikilinks]], ==highlights==,
 // #tags and > [!type] callouts on top of GitHub Markdown. The server renders
@@ -98,7 +99,10 @@ marked.use({
     link({ href, text, tokens }: Tokens.Link) {
       const ref = parseReference(href);
       if (ref) return `<a href="#" class="ref" data-ref="${escapeAttr(`${ref.extensionId}/${ref.recordId}`)}">${this.parser.parseInline(tokens)}</a>`;
-      if (!href.startsWith("wiki:")) return false;
+      if (!href.startsWith("wiki:")) {
+        const label = isRawLabel(text, href) && urlLabel(href);
+        return label ? `<a href="${escapeAttr(href)}" title="${escapeAttr(href)}">${escapeAttr(label)}</a>` : false;
+      }
       const title = decodeURIComponent(href.slice(5));
       return `<a href="#" class="wikilink" data-wiki="${escapeAttr(title)}">${text}</a>`;
     },

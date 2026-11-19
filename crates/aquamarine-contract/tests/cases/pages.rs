@@ -1,0 +1,1196 @@
+//! /pages, publications and publishing domains. Sealed pages are covered
+//! only where a request needs no key: publishing one from the title and body
+//! its app sends.
+use aquamarine_contract::{Body, Env, Outcome, Workspace};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::extensions::person;
+use super::{Case, case, keys, rust_only, today};
+
+pub const CASES: &[Case] = &[
+    case("pages/create", create),
+    case("pages/create-folder", create_folder),
+    case("pages/create-invalid", create_invalid),
+    case("pages/show", show),
+    case("pages/update", update),
+    case("pages/update-frontmatter", update_frontmatter),
+    case("pages/links-and-changes", links_and_changes),
+    case("pages/duplicate", duplicate),
+    case("pages/duplicate-template", duplicate_template),
+    case("pages/daily", daily),
+    case("pages/index", index),
+    case("pages/index-offset", index_offset),
+    case("pages/index-by-reference", index_reference),
+    case("pages/favorite-archive-restore", favorite_archive_restore),
+    case("pages/archive-folder-moves-children", archive_folder),
+    case("pages/archive-takes-publication-down", archive_takedown),
+    case(
+        "pages/archive-published-needs-confirmation",
+        archive_conflict,
+    ),
+    case("pages/publication-publish-show-update", publish),
+    case("pages/publication-check", check),
+    case("pages/publication-conflict", publish_conflict),
+    case("pages/publication-unpublish", unpublish),
+    case("pages/publishing-domains", domains),
+    case("pages/publishing-domain-check", domain_check),
+    case("pages/publication-refused", publication_refused),
+    case("pages/publication-slug-and-settings", publication_settings),
+    case("pages/publication-unpublish-linked", unpublish_linked),
+    case("pages/publication-check-reasons", check_reasons),
+    case("pages/publication-sealed", publication_sealed),
+    case("pages/publishing-domain-refused", domains_refused),
+    case("pages/publishing-domain-moves", domain_moves),
+    rust_only("pages/suggestion-decisions", suggestion_decisions),
+    rust_only(
+        "pages/suggestion-decisions-sealed",
+        suggestion_decisions_sealed,
+    ),
+    rust_only("pages/ai-comments", ai_comments),
+];
+
+fn ideas(ws: &Workspace) -> Result<String, String> {
+    ws.create("/pages", json!({ "title": "Ideas", "body": "Grow beans" }))
+}
+
+fn publish_ideas(ws: &Workspace) -> Result<String, String> {
+    let id = ideas(ws)?;
+    ws.made(
+        "PUT",
+        &format!("/pages/{id}/publication"),
+        json!({ "display": { "author": true, "counts": false }, "confirm": true }),
+    )?;
+    Ok(id)
+}
+
+/// A page names an extension record in a link; the record need not exist.
+const REFERENCE: &str = "people/r1";
+
+fn create(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let reference = REFERENCE;
+    let folder = ws.create("/pages", json!({ "title": "Journal", "kind": "folder" }))?;
+    ideas(&ws)?;
+    let resp = ws.post(
+        "/pages",
+        json!({ "title": "Diary", "body": format!("---\naliases: [Log]\n---\nMet [[Ideas]] #friends\n\n[Lee](aquamarine:{reference})"),
+            "kind": "page", "parent_id": folder }),
+    )?;
+    env.expect(&resp, "pages_create")?;
+    resp.same("/parent_id", json!(folder))?;
+    resp.same("/aliases", json!(["Log"]))?;
+    resp.same("/tags", json!(["friends"]))?;
+    resp.same("/links", json!(["Ideas"]))
+}
+
+fn create_folder(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let resp = ws.post("/pages", json!({ "title": "Journal", "kind": "folder" }))?;
+    env.expect(&resp, "pages_create_folder")?;
+    resp.same("/kind", json!("folder"))
+}
+
+fn create_invalid(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let section = ws.create("/pages", json!({ "title": "Work", "kind": "section" }))?;
+    let folder = ws.create(
+        "/pages",
+        json!({ "title": "Specs", "kind": "folder", "parent_id": section }),
+    )?;
+    let note = ws.create("/pages", json!({ "title": "Note", "parent_id": folder }))?;
+    let child = ws.create("/pages", json!({ "title": "Child", "parent_id": note }))?;
+    ws.post(
+        "/pages",
+        json!({ "title": "Nested", "kind": "folder", "parent_id": folder }),
+    )?
+    .status(201)?;
+    ws.post(
+        "/pages",
+        json!({ "title": "Inner", "kind": "section", "parent_id": section }),
+    )?
+    .refused(422, "Parent must be empty for a section")?;
+    ws.post(
+        "/pages",
+        json!({ "title": "Under note", "kind": "folder", "parent_id": note }),
+    )?
+    .refused(422, "Parent of a folder must be a folder or section")?;
+    ws.post(
+        "/pages",
+        json!({ "title": "x".repeat(201), "kind": "shelf" }),
+    )?
+    .refused(
+        422,
+        "Title is too long (maximum is 200 characters) and Kind is not included in the list",
+    )?;
+    ws.patch(&format!("/pages/{note}"), json!({ "parent_id": child }))?
+        .refused(422, "Parent cannot be one of its own subpages")?;
+    ws.patch(&format!("/pages/{note}"), json!({ "parent_id": note }))?
+        .refused(422, "Parent cannot be the page itself")?;
+    let other = env.workspace()?;
+    let theirs = ideas(&other)?;
+    ws.post("/pages", json!({ "title": "Sneaky", "parent_id": theirs }))?
+        .status(404)
+}
+
+fn show(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ideas(&ws)?;
+    let resp = ws.get(&format!("/pages/{id}"))?;
+    env.expect(&resp, "pages_update")?;
+    resp.same("/body", json!("Grow beans"))?;
+    let other = env.workspace()?;
+    other.get(&format!("/pages/{id}"))?.status(404)?;
+    other
+        .patch(&format!("/pages/{id}"), json!({ "title": "Hijacked" }))?
+        .status(404)?;
+    ws.get(&format!("/pages/{id}"))?
+        .same("/title", json!("Ideas"))
+}
+
+fn update(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ideas(&ws)?;
+    let resp = ws.patch(
+        &format!("/pages/{id}"),
+        json!({ "body": "Grow beans and peas", "icon": "🌱" }),
+    )?;
+    env.expect(&resp, "pages_update")?;
+    resp.same("/body", json!("Grow beans and peas"))?;
+    resp.same("/icon", json!("🌱"))?;
+    resp.same("/title", json!("Ideas"))
+}
+
+fn update_frontmatter(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ideas(&ws)?;
+    let resp = ws.put(
+        &format!("/pages/{id}"),
+        json!({ "body": "---\ntags: [travel]\ncategory: Planning\ndate: 2026-11-20\n---\nchanged #Trip" }),
+    )?;
+    env.expect(&resp, "pages_update")?;
+    resp.same("/tags", json!(["travel", "trip"]))?;
+    resp.same("/category", json!("Planning"))?;
+    resp.same("/date", json!("2026-11-20"))?;
+    let index = ws.get("/pages")?;
+    index.same("/0/category", json!("Planning"))?;
+    index.same("/0/tags", json!(["travel", "trip"]))?;
+    ws.get("/pages?q=nothing")?.same("", json!([]))?;
+    ws.get("/pages?q=CHANGED")?.same("/0/id", json!(id))
+}
+
+/// Backlinks and the change log `GET /changes` reads, which no response
+/// shows.
+fn links_and_changes(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let target = ws.create("/pages", json!({ "title": "Reading list" }))?;
+    let source = ws.create(
+        "/pages",
+        json!({ "title": "Weekly", "body": "See [[reading LIST]] and [[Missing]]." }),
+    )?;
+    let links = |source: &str| {
+        env.exec(
+            sqlx::query(
+                "SELECT 1 FROM page_links WHERE source_page_id = $1::uuid AND target_page_id = $2::uuid",
+            )
+            .bind(source.to_string())
+            .bind(target.clone()),
+        )
+    };
+    if links(&source)? != 1 {
+        return Err("[[reading LIST]] made no backlink".into());
+    }
+    ws.made(
+        "PATCH",
+        &format!("/pages/{source}"),
+        json!({ "body": "No links now." }),
+    )?;
+    if links(&source)? != 0 {
+        return Err("the backlink outlived its [[link]]".into());
+    }
+    ws.made("POST", &format!("/pages/{source}/favorite"), json!({}))?;
+    let changes = env.exec(
+        sqlx::query(
+            "SELECT 1 FROM changes WHERE account_id = $1 AND record_type = 'Page' \
+             AND record_id = $2::uuid",
+        )
+        .bind(ws.account_id)
+        .bind(source.clone()),
+    )?;
+    if changes != 3 {
+        return Err(format!(
+            "create, update and favorite logged {changes} changes"
+        ));
+    }
+    Ok(())
+}
+
+fn duplicate(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ideas(&ws)?;
+    let resp = ws.post(&format!("/pages/{id}/duplicate"), json!({}))?;
+    env.expect_unsealed(&resp, "pages_duplicate")?;
+    resp.same("/body", json!("Grow beans"))?;
+    if resp.at("/id") == &json!(id) {
+        return Err("duplicate answered the original".into());
+    }
+    Ok(())
+}
+
+fn duplicate_template(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ws.create(
+        "/pages",
+        json!({ "title": "Trip", "body": "Packing for {{title}} on {{date}}", "template": true,
+            "tag_names": "review, #Travel" }),
+    )?;
+    let resp = ws.post(&format!("/pages/{id}/duplicate"), json!({}))?;
+    env.expect_unsealed(&resp, "pages_duplicate")?;
+    resp.same("/title", json!("Trip"))?;
+    resp.same("/body", json!(format!("Packing for Trip on {}", today())))?;
+    resp.same("/template", json!(false))?;
+    resp.same("/tags", json!(["review", "travel"]))
+}
+
+fn daily(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let resp = ws.get("/pages/daily")?;
+    env.expect_free(&resp, "pages_daily", &[])?;
+    resp.same("/title", json!(today().to_string()))?;
+    resp.same("/created", json!(true))?;
+    let again = ws.get("/pages/daily")?;
+    again.status(200)?;
+    again.same("/id", resp.at("/id").clone())?;
+    again.same("/created", json!(false))
+}
+
+fn index(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let folder = ws.create("/pages", json!({ "title": "Journal", "kind": "folder" }))?;
+    ws.create(
+        "/pages",
+        json!({ "title": "Diary", "body": "Hello", "parent_id": folder }),
+    )?;
+    let old = ideas(&ws)?;
+    ws.made("POST", &format!("/pages/{old}/archive"), json!({}))?;
+    let resp = ws.get("/pages")?;
+    env.expect_unsealed(&resp, "pages_index")?;
+    let mut titles = resp.pluck("", "title");
+    titles.sort_by_key(|v| v.to_string());
+    if titles != vec![json!("Diary"), json!("Journal")] {
+        return Err(format!("pages: {titles:?}"));
+    }
+    if resp.at("/0").get("body").is_some() {
+        return Err("the list carries page bodies".into());
+    }
+    let all = ws.get("/pages?archived=1")?;
+    if all.at("").as_array().map(Vec::len) != Some(3) {
+        return Err(format!("archived=1 listed {:?}", all.pluck("", "title")));
+    }
+    Ok(())
+}
+
+fn index_offset(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.create("/pages", json!({ "title": "Projects", "kind": "folder" }))?;
+    env.exec(
+        sqlx::query(
+            "INSERT INTO pages (account_id, title, created_at, updated_at) \
+             SELECT $1, 'Note ' || n, now(), now() - n * interval '1 second' \
+             FROM generate_series(1, 203) n",
+        )
+        .bind(ws.account_id),
+    )?;
+    let first = ws.get("/pages")?;
+    first.status(200)?;
+    let kinds = first.pluck("", "kind");
+    let notes = kinds.iter().filter(|k| *k == &json!("page")).count();
+    if notes != 200 || kinds.len() != 201 {
+        return Err(format!(
+            "the first page listed {notes} of {} notes",
+            kinds.len()
+        ));
+    }
+    let rest = ws.get("/pages?offset=200")?;
+    let titles = rest.pluck("", "title");
+    if titles != vec![json!("Note 201"), json!("Note 202"), json!("Note 203")] {
+        return Err(format!("offset=200 listed {titles:?}"));
+    }
+    for offset in ["-5", "soon"] {
+        let again = ws.get(&format!("/pages?offset={offset}"))?;
+        if again.pluck("", "id") != first.pluck("", "id") {
+            return Err(format!("offset={offset} was not read as 0"));
+        }
+    }
+    Ok(())
+}
+
+fn index_reference(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let reference = REFERENCE;
+    ws.create(
+        "/pages",
+        json!({ "title": "Other", "body": "Met [Lee](aquamarine:crm/r1)" }),
+    )?;
+    ws.create(
+        "/pages",
+        json!({ "title": "Diary", "body": format!("Met [Lee](aquamarine:{reference})") }),
+    )?;
+    ideas(&ws)?;
+    let resp = ws.get(&format!(
+        "/pages?reference={}",
+        reference.replace('/', "%2F")
+    ))?;
+    env.expect_unsealed(&resp, "pages_index")?;
+    if resp.pluck("", "title") != vec![json!("Diary")] {
+        return Err(format!("pages: {:?}", resp.pluck("", "title")));
+    }
+    Ok(())
+}
+
+fn favorite_archive_restore(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ideas(&ws)?;
+    let favorite = ws.post(&format!("/pages/{id}/favorite"), json!({}))?;
+    env.expect_unsealed(&favorite, "pages_favorite")?;
+    favorite.same("/favorite", json!(true))?;
+    let archived = ws.post(&format!("/pages/{id}/archive"), json!({}))?;
+    env.expect_unsealed(&archived, "pages_archive")?;
+    if archived.at("/archived_at").is_null() {
+        return Err("archive left archived_at empty".into());
+    }
+    let restored = ws.post(&format!("/pages/{id}/restore"), json!({}))?;
+    env.expect_unsealed(&restored, "pages_restore")?;
+    restored.same("/archived_at", Value::Null)
+}
+
+fn archive_folder(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let section = ws.create("/pages", json!({ "title": "Work", "kind": "section" }))?;
+    let folder = ws.create(
+        "/pages",
+        json!({ "title": "Specs", "kind": "folder", "parent_id": section }),
+    )?;
+    let note = ws.create("/pages", json!({ "title": "Note", "parent_id": folder }))?;
+    ws.made("POST", &format!("/pages/{folder}/archive"), json!({}))?;
+    ws.get(&format!("/pages/{note}"))?
+        .same("/parent_id", json!(section))?;
+    ws.made("POST", &format!("/pages/{section}/archive"), json!({}))?;
+    ws.get(&format!("/pages/{note}"))?
+        .same("/parent_id", Value::Null)
+}
+
+/// The publication is seeded as `PUT /pages/:id/publication` leaves it, so
+/// this needs only the page routes.
+fn archive_takedown(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ideas(&ws)?;
+    let slug = format!("ideas-{}", &Uuid::new_v4().simple().to_string()[..10]);
+    let publication = env.insert(
+        sqlx::query(
+            "INSERT INTO publications (account_id, page_id, slug, author_name, title, body, \
+             edited_at, published_at, created_at, updated_at) \
+             VALUES ($1, $2::uuid, $3, 'Kim', 'Ideas', 'Grow beans', now(), now(), now(), now()) \
+             RETURNING id",
+        )
+        .bind(ws.account_id)
+        .bind(id.clone())
+        .bind(slug.clone()),
+    )?;
+    env.exec(
+        sqlx::query(
+            "INSERT INTO published_slugs (host, slug, publication_id, created_at, updated_at) \
+             VALUES ('', $1, $2, now(), now())",
+        )
+        .bind(slug.clone())
+        .bind(publication),
+    )?;
+    let path = format!("/p/{slug}");
+    let refused = ws.post(&format!("/pages/{id}/archive"), json!({}))?;
+    refused.refused(409, "This takes a published page offline.")?;
+    refused.same("/publications/0/path", json!(path))?;
+    refused.same("/linked_from", json!([]))?;
+    let archived = ws.post(
+        &format!("/pages/{id}/archive"),
+        json!({ "confirm_takedown": true }),
+    )?;
+    archived.status(200)?;
+    archived.same("/publication/live", json!(false))?;
+    archived.same("/publication/path", json!(path))?;
+    let restored = ws.post(&format!("/pages/{id}/restore"), json!({}))?;
+    restored.status(200)?;
+    restored.same("/publication/live", json!(true))?;
+    restored.same("/publication/stale", json!(false))
+}
+
+fn archive_conflict(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = publish_ideas(&ws)?;
+    let resp = ws.post(&format!("/pages/{id}/archive"), json!({}))?;
+    env.expect(&resp, "pages_archive_conflict")?;
+    resp.same("/publications/0/title", json!("Ideas"))
+}
+
+fn publish(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ideas(&ws)?;
+    let path = format!("/pages/{id}/publication");
+    let published = ws.put(
+        &path,
+        json!({ "display": { "author": true, "counts": false }, "confirm": true }),
+    )?;
+    env.expect(&published, "publication_publish")?;
+    published.same("/live", json!(true))?;
+    let shown = ws.get(&path)?;
+    env.expect(&shown, "publication_show")?;
+    shown.same("/slug", published.at("/slug").clone())?;
+    let expires = (today() + chrono::Days::new(30)).to_string();
+    let updated = ws.patch(
+        &path,
+        json!({ "display": { "badge": false }, "password": "garden", "expires_at": expires }),
+    )?;
+    env.expect(&updated, "publication_update")?;
+    updated.same("/password", json!(true))?;
+    updated.same("/display/badge", json!(false))?;
+    updated.same("/display/author", json!(true))
+}
+
+fn check(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = publish_ideas(&ws)?;
+    let resp = ws.get(&format!("/pages/{id}/publication/check"))?;
+    env.expect(&resp, "publication_check")?;
+    resp.same("/items", json!([]))
+}
+
+fn publish_conflict(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let reference = person(&ws)?;
+    ideas(&ws)?;
+    let diary = ws.create(
+        "/pages",
+        json!({ "title": "Diary", "body": format!("Met [[Ideas]]\n\n[[{reference}]]") }),
+    )?;
+    let resp = ws.put(
+        &format!("/pages/{diary}/publication"),
+        json!({ "confirm": false }),
+    )?;
+    env.expect(&resp, "publication_publish_conflict")?;
+    ws.get(&format!("/pages/{diary}/publication"))?.status(404)
+}
+
+fn unpublish(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = publish_ideas(&ws)?;
+    let path = format!("/pages/{id}/publication");
+    let resp = ws.delete_with(&path, json!({ "confirm_takedown": true }))?;
+    env.expect(&resp, "publication_unpublish")?;
+    resp.same("/live", json!(false))
+}
+
+fn host() -> String {
+    format!(
+        "notes-{}.example.org",
+        &Uuid::new_v4().simple().to_string()[..10]
+    )
+}
+
+fn domains(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let host = host();
+    let created = ws.post("/publishing_domains", json!({ "host": host }))?;
+    env.expect(&created, "publishing_domains_create")?;
+    created.same("/host", json!(host))?;
+    created.same("/status", json!("pending"))?;
+    let id = aquamarine_contract::id_of(&created.body)?;
+    let shown = ws.get(&format!("/publishing_domains/{id}"))?;
+    env.expect(&shown, "publishing_domains_show")?;
+    let index = ws.get("/publishing_domains")?;
+    env.expect(&index, "publishing_domains_index")?;
+    if index.pluck("", "host") != vec![json!(host)] {
+        return Err(format!("domains: {:?}", index.pluck("", "host")));
+    }
+    let gone = ws.delete_with(
+        &format!("/publishing_domains/{id}"),
+        json!({ "confirm": true }),
+    )?;
+    env.expect(&gone, "publishing_domains_destroy")?;
+    ws.get("/publishing_domains")?.same("", json!([]))
+}
+
+/// Looks up a TXT record under example.org, which has none.
+fn domain_check(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ws.create("/publishing_domains", json!({ "host": host() }))?;
+    let resp = ws.post(&format!("/publishing_domains/{id}/check"), json!({}))?;
+    env.expect(&resp, "publishing_domains_check")?;
+    resp.same("/status", json!("pending"))
+}
+
+fn suffix() -> String {
+    Uuid::new_v4().simple().to_string()[..10].to_string()
+}
+
+fn page_changes(ws: &Workspace, page: &str) -> Result<u64, String> {
+    ws.env.exec(
+        sqlx::query(
+            "SELECT 1 FROM changes WHERE account_id = $1 AND record_type = 'Page' \
+             AND record_id = $2::uuid",
+        )
+        .bind(ws.account_id)
+        .bind(page.to_string()),
+    )
+}
+
+/// What cannot be published, and who cannot publish.
+fn publication_refused(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ideas(&ws)?;
+    let path = format!("/pages/{id}/publication");
+    ws.get(&format!("/pages/{}/publication", Uuid::new_v4()))?
+        .refused(404, "not found")?;
+    ws.get(&path)?.refused(404, "not found")?;
+    ws.patch(&path, json!({ "display": { "badge": false } }))?
+        .refused(404, "not found")?;
+    ws.delete(&path)?.refused(404, "not found")?;
+
+    let folder = ws.create("/pages", json!({ "title": "Journal", "kind": "folder" }))?;
+    ws.put(
+        &format!("/pages/{folder}/publication"),
+        json!({ "confirm": true }),
+    )?
+    .refused(422, "Only pages can be published.")?;
+    let archived = ws.create("/pages", json!({ "title": "Old", "body": "Gone" }))?;
+    ws.made("POST", &format!("/pages/{archived}/archive"), json!({}))?;
+    ws.put(
+        &format!("/pages/{archived}/publication"),
+        json!({ "confirm": true }),
+    )?
+    .refused(422, "Restore the page from the trash before publishing it.")?;
+    let copy = ws.create("/pages", json!({ "title": "Ideas (conflict copy)" }))?;
+    ws.put(
+        &format!("/pages/{copy}/publication"),
+        json!({ "confirm": true }),
+    )?
+    .refused(422, "A conflict copy cannot be published.")?;
+
+    ws.put(&path, json!({ "confirm": true, "password": "abc" }))?
+        .refused(422, "Password is too short (minimum is 4 characters)")?;
+    ws.put(&path, json!({ "confirm": true, "slug": "API" }))?
+        .refused(422, "Slug is reserved")?;
+    ws.put(
+        &path,
+        json!({ "confirm": true, "expires_at": "2020-01-01" }),
+    )?
+    .refused(422, "Expires at must be in the future")?;
+    ws.put(
+        &path,
+        json!({ "confirm": true, "domain_id": Uuid::new_v4().to_string() }),
+    )?
+    .refused(404, "not found")?;
+    // A refused publish leaves nothing behind.
+    ws.get(&path)?.refused(404, "not found")?;
+
+    let reader = ws.scoped(&["read:notes"])?;
+    env.call(
+        "PUT",
+        &path,
+        Some(&reader),
+        Some(&ws.account()),
+        Body::Json(&json!({ "confirm": true })),
+    )?
+    .refused(403, "scope publish:notes required")?;
+    env.call("GET", &path, Some(&reader), Some(&ws.account()), Body::None)?
+        .refused(404, "not found")?;
+
+    let other = env.workspace()?;
+    other
+        .put(&path, json!({ "confirm": true }))?
+        .refused(404, "not found")
+}
+
+/// A custom slug, the display and access settings, and their refusals.
+fn publication_settings(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let a = ideas(&ws)?;
+    let b = ws.create("/pages", json!({ "title": "Beans", "body": "Sprouts" }))?;
+    let path = format!("/pages/{a}/publication");
+    let slug = format!("garden-{}", suffix());
+    let published = ws.put(
+        &path,
+        json!({ "confirm": true, "slug": format!("  {}  ", slug.to_uppercase()),
+                "display": { "badge": "0", "outline": [1], "colour": true } }),
+    )?;
+    env.expect(&published, "publication_publish")?;
+    published.same("/slug", json!(slug))?;
+    published.same("/path", json!(format!("/p/{slug}")))?;
+    published.same("/display/badge", json!(false))?;
+    published.same("/display/outline", json!(true))?;
+    published.same("/display/colour", Value::Null)?;
+    published.same("/author_name", json!("Kim"))?;
+    published.same("/password", json!(false))?;
+    published.same("/stale", json!(false))?;
+
+    let other = format!("/pages/{b}/publication");
+    ws.put(&other, json!({ "confirm": true, "slug": slug }))?
+        .refused(422, "Slug is already taken")?;
+    let renamed = format!("beans-{}", suffix());
+    let moved = ws.patch(&path, json!({ "slug": renamed }))?;
+    env.expect(&moved, "publication_update")?;
+    moved.same("/path", json!(format!("/p/{renamed}")))?;
+    // The old slug stays with the page it named.
+    ws.put(&other, json!({ "confirm": true, "slug": slug }))?
+        .refused(422, "Slug is already taken")?;
+
+    ws.patch(&path, json!({ "slug": "ab" }))?
+        .refused(422, "Slug is too short (minimum is 3 characters)")?;
+    ws.patch(&path, json!({ "slug": "a_b" }))?
+        .refused(422, "Slug is invalid")?;
+    ws.patch(&path, json!({ "password": "x".repeat(73) }))?
+        .refused(422, "Password is too long (maximum is 72 characters)")?;
+    ws.patch(&path, json!({ "expires_at": "2020-01-01T00:00:00Z" }))?
+        .refused(422, "Expires at must be in the future")?;
+    ws.patch(&path, json!({ "domain_id": Uuid::new_v4().to_string() }))?
+        .refused(404, "not found")?;
+
+    let locked = ws.patch(&path, json!({ "password": "garden", "domain_id": "" }))?;
+    locked.same("/password", json!(true))?;
+    locked.same("/domain_id", Value::Null)?;
+    let expires = format!("{}T12:00:00Z", today() + chrono::Days::new(10));
+    let opened = ws.patch(&path, json!({ "password": "", "expires_at": expires }))?;
+    opened.same("/password", json!(false))?;
+    opened.same("/live", json!(true))?;
+    let cleared = ws.patch(&path, json!({ "expires_at": "" }))?;
+    cleared.same("/expires_at", Value::Null)?;
+    cleared.same("/slug", json!(renamed))?;
+
+    let page = ws.get(&format!("/pages/{a}"))?;
+    page.same("/publication/path", json!(format!("/p/{renamed}")))?;
+    page.same("/publication/live", json!(true))
+}
+
+/// Taking down a page other live pages link to needs `confirm_takedown`;
+/// republishing keeps the slug.
+fn unpublish_linked(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = publish_ideas(&ws)?;
+    let path = format!("/pages/{id}/publication");
+    let slug = ws.get(&path)?.at("/slug").clone();
+    let diary = ws.create(
+        "/pages",
+        json!({ "title": "Diary", "body": "Met [[Ideas]]" }),
+    )?;
+    // Every link leads to a live page, so nothing needs confirming.
+    ws.put(&format!("/pages/{diary}/publication"), json!({}))?
+        .status(200)?;
+
+    let refused = ws.delete(&path)?;
+    refused.refused(409, "This takes a published page offline.")?;
+    refused.same("/publications/0/title", json!("Ideas"))?;
+    refused.same("/linked_from/0/title", json!("Diary"))?;
+    refused.same(
+        "/linked_from/0/path",
+        json!(
+            ws.get(&format!("/pages/{diary}/publication"))?
+                .at("/path")
+                .clone()
+        ),
+    )?;
+    let down = ws.delete_with(&path, json!({ "confirm_takedown": "1" }))?;
+    env.expect(&down, "publication_unpublish")?;
+    down.same("/live", json!(false))?;
+    down.same("/takedown_reason", json!("unpublished"))?;
+    let again = ws.delete(&path)?;
+    again.same("/taken_down_at", down.at("/taken_down_at").clone())?;
+
+    ws.get(&format!("/pages/{diary}/publication/check"))?.same(
+        "/items",
+        json!([{ "kind": "link", "title": "Ideas", "reason": "taken_down", "blocking": true }]),
+    )?;
+    let back = ws.put(&path, json!({ "confirm": true }))?;
+    back.same("/live", json!(true))?;
+    back.same("/slug", slug)?;
+    back.same("/takedown_reason", Value::Null)?;
+    let logged = page_changes(&ws, &id)?;
+    if logged != 4 {
+        return Err(format!(
+            "create, publish, unpublish and republish logged {logged} page changes"
+        ));
+    }
+    Ok(())
+}
+
+/// Every reason the check gives, in the order the links come.
+fn check_reasons(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    publish_ideas(&ws)?;
+    ws.create("/pages", json!({ "title": "Private" }))?;
+    let archived = ws.create("/pages", json!({ "title": "Archived" }))?;
+    ws.made("POST", &format!("/pages/{archived}/archive"), json!({}))?;
+    let publish = |title: &str, settings: Value| -> Result<String, String> {
+        let id = ws.create("/pages", json!({ "title": title, "body": "Text" }))?;
+        let mut body = json!({ "confirm": true });
+        body.as_object_mut()
+            .expect("an object")
+            .extend(settings.as_object().cloned().unwrap_or_default());
+        ws.made("PUT", &format!("/pages/{id}/publication"), body)?;
+        Ok(id)
+    };
+    publish("Locked", json!({ "password": "garden" }))?;
+    let expires = format!("{}", today() + chrono::Days::new(30));
+    publish("Expiring", json!({ "expires_at": expires }))?;
+    let down = publish("Down", json!({}))?;
+    ws.made(
+        "DELETE",
+        &format!("/pages/{down}/publication"),
+        json!({ "confirm_takedown": true }),
+    )?;
+    let expired = publish("Expired", json!({}))?;
+    env.exec(
+        sqlx::query(
+            "UPDATE publications SET expires_at = now() - interval '1 day' \
+             WHERE page_id = $1::uuid",
+        )
+        .bind(expired),
+    )?;
+    let body = "---\ntags: [reading]\nmood: calm\n---\n\
+                [[Ideas]] [[Private]] [[ Archived ]] [[Locked#Top]] [[Expiring]] [[Down]] \
+                [[Expired]] [[Ghost]] ![[photo.png]] ![[Ghost]] [[Reading list]] [[Private]] \
+                [[Private|again]] %% [[Hidden]] %%\n\n```\n[[In code]]\n```\n";
+    let id = ws.create("/pages", json!({ "title": "Reading list", "body": body }))?;
+    let link = |kind: &str, title: &str, reason: &str| json!({ "kind": kind, "title": title, "reason": reason, "blocking": reason != "password" });
+    let items = json!([
+        link("link", "Private", "private"),
+        link("link", "Archived", "archived"),
+        link("link", "Locked", "password"),
+        link("link", "Expiring", "expires_first"),
+        link("link", "Down", "taken_down"),
+        link("link", "Expired", "expired"),
+        link("link", "Ghost", "missing"),
+        link("embed", "photo.png", "file"),
+        link("embed", "Ghost", "missing"),
+        link("link", "Private", "private"),
+    ]);
+    let path = format!("/pages/{id}/publication");
+    let checked = ws.get(&format!("{path}/check"))?;
+    env.expect(&checked, "publication_check")?;
+    checked.same("/items", items.clone())?;
+    let refused = ws.put(&path, json!({ "confirm": "false" }))?;
+    env.expect(&refused, "publication_publish_conflict")?;
+    refused.same("/items", items.clone())?;
+    ws.get(&path)?.refused(404, "not found")?;
+
+    let published = ws.put(
+        &path,
+        json!({ "confirm": true, "display": { "properties": true } }),
+    )?;
+    published.same("/display/properties", json!(true))?;
+    let mut with_properties = items.as_array().cloned().unwrap_or_default();
+    with_properties.push(json!({ "kind": "properties", "title": "tags, mood", "reason": "shown", "blocking": false }));
+    ws.post(&format!("{path}/check"), json!({}))?
+        .same("/items", Value::Array(with_properties))
+}
+
+/// A sealed page publishes from the title and body its app sends; the
+/// check resolves links with the targets it sends.
+fn publication_sealed(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let ideas = ideas(&ws)?;
+    let sealed = env.insert(
+        sqlx::query(
+            "INSERT INTO pages (account_id, title, body, kind, ciphertext, key_version, \
+             created_at, updated_at) \
+             VALUES ($1, '', '', 'page', 'c2VhbGVk', 1, now(), now()) RETURNING id",
+        )
+        .bind(ws.account_id),
+    )?;
+    let path = format!("/pages/{sealed}/publication");
+    let unsent = ws.get(&format!("{path}/check"))?;
+    unsent.refused(
+        403,
+        "this page is end-to-end encrypted; send the title and body to publish it",
+    )?;
+    unsent.same("/locked", json!(true))?;
+    let sent = json!({
+        "title": "Secret plans",
+        "body": "See [[Ideas]] and [[Ghost]] and [[Self]]",
+        "link_targets": { "IDEAS": ideas, "ghost": "nope", "self": sealed.to_string() },
+    });
+    ws.post(&format!("{path}/check"), sent.clone())?.same(
+        "/items",
+        json!([
+            { "kind": "link", "title": "Ideas", "reason": "private", "blocking": true },
+            { "kind": "link", "title": "Ghost", "reason": "missing", "blocking": true },
+        ]),
+    )?;
+    let scoped = ws.scoped(&["read:notes", "publish:notes"])?;
+    env.call(
+        "POST",
+        &format!("{path}/check"),
+        Some(&scoped),
+        Some(&ws.account()),
+        Body::Json(&sent),
+    )?
+    .refused(
+        403,
+        "this page is end-to-end encrypted; publish it from the app",
+    )?;
+    ws.put(
+        &path,
+        json!({ "title": "Secret plans", "body": "", "confirm": true }),
+    )?
+    .refused(403, "this page is end-to-end encrypted")?;
+    ws.put(&path, json!({ "body": "Text", "confirm": true }))?
+        .refused(
+            403,
+            "this page is end-to-end encrypted; send the title and body to publish it",
+        )?;
+
+    let mut publish = sent.clone();
+    publish["confirm"] = json!(true);
+    let published = ws.put(&path, publish)?;
+    published.same("/live", json!(true))?;
+    published.same("/stale", json!(false))?;
+    let slug = published
+        .at("/slug")
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    if !slug.starts_with("secret-plans-") {
+        return Err(format!("sealed page published as {slug}"));
+    }
+    ws.get(&path)?.same("/stale", json!(false))?;
+    ws.patch(&path, json!({ "display": { "badge": false } }))?
+        .same("/display/badge", json!(false))
+}
+
+/// Hosts that cannot be added, and other workspaces' domains.
+fn domains_refused(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    // Rails in the test environment renders its debug page for these.
+    ws.post("/publishing_domains", json!({}))?.status(400)?;
+    ws.post("/publishing_domains", json!({ "host": " " }))?
+        .status(400)?;
+    ws.post("/publishing_domains", json!({ "host": "not a domain" }))?
+        .refused(422, "Host is not a domain name")?;
+    ws.post("/publishing_domains", json!({ "host": "notes.localhost" }))?
+        .refused(422, "Host is this app's own address")?;
+    let host = host();
+    let created = ws.post(
+        "/publishing_domains",
+        json!({ "host": format!(" {}. ", host.to_uppercase()) }),
+    )?;
+    created.status(201)?;
+    created.same("/host", json!(host))?;
+    created.same("/records/0/name", json!(host))?;
+    created.same("/records/1/name", json!(format!("_aquamarine.{host}")))?;
+    ws.post("/publishing_domains", json!({ "host": host }))?
+        .refused(422, "Host is already added")?;
+
+    let id = aquamarine_contract::id_of(&created.body)?;
+    let reader = ws.scoped(&["read:notes"])?;
+    env.call(
+        "POST",
+        "/publishing_domains",
+        Some(&reader),
+        Some(&ws.account()),
+        Body::Json(&json!({ "host": "other.example.org" })),
+    )?
+    .refused(403, "scope publish:notes required")?;
+    env.call(
+        "GET",
+        &format!("/publishing_domains/{id}"),
+        Some(&reader),
+        Some(&ws.account()),
+        Body::None,
+    )?
+    .status(200)?;
+
+    let other = env.workspace()?;
+    other
+        .get(&format!("/publishing_domains/{id}"))?
+        .refused(404, "not found")?;
+    other
+        .post(&format!("/publishing_domains/{id}/check"), json!({}))?
+        .refused(404, "not found")?;
+    other
+        .delete_with(
+            &format!("/publishing_domains/{id}"),
+            json!({ "confirm": true }),
+        )?
+        .refused(404, "not found")?;
+    // Another workspace may add the same host while neither is verified.
+    other
+        .post("/publishing_domains", json!({ "host": host }))?
+        .status(201)?;
+    ws.get("/publishing_domains/nope")?
+        .refused(404, "not found")
+}
+
+/// A page on a verified domain, and the domain's removal moving it to the
+/// main address. The domain is verified in the database, since no DNS
+/// record can be made for the suite.
+fn domain_moves(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let host = host();
+    let domain = env.insert(
+        sqlx::query(
+            "INSERT INTO publishing_domains (account_id, host, token, status, verified_at, \
+             created_at, updated_at) \
+             VALUES ($1, $2, 'aquamarine-verify=seeded', 'verified', now(), now(), now()) \
+             RETURNING id",
+        )
+        .bind(ws.account_id)
+        .bind(host.clone()),
+    )?;
+    let id = ideas(&ws)?;
+    let path = format!("/pages/{id}/publication");
+    let published = ws.put(
+        &path,
+        json!({ "confirm": true, "domain_id": domain.to_string() }),
+    )?;
+    published.same("/domain", json!(host))?;
+    published.same("/domain_id", json!(domain.to_string()))?;
+    let slug = published
+        .at("/slug")
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    published.same("/path", json!(format!("/{slug}")))?;
+
+    let shown = ws.get(&format!("/publishing_domains/{domain}"))?;
+    env.expect(&shown, "publishing_domains_show")?;
+    shown.same(
+        "/publications",
+        json!([{ "title": "Ideas", "path": format!("/{slug}"), "live": true }]),
+    )?;
+    let checked = ws.post(&format!("/publishing_domains/{domain}/check"), json!({}))?;
+    checked.same("/status", json!("verified"))?;
+    checked.same("/checked_at", Value::Null)?;
+
+    let refused = ws.delete(&format!("/publishing_domains/{domain}"))?;
+    refused.refused(409, "This moves a published page to the main address.")?;
+    refused.same("/publications/0/path", json!(format!("/{slug}")))?;
+    refused.same("/linked_from", json!([]))?;
+    let gone = ws.delete_with(
+        &format!("/publishing_domains/{domain}"),
+        json!({ "confirm": "true" }),
+    )?;
+    env.expect(&gone, "publishing_domains_destroy")?;
+    gone.same("/moved/0/title", json!("Ideas"))?;
+    gone.same("/moved/0/path", json!(format!("/p/{slug}")))?;
+    let moved = ws.get(&path)?;
+    moved.same("/domain", Value::Null)?;
+    moved.same("/path", json!(format!("/p/{slug}")))?;
+    moved.same("/live", json!(true))?;
+    ws.get(&format!("/publishing_domains/{domain}"))?
+        .refused(404, "not found")?;
+    let logged = page_changes(&ws, &id)?;
+    if logged != 3 {
+        return Err(format!(
+            "create, publish and the move logged {logged} page changes"
+        ));
+    }
+    Ok(())
+}
+
+/// A person's decisions on a note's AI suggestions: kept per page, newest
+/// first, counted per kind, and plain in a workspace whose pages are not
+/// end-to-end encrypted.
+fn suggestion_decisions(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let page = ideas(&ws)?;
+    let path = format!("/pages/{page}/suggestion_decisions");
+
+    let dismissed = ws.post(
+        &path,
+        json!({ "kind": "task", "decision": "dismissed", "data": { "text": "Buy milk" } }),
+    )?;
+    dismissed.status(201)?;
+    dismissed.same("/page_id", json!(page))?;
+    dismissed.same("/data", json!({ "text": "Buy milk" }))?;
+    dismissed.same("/ciphertext", Value::Null)?;
+    dismissed.same("/key_version", Value::Null)?;
+    let dismissed = aquamarine_contract::id_of(&dismissed.body)?;
+    let chosen = Uuid::new_v4().to_string();
+    let auto = ws.post(
+        &path,
+        json!({ "id": chosen, "kind": "task", "decision": "auto", "data": { "text": "Water beans" } }),
+    )?;
+    auto.status(201)?;
+    auto.same("/id", json!(chosen))?;
+    ws.create(
+        &path,
+        json!({ "kind": "task", "decision": "auto", "data": { "text": "Plant seeds" } }),
+    )?;
+    ws.create(
+        &path,
+        json!({ "kind": "link", "decision": "accepted", "data": { "title": "Garden" } }),
+    )?;
+    ws.post(
+        &path,
+        json!({ "kind": "chart", "decision": "accepted", "data": {} }),
+    )?
+    .refused(422, "Kind is not included in the list")?;
+    ws.post(
+        &path,
+        json!({ "id": Uuid::new_v4().to_string(), "kind": "task", "decision": "accepted",
+                "ciphertext": keys::blob()?, "key_version": 1 }),
+    )?
+    .refused(422, "Ciphertext is only for end-to-end encrypted pages")?;
+    ws.get(&format!("/pages/{}/suggestion_decisions", Uuid::new_v4()))?
+        .refused(404, "not found")?;
+
+    let listed = ws.get(&path)?;
+    listed.status(200)?;
+    let kinds = listed.pluck("", "kind");
+    if kinds != [json!("link"), json!("task"), json!("task"), json!("task")] {
+        return Err(format!("listed kinds, newest first: {kinds:?}"));
+    }
+    listed.same("/3/id", json!(dismissed))?;
+
+    let kept = ws.patch(&format!("{path}/{chosen}"), json!({ "decision": "kept" }))?;
+    kept.status(200)?;
+    kept.same("/decision", json!("kept"))?;
+    kept.same("/data", json!({ "text": "Water beans" }))?;
+
+    // The auto row still waiting to be kept or undone counts as neither.
+    let counts = ws.get("/suggestion_decisions/counts")?;
+    counts.status(200)?;
+    if counts.body
+        != json!({ "task": { "accepted": 1, "skipped": 1 },
+                   "link": { "accepted": 1, "skipped": 0 } })
+    {
+        return Err(format!("counts: {}", counts.body));
+    }
+
+    ws.delete(&format!("{path}/{dismissed}"))?.status(204)?;
+    let ids = ws.get(&path)?.pluck("", "id");
+    if ids.contains(&json!(dismissed)) || ids.len() != 3 {
+        return Err(format!("after the delete the page lists {ids:?}"));
+    }
+    ws.get("/suggestion_decisions/counts")?
+        .same("/task", json!({ "accepted": 1, "skipped": 0 }))
+}
+
+/// Turning on pages encryption seals the plain decisions and note answers
+/// with the pages, and refuses the move unless the device sent every one;
+/// after that only sealed ones are taken.
+fn suggestion_decisions_sealed(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let page = ideas(&ws)?;
+    let path = format!("/pages/{page}/suggestion_decisions");
+    let decision = ws.create(
+        &path,
+        json!({ "kind": "task", "decision": "dismissed", "data": { "text": "Buy milk" } }),
+    )?;
+    let comment = ws.create(
+        &format!("/pages/{page}/ai_comments"),
+        json!({ "data": { "quote": "beans", "question": "When to plant?" } }),
+    )?;
+    let attached = ws.get("/extensions/aquamarine/encryption/pages/attached")?;
+    let ids = attached.pluck("", "id");
+    if ids.len() != 2 || !ids.contains(&json!(decision)) || !ids.contains(&json!(comment)) {
+        return Err(format!("attached rows read for the move: {ids:?}"));
+    }
+    // In the shape a device seals them, so they open as they were.
+    let wrapped = attached.pluck("", "data");
+    if !wrapped
+        .iter()
+        .any(|d| d["data"] == json!({ "text": "Buy milk" }))
+    {
+        return Err(format!("attached decision as read: {wrapped:?}"));
+    }
+    keys::encrypt_pages(env, &ws)?;
+
+    for path in [path.clone(), format!("/pages/{page}/ai_comments")] {
+        let left = ws.get(&path)?;
+        left.same("/0/data", Value::Null)?;
+        left.same("/0/key_version", json!(1))?;
+    }
+    ws.post(
+        &path,
+        json!({ "kind": "task", "decision": "dismissed", "data": { "text": "Buy milk" } }),
+    )?
+    .refused(
+        422,
+        "Data must be sent as a ciphertext while pages are end-to-end encrypted",
+    )?;
+    ws.post(&path, json!({ "kind": "task", "decision": "dismissed" }))?
+        .refused(
+            422,
+            "Ciphertext is required while pages are end-to-end encrypted",
+        )?;
+
+    let id = Uuid::new_v4().to_string();
+    let ciphertext = keys::blob()?;
+    let made = ws.post(
+        &path,
+        json!({ "id": id, "kind": "task", "decision": "dismissed",
+                "ciphertext": ciphertext, "key_version": 1 }),
+    )?;
+    made.status(201)?;
+    made.same("/data", Value::Null)?;
+    let listed = ws.get(&path)?;
+    listed.same("/0/id", json!(id))?;
+    listed.same("/0/ciphertext", json!(ciphertext))?;
+    listed.same("/0/key_version", json!(1))
+}
+
+/// Answers kept on a note until dismissed: per page, oldest first, filled
+/// in when the answer arrives, and capped rather than pruned.
+fn ai_comments(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let page = ideas(&ws)?;
+    let path = format!("/pages/{page}/ai_comments");
+
+    let first = ws.post(
+        &path,
+        json!({ "data": { "quote": "beans", "question": "When to plant?", "run_id": "r1" } }),
+    )?;
+    first.status(201)?;
+    first.same("/page_id", json!(page))?;
+    first.same("/ciphertext", Value::Null)?;
+    let first = aquamarine_contract::id_of(&first.body)?;
+    let second = ws.create(
+        &path,
+        json!({ "data": { "quote": "soil", "question": "Which mix?" } }),
+    )?;
+    ws.post(&path, json!({}))?
+        .refused(422, "Data can't be blank")?;
+    ws.post(&path, json!({ "data": "beans" }))?
+        .refused(422, "Data must be an object")?;
+    ws.post(
+        &path,
+        json!({ "data": { "answer": "x".repeat(70 * 1024) } }),
+    )?
+    .refused(422, "Data is larger than 64 KB")?;
+    ws.post(
+        &path,
+        json!({ "id": Uuid::new_v4().to_string(), "ciphertext": keys::blob()?, "key_version": 1 }),
+    )?
+    .refused(422, "Ciphertext is only for end-to-end encrypted pages")?;
+    ws.get(&format!("/pages/{}/ai_comments", Uuid::new_v4()))?
+        .refused(404, "not found")?;
+
+    let answered = ws.patch(
+        &format!("{path}/{first}"),
+        json!({ "data": { "quote": "beans", "question": "When to plant?", "answer": "After the last frost." } }),
+    )?;
+    answered.status(200)?;
+    answered.same("/data/answer", json!("After the last frost."))?;
+    let listed = ws.get(&path)?;
+    if listed.pluck("", "id") != [json!(first), json!(second)] {
+        return Err(format!("listed oldest first: {}", listed.body));
+    }
+
+    ws.delete(&format!("{path}/{second}"))?.status(204)?;
+    ws.delete(&format!("{path}/{second}"))?
+        .refused(404, "not found")?;
+    for n in 1..100 {
+        ws.create(&path, json!({ "data": { "question": format!("q{n}") } }))?;
+    }
+    ws.post(&path, json!({ "data": { "question": "one more" } }))?
+        .refused(422, "A note keeps at most 100 answers; dismiss one first")?;
+    ws.get(&path)?.same("/0/id", json!(first))
+}

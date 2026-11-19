@@ -1,0 +1,844 @@
+//! `/ai/servers` (`Api::V1::Ai::ServersController`): a user's own
+//! third-party MCP servers. Secrets (the header value, an OAuth client
+//! secret, tokens) are write-only: the answer says whether they are set.
+use std::sync::OnceLock;
+
+use aquamarine_core::api::ai::{McpServer, RefreshFailed, SignIn};
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, patch, post};
+use axum::{Json, Router};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use hmac::{Hmac, Mac};
+use serde_json::{Value, json};
+use sha2::Sha256;
+use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use super::mcp::{self, Client, Failure};
+use super::{decrypt, http_config, internal, oauth, require_ai_enabled, settings, text_param};
+use crate::auth::{Controller, Ctx, Rule};
+use crate::outbound::{self, Uri};
+use crate::params::{self, Params};
+use crate::{ApiError, AppState, encryption, site, time, verifier};
+
+pub struct ServersController;
+
+impl Controller for ServersController {
+    const PATH: &'static str = "ai/servers";
+    const READ: Rule = Rule::Refused;
+    const WRITE: Rule = Rule::Refused;
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/ai/servers", get(index).post(create))
+        .route(
+            "/ai/servers/{id}",
+            patch(update).put(update).delete(destroy),
+        )
+        .route("/ai/servers/{id}/refresh", post(refresh))
+        .route("/ai/servers/{id}/sign_in", post(sign_in))
+}
+
+const AUTH_KINDS: &[&str] = &["none", "header", "oauth"];
+/// `RemoteMcpServer::TOOL_LIMIT`.
+const TOOL_LIMIT: usize = 100;
+
+const COLUMNS: &str = "id, name, url, enabled, auth_kind, header_name, header_value, \
+                       oauth_client_id, oauth_client_secret, oauth_tokens, \
+                       oauth_client_information, tools, allowed_tools";
+
+/// A server as stored, or as a request left it before validation. Holds
+/// clear secrets, so it has no `Debug`.
+#[derive(Clone)]
+pub(super) struct Stored {
+    pub(super) id: Uuid,
+    name: Option<String>,
+    url: String,
+    pub(super) enabled: bool,
+    auth_kind: Option<String>,
+    header_name: Option<String>,
+    header_value: Option<String>,
+    oauth_client_id: Option<String>,
+    oauth_client_secret: Option<String>,
+    oauth_tokens: Option<String>,
+    /// Clear, as `OauthStorage` reads it.
+    oauth_client_information: Option<String>,
+    pub(super) tools: Value,
+    allowed_tools: Value,
+}
+
+impl Stored {
+    /// `slug`: a short prefix that keeps this server's tool names apart.
+    pub(super) fn slug(&self) -> String {
+        let lower = self.name().to_lowercase();
+        let mut base = String::new();
+        let mut gap = false;
+        for c in lower.chars() {
+            if c.is_ascii_lowercase() || c.is_ascii_digit() {
+                if gap && !base.is_empty() {
+                    base.push('_');
+                }
+                gap = false;
+                base.push(c);
+            } else {
+                gap = true;
+            }
+        }
+        let base: String = base.chars().take(16).collect();
+        let base = if base.is_empty() { "mcp".into() } else { base };
+        let id: String = self.id.simple().to_string().chars().take(4).collect();
+        format!("{base}_{id}")
+    }
+
+    /// `allowed_tool?`.
+    pub(super) fn allowed_tool(&self, name: &Value) -> bool {
+        self.allowed_tools
+            .as_array()
+            .is_some_and(|names| names.contains(name))
+    }
+
+    fn from(row: &PgRow) -> Result<Self, ApiError> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            name: row.try_get("name")?,
+            url: row.try_get("url")?,
+            enabled: row.try_get("enabled")?,
+            auth_kind: row.try_get("auth_kind")?,
+            header_name: row.try_get("header_name")?,
+            header_value: decrypt(row.try_get("header_value")?)?,
+            oauth_client_id: row.try_get("oauth_client_id")?,
+            oauth_client_secret: decrypt(row.try_get("oauth_client_secret")?)?,
+            oauth_tokens: decrypt(row.try_get("oauth_tokens")?)?,
+            oauth_client_information: decrypt(row.try_get("oauth_client_information")?)?,
+            tools: row.try_get("tools")?,
+            allowed_tools: row.try_get("allowed_tools")?,
+        })
+    }
+
+    pub(super) fn name(&self) -> &str {
+        self.name.as_deref().unwrap_or("")
+    }
+
+    fn auth_kind(&self) -> &str {
+        self.auth_kind.as_deref().unwrap_or("")
+    }
+
+    /// `server_params` assigned, then `before_validation`. The caller
+    /// decides about the two secrets.
+    fn assign(&mut self, params: &Params) {
+        for (key, field) in [
+            ("name", &mut self.name),
+            ("auth_kind", &mut self.auth_kind),
+            ("header_name", &mut self.header_name),
+            ("oauth_client_id", &mut self.oauth_client_id),
+        ] {
+            if let Some(value) = text_param(params.scalar(key)) {
+                *field = value;
+            }
+        }
+        if let Some(url) = text_param(params.scalar("url")) {
+            self.url = url.unwrap_or_default();
+        }
+        self.url = params::strip(&self.url).to_string();
+        // A null or "" casts to nil, which the NOT NULL column refuses with
+        // a 500 in Rails; here it changes nothing.
+        if let Some(enabled) = params.scalar("enabled").and_then(params::boolean) {
+            self.enabled = enabled;
+        }
+        // Rails' deep munge drops the nulls from a JSON array.
+        if let Some(allowed) = params.list("allowed_tools") {
+            self.allowed_tools =
+                Value::Array(allowed.iter().filter(|v| !v.is_null()).cloned().collect());
+        }
+    }
+
+    /// `RemoteMcpServer`'s validations, in the order Rails runs them.
+    async fn validate(&self) -> Result<(), ApiError> {
+        let mut errors = Vec::new();
+        let name = self.name.as_deref().unwrap_or("");
+        if params::blank(name) {
+            errors.push("Name can't be blank".to_string());
+        }
+        if name.chars().count() > 80 {
+            errors.push("Name is too long (maximum is 80 characters)".to_string());
+        }
+        if params::blank(&self.url) {
+            errors.push("Url can't be blank".to_string());
+        }
+        if self.url.chars().count() > 500 {
+            errors.push("Url is too long (maximum is 500 characters)".to_string());
+        }
+        if !AUTH_KINDS.contains(&self.auth_kind()) {
+            errors.push("Auth kind is not included in the list".to_string());
+        }
+        if self.auth_kind() == "header" {
+            let header_name = self.header_name.as_deref().unwrap_or("");
+            let well_formed = (1..=64).contains(&header_name.len())
+                && header_name
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-');
+            if !well_formed {
+                errors.push("Header name is invalid".to_string());
+            }
+            let value = self.header_value.as_deref().unwrap_or("");
+            if params::blank(value) {
+                errors.push("Header value can't be blank".to_string());
+            }
+            if value.chars().count() > 4_000 {
+                errors.push("Header value is too long (maximum is 4000 characters)".to_string());
+            }
+        }
+        if self
+            .oauth_client_id
+            .as_deref()
+            .is_some_and(|id| id.chars().count() > 300)
+        {
+            errors.push("Oauth client is too long (maximum is 300 characters)".to_string());
+        }
+        let url = self.url.clone();
+        let problem = tokio::task::spawn_blocking(move || outbound::problem(&url))
+            .await
+            .map_err(|_| internal("the URL check panicked"))?;
+        if let Some(problem) = problem {
+            errors.push(format!("Url {problem}"));
+        }
+        let names = tool_names(&self.tools);
+        let listed = self
+            .allowed_tools
+            .as_array()
+            .is_some_and(|allowed| allowed.iter().all(|name| names.contains(&name)));
+        if !listed {
+            errors.push("Allowed tools can only name tools this server lists".to_string());
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(params::invalid(&errors))
+        }
+    }
+
+    /// `oauth_client_information` as `reset_oauth` writes it, encrypted.
+    fn client_information(&self) -> Result<Option<String>, ApiError> {
+        let Some(id) = self
+            .oauth_client_id
+            .as_deref()
+            .filter(|id| !params::blank(id))
+        else {
+            return Ok(None);
+        };
+        let mut info = json!({ "client_id": id });
+        if let Some(secret) = self
+            .oauth_client_secret
+            .as_deref()
+            .filter(|s| !params::blank(s))
+        {
+            info["client_secret"] = json!(secret);
+        }
+        Ok(Some(encryption::encrypt(&info.to_string())?))
+    }
+
+    /// `authorized?`.
+    pub(super) fn authorized(&self) -> bool {
+        self.auth_kind() != "oauth" || self.access_token().is_some()
+    }
+
+    fn access_token(&self) -> Option<String> {
+        let tokens: Value = serde_json::from_str(self.oauth_tokens.as_deref()?).ok()?;
+        let token = tokens.get("access_token")?;
+        params::present(token).then(|| params::to_s(token))
+    }
+
+    /// `oauth_provider` over the stored tokens and client information.
+    fn oauth_provider(&self) -> oauth::Provider {
+        let read = |stored: &Option<String>| {
+            stored
+                .as_deref()
+                .and_then(|clear| serde_json::from_str::<Value>(clear).ok())
+        };
+        let with_secret = self
+            .oauth_client_secret
+            .as_deref()
+            .is_some_and(|s| !params::blank(s));
+        oauth::Provider::new(
+            &self.url,
+            with_secret,
+            read(&self.oauth_tokens),
+            read(&self.oauth_client_information),
+        )
+    }
+}
+
+/// `tool_list`'s names.
+fn tool_names(tools: &Value) -> Vec<&Value> {
+    tools
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|tool| tool.get("name").unwrap_or(&Value::Null))
+        .collect()
+}
+
+fn encrypted(clear: Option<&str>) -> Result<Option<String>, ApiError> {
+    Ok(clear.map(encryption::encrypt).transpose()?)
+}
+
+async fn find(conn: &mut PgConnection, user: Uuid, id: &str) -> Result<Stored, ApiError> {
+    let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
+    let row = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM remote_mcp_servers WHERE user_id = $1 AND id = $2"
+    ))
+    .bind(user)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    Stored::from(&row)
+}
+
+async fn index(
+    ctx: Ctx<ServersController>,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<McpServer>>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    Ok(Json(
+        settings::servers(&mut conn, ctx.user.id, ctx.zone).await?,
+    ))
+}
+
+/// `POST /ai/servers`.
+async fn create(
+    ctx: Ctx<ServersController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<(StatusCode, Json<McpServer>), ApiError> {
+    let mut server = Stored {
+        id: Uuid::nil(),
+        name: None,
+        url: String::new(),
+        enabled: true,
+        auth_kind: Some("none".into()),
+        header_name: None,
+        header_value: text_param(params.scalar("header_value")).flatten(),
+        oauth_client_id: None,
+        oauth_client_secret: text_param(params.scalar("oauth_client_secret")).flatten(),
+        oauth_tokens: None,
+        oauth_client_information: None,
+        tools: json!([]),
+        allowed_tools: json!([]),
+    };
+    server.assign(&params);
+    server.validate().await?;
+    let now = time::now();
+    let mut conn = state.pool.acquire().await?;
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO remote_mcp_servers (user_id, name, url, enabled, auth_kind, header_name, \
+         header_value, oauth_client_id, oauth_client_secret, oauth_client_information, \
+         allowed_tools, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12) RETURNING id",
+    )
+    .bind(ctx.user.id)
+    .bind(&server.name)
+    .bind(&server.url)
+    .bind(server.enabled)
+    .bind(&server.auth_kind)
+    .bind(&server.header_name)
+    .bind(encrypted(server.header_value.as_deref())?)
+    .bind(&server.oauth_client_id)
+    .bind(encrypted(server.oauth_client_secret.as_deref())?)
+    .bind(server.client_information()?)
+    .bind(&server.allowed_tools)
+    .bind(now)
+    .fetch_one(&mut *conn)
+    .await?;
+    let json = settings::one_server(&mut conn, id, ctx.zone).await?;
+    Ok((StatusCode::CREATED, Json(json)))
+}
+
+/// `PATCH` and `PUT /ai/servers/:id`. A blank secret leaves the saved one
+/// alone. A new URL forgets the allowed tools, and a new URL, kind or
+/// client forgets the OAuth tokens and any sign-in in progress.
+async fn update(
+    ctx: Ctx<ServersController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Json<McpServer>, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let before = find(&mut tx, ctx.user.id, &id).await?;
+    let mut server = before.clone();
+    server.assign(&params);
+    for (key, field) in [
+        ("header_value", &mut server.header_value),
+        ("oauth_client_secret", &mut server.oauth_client_secret),
+    ] {
+        if let Some(value) = params.scalar(key).filter(|v| params::present(v)) {
+            *field = params::string(value);
+        }
+    }
+    server.validate().await?;
+    let url_changed = server.url != before.url;
+    if url_changed {
+        server.allowed_tools = json!([]);
+    }
+    let reset_oauth = url_changed
+        || server.auth_kind != before.auth_kind
+        || server.oauth_client_id != before.oauth_client_id
+        || server.oauth_client_secret != before.oauth_client_secret;
+    let header_changed = server.header_value != before.header_value;
+    let secret_changed = server.oauth_client_secret != before.oauth_client_secret;
+    let changed = reset_oauth
+        || header_changed
+        || server.name != before.name
+        || server.enabled != before.enabled
+        || server.header_name != before.header_name
+        || server.allowed_tools != before.allowed_tools;
+    if changed {
+        let header_value = match header_changed {
+            true => encrypted(server.header_value.as_deref())?,
+            false => None,
+        };
+        let secret = match secret_changed {
+            true => encrypted(server.oauth_client_secret.as_deref())?,
+            false => None,
+        };
+        let information = match reset_oauth {
+            true => server.client_information()?,
+            false => None,
+        };
+        sqlx::query(
+            "UPDATE remote_mcp_servers SET name = $2, url = $3, enabled = $4, auth_kind = $5, \
+             header_name = $6, \
+             header_value = CASE WHEN $7 THEN $8 ELSE header_value END, \
+             oauth_client_id = $9, \
+             oauth_client_secret = CASE WHEN $10 THEN $11 ELSE oauth_client_secret END, \
+             oauth_client_information = CASE WHEN $12 THEN $13 ELSE oauth_client_information END, \
+             oauth_tokens = CASE WHEN $12 THEN NULL ELSE oauth_tokens END, \
+             oauth_pending = CASE WHEN $12 THEN NULL ELSE oauth_pending END, \
+             allowed_tools = $14, updated_at = $15 WHERE id = $1",
+        )
+        .bind(server.id)
+        .bind(&server.name)
+        .bind(&server.url)
+        .bind(server.enabled)
+        .bind(&server.auth_kind)
+        .bind(&server.header_name)
+        .bind(header_changed)
+        .bind(header_value)
+        .bind(&server.oauth_client_id)
+        .bind(secret_changed)
+        .bind(secret)
+        .bind(reset_oauth)
+        .bind(information)
+        .bind(&server.allowed_tools)
+        .bind(time::now())
+        .execute(&mut *tx)
+        .await?;
+    }
+    let json = settings::one_server(&mut tx, server.id, ctx.zone).await?;
+    tx.commit().await?;
+    Ok(Json(json))
+}
+
+/// `DELETE /ai/servers/:id`. The foreign key nulls the server on the
+/// actions that used it, as `dependent: :nullify` does.
+async fn destroy(
+    ctx: Ctx<ServersController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let server = find(&mut conn, ctx.user.id, &id).await?;
+    sqlx::query("DELETE FROM remote_mcp_servers WHERE id = $1")
+        .bind(server.id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /ai/servers/:id/refresh` (`Ai::RemoteSession#refresh_tools!`):
+/// lists the server's tools and caches them. A tool keeps its permission
+/// only while it is listed with the same input schema. A failure is saved
+/// as the server's last error and answered with the server.
+async fn refresh(
+    ctx: Ctx<ServersController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    let server = {
+        let mut conn = state.pool.acquire().await?;
+        find(&mut conn, ctx.user.id, &id).await?
+    };
+    require_ai_enabled(&ctx.user)?;
+    let refreshed = refresh_tools(&state.pool, server.clone()).await?;
+    let mut conn = state.pool.acquire().await?;
+    let json = settings::one_server(&mut conn, server.id, ctx.zone).await?;
+    Ok(match refreshed {
+        Ok(()) => Json(json).into_response(),
+        Err(error) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(RefreshFailed {
+                error,
+                server: json,
+            }),
+        )
+            .into_response(),
+    })
+}
+
+/// `Ai::RemoteSession#refresh_tools!`: caches the tools the server lists,
+/// or saves the error as the server's last error and answers it.
+pub(super) async fn refresh_tools(
+    pool: &sqlx::PgPool,
+    server: Stored,
+) -> Result<Result<(), String>, ApiError> {
+    let remote = server.clone();
+    let (listed, writes) = tokio::task::spawn_blocking(move || remote_tools(&remote))
+        .await
+        .map_err(|_| internal("the MCP refresh panicked"))?;
+    oauth::save(pool, server.id, writes).await?;
+    let now = time::now();
+    let listed = match listed {
+        Ok(listed) => listed,
+        Err(error) => {
+            sqlx::query(
+                "UPDATE remote_mcp_servers SET last_error = $2, updated_at = $3 WHERE id = $1",
+            )
+            .bind(server.id)
+            .bind(first(&error, 250))
+            .bind(now)
+            .execute(pool)
+            .await?;
+            return Ok(Err(error));
+        }
+    };
+    let tools: Vec<Value> = listed.iter().take(TOOL_LIMIT).map(cached).collect();
+    let mut before = std::collections::HashMap::new();
+    for tool in server.tools.as_array().into_iter().flatten() {
+        before.insert(
+            tool.get("name").unwrap_or(&Value::Null).to_string(),
+            tool.get("input_schema").unwrap_or(&Value::Null),
+        );
+    }
+    let allowed: Vec<Value> = server
+        .allowed_tools
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|name| {
+            tools.iter().any(|tool| {
+                &tool["name"] == *name
+                    && before.get(&name.to_string()) == Some(&&tool["input_schema"])
+            })
+        })
+        .cloned()
+        .collect();
+    sqlx::query(
+        "UPDATE remote_mcp_servers SET tools = $2, allowed_tools = $3, \
+         tools_refreshed_at = $4, last_error = NULL, updated_at = $4 WHERE id = $1",
+    )
+    .bind(server.id)
+    .bind(Value::Array(tools))
+    .bind(Value::Array(allowed))
+    .bind(now)
+    .execute(pool)
+    .await?;
+    Ok(Ok(()))
+}
+
+pub(super) fn first(text: &str, chars: usize) -> String {
+    text.chars().take(chars).collect()
+}
+
+/// One listed tool as the server caches it.
+fn cached(tool: &Value) -> Value {
+    let schema = tool
+        .get("inputSchema")
+        .filter(|s| params::present(s))
+        .cloned()
+        .unwrap_or_else(|| json!({ "type": "object" }));
+    let read_only =
+        tool.get("annotations").and_then(|a| a.get("readOnlyHint")) == Some(&Value::Bool(true));
+    json!({
+        "name": tool.get("name").cloned().unwrap_or(Value::Null),
+        "description": first(&tool.get("description").map(params::to_s).unwrap_or_default(), 1_000),
+        "input_schema": schema,
+        "read_only": read_only,
+    })
+}
+
+/// The user's servers, oldest first (`ordered`).
+pub(super) async fn of_user(conn: &mut PgConnection, user: Uuid) -> Result<Vec<Stored>, ApiError> {
+    let rows = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM remote_mcp_servers WHERE user_id = $1 ORDER BY created_at, id"
+    ))
+    .bind(user)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.iter().map(Stored::from).collect()
+}
+
+/// A server by id with its owner.
+pub(super) async fn load(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<(Stored, Uuid)>, ApiError> {
+    let row = sqlx::query(&format!(
+        "SELECT {COLUMNS}, user_id FROM remote_mcp_servers WHERE id = $1"
+    ))
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.map(|row| Ok((Stored::from(&row)?, row.try_get("user_id")?)))
+        .transpose()
+}
+
+/// `Ai::RemoteSession#call`: the tool's text content and whether the
+/// server marked it an error, or the session's error message. The OAuth
+/// columns are read again first, as an earlier call may have refreshed the
+/// tokens, and what the session wrote to them is saved.
+pub(super) async fn call_tool(
+    conn: &mut PgConnection,
+    server: &Stored,
+    name: &str,
+    arguments: Value,
+) -> Result<Result<(String, bool), String>, ApiError> {
+    let mut server = server.clone();
+    let stored: Option<(Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT oauth_tokens, oauth_client_information FROM remote_mcp_servers WHERE id = $1",
+    )
+    .bind(server.id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if let Some((tokens, information)) = stored {
+        server.oauth_tokens = decrypt(tokens)?;
+        server.oauth_client_information = decrypt(information)?;
+    }
+    let id = server.id;
+    let name = name.to_string();
+    let (called, writes) = tokio::task::spawn_blocking(move || {
+        session(&server, |client| client.call_tool(&name, &arguments))
+    })
+    .await
+    .map_err(|_| internal("the remote tool call panicked"))?;
+    oauth::save(&mut *conn, id, writes).await?;
+    Ok(called.map(|response| tool_text(&response)))
+}
+
+/// The text and error flag of a `tools/call` answer.
+fn tool_text(response: &Value) -> (String, bool) {
+    let result = response
+        .get("result")
+        .filter(|r| r.is_object())
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let content = match result.get("content") {
+        Some(Value::Array(items)) => items.clone(),
+        None | Some(Value::Null) => Vec::new(),
+        Some(other) => vec![other.clone()],
+    };
+    let mut text = content
+        .iter()
+        .filter(|c| c.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|c| c.get("text").filter(|t| !t.is_null()).map(params::to_s))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if params::blank(&text)
+        && let Some(structured) = result.get("structuredContent").filter(|s| !s.is_null())
+    {
+        text = structured.to_string();
+    }
+    let error = result.get("isError") == Some(&Value::Bool(true));
+    (
+        if params::blank(&text) {
+            "(no content)".into()
+        } else {
+            text
+        },
+        error,
+    )
+}
+
+/// `Ai::RemoteSession`'s client and `guarded`: the tools the server
+/// lists, or the error message Rails saves. Blocks on DNS and HTTP.
+fn remote_tools(server: &Stored) -> (Result<Vec<Value>, String>, oauth::Writes) {
+    session(server, |client| client.tools())
+}
+
+/// One connection to the server, used by `work`, with the session's
+/// errors as Rails words them, and what the OAuth flow wrote to the
+/// server's storage on the way.
+fn session<T>(
+    server: &Stored,
+    work: impl FnOnce(&mut Client) -> Result<T, Failure>,
+) -> (Result<T, String>, oauth::Writes) {
+    let mut provider = (server.auth_kind() == "oauth").then(|| server.oauth_provider());
+    let answered = connected(server, provider.as_mut(), work);
+    (answered, provider.map(|p| p.writes).unwrap_or_default())
+}
+
+fn connected<T>(
+    server: &Stored,
+    provider: Option<&mut oauth::Provider>,
+    work: impl FnOnce(&mut Client) -> Result<T, Failure>,
+) -> Result<T, String> {
+    let name = server.name();
+    if !server.authorized() {
+        return Err(format!("Sign in to {name} first."));
+    }
+    let agent = outbound::agent(&server.url, http_config(mcp::TIMEOUT, mcp::OPEN_TIMEOUT))?;
+    let answered_with =
+        |message: &str| format!("{name} answered with an error: {}", first(message, 200));
+    if provider.is_some() && !secure_url(&server.url) {
+        return Err(answered_with(&format!(
+            "MCP URL {:?} must use https or be a loopback http URL when an oauth provider is set; \
+             sending bearer tokens over plain http to a remote host would leak them on the wire.",
+            origin_and_path(&server.url)
+        )));
+    }
+    let headers: Vec<(String, String)> = match server.auth_kind() {
+        "header" => vec![(
+            server.header_name.clone().unwrap_or_default(),
+            server.header_value.clone().unwrap_or_default(),
+        )],
+        _ => Vec::new(),
+    };
+    let answered =
+        Client::connect(agent, &server.url, &headers, provider).and_then(|mut c| work(&mut c));
+    match answered {
+        Ok(answer) => Ok(answer),
+        Err(Failure::SignIn) => Err(format!("{name} needs you to sign in again.")),
+        Err(Failure::Refused(message)) => Err(message),
+        Err(Failure::Message(message)) => Err(answered_with(&message)),
+    }
+}
+
+/// `MCP::Client::OAuth::Discovery.secure_url?`: https, or http to a
+/// loopback host.
+pub(super) fn secure_url(url: &str) -> bool {
+    let Uri::Http { scheme, host, .. } = outbound::parse(url) else {
+        return false;
+    };
+    if scheme.eq_ignore_ascii_case("https") {
+        return true;
+    }
+    let host = host.to_ascii_lowercase();
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    host == "localhost"
+        || bare
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+/// The URL without its user info, query or fragment, for an error message.
+fn origin_and_path(url: &str) -> String {
+    let url = &url[..url.find(['?', '#']).unwrap_or(url.len())];
+    match url.split_once("://") {
+        Some((scheme, rest)) => {
+            let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+            let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+            format!(
+                "{}://{}{path}",
+                scheme.to_ascii_lowercase(),
+                host.to_ascii_lowercase()
+            )
+        }
+        None => url.to_string(),
+    }
+}
+
+/// `POST /ai/servers/:id/sign_in`: the browser URL that starts the
+/// server's OAuth sign-in, built on the host the request came to.
+async fn sign_in(
+    ctx: Ctx<ServersController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let server = {
+        let mut conn = state.pool.acquire().await?;
+        find(&mut conn, ctx.user.id, &id).await?
+    };
+    require_ai_enabled(&ctx.user)?;
+    if server.auth_kind() != "oauth" {
+        return Ok(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "This server does not use OAuth.",
+        )
+        .into_response());
+    }
+    let (server_id, user_id, account_id) = (server.id, ctx.user.id, ctx.account.id);
+    let web = ctx.session.web_app();
+    let token =
+        tokio::task::spawn_blocking(move || start_token(server_id, user_id, account_id, web))
+            .await
+            .map_err(|_| internal("signing the start token panicked"))?;
+    let url = format!(
+        "{}/integrations/mcp/start?token={token}",
+        site::request_origin(&headers)
+    );
+    Ok(Json(SignIn { url }).into_response())
+}
+
+/// `McpOauth.token_for`: the server, user and workspace, and whether the web
+/// app started the sign-in, valid for ten minutes. The format is this
+/// server's own: the JSON in base64url, "--", and its HMAC-SHA256 in
+/// base64url under `verifier::signing_key`.
+fn start_token(server: Uuid, user: Uuid, account: Uuid, web: bool) -> String {
+    let expires = chrono::Utc::now().timestamp() + 600;
+    let payload = URL_SAFE_NO_PAD.encode(
+        json!({
+            "server_id": server.to_string(),
+            "user_id": user.to_string(),
+            "account_id": account.to_string(),
+            "web": web,
+            "exp": expires,
+        })
+        .to_string(),
+    );
+    let signature = URL_SAFE_NO_PAD.encode(start_mac(&payload).finalize().into_bytes());
+    format!("{payload}--{signature}")
+}
+
+fn start_mac(payload: &str) -> Hmac<Sha256> {
+    static KEY: OnceLock<[u8; 32]> = OnceLock::new();
+    let key = KEY.get_or_init(|| verifier::signing_key("mcp_oauth_start"));
+    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("HMAC takes any key length");
+    mac.update(payload.as_bytes());
+    mac
+}
+
+/// What a start token names, once checked.
+pub(super) struct StartToken {
+    pub(super) server_id: Uuid,
+    pub(super) user_id: Uuid,
+    pub(super) account_id: Uuid,
+    /// The callback goes back to the web app's AI settings.
+    pub(super) web: bool,
+}
+
+/// `McpOauth.read_token`: the token [`start_token`] signed, if the
+/// signature holds and it has not expired.
+pub(super) fn read_start_token(token: &str) -> Option<StartToken> {
+    // An unpadded base64url HMAC-SHA256 is 43 characters; base64url can
+    // itself hold "--", so the split is by length.
+    let split = token.len().checked_sub(43)?;
+    let signature = URL_SAFE_NO_PAD.decode(token.get(split..)?).ok()?;
+    let payload = token.get(..split)?.strip_suffix("--")?;
+    start_mac(payload).verify_slice(&signature).ok()?;
+    let data: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()?;
+    if data.get("exp")?.as_i64()? < chrono::Utc::now().timestamp() {
+        return None;
+    }
+    let id = |key: &str| Uuid::parse_str(data.get(key)?.as_str()?).ok();
+    Some(StartToken {
+        server_id: id("server_id")?,
+        user_id: id("user_id")?,
+        account_id: id("account_id")?,
+        web: data.get("web") == Some(&Value::Bool(true)),
+    })
+}

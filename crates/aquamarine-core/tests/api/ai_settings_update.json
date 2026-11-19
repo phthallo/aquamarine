@@ -1,0 +1,20 @@
+{
+  "method": "PATCH",
+  "path": "/ai/settings",
+  "status": 200,
+  "request": {
+    "ai_enabled": true
+  },
+  "response": {
+    "ai_enabled": true,
+    "ready": false,
+    "providers": [],
+    "servers": [],
+    "web_search": null,
+    "ai_instructions": "Answer in French.",
+    "decision_format": "system_one",
+    "decision_base_url": null,
+    "decision_model": null,
+    "decision_key_set": false
+  }
+}

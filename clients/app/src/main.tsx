@@ -1,15 +1,20 @@
-import "../../../app/assets/stylesheets/application.css";
+import "./styles/application.css";
 import "./styles/app.css";
 import "./styles/ui.css";
 import { render } from "solid-js/web";
 import { Store } from "./store";
 import { Vault } from "./vault";
-import { localFs } from "./platform";
+import { inTauri, localFs } from "./platform";
+import { adoptPathRoute, showFlash } from "./web_boot";
 import { App } from "./app";
 import { ExtensionHost } from "./extensions/host";
 import { note } from "./notify";
+import { saveOnClose } from "./save_on_close";
+import { watchErrors } from "./diagnostics";
 
-const store = Store.load(window.localStorage);
+watchErrors();
+const store = await Store.open(window.localStorage);
+void saveOnClose(store);
 // The local Markdown mirror follows the store; the settings screen reaches
 // it through the store.
 store.vault = new Vault(store, localFs());
@@ -22,7 +27,9 @@ store.addEventListener("refused", (e) => note((e as CustomEvent<string>).detail,
 const extensions = new ExtensionHost(store, { fs: localFs() });
 if (store.signedIn && store.hasWorkspace) extensions.load();
 
+if (!inTauri()) adoptPathRoute();
 render(() => <App store={store} />, document.getElementById("app")!);
+if (!inTauri()) showFlash();
 
 // Resync when the window comes back after a sleep or a long background.
 document.addEventListener("visibilitychange", () => {

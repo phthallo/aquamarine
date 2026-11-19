@@ -1,0 +1,139 @@
+# Tabs
+
+## Summary
+
+The tab strip sits above the main view. Each tab shows one screen at one route, with its own filter where the screen has one. The user opens, switches, reorders and closes tabs with the strip, the keyboard, or by opening a screen with a double click. [Navigation](../foundations/navigation.md#finishing) owns how a screen opens in a tab (single click, double click, modifiers); this document owns the strip itself: names, ordering, closing, the "+" button and what is saved.
+
+The tabs and the active tab are saved with the panes as the `layout` preference, 400 ms after the last change, and sync like any preference ([navigation](../foundations/navigation.md#finishing)).
+
+## The simple case
+
+The strip shows "Today" and "Tasks". The user clicks "+". A third tab opens on their start page, becomes active, and its screen shows. They press Ctrl+W: the tab closes and the one to its left becomes active.
+
+## The interaction, event by event
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Active: click a tab, Ctrl+Tab, Ctrl+Shift+Tab
+    Idle --> Opened: "+", Ctrl+T, double click on a link
+    Idle --> Closed: x, Ctrl+W, middle click, Delete on a tab
+    Idle --> Dragging: press and move past the drag threshold
+    Dragging --> Idle: Escape or drop in place (nothing moved)
+    Dragging --> Reordered: drop between tabs
+    Dragging --> Docked: drop onto a pane (see panes and widgets)
+```
+
+### Starting
+
+- **Click on a tab** makes it active.
+- **"+"** (title "New tab (Ctrl T)") or **Ctrl+T** opens a new tab on the "Start page" preference, Today when it is empty.
+- **Ctrl+W**, the tab's **x** (labelled "Close <tab name>"), a **middle click** on the tab, or **Delete** on a focused tab closes it.
+- **Ctrl+Tab** and **Ctrl+Shift+Tab** move to the next and the previous tab, and wrap around.
+- Opening a screen by double click, or by any entry that asks for a new tab, adds a tab at the end ([navigation](../foundations/navigation.md#while-extended)).
+
+### Ending at once
+
+Clicking the tab that is already active does nothing. A press on a tab without moving 5 px is a click ([actions and input](../foundations/actions-and-input.md)).
+
+### Becoming extended
+
+A press on a tab that moves past the drag threshold starts a drag of that tab. The tab's name travels with the pointer.
+
+### While extended
+
+The drop position inside the strip is chosen by the pointer against the middle of each tab. A tab dragged over a pane is a docking drag; that part belongs to [panes and widgets](panes-and-widgets.md#while-extended).
+
+### Finishing
+
+- **Drop between tabs** moves the tab there. The active tab stays the same tab, even if its number changed.
+- **Drop on the tab's own place** changes nothing.
+- **Open** adds the tab at the end and makes it active. An exception: opening a tab with a filter, when an open tab has the same route and the same filter keys, retargets that tab to the new filter and makes it active instead of adding another. So clicking through days or tags changes one tab. Two filters with different keys (for example a date range and a tag) are different tabs.
+- **Close** removes the tab. If the closed tab was before the active one, the active tab keeps its tab. If it was the active one, the tab now in its place becomes active, or the last tab when it was the last. Closing the only tab replaces it with Today.
+
+The saved layout is written after 400 ms with no further change.
+
+**Tab names.** The name comes from the route and updates when the data changes:
+
+| Screen | Name |
+|---|---|
+| A note | Its title, "Note" when it has none yet, "New note" for a new one |
+| A routine run | The routine's name, "Routine" if unknown |
+| A tag | "#" and the tag |
+| Tasks with a tag filter | "#" and the tag |
+| Tasks filtered to the inbox | "Inbox" |
+| Tasks filtered to a project | The project's name, "Project" if unknown |
+| Tasks filtered to a date | The date |
+| An extension view | The view's name, "Extension" if unknown |
+| Other screens | The screen's name |
+
+## Modifiers
+
+| Variant | Set at the start | Changed while extended |
+|---|---|---|
+| Ctrl or Cmd with W, T or Tab | Acts at once. | No effect. |
+| Click on a tab inside the double-click window of an earlier click | The earlier open runs first ([navigation](../foundations/navigation.md#while-extended)). | No effect. |
+| Narrow window | The strip and its tabs are the same; panes are shown one at a time ([narrow window](narrow-window.md)). | No effect. |
+| Web app | Same. | No effect. |
+| Old routes (`inbox`, `projects`, `report`, `notifications`) | Shown with the name of the screen that replaced them. | No effect. |
+| "Start page" preference | Decides what "+" and Ctrl+T open. | No effect. |
+
+## Cancel and interrupt
+
+| Event | Before extended | While extended |
+|---|---|---|
+| Escape | No effect on the strip. | Cancels a tab drag; nothing moves. |
+| Click outside | No effect. | Not applicable: a drag ends on release. |
+| Navigate away | The active tab's route changes; no tab is added. | A drop that has not finished is cancelled. |
+| Switch workspace | The other workspace's saved tabs and active tab open once they load. Nothing from the old strip is saved into the new workspace. | Same. |
+| Window hidden or closed | A change in the last 400 ms may not be saved. | A drag is cancelled; the order stays as it was. |
+| Server unreachable | The strip works; the saved layout is queued like any preference. | Same. |
+| Signed out | The strip is gone. | Same. |
+| Key unavailable | A tab on a locked note stays and opens to a message. | Same. |
+| Changed elsewhere | The layout from another device replaces this strip only when this device has no unsaved layout change and no divider drag is in progress. | Same. |
+| Deleted elsewhere | A tab on a deleted note keeps its place and shows "This page was deleted." | Same. |
+| Input changes | No effect. | A pointer cancel ends the drag with nothing moved. |
+
+## Interactions with other systems
+
+**Permissions.** Tabs are per user; no role changes them.
+
+**Encryption.** The saved layout holds routes with ids, not titles.
+
+**Offline and sync.** Works offline. The layout write waits in the outbox.
+
+**Other devices and members.** The strip follows the user's own devices; other members have their own ([navigation](../foundations/navigation.md#interactions-with-other-systems)).
+
+**History and undo.** A closed tab cannot be reopened. Not confirmed whether the interface has a way to restore one; none was found.
+
+**Containers.** Each workspace has its own tabs and its own active tab.
+
+**Archived and locked state.** A tab on an archived note opens it; one on a locked note shows a message.
+
+**Workspace folder.** The layout is mirrored to `.aquamarine/layout.json` in the workspace folder.
+
+**Publishing.** No interaction.
+
+**Extensions.** Extension views open in tabs and are named by the extension.
+
+**AI and MCP.** No interaction.
+
+**Notifications and webhooks.** A followed notification opens its route in the current tab ([notifications](notifications.md)).
+
+**Preferences.** "Start page", "Double-click opens in a new tab", "Double-click speed" and the saved `layout`.
+
+## Edge cases
+
+- Closing the only tab leaves Today, not the start page ([navigation](../foundations/navigation.md#edge-cases)).
+- A saved tab on a route that no longer exists opens Today in that tab.
+- Old routes in saved tabs are replaced when the tab is read: `inbox` becomes the task list filtered to the inbox, `projects` becomes Tasks, `report` and `notifications` become Today.
+- A layout saved with fewer or malformed parts is repaired when read: a default layout is filled in and the malformed parts are dropped.
+- When the saved active tab names a route and the app is launched without a route, the saved active tab opens.
+
+## Open questions and verification
+
+- **Looks unintended:** closing the only tab opens Today rather than the start page (also in [navigation](../foundations/navigation.md#open-questions-and-verification)).
+- **Not confirmed:** whether a tab can be restored after closing.
+- Kept tests: `clients/app/test/workspace.test.js` "opens, switches and closes tabs, reporting each change"; "saves a local tab's filter and view in the layout"; "opens the saved active tab when launched without a route"; "opens the other workspace's saved active tab after a switch and saves nothing into it"; "opens the saved active tab when the layout is already synced". `clients/app/test/layout.test.js` "opens and closes tabs, keeping one open"; "retargets an open tab with the same route and filter keys instead of adding one"; "resizes within limits and reorders tabs"; "fills in a default layout and drops malformed parts"; "reopens tabs saved on screens merged into Tasks and Today". The drop-onto-a-pane tests are listed by [panes and widgets](panes-and-widgets.md#open-questions-and-verification).
+
+Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

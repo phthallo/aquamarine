@@ -1,16 +1,26 @@
-import { createSignal, createEffect, createMemo, lazy, on, onCleanup, onMount, For, Show, Suspense } from "solid-js";
-import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, FileCode, FilePlus, FolderPlus, Globe, Link, Pencil, Plus, Rows3, Star } from "lucide-solid";
+import { createSignal, createEffect, createMemo, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
+import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, Ellipsis, FileCode, FilePlus, Folder, FolderPlus, Globe, Link, Pencil, Plus, Rows3, Star, Tag, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { Page, Routine } from "../types";
 import { TaskRow } from "./tasks";
+import { NoteProposal, PendingTasks } from "./ai_inline";
 import { Button } from "~/ui/button";
 import { attempt, note } from "../notify";
-import { fmtRelative } from "../format";
+import { fmtDate, fmtFullDate, fmtRelative, isoDate } from "../format";
+import { tagChipClass } from "../views/task_views";
 import { PageTree } from "./page_tree";
-import { render, properties, setProperties, outline, wordCount } from "../markdown";
+import { render, properties, setProperties, outline, wordCount, derivedFields } from "../markdown";
+import { aiNoteKind, suggestSource } from "./note_suggestions";
+import { noteDay } from "../suggestions";
+import { noteOverride, saveNoteOverride, saveSuggestAnyway, suggestAnyway, suggestionSaves } from "../suggest_setting";
+import { KINDS, noteContext, type Kind } from "../note_context";
+import { QUIET_BELOW } from "../suggest_policy";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuGroupLabel, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "~/ui/dropdown-menu";
+import { forgetDecision, noteDecisions } from "../suggest_decisions";
+import type { SuggestionVerdict } from "../types";
 import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
 import { openExternal } from "../platform";
 import { confirmArchive } from "./takedown";
@@ -70,7 +80,7 @@ export function pagesScreen(store: Store, nav: Nav): Screen {
   return mountScreen(() => <Pages store={store} nav={nav} />);
 }
 
-type PageNav = Pick<Nav, "page" | "newPage" | "replace" | "go" | "newTask" | "routine">;
+type PageNav = Pick<Nav, "page" | "newPage" | "replace" | "go" | "newTask" | "routine" | "task" | "ai">;
 
 const MODES = ["read", "edit", "source"] as const;
 type Mode = (typeof MODES)[number];
@@ -120,13 +130,19 @@ function PageEditor(props: PageViewProps) {
   const [state, setState] = createSignal("");
   const [loading, setLoading] = createSignal(!!props.id && page()?.body == null);
   let focusEditor: (() => void) | undefined;
+  let openSuggestion: (() => void) | null = null;
   let disposed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let saving: Promise<void> | null = null;
   let dirty = false;
+  // The body the unsaved edit started from. A body from elsewhere that
+  // arrives while editing is not shown, so it must not become the base.
+  let base: { body: string | undefined } | null = null;
   // Whether this editor made the page, so leaving it blank throws it away.
   let created = false;
   const blank = () => !body().trim() && ["", "untitled"].includes(title().trim().toLowerCase());
+  // While the AI proposes an edit, its diff stands in for the text.
+  const proposed = () => { const id = serverId(); return !!id && store().ai.proposals.some((a) => a.tool === "notes_update" && a.arguments.id === id); };
 
   // A body changed elsewhere (the workspace folder, another device) replaces
   // the one shown, unless there is an unsaved local edit.
@@ -134,6 +150,9 @@ function PageEditor(props: PageViewProps) {
     if (latest == null || latest === body() || state() === "Editing" || saving) return;
     setBody(latest);
   }, { defer: true }));
+
+  // The editor hides behind the diff, so an edit in progress is saved first.
+  createEffect(on(proposed, (now) => { if (now) flush(); }, { defer: true }));
 
   onMount(async () => {
     if (loading()) {
@@ -157,12 +176,14 @@ function PageEditor(props: PageViewProps) {
     if (saving) { dirty = true; return; }
     if (!serverId() && blank()) { setState(""); return; }
     const attrs = { title: title().trim() || "Untitled", body: body() };
+    const started = base?.body;
+    base = null;
     setState("Saving");
     saving = attempt(async () => {
       const id = serverId();
       if (id) {
         // A note this device cannot decrypt can still be renamed.
-        await props.store.updatePage(id, page()?.locked ? { title: attrs.title } : attrs);
+        await props.store.updatePage(id, page()?.locked ? { title: attrs.title } : attrs, { base: started });
       } else {
         const made = await props.store.createPage(attrs.title, attrs.body, props.parentId ?? null);
         created = true;
@@ -183,6 +204,7 @@ function PageEditor(props: PageViewProps) {
   }
 
   function changed() {
+    base ??= { body: page()?.body };
     setState("Editing");
     clearTimeout(timer);
     timer = setTimeout(save, 800);
@@ -257,6 +279,7 @@ function PageEditor(props: PageViewProps) {
       { label: "Edit mode", glyph: Pencil, aliases: ["write"], run: () => switchTo("edit") },
       { label: "Markdown source", glyph: FileCode, aliases: ["source mode", "raw"], run: () => switchTo("source") }
     ].filter((_, i) => MODES[i] !== mode());
+    if (mode() !== "read") modes.push({ label: "Open suggestion at cursor", glyph: Underline, keys: "Alt+Enter", aliases: ["suggestion", "underline"], run: () => openSuggestion?.() });
     const p = serverId() ? page() : undefined;
     if (!p) return modes;
     const live = !p.archived_at && p.publication?.live;
@@ -296,8 +319,10 @@ function PageEditor(props: PageViewProps) {
   // Closing or reloading the window runs no cleanup, so an edit still on
   // its timer goes to the outbox, which is kept on this device.
   window.addEventListener("pagehide", flush);
+  props.store.addEventListener("save-drafts", flush);
   onCleanup(() => {
     window.removeEventListener("pagehide", flush);
+    props.store.removeEventListener("save-drafts", flush);
     disposed = true;
     flush();
     if (!saving) discardIfBlank();
@@ -328,6 +353,7 @@ function PageEditor(props: PageViewProps) {
               <Show when={p().archived_at}>
                 <button type="button" aria-label="Restore" title="Restore" onClick={() => attempt(() => props.store.restorePage(p().id))}><ArchiveRestore size={14} /></button>
               </Show>
+              <Show when={!p().archived_at}><NoteMenu store={props.store} pageId={p().id} title={title()} body={body()} /></Show>
             </span>
           )}
         </Show>
@@ -340,7 +366,16 @@ function PageEditor(props: PageViewProps) {
       <Show when={page()?.locked}>
         <div class="empty">This note is end-to-end encrypted and this device has no key for it. Approve this device under Settings, Account key.</div>
       </Show>
-      <Show
+      <Show when={page() && store().conflictCopiesOf(page()!)[0]}>
+        {(copy) => (
+          <div class="conflict-notice" role="status">
+            <p><b>Conflict copy</b> Another device changed this note at the same time. Its version was kept as “{copy().title}”.</p>
+            <Button size="sm" variant="outline" onClick={() => { flush(); props.nav.page(copy().id); }}>Open conflict copy</Button>
+          </div>
+        )}
+      </Show>
+      <Show when={serverId()}>{(id) => <NoteProposal store={props.store} pageId={id()} body={body()} title={title()} />}</Show>
+      <Show when={!proposed()}><Show
         when={mode() !== "read" && !page()?.locked}
         fallback={
           <Reader store={props.store} body={body()} backlinks={backlinks()} onEdit={edit} openLink={openLink} />
@@ -348,14 +383,17 @@ function PageEditor(props: PageViewProps) {
       >
         <Editor
           store={props.store}
+          nav={props.nav}
+          title={title()}
           pageId={serverId()}
           source={mode() === "source"}
           body={body()}
           onBody={(next) => { setBody(next); changed(); }}
           onOpen={openLink}
           ref={(focus) => { focusEditor = focus; focusWhenReady(); }}
+          suggestRef={(open) => { openSuggestion = open; }}
         />
-      </Show>
+      </Show></Show>
       <Show when={page()}>{(p) => <LinkedRecords store={props.store} nav={props.nav} pageId={p().id} />}</Show>
       <footer class="doc-status">
         <span>{wordCount(body())} words</span>
@@ -366,13 +404,83 @@ function PageEditor(props: PageViewProps) {
   );
 }
 
+// The note's … menu: how suggestions while writing behave in this note,
+// over the per-kind choices in Settings.
+function NoteMenu(props: { store: Store; pageId: string; title: string; body: string }) {
+  const value = () => (suggestionSaves(), noteOverride(props.store, props.pageId) ?? "default");
+  const anyway = () => (suggestionSaves(), suggestAnyway(props.store, props.pageId));
+  // Read when the menu opens, not on every keystroke. The model's reading,
+  // when it has answered for this note, comes first.
+  const reason = () => {
+    const model = aiNoteKind(props.pageId);
+    if (model) return `Looks like ${model}, so only your own tasks and events are suggested here.`;
+    const kind = noteContext({ title: props.title, body: props.body, today: isoDate(new Date()) }).kind;
+    if (!kind) return null;
+    const k: Kind = KINDS[kind];
+    const so = (k.score ?? 0) >= QUIET_BELOW ? "tasks and events are only suggested here, never added on their own" : k.dated ? "only dated plans are suggested here" : "tasks and events aren't suggested here";
+    return `Looks like ${k.label}, so ${so}.`;
+  };
+  // The newest decisions this device can read.
+  const decisions = noteDecisions(props.store, props.pageId);
+  const history = () => decisions().filter((d) => d.data?.text).slice(0, 12);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger as="button" type="button" aria-label="Note options" title="Note options"><Ellipsis size={14} /></DropdownMenuTrigger>
+      <DropdownMenuContent>
+        <DropdownMenuGroup>
+          <DropdownMenuGroupLabel>Suggestions in this note</DropdownMenuGroupLabel>
+          <DropdownMenuRadioGroup value={value()} onChange={(v: string) => saveNoteOverride(props.store, props.pageId, v === "suggest" || v === "off" ? v : null)}>
+            <DropdownMenuRadioItem value="default">As in Settings</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="suggest">Suggest only, never automatic</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="off">Off</DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+          <Show when={value() !== "off" && reason()}>{(text) => (
+            <>
+              <p class="max-w-64 px-2 py-1.5 text-xs text-muted-foreground">{text()}</p>
+              <DropdownMenuCheckboxItem checked={anyway()} onChange={(on: boolean) => saveSuggestAnyway(props.store, props.pageId, on)}>Suggest anyway</DropdownMenuCheckboxItem>
+            </>
+          )}</Show>
+        </DropdownMenuGroup>
+        <Show when={history().length}>
+          <DropdownMenuSeparator />
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>Suggestion history</DropdownMenuSubTrigger>
+            <DropdownMenuSubContent class="max-w-72">
+              <For each={history()}>{(d) => (
+                <Show
+                  when={d.decision === "dismissed"}
+                  fallback={<p class="truncate px-2 py-1.5 text-sm"><span class="text-muted-foreground">{VERDICT[d.decision]}</span> {d.data?.text}</p>}
+                >
+                  <DropdownMenuItem onSelect={() => forgetDecision(props.store, props.pageId, d.id)} title="Show this suggestion again">
+                    <span class="truncate"><span class="text-muted-foreground">Dismissed</span> {d.data?.text}</span>
+                    <DropdownMenuShortcut>Show again</DropdownMenuShortcut>
+                  </DropdownMenuItem>
+                </Show>
+              )}</For>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        </Show>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+const VERDICT: Record<SuggestionVerdict, string> = { accepted: "Added", dismissed: "Dismissed", auto: "Added automatically", kept: "Kept", undone: "Undone" };
+
 // Edit and source modes: the frontmatter fields above the editor. Tags,
 // category and date live in the frontmatter, so an edit in either place
 // shows in the other.
-function Editor(props: { store: Store; pageId: string | null; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string }) => void; ref: (focus: () => void) => void }) {
+function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; title: string; pageId: string | null; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string }) => void; ref: (focus: () => void) => void; suggestRef: (openAtCaret: () => void) => void }) {
   const store = useStore(props.store);
   const linkTarget = createMemo(() => store().linkResolver());
   const host = hostFor(props.store);
+  const suggest = suggestSource(props.store, props.nav, {
+    pageId: () => props.pageId,
+    self: () => [props.title, ...derivedFields(props.body).aliases],
+    anchor: () => noteDay(props.title, derivedFields(props.body).date),
+    note: () => ({ title: props.title, body: props.body }),
+    open: props.onOpen
+  });
   const references: ReferenceSource = {
     claims: () => [...CORE_CLAIMS, ...(host?.references() ?? [])],
     find: async (claim, query) => {
@@ -402,26 +510,40 @@ function Editor(props: { store: Store; pageId: string | null; source: boolean; b
   }
   return (
     <>
-      <div class="props-editor">
-        <TagsField store={props.store} prefix="page" value={tags()} onInput={(v) => { setTags(v); setProps({ tags: splitTags(v) }); }} />
-        <CategoryField store={props.store} prefix="page" value={category()} onInput={(v) => { setCategory(v); setProps({ category: v.trim() }); }} />
-        <DateField prefix="page" value={date()} onInput={(v) => { setDate(v); setProps({ date: v }); }} />
+      <div class="props-editor" classList={{ empty: !tags() && !category() && !date() }}>
+        <TagsField store={props.store} prefix="page" icon={<Tag />} placeholder="Add tags" value={tags()} onInput={(v) => { setTags(v); setProps({ tags: splitTags(v) }); }} />
+        <CategoryField store={props.store} prefix="page" icon={<Folder />} placeholder="Category" value={category()} onInput={(v) => { setCategory(v); setProps({ category: v.trim() }); }} />
+        <DateField prefix="page" icon={<CalendarDays />} placeholder="Date" shown={propDate(date())} value={date()} onInput={(v) => { setDate(v); setProps({ date: v }); }} />
       </div>
       <Suspense>
         <Show
           when={props.source}
-          fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => linkTarget()(t) != null} onOpen={props.onOpen} references={references} ref={props.ref} />}
+          fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => linkTarget()(t) != null} onOpen={props.onOpen} references={references} suggest={suggest} suggestRef={props.suggestRef} ref={props.ref} />}
         >
-          <SourceEditor body={props.body} onBody={typed} references={references} ref={props.ref} />
+          <SourceEditor body={props.body} onBody={typed} references={references} suggest={suggest} suggestRef={props.suggestRef} ref={props.ref} />
         </Show>
       </Suspense>
     </>
   );
 }
 
+const PROPERTY_ICONS: Record<string, [string, () => JSX.Element]> = {
+  tags: ["Tags", () => <Tag />],
+  category: ["Category", () => <Folder />],
+  date: ["Date", () => <CalendarDays />]
+};
+
+// A frontmatter date as the app shows dates elsewhere; any other text as written.
+function propDate(value: string) {
+  const ymd = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!ymd) return value;
+  const d = new Date(+ymd[1], +ymd[2] - 1, +ymd[3]);
+  return d.getFullYear() === new Date().getFullYear() ? fmtDate(d) : fmtFullDate(d);
+}
+
 function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: () => void; openLink: (link: { wiki?: string; href?: string; text?: string }) => void }) {
   const store = useStore(props.store);
-  const props_ = () => Object.entries(properties(props.body));
+  const props_ = () => Object.entries(properties(props.body)).filter(([, v]) => v.trim());
   const html = () => { const target = store().linkResolver(); return render(props.body, { exists: (t: string) => target(t) != null }); };
   const heads = () => outline(props.body) as { level: number; text: string }[];
   let prose: HTMLDivElement | undefined;
@@ -454,7 +576,21 @@ function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: 
   return (
     <>
       <Show when={props_().length}>
-        <dl class="properties"><For each={props_()}>{([k, v]) => <><dt>{k}</dt><dd>{v}</dd></>}</For></dl>
+        <dl class="properties">
+          <For each={props_()}>{([k, v]) => {
+            const known = PROPERTY_ICONS[k];
+            return (
+              <div>
+                <dt title={known?.[0]}>{known ? <>{known[1]()}<span class="sr-only">{known[0]}</span></> : k}</dt>
+                <dd>
+                  {k === "tags"
+                    ? <For each={splitTags(v)}>{(t) => <span class={tagChipClass(store().tagColors[t])} data-tag-menu={t}>{t}</span>}</For>
+                    : k === "date" ? propDate(v) : v}
+                </dd>
+              </div>
+            );
+          }}</For>
+        </dl>
       </Show>
       <Show when={props.body.trim()} fallback={<div class="empty-body" onClick={props.onEdit}>Empty page. Click to write.</div>}>
         <div class="prose" innerHTML={html()} onClick={click} ref={prose} />
@@ -490,6 +626,7 @@ function LinkedRecords(props: { store: Store; nav: PageNav; pageId: string }) {
         <h2>Tasks<Show when={tasks().length}><span class="count">{tasks().length}</span></Show></h2>
         <Button size="sm" variant="ghost" onClick={() => props.nav.newTask({ page_id: props.pageId })}><Plus size={14} />Add task</Button>
       </header>
+      <PendingTasks store={props.store} bulkKey={`page:${props.pageId}`} where={(t) => t.page_id === props.pageId && !t.parent_id} />
       <For each={tasks()}>{(t) => <TaskRow store={props.store} task={t} showDue />}</For>
       <Show when={projects().length || routines().length}>
         <div class="linked-chips">

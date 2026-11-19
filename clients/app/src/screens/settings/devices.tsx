@@ -6,14 +6,15 @@ import { attempt } from "../../notify";
 import { fmtDate, fmtRelative } from "../../format";
 import { CORE, keysFor } from "../../collection_keys";
 import { confirm } from "../confirm";
-import { Row } from "./row";
+import { LoadState, Row, useLoad } from "./row";
 
 const EXPIRY_DAYS = [7, 30, 90, 365];
 
 // Device tokens and browser sessions of the signed-in identity. A new
 // token is shown once, right after it is made.
 export function Devices(props: { store: Store }) {
-  const [devices, setDevices] = createSignal<Device[]>([]);
+  const { value: list, setValue: setDevices, error, load } = useLoad(() => props.store.api.devices());
+  const devices = (): Device[] => list() || [];
   const [name, setName] = createSignal("");
   const [token, setToken] = createSignal<string | null>(null);
   const [changes, setChanges] = createSignal<AiAction[]>([]);
@@ -24,12 +25,11 @@ export function Devices(props: { store: Store }) {
   const [days, setDays] = createSignal(30);
   const api = () => props.store.api;
   const keys = () => keysFor(props.store);
-  const load = () => attempt(async () => setDevices(await api().devices()));
   const loadChanges = () => attempt(async () => setChanges(await api().mcpChanges()));
   const loadKeys = async () => {
     try { await keys().ready(true); setEncrypted(keys().encryptedCollections().filter(([e, c]) => keys().holds(e, c))); } catch { setEncrypted([]); }
   };
-  onMount(() => { load(); loadChanges(); loadKeys(); });
+  onMount(() => { loadChanges(); loadKeys(); });
 
   async function undo(change: AiAction) {
     const ok = await attempt(async () => {
@@ -112,26 +112,27 @@ export function Devices(props: { store: Store }) {
           <div class="token">{token()}</div>
         </Row>
       </Show>
+      <Show when={!list()}><LoadState error={error()} retry={load} /></Show>
       <For each={apps()}>{(d) => (
         <Row label={label(d)} hint={meta(d)}>
           <div class="row">
             <Show when={!d.current && d.carries_keys && d.collection_keys?.length && keys().desktop}>
               <Button size="sm" variant="destructive" onClick={() => revokeAndRekey(d)}>Revoke and re-key</Button>
             </Show>
-            <Show when={!d.current}><Button size="sm" variant="destructive" onClick={() => signOut(d)}>Sign out</Button></Show>
+            <Show when={!d.current}><Button size="sm" variant="outline" onClick={() => signOut(d)}>Sign out</Button></Show>
           </div>
         </Row>
       )}</For>
       <Row label="New device token" hint="For another desktop, a phone or the browser extension.">
         <form class="row" onSubmit={add}>
-          <input type="text" value={name()} placeholder="Device name" maxLength={60} onInput={(e) => setName(e.currentTarget.value)} />
+          <input type="text" value={name()} placeholder="Device name" aria-label="Device name" maxLength={60} onInput={(e) => setName(e.currentTarget.value)} />
           <Button size="sm" type="submit">Create</Button>
         </form>
       </Row>
       <Show when={encrypted().length && keys().desktop}>
         <Row label="New MCP token with keys" hint="Reads only the end-to-end encrypted collections you choose. Sent only in the Authorization header." block>
-          <form style={{ display: "flex", "flex-direction": "column", gap: "6px" }} onSubmit={addKeyToken}>
-            <input type="text" value={keyName()} placeholder="Client name" maxLength={60} onInput={(e) => setKeyName(e.currentTarget.value)} />
+          <form class="stack tight" onSubmit={addKeyToken}>
+            <input type="text" value={keyName()} placeholder="Client name" aria-label="Client name" maxLength={60} onInput={(e) => setKeyName(e.currentTarget.value)} />
             <For each={encrypted()}>{([ext, c]) => (
               <label class="row">
                 <input type="checkbox" checked={chosen().includes(`${ext}/${c}`)}
@@ -150,7 +151,7 @@ export function Devices(props: { store: Store }) {
         </Row>
       </Show>
       <Show when={changes().length}>
-        <h2 style={{ "margin-top": "16px" }}>Changes from MCP clients</h2>
+        <h2 class="spaced">Changes from MCP clients</h2>
         <For each={changes()}>{(c) => (
           <Row label={c.summary} hint={`${c.client}, ${fmtRelative(c.created_at)}`}>
             <Show when={c.undoable} fallback={<span class="hint">{c.status === "undone" ? "Undone" : ""}</span>}>
@@ -160,7 +161,7 @@ export function Devices(props: { store: Store }) {
         )}</For>
       </Show>
       <Show when={browsers().length}>
-        <h2 style={{ "margin-top": "16px" }}>Browsers</h2>
+        <h2 class="spaced">Browsers</h2>
         <For each={browsers()}>{(d) => (
           <Row label={label(d)} hint={meta(d)}>
             <Show when={!d.current}><Button size="sm" variant="outline" onClick={() => signOut(d)}>Sign out</Button></Show>

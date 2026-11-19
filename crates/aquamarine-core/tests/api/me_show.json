@@ -1,0 +1,74 @@
+{
+  "method": "GET",
+  "path": "/me",
+  "status": 200,
+  "request": null,
+  "response": {
+    "user": {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "Kim",
+      "email_address": "kim@example.com",
+      "ai_enabled": true
+    },
+    "account": {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "name": "Kim's workspace",
+      "onboarded": true,
+      "preferences": {
+        "theme": "system",
+        "accent": "blue",
+        "font": "sans",
+        "density": "comfortable",
+        "panels": "flush",
+        "widget_placement": "panes",
+        "start_page": "today",
+        "task_view": "list",
+        "timezone": "UTC",
+        "week_start": "monday",
+        "time_format": "24h",
+        "date_format": "day_month",
+        "work_start": "09:00",
+        "work_end": "17:00",
+        "work_days": [
+          "monday",
+          "tuesday",
+          "wednesday",
+          "thursday",
+          "friday"
+        ],
+        "focus_minutes": 25,
+        "break_minutes": 5,
+        "default_task_minutes": 30,
+        "inbox_zero_required": false,
+        "daily_report_email": false,
+        "weekly_report_email": true,
+        "routine_reminders": true,
+        "routine_halfway_cue": true,
+        "sync_interval_minutes": 15,
+        "double_click_new_tab": true,
+        "double_click_ms": 225,
+        "custom_css": "",
+        "custom_css_in_extensions": false,
+        "ai_enabled": true,
+        "ai_model": "claude-sonnet-4-5",
+        "task_filter": {},
+        "layout": {},
+        "today_dashboard": {},
+        "theme_tokens": {},
+        "theme_style": "",
+        "themes": {}
+      }
+    },
+    "accounts": [
+      {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "name": "Kim's workspace"
+      }
+    ],
+    "invitations": [],
+    "cursor": 102,
+    "tag_colors": {
+      "garden": "green"
+    }
+  }
+}

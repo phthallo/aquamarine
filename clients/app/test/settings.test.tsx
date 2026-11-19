@@ -6,6 +6,8 @@ import { settingsScreen, SETTINGS_TABS, onThemeTab } from "../src/screens/settin
 import { PREFERENCE_GROUPS } from "../src/preference_fields.js";
 import { PRESETS, exportTheme, snapshot } from "../src/theme";
 import { saveFile } from "../src/platform.js";
+import { render } from "solid-js/web";
+import { CalendarSources } from "../src/screens/settings/connections";
 
 vi.mock("../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, saveFile: vi.fn(async () => true) }));
 
@@ -56,8 +58,14 @@ describe("settings", () => {
 
   it("saves a change as soon as it is made", async () => {
     const { store, el, show } = await open({ work_days: ["monday"], focus_minutes: 25, routine_reminders: true }, "workday");
-    change(el.querySelector<HTMLInputElement>('input[type="number"]')!, { value: "40" });
+    const focus = el.querySelector<HTMLInputElement>('input[type="number"]')!;
+    change(focus, { value: "40" });
     expect(store.preferences.focus_minutes).toBe(40);
+    change(focus, { value: "999" });
+    expect(store.preferences.focus_minutes).toBe(240);
+    change(focus, { value: "" });
+    expect(store.preferences.focus_minutes).toBe(240);
+    expect(focus.value).toBe("240");
 
     const tuesday = [...el.querySelectorAll(".checks label")].find((l) => l.textContent === "Tue")!.querySelector("input")!;
     change(tuesday, { checked: true });
@@ -152,5 +160,34 @@ describe("settings", () => {
     await answer("Import");
     expect(store.preferences.custom_css).toBe(styled.custom_css);
     expect(store.preferences.theme).toBe("dark");
+  });
+});
+
+describe("calendar sources", () => {
+  it("lists the calendar providers and syncs a connected one, then re-reads the list and the calendar", async () => {
+    const connection = { status: "connected", connected: true, team_name: null, last_synced_at: null, last_error: null, settings: {} };
+    const server = fakeServer({ connections: [
+      { provider: "google_calendar", name: "Google Calendar", summary: "", configured: true, settings: [], connection },
+      { provider: "outlook_calendar", name: "Outlook Calendar", summary: "", configured: false, settings: [], connection: null },
+      { provider: "github", name: "GitHub", summary: "", configured: true, settings: [], connection }
+    ] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    const el = document.body.appendChild(document.createElement("div"));
+    const onSynced = vi.fn();
+    const dispose = render(() => <CalendarSources store={store} onSynced={onSynced} />, el);
+    await tick();
+    expect(el.textContent).toContain("Google Calendar");
+    expect(el.textContent).toContain("Not set up on this server");
+    expect(el.textContent).not.toContain("GitHub");
+    const sync = [...el.querySelectorAll("button")].filter((b) => b.textContent === "Sync now");
+    expect(sync).toHaveLength(1);
+
+    sync[0].click();
+    await tick(); await tick();
+    expect(server.state.requests.filter((r) => r.path.startsWith("/settings/connections")).map((r) => `${r.method} ${r.path}`))
+      .toEqual(["GET /settings/connections", "POST /settings/connections/google_calendar/sync", "GET /settings/connections"]);
+    expect(onSynced).toHaveBeenCalledOnce();
+    dispose();
+    el.remove();
   });
 });

@@ -1,0 +1,26 @@
+{
+  "method": "POST",
+  "path": "/notifications/read_all",
+  "status": 200,
+  "request": {},
+  "response": [
+    {
+      "id": "00000000-0000-4000-8000-000000000044",
+      "kind": "daily_report",
+      "title": "Your day",
+      "body": "3 tasks done",
+      "path": null,
+      "read_at": "2026-11-12T00:00:00.000Z",
+      "created_at": "2026-11-12T00:00:00.000Z"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000045",
+      "kind": "task_due",
+      "title": "Plant tomatoes is due",
+      "body": null,
+      "path": "/tasks",
+      "read_at": "2026-11-12T00:00:00.000Z",
+      "created_at": "2026-11-12T00:00:00.000Z"
+    }
+  ]
+}

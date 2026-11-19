@@ -1,0 +1,27 @@
+{
+  "method": "POST",
+  "path": "/collection_keys/countersign",
+  "status": 200,
+  "request": {
+    "signatures": [
+      {
+        "id": "00000000-0000-4000-8000-000000000076",
+        "signature": "fake-signature"
+      }
+    ]
+  },
+  "response": [
+    {
+      "id": "00000000-0000-4000-8000-000000000076",
+      "session_id": null,
+      "identity_key_id": "00000000-0000-4000-8000-000000000007",
+      "extension_id": "recipes",
+      "collection": "recipes",
+      "key_version": 1,
+      "ephemeral_public_key": "fake-ephemeral-public-key",
+      "wrapped_key": "fake-wrapped-key",
+      "signer_id": "00000000-0000-4000-8000-000000000007",
+      "signature": "fake-signature"
+    }
+  ]
+}

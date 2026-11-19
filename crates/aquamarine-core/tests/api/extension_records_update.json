@@ -1,0 +1,23 @@
+{
+  "method": "PATCH",
+  "path": "/extensions/people/records/people/00000000-0000-4000-8000-000000000013",
+  "status": 200,
+  "request": {
+    "data": {
+      "nickname": "L"
+    }
+  },
+  "response": {
+    "id": "00000000-0000-4000-8000-000000000013",
+    "extension_id": "people",
+    "collection": "people",
+    "created_at": "2026-11-12T00:00:00.000Z",
+    "updated_at": "2026-11-12T00:00:00.000Z",
+    "tags": [],
+    "data": {
+      "name": "Lee",
+      "birthday": "--04-12",
+      "nickname": "L"
+    }
+  }
+}

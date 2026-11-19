@@ -1,0 +1,13 @@
+# cargo audit: run by the audit job in .github/workflows/ci.yml. Keep in step
+# with the [advisories] ignore list in deny.toml.
+
+[advisories]
+ignore = [
+  # rsa via webauthn-rs-core: no release builds on rsa 0.10.0, and the server only verifies RSA signatures with public keys.
+  "RUSTSEC-2023-0071",
+  # libsqlite3-sys via sqlx-sqlite: in Cargo.lock only, sqlx is built with postgres alone.
+  "RUSTSEC-2026-0459",
+  # chrono and chrono-tz: unmaintained with no known vulnerability, and no maintained drop-in replacement.
+  "RUSTSEC-2026-0543",
+  "RUSTSEC-2026-0555",
+]

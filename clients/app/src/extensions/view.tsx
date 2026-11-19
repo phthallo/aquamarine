@@ -17,6 +17,9 @@ import { PAGE_ID, fillHostParts, prepareHtml, suggestions } from "./enhance";
 import { connectFrame, type Frame } from "./frame_host";
 import { useTileSize } from "../ui/responsive";
 import { openRecord } from "../screens/open_reference";
+import { ExtensionProposals } from "../screens/ai_inline";
+import { tagRoute } from "../screens/tag";
+import { tagName } from "../collection_keys";
 
 const PURIFY = {
   FORBID_TAGS: ["img", "picture", "source", "video", "audio", "iframe", "object", "embed", "svg", "math", "link", "style", "meta", "base"],
@@ -24,7 +27,7 @@ const PURIFY = {
   ADD_ATTR: [
     "data-command", "data-action", "data-value", "data-go", "data-url", "data-note", "data-key",
     "data-confirm", "data-confirm-body", "data-confirm-label", "data-picker", "data-reorder", "data-chart", "data-points",
-    "data-icon", "data-icon-only", "data-collapse", "data-mentions", "data-empty", "data-image", "data-image-size", "data-alt", "data-image-input", "data-ref"
+    "data-icon", "data-icon-only", "data-collapse", "data-mentions", "data-empty", "data-image", "data-image-size", "data-alt", "data-image-input", "data-ref", "data-tag"
   ],
   ALLOW_DATA_ATTR: false
 };
@@ -107,6 +110,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         },
         suggest: (kind, text, exclude) => suggestions(props.store, kind, text, exclude),
         ref: (extensionId, recordId) => openRecord(props.store, props.nav, extensionId, recordId),
+        tag: (name) => props.nav.go(tagRoute(tagName(name))),
         height: (px) => { if (frame) frame.el.style.height = `${px}px`; }
       });
     }
@@ -162,6 +166,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     <div ref={body} class="ext-view-body" aria-busy={busy() ? "true" : undefined}>
       <Show when={error()}><div class="ext-error" role="alert">{error()}</div></Show>
       <Show when={entry()} fallback={<p class="empty">This tab's extension is not running. Turn it on in Settings → Extensions.</p>}>
+        <ExtensionProposals store={props.store} extensionId={props.extensionId} />
         <Show when={html() === null}><p class="empty">Loading</p></Show>
         <div ref={(el) => { slot = el; if (frame && frame.el.parentElement !== el) el.append(frame.el); }} class="ext-frame-slot" />
       </Show>

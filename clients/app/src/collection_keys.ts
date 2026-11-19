@@ -16,6 +16,8 @@ export interface StoredRecord {
   collection: string;
   created_at: string;
   updated_at: string;
+  // Workspace tag names, never sealed.
+  tags?: string[];
   data?: Record<string, unknown>;
   ciphertext?: string;
   key_version?: number;
@@ -207,6 +209,10 @@ export class CollectionKeys {
     }
   }
 
+  // Whether the encrypted collections are known yet; until then version()
+  // is null for every collection.
+  get loaded() { return this.installs != null; }
+
   // Encryption cannot be turned off, so a collection this device once saw
   // encrypted stays encrypted here even when the server stops saying so:
   // otherwise a compromised server could have the app send plain text.
@@ -289,6 +295,15 @@ export class CollectionKeys {
     }
   }
 
+  private async readAttached(): Promise<StoredRecord[]> {
+    const rows: StoredRecord[] = [];
+    for (let offset = 0; ; offset += PAGE) {
+      const page = await this.api.get<StoredRecord[]>(`/extensions/${CORE}/encryption/pages/attached`, { limit: String(PAGE), offset: String(offset) });
+      rows.push(...page);
+      if (page.length < PAGE) return rows;
+    }
+  }
+
   private async index() { return this.api.get<KeyIndex>("/collection_keys"); }
 
   private async ensureApproved() {
@@ -314,9 +329,15 @@ export class CollectionKeys {
       ...(index.member_tokens ?? []).filter((t) => holds(t.collection_keys))
         .map((t) => ({ id: null, public_key: t.public_key, certificate: t.certificate, signer_id: t.signer_id }))
     ];
-    const records = (await this.readAll(this.api, extensionId, collection)).map((r) => ({ id: r.id, updated_at: r.updated_at, data: r.data, ciphertext: r.ciphertext, key_version: r.key_version }));
-    const { uncertified_tokens: left, ...body } = await this.backend.rekey({ accountId: this.accountId(), extensionId, collection, currentVersion: current, records, people, tokens });
-    await this.api.put(`/extensions/${extensionId}/encryption/${collection}`, { ...body, revoke_session_ids: revoke });
+    const row = (r: StoredRecord) => ({ id: r.id, updated_at: r.updated_at, data: r.data, ciphertext: r.ciphertext, key_version: r.key_version });
+    const records = (await this.readAll(this.api, extensionId, collection)).map(row);
+    // Suggestion decisions and note answers are sealed under the pages key
+    // too, and move with the pages.
+    const attached = extensionId === CORE && collection === "pages" ? (await this.readAttached()).map(row) : [];
+    const { uncertified_tokens: left, ...body } = await this.backend.rekey({ accountId: this.accountId(), extensionId, collection, currentVersion: current, records: [...records, ...attached], people, tokens });
+    const isAttached = new Set(attached.map((r) => r.id));
+    const sealed = { ...body, records: body.records.filter((r) => !isAttached.has(r.id)), ...(attached.length ? { attached: body.records.filter((r) => isAttached.has(r.id)) } : {}) };
+    await this.api.put(`/extensions/${extensionId}/encryption/${collection}`, { ...sealed, revoke_session_ids: revoke });
     await this.ready(true);
     if (left.length) note(`${left.length === 1 ? "A token" : `${left.length} tokens`} made before token signatures did not get the new key for ${collection}. Make ${left.length === 1 ? "it" : "them"} again in Settings to keep using ${collection} there.`);
   }
@@ -423,15 +444,22 @@ export class CollectionKeys {
 }
 
 // Record search for a collection the server cannot read, matching
-// ExtensionRecord.search: `query` matches any text case-insensitively,
-// `filter` keeps records whose data contains it.
-export function search(rows: StoredRecord[], { query, filter, limit, offset }: { query?: string; filter?: unknown; limit?: number; offset?: number }) {
+// ExtensionRecord.search: `query` matches any text or tag case-insensitively,
+// `filter` keeps records whose data contains it, `tag` those with that tag.
+export function search(rows: StoredRecord[], { query, filter, tag, limit, offset }: { query?: string; filter?: unknown; tag?: string; limit?: number; offset?: number }) {
   const needle = query?.trim().toLowerCase();
+  const wanted = tag == null ? "" : tagName(tag);
   let out = rows;
+  if (wanted) out = out.filter((r) => (r.tags ?? []).includes(wanted));
   if (filter != null) out = out.filter((r) => contains(r.data, filter));
-  if (needle) out = out.filter((r) => values(r.data).some((v) => v.toLowerCase().includes(needle)));
+  if (needle) out = out.filter((r) => [...(r.tags ?? []), ...values(r.data)].some((v) => v.toLowerCase().includes(needle)));
   const skip = Math.min(Math.max(Math.trunc(offset || 0), 0), 5000);
   return out.slice(skip, skip + Math.min(Math.max(Math.trunc(limit ?? 500), 1), 500));
+}
+
+// Tag's `normalizes :name`.
+export function tagName(name: string) {
+  return name.trim().toLowerCase().replace(/ /g, "-");
 }
 
 function values(node: unknown): string[] {
@@ -457,6 +485,11 @@ export function keysFor(owner: KeyOwner) {
     KEYCHAINS.set(owner, keys);
   }
   return keys;
+}
+
+// The owner's keys if anything has asked for them yet; none means none are loaded.
+export function loadedKeys(owner: object) {
+  return KEYCHAINS.get(owner);
 }
 
 export function forgetKeys(owner: object) {

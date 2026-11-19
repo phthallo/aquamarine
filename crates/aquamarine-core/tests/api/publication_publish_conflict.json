@@ -1,0 +1,25 @@
+{
+  "method": "PUT",
+  "path": "/pages/00000000-0000-4000-8000-000000000025/publication",
+  "status": 409,
+  "request": {
+    "confirm": false
+  },
+  "response": {
+    "error": "Some links will not work for visitors.",
+    "items": [
+      {
+        "kind": "link",
+        "title": "Ideas",
+        "reason": "expires_first",
+        "blocking": true
+      },
+      {
+        "kind": "link",
+        "title": "people/00000000-0000-4000-8000-000000000013",
+        "reason": "missing",
+        "blocking": true
+      }
+    ]
+  }
+}

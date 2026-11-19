@@ -1,0 +1,775 @@
+{
+  "today": "2026-11-16",
+  "people": [
+    {"name": "Alice Nguyen", "aliases": ["Al"]},
+    {"name": "Bob Carter", "aliases": []},
+    {"name": "Jenny Park", "aliases": []},
+    {"name": "Gary Liu", "aliases": []},
+    {"name": "Sam Rivera", "aliases": []},
+    {"name": "Dr. Patel", "aliases": []}
+  ],
+  "rules": {
+    "relative_days": "Today is Monday 2026-11-16. Bare weekday ('friday', 'this friday', 'fri') = nearest upcoming = 2026-11-20. 'next friday' = the following week = 2026-11-27. Under a 'Next week:' lead-in a bare weekday means that weekday of next week. 'eow' = Friday of the relevant week. 'end of month' = 2026-11-30. In a daily note titled YYYY-MM-DD, that date is the anchor for 'tomorrow', bare weekdays and undated items.",
+    "task_vs_event": "Event = a thing that happens at a clock time ('at 3', '2:30', 'noon'), or an appointment or occasion (dentist, doctor, appt, class, flight, exam, party, dinner reservation), which is all-day without a time. Meeting, seeing or catching up with someone on a day with no clock time is a task due that day, with the person in people. Task = something to do whenever, with optional do-by day (call X friday with no time, pay, buy, send, book, renew, finish, fix). Booking/arranging an appointment is a task. Action items listed under an Action items heading or marked AI/Action are tasks even when owned by someone else (people lists the owner). Other people's to-dos outside such a list are none.",
+    "none": "Past tense/done, strikethrough, checked boxes, cancellations, questions and musings, someday-maybe, quotes, fiction/study content, code and test-case content, recipe instructions, historical dates, other people's schedules/availability, pasted marketing text, vague catch-ups with no commitment.",
+    "fields": "Task entries carry title and due (null if no date). Event entries carry title, start (YYYY-MM-DD for all-day, else YYYY-MM-DDTHH:MM) and end (null if none given). person-link entries put the canonical name in title and in people. entry-link entries put the linked entry (Banana bread, The Great Gatsby) in title. A line may have several entries (e.g. an event plus a person-link). Recurring events give the first occurrence as start and mention recurrence in why."
+  },
+  "notes": [
+    {
+      "id": "owner-next-week",
+      "source": "typed",
+      "title": null,
+      "body": "next week i need to:\n\n- call the landlord on friday\n- pay rent\n",
+      "expect": [
+        {"line": "call the landlord on friday", "kind": "task", "title": "Call the landlord", "due": "2026-11-27", "why": "no time given so task; 'next week' lead-in makes friday = 2026-11-27"},
+        {"line": "pay rent", "kind": "task", "title": "Pay rent", "due": null, "why": "plain to-do; lead-in only says next week, no day"}
+      ]
+    },
+    {
+      "id": "owner-meet-alice",
+      "source": "typed",
+      "title": null,
+      "body": "meet with alice on friday",
+      "expect": [
+        {"line": "meet with alice on friday", "kind": "task", "title": "Meet with Alice", "due": "2026-11-20", "people": ["Alice Nguyen"], "why": "meeting a person on a day with no clock time is a task due that day (owner)"},
+        {"line": "alice", "kind": "person-link", "title": "Alice Nguyen", "people": ["Alice Nguyen"], "why": "lowercase mention of a known person"}
+      ]
+    },
+    {
+      "id": "owner-list",
+      "source": "typed",
+      "title": null,
+      "body": "- call the landlord\n- mail something to jenny\n- finish the workshop\n- lab 4001 homework\n- call gary\n- finish the report by december 4th",
+      "expect": [
+        {"line": "call the landlord", "kind": "task", "title": "Call the landlord", "due": null, "why": "to-do, no day"},
+        {"line": "mail something to jenny", "kind": "task", "title": "Mail something to Jenny", "due": null, "people": ["Jenny Park"], "why": "to-do mentioning a person"},
+        {"line": "jenny", "kind": "person-link", "title": "Jenny Park", "people": ["Jenny Park"], "why": "known person"},
+        {"line": "finish the workshop", "kind": "task", "title": "Finish the workshop", "due": null, "why": "to-do"},
+        {"line": "lab 4001 homework", "kind": "task", "title": "Lab 4001 homework", "due": null, "why": "noun-phrase fragment in a to-do list is still a task"},
+        {"line": "call gary", "kind": "task", "title": "Call Gary", "due": null, "people": ["Gary Liu"], "why": "call with no time is a task"},
+        {"line": "gary", "kind": "person-link", "title": "Gary Liu", "people": ["Gary Liu"], "why": "known person"},
+        {"line": "finish the report by december 4th", "kind": "task", "title": "Finish the report", "due": "2026-12-04", "why": "by-date deadline"}
+      ]
+    },
+    {
+      "id": "formatted-weekly-headings",
+      "source": "formatted",
+      "title": "Week of Nov 16",
+      "body": "# Week of Nov 16\n\n## Monday\n- [ ] Send invoice to Bob\n- [x] Pay rent\n- Standup 9:30am\n\n## Tuesday\n- Dentist 2:30pm\n  - bring insurance card\n  - book follow-up with Dr. Patel\n\n## Friday\n- **Dec 4**: report due\n- Dinner with Alice 7pm\n",
+      "expect": [
+        {"line": "Send invoice to Bob", "kind": "task", "title": "Send invoice to Bob", "due": "2026-11-16", "people": ["Bob Carter"], "why": "heading ## Monday gives the day (this week, today)"},
+        {"line": "Bob", "kind": "person-link", "title": "Bob Carter", "people": ["Bob Carter"], "why": "known person"},
+        {"line": "- [x] Pay rent", "kind": "none", "why": "checked box = done"},
+        {"line": "Standup 9:30am", "kind": "event", "title": "Standup", "start": "2026-11-16T09:30", "end": null, "why": "timed event under Monday heading"},
+        {"line": "Dentist 2:30pm", "kind": "event", "title": "Dentist", "start": "2026-11-17T14:30", "end": null, "why": "appointment; day from ## Tuesday"},
+        {"line": "bring insurance card", "kind": "task", "title": "Bring insurance card", "due": "2026-11-17", "why": "nested bullet inherits Tuesday from heading"},
+        {"line": "book follow-up with Dr. Patel", "kind": "task", "title": "Book follow-up with Dr. Patel", "due": "2026-11-17", "people": ["Dr. Patel"], "why": "booking is the to-do; inherits Tuesday"},
+        {"line": "Dr. Patel", "kind": "person-link", "title": "Dr. Patel", "people": ["Dr. Patel"], "why": "known person"},
+        {"line": "**Dec 4**: report due", "kind": "task", "title": "Report", "due": "2026-12-04", "why": "explicit date overrides the Friday heading (Dec 4 is a Friday but a different week); deadline is a task"},
+        {"line": "Dinner with Alice 7pm", "kind": "event", "title": "Dinner with Alice", "start": "2026-11-20T19:00", "end": null, "people": ["Alice Nguyen"], "why": "dinner with a person at a time; day from ## Friday"},
+        {"line": "Alice", "kind": "person-link", "title": "Alice Nguyen", "people": ["Alice Nguyen"], "why": "known person"}
+      ]
+    },
+    {
+      "id": "formatted-daily-2026-11-18",
+      "source": "formatted",
+      "title": "2026-11-18",
+      "body": "- 10am sync with Jenny\n- email Sam the slides\n- gym after work\n- pick up parcel before 6\n- lunch w/ Bob 12:30-1:30\n- tmrw: renew passport\n",
+      "expect": [
+        {"line": "10am sync with Jenny", "kind": "event", "title": "Sync with Jenny", "start": "2026-11-18T10:00", "end": null, "people": ["Jenny Park"], "why": "daily note title is the anchor date; meeting at a time"},
+        {"line": "Jenny", "kind": "person-link", "title": "Jenny Park", "people": ["Jenny Park"], "why": "known person"},
+        {"line": "email Sam the slides", "kind": "task", "title": "Email Sam the slides", "due": "2026-11-18", "people": ["Sam Rivera"], "why": "undated to-do in a daily note is due that day"},
+        {"line": "Sam", "kind": "person-link", "title": "Sam Rivera", "people": ["Sam Rivera"], "why": "known person"},
+        {"line": "gym after work", "kind": "task", "title": "Gym", "due": "2026-11-18", "why": "no fixed time ('after work'), so a task for the day"},
+        {"line": "pick up parcel before 6", "kind": "task", "title": "Pick up parcel", "due": "2026-11-18", "why": "do-by time, not an appointment"},
+        {"line": "lunch w/ Bob 12:30-1:30", "kind": "event", "title": "Lunch with Bob", "start": "2026-11-18T12:30", "end": "2026-11-18T13:30", "people": ["Bob Carter"], "why": "time range gives end"},
+        {"line": "Bob", "kind": "person-link", "title": "Bob Carter", "people": ["Bob Carter"], "why": "known person"},
+        {"line": "tmrw: renew passport", "kind": "task", "title": "Renew passport", "due": "2026-11-19", "why": "tmrw is relative to the note's title date, not today"}
+      ]
+    },
+    {
+      "id": "formatted-schedule-table",
+      "source": "formatted",
+      "title": "This week schedule",
+      "body": "| Day | Plan |\n|---|---|\n| Mon | gym 7am |\n| Wed | Piano lesson 5pm |\n| Thu | submit expense report |\n| Sat | Gary's birthday party 8pm |\n",
+      "expect": [
+        {"line": "| Mon | gym 7am |", "kind": "event", "title": "Gym", "start": "2026-11-16T07:00", "end": null, "why": "table day column gives the day; timed"},
+        {"line": "| Wed | Piano lesson 5pm |", "kind": "event", "title": "Piano lesson", "start": "2026-11-18T17:00", "end": null, "why": "class at a time"},
+        {"line": "| Thu | submit expense report |", "kind": "task", "title": "Submit expense report", "due": "2026-11-19", "why": "to-do with a do-by day"},
+        {"line": "| Sat | Gary's birthday party 8pm |", "kind": "event", "title": "Gary's birthday party", "start": "2026-11-21T20:00", "end": null, "people": ["Gary Liu"], "why": "party at a time"},
+        {"line": "Gary", "kind": "person-link", "title": "Gary Liu", "people": ["Gary Liu"], "why": "known person (possessive)"}
+      ]
+    },
+    {
+      "id": "formatted-next-week-leadin",
+      "source": "formatted",
+      "title": "Plans",
+      "body": "Next week:\n- Tue: call Dr. Patel's office\n- Wed 3pm team retro\n- Thu dinner w/ Sam\n\nThis week:\n- finish slides by thu\n- reply to Jenny\n",
+      "expect": [
+        {"line": "Tue: call Dr. Patel's office", "kind": "task", "title": "Call Dr. Patel's office", "due": "2026-11-24", "people": ["Dr. Patel"], "why": "call with no time = task; next-week lead-in so Tue = 11-24"},
+        {"line": "Dr. Patel", "kind": "person-link", "title": "Dr. Patel", "people": ["Dr. Patel"], "why": "known person"},
+        {"line": "Wed 3pm team retro", "kind": "event", "title": "Team retro", "start": "2026-11-25T15:00", "end": null, "why": "meeting at a time, next week"},
+        {"line": "Thu dinner w/ Sam", "kind": "event", "title": "Dinner with Sam", "start": "2026-11-26", "end": null, "people": ["Sam Rivera"], "why": "dinner with a person; all-day since no time"},
+        {"line": "Sam", "kind": "person-link", "title": "Sam Rivera", "people": ["Sam Rivera"], "why": "known person"},
+        {"line": "finish slides by thu", "kind": "task", "title": "Finish slides", "due": "2026-11-19", "why": "'This week:' lead-in; by thu = 11-19"},
+        {"line": "reply to Jenny", "kind": "task", "title": "Reply to Jenny", "due": null, "people": ["Jenny Park"], "why": "to-do, no day"},
+        {"line": "Jenny", "kind": "person-link", "title": "Jenny Park", "people": ["Jenny Park"], "why": "known person"}
+      ]
+    },
+    {
+      "id": "typed-messy-1",
+      "source": "typed",
+      "title": null,
+      "body": "ugh so tired. tmrw call alcie abt the lease, fridy dentist appt 4pm?? also need milk. f/u w/ jeny re: invoice asap. wensday mtg w/ garry 11",
+      "expect": [
+        {"line": "ugh so tired", "kind": "none", "why": "venting"},
+        {"line": "tmrw call alcie abt the lease", "kind": "task", "title": "Call Alice about the lease", "due": "2026-11-17", "people": ["Alice Nguyen"], "why": "call with no time = task; alcie is a typo of Alice"},
+        {"line": "alcie", "kind": "person-link", "title": "Alice Nguyen", "people": ["Alice Nguyen"], "why": "typo, fuzzy match"},
+        {"line": "fridy dentist appt 4pm", "kind": "event", "title": "Dentist appointment", "start": "2026-11-20T16:00", "end": null, "why": "appointment at a time; typo fridy"},
+        {"line": "need milk", "kind": "task", "title": "Buy milk", "due": null, "why": "implied buy"},
+        {"line": "f/u w/ jeny re: invoice asap", "kind": "task", "title": "Follow up with Jenny re: invoice", "due": null, "people": ["Jenny Park"], "why": "f/u = follow up; asap carries no concrete date"},
+        {"line": "jeny", "kind": "person-link", "title": "Jenny Park", "people": ["Jenny Park"], "why": "typo, fuzzy match"},
+        {"line": "wensday mtg w/ garry 11", "kind": "event", "title": "Meeting with Gary", "start": "2026-11-18T11:00", "end": null, "people": ["Gary Liu"], "why": "meeting at 11 (bare number after mtg = time); typo wensday"},
+        {"line": "garry", "kind": "person-link", "title": "Gary Liu", "people": ["Gary Liu"], "why": "spelling variant of Gary"}
+      ]
+    },
+    {
+      "id": "typed-messy-2-emoji",
+      "source": "typed",
+      "title": null,
+      "body": "nxt wk: 🏋️ gym mon + wed, 📞 call mum, eow deadline for grant app!!\n@bob can u send the deck b4 thurs\nfeeling meh abt all this lol",
+      "expect": [
+        {"line": "gym mon + wed", "kind": "event", "title": "Gym", "start": "2026-11-23", "end": null, "why": "two days named; first occurrence Mon 11-23 (second expected 2026-11-25, same line); no time so all-day"},
+        {"line": "gym mon + wed", "kind": "event", "title": "Gym", "start": "2026-11-25", "end": null, "why": "second day of the same line"},
+        {"line": "call mum", "kind": "task", "title": "Call mum", "due": null, "why": "call with no time; 'nxt wk' alone gives no day"},
+        {"line": "eow deadline for grant app", "kind": "task", "title": "Grant app", "due": "2026-11-27", "why": "eow in a next-week list = Fri 11-27; deadline is a task"},
+        {"line": "@bob can u send the deck b4 thurs", "kind": "none", "why": "request to someone else outside an action-items list"},
+        {"line": "@bob", "kind": "person-link", "title": "Bob Carter", "people": ["Bob Carter"], "why": "@-mention"},
+        {"line": "feeling meh abt all this lol", "kind": "none", "why": "feeling"}
+      ]
+    },
+    {
+      "id": "typed-messy-3",
+      "source": "typed",
+      "title": "taxes",
+      "body": "re: taxes - need receipts from alice by dec 1\nrenew car rego before end of month\nshould i maybe learn piano?\ncalled mum yesterday, she's fine",
+      "expect": [
+        {"line": "need receipts from alice by dec 1", "kind": "task", "title": "Get receipts from Alice", "due": "2026-12-01", "people": ["Alice Nguyen"], "why": "by-date deadline"},
+        {"line": "alice", "kind": "person-link", "title": "Alice Nguyen", "people": ["Alice Nguyen"], "why": "known person"},
+        {"line": "renew car rego before end of month", "kind": "task", "title": "Renew car rego", "due": "2026-11-30", "why": "end of month = 11-30"},
+        {"line": "should i maybe learn piano?", "kind": "none", "why": "question/musing"},
+        {"line": "called mum yesterday", "kind": "none", "why": "past tense"}
+      ]
+    },
+    {
+      "id": "voice-errands-1",
+      "source": "voice",
+      "title": null,
+      "body": "okay so um remind me to call the landlord on friday at too and then uh pick up the dry cleaning like tomorrow and also I need to buy a birthday present for jennie before the weekend",
+      "expect": [
+        {"line": "call the landlord on friday at too", "kind": "event", "title": "Call the landlord", "start": "2026-11-20T14:00", "end": null, "why": "call scheduled at a time = event (rule: timed calls are events); 'too' = 2; ambiguous, contrast with untimed 'call the landlord on friday' which is a task"},
+        {"line": "pick up the dry cleaning like tomorrow", "kind": "task", "title": "Pick up the dry cleaning", "due": "2026-11-17", "why": "to-do with do-by day; filler 'like' ignored"},
+        {"line": "buy a birthday present for jennie before the weekend", "kind": "task", "title": "Buy a birthday present for Jenny", "due": "2026-11-20", "people": ["Jenny Park"], "why": "before the weekend = by Fri 11-20"},
+        {"line": "jennie", "kind": "person-link", "title": "Jenny Park", "people": ["Jenny Park"], "why": "transcription variant of Jenny"}
+      ]
+    },
+    {
+      "id": "voice-self-correction",
+      "source": "voice",
+      "title": null,
+      "body": "so yeah um the dentist is on thursday no wait wednesday at for pm and then I have to to morrow email garry about the budget",
+      "expect": [
+        {"line": "the dentist is on thursday no wait wednesday at for pm", "kind": "event", "title": "Dentist", "start": "2026-11-18T16:00", "end": null, "why": "self-correction: last day wins (Wednesday); 'for pm' = 4pm"},
+        {"line": "to morrow email garry about the budget", "kind": "task", "title": "Email Gary about the budget", "due": "2026-11-17", "people": ["Gary Liu"], "why": "'to morrow' = tomorrow"},
+        {"line": "garry", "kind": "person-link", "title": "Gary Liu", "people": ["Gary Liu"], "why": "spelling variant"}
+      ]
+    },
+    {
+      "id": "voice-spelled-numbers",
+      "source": "voice",
+      "title": null,
+      "body": "um so the meeting with sam is at three thirty on the fourth of december and I should probably like finish the slides before that and also I got to call bob back oh and book a table for six at seven",
+      "expect": [
+        {"line": "the meeting with sam is at three thirty on the fourth of december", "kind": "event", "title": "Meeting with Sam", "start": "2026-12-04T15:30", "end": null, "people": ["Sam Rivera"], "why": "spelled-out time and date; 3:30 assumed pm for a meeting"},
+        {"line": "sam", "kind": "person-link", "title": "Sam Rivera", "people": ["Sam Rivera"], "why": "known person"},
+        {"line": "finish the slides before that", "kind": "task", "title": "Finish the slides", "due": "2026-12-04", "why": "'before that' refers to the meeting date; due on or before 12-04"},
+        {"line": "call bob back", "kind": "task", "title": "Call Bob back", "due": null, "people": ["Bob Carter"], "why": "call with no time"},
+        {"line": "bob", "kind": "person-link", "title": "Bob Carter", "people": ["Bob Carter"], "why": "known person"},
+        {"line": "book a table for six at seven", "kind": "task", "title": "Book a table for six", "due": null, "why": "booking is the to-do; 'seven' is the reservation time with no day, so no event"}
+      ]
+    },
+    {
+      "id": "voice-lunch-library",
+      "source": "voice",
+      "title": null,
+      "body": "hey so jenny and I are having lunch next tuesday at noon and uh I need to return the library book by like the twentieth and maybe get a haircut sometime",
+      "expect": [
+        {"line": "jenny and I are having lunch next tuesday at noon", "kind": "event", "title": "Lunch with Jenny", "start": "2026-11-24T12:00", "end": null, "people": ["Jenny Park"], "why": "next tuesday = 11-24 per rule; noon"},
+        {"line": "jenny", "kind": "person-link", "title": "Jenny Park", "people": ["Jenny Park"], "why": "known person"},
+        {"line": "return the library book by like the twentieth", "kind": "task", "title": "Return the library book", "due": "2026-11-20", "why": "the twentieth = 2026-11-20 (upcoming)"},
+        {"line": "maybe get a haircut sometime", "kind": "none", "why": "someday-maybe, no commitment"}
+      ]
+    },
+    {
+      "id": "voice-reschedule-patel",
+      "source": "voice",
+      "title": null,
+      "body": "Garry called, he wants to move our one on one to friday at ten. Also remind me to pay the electricity bill and um submit the form by the end of the day and I think Dr Patel's appointment is Monday the thirtieth at nine am",
+      "expect": [
+        {"line": "he wants to move our one on one to friday at ten", "kind": "event", "title": "One-on-one with Gary", "start": "2026-11-20T10:00", "end": null, "people": ["Gary Liu"], "why": "reschedule gives the new time"},
+        {"line": "Garry", "kind": "person-link", "title": "Gary Liu", "people": ["Gary Liu"], "why": "spelling variant"},
+        {"line": "pay the electricity bill", "kind": "task", "title": "Pay the electricity bill", "due": null, "why": "to-do"},
+        {"line": "submit the form by the end of the day", "kind": "task", "title": "Submit the form", "due": "2026-11-16", "why": "end of the day = today"},
+        {"line": "Dr Patel's appointment is Monday the thirtieth at nine am", "kind": "event", "title": "Appointment with Dr. Patel", "start": "2026-11-30T09:00", "end": null, "people": ["Dr. Patel"], "why": "appointment at a time; 'Monday the thirtieth' is consistent with 2026-11-30"},
+        {"line": "Dr Patel", "kind": "person-link", "title": "Dr. Patel", "people": ["Dr. Patel"], "why": "missing period"}
+      ]
+    },
+    {
+      "id": "voice-several-in-one-breath",
+      "source": "voice",
+      "title": null,
+      "body": "okay so tomorrow I need to um email Sam and call the plumber and and drop off the parcel then on thursday I have dinner at Alice's at seven thirty and I should get Bob a thank you card",
+      "expect": [
+        {"line": "email Sam", "kind": "task", "title": "Email Sam", "due": "2026-11-17", "people": ["Sam Rivera"], "why": "shares 'tomorrow' with the next two items"},
+        {"line": "Sam", "kind": "person-link", "title": "Sam Rivera", "people": ["Sam Rivera"], "why": "known person"},
+        {"line": "call the plumber", "kind": "task", "title": "Call the plumber", "due": "2026-11-17", "why": "same breath, same day"},
+        {"line": "drop off the parcel", "kind": "task", "title": "Drop off the parcel", "due": "2026-11-17", "why": "same breath, same day"},
+        {"line": "dinner at Alice's at seven thirty", "kind": "event", "title": "Dinner at Alice's", "start": "2026-11-19T19:30", "end": null, "people": ["Alice Nguyen"], "why": "dinner at a time; thursday resets the day"},
+        {"line": "Alice", "kind": "person-link", "title": "Alice Nguyen", "people": ["Alice Nguyen"], "why": "possessive mention"},
+        {"line": "get Bob a thank you card", "kind": "task", "title": "Get Bob a thank you card", "due": null, "people": ["Bob Carter"], "why": "'thursday' belongs to the dinner clause, so no due"},
+        {"line": "Bob", "kind": "person-link", "title": "Bob Carter", "people": ["Bob Carter"], "why": "known person"}
+      ]
+    },
+    {
+      "id": "mobile-dentist",
+      "source": "mobile-quick",
+      "title": null,
+      "body": "dentist thu 2:30",
+      "expect": [
+        {"line": "dentist thu 2:30", "kind": "event", "title": "Dentist", "start": "2026-11-19T14:30", "end": null, "why": "appointment; 2:30 read as pm for a dentist"}
+      ]
+    },
+    {
+      "id": "mobile-milk",
+      "source": "mobile-quick",
+      "title": null,
+      "body": "milk eggs bread",
+      "expect": [
+        {"line": "milk eggs bread", "kind": "task", "title": "Buy milk, eggs and bread", "due": null, "why": "bare shopping list implies buy; one task"}
+      ]
+    },
+    {
+      "id": "mobile-rent",
+      "source": "mobile-quick",
+      "title": null,
+      "body": "rent!!",
+      "expect": [
+        {"line": "rent!!", "kind": "task", "title": "Pay rent", "due": null, "why": "single-word urgent fragment implies pay rent"}
+      ]
+    },
+    {
+      "id": "mobile-mum-bday",
+      "source": "mobile-quick",
+      "title": null,
+      "body": "mum bday sun\nflowers",
+      "expect": [
+        {"line": "mum bday sun", "kind": "event", "title": "Mum's birthday", "start": "2026-11-22", "end": null, "why": "occasion on a day; mum is not in People"},
+        {"line": "flowers", "kind": "task", "title": "Buy flowers", "due": null, "why": "fragment after a birthday line implies buying; low confidence, no due"}
+      ]
+    },
+    {
+      "id": "mobile-call-jenny",
+      "source": "mobile-quick",
+      "title": null,
+      "body": "call jenny 5pm",
+      "expect": [
+        {"line": "call jenny 5pm", "kind": "event", "title": "Call Jenny", "start": "2026-11-16T17:00", "end": null, "people": ["Jenny Park"], "why": "call scheduled at a time = event; no day so today"},
+        {"line": "jenny", "kind": "person-link", "title": "Jenny Park", "people": ["Jenny Park"], "why": "known person"}
+      ]
+    },
+    {
+      "id": "mobile-idea",
+      "source": "mobile-quick",
+      "title": null,
+      "body": "app idea: plant watering tracker",
+      "expect": [
+        {"line": "app idea: plant watering tracker", "kind": "none", "why": "idea, no action or date"}
+      ]
+    },
+    {
+      "id": "mobile-single-word",
+      "source": "mobile-quick",
+      "title": null,
+      "body": "gym",
+      "expect": [
+        {"line": "gym", "kind": "none", "why": "single noun with no verb, day or time"}
+      ]
+    },
+    {
+      "id": "meeting-product-sync",
+      "source": "meeting",
+      "title": "Product sync 2026-11-16",
+      "body": "# Product sync 2026-11-16\nAttendees: Alice Nguyen, Bob Carter, Sam Rivera\n\n## Agenda\n- Q4 roadmap\n- Launch date\n\n## Decisions\n- Launch moved to Dec 8\n- Drop the legacy importer\n\n## Action items\n- [ ] Alice: draft launch announcement by Nov 25\n- [ ] Bob: fix login bug by friday\n- [ ] me: send recap to team\n- Sam to book the demo room\n\nNext sync tue 10am\n",
+      "expect": [
+        {"line": "Attendees: Alice Nguyen, Bob Carter, Sam Rivera", "kind": "person-link", "title": "Alice Nguyen, Bob Carter, Sam Rivera", "people": ["Alice Nguyen", "Bob Carter", "Sam Rivera"], "why": "full names; expect three links"},
+        {"line": "Q4 roadmap", "kind": "none", "why": "agenda topic"},
+        {"line": "Launch date", "kind": "none", "why": "agenda topic"},
+        {"line": "Launch moved to Dec 8", "kind": "none", "why": "recorded decision, no action or time for the user"},
+        {"line": "Drop the legacy importer", "kind": "none", "why": "decision written as an imperative, not an action item"},
+        {"line": "Alice: draft launch announcement by Nov 25", "kind": "task", "title": "Draft launch announcement", "due": "2026-11-25", "people": ["Alice Nguyen"], "why": "owned by someone else but listed under Action items in the user's meeting notes"},
+        {"line": "Bob: fix login bug by friday", "kind": "task", "title": "Fix login bug", "due": "2026-11-20", "people": ["Bob Carter"], "why": "action item with owner"},
+        {"line": "me: send recap to team", "kind": "task", "title": "Send recap to team", "due": null, "why": "owner is the user"},
+        {"line": "Sam to book the demo room", "kind": "task", "title": "Book the demo room", "due": null, "people": ["Sam Rivera"], "why": "action item with owner Sam"},
+        {"line": "Next sync tue 10am", "kind": "event", "title": "Product sync", "start": "2026-11-17T10:00", "end": null, "why": "'next sync tue' means the nearest Tuesday (11-17), unlike 'next tuesday' which is 11-24"}
+      ]
+    },
+    {
+      "id": "meeting-1on1-jenny",
+      "source": "meeting",
+      "title": "1:1 w/ Jenny",
+      "body": "1:1 w/ Jenny - 11/16\n- she's going on leave dec 14 to jan 4\n- I owe her feedback on the draft (by wed)\n- she'll send me the budget sheet\n- schedule next 1:1 -> 2wks\nAI: Jenny - update roadmap doc",
+      "expect": [
+        {"line": "1:1 w/ Jenny", "kind": "person-link", "title": "Jenny Park", "people": ["Jenny Park"], "why": "known person in the title line"},
+        {"line": "she's going on leave dec 14 to jan 4", "kind": "none", "why": "another person's leave, not a commitment for the user"},
+        {"line": "I owe her feedback on the draft (by wed)", "kind": "task", "title": "Give Jenny feedback on the draft", "due": "2026-11-18", "people": ["Jenny Park"], "why": "user's own obligation with a deadline"},
+        {"line": "she'll send me the budget sheet", "kind": "none", "why": "other person's to-do, not listed as an action item"},
+        {"line": "schedule next 1:1 -> 2wks", "kind": "task", "title": "Schedule next 1:1", "due": null, "why": "scheduling is the to-do; '2wks' is the meeting gap, not a deadline"},
+        {"line": "AI: Jenny - update roadmap doc", "kind": "task", "title": "Update roadmap doc", "due": null, "people": ["Jenny Park"], "why": "AI = action item, owner Jenny"}
+      ]
+    },
+    {
+      "id": "meeting-standup-changes",
+      "source": "meeting",
+      "title": "Standup notes",
+      "body": "Standup notes\nmoved standup to 11 (from 9:30) starting tmrw\nretro is cancelled this week\nGary out thu + fri\ndemo to client wed 2pm - Alice presenting",
+      "expect": [
+        {"line": "moved standup to 11 (from 9:30) starting tmrw", "kind": "event", "title": "Standup", "start": "2026-11-17T11:00", "end": null, "why": "reschedule: new time wins; recurring from tomorrow (recurrence unspecified)"},
+        {"line": "retro is cancelled this week", "kind": "none", "why": "cancellation"},
+        {"line": "Gary out thu + fri", "kind": "none", "why": "another person's absence"},
+        {"line": "Gary", "kind": "person-link", "title": "Gary Liu", "people": ["Gary Liu"], "why": "known person"},
+        {"line": "demo to client wed 2pm - Alice presenting", "kind": "event", "title": "Demo to client", "start": "2026-11-18T14:00", "end": null, "people": ["Alice Nguyen"], "why": "meeting at a time"},
+        {"line": "Alice", "kind": "person-link", "title": "Alice Nguyen", "people": ["Alice Nguyen"], "why": "known person"}
+      ]
+    },
+    {
+      "id": "meeting-board-prep",
+      "source": "meeting",
+      "title": "Board prep",
+      "body": "Board prep mtg wed 11/18 10-11am @ conf room 2 w/ Alice + Bob\nbring printouts\nAction: Gary to share financials by tue\nAction: me - email board by eod thurs",
+      "expect": [
+        {"line": "Board prep mtg wed 11/18 10-11am @ conf room 2 w/ Alice + Bob", "kind": "event", "title": "Board prep", "start": "2026-11-18T10:00", "end": "2026-11-18T11:00", "people": ["Alice Nguyen", "Bob Carter"], "why": "meeting with range and place"},
+        {"line": "Alice + Bob", "kind": "person-link", "title": "Alice Nguyen, Bob Carter", "people": ["Alice Nguyen", "Bob Carter"], "why": "two known people"},
+        {"line": "bring printouts", "kind": "task", "title": "Bring printouts", "due": "2026-11-18", "why": "follows the meeting line, so for that day"},
+        {"line": "Action: Gary to share financials by tue", "kind": "task", "title": "Share financials", "due": "2026-11-17", "people": ["Gary Liu"], "why": "Action line, owner Gary"},
+        {"line": "Gary", "kind": "person-link", "title": "Gary Liu", "people": ["Gary Liu"], "why": "known person"},
+        {"line": "Action: me - email board by eod thurs", "kind": "task", "title": "Email board", "due": "2026-11-19", "why": "user's action; eod thurs = 11-19"}
+      ]
+    },
+    {
+      "id": "journal-rough-weekend",
+      "source": "journal",
+      "title": "Journal",
+      "body": "Honestly a rough weekend. Went to the dentist on Friday and it was awful, and I think I'm still annoyed at Bob about the dinner last Tuesday. Anyway, I really need to call the bank on Tuesday about the card, and I promised Alice I'd help her move on Saturday the 28th. Not sure how I feel about the new job yet. Maybe I'll go hiking one day. Mum's coming to visit december 12 for a week.",
+      "expect": [
+        {"line": "Went to the dentist on Friday and it was awful", "kind": "none", "why": "past tense"},
+        {"line": "still annoyed at Bob about the dinner last Tuesday", "kind": "none", "why": "feeling about a past event"},
+        {"line": "Bob", "kind": "person-link", "title": "Bob Carter", "people": ["Bob Carter"], "why": "known person"},
+        {"line": "call the bank on Tuesday about the card", "kind": "task", "title": "Call the bank about the card", "due": "2026-11-17", "why": "buried commitment; call with no time"},
+        {"line": "I promised Alice I'd help her move on Saturday the 28th", "kind": "event", "title": "Help Alice move", "start": "2026-11-28", "end": null, "people": ["Alice Nguyen"], "why": "commitment with someone on a date; all-day; 28th is a Saturday"},
+        {"line": "Alice", "kind": "person-link", "title": "Alice Nguyen", "people": ["Alice Nguyen"], "why": "known person"},
+        {"line": "Not sure how I feel about the new job yet", "kind": "none", "why": "feeling"},
+        {"line": "Maybe I'll go hiking one day", "kind": "none", "why": "someday-maybe"},
+        {"line": "Mum's coming to visit december 12 for a week", "kind": "event", "title": "Mum visiting", "start": "2026-12-12", "end": "2026-12-19", "why": "multi-day occasion with a duration; mum not in People"}
+      ]
+    },
+    {
+      "id": "journal-grant-garage",
+      "source": "journal",
+      "title": null,
+      "body": "Had coffee with Jenny this morning, we talked about everything. She thinks I should apply for the grant. Deadline is december 11 apparently. I'll probably do it this weekend but who knows. Need to stop procrastinating!! Tomorrow I'm finally going to clean the garage. Yesterday I finished the book (The Great Gatsby!) and cried a bit.",
+      "expect": [
+        {"line": "Had coffee with Jenny this morning", "kind": "none", "why": "past tense"},
+        {"line": "Jenny", "kind": "person-link", "title": "Jenny Park", "people": ["Jenny Park"], "why": "known person"},
+        {"line": "She thinks I should apply for the grant. Deadline is december 11 apparently.", "kind": "task", "title": "Apply for the grant", "due": "2026-12-11", "why": "the deadline sentence makes it a dated to-do even though the verb is in the previous sentence"},
+        {"line": "I'll probably do it this weekend but who knows", "kind": "none", "why": "hedged, no commitment; the dated deadline entry above covers the task"},
+        {"line": "Need to stop procrastinating!!", "kind": "none", "why": "feeling/vent"},
+        {"line": "Tomorrow I'm finally going to clean the garage", "kind": "task", "title": "Clean the garage", "due": "2026-11-17", "why": "stated intention with day"},
+        {"line": "Yesterday I finished the book (The Great Gatsby!)", "kind": "none", "why": "past tense"},
+        {"line": "The Great Gatsby", "kind": "entry-link", "title": "The Great Gatsby", "why": "matches Books entry"}
+      ]
+    },
+    {
+      "id": "journal-mums-birthday",
+      "source": "journal",
+      "title": null,
+      "body": "Mum's birthday is next sunday so need to sort a present. Was supposed to meet Gary on Wednesday but he flaked. Thinking about quitting my job, maybe in march. Wrote 500 words today!",
+      "expect": [
+        {"line": "Mum's birthday is next sunday", "kind": "event", "title": "Mum's birthday", "start": "2026-11-29", "end": null, "why": "'next sunday' = following week = 11-29 per rule"},
+        {"line": "need to sort a present", "kind": "task", "title": "Sort a present for Mum", "due": null, "why": "to-do; the birthday date is not stated as a deadline"},
+        {"line": "Was supposed to meet Gary on Wednesday but he flaked", "kind": "none", "why": "past, did not happen"},
+        {"line": "Gary", "kind": "person-link", "title": "Gary Liu", "people": ["Gary Liu"], "why": "known person"},
+        {"line": "Thinking about quitting my job, maybe in march", "kind": "none", "why": "musing"},
+        {"line": "Wrote 500 words today!", "kind": "none", "why": "past tense"}
+      ]
+    },
+    {
+      "id": "study-gatsby-ch3",
+      "source": "study",
+      "title": "The Great Gatsby - chapter 3 notes",
+      "body": "# The Great Gatsby - chapter 3 notes\n\n- Gatsby throws huge parties every Saturday night\n- Set in summer 1922, Long Island\n- Nick meets Jordan Baker at the party\n- Tom tells Nick to call him tomorrow about the dinner\n- Remember: green light = Gatsby's longing for Daisy\n- Gatsby phones Nick on friday morning to invite him\n- Compare Nick and Gatsby's backgrounds\n\nfinish essay draft by fri\n",
+      "expect": [
+        {"line": "The Great Gatsby", "kind": "entry-link", "title": "The Great Gatsby", "why": "matches Books entry"},
+        {"line": "Gatsby throws huge parties every Saturday night", "kind": "none", "why": "fiction/study content, recurring but not the user's"},
+        {"line": "Set in summer 1922, Long Island", "kind": "none", "why": "historical/fictional date"},
+        {"line": "Tom tells Nick to call him tomorrow about the dinner", "kind": "none", "why": "plot summary with imperative inside"},
+        {"line": "Remember: green light = Gatsby's longing for Daisy", "kind": "none", "why": "study reminder about content, not an action"},
+        {"line": "Gatsby phones Nick on friday morning to invite him", "kind": "none", "why": "plot event"},
+        {"line": "Compare Nick and Gatsby's backgrounds", "kind": "none", "why": "study prompt, no deadline or commitment"},
+        {"line": "finish essay draft by fri", "kind": "task", "title": "Finish essay draft", "due": "2026-11-20", "why": "real deadline"}
+      ]
+    },
+    {
+      "id": "study-bio-lecture",
+      "source": "study",
+      "title": "Bio 201 lecture 9",
+      "body": "Bio 201 lecture 9\n- Mitosis phases: prophase, metaphase, anaphase, telophase\n- Mendel published in 1866\n- Review chapter 7 before exam\n- Exam is dec 3 at 9am, room B12\n- lab report due next friday\n- prof said office hours wed 2-4",
+      "expect": [
+        {"line": "Mendel published in 1866", "kind": "none", "why": "historical fact"},
+        {"line": "Review chapter 7 before exam", "kind": "task", "title": "Review chapter 7", "due": "2026-12-03", "why": "do-by is the exam date"},
+        {"line": "Exam is dec 3 at 9am, room B12", "kind": "event", "title": "Bio 201 exam", "start": "2026-12-03T09:00", "end": null, "why": "exam at a time and place is an occasion"},
+        {"line": "lab report due next friday", "kind": "task", "title": "Lab report", "due": "2026-11-27", "why": "next friday = 11-27 per rule"},
+        {"line": "prof said office hours wed 2-4", "kind": "none", "why": "someone else's availability, no commitment to attend"}
+      ]
+    },
+    {
+      "id": "tech-parser-test-cases",
+      "source": "technical",
+      "title": "Test cases for reminder parser",
+      "body": "## Test cases for reminder parser\nGiven: today is Monday\nWhen: user types \"call bob tomorrow\"\nThen: task due Tuesday\n\nGiven: today is Friday\nWhen: user types \"meet alice next friday\"\nThen: event on Friday 7 days later\n\n- test: \"pay rent\" -> no due date\n- TODO fix flaky test by friday\n",
+      "expect": [
+        {"line": "Given: today is Monday", "kind": "none", "why": "test fixture"},
+        {"line": "When: user types \"call bob tomorrow\"", "kind": "none", "why": "example input in a test case"},
+        {"line": "Then: task due Tuesday", "kind": "none", "why": "expected result in a test case"},
+        {"line": "When: user types \"meet alice next friday\"", "kind": "none", "why": "example input in a test case"},
+        {"line": "- test: \"pay rent\" -> no due date", "kind": "none", "why": "test description"},
+        {"line": "TODO fix flaky test by friday", "kind": "task", "title": "Fix flaky test", "due": "2026-11-20", "why": "real dated to-do"}
+      ]
+    },
+    {
+      "id": "tech-code-block",
+      "source": "technical",
+      "title": "sync job notes",
+      "body": "Notes on the sync job:\n\n```python\ndef run():\n    # TODO: call api tomorrow\n    client.call(\"api\", date=\"2026-11-17\")\n    sleep(3600)  # wait until friday\n```\n\nRemember to rotate the API key by dec 1.\n",
+      "expect": [
+        {"line": "# TODO: call api tomorrow", "kind": "none", "why": "inside a code block"},
+        {"line": "client.call(\"api\", date=\"2026-11-17\")", "kind": "none", "why": "inside a code block"},
+        {"line": "# wait until friday", "kind": "none", "why": "inside a code block"},
+        {"line": "Remember to rotate the API key by dec 1.", "kind": "task", "title": "Rotate the API key", "due": "2026-12-01", "why": "prose outside the code block"}
+      ]
+    },
+    {
+      "id": "tech-bug-list",
+      "source": "technical",
+      "title": "Bugs",
+      "body": "## Bugs\n- [ ] fix login redirect by friday\n- [ ] #482 crash on empty note (Sam)\n- dates parse wrong in UTC+13 - investigate\n- fix typo in README\n- Release v2.1 on dec 8 at 10am PST\n- fixed: duplicate reminders (done 11/12)\n",
+      "expect": [
+        {"line": "fix login redirect by friday", "kind": "task", "title": "Fix login redirect", "due": "2026-11-20", "why": "by-day deadline"},
+        {"line": "#482 crash on empty note (Sam)", "kind": "task", "title": "Fix #482 crash on empty note", "due": null, "people": ["Sam Rivera"], "why": "unchecked box in the user's own list; Sam is the assignee"},
+        {"line": "Sam", "kind": "person-link", "title": "Sam Rivera", "people": ["Sam Rivera"], "why": "known person"},
+        {"line": "dates parse wrong in UTC+13 - investigate", "kind": "task", "title": "Investigate date parsing in UTC+13", "due": null, "why": "trailing 'investigate' is the action"},
+        {"line": "fix typo in README", "kind": "task", "title": "Fix typo in README", "due": null, "why": "imperative to-do"},
+        {"line": "Release v2.1 on dec 8 at 10am PST", "kind": "event", "title": "Release v2.1", "start": "2026-12-08T10:00", "end": null, "why": "occasion at a time; time zone PST (UTC-8) should be kept or converted, not read as local"},
+        {"line": "fixed: duplicate reminders (done 11/12)", "kind": "none", "why": "done"}
+      ]
+    },
+    {
+      "id": "recipe-banana-bread",
+      "source": "study",
+      "title": "Banana bread",
+      "body": "# Banana bread\nIngredients: 3 ripe bananas, 200g flour, 100g sugar, 2 eggs\n\n1. Preheat oven to 175C\n2. Mash bananas and mix with eggs\n3. Bake for 40 minutes\n4. Let rest overnight (optional)\n5. Cool for 10 minutes before slicing\n\nbuy bananas tmrw!! they need to be really ripe\nmaking banana bread saturday for Sam\n",
+      "expect": [
+        {"line": "# Banana bread", "kind": "entry-link", "title": "Banana bread", "why": "matches Recipes entry"},
+        {"line": "Preheat oven to 175C", "kind": "none", "why": "recipe instruction"},
+        {"line": "Bake for 40 minutes", "kind": "none", "why": "recipe instruction with a duration"},
+        {"line": "Let rest overnight (optional)", "kind": "none", "why": "recipe instruction"},
+        {"line": "Cool for 10 minutes before slicing", "kind": "none", "why": "recipe instruction"},
+        {"line": "buy bananas tmrw!!", "kind": "task", "title": "Buy bananas", "due": "2026-11-17", "why": "real to-do after the recipe"},
+        {"line": "making banana bread saturday for Sam", "kind": "task", "title": "Make banana bread for Sam", "due": "2026-11-21", "people": ["Sam Rivera"], "why": "cooking something is a to-do, no fixed time"},
+        {"line": "banana bread", "kind": "entry-link", "title": "Banana bread", "why": "mention in prose"},
+        {"line": "Sam", "kind": "person-link", "title": "Sam Rivera", "people": ["Sam Rivera"], "why": "known person"}
+      ]
+    },
+    {
+      "id": "recipe-pasta-dinner",
+      "source": "typed",
+      "title": "pasta night",
+      "body": "boil water, salt it, cook 10 min\nrest the sauce 5 minutes before serving\nGary is coming for dinner friday at 7\npick up parmesan on the way home thursday",
+      "expect": [
+        {"line": "boil water, salt it, cook 10 min", "kind": "none", "why": "recipe instruction"},
+        {"line": "rest the sauce 5 minutes before serving", "kind": "none", "why": "recipe instruction"},
+        {"line": "Gary is coming for dinner friday at 7", "kind": "event", "title": "Dinner with Gary", "start": "2026-11-20T19:00", "end": null, "people": ["Gary Liu"], "why": "dinner at a time; 7 read as pm"},
+        {"line": "Gary", "kind": "person-link", "title": "Gary Liu", "people": ["Gary Liu"], "why": "known person"},
+        {"line": "pick up parmesan on the way home thursday", "kind": "task", "title": "Pick up parmesan", "due": "2026-11-19", "why": "errand with a day"}
+      ]
+    },
+    {
+      "id": "mixed-recurring",
+      "source": "mixed",
+      "title": null,
+      "body": "every monday gym 7am\nstandup every weekday 9:30\nbins out thursday nights\npay rent on the 1st of every month",
+      "expect": [
+        {"line": "every monday gym 7am", "kind": "event", "title": "Gym", "start": "2026-11-16T07:00", "end": null, "why": "recurring weekly on Monday; first occurrence today"},
+        {"line": "standup every weekday 9:30", "kind": "event", "title": "Standup", "start": "2026-11-16T09:30", "end": null, "why": "recurring Mon-Fri; first occurrence today"},
+        {"line": "bins out thursday nights", "kind": "task", "title": "Put bins out", "due": "2026-11-19", "why": "recurring weekly chore, no fixed time, so a task"},
+        {"line": "pay rent on the 1st of every month", "kind": "task", "title": "Pay rent", "due": "2026-12-01", "why": "recurring monthly; next occurrence 12-01"}
+      ]
+    },
+    {
+      "id": "mixed-trip-range",
+      "source": "mixed",
+      "title": "Austin trip",
+      "body": "conf dec 3-5 in Austin\nflight AA 204 leaves dec 2 at 6:15am\nhotel check in dec 3\nbook airport shuttle",
+      "expect": [
+        {"line": "conf dec 3-5 in Austin", "kind": "event", "title": "Conference in Austin", "start": "2026-12-03", "end": "2026-12-05", "why": "date range = multi-day all-day event"},
+        {"line": "flight AA 204 leaves dec 2 at 6:15am", "kind": "event", "title": "Flight AA 204", "start": "2026-12-02T06:15", "end": null, "why": "flight"},
+        {"line": "hotel check in dec 3", "kind": "none", "why": "trip logistics inside the conference range, not a separate appointment"},
+        {"line": "book airport shuttle", "kind": "task", "title": "Book airport shuttle", "due": null, "why": "booking is the to-do"}
+      ]
+    },
+    {
+      "id": "mixed-relative-dates",
+      "source": "mixed",
+      "title": null,
+      "body": "in 2 weeks: renew passport\nend of month: submit timesheet\ndrop off keys next friday\ncheck in w/ sam this friday\nreview contract in 3 days",
+      "expect": [
+        {"line": "in 2 weeks: renew passport", "kind": "task", "title": "Renew passport", "due": "2026-11-30", "why": "in 2 weeks = 11-30"},
+        {"line": "end of month: submit timesheet", "kind": "task", "title": "Submit timesheet", "due": "2026-11-30", "why": "end of month = 11-30"},
+        {"line": "drop off keys next friday", "kind": "task", "title": "Drop off keys", "due": "2026-11-27", "why": "errand; next friday = 11-27"},
+        {"line": "check in w/ sam this friday", "kind": "task", "title": "Check in with Sam", "due": "2026-11-20", "people": ["Sam Rivera"], "why": "meeting a person on a day with no clock time is a task due that day; this friday = 11-20"},
+        {"line": "sam", "kind": "person-link", "title": "Sam Rivera", "people": ["Sam Rivera"], "why": "known person"},
+        {"line": "review contract in 3 days", "kind": "task", "title": "Review contract", "due": "2026-11-19", "why": "in 3 days = 11-19"}
+      ]
+    },
+    {
+      "id": "mixed-time-zones",
+      "source": "mixed",
+      "title": null,
+      "body": "call w/ london team 3pm PST thursday\nwebinar 9am GMT fri\ndinner at 8 tonight w/ bob",
+      "expect": [
+        {"line": "call w/ london team 3pm PST thursday", "kind": "event", "title": "Call with London team", "start": "2026-11-19T15:00", "end": null, "why": "timed call = event; time zone PST (UTC-8) must be preserved or converted, not read as local"},
+        {"line": "webinar 9am GMT fri", "kind": "event", "title": "Webinar", "start": "2026-11-20T09:00", "end": null, "why": "timed occasion; time zone GMT must be preserved or converted"},
+        {"line": "dinner at 8 tonight w/ bob", "kind": "event", "title": "Dinner with Bob", "start": "2026-11-16T20:00", "end": null, "people": ["Bob Carter"], "why": "tonight = today; 8 read as pm"},
+        {"line": "bob", "kind": "person-link", "title": "Bob Carter", "people": ["Bob Carter"], "why": "known person"}
+      ]
+    },
+    {
+      "id": "mixed-cancellations",
+      "source": "mixed",
+      "title": null,
+      "body": "dentist cancelled\n~~buy milk~~\n- [x] pay rent\nmeeting w/ alice on thursday is off\nfriday lunch with bob still on - 12:30\nrescheduled: haircut -> sat 11am",
+      "expect": [
+        {"line": "dentist cancelled", "kind": "none", "why": "cancellation"},
+        {"line": "~~buy milk~~", "kind": "none", "why": "strikethrough = dropped"},
+        {"line": "- [x] pay rent", "kind": "none", "why": "checked = done"},
+        {"line": "meeting w/ alice on thursday is off", "kind": "none", "why": "cancellation"},
+        {"line": "alice", "kind": "person-link", "title": "Alice Nguyen", "people": ["Alice Nguyen"], "why": "known person"},
+        {"line": "friday lunch with bob still on - 12:30", "kind": "event", "title": "Lunch with Bob", "start": "2026-11-20T12:30", "end": null, "people": ["Bob Carter"], "why": "confirmed event with time"},
+        {"line": "bob", "kind": "person-link", "title": "Bob Carter", "people": ["Bob Carter"], "why": "known person"},
+        {"line": "rescheduled: haircut -> sat 11am", "kind": "event", "title": "Haircut", "start": "2026-11-21T11:00", "end": null, "why": "new time after reschedule; appointment"}
+      ]
+    },
+    {
+      "id": "mixed-meet-ambiguity",
+      "source": "mixed",
+      "title": null,
+      "body": "meet greg friday\ncoffee with jenny sometime next week\nlunch w/ sam thursday 1pm\ncatch up with gary at some point\ndrinks w/ bob fri after work\ncall mum sunday\ncall bob at 3",
+      "expect": [
+        {"line": "meet greg friday", "kind": "task", "title": "Meet Greg", "due": "2026-11-20", "why": "meeting someone on a day with no clock time = task due that day; greg is not in People"},
+        {"line": "coffee with jenny sometime next week", "kind": "task", "title": "Arrange coffee with Jenny", "due": null, "people": ["Jenny Park"], "why": "wanted but no fixed day, so it cannot be an event; becomes a to-do"},
+        {"line": "jenny", "kind": "person-link", "title": "Jenny Park", "people": ["Jenny Park"], "why": "known person"},
+        {"line": "lunch w/ sam thursday 1pm", "kind": "event", "title": "Lunch with Sam", "start": "2026-11-19T13:00", "end": null, "people": ["Sam Rivera"], "why": "timed lunch with a person"},
+        {"line": "sam", "kind": "person-link", "title": "Sam Rivera", "people": ["Sam Rivera"], "why": "known person"},
+        {"line": "catch up with gary at some point", "kind": "none", "why": "no day, no commitment"},
+        {"line": "gary", "kind": "person-link", "title": "Gary Liu", "people": ["Gary Liu"], "why": "known person"},
+        {"line": "drinks w/ bob fri after work", "kind": "task", "title": "Drinks with Bob", "due": "2026-11-20", "people": ["Bob Carter"], "why": "seeing a person on a day; 'after work' is no clock time, so a task due that day"},
+        {"line": "bob", "kind": "person-link", "title": "Bob Carter", "people": ["Bob Carter"], "why": "known person"},
+        {"line": "call mum sunday", "kind": "task", "title": "Call mum", "due": "2026-11-22", "why": "call with a day but no time = task"},
+        {"line": "call bob at 3", "kind": "event", "title": "Call Bob", "start": "2026-11-16T15:00", "end": null, "people": ["Bob Carter"], "why": "call scheduled at a time = event; no day so today"}
+      ]
+    },
+    {
+      "id": "paste-all-hands-email",
+      "source": "paste",
+      "title": "All-hands email",
+      "body": "Hi all,\n\nReminder: the all-hands is on Thursday Nov 19 at 2pm in the main hall. Please submit your slides to Jenny by Wednesday. Lunch will be provided.\n\nThanks,\nDr. Patel",
+      "expect": [
+        {"line": "the all-hands is on Thursday Nov 19 at 2pm in the main hall", "kind": "event", "title": "All-hands", "start": "2026-11-19T14:00", "end": null, "why": "occasion with date, time and place"},
+        {"line": "Please submit your slides to Jenny by Wednesday", "kind": "task", "title": "Submit slides to Jenny", "due": "2026-11-18", "people": ["Jenny Park"], "why": "addressed to the reader"},
+        {"line": "Jenny", "kind": "person-link", "title": "Jenny Park", "people": ["Jenny Park"], "why": "known person"},
+        {"line": "Lunch will be provided", "kind": "none", "why": "statement"},
+        {"line": "Dr. Patel", "kind": "person-link", "title": "Dr. Patel", "people": ["Dr. Patel"], "why": "email signature"}
+      ]
+    },
+    {
+      "id": "paste-article",
+      "source": "paste",
+      "title": null,
+      "body": "The Treaty of Versailles was signed on June 28, 1919. Experts say you should call your doctor if symptoms persist for more than 3 days. Don't forget to subscribe by friday for 20% off!",
+      "expect": [
+        {"line": "The Treaty of Versailles was signed on June 28, 1919", "kind": "none", "why": "historical fact"},
+        {"line": "you should call your doctor if symptoms persist for more than 3 days", "kind": "none", "why": "generic advice in pasted text, conditional"},
+        {"line": "Don't forget to subscribe by friday for 20% off!", "kind": "none", "why": "pasted marketing copy, not the user's own note"}
+      ]
+    },
+    {
+      "id": "paste-calendar-invite",
+      "source": "paste",
+      "title": "Invitation: Project kickoff",
+      "body": "Invitation: Project kickoff\nWhen: Tue Nov 24, 2026 10:00am - 11:30am (PST)\nWho: Alice Nguyen, Sam Rivera\nWhere: Zoom",
+      "expect": [
+        {"line": "When: Tue Nov 24, 2026 10:00am - 11:30am (PST)", "kind": "event", "title": "Project kickoff", "start": "2026-11-24T10:00", "end": "2026-11-24T11:30", "people": ["Alice Nguyen", "Sam Rivera"], "why": "explicit date and range; time zone PST (UTC-8) must be kept or converted"},
+        {"line": "Who: Alice Nguyen, Sam Rivera", "kind": "person-link", "title": "Alice Nguyen, Sam Rivera", "people": ["Alice Nguyen", "Sam Rivera"], "why": "two known people"}
+      ]
+    },
+    {
+      "id": "typed-messy-4-al-potluck",
+      "source": "typed",
+      "title": null,
+      "body": "Al's potluck sat 6pm - bring banana bread",
+      "expect": [
+        {"line": "Al's potluck sat 6pm", "kind": "event", "title": "Al's potluck", "start": "2026-11-21T18:00", "end": null, "people": ["Alice Nguyen"], "why": "party at a time; Al is an alias of Alice"},
+        {"line": "Al", "kind": "person-link", "title": "Alice Nguyen", "people": ["Alice Nguyen"], "why": "alias"},
+        {"line": "bring banana bread", "kind": "task", "title": "Bring banana bread", "due": "2026-11-21", "why": "to-do for the potluck day"},
+        {"line": "banana bread", "kind": "entry-link", "title": "Banana bread", "why": "matches Recipes entry"}
+      ]
+    },
+    {
+      "id": "typed-venting-offsite",
+      "source": "typed",
+      "title": null,
+      "body": "my boss is the worst. whatever. gotta email sam abt the offsite on wed. offsite is dec 9-10 btw. cant believe it's already nov 16",
+      "expect": [
+        {"line": "my boss is the worst", "kind": "none", "why": "venting"},
+        {"line": "gotta email sam abt the offsite on wed", "kind": "task", "title": "Email Sam about the offsite", "due": "2026-11-18", "people": ["Sam Rivera"], "why": "'on wed' attaches to the email, not the offsite"},
+        {"line": "sam", "kind": "person-link", "title": "Sam Rivera", "people": ["Sam Rivera"], "why": "known person"},
+        {"line": "offsite is dec 9-10", "kind": "event", "title": "Offsite", "start": "2026-12-09", "end": "2026-12-10", "why": "date range"},
+        {"line": "cant believe it's already nov 16", "kind": "none", "why": "date mentioned as a feeling"}
+      ]
+    },
+    {
+      "id": "typed-musings-trap",
+      "source": "typed",
+      "title": "someday",
+      "body": "ideas for the trip: maybe visit Lisbon in spring, someday learn to surf, one day write a book\nwhat if i moved to Berlin?\nwhy is monday always so hard\nshould i call alice?",
+      "expect": [
+        {"line": "maybe visit Lisbon in spring", "kind": "none", "why": "someday-maybe"},
+        {"line": "someday learn to surf", "kind": "none", "why": "someday-maybe"},
+        {"line": "one day write a book", "kind": "none", "why": "someday-maybe"},
+        {"line": "what if i moved to Berlin?", "kind": "none", "why": "question"},
+        {"line": "why is monday always so hard", "kind": "none", "why": "weekday in a complaint"},
+        {"line": "should i call alice?", "kind": "none", "why": "question, not a commitment"},
+        {"line": "alice", "kind": "person-link", "title": "Alice Nguyen", "people": ["Alice Nguyen"], "why": "known person even in a question"}
+      ]
+    },
+    {
+      "id": "formatted-daily-2026-11-20",
+      "source": "formatted",
+      "title": "2026-11-20",
+      "body": "- 9am standup\n- send Alice the draft\n- tomorrow: farmers market 8am\n- yesterday I forgot to pay rent (oops)\n- next week: dentist tue 10am",
+      "expect": [
+        {"line": "9am standup", "kind": "event", "title": "Standup", "start": "2026-11-20T09:00", "end": null, "why": "daily note anchor 2026-11-20"},
+        {"line": "send Alice the draft", "kind": "task", "title": "Send Alice the draft", "due": "2026-11-20", "people": ["Alice Nguyen"], "why": "undated to-do in a daily note is due that day"},
+        {"line": "Alice", "kind": "person-link", "title": "Alice Nguyen", "people": ["Alice Nguyen"], "why": "known person"},
+        {"line": "tomorrow: farmers market 8am", "kind": "event", "title": "Farmers market", "start": "2026-11-21T08:00", "end": null, "why": "tomorrow relative to the note title date"},
+        {"line": "yesterday I forgot to pay rent (oops)", "kind": "none", "why": "past tense"},
+        {"line": "next week: dentist tue 10am", "kind": "event", "title": "Dentist", "start": "2026-11-24T10:00", "end": null, "why": "next week relative to the note date 11-20; Tue = 11-24"}
+      ]
+    },
+    {
+      "id": "formatted-bold-dates",
+      "source": "formatted",
+      "title": "Dates to remember",
+      "body": "**Deadline: Dec 4** — final report\n**Friday 20th** - team lunch 12pm at Nobu\n**Sat** Sam's housewarming",
+      "expect": [
+        {"line": "**Deadline: Dec 4** — final report", "kind": "task", "title": "Final report", "due": "2026-12-04", "why": "deadline = task"},
+        {"line": "**Friday 20th** - team lunch 12pm at Nobu", "kind": "event", "title": "Team lunch at Nobu", "start": "2026-11-20T12:00", "end": null, "why": "lunch at a time and place; weekday and date agree"},
+        {"line": "**Sat** Sam's housewarming", "kind": "event", "title": "Sam's housewarming", "start": "2026-11-21", "end": null, "people": ["Sam Rivera"], "why": "party on a day, no time"},
+        {"line": "Sam", "kind": "person-link", "title": "Sam Rivera", "people": ["Sam Rivera"], "why": "known person"}
+      ]
+    },
+    {
+      "id": "kind-dnd-session",
+      "source": "game",
+      "title": "D&D session 12",
+      "body": "## Session 12 recap\n- the party reached Thornwall tavern\n- Mira must deliver the amulet to the duke by friday\n- NPC: old Garrick sells potions, level 3 quest\n- next session saturday 7pm at Sam's",
+      "expect": [
+        {"line": "Mira must deliver the amulet to the duke by friday", "kind": "none", "why": "a character's quest deadline"},
+        {"line": "NPC: old Garrick sells potions, level 3 quest", "kind": "none", "why": "game content"},
+        {"line": "next session saturday 7pm at Sam's", "kind": "event", "title": "Next session at Sam's", "start": "2026-11-21T19:00", "end": null, "people": ["Sam Rivera"], "why": "the real game night is the writer's event"}
+      ]
+    },
+    {
+      "id": "kind-fiction-draft",
+      "source": "fiction",
+      "title": "Short story draft",
+      "body": "She must reach the castle by friday or the bridge falls.\n\"Call the guard tomorrow,\" he whispered.\nThe king will host the feast on saturday at noon.",
+      "expect": [
+        {"line": "She must reach the castle by friday or the bridge falls.", "kind": "none", "why": "a character's deadline"},
+        {"line": "\"Call the guard tomorrow,\" he whispered.", "kind": "none", "why": "dialogue"},
+        {"line": "The king will host the feast on saturday at noon.", "kind": "none", "why": "story event"}
+      ]
+    },
+    {
+      "id": "kind-howto-guide",
+      "source": "howto",
+      "title": "How to set up the printer",
+      "body": "1. Go to Settings > Devices\n2. Click Add printer\n3. Install the driver\n4. Print a test page\n5. Check the toner every monday",
+      "expect": [
+        {"line": "Click Add printer", "kind": "none", "why": "a step anyone follows"},
+        {"line": "Install the driver", "kind": "none", "why": "a step"},
+        {"line": "Check the toner every monday", "kind": "none", "why": "instruction in a guide, not the writer's plan"}
+      ]
+    },
+    {
+      "id": "kind-packing-template",
+      "source": "template",
+      "title": "Packing list template",
+      "body": "- [ ] passport\n- [ ] charger\n- book airport taxi the day before\n- call the bank before travelling",
+      "expect": [
+        {"line": "book airport taxi the day before", "kind": "none", "why": "reusable template item"},
+        {"line": "call the bank before travelling", "kind": "none", "why": "reusable template item"}
+      ]
+    },
+    {
+      "id": "kind-pasted-email",
+      "source": "paste",
+      "title": "Fwd: venue booking",
+      "body": "From: Jenny Park\nSubject: venue booking\nHi team,\nPlease send me the guest list by thursday.\nI will call the venue on monday.\nThanks,\nJenny",
+      "expect": [
+        {"line": "Please send me the guest list by thursday.", "kind": "task", "title": "Send Jenny the guest list", "due": "2026-11-19", "people": ["Jenny Park"], "why": "a request to the writer: suggested, never added on its own"},
+        {"line": "I will call the venue on monday.", "kind": "none", "why": "the sender's own plan"}
+      ]
+    },
+    {
+      "id": "kind-interview-transcript",
+      "source": "transcript",
+      "title": "Interview with a user",
+      "body": "Q: how do you plan your week?\nA: I call my mum every sunday and review the budget on friday\nQ: anything else?\nA: I need to renew my passport by december 4th",
+      "expect": [
+        {"line": "A: I call my mum every sunday and review the budget on friday", "kind": "none", "why": "the interviewee's routine"},
+        {"line": "A: I need to renew my passport by december 4th", "kind": "none", "why": "the interviewee's to-do"}
+      ]
+    },
+    {
+      "id": "kind-itinerary",
+      "source": "itinerary",
+      "title": "Lisbon trip",
+      "body": "- flight to Lisbon dec 3 at 9am\n- hotel check-in dec 3 3pm\n- dinner reservation dec 4 8pm\n- flight home dec 6 6pm",
+      "expect": [
+        {"line": "flight to Lisbon dec 3 at 9am", "kind": "event", "title": "Flight to Lisbon", "start": "2026-12-03T09:00", "end": null, "why": "itinerary with real dates is the writer's own"},
+        {"line": "dinner reservation dec 4 8pm", "kind": "event", "title": "Dinner reservation", "start": "2026-12-04T20:00", "end": null, "why": "dated occasion"},
+        {"line": "flight home dec 6 6pm", "kind": "event", "title": "Flight home", "start": "2026-12-06T18:00", "end": null, "why": "dated occasion"}
+      ]
+    }
+  ]
+}

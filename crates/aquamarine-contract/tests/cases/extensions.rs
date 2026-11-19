@@ -1,0 +1,761 @@
+//! /extensions, their plain records and their files. Turning on encryption
+//! is in `keys`.
+use aquamarine_contract::{Body, Env, Outcome, Resp, Workspace};
+use serde_json::{Value, json};
+
+use super::{Case, case};
+
+pub const CASES: &[Case] = &[
+    case("extensions/update-and-index", update_and_index),
+    case("extensions/destroy", destroy),
+    case("extensions/records-create", records_create),
+    case("extensions/records-update-and-show", records_update),
+    case("extensions/records-index", records_index),
+    case("extensions/records-destroy", records_destroy),
+    case("extensions/refused", refused),
+    case("extensions/records-refused", records_refused),
+    case("extensions/records-tokens", records_tokens),
+    case("extensions/plain-copy-refused", plain_copy_refused),
+    case("extensions/records-search", records_search),
+    case("extensions/records-sealed", records_sealed),
+    case("extensions/records-tags", records_tags),
+    case("extensions/records-sealed-tags", records_sealed_tags),
+    case("extensions/files", files),
+    case("extensions/community-index", community_index),
+];
+
+/// Free-form record data and per-collection maps.
+const FREE: &[&str] = &[
+    "/data",
+    "/*/data",
+    "/encrypted_collections",
+    "/*/encrypted_collections",
+];
+
+/// The manifest fields the desktop sends when it installs `id` from
+/// `community/`.
+pub fn manifest(id: &str) -> Result<Value, String> {
+    let path = format!(
+        "{}/../../community/{id}/manifest.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
+    let full: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    Ok(
+        json!({ "name": full["name"], "version": full["version"], "collections": full["collections"], "tools": full["tools"] }),
+    )
+}
+
+pub fn install(ws: &Workspace, id: &str) -> Outcome {
+    ws.made("PUT", &format!("/extensions/{id}"), manifest(id)?)
+        .map(|_| ())
+}
+
+/// A person in the People extension, as the `people/<id>` reference tasks,
+/// pages and events carry.
+pub fn person(ws: &Workspace) -> Result<String, String> {
+    install(ws, "people")?;
+    let id = ws.create(
+        "/extensions/people/records/people",
+        json!({ "data": { "name": "Lee", "birthday": "--04-12" } }),
+    )?;
+    Ok(format!("people/{id}"))
+}
+
+fn update_and_index(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let resp = ws.put("/extensions/recipes", manifest("recipes")?)?;
+    env.expect_free(&resp, "extensions_update", FREE)?;
+    resp.same("/extension_id", json!("recipes"))?;
+    resp.same("/collections", json!(["recipes"]))?;
+    install(&ws, "people")?;
+    let index = ws.get("/extensions")?;
+    env.expect_free(&index, "extensions_index", FREE)?;
+    let mut ids = index.pluck("", "extension_id");
+    ids.sort_by_key(|v| v.to_string());
+    if ids != vec![json!("people"), json!("recipes")] {
+        return Err(format!("installed: {ids:?}"));
+    }
+    Ok(())
+}
+
+fn destroy(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    install(&ws, "recipes")?;
+    ws.delete("/extensions/recipes")?.status(204)?;
+    ws.get("/extensions")?.same("", json!([]))
+}
+
+fn records_create(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    install(&ws, "people")?;
+    let resp = ws.post(
+        "/extensions/people/records/people",
+        json!({ "data": { "name": "Lee", "birthday": "--04-12" } }),
+    )?;
+    env.expect_free(&resp, "extension_records_create", FREE)?;
+    resp.same("/data/name", json!("Lee"))?;
+    // The manifest's schema is enforced.
+    ws.post(
+        "/extensions/people/records/people",
+        json!({ "data": { "name": 5 } }),
+    )?
+    .status(422)?;
+    ws.post("/extensions/nope/records/things", json!({ "data": {} }))?
+        .status(404)
+}
+
+fn records_update(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let reference = person(&ws)?;
+    let path = format!(
+        "/extensions/{}",
+        reference.replacen('/', "/records/people/", 1)
+    );
+    let resp = ws.patch(&path, json!({ "data": { "nickname": "L" } }))?;
+    env.expect_free(&resp, "extension_records_update", FREE)?;
+    resp.same(
+        "/data",
+        json!({ "name": "Lee", "birthday": "--04-12", "nickname": "L" }),
+    )?;
+    let shown = ws.get(&path)?;
+    env.expect_free(&shown, "extension_records_show", FREE)?;
+    shown.same("/data/nickname", json!("L"))
+}
+
+fn records_index(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    install(&ws, "people")?;
+    let lee = ws.create(
+        "/extensions/people/records/people",
+        json!({ "data": { "name": "Lee" } }),
+    )?;
+    ws.create(
+        "/extensions/people/records/people",
+        json!({ "data": { "name": "Mo" } }),
+    )?;
+    let resp = ws.get("/extensions/people/records/people")?;
+    env.expect_free(&resp, "extension_records_index", FREE)?;
+    if resp.at("").as_array().map(Vec::len) != Some(2) {
+        return Err(format!(
+            "listed {:?} records",
+            resp.at("").as_array().map(Vec::len)
+        ));
+    }
+    let picked = ws.get(&format!("/extensions/people/records/people?ids={lee}"))?;
+    picked.status(200)?;
+    if picked.pluck("", "id") != vec![json!(lee)] {
+        return Err(format!("ids= listed {:?}", picked.pluck("", "id")));
+    }
+    Ok(())
+}
+
+fn records_destroy(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    install(&ws, "people")?;
+    let id = ws.create(
+        "/extensions/people/records/people",
+        json!({ "data": { "name": "Gone" } }),
+    )?;
+    let path = format!("/extensions/people/records/people/{id}");
+    let resp = ws.delete(&path)?;
+    env.expect(&resp, "extension_records_destroy")?;
+    ws.get(&path)?.status(404)
+}
+
+const PEOPLE: &str = "/extensions/people/records/people";
+
+/// The core install's id, manifest validation, tool name clashes and the
+/// settings scopes.
+fn refused(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let reserved = "aquamarine is reserved for the app itself";
+    ws.put("/extensions/aquamarine", manifest("people")?)?
+        .refused(422, reserved)?;
+    ws.delete("/extensions/aquamarine")?
+        .refused(422, reserved)?;
+    ws.delete("/extensions/people")?.refused(404, "not found")?;
+    ws.put("/extensions/People", manifest("people")?)?
+        .status(404)?;
+    ws.put(
+        "/extensions/broken",
+        json!({ "name": "", "version": "1.0", "collections": { "Bad": {}, "items": { "schema": { "type": "array" } } }, "tools": "all" }),
+    )?
+    .refused(
+        422,
+        "Name can't be blank, Version is invalid, Declaration collection \"Bad\" must be lowercase \
+         letters, digits and underscores, Declaration collection items's schema must have type \
+         object, and Declaration tools must be a list",
+    )?;
+    let items = json!({ "items": { "schema": { "type": "object" } } });
+    ws.put(
+        "/extensions/notes",
+        json!({ "name": "Notes", "version": "1.0.0", "collections": items,
+                "tools": [{ "name": "list", "description": "Lists", "collection": "items", "action": "list" }] }),
+    )?
+    .refused(
+        422,
+        "Declaration tool notes_list is already taken in this workspace",
+    )?;
+    // The AI's own tools are taken too, though MCP clients never see them.
+    ws.put(
+        "/extensions/notes",
+        json!({ "name": "Notes", "version": "1.0.0", "collections": items,
+                "tools": [{ "name": "archive", "description": "Archives", "collection": "items", "action": "delete" }] }),
+    )?
+    .refused(
+        422,
+        "Declaration tool notes_archive is already taken in this workspace",
+    )?;
+    ws.put(
+        "/extensions/notes",
+        json!({ "name": "Notes", "version": "1.0.0", "collections": items,
+                "tools": [{ "name": 5, "collection": "other", "action": "run" }] }),
+    )?
+    .refused(
+        422,
+        "Declaration tool 5 must be lowercase letters, digits and underscores, Declaration tool 5 \
+         needs a description, Declaration tool 5 names an unknown collection, and Declaration tool \
+         5 action must be one of list, get, create, update, delete",
+    )?;
+    ws.put(
+        "/extensions/notes",
+        json!({ "name": "Notes", "version": "1.0.0",
+                "collections": { "items": { "schema": { "type": "object", "properties": { "tags": { "type": "array" } } } } } }),
+    )?
+    .refused(
+        422,
+        "Declaration collection items's schema must not declare tags, which every record has",
+    )?;
+
+    let account = ws.account();
+    let token = ws.scoped(&["read:extensions", "write:extensions"])?;
+    env.call(
+        "GET",
+        "/extensions",
+        Some(&token),
+        Some(&account),
+        Body::None,
+    )?
+    .refused(403, "scope read:settings required")?;
+    let manifest = manifest("people")?;
+    env.call(
+        "PUT",
+        "/extensions/people",
+        Some(&token),
+        Some(&account),
+        Body::Json(&manifest),
+    )?
+    .refused(403, "scope write:settings required")
+}
+
+/// Unknown records and collections, malformed filters and data, and
+/// ciphertext sent to a plain collection. Rails' test environment renders
+/// `ActionController::BadRequest` as a debug page, so only its status is
+/// compared.
+fn records_refused(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    install(&ws, "people")?;
+    ws.get("/extensions/people/records/gifts_list")?
+        .refused(404, "not found")?;
+    ws.get(&format!("{PEOPLE}/not-a-uuid"))?
+        .refused(404, "not found")?;
+    ws.get(&format!("{PEOPLE}/{}", uuid::Uuid::new_v4()))?
+        .refused(404, "not found")?;
+    let filter = "filter must be a JSON object";
+    ws.get(&format!("{PEOPLE}?filter=nope"))?
+        .refused(400, filter)?;
+    ws.get(&format!("{PEOPLE}?filter=%5B1%5D"))?
+        .refused(400, filter)?;
+    ws.post(PEOPLE, json!({ "data": "Lee" }))?.status(400)?;
+    ws.post(PEOPLE, json!({ "data": { "name": 5, "met": "here" } }))?
+        .refused(
+            422,
+            "Data value at `/name` is not a string and Data object property at `/met` is a \
+             disallowed additional property",
+        )?;
+    let id = ws.create(PEOPLE, json!({ "data": { "name": "Lee" } }))?;
+    ws.patch(&format!("{PEOPLE}/{id}"), json!({ "data": [1] }))?
+        .status(400)?;
+    ws.patch(
+        &format!("{PEOPLE}/{id}"),
+        json!({ "data": { "name": null } }),
+    )?
+    .refused(
+        422,
+        "Data object at root is missing required properties: name",
+    )?;
+    let sealed = json!({ "id": uuid::Uuid::new_v4().to_string(), "ciphertext": CIPHERTEXT, "key_version": 1 });
+    ws.post(PEOPLE, sealed)?.refused(
+        422,
+        "Ciphertext is only for an end-to-end encrypted collection",
+    )?;
+    ws.post(PEOPLE, json!({ "id": "7", "ciphertext": CIPHERTEXT }))?
+        .status(400)
+}
+
+/// Scoped tokens need read:extensions or write:extensions; an extension's
+/// own token reaches only its own records.
+fn records_tokens(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    install(&ws, "people")?;
+    install(&ws, "recipes")?;
+    let account = ws.account();
+    let call = |token: &str, method: &str, path: &str| {
+        env.call(
+            method,
+            path,
+            Some(token),
+            Some(&account),
+            Body::Json(&json!({ "data": { "name": "Lee" } })),
+        )
+    };
+    let notes = ws.scoped(&["read:notes"])?;
+    let resp = call(&notes, "GET", PEOPLE)?;
+    resp.refused(403, "scope read:extensions required")?;
+    resp.same("/scopes", json!(["read:extensions"]))?;
+    let reader = ws.scoped(&["read:extensions"])?;
+    call(&reader, "GET", PEOPLE)?.status(200)?;
+    call(&reader, "POST", PEOPLE)?.refused(403, "scope write:extensions required")?;
+
+    let token = format!("{}", uuid::Uuid::new_v4().simple());
+    env.exec(
+        sqlx::query(
+            "INSERT INTO sessions (identity_id, token, kind, name, scopes, extension_id, account_id, \
+             created_at, updated_at) VALUES ($1, $2, 'extension', 'Recipes', $3, 'recipes', $4, now(), now())",
+        )
+        .bind(ws.identity_id)
+        .bind(aquamarine_contract::token_digest(&token))
+        .bind(vec!["read:notes".to_string()])
+        .bind(ws.account_id),
+    )?;
+    call(&token, "GET", PEOPLE)?.refused(
+        403,
+        "an extension's token reaches only its own records and files",
+    )?;
+    call(&token, "GET", "/extensions/recipes/records/recipes")?.status(200)
+}
+
+/// While notes are end-to-end encrypted, an extension's token that reads
+/// them writes nothing the server keeps as plain text.
+fn plain_copy_refused(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    install(&ws, "people")?;
+    let account = ws.account();
+    let post = |token: &str, path: &str, body: Value| {
+        env.call("POST", path, Some(token), Some(&account), Body::Json(&body))
+    };
+    let lee = json!({ "data": { "name": "Lee" } });
+    let reader = super::calendar::extension_session(&ws, "people", &["read:notes"])?;
+    post(&reader, PEOPLE, lee.clone())?.status(201)?;
+    super::keys::install(env, ws.account_id, json!({ "pages": 1 }))?;
+    post(&reader, PEOPLE, lee.clone())?.refused(
+        403,
+        "notes are end-to-end encrypted, so people's people must be encrypted before this token writes to it",
+    )?;
+    let own = super::calendar::extension_session(&ws, "people", &[])?;
+    post(&own, PEOPLE, lee)?.status(201)?;
+
+    let writes = [
+        ("/tasks", json!({ "title": "Copied" })),
+        ("/projects", json!({ "name": "Copied" })),
+        (
+            "/calendar_events",
+            json!({ "title": "Copied", "starts_at": "2026-03-20T12:00:00Z", "ends_at": "2026-03-20T13:00:00Z" }),
+        ),
+    ];
+    let writers = ["write:tasks", "write:projects", "write:calendar"];
+    let reads = [&["read:notes"][..], &writers[..]].concat();
+    let reader = super::calendar::extension_session(&ws, "people", &reads)?;
+    for (path, body) in &writes {
+        post(&reader, path, body.clone())?.refused(
+            403,
+            "notes are end-to-end encrypted, so this token writes only to encrypted data",
+        )?;
+    }
+    let plain_writer = super::calendar::extension_session(&ws, "people", &writers)?;
+    let device_reader = ws.scoped(&reads)?;
+    for token in [plain_writer, device_reader] {
+        for (path, body) in &writes {
+            post(&token, path, body.clone())?.status(201)?;
+        }
+    }
+    Ok(())
+}
+
+/// `query` matches any text case-insensitively, `filter` keeps records
+/// whose data contains it, newest first, with `limit` and `offset`.
+fn records_search(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    install(&ws, "people")?;
+    let lee = ws.create(
+        PEOPLE,
+        json!({ "data": { "name": "Lee", "company": "Acme Works" } }),
+    )?;
+    let mo = ws.create(
+        PEOPLE,
+        json!({ "data": { "name": "Mo", "company": "Beta", "contacts": [{ "type": "email", "value": "mo@example.com" }] } }),
+    )?;
+    let ids = |path: &str| -> Result<Vec<Value>, String> {
+        let resp = ws.get(&format!("{PEOPLE}{path}"))?;
+        resp.status(200)?;
+        Ok(resp.pluck("", "id"))
+    };
+    let expect = |path: &str, wanted: Vec<&String>| -> Outcome {
+        let got = ids(path)?;
+        let wanted: Vec<Value> = wanted.into_iter().map(|id| json!(id)).collect();
+        if got == wanted {
+            Ok(())
+        } else {
+            Err(format!("{path} listed {got:?}, expected {wanted:?}"))
+        }
+    };
+    expect("", vec![&mo, &lee])?;
+    expect("?limit=1", vec![&mo])?;
+    expect("?offset=1", vec![&lee])?;
+    expect("?limit=0", vec![&mo])?;
+    expect("?query=%20ACME%20", vec![&lee])?;
+    expect("?query=example", vec![&mo])?;
+    expect("?filter=%7B%22company%22%3A%22Beta%22%7D", vec![&mo])?;
+    expect(
+        "?filter=%7B%22contacts%22%3A%5B%7B%22type%22%3A%22email%22%7D%5D%7D",
+        vec![&mo],
+    )?;
+    expect("?filter=%7B%7D&query=o&offset=1", vec![&lee])?;
+    expect("?filter=null", vec![&mo, &lee])?;
+    expect("?query=nobody", vec![])
+}
+
+/// A collection-key-shaped value: "v1.", a 12-byte IV, an 18-byte body.
+const CIPHERTEXT: &str = "v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAAAA";
+
+/// An end-to-end encrypted collection, as a client without its key sees it.
+fn records_sealed(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    install(&ws, "people")?;
+    let plain = ws.create(PEOPLE, json!({ "data": { "name": "Lee" } }))?;
+    env.exec(
+        sqlx::query(
+            "UPDATE extension_installs SET encrypted_collections = '{\"people\": 2}' \
+             WHERE account_id = $1 AND extension_id = 'people'",
+        )
+        .bind(ws.account_id),
+    )?;
+    let locked =
+        "people's people are end-to-end encrypted, and this token does not carry their key";
+    ws.post(PEOPLE, json!({ "data": { "name": "Mo" } }))?
+        .refused(403, locked)?;
+    ws.post(PEOPLE, json!({ "data": 5 }))?.status(400)?;
+    ws.patch(
+        &format!("{PEOPLE}/{plain}"),
+        json!({ "data": { "name": "Mo" } }),
+    )?
+    .refused(403, locked)?;
+    ws.get(&format!("{PEOPLE}?query=lee"))?.refused(
+        422,
+        "an end-to-end encrypted collection is searched on the device",
+    )?;
+
+    let id = uuid::Uuid::new_v4().to_string();
+    ws.post(
+        PEOPLE,
+        json!({ "id": id, "ciphertext": CIPHERTEXT, "key_version": 1 }),
+    )?
+    .refused(422, "Key version must be 2, the collection's current key")?;
+    ws.post(
+        PEOPLE,
+        json!({ "id": id, "ciphertext": "v1.AAAA.AAAA", "key_version": "2" }),
+    )?
+    .refused(422, "Ciphertext is not an encrypted value")?;
+    let resp = ws.post(
+        PEOPLE,
+        json!({ "id": id, "ciphertext": CIPHERTEXT, "key_version": 2 }),
+    )?;
+    resp.status(201)?;
+    resp.same("/id", json!(id))?;
+    resp.same("/ciphertext", json!(CIPHERTEXT))?;
+    resp.same("/key_version", json!(2))?;
+    resp.same("/data", Value::Null)?;
+    ws.post(
+        PEOPLE,
+        json!({ "id": id, "ciphertext": CIPHERTEXT, "key_version": 2 }),
+    )?
+    .refused(409, "a record with that id already exists")?;
+
+    let stamps = ws.get(&format!("{PEOPLE}?stamps=1"))?;
+    if stamps.pluck("", "id") != vec![json!(id)] {
+        return Err(format!("stamps listed {:?}", stamps.pluck("", "id")));
+    }
+    let listed = ws.get(PEOPLE)?;
+    listed.status(200)?;
+    let mut ids = listed.pluck("", "id");
+    ids.sort_by_key(|v| v.to_string());
+    let mut wanted = vec![json!(id), json!(plain)];
+    wanted.sort_by_key(|v| v.to_string());
+    if ids != wanted {
+        return Err(format!("listed {ids:?}"));
+    }
+    let other = "v1.BBBBBBBBBBBBBBBB.BBBBBBBBBBBBBBBBBBBBBBBB";
+    ws.patch(
+        &format!("{PEOPLE}/{id}"),
+        json!({ "ciphertext": other, "key_version": 2 }),
+    )?
+    .same("/ciphertext", json!(other))?;
+    ws.get(&format!("{PEOPLE}/{plain}"))?
+        .same("/data", json!({ "name": "Lee" }))
+}
+
+/// A tag's id and use count in Settings → Tags.
+fn tag_use(ws: &Workspace, name: &str) -> Result<(String, Value), String> {
+    let index = ws.get("/settings/tags")?;
+    index.status(200)?;
+    let tag = index
+        .at("")
+        .as_array()
+        .and_then(|tags| tags.iter().find(|t| t["name"] == name))
+        .cloned()
+        .ok_or(format!("no {name} tag"))?;
+    Ok((
+        tag["id"].as_str().unwrap_or_default().to_string(),
+        tag["uses"].clone(),
+    ))
+}
+
+/// Records carry the workspace's tags: counted with a task's, renamed with
+/// them, filtered by `tag`, and cleared when the record goes.
+fn records_tags(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    install(&ws, "people")?;
+    ws.create(
+        "/tasks",
+        json!({ "title": "Call Lee", "tags": ["friends"] }),
+    )?;
+    let resp = ws.post(
+        PEOPLE,
+        json!({ "data": { "name": "Lee" }, "tags": ["Friends", "#Climbing", "friends"] }),
+    )?;
+    resp.status(201)?;
+    resp.same("/tags", json!(["friends", "climbing"]))?;
+    let lee = resp.at("/id").as_str().unwrap_or_default().to_string();
+    let mo = ws.create(PEOPLE, json!({ "data": { "name": "Mo" } }))?;
+    let path = format!("{PEOPLE}/{lee}");
+
+    let (friends, uses) = tag_use(&ws, "friends")?;
+    if uses != json!(2) {
+        return Err(format!("friends uses: {uses}"));
+    }
+    let listed = ws.get(&format!("{PEOPLE}?tag=Friends"))?;
+    if listed.pluck("", "id") != vec![json!(lee)] {
+        return Err(format!("tag= listed {:?}", listed.pluck("", "id")));
+    }
+    let found = ws.get(&format!("{PEOPLE}?query=climb"))?;
+    if found.pluck("", "id") != vec![json!(lee)] {
+        return Err(format!("query= listed {:?}", found.pluck("", "id")));
+    }
+
+    let before = ws.get(&path)?.at("/updated_at").clone();
+    let retagged = ws.patch(&path, json!({ "tags": ["friends"] }))?;
+    retagged.same("/tags", json!(["friends"]))?;
+    retagged.same("/data", json!({ "name": "Lee" }))?;
+    if retagged.at("/updated_at") == &before {
+        return Err("a tag change left updated_at alone".into());
+    }
+    ws.patch(&path, json!({ "data": { "nickname": "L" } }))?
+        .same("/tags", json!(["friends"]))?;
+    ws.patch(
+        &format!("{PEOPLE}/{mo}"),
+        json!({ "tag_names": "friends, family" }),
+    )?
+    .same("/tags", json!(["friends", "family"]))?;
+
+    ws.put(
+        &format!("/settings/tags/{friends}"),
+        json!({ "name": "Close Friends" }),
+    )?
+    .same("/uses", json!(3))?;
+    ws.get(&path)?.same("/tags", json!(["close-friends"]))?;
+    let (family, _) = tag_use(&ws, "family")?;
+    ws.delete(&format!("/settings/tags/{family}"))?
+        .status(204)?;
+    ws.get(&format!("{PEOPLE}/{mo}"))?
+        .same("/tags", json!(["close-friends"]))?;
+
+    ws.delete(&path)?.status(204)?;
+    let left: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT COUNT(*) FROM taggings WHERE taggable_type = 'ExtensionRecord' AND taggable_id = $1",
+        )
+        .bind(uuid::Uuid::parse_str(&lee).map_err(|e| e.to_string())?),
+    )?;
+    if left != 0 {
+        return Err(format!("{left} taggings outlived the record"));
+    }
+    let (_, uses) = tag_use(&ws, "close-friends")?;
+    if uses != json!(2) {
+        return Err(format!("close-friends uses after delete: {uses}"));
+    }
+    ws.post(
+        PEOPLE,
+        json!({ "data": { "name": "Ro" }, "tags": ["x".repeat(41)] }),
+    )?
+    .refused(422, "Name is too long (maximum is 40 characters)")
+}
+
+/// A sealed record's tags stay in the clear: sent beside the ciphertext,
+/// answered to a client without the key and filtered on the server.
+fn records_sealed_tags(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    install(&ws, "people")?;
+    env.exec(
+        sqlx::query(
+            "UPDATE extension_installs SET encrypted_collections = '{\"people\": 1}' \
+             WHERE account_id = $1 AND extension_id = 'people'",
+        )
+        .bind(ws.account_id),
+    )?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let resp = ws.post(
+        PEOPLE,
+        json!({ "id": id, "ciphertext": CIPHERTEXT, "key_version": 1, "tags": ["family"] }),
+    )?;
+    resp.status(201)?;
+    resp.same("/tags", json!(["family"]))?;
+    resp.same("/ciphertext", json!(CIPHERTEXT))?;
+    ws.get(&format!("{PEOPLE}/{id}"))?
+        .same("/tags", json!(["family"]))?;
+    let listed = ws.get(&format!("{PEOPLE}?tag=family"))?;
+    if listed.pluck("", "id") != vec![json!(id)] {
+        return Err(format!("tag= listed {:?}", listed.pluck("", "id")));
+    }
+    let other = "v1.BBBBBBBBBBBBBBBB.BBBBBBBBBBBBBBBBBBBBBBBB";
+    let updated = ws.patch(
+        &format!("{PEOPLE}/{id}"),
+        json!({ "ciphertext": other, "key_version": 1, "tags": ["family", "work"] }),
+    )?;
+    updated.same("/tags", json!(["family", "work"]))?;
+    updated.same("/ciphertext", json!(other))?;
+    ws.patch(&format!("{PEOPLE}/{id}"), json!({ "tags": [] }))?
+        .same("/tags", json!([]))?;
+    let (_, uses) = tag_use(&ws, "family")?;
+    if uses != json!(0) {
+        return Err(format!("family uses: {uses}"));
+    }
+    Ok(())
+}
+
+const FILES: &str = "/extensions/recipes/files";
+
+/// Files keep the ciphertext as sent, under the id the device names.
+fn files(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.post(
+        FILES,
+        json!({ "id": uuid::Uuid::new_v4().to_string(), "ciphertext": CIPHERTEXT }),
+    )?
+    .refused(404, "not found")?;
+    install(&ws, "recipes")?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let resp = ws.post(FILES, json!({ "id": id, "ciphertext": CIPHERTEXT }))?;
+    env.expect(&resp, "extension_files_create")?;
+    resp.same("/byte_size", json!(CIPHERTEXT.len()))?;
+    ws.post(FILES, json!({ "id": id, "ciphertext": CIPHERTEXT }))?
+        .refused(409, "a file with that id already exists")?;
+    ws.post(FILES, json!({ "id": "photo", "ciphertext": CIPHERTEXT }))?
+        .status(400)?;
+    ws.post(FILES, json!({ "id": uuid::Uuid::new_v4().to_string() }))?
+        .status(400)?;
+    ws.post(
+        FILES,
+        json!({ "id": uuid::Uuid::new_v4().to_string(), "ciphertext": "v1.AAAA.AAAA" }),
+    )?
+    .refused(422, "Ciphertext is not an encrypted value")?;
+
+    let path = format!("{FILES}/{id}");
+    let show = ws.get(&path)?;
+    env.expect(&show, "extension_files_show")?;
+    show.same("/ciphertext", json!(CIPHERTEXT))?;
+
+    install(&ws, "people")?;
+    let token = format!("{}", uuid::Uuid::new_v4().simple());
+    env.exec(
+        sqlx::query(
+            "INSERT INTO sessions (identity_id, token, kind, name, scopes, extension_id, account_id, \
+             created_at, updated_at) VALUES ($1, $2, 'extension', 'People', $3, 'people', $4, now(), now())",
+        )
+        .bind(ws.identity_id)
+        .bind(aquamarine_contract::token_digest(&token))
+        .bind(Vec::<String>::new())
+        .bind(ws.account_id),
+    )?;
+    let account = ws.account();
+    env.call("GET", &path, Some(&token), Some(&account), Body::None)?
+        .refused(
+            403,
+            "an extension's token reaches only its own records and files",
+        )?;
+    env.call(
+        "GET",
+        "/extensions/people/files/0",
+        Some(&token),
+        Some(&account),
+        Body::None,
+    )?
+    .refused(404, "not found")?;
+
+    ws.delete(&path)?.status(204)?;
+    ws.get(&path)?.refused(404, "not found")?;
+    ws.delete(&path)?.refused(404, "not found")
+}
+
+/// `/extensions/*`, read without credentials as the app installs from the
+/// community index: the index, then an entry's manifest.json and main file
+/// under the entry's `url`. Nothing outside `community/` is reachable.
+fn community_index(env: &Env) -> Outcome {
+    let fetch = |path: &str| env.call_out("GET", path, &[("Origin", "http://other.test")], None);
+    let served = |resp: &Resp, content_type: &str| -> Outcome {
+        resp.status(200)?;
+        let expected = [
+            ("content-type", content_type),
+            ("cache-control", "public, max-age=3600"),
+            ("access-control-allow-origin", "*"),
+        ];
+        for (name, value) in expected {
+            if resp.header(name) != Some(value) {
+                return Err(format!("{}: {name} is {:?}", resp.path, resp.header(name)));
+            }
+        }
+        let length = resp.header("content-length").and_then(|l| l.parse().ok());
+        if length != Some(resp.bytes.len()) || resp.header("last-modified").is_none() {
+            return Err(format!("{}: no length or last-modified", resp.path));
+        }
+        Ok(())
+    };
+
+    let index = fetch("/extensions/index.json")?;
+    served(&index, "application/json")?;
+    let entry = index
+        .body
+        .as_array()
+        .and_then(|entries| entries.iter().find(|e| e["id"] == "word-count"))
+        .ok_or_else(|| format!("the index has no word-count entry: {}", index.body))?;
+    let folder = format!("/extensions/{}", entry["url"].as_str().unwrap_or_default());
+
+    let manifest = fetch(&format!("{folder}manifest.json"))?;
+    served(&manifest, "application/json")?;
+    manifest.same("/id", json!("word-count"))?;
+    let main = manifest.at("/main").as_str().unwrap_or_default();
+    let code = fetch(&format!("{folder}{main}"))?;
+    served(&code, "text/javascript")?;
+    let on_disk = format!(
+        "{}/../../community/word-count/{main}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    if std::fs::read(&on_disk).map_err(|e| format!("{on_disk}: {e}"))? != code.bytes {
+        return Err(format!("{}: not the file in community/", code.path));
+    }
+
+    fetch("/extensions/word-count/missing.js")?.status(404)?;
+    // community/../Cargo.toml exists, so these fail only at the traversal guard.
+    fetch("/extensions/%2e%2e/Cargo.toml")?.status(404)?;
+    fetch("/extensions/..%2fCargo.toml")?.status(404)
+}

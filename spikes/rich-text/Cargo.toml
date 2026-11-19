@@ -1,0 +1,20 @@
+[package]
+name = "rich-text-spike"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "GPL-3.0-or-later"
+
+# Standalone: not a member of any workspace.
+[workspace]
+
+[dependencies]
+slint = { version = "=1.18.1", default-features = false, features = ["compat-1-2", "std", "renderer-software", "software-renderer-systemfonts"] }
+pulldown-cmark = { version = "0.13", default-features = false }
+image = {version = "0.25", default-features = false, features = ["png"] }
+
+[build-dependencies]
+slint-build = "=1.18.1"
+
+[profile.release]
+strip = true

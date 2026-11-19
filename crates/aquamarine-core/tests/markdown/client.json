@@ -1,0 +1,518 @@
+[
+  {
+    "name": "wikilink",
+    "html": "<p>See <a href=\"#\" class=\"wikilink\" data-wiki=\"Packing list\">Packing list</a> today.</p>\n",
+    "linkTargets": [
+      "packing list"
+    ],
+    "links": [
+      "Packing list"
+    ],
+    "properties": {}
+  },
+  {
+    "name": "wikilink alias",
+    "html": "<p>See <a href=\"#\" class=\"wikilink\" data-wiki=\"Secret plan\">the plan</a>.</p>\n",
+    "linkTargets": [
+      "secret plan"
+    ],
+    "links": [
+      "Secret plan"
+    ],
+    "properties": {}
+  },
+  {
+    "name": "wikilink heading",
+    "html": "<p><a href=\"#\" class=\"wikilink\" data-wiki=\"Trip to Lisbon\">the trip</a> and <a href=\"#\" class=\"wikilink\" data-wiki=\"Pub trip\">Pub trip</a></p>\n",
+    "linkTargets": [
+      "trip to lisbon",
+      "pub trip"
+    ],
+    "links": [
+      "Trip to Lisbon",
+      "Pub trip"
+    ],
+    "properties": {}
+  },
+  {
+    "name": "embeds",
+    "html": "<p><a href=\"#\" class=\"wikilink\" data-wiki=\"Packing list\">Packing list</a></p>\n<p><a href=\"#\" class=\"wikilink\" data-wiki=\"photo.png\">photo.png</a></p>\n<p><a href=\"#\" class=\"wikilink\" data-wiki=\"report.pdf\">report.pdf</a></p>\n<p><a href=\"#\" class=\"wikilink\" data-wiki=\"notes.md\">notes.md</a></p>\n<p><a href=\"#\" class=\"wikilink\" data-wiki=\"Pub page\">Pub page</a></p>\n",
+    "linkTargets": [
+      "packing list",
+      "photo.png",
+      "report.pdf",
+      "notes.md",
+      "pub page"
+    ],
+    "links": [
+      "Packing list",
+      "photo.png",
+      "report.pdf",
+      "notes.md",
+      "Pub page"
+    ],
+    "properties": {}
+  },
+  {
+    "name": "wikilink in code span",
+    "html": "<p>Use <code>[x](wiki:Secret%20plan)</code> here and <a href=\"#\" class=\"wikilink\" data-wiki=\"Pub page\">Pub page</a>.</p>\n",
+    "linkTargets": [
+      "secret plan",
+      "pub page"
+    ],
+    "links": [
+      "Secret plan",
+      "Pub page"
+    ],
+    "properties": {}
+  },
+  {
+    "name": "wikilink in fence",
+    "html": "<pre><code>[x](wiki:Secret%20plan)\n</code></pre>\n",
+    "linkTargets": [
+      "secret plan"
+    ],
+    "links": [
+      "Secret plan"
+    ],
+    "properties": {}
+  },
+  {
+    "name": "fence after paragraph",
+    "html": "<p>Text</p>\n<pre><code>[x](wiki:Secret%20plan) %%c%%\n</code></pre>\n",
+    "linkTargets": [
+      "secret plan"
+    ],
+    "links": [
+      "Secret plan"
+    ],
+    "properties": {}
+  },
+  {
+    "name": "indented code",
+    "html": "<p>Para</p>\n<pre><code>[x](wiki:Secret%20plan) %%c%%\n</code></pre>\n",
+    "linkTargets": [
+      "secret plan"
+    ],
+    "links": [
+      "Secret plan"
+    ],
+    "properties": {}
+  },
+  {
+    "name": "wikilink across lines",
+    "html": "<p>[[Secret\nplan|alias]]</p>\n",
+    "linkTargets": [
+      "secret\nplan"
+    ],
+    "links": [
+      "Secret\nplan"
+    ],
+    "properties": {}
+  },
+  {
+    "name": "wikilink across paragraphs",
+    "html": "<p>[[Secret</p>\n<p>plan|alias]]</p>\n",
+    "linkTargets": [
+      "secret\n\nplan"
+    ],
+    "links": [
+      "Secret\n\nplan"
+    ],
+    "properties": {}
+  },
+  {
+    "name": "two pipes",
+    "html": "<p><a href=\"#\" class=\"wikilink\" data-wiki=\"Secret plan\">b|c</a></p>\n",
+    "linkTargets": [
+      "secret plan"
+    ],
+    "links": [
+      "Secret plan"
+    ],
+    "properties": {}
+  },
+  {
+    "name": "bracket in title",
+    "html": "<p>[a<a href=\"#\" class=\"wikilink\" data-wiki=\"a[b\">b</a> and [[x]y]]</p>\n",
+    "linkTargets": [
+      "a[b"
+    ],
+    "links": [
+      "a[b"
+    ],
+    "properties": {}
+  },
+  {
+    "name": "empty wikilinks",
+    "html": "<p>[[]] and <a href=\"#\" class=\"wikilink\" data-wiki=\"\"></a> and [[#h]] and [[|x]]</p>\n",
+    "linkTargets": [
+      ""
+    ],
+    "links": [],
+    "properties": {}
+  },
+  {
+    "name": "unclosed wikilink",
+    "html": "<p>[[Secret plan|alias</p>\n",
+    "linkTargets": [],
+    "links": [],
+    "properties": {}
+  },
+  {
+    "name": "non-ASCII titles",
+    "html": "<p><a href=\"#\" class=\"wikilink\" data-wiki=\"Café ☕\">кофе</a> and <a href=\"#\" class=\"wikilink\" data-wiki=\"日本語\">日本語</a> and <a href=\"#\" class=\"wikilink\" data-wiki=\"ÉCOLE\">ÉCOLE</a> and <a href=\"#\" class=\"wikilink\" data-wiki=\"Pub Ünïcode\">Pub Ünïcode</a></p>\n",
+    "linkTargets": [
+      "café ☕",
+      "日本語",
+      "école",
+      "pub ünïcode"
+    ],
+    "links": [
+      "Café ☕",
+      "日本語",
+      "ÉCOLE",
+      "Pub Ünïcode"
+    ],
+    "properties": {}
+  },
+  {
+    "name": "wikilink in table",
+    "html": "<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><a href=\"#\" class=\"wikilink\" data-wiki=\"Pub page\">Pub page</a></td>\n<td><a href=\"#\" class=\"wikilink\" data-wiki=\"Secret plan\\\">x</a></td>\n</tr>\n</tbody></table>\n",
+    "linkTargets": [
+      "pub page",
+      "secret plan\\"
+    ],
+    "links": [
+      "Pub page",
+      "Secret plan\\"
+    ],
+    "properties": {}
+  },
+  {
+    "name": "nested list and quote",
+    "html": "<ul>\n<li>one<ul>\n<li><a href=\"#\" class=\"wikilink\" data-wiki=\"Pub nested\">Pub nested</a><blockquote>\n<p><a href=\"#\" class=\"wikilink\" data-wiki=\"Secret plan\">q</a> %%quoted%%</p>\n</blockquote>\n</li>\n</ul>\n</li>\n</ul>\n",
+    "linkTargets": [
+      "pub nested",
+      "secret plan"
+    ],
+    "links": [
+      "Pub nested",
+      "Secret plan"
+    ],
+    "properties": {}
+  },
+  {
+    "name": "wikilink running into code",
+    "html": "<p><a href=\"#\" class=\"wikilink\" data-wiki=\"Secret `plan\">alias</a> %%hidden%% `</p>\n",
+    "linkTargets": [
+      "secret `plan"
+    ],
+    "links": [
+      "Secret `plan"
+    ],
+    "properties": {}
+  },
+  {
+    "name": "escaped brackets",
+    "html": "<p>[x](wiki:Secret%20plan) and [[y]]</p>\n",
+    "linkTargets": [
+      "secret plan"
+    ],
+    "links": [
+      "Secret plan"
+    ],
+    "properties": {}
+  },
+  {
+    "name": "inline comments",
+    "html": "<p>Kept %%hidden one%% text </p>\n",
+    "linkTargets": [],
+    "links": [],
+    "properties": {}
+  },
+  {
+    "name": "block comment",
+    "html": "<p>%%\nblock</p>\n<p>across paragraphs\n%%\nafter</p>\n",
+    "linkTargets": [],
+    "links": [],
+    "properties": {}
+  },
+  {
+    "name": "unclosed comment",
+    "html": "<p>Tail %%hidden three\nto the end</p>\n",
+    "linkTargets": [],
+    "links": [],
+    "properties": {}
+  },
+  {
+    "name": "comment in code span",
+    "html": "<p>Code <code>%%kept%%</code> and %%hidden%%</p>\n",
+    "linkTargets": [],
+    "links": [],
+    "properties": {}
+  },
+  {
+    "name": "comment in fence",
+    "html": "<pre><code>%%fenced%% stays\n</code></pre>\n",
+    "linkTargets": [],
+    "links": [],
+    "properties": {}
+  },
+  {
+    "name": "comment in fence after paragraph",
+    "html": "<p>para</p>\n<pre><code>%%hidden nine%%\n</code></pre>\n",
+    "linkTargets": [],
+    "links": [],
+    "properties": {}
+  },
+  {
+    "name": "comment in indented code",
+    "html": "<p>para</p>\n<pre><code>%%indented%%\n</code></pre>\n",
+    "linkTargets": [],
+    "links": [],
+    "properties": {}
+  },
+  {
+    "name": "comment across fence",
+    "html": "<p>%% start</p>\n<pre><code>code %% after\n</code></pre>\n",
+    "linkTargets": [],
+    "links": [],
+    "properties": {}
+  },
+  {
+    "name": "comments in list and quote",
+    "html": "<ul>\n<li>a %%x%% b<blockquote>\n<p>c %%y\nz%% d</p>\n</blockquote>\n</li>\n</ul>\n",
+    "linkTargets": [],
+    "links": [],
+    "properties": {}
+  },
+  {
+    "name": "escaped percent",
+    "html": "<p>100%% of %%hidden%%</p>\n",
+    "linkTargets": [],
+    "links": [],
+    "properties": {}
+  },
+  {
+    "name": "unclosed HTML comment",
+    "html": "<p>a &lt;!-- b</p>\n<p>c</p>\n",
+    "linkTargets": [],
+    "links": [],
+    "properties": {}
+  },
+  {
+    "name": "HTML block over blank lines",
+    "html": "<pre>\n```\n%%hidden%% [alias](wiki:Secret%20plan)\n```\n</pre>\n",
+    "linkTargets": [
+      "secret plan"
+    ],
+    "links": [
+      "Secret plan"
+    ],
+    "properties": {}
+  },
+  {
+    "name": "publishing test comments",
+    "html": "<p>Kept %%hidden one%% text </p>\n<pre><code>%%fenced%% stays\n</code></pre>\n<p>Press ` to open it</p>\n<p>%%hidden four%% and <a href=\"#\" class=\"wikilink\" data-wiki=\"Secret plan\">the plan</a></p>\n<p>then `<code>code</code> %%hidden five%% ` and</p>\n<ul>\n<li>a `b</li>\n<li>%%hidden six%% `</li>\n</ul>\n<h1>title `</h1>\n<p>%%hidden seven%% <code>     </code>x\n%%hidden eight%% <a href=\"#\" class=\"wikilink\" data-wiki=\"Secret plan\">alias</a> `</p>\n<pre><code>%%hidden nine%% after a paragraph\n</code></pre>\n<p>Tail %%hidden three\nto the end</p>\n",
+    "linkTargets": [
+      "secret plan"
+    ],
+    "links": [
+      "Secret plan"
+    ],
+    "properties": {}
+  },
+  {
+    "name": "publishing test links",
+    "html": "<p>See <a href=\"#\" class=\"wikilink\" data-wiki=\"Secret plan\">the plan</a> and <a href=\"#\" class=\"wikilink\" data-wiki=\"Open notes\">Open notes</a> with <a href=\"#\" class=\"ref\" data-ref=\"people/rec-42\">@Anna [A]</a>.</p>\n<p><a href=\"#\" class=\"wikilink\" data-wiki=\"Secret plan\">Secret plan</a></p>\n<p><a href=\"#\" class=\"wikilink\" data-wiki=\"photo.png\">photo.png</a></p>\n",
+    "linkTargets": [
+      "secret plan",
+      "open notes",
+      "photo.png"
+    ],
+    "links": [
+      "Secret plan",
+      "Open notes",
+      "photo.png"
+    ],
+    "properties": {}
+  },
+  {
+    "name": "highlights",
+    "html": "<p><mark>hot</mark> text and <mark>a <em>b</em> c</mark> and ==unclosed</p>\n",
+    "linkTargets": [],
+    "links": [],
+    "properties": {}
+  },
+  {
+    "name": "highlight in code",
+    "html": "<p><code>&lt;mark&gt;a&lt;/mark&gt;</code> and</p>\n<pre><code>&lt;mark&gt;b&lt;/mark&gt;\n</code></pre>\n",
+    "linkTargets": [],
+    "links": [],
+    "properties": {}
+  },
+  {
+    "name": "highlight with equals",
+    "html": "<p>=<mark>a</mark> and ==a=b==</p>\n",
+    "linkTargets": [],
+    "links": [],
+    "properties": {}
+  },
+  {
+    "name": "frontmatter",
+    "html": "<h1>Title</h1>\n<p>%%c%%</p>\n",
+    "linkTargets": [],
+    "links": [
+      "Secret plan"
+    ],
+    "properties": {
+      "tags": "a, b",
+      "status": "draft",
+      "related": "\"[[Secret plan|the plan]]\""
+    }
+  },
+  {
+    "name": "frontmatter list",
+    "html": "<p>text</p>\n",
+    "linkTargets": [],
+    "links": [],
+    "properties": {
+      "tags": "travel, food",
+      "aliases": "Lisbon",
+      "status": "planned"
+    }
+  },
+  {
+    "name": "unclosed frontmatter",
+    "html": "<hr>\n<p>tags: a</p>\n<p>no close</p>\n",
+    "linkTargets": [],
+    "links": [],
+    "properties": {}
+  },
+  {
+    "name": "comment in frontmatter",
+    "html": "<p>body %% x %% visible</p>\n",
+    "linkTargets": [],
+    "links": [],
+    "properties": {
+      "note": "50%% done"
+    }
+  },
+  {
+    "name": "callouts",
+    "html": "<div class=\"callout\" data-callout=\"warning\"><p class=\"callout-title\">Mind the gap</p><p>Stay back</p>\n</div>\n<div class=\"callout\" data-callout=\"note\"><p class=\"callout-title\">body</p><p></p></div>\n",
+    "linkTargets": [],
+    "links": [],
+    "properties": {}
+  },
+  {
+    "name": "task list",
+    "html": "<ul>\n<li class=\"todo\"><input type=\"checkbox\" disabled=\"\" checked=\"\"> done</li>\n<li class=\"todo\"><input type=\"checkbox\" disabled=\"\"> todo <a href=\"#\" class=\"wikilink\" data-wiki=\"Pub page\">Pub page</a></li>\n</ul>\n",
+    "linkTargets": [
+      "pub page"
+    ],
+    "links": [
+      "Pub page"
+    ],
+    "properties": {}
+  },
+  {
+    "name": "references",
+    "html": "<p>with <a href=\"#\" class=\"ref\" data-ref=\"people/rec-42\">@Anna [A]</a> and <code>[@B](aquamarine:people/x)</code></p>\n",
+    "linkTargets": [],
+    "links": [],
+    "properties": {}
+  },
+  {
+    "name": "markdown links",
+    "html": "<p><a href=\"https://example.com\">site</a> <img src=\"/a.png\" alt=\"img\"> <a href=\"https://auto.example\">https://auto.example</a> <a href=\"http://www.example.com\">www.example.com</a></p>\n",
+    "linkTargets": [],
+    "links": [],
+    "properties": {}
+  },
+  {
+    "name": "escapes",
+    "html": "<p>*not em* `not code` &lt;mark&gt;not mark&lt;/mark&gt;</p>\n",
+    "linkTargets": [],
+    "links": [],
+    "properties": {}
+  },
+  {
+    "name": "nested ordered list",
+    "html": "<ol>\n<li>a<ul>\n<li>b <a href=\"#\" class=\"wikilink\" data-wiki=\"Pub b\">Pub b</a><ul>\n<li>c %%deep%% d</li>\n</ul>\n</li>\n</ul>\n</li>\n<li>e</li>\n</ol>\n",
+    "linkTargets": [
+      "pub b"
+    ],
+    "links": [
+      "Pub b"
+    ],
+    "properties": {}
+  },
+  {
+    "name": "script",
+    "html": "<a>x</a>",
+    "linkTargets": [],
+    "links": [],
+    "properties": {}
+  },
+  {
+    "name": "unbalanced backticks",
+    "html": "<p><code>a ` b</code> %%x%% `c</p>\n",
+    "linkTargets": [],
+    "links": [],
+    "properties": {}
+  },
+  {
+    "name": "fence in quote",
+    "html": "<blockquote>\n<pre><code>%%kept in code%%\n</code></pre>\n<p>after %%gone%%</p>\n</blockquote>\n",
+    "linkTargets": [],
+    "links": [],
+    "properties": {}
+  },
+  {
+    "name": "tilde fence",
+    "html": "<pre><code>%%tilde%%\n</code></pre>\n",
+    "linkTargets": [],
+    "links": [],
+    "properties": {}
+  },
+  {
+    "name": "strikethrough",
+    "html": "<p><del>gone</del> and <del>one</del></p>\n",
+    "linkTargets": [],
+    "links": [],
+    "properties": {}
+  },
+  {
+    "name": "alias with markup",
+    "html": "<p><a href=\"#\" class=\"wikilink\" data-wiki=\"Pub page\">*50%* `x`</a> and <a href=\"#\" class=\"wikilink\" data-wiki=\"Secret plan\"><b>&amp;</b></a></p>\n",
+    "linkTargets": [
+      "pub page",
+      "secret plan"
+    ],
+    "links": [
+      "Pub page",
+      "Secret plan"
+    ],
+    "properties": {}
+  },
+  {
+    "name": "empty",
+    "html": "",
+    "linkTargets": [],
+    "links": [],
+    "properties": {}
+  },
+  {
+    "name": "CRLF",
+    "html": "<p>a %%x%%\n<a href=\"#\" class=\"wikilink\" data-wiki=\"Pub page\">Pub page</a></p>\n",
+    "linkTargets": [
+      "pub page"
+    ],
+    "links": [
+      "Pub page"
+    ],
+    "properties": {}
+  }
+]

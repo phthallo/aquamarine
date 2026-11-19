@@ -1,0 +1,51 @@
+{
+  "method": "GET",
+  "path": "/extensions",
+  "status": 200,
+  "request": null,
+  "response": [
+    {
+      "extension_id": "people",
+      "name": "People",
+      "version": "2.2.0",
+      "updated_at": "2026-11-12T00:00:00.000Z",
+      "encrypted_collections": {},
+      "collections": [
+        "debts",
+        "gifts",
+        "people",
+        "interactions"
+      ],
+      "tools": [
+        "people_add",
+        "people_find",
+        "people_get",
+        "people_update",
+        "people_log_interaction",
+        "people_interactions",
+        "people_add_gift",
+        "people_gifts",
+        "people_update_gift",
+        "people_add_debt",
+        "people_debts",
+        "people_settle_debt"
+      ]
+    },
+    {
+      "extension_id": "recipes",
+      "name": "Recipes",
+      "version": "1.6.0",
+      "updated_at": "2026-11-12T00:00:00.000Z",
+      "encrypted_collections": {},
+      "collections": [
+        "recipes"
+      ],
+      "tools": [
+        "recipes_import",
+        "recipes_list",
+        "recipes_get",
+        "recipes_update"
+      ]
+    }
+  ]
+}

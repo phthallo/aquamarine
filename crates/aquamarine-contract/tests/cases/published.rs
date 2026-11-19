@@ -1,0 +1,602 @@
+//! Published pages anyone may open: /p/:slug on this server's host, a
+//! verified domain's pages by Host header, and the TLS proxy's domain check.
+//! Pages are compared by status, headers, redirects, cookie flags, the
+//! head's meta tags and pieces of the rendered page, not by whole markup.
+//!
+//! Rails sends a shell that published.ts renders in the browser; Rust
+//! renders the page itself, so the cases that read the page are Rust's.
+//!
+//! Rails' test environment turns CSRF checks off and renders no token, so the
+//! unlock form's token is sent only when the form carried one.
+use aquamarine_contract::{Env, Outcome, Resp, Workspace};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::integrations::Jar;
+use super::signin::{flags_are, page, status};
+use super::{Case, case, rust_only};
+
+pub const CASES: &[Case] = &[
+    rust_only("published/page", shown),
+    rust_only("published/password", password),
+    rust_only("published/password-tries-are-limited", tries_limited),
+    rust_only("published/body-is-escaped", escaped),
+    rust_only("published/wikilink", wikilink),
+    case("published/addresses", addresses),
+    rust_only("published/custom-domain", custom_domain),
+    case("published/tls-allowed", tls_allowed),
+];
+
+/// A visitor: cookies, and the Host header when it is not the server's own.
+struct Visitor<'e> {
+    env: &'e Env,
+    jar: Jar,
+    host: Option<String>,
+}
+
+impl<'e> Visitor<'e> {
+    fn new(env: &'e Env) -> Self {
+        Self {
+            env,
+            jar: Jar::default(),
+            host: None,
+        }
+    }
+
+    fn on(env: &'e Env, host: &str) -> Self {
+        Self {
+            host: Some(host.to_string()),
+            ..Self::new(env)
+        }
+    }
+
+    fn send(&mut self, method: &str, path: &str, form: Option<String>) -> Result<Resp, String> {
+        let cookies = self.jar.header();
+        let mut headers = vec![("Accept", "text/html"), ("Cookie", cookies.as_str())];
+        if let Some(host) = &self.host {
+            headers.push(("Host", host));
+        }
+        if form.is_some() {
+            headers.push(("Content-Type", "application/x-www-form-urlencoded"));
+        }
+        let resp = self
+            .env
+            .call_out(method, path, &headers, form.as_deref().map(str::as_bytes))?;
+        self.jar.keep(&resp);
+        Ok(resp)
+    }
+
+    fn get(&mut self, path: &str) -> Result<Resp, String> {
+        self.send("GET", path, None)
+    }
+
+    /// Sends `password` through the form `locked` showed.
+    fn unlock(&mut self, locked: &Resp, path: &str, password: &str) -> Result<Resp, String> {
+        let mut form = format!("password={password}");
+        // The token is urlsafe base64, which needs no form encoding.
+        if let Some(token) = between(text(locked), r#"name="authenticity_token" value=""#, "\"") {
+            form.push_str(&format!("&authenticity_token={token}"));
+        }
+        self.send("POST", path, Some(form))
+    }
+}
+
+fn text(resp: &Resp) -> &str {
+    resp.body.as_str().unwrap_or_default()
+}
+
+fn between<'a>(text: &'a str, start: &str, end: &str) -> Option<&'a str> {
+    let from = text.find(start)? + start.len();
+    let len = text[from..].find(end)?;
+    Some(&text[from..from + len])
+}
+
+fn has(resp: &Resp, needle: &str) -> Outcome {
+    if text(resp).contains(needle) {
+        Ok(())
+    } else {
+        Err(format!("{} {}: no {needle:?}", resp.method, resp.path))
+    }
+}
+
+fn lacks(resp: &Resp, needle: &str) -> Outcome {
+    if text(resp).contains(needle) {
+        Err(format!("{} {}: has {needle:?}", resp.method, resp.path))
+    } else {
+        Ok(())
+    }
+}
+
+fn robots(resp: &Resp, expected: Option<&str>) -> Outcome {
+    if resp.header("x-robots-tag") == expected {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} {}: x-robots-tag is {:?}, expected {expected:?}",
+            resp.method,
+            resp.path,
+            resp.header("x-robots-tag")
+        ))
+    }
+}
+
+/// The controller's policy, with a fresh script nonce that the public
+/// layout's `csp-nonce` meta tag repeats when the page has one.
+fn policy(resp: &Resp) -> Outcome {
+    let csp = resp.header("content-security-policy").unwrap_or_default();
+    let nonce = between(csp, "script-src 'self' 'nonce-", "'")
+        .filter(|n| n.len() >= 16)
+        .ok_or_else(|| format!("{}: no script nonce in {csp:?}", resp.path))?;
+    let expected = format!(
+        "default-src 'self'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; \
+         img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; \
+         base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    );
+    if csp != expected {
+        return Err(format!("{}: policy {csp:?}", resp.path));
+    }
+    match between(text(resp), r#"<meta name="csp-nonce" content=""#, "\"") {
+        Some(meta) if meta != nonce => Err(format!("{}: csp-nonce meta differs", resp.path)),
+        _ => Ok(()),
+    }
+}
+
+/// A published page's or password form's policy: no script at all, and
+/// styles from this server or carrying the response's nonce. Returns the
+/// nonce.
+fn page_policy(resp: &Resp) -> Result<String, String> {
+    let csp = resp.header("content-security-policy").unwrap_or_default();
+    let nonce = between(csp, "style-src 'self' 'nonce-", "'")
+        .filter(|n| n.len() >= 16)
+        .ok_or_else(|| format!("{}: no style nonce in {csp:?}", resp.path))?;
+    let expected = format!(
+        "default-src 'none'; script-src 'none'; style-src 'self' 'nonce-{nonce}'; \
+         img-src 'self' data: https:; font-src 'self' data:; form-action 'self'; \
+         base-uri 'none'; frame-ancestors 'none'"
+    );
+    if csp != expected {
+        return Err(format!("{}: policy {csp:?}", resp.path));
+    }
+    lacks(resp, "<script")?;
+    lacks(resp, " style=")?;
+    let styles = text(resp).matches("<style").count();
+    let nonced = text(resp)
+        .matches(&format!("<style nonce=\"{nonce}\">"))
+        .count();
+    if styles != nonced {
+        return Err(format!("{}: a <style> without the nonce", resp.path));
+    }
+    Ok(nonce.to_string())
+}
+
+/// The stylesheet the page links to, fetched by `visitor`.
+fn stylesheet(visitor: &mut Visitor<'_>, resp: &Resp) -> Outcome {
+    let href = between(text(resp), r#"<link rel="stylesheet" href=""#, "\"")
+        .ok_or_else(|| format!("{}: no stylesheet", resp.path))?;
+    if !href.starts_with("/assets/published.css?v=") {
+        return Err(format!("{}: stylesheet {href}", resp.path));
+    }
+    let css = visitor.get(href)?;
+    status(&css, 200)?;
+    let header = |name| css.header(name).unwrap_or_default();
+    if !header("content-type").starts_with("text/css")
+        || !header("cache-control").contains("immutable")
+    {
+        return Err(format!("{href}: headers {:?}", css.headers));
+    }
+    has(&css, ".published-badge {")?;
+    has(&css, ".prose {")
+}
+
+/// A 301 or 303 whose location, without its origin, is `path`.
+fn redirect_to(resp: &Resp, path: &str) -> Outcome {
+    if !matches!(resp.status, 301 | 303) {
+        return Err(format!(
+            "{}: expected a redirect, got {}",
+            resp.path, resp.status
+        ));
+    }
+    let target = resp.header("location").unwrap_or_default();
+    let without_origin = target
+        .split_once("://")
+        .and_then(|(_, rest)| rest.find('/').map(|i| &rest[i..]))
+        .unwrap_or(target);
+    if without_origin != path {
+        return Err(format!(
+            "{}: redirects to {target:?}, not {path}",
+            resp.path
+        ));
+    }
+    policy(resp)
+}
+
+/// The "no page here" answers: `message` in the public layout.
+fn status_page(resp: &Resp, code: u16, message: &str) -> Outcome {
+    status(resp, code)?;
+    policy(resp)?;
+    robots(resp, Some("noindex"))?;
+    has(resp, &format!("<title>{message}</title>"))?;
+    has(resp, &format!("<h1>{message}</h1>"))?;
+    has(resp, r#"<meta name="csp-nonce" content=""#)?;
+    has(resp, ">Go to Aquamarine</a>")
+}
+
+const BODY: &str = "---\nn: 3\ntags: [a, \"[[Beans|b]]\"]\n---\n# Hi <b>there</b>\nSome *text* [[Missing|alias]] ok </script>\u{2028}end. ";
+
+fn body() -> String {
+    format!("{BODY}{}", "Grow beans every day. ".repeat(8))
+}
+
+/// Publishes a new page; its slug.
+fn publish(
+    ws: &Workspace,
+    title: &str,
+    body: &str,
+    publication: Value,
+) -> Result<(String, String), String> {
+    let id = ws.create("/pages", json!({ "title": title, "body": body }))?;
+    let published = ws.made("PUT", &format!("/pages/{id}/publication"), publication)?;
+    let slug = published["slug"]
+        .as_str()
+        .ok_or("publish: no slug")?
+        .to_string();
+    Ok((id, slug))
+}
+
+fn shown(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    // The look is the author's when the page is published.
+    let look = json!({ "preferences": {
+        "theme": "dark", "accent": "rose",
+        "theme_tokens": { "dark": { "accent": "#123456", "bg": "url(https://x.test/a.png)" } },
+        "custom_css": "p { color: red }</style><b>x"
+    } });
+    ws.patch("/me", look)?.status(200)?;
+    let display = json!({ "author": true, "edited": true, "published": true, "counts": true, "properties": true });
+    let (_, slug) = publish(
+        &ws,
+        "Beans <&> \"q\"",
+        &body(),
+        json!({ "display": display, "confirm": true }),
+    )?;
+    let mut visitor = Visitor::new(env);
+    let resp = visitor.get(&format!("/p/{slug}"))?;
+    page(&resp)?;
+    let nonce = page_policy(&resp)?;
+    robots(&resp, None)?;
+    stylesheet(&mut visitor, &resp)?;
+    let title = "Beans &lt;&amp;&gt; &quot;q&quot;";
+    let summary = format!(
+        "Hi there Some text alias ok end.{} Grow beans eve...",
+        " Grow beans every day.".repeat(5)
+    );
+    has(
+        &resp,
+        &format!(
+            "<head><title>{title}</title>\n<meta name=\"description\" content=\"{summary}\">\n\
+             <meta property=\"og:title\" content=\"{title}\">\n\
+             <meta property=\"og:description\" content=\"{summary}\">\n\
+             <meta property=\"og:type\" content=\"article\">\n"
+        ),
+    )?;
+    for piece in [
+        r#"<html lang="en" data-theme="dark" data-accent="rose" data-font="sans""#.to_string(),
+        r#":root[data-theme="dark"] { --accent: #123456; --focus: #123456;"#.to_string(),
+        format!(r#"<style nonce="{nonce}">p {{ color: red }}<\/style><b>x</style>"#),
+        r#"<main class="published has-toc"><header class="published-header"><h1 class="published-title">Beans &lt;&amp;&gt; &quot;q&quot;</h1><p class="published-meta"><span>By "#.to_string(),
+        r#"</span><span>Edited <time datetime="20"#.to_string(),
+        r#"</span><span>Published <time datetime="20"#.to_string(),
+        r##"<nav class="published-toc" aria-label="Contents"><p>Contents</p><a href="#hi-there" class="level-1">Hi there</a></nav>"##.to_string(),
+        r#"<dl class="published-properties"><dt>n</dt><dd>3</dd><dt>tags</dt><dd>a, b</dd></dl>"#.to_string(),
+        // The body's own </script> is text, and a wikilink to no published
+        // page is muted text.
+        "<div class=\"prose\"><h1 id=\"hi-there\">Hi <b>there</b></h1>\n<p>Some <em>text</em> <span class=\"link-off\">alias</span> ok &lt;/script&gt;\u{2028}end. Grow beans every day.".to_string(),
+        r#"<footer class="published-counts"><span>40 words</span><span>230 characters</span><span>0 backlinks</span></footer>"#.to_string(),
+        r#"<input type="checkbox" id="badge_hide" class="published-badge-hide" aria-label="Hide badge"><div class="published-badge"><a href="/">"#.to_string(),
+    ] {
+        has(&resp, &piece)?;
+    }
+    // A token that could fetch something is dropped.
+    lacks(&resp, "x.test")?;
+    // The body is not on the page as JSON, nor its </script> unescaped.
+    lacks(&resp, "ok\\u003c/script\\u003e\\u2028end.")?;
+    lacks(&resp, r#"ok </script> end."#)?;
+
+    // A format after the slug is dropped; another spelling moves.
+    page(&visitor.get(&format!("/p/{slug}.html"))?)?;
+    let moved = visitor.get(&format!("/p/{}", slug.to_uppercase()))?;
+    status(&moved, 301)?;
+    redirect_to(&moved, &format!("/p/{slug}"))?;
+
+    // A page that shows nothing extra.
+    let hidden = json!({ "author": false, "edited": false, "published": false, "outline": false,
+        "counts": false, "badge": false, "properties": false });
+    let (_, plain) = publish(
+        &ws,
+        "",
+        "# Just this",
+        json!({ "display": hidden, "confirm": true }),
+    )?;
+    let resp = visitor.get(&format!("/p/{plain}"))?;
+    page(&resp)?;
+    page_policy(&resp)?;
+    for absent in [
+        "published-meta",
+        "published-toc",
+        "published-properties",
+        "published-counts",
+        "published-badge",
+    ] {
+        lacks(&resp, absent)?;
+    }
+    has(
+        &resp,
+        r#"<main class="published"><header class="published-header"><h1 class="published-title">Untitled</h1></header><article class="published-page"><div class="prose"><h1 id="just-this">Just this</h1>"#,
+    )?;
+    has(
+        &resp,
+        "<head><title>Untitled</title>\n<meta name=\"description\" content=\"Just this\">",
+    )
+}
+
+/// Raw HTML in a body is shown as text, and a link to a script goes.
+fn escaped(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let body = "<script>alert(1)</script>\n\nA [link](javascript:alert(2)) and <img src=x onerror=alert(3)> \
+                and ![pic](data:image/svg+xml,%3Csvg%3E) and [fine](https://example.org/a?b=1&c=\"d\").";
+    let (_, slug) = publish(&ws, "Escaped", body, json!({ "confirm": true }))?;
+    let resp = Visitor::new(env).get(&format!("/p/{slug}"))?;
+    page(&resp)?;
+    page_policy(&resp)?;
+    has(&resp, "<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>")?;
+    has(
+        &resp,
+        "<p>A link and &lt;img src=x onerror=alert(3)&gt; and pic and \
+         <a href=\"https://example.org/a?b=1&amp;c=%22d%22\">fine</a>.</p>",
+    )?;
+    for absent in ["javascript:", "<img", "%3Csvg%3E"] {
+        lacks(&resp, absent)?;
+    }
+    Ok(())
+}
+
+/// A wikilink to a page that is published too links to it.
+fn wikilink(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (_, target) = publish(&ws, "Beans", "Grow beans", json!({ "confirm": true }))?;
+    let (_, slug) = publish(
+        &ws,
+        "Garden",
+        "See [[Beans|the beans]] and [[Peas]].",
+        json!({ "confirm": true }),
+    )?;
+    let resp = Visitor::new(env).get(&format!("/p/{slug}"))?;
+    page(&resp)?;
+    has(
+        &resp,
+        &format!(
+            r#"<p>See <a href="/p/{target}">the beans</a> and <span class="link-off">Peas</span>.</p>"#
+        ),
+    )
+}
+
+fn password(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (id, slug) = publish(&ws, "Locked", "secret body", json!({ "confirm": true }))?;
+    let publication = format!("/pages/{id}/publication");
+    ws.made("PATCH", &publication, json!({ "password": "garden" }))?;
+    let path = format!("/p/{slug}");
+    let mut visitor = Visitor::new(env);
+
+    let locked = visitor.get(&path)?;
+    status(&locked, 401)?;
+    page_policy(&locked)?;
+    stylesheet(&mut visitor, &locked)?;
+    robots(&locked, Some("noindex"))?;
+    has(&locked, "<head><title>Password required</title>")?;
+    has(
+        &locked,
+        &format!(r#"<form action="{path}" accept-charset="UTF-8" method="post">"#),
+    )?;
+    has(
+        &locked,
+        r#"aria-invalid="false" type="password" name="password" id="password" />"#,
+    )?;
+    lacks(&locked, "secret body")?;
+    has(
+        &locked,
+        r#"<html lang="en" data-theme="system" data-accent="blue""#,
+    )?;
+
+    let wrong = visitor.unlock(&locked, &path, "weeds")?;
+    status(&wrong, 401)?;
+    robots(&wrong, Some("noindex"))?;
+    has(
+        &wrong,
+        r#"aria-invalid="true" aria-describedby="password-error""#,
+    )?;
+    has(
+        &wrong,
+        r#"<p class="published-lock-error" id="password-error" role="alert">Wrong password.</p>"#,
+    )?;
+
+    let opened = visitor.unlock(&wrong, &path, "garden")?;
+    status(&opened, 303)?;
+    redirect_to(&opened, &path)?;
+    let cookie = opened
+        .headers
+        .iter()
+        .filter(|(k, _)| k == "set-cookie")
+        .find_map(|(_, v)| v.strip_prefix("aquamarine_unlock_"))
+        .and_then(|v| v.split_once('='))
+        .map(|(name, _)| format!("aquamarine_unlock_{name}"))
+        .ok_or("no unlock cookie")?;
+    flags_are(
+        &opened,
+        &cookie,
+        &[
+            "expires",
+            "httponly",
+            &format!("path={path}"),
+            "samesite=lax",
+        ],
+    )?;
+
+    let resp = visitor.get(&path)?;
+    page(&resp)?;
+    robots(&resp, Some("noindex"))?;
+    has(&resp, "<head><title>Locked</title>\n")?;
+    lacks(&resp, r#"<meta name="description""#)?;
+    page_policy(&resp)?;
+    has(&resp, "<div class=\"prose\"><p>secret body</p>")?;
+
+    // A new password locks the page again.
+    ws.made("PATCH", &publication, json!({ "password": "orchard" }))?;
+    status(&visitor.get(&path)?, 401)?;
+
+    // A page without a password sends the form back to the page.
+    ws.made("PATCH", &publication, json!({ "password": "" }))?;
+    let resp = visitor.unlock(&locked, &path, "anything")?;
+    status(&resp, 303)?;
+    redirect_to(&resp, &path)
+}
+
+/// Rails' test cache drops what `rate_limit` counts, so only Rust limits.
+fn tries_limited(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (id, slug) = publish(&ws, "Locked", "secret body", json!({ "confirm": true }))?;
+    ws.made(
+        "PATCH",
+        &format!("/pages/{id}/publication"),
+        json!({ "password": "garden" }),
+    )?;
+    let path = format!("/p/{slug}");
+    let mut visitor = Visitor::new(env);
+    let mut form = visitor.get(&path)?;
+    for _ in 0..10 {
+        form = visitor.unlock(&form, &path, "weeds")?;
+        status(&form, 401)?;
+    }
+    let limited = visitor.unlock(&form, &path, "garden")?;
+    status(&limited, 429)?;
+    robots(&limited, Some("noindex"))?;
+    has(&limited, "Too many tries. Try again in a few minutes.")
+}
+
+fn addresses(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let mut visitor = Visitor::new(env);
+    let nowhere = format!("/p/nowhere-{}", Uuid::new_v4().simple());
+    status_page(
+        &visitor.get(&nowhere)?,
+        404,
+        "There’s no page at this address.",
+    )?;
+    // No route takes a second dot, so this is the app's own 404.
+    status(&visitor.get("/p/a.b.c")?, 404)?;
+
+    let (id, slug) = publish(&ws, "Moving", "here", json!({ "confirm": true }))?;
+    let publication = format!("/pages/{id}/publication");
+    let renamed = format!("renamed-{}", &Uuid::new_v4().simple().to_string()[..10]);
+    ws.made("PATCH", &publication, json!({ "slug": renamed }))?;
+    let moved = visitor.get(&format!("/p/{slug}"))?;
+    status(&moved, 301)?;
+    redirect_to(&moved, &format!("/p/{renamed}"))?;
+
+    ws.delete_with(&publication, json!({ "confirm_takedown": true }))?
+        .status(200)?;
+    status_page(
+        &visitor.get(&format!("/p/{renamed}"))?,
+        410,
+        "This page is no longer shared.",
+    )
+}
+
+fn verified_domain(ws: &Workspace) -> Result<(Uuid, String), String> {
+    let host = format!(
+        "notes-{}.example.org",
+        &Uuid::new_v4().simple().to_string()[..10]
+    );
+    let id = ws.env.insert(
+        sqlx::query(
+            "INSERT INTO publishing_domains (account_id, host, token, status, verified_at, \
+             created_at, updated_at) \
+             VALUES ($1, $2, 'aquamarine-verify=seeded', 'verified', now(), now(), now()) \
+             RETURNING id",
+        )
+        .bind(ws.account_id)
+        .bind(host.clone()),
+    )?;
+    Ok((id, host))
+}
+
+fn custom_domain(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (domain, host) = verified_domain(&ws)?;
+    let mut visitor = Visitor::on(env, &host);
+
+    let empty = visitor.get("/")?;
+    page(&empty)?;
+    policy(&empty)?;
+    robots(&empty, Some("noindex"))?;
+    has(&empty, &format!("<title>{host}</title>"))?;
+    has(&empty, "<p>Nothing is published here yet.</p>")?;
+
+    let on_domain = json!({ "confirm": true, "domain_id": domain.to_string() });
+    let (_, slug) = publish(&ws, "Beans", "Grow beans", on_domain.clone())?;
+    let (_, untitled) = publish(&ws, "", "No title", on_domain)?;
+    let index = visitor.get("/")?;
+    page(&index)?;
+    robots(&index, None)?;
+    has(&index, r#"style="max-width:560px""#)?;
+    has(&index, &format!("<h1>{host}</h1>"))?;
+    let first = text(&index).find(&format!(r#"<a href="/{untitled}">Untitled</a>"#));
+    let second = text(&index).find(&format!(r#"<a href="/{slug}">Beans</a>"#));
+    if !matches!((first, second), (Some(a), Some(b)) if a < b) {
+        return Err("index: not newest first".into());
+    }
+    has(&index, "<time datetime=\"20")?;
+
+    let resp = visitor.get(&format!("/{slug}"))?;
+    page(&resp)?;
+    page_policy(&resp)?;
+    has(&resp, "<head><title>Beans</title>")?;
+    // The stylesheet is on the domain too, ahead of its pages' addresses.
+    stylesheet(&mut visitor, &resp)?;
+    let moved = visitor.get(&format!("/{}", slug.to_uppercase()))?;
+    status(&moved, 301)?;
+    redirect_to(&moved, &format!("/{slug}"))?;
+
+    for path in ["/a/b", "/domains/tls_allowed"] {
+        status_page(&visitor.get(path)?, 404, "There’s no page at this address.")?;
+    }
+    status_page(
+        &visitor.send("DELETE", &format!("/{slug}"), None)?,
+        404,
+        "There’s no page at this address.",
+    )?;
+    status(&visitor.get("/up")?, 200)?;
+
+    // The main host holds no address for a domain's page.
+    let main = Visitor::new(env).get(&format!("/p/{slug}"))?;
+    status_page(&main, 404, "There’s no page at this address.")
+}
+
+fn tls_allowed(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (_, host) = verified_domain(&ws)?;
+    let mut visitor = Visitor::new(env);
+    let allowed = visitor.get(&format!(
+        "/domains/tls_allowed?domain={}",
+        host.to_uppercase()
+    ))?;
+    status(&allowed, 200)?;
+    let refused = visitor.get("/domains/tls_allowed?domain=unknown.example.org")?;
+    status(&refused, 404)?;
+    for resp in [&allowed, &refused] {
+        if !resp.bytes.is_empty() {
+            return Err(format!("{}: a body", resp.path));
+        }
+    }
+    Ok(())
+}
