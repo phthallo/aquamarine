@@ -548,6 +548,27 @@ describe("end-to-end encrypted collections", () => {
     await vi.waitFor(() => expect(closed).toBe(true));
   });
 
+  it("keeps a new note in the editor with the reason when this device has no key for encrypted notes", async () => {
+    const { server, store } = await workspace();
+    await keysFor(store).ready(true, true);
+    server.state.encrypted[CORE] = { pages: 1 };
+    await keysFor(store).ready(true);
+    const from = server.state.requests.length;
+    const screen = pageScreen(store, { page: vi.fn(), go: vi.fn(), replace: vi.fn() } as unknown as Nav, null);
+    document.body.append(screen.el);
+    const title = screen.el.querySelector<HTMLInputElement>("input[placeholder=Untitled]")!;
+    title.value = "Groceries";
+    title.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    screen.shortcut!(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
+
+    await vi.waitFor(() => expect(screen.el.querySelector("[role=alert]")?.textContent).toMatch(/doesn't have the key .* notes/));
+    expect(title.value).toBe("Groceries");
+    expect(store.outbox).toEqual([]);
+    expect([...store.pages.values()].some((p) => p.title === "Groceries")).toBe(false);
+    expect(server.state.requests.slice(from).some((r) => r.method === "POST")).toBe(false);
+    screen.dispose!();
+  });
+
   it("finds what encrypted events link on the device, and next time opens only the events that changed", async () => {
     const { server, store } = await running("", [], NOTES);
     const keys = keysFor(store);
