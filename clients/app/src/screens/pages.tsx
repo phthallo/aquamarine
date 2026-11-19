@@ -180,6 +180,11 @@ function PageEditor(props: PageViewProps) {
     base = null;
     setState("Saving");
     saving = attempt(async () => {
+      // Refused later, the write would be undone and the typed text lost;
+      // refused here, it stays in the editor. Checked without waiting, so
+      // a save as the window closes still queues.
+      const problem = props.store.writeBlockedNow("pages");
+      if (problem) throw new Error(problem);
       const id = serverId();
       if (id) {
         // A note this device cannot decrypt can still be renamed.

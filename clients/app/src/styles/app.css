@@ -1963,6 +1963,8 @@ span.ai-due { cursor: default; line-height: 22px; }
 .calendar-page > header.compact h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .calendar-page > header .zone { max-width: 11em; }
 .calendar-page > header.compact .zone { max-width: 7em; }
+.form-error { color: var(--danger); font-size: 13px; margin: 0; }
+.form-error a { color: inherit; text-decoration: underline; }
 .event-editor .zone { min-height: 28px; padding: 0 6px; font-size: 13px; width: auto; max-width: 14em; }
 .tz-trigger { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; min-height: 36px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .tz-trigger::after { content: ""; flex: none; width: 6px; height: 6px; margin: -3px 0 0 auto; border: solid var(--ink-3); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }

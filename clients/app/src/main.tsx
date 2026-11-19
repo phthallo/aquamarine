@@ -23,6 +23,9 @@ if (store.vault.enabled) store.vault.watch();
 store.subscribe(() => store.vault.schedule());
 // A queued write the server refused is undone locally; say why.
 store.addEventListener("refused", (e) => note((e as CustomEvent<string>).detail, "error"));
+// Refused for want of an encryption key: point at where the device is approved.
+store.addEventListener("refused-locked", (e) =>
+  note((e as CustomEvent<string>).detail, "error", { label: "Open settings", run: () => { window.location.hash = "#/settings/account"; } }));
 // Extensions start once the store is signed in to a workspace.
 const extensions = new ExtensionHost(store, { fs: localFs() });
 if (store.signedIn && store.hasWorkspace) extensions.load();

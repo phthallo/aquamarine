@@ -848,7 +848,7 @@ export class Store extends EventTarget {
           this.changed();
           return;
         }
-        this.dispatchEvent(new CustomEvent("refused", { detail: refusal.message }));
+        this.dispatchEvent(new CustomEvent(refusal.data?.locked ? "refused-locked" : "refused", { detail: refusal.message }));
         this.outbox.shift();
         await this.revert(entry);
         continue;
@@ -1757,6 +1757,16 @@ export class Store extends EventTarget {
     const now = new Date().toISOString();
     for (const n of this.notifications.values()) if (!n.read_at) this.notifications.set(n.id, { ...n, read_at: now });
     this.enqueue({ kind: "notification.read_all" });
+  }
+
+  // Why a write to `collection` would be refused on this device for want of
+  // its key, or null.
+  async writeBlocked(collection: "pages" | "calendar_events") {
+    return (await this.api.sealing?.blocked(collection)) ?? null;
+  }
+
+  writeBlockedNow(collection: "pages" | "calendar_events") {
+    return this.api.sealing?.blockedNow(collection) ?? null;
   }
 
   private async encryptsPages() {
