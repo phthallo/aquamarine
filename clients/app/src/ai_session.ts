@@ -24,6 +24,9 @@ export interface Thread {
   id: string;
   runs: AiRun[];
   busy: boolean;
+  // Messages sent while a run was going, oldest first, each with the
+  // screen's context from when it was typed.
+  queued: Queued[];
   error: string | null;
   context?: AiContext;
   label?: string;
@@ -32,14 +35,17 @@ export interface Thread {
   parent?: string;
 }
 
+export interface Queued { id: string; prompt: string; context: AiContext }
+
 export interface Branch { context?: AiContext; label?: string; anchor?: string; route?: string; parent?: string }
 
 let threadCount = 0;
-const newThread = (from: Partial<Thread> = {}): Thread => ({ id: `t${++threadCount}`, runs: [], busy: false, error: null, ...from });
+let queuedCount = 0;
+const newThread = (from: Partial<Thread> = {}): Thread => ({ id: `t${++threadCount}`, runs: [], busy: false, queued: [], error: null, ...from });
 
 // A thread worth keeping on screen: it has messages, is waiting, failed, or
 // was started about something.
-export const hasContent = (t: Thread) => !!(t.runs.length || t.busy || t.error || t.label);
+export const hasContent = (t: Thread) => !!(t.runs.length || t.busy || t.queued.length || t.error || t.label);
 
 // The AI conversations and the changes they proposed, kept apart from what
 // shows them: closing a thread leaves its proposals on the screens they
@@ -117,10 +123,37 @@ export class AiSession {
   // Starts a run in a thread, the active one unless named, and answers
   // once the server has it; the run is then polled until it ends, whether
   // or not anything shows the thread. A branch sends what it was dropped
-  // on along with the screen's own context.
+  // on along with the screen's own context. A message sent while the
+  // thread is busy, or while earlier ones still wait, joins its queue and
+  // goes once the runs before it end.
   async ask(prompt: string, context: AiContext, threadId?: string): Promise<boolean> {
     const thread = this.find(threadId) || this.thread;
-    if (thread.busy) return false;
+    if (!thread.busy && !thread.queued.length) return this.start(thread, prompt, context);
+    thread.queued.push({ id: `q${++queuedCount}`, prompt, context });
+    this.store.changed();
+    if (!thread.busy) void this.next(thread);
+    return true;
+  }
+
+  unqueue(threadId: string, queuedId: string) {
+    const thread = this.find(threadId);
+    if (!thread) return;
+    thread.queued = thread.queued.filter((q) => q.id !== queuedId);
+    this.store.changed();
+  }
+
+  // Sends the oldest queued message. One the server would not take goes
+  // back to the front, so the queue waits for the next send.
+  private async next(thread: Thread) {
+    const item = thread.queued.shift();
+    if (!item || !this.threads.includes(thread)) return;
+    if (!(await this.start(thread, item.prompt, item.context))) {
+      thread.queued.unshift(item);
+      this.store.changed();
+    }
+  }
+
+  private async start(thread: Thread, prompt: string, context: AiContext): Promise<boolean> {
     const generation = this.store.generation;
     thread.busy = true;
     thread.error = null;
@@ -158,6 +191,7 @@ export class AiSession {
       if (!this.store.stale(generation)) {
         thread.busy = false;
         this.store.changed();
+        void this.next(thread);
       }
     }
   }
@@ -298,7 +332,7 @@ export class AiSession {
     const kept = otherRuns.map((r) => `${r.id}:`);
     for (const [key, bulk] of this.bulks) if (!bulk.running && !kept.some((p) => key.startsWith(p))) this.bulks.delete(key);
     const { id, context, label, anchor, route, parent } = thread;
-    const fresh: Thread = { id, runs: [], busy: false, error: null, context, label, anchor, route, parent };
+    const fresh: Thread = { id, runs: [], busy: false, queued: [], error: null, context, label, anchor, route, parent };
     this.threads = this.threads.map((t) => (t === thread ? fresh : t));
     this.store.changed();
   }

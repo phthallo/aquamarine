@@ -103,6 +103,41 @@ describe("AI", () => {
     store.stop();
   });
 
+  it("queues messages typed while a run is going and sends them in order after it, leaving out removed ones", async () => {
+    location.hash = "#/tasks/list";
+    const { ai, fetch, server } = aiServer();
+    server.me.user.ai_enabled = true;
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch });
+    render(() => <App store={store} />);
+    await store.refresh();
+    store.setAiEnabled(true);
+    await wait();
+
+    fireEvent.keyDown(document, { key: "j", ctrlKey: true });
+    await wait();
+    const bar = document.querySelector<HTMLElement>(".ai-bar")!;
+    const input = bar.querySelector("textarea")!;
+    const type = (text: string) => { fireEvent.input(input, { target: { value: text } }); fireEvent.keyDown(input, { key: "Enter" }); };
+    type("rename milk");
+    await wait();
+    type("and make it high priority");
+    type("never mind");
+    await wait();
+    expect(input.value).toBe("");
+    expect([...bar.querySelectorAll(".ai-queued .ai-prompt")].map((p) => p.textContent)).toEqual(["and make it high priority", "never mind"]);
+    expect(ai.filter((r) => r.path === "/ai/runs")).toHaveLength(1);
+
+    fireEvent.click(bar.querySelectorAll<HTMLButtonElement>(".ai-queued button")[1]);
+    await wait(400);
+    const sent = ai.filter((r) => r.path === "/ai/runs").map((r) => r.body);
+    expect(sent.map((b) => b.prompt)).toEqual(["rename milk", "and make it high priority"]);
+    expect(sent[1].conversation_id).toBe("r1");
+    await wait(400);
+    expect(ai.filter((r) => r.path === "/ai/runs")).toHaveLength(2);
+    expect(bar.querySelector(".ai-queued")).toBeNull();
+    store.stop();
+  });
+
   it("answers the model's question with one click, in the same conversation, from an extension's screen", async () => {
     location.hash = "#/ext/people/main";
     const { ai, fetch, server } = aiServer([], { reply: "Where should Ben go?", question: { text: "Where should Ben go?", options: ["People", "Tasks"] }, actions: [] });

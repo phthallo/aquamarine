@@ -6,7 +6,7 @@ import type { Nav } from "./shell";
 import type { Thread } from "../ai_session";
 import { groupLabel, hasContent, pastOfAll } from "../ai_session";
 import { useStore } from "../solid";
-import { Answer, collectContext, describe } from "./ai_bar";
+import { Answer, collectContext, describe, QueuedList } from "./ai_bar";
 import { BulkStatus, ProposalBar } from "./ai_inline";
 import { attrIs, contextAt, type Pointed } from "../point_context";
 
@@ -39,8 +39,8 @@ function useScreenContext(route: () => string): Accessor<AiContext> {
 }
 
 // One line to type in. Enter sends once, clearing the field straight away;
-// a send that fails puts the text back if nothing new was typed. Escape is
-// the caller's.
+// a send that fails puts the text back if nothing new was typed. While the
+// thread is busy a send is queued. Escape is the caller's.
 function AskField(props: { placeholder: string; busy: boolean; send: (text: string) => Promise<boolean>; onEscape?: () => void; ref?: (el: HTMLTextAreaElement) => void; label?: string }) {
   const [text, setText] = createSignal("");
   let sending = false;
@@ -51,7 +51,6 @@ function AskField(props: { placeholder: string; busy: boolean; send: (text: stri
       placeholder={props.placeholder}
       aria-label={props.label || "Ask AI"}
       value={text()}
-      readOnly={props.busy}
       aria-busy={props.busy ? "true" : undefined}
       ref={props.ref}
       onInput={(e) => setText(e.currentTarget.value)}
@@ -59,7 +58,7 @@ function AskField(props: { placeholder: string; busy: boolean; send: (text: stri
         if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
           e.preventDefault();
           const value = text().trim();
-          if (e.repeat || sending || !value || props.busy) return;
+          if (e.repeat || sending || !value) return;
           sending = true;
           setText("");
           try {
@@ -113,6 +112,7 @@ export function ThreadBody(props: { store: Store; nav: Navigate; route: () => st
         </div>
       )}</Show>
       <Show when={busy()}><p class="ai-busy" role="status">Working…</p></Show>
+      <QueuedList store={props.store} thread={props.thread} />
       <Show when={(store(), props.thread.error)}>{(error) => <p class="ai-error" role="alert">{error()}</p>}</Show>
     </>
   );
@@ -614,7 +614,7 @@ export function InPlaceAi(props: Common) {
         </section>
       </Show>
       <Sparkles size={12} class="ai-mark" aria-hidden="true" />
-      <AskField placeholder={ai().busy ? "Working…" : "Ask AI"} busy={ai().busy} send={send} onEscape={() => { setOpen(false); input?.blur(); }} ref={(el) => (input = el)} />
+      <AskField placeholder={ai().busy ? "Queue a message" : "Ask AI"} busy={ai().busy} send={send} onEscape={() => { setOpen(false); input?.blur(); }} ref={(el) => (input = el)} />
       <Show when={!open() && ai().runs.length && !ai().busy}>
         <button type="button" class="ai-link" onClick={() => setOpen(true)}>Answer</button>
       </Show>
