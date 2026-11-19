@@ -42,7 +42,7 @@ export function collectContext(route: string, withSelection: boolean, doc: Docum
   return context;
 }
 
-function describe(context: AiContext) {
+export function describe(context: AiContext) {
   const count = (n: number | undefined, one: string) => (n ? `${n} ${one}${n === 1 ? "" : "s"}` : null);
   return [
     context.selection ? "selected text" : null,
@@ -364,7 +364,7 @@ function Records(props: { store: Store; nav: Navigate; block: RecordsBlock }) {
 // show only under the latest answer. A run from before answers had blocks
 // shows its reply and changes. A block type this client does not know
 // shows its text, if it has any.
-function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other: () => void }) {
+export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other: () => void }) {
   const blocks = (): AiBlock[] => {
     const run = props.run;
     let list: AiBlock[] = run.blocks?.length ? [...run.blocks] : run.reply ? [{ type: "text", text: run.reply }] : [];
@@ -418,9 +418,11 @@ function Answer(props: { store: Store; nav: Navigate; route: () => string; run: 
 // usable while a run works and while its changes wait. Each message after
 // the first replies to the one before. Escape folds it to the count in the
 // status bar; changes keep showing on the screens they change.
-export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">; route: () => string; onClose: () => void; register?: (focus: () => void) => void }) {
+// `thread` keeps the bar on one thread, such as a card opened in full;
+// without it the bar follows the active one.
+export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">; route: () => string; onClose: () => void; register?: (focus: () => void) => void; thread?: string }) {
   const store = useStore(props.store);
-  const ai = () => store().ai;
+  const ai = () => (store(), props.store.ai.find(props.thread) || props.store.ai.thread);
   const [prompt, setPrompt] = createSignal("");
   const [context, setContext] = createSignal<AiContext>(collectContext(props.route(), true));
   let input!: HTMLTextAreaElement;
@@ -450,7 +452,7 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
   async function send(text: string, typed = false) {
     text = text.trim();
     if (!text || ai().busy) return;
-    if (await props.store.ai.ask(text, context()) && typed) setPrompt("");
+    if (await props.store.ai.ask(text, context(), ai().id) && typed) setPrompt("");
     if (!typed) input.focus();
   }
   const last = () => runs().at(-1);
@@ -469,7 +471,7 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
   props.register?.(() => input?.focus());
 
   return (
-    <section class="ai-bar" aria-label="Ask AI" ref={bar} onKeyDown={keydown}>
+    <section class="ai-bar" data-ai-ui aria-label="Ask AI" ref={bar} onKeyDown={keydown}>
       <Show when={runs().length}>
         <div class="ai-thread" ref={thread}>
           <For each={runs()}>{(run) => (
@@ -495,7 +497,8 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
       <div class="ai-context">
         <span class="with" title={describe(context())}>{describe(context()) ? `With ${describe(context())}` : "No selection"}</span>
         <Show when={ai().busy}><span class="ai-busy">Working…</span></Show>
-        <Show when={runs().length && !ai().busy}><button type="button" class="ai-link" onClick={() => { props.store.ai.restart(); input.focus(); }}>New conversation</button></Show>
+        <Show when={runs().length && !ai().busy}><button type="button" class="ai-link" onClick={() => { props.store.ai.restart(ai().id); input.focus(); }}>New conversation</button></Show>
+        <button type="button" class="ai-link" title="Every past conversation" onClick={() => props.nav.go("settings/ai")}>History</button>
         <button type="button" class="ai-link" title="Hide (Esc)" onClick={props.onClose}>Hide</button>
       </div>
       <Show when={ai().error}><p class="ai-error" role="alert">{ai().error}</p></Show>

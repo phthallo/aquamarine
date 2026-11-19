@@ -505,7 +505,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     const [size, setSize] = createSignal<TileSize>("full");
     const [head, setHead] = createSignal<HTMLElement>();
     return (
-      <section class={`leaf${leaf.widgets.length > 1 ? " many" : ""}`} classList={{ "pane-on": shown(leaf) }} data-kind={widget().kind}>
+      <section class={`leaf${leaf.widgets.length > 1 ? " many" : ""}`} classList={{ "pane-on": shown(leaf) }} data-kind={widget().kind} data-route={widget().kind === SCREEN_WIDGET.kind ? widget().route || undefined : undefined}>
         <header class="leaf-head" ref={(head) => listTarget(head, ".wtab", (p) => accepts(leaf, "center", p, true), (p, at) => drop(leaf, "center", p, at))}>
           <div class="wtabs" role="tablist">
             <For each={leaf.widgets}>{(w, index) => {

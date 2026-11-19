@@ -654,6 +654,9 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
   const undo = new Map();
   const requests = [];
   let prompt = "";
+  let runs = 0;
+  // Each run's conversation: the one it continued, or its own.
+  const conversations = new Map();
   function apply(a) {
     const args = a.arguments;
     if (a.tool === "tasks_create") {
@@ -688,10 +691,16 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
     const method = init.method || "GET";
     requests.push({ method, path, body: init.body ? JSON.parse(init.body) : null });
     if (path === "/ai/settings") return json({ ai_enabled: true, ready: true, providers: [], servers: [], ai_instructions: "" });
-    if (path === "/ai/runs") prompt = JSON.parse(init.body).prompt;
-    const run = (status) => ({ id: "r1", conversation_id: "r1", prompt, reply, status, error: null, question: null, ...(blocks && status === "done" ? { blocks } : {}), actions: status === "done" ? [...stored.values()] : [] });
-    if (path === "/ai/runs") return json(run("running"), 202);
-    if (path === "/ai/runs/r1") { listed = true; return json(run("done")); }
+    if (path === "/ai/runs" && method === "POST") {
+      const body = JSON.parse(init.body);
+      prompt = body.prompt;
+      runs++;
+      conversations.set(`r${runs}`, body.conversation_id || `r${runs}`);
+    }
+    const run = (status, id = `r${runs}`) => ({ id, conversation_id: conversations.get(id) || id, prompt, reply, status, error: null, question: null, ...(blocks && status === "done" ? { blocks } : {}), actions: status === "done" ? [...stored.values()] : [] });
+    if (path === "/ai/runs" && method === "POST") return json(run("running"), 202);
+    const polled = path.match(/^\/ai\/runs\/(r\d+)$/);
+    if (polled) { listed = true; return json(run("done", polled[1])); }
     if (path === "/ai/actions" && new URL(url).searchParams.get("status") === "proposed") {
       return json([...stored.values()].filter((a) => a.status === "proposed" && listed).reverse());
     }

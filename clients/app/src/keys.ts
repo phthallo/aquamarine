@@ -12,10 +12,13 @@ export function overlayOpen() {
   return !!document.querySelector("dialog[open], [role=dialog], [role=menu], [role=listbox]");
 }
 
+// Keys pressed on an AI card, bar or box belong to it, not the screen.
+export const inAi = (target: EventTarget | null) => target instanceof Element && !!target.closest("[data-ai-ui]");
+
 // Free for single-letter shortcuts: nothing else has handled the key and no
-// field, dialog or menu would take it.
+// field, dialog, menu or AI surface would take it.
 export function screenKey(e: KeyboardEvent) {
-  return !e.defaultPrevented && !isTyping(e.target) && !overlayOpen();
+  return !e.defaultPrevented && !isTyping(e.target) && !inAi(e.target) && !overlayOpen();
 }
 
 const rowsIn = (scope: HTMLElement) =>

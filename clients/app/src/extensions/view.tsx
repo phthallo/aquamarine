@@ -12,6 +12,7 @@ import type { Nav, Screen } from "../screens/shell";
 import { hostFor, type ViewToast } from "./host";
 import { openExternal } from "../platform";
 import { confirm } from "../screens/confirm";
+import { inAi } from "../keys";
 import { note } from "../notify";
 import { PAGE_ID, fillHostParts, prepareHtml, suggestions } from "./enhance";
 import { connectFrame, type Frame } from "./frame_host";
@@ -150,7 +151,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   // element marked with it, when this view is on screen and no dialog is.
   // Presses inside the frame never reach this window.
   function key(e: KeyboardEvent) {
-    if (!frame || !link || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return;
+    if (!frame || !link || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || typing(e.target) || inAi(e.target)) return;
     if (frame.el.contains(e.target as Node)) return;
     if (!body?.isConnected || (typeof body.checkVisibility === "function" && !body.checkVisibility())) return;
     if (document.querySelector("[role='dialog'], [role='alertdialog']")) return;
