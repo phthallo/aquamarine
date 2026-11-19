@@ -6,7 +6,7 @@ import type { Nav } from "./shell";
 import { useStore } from "../solid";
 import { render } from "../markdown";
 import { fmtDay, fmtTime, isoDate, parseTime } from "../format";
-import { acceptVerb, groupActions, itemLabel, pastOf, pastOfAll, pendingTask, targetOf, type Group, type Verb } from "../ai_session";
+import { acceptVerb, groupActions, itemLabel, pastOf, pastOfAll, pendingTask, targetOf, type Group, type Thread, type Verb } from "../ai_session";
 import { BulkStatus, marks, revealOnScreen } from "./ai_inline";
 import { todayDate } from "./tasks";
 import { calendarZone } from "../zone";
@@ -423,6 +423,20 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
 // status bar; changes keep showing on the screens they change.
 // `thread` keeps the bar on one thread, such as a card opened in full;
 // without it the bar follows the active one.
+// Messages waiting for the run before them to end.
+export function QueuedList(props: { store: Store; thread: Thread }) {
+  const store = useStore(props.store);
+  return (
+    <For each={(store(), [...props.thread.queued])}>{(q) => (
+      <div class="ai-queued">
+        <p class="ai-prompt" title={q.prompt}>{q.prompt}</p>
+        <span class="muted">Queued</span>
+        <button type="button" class="ai-link" aria-label={`Remove “${q.prompt}” from the queue`} onClick={() => props.store.ai.unqueue(props.thread.id, q.id)}>Remove</button>
+      </div>
+    )}</For>
+  );
+}
+
 export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">; route: () => string; onClose: () => void; register?: (focus: () => void) => void; thread?: string }) {
   const store = useStore(props.store);
   const ai = () => (store(), props.store.ai.find(props.thread) || props.store.ai.thread);
@@ -448,13 +462,13 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
 
   const runs = () => ai().runs;
   const reveal = () => queueMicrotask(() => { if (thread) thread.scrollTop = thread.scrollHeight; });
-  createEffect(on(() => runs().length, reveal));
+  createEffect(on(() => runs().length + ai().queued.length, reveal));
 
   // A typed message clears the input once sent; a button's leaves what is
   // typed there.
   async function send(text: string, typed = false) {
     text = text.trim();
-    if (!text || ai().busy) return;
+    if (!text) return;
     if (await props.store.ai.ask(text, context(), ai().id) && typed) setPrompt("");
     if (!typed) input.focus();
   }
@@ -475,7 +489,7 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
 
   return (
     <section class="ai-bar" data-ai-ui aria-label="Ask AI" ref={bar} onKeyDown={keydown}>
-      <Show when={runs().length}>
+      <Show when={runs().length || ai().queued.length}>
         <div class="ai-thread" ref={thread}>
           <For each={runs()}>{(run) => (
             <div class="ai-run">
@@ -484,15 +498,14 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
               <Show when={run.status === "failed" && run.error}><p class="ai-error" role="alert">{run.error}</p></Show>
             </div>
           )}</For>
+          <QueuedList store={props.store} thread={ai()} />
         </div>
       </Show>
       <textarea
         rows={1}
-        placeholder={runs().length ? (question() ? "Or type an answer" : "Reply") : "Ask, or describe a change"}
+        placeholder={ai().busy ? "Queue a message" : runs().length ? (question() ? "Or type an answer" : "Reply") : "Ask, or describe a change"}
         aria-label="Ask AI"
         value={prompt()}
-        // Read-only rather than disabled, so focus and Escape stay in the bar.
-        readOnly={ai().busy}
         aria-busy={ai().busy ? "true" : undefined}
         onInput={(e) => setPrompt(e.currentTarget.value)}
         ref={(el) => { input = el; queueMicrotask(() => el.focus()); }}
