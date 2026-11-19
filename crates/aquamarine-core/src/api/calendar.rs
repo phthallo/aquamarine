@@ -71,6 +71,9 @@ pub struct EventFields {
     pub updated_at: String,
     /// Tag names.
     pub tags: Vec<String>,
+    /// The IANA zone the event was written in; the workspace's when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
 }
 
 /// An event's title, place, meeting link and record refs: plain, or sealed
