@@ -103,8 +103,10 @@ describe("AI layouts", () => {
     expect(runs()[1].body.conversation_id).toBe("r1");
     const layer = card.querySelector<HTMLElement>(".ai-card-stack .layer")!;
     expect(layer.textContent).toBe("split it up");
+    expect(card.querySelector(".ai-earlier")).toBeNull();
     fireEvent.click(layer);
     expect(card.querySelector(".ai-history")!.textContent).toContain("split it up");
+    expect(card.querySelector(".ai-earlier")!.textContent).toBe("Hide earlier");
 
     fireEvent.click(button(card, "Open in the chat"));
     await wait();
