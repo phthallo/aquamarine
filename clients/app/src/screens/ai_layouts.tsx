@@ -1,5 +1,5 @@
 import { createEffect, createSignal, For, on, onCleanup, Show, type Accessor } from "solid-js";
-import { Sparkles } from "lucide-solid";
+import { Maximize2, Sparkles } from "lucide-solid";
 import type { Store } from "../store";
 import type { AiContext, AiRun } from "../types";
 import type { Nav } from "./shell";
@@ -70,12 +70,12 @@ function AskField(props: { placeholder: string; busy: boolean; send: (text: stri
 
 // A thread's latest message and answer. Earlier ones fold into "2 earlier"
 // and open above it.
-export function ThreadBody(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; send: (text: string) => void; other: () => void }) {
+export function ThreadBody(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; send: (text: string) => void; other: () => void; history?: [Accessor<boolean>, (open: boolean) => void] }) {
   const store = useStore(props.store);
   const runs = () => (store(), props.thread.runs);
   const busy = () => (store(), props.thread.busy);
   const earlier = () => runs().slice(0, -1);
-  const [open, setOpen] = createSignal(false);
+  const [open, setOpen] = props.history || createSignal(false);
   return (
     <>
       <Show when={earlier().length}>
@@ -125,7 +125,7 @@ const CARD_GAP = 28;
 const EDGE = 12;
 const MAX_WIRES = 8;
 
-export function AnchoredAi(props: Common) {
+export function AnchoredAi(props: Common & { onExpand: () => void }) {
   const store = useStore(props.store);
   const ai = () => store().ai;
   const context = useScreenContext(props.route);
@@ -305,7 +305,8 @@ export function AnchoredAi(props: Common) {
         unpin={() => moved.delete(t.id)}
         branch={(e) => startBranch(e, t.id)}
         branchHere={() => branchHere(t.id)}
-        close={() => close(t)} />}</For>
+        close={() => close(t)}
+        expand={() => { props.store.ai.focus(t.id); props.onExpand(); }} />}</For>
       <div class="ai-pill-ask ai-convo" data-ai-ui>
         <Sparkles size={14} class="ai-mark" aria-hidden="true" />
         <AskField placeholder="Ask, or describe a change" busy={false} send={ask} onEscape={() => pill.blur()} ref={(el) => (pill = el)} />
@@ -317,10 +318,15 @@ export function AnchoredAi(props: Common) {
   );
 }
 
-function Card(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; ref: (el: HTMLElement) => void; drag: (x: number, y: number) => void; unpin: () => void; branch: (e: PointerEvent) => void; branchHere: () => void; close: () => void }) {
+const STACK_SHOWN = 2;
+
+function Card(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; ref: (el: HTMLElement) => void; drag: (x: number, y: number) => void; unpin: () => void; branch: (e: PointerEvent) => void; branchHere: () => void; close: () => void; expand: () => void }) {
   const store = useStore(props.store);
   const t = props.thread;
   let input!: HTMLTextAreaElement;
+  const [historyOpen, setHistoryOpen] = createSignal(false);
+  // Earlier messages show as edges stacked behind the card, newest nearest.
+  const stacked = () => (store(), t.runs.slice(0, -1).reverse().slice(0, STACK_SHOWN));
   const send = (text: string) => props.store.ai.ask(text, collectContext(props.route(), false), t.id);
   const title = () => (store(), t.label || t.runs[0]?.prompt || "Ask AI");
   function grab(e: PointerEvent) {
@@ -338,13 +344,23 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
     <section class="ai-card ai-convo" data-ai-ui aria-label={`AI: ${title()}`} ref={props.ref}
       onFocusIn={() => props.store.ai.focus(t.id)}
       onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); props.close(); } }}>
+      <Show when={stacked().length && !historyOpen()}>
+        <div class="ai-card-stack">
+          <For each={stacked()}>{(run, i) => (
+            <button type="button" class="layer" style={{ "--i": i() }} title={run.prompt} onClick={() => setHistoryOpen(true)}>{run.prompt}</button>
+          )}</For>
+        </div>
+      </Show>
       <header class="ai-card-head" onPointerDown={grab} onDblClick={props.unpin} title="Drag to move. Double-click to put it back beside what it is about.">
         <span class="ctx">{title()}</span>
         <Show when={t.route}>{(route) => <button type="button" class="ai-link away" onClick={() => props.nav.go(route())}>Show</button>}</Show>
+        <Show when={(store(), t.runs.length)}>
+          <button type="button" class="x" aria-label="Open in the chat" title="Open in the chat, with every message" onClick={props.expand}><Maximize2 size={12} /></button>
+        </Show>
         <button type="button" class="x" aria-label="Close" title="Close (Esc)" onClick={props.close}>×</button>
       </header>
       <div class="ai-card-body">
-        <ThreadBody store={props.store} nav={props.nav} route={props.route} thread={t} send={(text) => void send(text)} other={() => input.focus()} />
+        <ThreadBody store={props.store} nav={props.nav} route={props.route} thread={t} send={(text) => void send(text)} other={() => input.focus()} history={[historyOpen, setHistoryOpen]} />
       </div>
       <AskField placeholder={(store(), t.runs.length) ? "Reply" : `Ask about ${title()}`} busy={(store(), t.busy)} send={send} ref={(el) => (input = el)} label="Reply" />
       <button type="button" class="ai-knob" title="Drag onto anything to ask about it in a new thread" aria-label="New thread about something on the screen"

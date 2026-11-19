@@ -496,6 +496,7 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
         <span class="with" title={describe(context())}>{describe(context()) ? `With ${describe(context())}` : "No selection"}</span>
         <Show when={ai().busy}><span class="ai-busy">Working…</span></Show>
         <Show when={runs().length && !ai().busy}><button type="button" class="ai-link" onClick={() => { props.store.ai.restart(); input.focus(); }}>New conversation</button></Show>
+        <button type="button" class="ai-link" title="Every past conversation" onClick={() => props.nav.go("settings/ai")}>History</button>
         <button type="button" class="ai-link" title="Hide (Esc)" onClick={props.onClose}>Hide</button>
       </div>
       <Show when={ai().error}><p class="ai-error" role="alert">{ai().error}</p></Show>

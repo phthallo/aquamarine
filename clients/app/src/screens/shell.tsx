@@ -474,11 +474,12 @@ export function Shell(props: { store: Store }) {
         </div>
       </aside>
       <main class="content">{ws.el}</main>
-      <Show when={aiOpen() && store().aiEnabled && aiLayout() === "docked"}>
-        <AiBar store={s} nav={nav} route={route} onClose={() => setAiOpen(false)} register={(focus) => (focusAi = focus)} />
+      {/* Docked, or a card opened in full from the beside-changes layout. */}
+      <Show when={aiOpen() && store().aiEnabled && (aiLayout() === "docked" || aiLayout() === "anchored")}>
+        <AiBar store={s} nav={nav} route={route} onClose={() => setAiOpen(false)} register={(focus) => { if (aiLayout() === "docked") focusAi = focus; }} />
       </Show>
       <Show when={store().aiEnabled && aiLayout() === "anchored"}>
-        <AnchoredAi store={s} nav={nav} route={route} register={(focus) => (focusAi = focus)} />
+        <AnchoredAi store={s} nav={nav} route={route} register={(focus) => (focusAi = focus)} onExpand={() => setAiOpen(true)} />
       </Show>
       <Show when={store().aiEnabled && aiLayout() === "command"}>
         <CommandAi store={s} nav={nav} route={route} open={aiOpen()} onOpen={() => setAiOpen(true)} onClose={() => setAiOpen(false)} register={(focus) => (focusAi = focus)} />

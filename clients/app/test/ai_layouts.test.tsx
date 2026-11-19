@@ -81,7 +81,7 @@ describe("what a new thread is about", () => {
 });
 
 describe("AI layouts", () => {
-  it("beside changes: + on a focused task starts a thread about it, and closing the card leaves its change on the screen", async () => {
+  it("beside changes: + on a focused task starts a thread about it, earlier messages stack behind the card and open in the chat, and closing the card leaves its change on the screen", async () => {
     const { store, runs } = await open("anchored");
     expect(document.querySelector(".ai-bar")).toBeNull();
 
@@ -97,6 +97,18 @@ describe("AI layouts", () => {
     await wait(400);
     expect(runs()[0].body.context.task_ids).toEqual(["t1"]);
     expect(content().querySelector(".task.ai-pending")!.textContent).toContain("Call the dentist");
+
+    type(reply, "make it friday");
+    await wait(400);
+    const layer = card.querySelector<HTMLElement>(".ai-card-stack .layer")!;
+    expect(layer.textContent).toBe("split it up");
+    fireEvent.click(layer);
+    expect(card.querySelector(".ai-history")!.textContent).toContain("split it up");
+
+    fireEvent.click(button(card, "Open in the chat"));
+    await wait();
+    const prompts = [...document.querySelectorAll(".ai-bar .ai-prompt")].map((p) => p.textContent);
+    expect(prompts).toEqual(["split it up", "make it friday"]);
 
     fireEvent.keyDown(card, { key: "Escape" });
     await wait();
