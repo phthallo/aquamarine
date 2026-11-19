@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
-import { render, cleanup, fireEvent } from "@solidjs/testing-library";
+import { render, cleanup, fireEvent, waitFor } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { App } from "../src/app";
@@ -33,6 +33,8 @@ async function ask(route: string, actions: any[], options: { fail?: Record<strin
   const input = document.querySelector<HTMLTextAreaElement>(".ai-bar textarea")!;
   fireEvent.input(input, { target: { value: "do it" } });
   fireEvent.keyDown(input, { key: "Enter" });
+  // A loaded machine can take longer than one poll to finish the run.
+  await waitFor(() => expect(store.ai.busy).toBe(false), { timeout: 3000 });
   await wait(400);
   return { server, store, ai, applied: () => ai.requests.filter((r) => r.path.endsWith("/apply")).map((r) => r.path.split("/")[3]) };
 }
@@ -110,7 +112,7 @@ describe("AI changes in place", () => {
   it("draws a proposed event dashed on the calendar and adds it on accept", async () => {
     const day = isoDate(new Date());
     const event = { title: "Dentist", starts_at: new Date(`${day}T10:00:00`).toISOString(), ends_at: new Date(`${day}T11:00:00`).toISOString() };
-    const { server, store } = await ask("calendar", [{ id: "a1", tool: "events_create", summary: "Add event “Dentist”", arguments: event }]);
+    const { server, store } = await ask("calendar", [{ id: "a1", tool: "events_create", summary: "Add event “Dentist”", arguments: event }], { server: { today: day } });
 
     const block = content().querySelector<HTMLElement>(`.col[data-date="${day}"] .block.ai-pending`)!;
     expect(block.textContent).toContain("Dentist");

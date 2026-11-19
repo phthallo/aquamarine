@@ -183,6 +183,7 @@ fn blank(id: &str) -> CalendarEvent {
             recurrence: None,
             updated_at: String::new(),
             tags: Vec::new(),
+            timezone: None,
         },
         content: EventContent::Plain {
             title: String::new(),
