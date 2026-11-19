@@ -40,7 +40,7 @@ A sealed row keeps its sealed columns blank and stores the fields as JSON in
 | Page | `kind`, `parent_id`, `position`, `icon`, `template`, `favorite`, `archived_at`, `created_at`, `updated_at` | plaintext | `db/schema.rb:335-359`. Folder structure and activity times are visible. |
 | Page | `ciphertext` length | visible | Ciphertext size tracks plaintext size (`docs/research/key-wrapped-tokens.md:154`). |
 | PageLink | `source_page_id`, `target_page_id` | plaintext | Rows exist for plain pages only (`app/models/page.rb:204-208`); rows made before a page was sealed are removed on its next save (same lines). Not checked against a database. |
-| CalendarEvent | `title`, `location`, `meeting_url`, `record_refs` | sealed | `app/models/calendar_event.rb:8-10`. `record_refs` is sealed as a comma-joined string. |
+| CalendarEvent | `title`, `location`, `meeting_url`, `description`, `record_refs` | sealed | `app/models/calendar_event.rb:8-10`. `record_refs` is sealed as a comma-joined string. |
 | CalendarEvent | `starts_at`, `ends_at`, `all_day`, `recurrence`, `task_id`, `source`, `extension_id`, `record_id` | plaintext | `db/schema.rb:87-109`. |
 | CalendarEvent | all fields when `source != "aquamarine"` | plaintext | Events from Google are never sealed (`app/models/calendar_event.rb:62-68`). |
 | ExtensionRecord (encrypted collection) | whole record | sealed | `data` is nil, `ciphertext` holds the record (`app/models/extension_record.rb:1-8`, `:75-84`). |

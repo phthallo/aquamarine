@@ -101,6 +101,7 @@ pub(super) fn tools() -> Vec<Tool> {
         "all_day": { "type": "boolean" },
         "location": text,
         "meeting_url": text,
+        "description": { "type": "string", "description": "Markdown" },
         "tags": tags,
         "record_refs": record_refs,
     });
@@ -392,8 +393,13 @@ pub(super) struct SealedEvent {
 }
 
 /// `CalendarEvent.sealed_fields`.
-pub(super) const SEALED_EVENT_FIELDS: &[&str] =
-    &["title", "location", "meeting_url", "record_refs"];
+pub(super) const SEALED_EVENT_FIELDS: &[&str] = &[
+    "title",
+    "location",
+    "meeting_url",
+    "description",
+    "record_refs",
+];
 
 /// `run(name, args, sealed:)` of an events_create: the event keeps its
 /// times and tags, and its text is the app's ciphertext.
@@ -426,7 +432,7 @@ pub(super) async fn create_sealed_event(
 /// `event_attrs`.
 fn event_params(ws: &Ws, args: &Map<String, Value>) -> Result<Params, ApiError> {
     let mut attrs = Map::new();
-    for key in ["title", "all_day", "location", "meeting_url"] {
+    for key in ["title", "all_day", "location", "meeting_url", "description"] {
         if let Some(value) = args.get(key) {
             attrs.insert(key.into(), value.clone());
         }

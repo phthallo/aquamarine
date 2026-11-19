@@ -15,6 +15,7 @@
     "all_day": false,
     "location": null,
     "meeting_url": null,
+    "description": null,
     "source": "aquamarine",
     "task_id": null,
     "extension_id": null,

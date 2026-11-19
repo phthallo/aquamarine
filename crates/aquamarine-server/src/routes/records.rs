@@ -208,7 +208,7 @@ pub(crate) struct Event {
 }
 
 pub(crate) const EVENT_COLUMNS: &str = "id, title, starts_at, ends_at, all_day, location, meeting_url, \
-    source, task_id, extension_id, record_id, recurrence, updated_at, record_refs, ciphertext, key_version";
+    description, source, task_id, extension_id, record_id, recurrence, updated_at, record_refs, ciphertext, key_version";
 
 impl Event {
     pub(crate) fn from(row: PgRow) -> Result<Self, sqlx::Error> {
@@ -243,6 +243,7 @@ pub(crate) async fn events(
             "all_day": row.try_get::<bool, _>("all_day")?,
             "location": row.try_get::<Option<String>, _>("location")?,
             "meeting_url": row.try_get::<Option<String>, _>("meeting_url")?,
+            "description": row.try_get::<Option<String>, _>("description")?,
             "source": row.try_get::<String, _>("source")?,
             "task_id": row.try_get::<Option<Uuid>, _>("task_id")?.map(|id| id.to_string()),
             "extension_id": row.try_get::<Option<String>, _>("extension_id")?,
@@ -253,7 +254,13 @@ pub(crate) async fn events(
             "record_refs": refs.split(',').filter(|r| !r.is_empty()).collect::<Vec<_>>(),
         });
         if sealed(&ciphertext) {
-            for field in ["title", "location", "meeting_url", "record_refs"] {
+            for field in [
+                "title",
+                "location",
+                "meeting_url",
+                "description",
+                "record_refs",
+            ] {
                 value[field] = presence(row.try_get(field)?);
             }
             value["ciphertext"] = json!(ciphertext);

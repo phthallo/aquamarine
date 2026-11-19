@@ -63,7 +63,7 @@ const RECURRENCES: &[&str] = &["yearly"];
 
 const COLUMNS: &str = "id, task_id, title, starts_at, ends_at, all_day, location, meeting_url, \
                        source, updated_at, ciphertext, key_version, extension_id, record_id, \
-                       recurrence, record_refs, timezone";
+                       recurrence, record_refs, timezone, description";
 
 /// A calendar event row. Columns a request may leave unstorable are
 /// options, so validation (or the database) can refuse them.
@@ -77,6 +77,7 @@ struct Event {
     all_day: Option<bool>,
     location: Option<String>,
     meeting_url: Option<String>,
+    description: Option<String>,
     source: String,
     updated_at: NaiveDateTime,
     ciphertext: Option<String>,
@@ -100,6 +101,7 @@ struct Text {
     title: Option<String>,
     location: Option<String>,
     meeting_url: Option<String>,
+    description: Option<String>,
     record_refs: String,
 }
 
@@ -114,6 +116,7 @@ impl Event {
             all_day: row.try_get("all_day")?,
             location: row.try_get("location")?,
             meeting_url: row.try_get("meeting_url")?,
+            description: row.try_get("description")?,
             source: row.try_get("source")?,
             updated_at: row.try_get("updated_at")?,
             ciphertext: row.try_get("ciphertext")?,
@@ -138,6 +141,7 @@ impl Event {
             all_day: Some(false),
             location: None,
             meeting_url: None,
+            description: None,
             source: "aquamarine".into(),
             updated_at: NaiveDateTime::MIN,
             ciphertext: None,
@@ -171,6 +175,7 @@ impl Event {
             title: self.title.clone(),
             location: self.location.clone(),
             meeting_url: self.meeting_url.clone(),
+            description: self.description.clone(),
             record_refs: self.record_refs.clone(),
         }
     }
@@ -179,6 +184,7 @@ impl Event {
         self.title = text.title;
         self.location = text.location;
         self.meeting_url = text.meeting_url;
+        self.description = text.description;
         self.record_refs = text.record_refs;
     }
 
@@ -194,6 +200,7 @@ impl Event {
             ("title", &mut self.title),
             ("location", &mut self.location),
             ("meeting_url", &mut self.meeting_url),
+            ("description", &mut self.description),
         ] {
             if let Some(value) = sealed::field(&fields, name) {
                 *field = Some(value);
@@ -232,6 +239,7 @@ impl Event {
             "all_day": self.all_day,
             "location": self.location,
             "meeting_url": self.meeting_url,
+            "description": self.description,
             "source": self.source,
             "task_id": self.task_id.map(|id| id.to_string()),
             "extension_id": self.extension_id,
@@ -248,6 +256,7 @@ impl Event {
             out["title"] = json!(presence(self.title.as_deref()));
             out["location"] = json!(presence(self.location.as_deref()));
             out["meeting_url"] = json!(presence(self.meeting_url.as_deref()));
+            out["description"] = json!(presence(self.description.as_deref()));
             out["record_refs"] = json!(presence(Some(&self.record_refs)));
             out["ciphertext"] = json!(self.ciphertext);
             out["key_version"] = json!(self.key_version);
@@ -326,12 +335,14 @@ impl Event {
                 b.title != self.title
                     || b.location != self.location
                     || b.meeting_url != self.meeting_url
+                    || b.description != self.description
                     || b.record_refs != self.record_refs
             }
             None => {
                 self.title.is_some()
                     || self.location.is_some()
                     || self.meeting_url.is_some()
+                    || self.description.is_some()
                     || !self.record_refs.is_empty()
             }
         }
@@ -377,6 +388,9 @@ impl Event {
         if let Some(value) = params.scalar("meeting_url") {
             self.meeting_url = params::string(value);
         }
+        if let Some(value) = params.scalar("description") {
+            self.description = params::string(value);
+        }
         if let Some(value) = params.scalar("recurrence") {
             self.recurrence = params::present(value)
                 .then(|| params::string(value))
@@ -403,7 +417,13 @@ impl Event {
 
 /// The collection calendar events are sealed under.
 const SEALED: &str = "calendar_events";
-const SEALED_FIELDS: &[&str] = &["title", "location", "meeting_url", "record_refs"];
+const SEALED_FIELDS: &[&str] = &[
+    "title",
+    "location",
+    "meeting_url",
+    "description",
+    "record_refs",
+];
 
 /// `save!` with `Taggable` and `Sealed` callbacks; `before` is `None` for a
 /// new event, and `client_sealed` when a device sent the text sealed.
@@ -480,6 +500,10 @@ async fn save(
                 "meeting_url",
                 event.meeting_url.as_ref().unwrap_or(&empty).as_str(),
             ),
+            (
+                "description",
+                event.description.as_ref().unwrap_or(&empty).as_str(),
+            ),
             ("record_refs", refs),
         ];
         row.ciphertext = Some(sealed::seal(keys, SEALED, event.id, version, &text)?);
@@ -488,6 +512,7 @@ async fn save(
             title: Some(String::new()),
             location: Some(String::new()),
             meeting_url: Some(String::new()),
+            description: Some(String::new()),
             record_refs: String::new(),
         });
     }
@@ -503,6 +528,7 @@ async fn save(
         let plain = blank(&row.title)
             && blank(&row.location)
             && blank(&row.meeting_url)
+            && blank(&row.description)
             && row.record_refs.is_empty();
         sealed::match_current_key(
             conn,
@@ -551,9 +577,10 @@ async fn write(
             let row = sqlx::query(&format!(
                 "INSERT INTO calendar_events (id, account_id, task_id, title, starts_at, ends_at, \
                  all_day, location, meeting_url, source, extension_id, record_id, recurrence, \
-                 record_refs, ciphertext, key_version, created_at, updated_at, timezone) \
+                 record_refs, ciphertext, key_version, created_at, updated_at, timezone, \
+                 description) \
                  VALUES ($15, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $16, $17, \
-                 $14, $14, $18) RETURNING {COLUMNS}"
+                 $14, $14, $18, $19) RETURNING {COLUMNS}"
             ))
             .bind(account)
             .bind(event.task_id)
@@ -573,6 +600,7 @@ async fn write(
             .bind(&event.ciphertext)
             .bind(event.key_version)
             .bind(&event.timezone)
+            .bind(&event.description)
             .fetch_one(&mut *conn)
             .await?;
             let saved = Event::from_row(&row)?;
@@ -596,8 +624,8 @@ async fn write(
             let row = sqlx::query(&format!(
                 "UPDATE calendar_events SET title = $2, starts_at = $3, ends_at = $4, all_day = $5, \
                  location = $6, meeting_url = $7, recurrence = $8, record_id = $9, record_refs = $10, \
-                 updated_at = $11, ciphertext = $12, key_version = $13, timezone = $14 \
-                 WHERE id = $1 RETURNING {COLUMNS}"
+                 updated_at = $11, ciphertext = $12, key_version = $13, timezone = $14, \
+                 description = $15 WHERE id = $1 RETURNING {COLUMNS}"
             ))
             .bind(event.id)
             .bind(title)
@@ -613,6 +641,7 @@ async fn write(
             .bind(&event.ciphertext)
             .bind(event.key_version)
             .bind(&event.timezone)
+            .bind(&event.description)
             .fetch_one(&mut *conn)
             .await?;
             Event::from_row(&row)?
@@ -693,6 +722,7 @@ fn assign_sealed(event: &mut Event, params: &Params) -> Result<bool, ApiError> {
         title: Some(String::new()),
         location: Some(String::new()),
         meeting_url: Some(String::new()),
+        description: Some(String::new()),
         record_refs: String::new(),
     });
     Ok(true)

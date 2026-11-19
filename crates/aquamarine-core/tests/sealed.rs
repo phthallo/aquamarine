@@ -34,6 +34,8 @@ fn opens_pages_and_events_sealed_by_the_web_client() {
     assert_eq!(text.title, "Lunch");
     assert_eq!(text.location, "Main St");
     assert_eq!(text.meeting_url, "");
+    // Sealed before events had descriptions.
+    assert_eq!(text.description, "");
     assert_eq!(
         text.record_refs,
         Some(vec!["people/abc".to_string(), "recipes/r1".to_string()])
@@ -72,6 +74,7 @@ fn sealed_text_survives_the_wire_and_opens_unchanged() {
             title: "Call".into(),
             location: "".into(),
             meeting_url: "https://meet.example/x".into(),
+            description: "Bring the **lease**".into(),
             record_refs: Some(refs),
         };
         let sealed = SealedEvent::seal(&events, "e1", &event).unwrap();

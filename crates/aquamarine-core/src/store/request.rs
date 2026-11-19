@@ -132,6 +132,7 @@ impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
                 title: text.title,
                 location: Some(text.location).filter(|s| !s.is_empty()),
                 meeting_url: Some(text.meeting_url).filter(|s| !s.is_empty()),
+                description: Some(text.description).filter(|s| !s.is_empty()),
                 record_refs: text
                     .record_refs
                     .or_else(|| record_refs.clone())

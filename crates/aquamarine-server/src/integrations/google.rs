@@ -478,6 +478,10 @@ async fn apply_remote(
             fields.insert("all_day".into(), json!(all_day));
             fields.insert("location".into(), json!(text(event.get("location"))));
             fields.insert("meeting_url".into(), json!(meeting_url));
+            fields.insert(
+                "description".into(),
+                json!(text(event.get("description"))),
+            );
             let params = Params(fields);
             let saved = match &record {
                 Some((kind, id)) if kind == "CalendarEvent" => {

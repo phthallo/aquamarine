@@ -8,7 +8,7 @@ import { derivedFields } from "./markdown";
 
 export const PAGE_FIELDS = ["title", "body"] as const;
 // record_refs is a list in the API and joined with commas when sealed.
-export const EVENT_FIELDS = ["title", "location", "meeting_url", "record_refs"] as const;
+export const EVENT_FIELDS = ["title", "location", "meeting_url", "description", "record_refs"] as const;
 
 type Row = Record<string, any>;
 
