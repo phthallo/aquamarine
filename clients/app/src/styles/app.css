@@ -1288,7 +1288,8 @@ span.ai-due { cursor: default; line-height: 22px; }
 .ai-wires .dot { fill: var(--accent); stroke: none; opacity: 0.8; }
 .ai-wires .ghost { stroke-dasharray: 5 4; stroke-width: 1.5; opacity: 0.9; }
 .ai-drop { outline: 2px dashed var(--accent) !important; outline-offset: 2px; border-radius: 4px; }
-.ai-pill-ask { position: fixed; left: 50%; bottom: 36px; z-index: 32; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; width: min(440px, calc(100vw - 32px)); padding: 4px 6px 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); box-shadow: var(--shadow, 0 6px 20px rgba(0, 0, 0, 0.14)); }
+.ai-pill-ask { --pill-inset: var(--sidebar, 0px); position: fixed; left: calc(50% + var(--pill-inset) / 2); bottom: 36px; z-index: 32; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; width: min(440px, calc(100vw - var(--pill-inset) - 32px)); padding: 4px 6px 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); box-shadow: var(--shadow, 0 6px 20px rgba(0, 0, 0, 0.14)); }
+@media (max-width: 767.98px) { .ai-pill-ask { --pill-inset: 0px; } }
 .ai-pill-ask:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent), var(--shadow, 0 6px 20px rgba(0, 0, 0, 0.14)); }
 .ai-pill-ask .ai-mark { flex: none; color: var(--accent); }
 .ai-pill-ask .ai-ask { flex: 1; padding: 4px 0; border: 0; background: none; max-height: 4lh; }
