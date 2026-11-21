@@ -297,14 +297,17 @@ function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () 
 const REPLY_LINES = 3;
 
 // The reply as plain text, cut to its first lines until asked for more.
-function Reply(props: { text: string }) {
+// Beside changes that list themselves, it is cut to two lines, since the
+// model sometimes restates them anyway.
+const BRIEF_CHARS = 90;
+function Reply(props: { text: string; brief?: boolean }) {
   const [all, setAll] = createSignal(false);
   const lines = () => props.text.trim().split("\n");
-  const long = () => lines().length > REPLY_LINES || props.text.length > 280;
-  const shown = () => (all() || !long() ? props.text.trim() : lines().slice(0, REPLY_LINES).join("\n").slice(0, 280) + "…");
+  const long = () => (props.brief ? props.text.trim().length > BRIEF_CHARS : lines().length > REPLY_LINES || props.text.length > 280);
+  const shown = () => (all() || !long() || props.brief ? props.text.trim() : lines().slice(0, REPLY_LINES).join("\n").slice(0, 280) + "…");
   return (
-    <div class="ai-reply">
-      {shown()}
+    <div class="ai-reply" classList={{ brief: props.brief && long() && !all() }}>
+      <Show when={props.brief} fallback={shown()}><span class="text">{shown()}</span></Show>
       <Show when={long()}><button type="button" class="ai-link" onClick={() => setAll(!all())}>{all() ? "Less" : "More"}</button></Show>
     </div>
   );
@@ -367,7 +370,7 @@ function Records(props: { store: Store; nav: Navigate; block: RecordsBlock }) {
 // show only under the latest answer. A run from before answers had blocks
 // shows its reply and changes. A block type this client does not know
 // shows its text, if it has any.
-export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other: () => void }) {
+export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other: () => void; brief?: boolean }) {
   const blocks = (): AiBlock[] => {
     const run = props.run;
     let list: AiBlock[] = run.blocks?.length ? [...run.blocks] : run.reply ? [{ type: "text", text: run.reply }] : [];
@@ -385,9 +388,9 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
   return (
     <Index each={blocks()}>{(block) => (
       <Switch fallback={
-        <Show when={typeof (block() as { text?: unknown }).text === "string" && (block() as { text: string }).text}>{(text) => <Reply text={text()} />}</Show>
+        <Show when={typeof (block() as { text?: unknown }).text === "string" && (block() as { text: string }).text}>{(text) => <Reply text={text()} brief={!!props.brief && props.run.actions.length > 0} />}</Show>
       }>
-        <Match when={block().type === "text" && (block() as { text: string }).text}>{(text) => <Reply text={text()} />}</Match>
+        <Match when={block().type === "text" && (block() as { text: string }).text}>{(text) => <Reply text={text()} brief={!!props.brief && props.run.actions.length > 0} />}</Match>
         <Match when={block().type === "records" && (block() as RecordsBlock)}>{(b) => <Records store={props.store} nav={props.nav} block={b()} />}</Match>
         <Match when={block().type === "proposals"}>
           <Index each={groupActions(props.run)}>{(group) => <GroupRow store={props.store} nav={props.nav} group={group()} route={props.route} />}</Index>

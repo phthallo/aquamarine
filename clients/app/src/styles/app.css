@@ -1195,6 +1195,7 @@ button.page-row:hover { background: var(--surface-2); }
 :is(.ai-bar, .ai-convo) .ai-queued .ai-prompt { flex: 1; min-width: 0; margin: 2px 0; }
 :is(.ai-bar, .ai-convo) .ai-queued .muted { color: var(--ink-3); font-size: 12px; }
 :is(.ai-bar, .ai-convo) .ai-reply { margin: 2px 0 4px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; color: var(--ink); }
+.ai-reply.brief .text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; color: var(--ink-2); }
 .ai-link { background: none; border: 0; padding: 0 0 0 6px; color: var(--ink-3); font: inherit; font-size: 12px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .ai-link:hover, .ai-link:focus-visible { color: var(--ink); }
 .ai-bar .ai-context .ai-link { padding: 0; text-decoration: none; }

@@ -893,8 +893,8 @@ template. A link in a page gets a readable label, such as [UNSW 2026 T1 progress
 When a new answer changes a change you proposed earlier that is still waiting, propose the whole change again; it
 replaces the waiting one.
 Finish with a short reply, one or two sentences, saying what you found. It may use Markdown. Proposed changes show
-their own summary, so never restate them: when you proposed changes, reply only with a guess you made about them, in a
-few words, or with a few words saying they're proposed.
+their own summary, so never restate them: when you proposed changes, the whole reply is at most twelve words, such as
+a guess you made about them (\"Left out rent; the event doesn't list it.\"), or nothing at all.
 The reply is shown with parts the user can click:
 - Tasks, events or notes you looked up and refer to: call show_records with their ids instead of naming them in the reply.
   For a period with nothing in it, call it with no records.

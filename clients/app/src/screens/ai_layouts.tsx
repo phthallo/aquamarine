@@ -98,7 +98,7 @@ export function ThreadBody(props: { store: Store; nav: Navigate; route: () => st
             <For each={earlier()}>{(run) => (
               <div class="ai-run">
                 <p class="ai-prompt" title={run.prompt}>{run.prompt}</p>
-                <Answer store={props.store} nav={props.nav} route={props.route} run={run} latest={false} send={props.send} other={props.other} />
+                <Answer store={props.store} nav={props.nav} route={props.route} run={run} latest={false} send={props.send} other={props.other} brief />
               </div>
             )}</For>
           </div>
@@ -107,7 +107,7 @@ export function ThreadBody(props: { store: Store; nav: Navigate; route: () => st
       <Show when={runs().at(-1)}>{(run) => (
         <div class="ai-run">
           <p class="ai-prompt" title={run().prompt}>{run().prompt}</p>
-          <Answer store={props.store} nav={props.nav} route={props.route} run={run()} latest={run().status === "done" && !busy()} send={props.send} other={props.other} />
+          <Answer store={props.store} nav={props.nav} route={props.route} run={run()} latest={run().status === "done" && !busy()} send={props.send} other={props.other} brief />
           <Show when={run().status === "failed" && run().error}><p class="ai-error" role="alert">{run().error}</p></Show>
         </div>
       )}</Show>
