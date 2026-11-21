@@ -238,6 +238,10 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
       return [{ t, el, targets, rects, w: el.offsetWidth, h: el.offsetHeight, stack }];
     });
 
+    // Cards with nothing to point at yet stack upward from the pill.
+    const bar = pill?.isConnected ? pill.closest(".ai-pill-ask")?.getBoundingClientRect() : undefined;
+    let stackTop = bar ? bar.top - CARD_GAP / 2 : 0;
+
     let d = "", dashed = "", dots = "";
     let free = 0;
     const boxes: Box[] = [];
@@ -247,6 +251,10 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
       const pin = moved.get(t.id);
       // A card whose targets scrolled away or went stays where it was.
       let pos = pin || (rects.length ? place(rects, w, h, vw) : placed.get(t.id));
+      if (!pos && bar) {
+        pos = { x: bar.left + bar.width / 2 - w / 2, y: stackTop - h };
+        stackTop = pos.y - m.stack - CARD_GAP / 2;
+      }
       if (!pos) { pos = { x: vw - w - 24 - free * 18, y: vh - h - 96 - free * 18 }; free++; }
       const top = EDGE + m.stack, bottom = vh - h - 64;
       let x = Math.round(Math.min(Math.max(pos.x, EDGE), vw - w - EDGE));

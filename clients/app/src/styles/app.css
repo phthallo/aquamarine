@@ -1247,8 +1247,11 @@ button.page-row:hover { background: var(--surface-2); }
 .ai-chip:hover { border-color: var(--accent); color: var(--accent); }
 .ai-chip:active { transform: scale(0.97); }
 :is(.ai-bar, .ai-convo) .ai-group { margin: 6px 0; padding: 2px 8px; border: 1px dashed var(--accent); border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 4%, transparent); }
+/* Dashed means waiting on a decision, so a group with none left goes solid. */
+:is(.ai-bar, .ai-convo) .ai-group[data-settled] { border: 1px solid var(--line); background: none; }
 :is(.ai-bar, .ai-convo) .ai-group-head .toggle { flex: 0 1 auto; }
 :is(.ai-bar, .ai-convo) .ai-item { gap: 4px 8px; }
+:is(.ai-bar, .ai-convo) .ai-item:not([data-status="proposed"]):not(:has(> .ai-args)) { flex-wrap: nowrap; }
 :is(.ai-bar, .ai-convo) .ai-item .name { flex: 0 1 auto; }
 :is(.ai-bar, .ai-convo) .ai-item .ai-act { width: auto; padding: 0 8px; }
 .ai-act.primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }

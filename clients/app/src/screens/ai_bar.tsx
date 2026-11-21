@@ -261,7 +261,7 @@ function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () 
     props.store.ai.bulk(props.group.key, list(), verb);
   };
   return (
-    <div class="ai-group" {...(props.group.actions.length === 1 ? marks(actions()[0]) : {})}>
+    <div class="ai-group" data-settled={proposed().length ? undefined : ""} {...(props.group.actions.length === 1 ? marks(actions()[0]) : {})}>
       <Show when={props.group.actions.length > 1}>
         <div class="ai-group-head">
           <button type="button" class="toggle" aria-expanded={open() ? "true" : "false"} onClick={() => setOpen(!open())}>
