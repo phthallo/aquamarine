@@ -2392,6 +2392,12 @@
           "description": null
         },
         {
+          "name": "description",
+          "type": "string",
+          "required": false,
+          "description": "Markdown"
+        },
+        {
           "name": "tags",
           "type": "array of string",
           "required": false,
@@ -2451,6 +2457,12 @@
           "type": "string",
           "required": false,
           "description": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "required": false,
+          "description": "Markdown"
         },
         {
           "name": "tags",
