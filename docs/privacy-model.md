@@ -82,6 +82,7 @@ None of these are sealed. The server reads them.
 | RemoteMcpServer | `header_value`, OAuth client secret, client information, tokens, pending state | server-keyed | `app/models/remote_mcp_server.rb:14`. |
 | AiRun | `prompt`, `context`, `transcript`, `reply` | plaintext | `db/schema.rb:67-81`. Cleared for tools of a collection when it first becomes sealed (`app/models/extension_install.rb:69-85`). |
 | AiAction | `arguments`, `summary`, `result`, `undo` | plaintext | `db/schema.rb:29-47`. Same redaction on sealing. A calendar event the app seals on accept drops its text afterwards (`app/models/ai_action.rb:28-33`). |
+| (none stored) | Personal daily update request | plaintext in transit | With daily updates on in the Personal extension, the desktop app sends up to 40 notes changed since the last run, decrypted on the device, plus an index of Personal's pages and relationships, the text of the up to 8 of each the model picks from it, the briefing and People names to `POST /ai/personal_summary`. The server passes them to the user's AI provider and writes no row, cache entry or log line with their text. The app seals the answer when the collection is encrypted (`crates/aquamarine-server/src/routes/ai/personal_summary.rs`, `clients/app/src/extensions/host.ts` `dailySummary`). |
 | Change | `record_type`, `record_id`, `action`, time | plaintext | Change feed carries no record body (`app/models/change.rb:1-14`, `db/schema.rb:120-127`). |
 
 ### 1.3 Published

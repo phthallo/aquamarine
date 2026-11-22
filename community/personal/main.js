@@ -150,8 +150,9 @@ async function briefing() {
 
 function inSection(pages, section) {
   const of = pages.filter((p) => p.data.section === section);
-  if (section === "year") return of.sort((a, b) => b.data.title.localeCompare(a.data.title, undefined, { numeric: true }));
-  return of.sort((a, b) => (a.data.order ?? 10000) - (b.data.order ?? 10000) || a.data.title.localeCompare(b.data.title));
+  const title = (p) => String(p.data.title ?? "");
+  if (section === "year") return of.sort((a, b) => title(b).localeCompare(title(a), undefined, { numeric: true }));
+  return of.sort((a, b) => (a.data.order ?? 10000) - (b.data.order ?? 10000) || title(a).localeCompare(title(b)));
 }
 
 // Pages ----------------------------------------------------------------------
@@ -161,7 +162,24 @@ function sourcesLine(sources) {
   return n ? `from ${plural(n, "note")}` : "";
 }
 
-function indexPage(pages, relationships, brief, size) {
+// The app runs the daily update and records each run in `settings.last`.
+function dailySection(settings) {
+  const last = settings.last;
+  const status = !settings.daily ? ""
+    : settings.requested ? "Updating soon."
+    : !last ? "Runs the next time the app opens on this device."
+    : last.error ? `Last run ${ui.date(last.at)} failed: ${escape(last.error)}`
+    : `Last run ${ui.date(last.at)}: ${last.changed ? plural(last.changed, "change") : "nothing new"}.` +
+      (last.kept ? ` Kept ${plural(last.kept, "record")} as they were because the new text was much shorter or too long to save.` : "");
+  const buttons = settings.daily
+    ? `<button type="button" class="btn small" data-action="update_now">Update now</button><button type="button" class="ext-link" data-action="daily_off">Turn off</button>`
+    : `<button type="button" class="btn small" data-action="daily_on">Turn on daily updates</button>`;
+  return `<section class="section"><h2>Daily updates</h2>` +
+    `<p class="muted">Once a day, this device sends the notes you changed to your AI model and updates these pages from them. The server passes them on without keeping them.</p>` +
+    (status ? `<p>${status}</p>` : "") + `<p class="personal-refs">${buttons}</p></section>`;
+}
+
+function indexPage(pages, relationships, brief, size, settings) {
   const compact = size === "compact";
   const row = (p) => `<li><button type="button" class="ext-item" data-go="${escape(p.id)}">` +
     `<span class="ext-item-text"><strong>${escape(p.data.title)}</strong>` +
@@ -192,7 +210,7 @@ function indexPage(pages, relationships, brief, size) {
     { label: "Add relationship", icon: "users", go: "relationship/new" },
     { label: brief ? "Edit briefing" : "Write briefing", icon: "pencil", go: "briefing/edit" }
   ]);
-  return `<header><h1>Personal</h1><div class="actions">${menu}</div></header>` + empty + briefCard + rels + sections;
+  return `<header><h1>Personal</h1><div class="actions">${menu}</div></header>` + empty + briefCard + rels + sections + dailySection(settings);
 }
 
 function pageView(page) {
@@ -318,10 +336,10 @@ aquamarine.views.register({
   async render({ path, size }) {
     const [id, sub = ""] = path.split("/");
     if (!id) {
-      const [pages, relationships, brief] = await Promise.all([
-        aquamarine.records.list(PAGES, { limit: 500 }), aquamarine.records.list(RELATIONSHIPS, { limit: 500 }), briefing()
+      const [pages, relationships, brief, settings] = await Promise.all([
+        aquamarine.records.list(PAGES, { limit: 500 }), aquamarine.records.list(RELATIONSHIPS, { limit: 500 }), briefing(), aquamarine.settings.get()
       ]);
-      return indexPage(pages, relationships, brief, size);
+      return indexPage(pages, relationships, brief, size, settings);
     }
     if (id === "briefing") {
       const brief = await briefing();
@@ -338,6 +356,13 @@ aquamarine.views.register({
   async action(name, data, { path }) {
     const [id] = path.split("/");
     const editing = id && id !== "new" && id !== "relationship" && id !== "briefing";
+
+    if (name === "daily_on" || name === "daily_off" || name === "update_now") {
+      const settings = await aquamarine.settings.get();
+      if (name === "daily_off") await aquamarine.settings.set({ ...settings, daily: false, requested: null });
+      else await aquamarine.settings.set({ ...settings, daily: true, requested: name === "update_now" ? new Date().toISOString() : settings.requested || null });
+      return { go: "" };
+    }
 
     if (name === "save_page") {
       const title = text(data.page_title);

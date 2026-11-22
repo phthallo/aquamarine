@@ -418,7 +418,9 @@ they see the new request.
   edit and delete paths, forms, toggles and MCP tools.
 - [people](../../community/people/main.js): a second records-backed view.
 - [personal](../../community/personal/main.js): Markdown pages that an AI
-  can write through MCP tools, with links to People records.
+  can write through MCP tools, with links to People records. Its daily update
+  is run by the app, not the extension (`ExtensionHost.dailySummary`), and
+  only for the official copy.
 
 When it works, follow [Sharing extensions](../../community/CONTRIBUTING.md)
 to add it to the index.
