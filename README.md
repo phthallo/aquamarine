@@ -87,8 +87,8 @@ server against that database and runs it, with the steps in
 build and `community/`. The Image workflow (`.github/workflows/image.yml`)
 builds the server and the client outside Docker and pushes the image to
 `ghcr.io/phthallo/aquamarine`, tagged with the commit sha. The host never
-compiles: `docker/coolify.Dockerfile` only pulls that image, so bump its tag to
-deploy.
+compiles: its Coolify app runs that image, and on main the workflow sets the
+app's tag to the commit sha and starts the deploy.
 
 The image listens on port 80 and answers `/up` for health checks. Set the
 variables from `.env.example` on the host, plus `SECRET_KEY_BASE`,

@@ -6,11 +6,10 @@ on:
   push:
     # feat/rust-server until it merges: Coolify runs its sha tag from the cutover on.
     branches: [ main, feat/rust-server ]
-    # A commit that only bumps the tag Coolify deploys builds nothing.
-    paths: [ 'docker/**', '!docker/coolify.Dockerfile', 'crates/**', 'clients/app/**', '!clients/app/src-tauri/**', 'community/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/image.yml', '.github/actions/rust/**' ]
+    paths: [ 'docker/**', 'crates/**', 'clients/app/**', '!clients/app/src-tauri/**', 'community/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/image.yml', '.github/actions/rust/**' ]
   # Pull requests build the image without pushing it.
   pull_request:
-    paths: [ 'docker/**', '!docker/coolify.Dockerfile', 'crates/**', 'clients/app/**', '!clients/app/src-tauri/**', 'community/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/image.yml', '.github/actions/rust/**' ]
+    paths: [ 'docker/**', 'crates/**', 'clients/app/**', '!clients/app/src-tauri/**', 'community/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/image.yml', '.github/actions/rust/**' ]
   workflow_dispatch:
 
 concurrency:
@@ -157,13 +156,15 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # Coolify's push webhook only watches docker/coolify.Dockerfile: deploying
-      # on every push ran before `latest` existed and redeployed the old image.
-      # force rebuilds past the cached `latest`.
+      # Coolify's app runs this image and has no git source, so nothing deploys
+      # until this step pins the tag to the commit just pushed.
       - name: Deploy to Coolify
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
-        run: >-
-          curl -fsS --retry 3 -H "Authorization: Bearer $COOLIFY_TOKEN"
-          "https://coolify.phthallo.com/api/v1/deploy?uuid=4wwqoko4kmsdarinnh3zwcav&force=true"
+          COOLIFY_API: https://coolify.phthallo.com/api/v1
+          APP: 6ulhiiof1r8rr480ijqgpbog
+        run: |
+          curl -fsS --retry 3 -X PATCH -H "Authorization: Bearer $COOLIFY_TOKEN" -H 'Content-Type: application/json' \
+            -d "{\"docker_registry_image_tag\":\"${{ github.sha }}\"}" "$COOLIFY_API/applications/$APP"
+          curl -fsS --retry 3 -X POST -H "Authorization: Bearer $COOLIFY_TOKEN" "$COOLIFY_API/deploy?uuid=$APP"

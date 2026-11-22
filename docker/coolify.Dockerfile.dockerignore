@@ -1,2 +1,0 @@
-# coolify.Dockerfile only pulls an image, so the build needs no context.
-*
