@@ -10,9 +10,9 @@ use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::blocks::{self, JOURNAL_NOTE, SHOW_RECORDS, SUGGEST_ACTIONS};
-use super::{actions, executor};
 use super::providers::{self, Stored as Provider, anthropic_messages, openai_chat};
 use super::toolbox::{self, ASK, Author, FIND_TOOLS, Toolbox};
+use super::{actions, executor};
 use crate::auth::Account;
 use crate::params;
 use crate::preferences;
@@ -41,7 +41,10 @@ fn saves_at_once(tool: &toolbox::Tool) -> bool {
     let name = tool.action_tool();
     tool.server.is_none()
         && !name.ends_with("_delete")
-        && !matches!(name.as_str(), "notes_archive" | "notes_move" | "notes_publish" | "notes_unpublish")
+        && !matches!(
+            name.as_str(),
+            "notes_archive" | "notes_move" | "notes_publish" | "notes_unpublish"
+        )
 }
 
 /// The part of `body` a light run reads: the quote with `LIGHT_AROUND`
@@ -888,21 +891,33 @@ async fn handle(
                 if row.status == "applied" {
                     return Ok(result(
                         &call.id,
-                        format!("Saved as change {action}: {summary}. It is done, and the user sees it with Undo. Don't make it again."),
+                        format!(
+                            "Saved as change {action}: {summary}. It is done, and the user sees it with Undo. Don't make it again."
+                        ),
                         false,
                     ));
                 }
                 let error = row.error.unwrap_or_default();
-                return Ok(result(&call.id, format!("The change failed: {error}"), true));
+                return Ok(result(
+                    &call.id,
+                    format!("The change failed: {error}"),
+                    true,
+                ));
             }
             // An encrypted calendar's event is saved by the app, which
             // encrypts it; it stays proposed until then.
             Err(executor::Failure::Refused(message)) => {
                 tx.rollback().await?;
-                let who = if tool.action_tool() == "events_create" { "The app saves it" } else { "It waits for the user" };
+                let who = if tool.action_tool() == "events_create" {
+                    "The app saves it"
+                } else {
+                    "It waits for the user"
+                };
                 return Ok(result(
                     &call.id,
-                    format!("Waiting as change {action}: {summary}. {who} ({message}). Don't make it again, and don't use ids from it."),
+                    format!(
+                        "Waiting as change {action}: {summary}. {who} ({message}). Don't make it again, and don't use ids from it."
+                    ),
                     false,
                 ));
             }
@@ -910,10 +925,15 @@ async fn handle(
             // sees why when accepting it.
             Err(executor::Failure::Api(error)) if error.status().is_client_error() => {
                 tx.rollback().await?;
-                let reason = error.body()["error"].as_str().unwrap_or("it was refused").to_owned();
+                let reason = error.body()["error"]
+                    .as_str()
+                    .unwrap_or("it was refused")
+                    .to_owned();
                 return Ok(result(
                     &call.id,
-                    format!("Not saved ({reason}); change {action} waits for the user instead. Don't make it again."),
+                    format!(
+                        "Not saved ({reason}); change {action} waits for the user instead. Don't make it again."
+                    ),
                     false,
                 ));
             }

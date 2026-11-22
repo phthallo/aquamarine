@@ -21,7 +21,14 @@ pub(super) const ASK: &str = "ask_user";
 pub(super) const FIND_TOOLS: &str = "find_tools";
 const WEB_SEARCH: &str = "web_search";
 /// Names the assistant's own tools take, which no other tool may use.
-const RESERVED: &[&str] = &[ASK, FIND_TOOLS, WEB_SEARCH, SHOW_RECORDS, SUGGEST_ACTIONS, JOURNAL_NOTE];
+const RESERVED: &[&str] = &[
+    ASK,
+    FIND_TOOLS,
+    WEB_SEARCH,
+    SHOW_RECORDS,
+    SUGGEST_ACTIONS,
+    JOURNAL_NOTE,
+];
 const NAME_LIMIT: usize = 64;
 pub(super) const RESULT_LIMIT: usize = 20_000;
 
