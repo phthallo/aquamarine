@@ -156,3 +156,14 @@ jobs:
             ${{ github.ref == 'refs/heads/main' && format('{0}:latest', env.IMAGE) || '' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # Coolify's push webhook only watches docker/coolify.Dockerfile: deploying
+      # on every push ran before `latest` existed and redeployed the old image.
+      # force rebuilds past the cached `latest`.
+      - name: Deploy to Coolify
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+        run: >-
+          curl -fsS --retry 3 -H "Authorization: Bearer $COOLIFY_TOKEN"
+          "https://coolify.phthallo.com/api/v1/deploy?uuid=4wwqoko4kmsdarinnh3zwcav&force=true"
