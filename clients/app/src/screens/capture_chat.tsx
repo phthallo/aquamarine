@@ -6,8 +6,6 @@ import { useStore } from "../solid";
 import { Answer } from "./ai_bar";
 import { attempt } from "../notify";
 
-// The capture chat: a full-screen sheet on phones, a panel beside the
-// content on wider screens that leaves the screen usable.
 export function CaptureChat(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">; route: () => string; onClose: () => void }) {
   const store = useStore(props.store);
   const chat = () => (store(), props.store.captureChat);
@@ -28,7 +26,7 @@ export function CaptureChat(props: { store: Store; nav: Pick<Nav, "go" | "task" 
   }
 
   return (
-    <section class="capture-chat" data-ai-ui role="dialog" aria-label="Capture"
+    <section class="capture-chat" data-ai-ui role="dialog" aria-modal="true" aria-label="Capture"
       onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) props.onClose(); }}>
       <header>
         <h2>Today</h2>

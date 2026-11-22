@@ -449,7 +449,7 @@ export function Shell(props: { store: Store }) {
   };
 
   return (
-    <div class="app" classList={{ "drawer-open": drawer(), "capture-open": chatOpen() }} style={{ "--sidebar": `${sidebar.width()}px` }}>
+    <div class="app" classList={{ "drawer-open": drawer() }} style={{ "--sidebar": `${sidebar.width()}px` }}>
       <header class="mobile-bar">
         <button class="tool" onClick={() => setDrawer(true)} aria-label="Open sidebar" aria-expanded={drawer() ? "true" : "false"}><Menu size={18} /></button>
         {ws.switcher}
@@ -493,6 +493,7 @@ export function Shell(props: { store: Store }) {
       <Show when={chatOpen()} fallback={
         <button type="button" class="capture-fab" onClick={() => setChatOpen(true)} aria-label="Capture"><MessageCircle size={22} /></button>
       }>
+        <div class="capture-scrim" onClick={() => setChatOpen(false)} />
         <CaptureChat store={s} nav={nav} route={route} onClose={() => setChatOpen(false)} />
       </Show>
       {/* Docked, or a card opened in full from the beside-changes layout. */}
