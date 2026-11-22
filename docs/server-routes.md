@@ -640,6 +640,7 @@ action runs `Ai::Executor`, which writes records, so their callbacks run.
 - [x] POST /api/v1/ai/actions/:id/undo
 - [x] POST /api/v1/ask (calls Anthropic through `NoteQuery`)
 - [x] POST /api/v1/ai/suggestions (Rust only, no Rails counterpart)
+- [x] POST /api/v1/ai/personal_summary (Rust only, no Rails counterpart)
 
 The request may carry `note: {title, tags, kind}`, which the extract prompt
 reads as one "About this note" line. Each suggestion may carry `owner`, how
@@ -650,6 +651,19 @@ model's label for the note or null.
 listener on 127.0.0.1:3993 and checks both stages, the cache and the blanks;
 `ai/suggestion-refusals` covers AI off, no provider, the limits, scoped
 tokens and an encrypted workspace.
+
+`POST /ai/personal_summary` (`routes/ai/personal_summary.rs`) takes notes
+the desktop app decrypted plus the Personal extension's records, in two
+steps. `step: "plan"` sends pages (title, section, summary, headings) and
+relationships without their text and answers up to 8 ids of each the
+notes change. `step: "write"` sends the same with the text of those
+pages and relationships (200,000 characters in all) and the briefing, and
+answers changed relationships, the briefing, and pages as `##` section
+edits (`append` or `replace`) that the app merges. It stores, caches and
+logs nothing; the app encrypts and saves the answer. Full app sessions
+only, 12 requests per hour per user. `checked` drops any answer item whose
+id was not opened, or whose person or note source was not in the request.
+A 502 or 413 makes the app try once more with the first half of the notes.
 
 The run job is `routes/ai/agent.rs`, started with `tokio::spawn` after the
 run commits. `toolbox.rs` lists the tools and writes each change's summary,
@@ -665,6 +679,8 @@ Not covered by a case, since each needs a real model or service:
 - Applying a remote MCP server's change.
 - `POST /ask` answering: it reads `ANTHROPIC_BASE_URL` like the Anthropic
   SDK, so it can be pointed at a listener, but the suite does not set it.
+- `POST /ai/personal_summary`: its answer checks are a unit test in the
+  module.
 
 The publication tools run at once in a run, as on `/mcp`, through
 `workspace::publication`; `notes_publish` is left out while pages are
