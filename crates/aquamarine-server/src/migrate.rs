@@ -66,6 +66,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "20261118120000",
         include_str!("../migrations/20261118120000_add_timezone_to_calendar_events.sql"),
     ),
+    (
+        "20261118230000",
+        include_str!("../migrations/20261118230000_add_description_to_calendar_events.sql"),
+    ),
 ];
 
 /// Rails' last migration, the schema the baseline equals.
@@ -170,4 +174,27 @@ async fn record(tx: &mut Transaction<'static, Postgres>, version: &str) -> Resul
         .execute(&mut **tx)
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A file left out of the list never runs in production.
+    #[test]
+    fn every_migration_file_is_applied_in_order() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
+        let mut files: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.ends_with(".sql"))
+            .map(|name| name.split('_').next().unwrap().to_owned())
+            .collect();
+        files.sort();
+        let listed: Vec<String> = std::iter::once(BASELINE.0)
+            .chain(MIGRATIONS.iter().map(|(version, _)| *version))
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(listed, files);
+    }
 }
