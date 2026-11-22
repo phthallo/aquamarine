@@ -295,7 +295,7 @@ const OWN: Record<string, Component<CardProps>> = {
 function EventRow(props: { event: CalendarEvent; timeFormat: string }) {
   return (
     <div class="event">
-      <span class="time">{props.event.all_day ? "all day" : fmtTime(props.event.starts_at, props.timeFormat)}</span>
+      <span class="time">{props.event.all_day ? "All day" : fmtTime(props.event.starts_at, props.timeFormat)}</span>
       <span class="bar" />
       <span>{props.event.title}</span>
       <Show when={props.event.location}><span class="muted"> · {props.event.location}</span></Show>

@@ -104,7 +104,7 @@ export function PageTree(props: TreeProps) {
     if (!isNote(p)) return void attempt(() => props.store.updatePage(p.id, { title: next }));
     attempt(async () => {
       const skipped = await renameNote(props.store, p, next);
-      if (skipped) note(`${skipped} ${skipped === 1 ? "note still links" : "notes still link"} to [[${p.title}]]: ${canLink(next) ? "they are locked or could not be loaded" : "the new title has ], | or #, which can't be in a link"}.`);
+      if (skipped) note(`${skipped} ${skipped === 1 ? "note still links" : "notes still link"} to [[${p.title}]]: ${canLink(next) ? "they're locked or couldn't be loaded" : "the new title has ], | or #, which can't be in a link"}.`);
     });
   }
 
@@ -160,7 +160,7 @@ export function PageTree(props: TreeProps) {
     if (!options) return;
     attempt(async () => {
       await props.store.archivePage(p.id, options);
-      note(isNote(p) ? `Deleted ${p.title || "Untitled"}. Restore it from Archived on Pages.` : `Deleted ${p.title}. What it held moved up a level.`);
+      note(isNote(p) ? `Deleted ${p.title || "Untitled"}. Restore it from Archived on Pages.` : `Deleted ${p.title}. Its contents moved up a level.`);
     });
   }
 

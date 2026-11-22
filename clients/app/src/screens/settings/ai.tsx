@@ -13,7 +13,7 @@ import { AI_LAYOUTS, saveAiLayout, savedAiLayout, type AiLayout } from "../../ai
 
 const LAYOUT_HINT: Record<AiLayout, string> = {
   anchored: "Answers float beside what they changed, with lines to each change. Drag + onto anything to ask about it. Set per device; narrow windows use the command box.",
-  inplace: "Ask from the status bar. Changes show only where they land; answers open above the bar when there is something to read. Set per device; narrow windows use the command box.",
+  inplace: "Ask from the status bar. Changes show only where they are made. Answers open above the bar when there is something to read. Set per device; narrow windows use the command box.",
   command: "Ctrl+J opens a box over the screen. Changes close it and leave a short notice with Accept all and Undo. Set per device.",
   docked: "The conversation docks under the screen. Set per device."
 };
@@ -150,7 +150,7 @@ function SuggestionKinds(props: { store: Store }) {
     setAutonomy(savedAutonomy(props.store));
   }
   return (
-    <Row label="Suggestions" hint="Shown when how likely you are to want one outweighs the interruption; Auto applies it when that also outweighs undoing it. Learns from what you accept and skip on this device." block>
+    <Row label="Suggestions" hint="Suggest shows one when you're likely to want it. Auto also applies it without asking when you're unlikely to undo it. Learns from what you accept and skip on this device." block>
       <div class="suggest-kinds">
         <For each={POLICY_KINDS}>{(kind) => (
           <label class="suggest-kind">
@@ -248,7 +248,7 @@ function Providers(props: { store: Store; providers: AiProvider[]; onChange: (li
         </div>
         <div class="form-actions">
           <Show when={editing()}><Button size="sm" variant="outline" type="button" onClick={reset}>Cancel</Button></Show>
-          <Button size="sm" type="submit">{editing() ? "Save changes" : "Add model"}</Button>
+          <Button size="sm" type="submit">{editing() ? "Save" : "Add model"}</Button>
         </div>
       </form>
     </div>
@@ -260,10 +260,9 @@ const SEARCH_KINDS: Record<AiWebSearch["kind"], { label: string; url: string }> 
   tavily: { label: "Tavily", url: "https://api.tavily.com" },
   exa: { label: "Exa", url: "https://api.exa.ai" },
   serper: { label: "Serper (Google)", url: "https://google.serper.dev" },
-  searxng: { label: "SearXNG", url: "https://searx.example.com" }
+  searxng: { label: "SearXNG", url: "http://localhost:8080" }
 };
 
-// A visible label above one input of a form.
 function Field(props: { label: string; children: JSX.Element }) {
   return <label class="field"><span class="label">{props.label}</span>{props.children}</label>;
 }
@@ -428,7 +427,7 @@ function WebSearch(props: { store: Store; search: AiWebSearch | null; enabled: b
               placeholder={keepsKey() ? `Blank keeps key ending ${keyHint()}` : ""} />
           </Field>
         </div>
-        <div class="form-actions"><Button size="sm" type="submit">{props.search ? "Save changes" : "Add web search"}</Button></div>
+        <div class="form-actions"><Button size="sm" type="submit">{props.search ? "Save" : "Add web search"}</Button></div>
       </form>
     </div>
   );
@@ -509,7 +508,7 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
                   <label class="row">
                     <input type="checkbox" checked={t.allowed} onChange={(e) => allow(s, t.name, e.currentTarget.checked)} />
                     <code>{t.name}</code>
-                    <span class="muted">{t.allowed ? "runs without asking" : "asks first"}{t.read_only ? " · the server says it only reads" : ""}</span>
+                    <span class="muted">{t.allowed ? "runs without asking" : "asks first"}{t.read_only ? ", marked read-only by the server" : ""}</span>
                   </label>
                   <Show when={t.description}><div class="hint">{t.description}</div></Show>
                 </li>

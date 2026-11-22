@@ -35,7 +35,7 @@ export function CaptureChat(props: { store: Store; nav: Pick<Nav, "go" | "task" 
         <button type="button" class="tool" title="Close (Esc)" aria-label="Close" onClick={props.onClose}><X size={16} /></button>
       </header>
       <div class="capture-log" ref={list} aria-live="polite">
-        <Show when={chat().messages.length} fallback={<p class="capture-empty">How was your day? Everything you write here goes into today's note.</p>}>
+        <Show when={chat().messages.length} fallback={<p class="capture-empty">Everything you write here goes into today's note.</p>}>
           <For each={chat().messages}>{(message, i) => (
             <div class="capture-turn">
               <p class="capture-mine">{message.text}</p>
@@ -52,7 +52,7 @@ export function CaptureChat(props: { store: Store; nav: Pick<Nav, "go" | "task" 
               </div>
               <Show when={message.run}>{(run) => (
                 <div class="capture-reply">
-                  <Show when={run().status === "running"}><span class="capture-typing" aria-label="Reading">…</span></Show>
+                  <Show when={run().status === "running"}><span class="capture-typing" aria-label="Working">…</span></Show>
                   <Show when={run().status === "failed"}><span class="error">{run().error || "The AI couldn't finish. Your words are in today's note."}</span></Show>
                   <Answer store={props.store} nav={props.nav} route={props.route} run={run()} latest={i() === chat().messages.length - 1}
                     send={(value) => void props.store.captureChat.send(value, { chip: true })} other={() => input.focus()} brief />

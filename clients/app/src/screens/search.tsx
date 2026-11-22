@@ -89,7 +89,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
         </Show>
       </form>
       <Show when={notSetUp()}>
-        <p class="empty">Ask is not set up for this workspace. Add a model key under Settings, Ask.</p>
+        <p class="empty">Ask isn't set up for this workspace. Add a model key in <a href="#/settings/ask">Settings, Ask</a>.</p>
       </Show>
       <Show when={error()}><div class="empty">{error()}</div></Show>
       <Show when={answer()}>{(a) => (
@@ -97,7 +97,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
           <article class="prose ask-answer" innerHTML={render(a().answer, { remoteImages: "drop" })} />
           <Show when={a().sources.length}>
             <section class="section">
-              <h2>From</h2>
+              <h2>Sources</h2>
               <For each={a().sources}>{(p) => (
                 <a class="page-row" href={`#/page/${p.id}`} {...draggable({ type: "page", page_id: p.id }, p.title)}>
                   <span class="icon">{p.icon || "▭"}</span>
@@ -133,7 +133,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
             </Show>
             <Show when={r().projects.length}>
               <section class="section">
-                <h2>Projects</h2>
+                <h2>Projects <span class="count">{r().projects.length}</span></h2>
                 <For each={r().projects}>{(p) => (
                   <button type="button" class="page-row" onClick={() => props.nav.open("tasks/list", { filter: { project_id: p.id } })} {...draggable({ type: "project", project_id: p.id }, p.name)}>
                     <span class="icon"><span class="dot" style={p.color ? { background: p.color } : undefined} /></span>
@@ -144,7 +144,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
             </Show>
             <Show when={r().routines.length}>
               <section class="section">
-                <h2>Routines</h2>
+                <h2>Routines <span class="count">{r().routines.length}</span></h2>
                 <For each={r().routines}>{(routine) => (
                   <a class="page-row" href={`#/routines/${routine.id}`} {...draggable({ type: "routine", routine_id: routine.id }, routine.name)}>
                     <span class="icon">{routine.icon || "◷"}</span>

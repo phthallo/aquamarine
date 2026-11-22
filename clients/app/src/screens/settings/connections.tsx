@@ -8,7 +8,6 @@ import { openExternal } from "../../platform";
 import { confirm } from "../confirm";
 import { LoadState, Row, useLoad } from "./row";
 
-// The server's connection providers, read on mount.
 function useProviders(store: Store) {
   const { value: providers, setValue: setProviders, error, load } = useLoad(() => store.api.connections());
   const replace = (next: Provider) => setProviders((list) => (list || []).map((p) => (p.provider === next.provider ? next : p)));

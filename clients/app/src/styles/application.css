@@ -530,7 +530,7 @@ select { appearance: auto; }
 .prose table { border-collapse: collapse; margin: 0 0 12px; font-size: 14px; display: block; overflow-x: auto; }
 .prose th, .prose td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
 .prose th { background: var(--surface); font-weight: 600; }
-.prose .callout { border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: var(--radius); padding: 10px 14px; margin: 0 0 12px; }
+.prose .callout { border: 1px solid var(--line); background: var(--accent-soft); border-radius: var(--radius); padding: 10px 14px; margin: 0 0 12px; }
 .prose .callout p { margin: 0 0 6px; }
 .prose .callout p:last-child { margin-bottom: 0; }
 .prose .callout-title { font-weight: 600; }
@@ -542,7 +542,7 @@ select { appearance: auto; }
 .properties { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; font-size: 13px; margin: 0 0 16px; padding: 10px 12px; background: var(--surface); border-radius: var(--radius); }
 .properties dt { color: var(--ink-3); }
 .properties dd { margin: 0; }
-.outline { display: flex; flex-direction: column; gap: 2px; font-size: 13px; margin: 0 0 16px; padding: 10px 12px; border-left: 2px solid var(--line); }
+.outline { display: flex; flex-direction: column; gap: 2px; font-size: 13px; margin: 0 0 16px; padding: 10px 12px; }
 .outline a { color: var(--ink-2); }
 .outline a.l2 { padding-left: 12px; }
 .outline a.l3 { padding-left: 24px; }

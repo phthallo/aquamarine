@@ -233,9 +233,9 @@ function CalendarWidget(props: WidgetProps) {
   return (
     <div class="widget-body">
       <div class="cal-head">
-        <button class="icon-btn" aria-label="Back" onClick={() => setMonth(shiftMonth(month(), -1))}>‹</button>
+        <button class="icon-btn" aria-label="Previous month" onClick={() => setMonth(shiftMonth(month(), -1))}>‹</button>
         <span>{first().toLocaleDateString(undefined, { month: "long", year: "numeric" })}</span>
-        <button class="icon-btn" aria-label="Forward" onClick={() => setMonth(shiftMonth(month(), 1))}>›</button>
+        <button class="icon-btn" aria-label="Next month" onClick={() => setMonth(shiftMonth(month(), 1))}>›</button>
       </div>
       <div class="cal-grid">
         <For each={names()}>{(n) => <span class="dow">{n}</span>}</For>

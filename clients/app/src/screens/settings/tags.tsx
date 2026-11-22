@@ -43,7 +43,7 @@ export function Tags(props: { store: Store }) {
   }
   return (
     <Show when={tags()} fallback={<LoadState error={error()} retry={load} />}>
-      <For each={tags()!} fallback={<div class="empty">Add #tags to tasks and pages and they appear here.</div>}>{(tag) => (
+      <For each={tags()!} fallback={<div class="empty">No tags yet. Type #name in a task or page to add one.</div>}>{(tag) => (
         <div class="row">
           <div>
             <input type="text" maxlength={40} value={tag.name} aria-label={`Rename #${tag.name}`} onChange={(e) => rename(tag, e.currentTarget.value)} />

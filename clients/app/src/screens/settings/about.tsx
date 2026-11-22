@@ -83,7 +83,7 @@ export function About(props: { store: Store }) {
           <span class="version">{server() ? versionLine(server()!) : serverVersionFailed() ? "Unreachable" : "Loading"}</span>
         </Row>
         <Show when={updateAvailable()}>
-          <Row label="The server has a different version" hint={`This tab runs ${short(CLIENT_VERSION.commit)}; the server has ${short(server()!.web_commit || server()!.commit)}.`}>
+          <Row label="The server has a different version" hint={`This tab runs ${short(CLIENT_VERSION.commit)}. The server has ${short(server()!.web_commit || server()!.commit)}.`}>
             <Button size="sm" onClick={reloadApp}>Reload</Button>
           </Row>
         </Show>

@@ -32,11 +32,6 @@ export function PresetButton(props: { preset: Preset; label: string; pressed: bo
   );
 }
 
-// The part of Appearance below the plain preferences: presets, the token
-// overrides for the scheme on screen, and saved themes with import and
-// export. Every change saves as it is made, so the app is the preview;
-// dragging a colour picker previews without saving until it closes.
-
 const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 
 function hex6(value: string): string | null {
@@ -63,6 +58,8 @@ function describe(snap: ThemeSnapshot) {
   return parts.join(" · ");
 }
 
+// Every change saves as it is made. Dragging a colour picker previews
+// without saving until the picker closes.
 export function ThemeEditor(props: { store: Store }) {
   const store = useStore(props.store);
   const prefs = () => store().preferences;
@@ -144,7 +141,7 @@ export function ThemeEditor(props: { store: Store }) {
 
   return (
     <>
-      <Row label="Preset" hint="Colours change the palette; styles also restyle the layout after other apps. Your custom CSS still applies on top. Font, density and panels stay as they are." block>
+      <Row label="Preset" hint="Styles also change the layout. Font, density, panels and custom CSS stay as they are." block>
         <For each={GROUPS}>{(g) => (
           <div class="preset-group">
             <span class="preset-group-label" id={`preset-group-${g.label}`}>{g.label}</span>

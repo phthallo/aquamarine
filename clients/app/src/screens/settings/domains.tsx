@@ -88,7 +88,7 @@ export function Domains(props: { store: Store }) {
           <label for="domain-host">Add a domain</label>
           <div class="hint">Published pages can then be moved to it from their Publish panel.</div>
         </div>
-        <input type="text" id="domain-host" required value={host()} placeholder="notes.example.com" spellcheck={false} autocapitalize="off"
+        <input type="text" id="domain-host" required value={host()} placeholder="notes.yourdomain.com" spellcheck={false} autocapitalize="off"
           onInput={(e) => setHost(e.currentTarget.value)} />
         <div class="form-actions"><Button size="sm" type="submit">Add domain</Button></div>
       </form>

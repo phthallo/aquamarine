@@ -526,7 +526,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
                       style={style(block)}
                       aria-pressed={!off()}
                       aria-label={`${p.title || "Untitled"}, ${timeOf(block.start)}`}
-                      title={off() ? "Put back in the plan" : "Drop from the plan"}
+                      title={off() ? "Add to plan" : "Remove from plan"}
                       onClick={() => open(block.item)}
                     >
                       <span class="n">{p.title || "Untitled"}</span>
@@ -692,7 +692,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     if (!title().trim()) { titleInput.focus(); return false; }
     if (!starts() || !ends()) return false;
     // Checked here because the write may be queued offline.
-    if (at(ends()) <= at(starts())) { setStatus("The end must be after the start"); return false; }
+    if (at(ends()) <= at(starts())) { setStatus("Set the end after the start"); return false; }
     clearTimeout(parseTimer);
     setStatus("Saving");
     // Text of events from connected calendars is never sealed.

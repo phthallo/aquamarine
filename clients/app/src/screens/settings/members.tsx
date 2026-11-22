@@ -48,7 +48,7 @@ export function Members(props: { store: Store }) {
         </Row>
       )}</For>
       <For each={list().invitations}>{(i) => (
-        <Row label={i.email_address} hint="Invited">
+        <Row label={i.email_address}>
           <div class="row">
             <span class="chip">pending</span>
             <Show when={manager()}><Button size="sm" variant="outline" onClick={() => withdraw(i)}>Withdraw</Button></Show>

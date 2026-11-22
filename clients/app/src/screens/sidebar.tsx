@@ -139,7 +139,6 @@ export function SidebarNav(props: {
             as="a"
             href={`#/${item.route}`}
             aria-current={active(item.route)}
-            title="Drag to reorder, or into a pane"
             ref={(el: HTMLElement) => target(el, item)}
             {...draggable({ type: "route", route: item.route }, item.label)}
           >

@@ -36,7 +36,7 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
           <Button size="sm" variant="outline" onClick={() => attempt(() => props.store.readAllNotifications())}>Mark all read</Button>
         </Show>
       </div>
-      <For each={store().notificationList} fallback={<div class="empty">Nothing yet</div>}>{(n) => (
+      <For each={store().notificationList} fallback={<div class="empty">No notifications</div>}>{(n) => (
         <button class={n.read_at ? "notif" : "notif unread"} onClick={() => open(n)}>
           <span class="body">
             <span class="title">{n.title}</span>

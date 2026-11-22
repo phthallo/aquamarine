@@ -233,7 +233,6 @@ function ArchivedRow(props: { store: Store; project: Project }) {
 
 const projectRoute = (id: string) => `project/${id}`;
 
-// Every active project with its progress, then the archived ones to restore.
 export function Projects(props: { store: Store; nav: Pick<Nav, "go"> }) {
   const store = useStore(props.store);
   const add = () => projectEditor(props.store).then((id) => { if (id) props.nav.go(projectRoute(id)); });
@@ -270,7 +269,6 @@ export function Projects(props: { store: Store; nav: Pick<Nav, "go"> }) {
   );
 }
 
-// One project: its progress, open tasks by due date and done tasks.
 export function ProjectPage(props: { store: Store; nav: Pick<Nav, "go" | "page" | "newTask">; id: string }) {
   const store = useStore(props.store);
   const project = () => store().projects.get(props.id);
@@ -293,7 +291,7 @@ export function ProjectPage(props: { store: Store; nav: Pick<Nav, "go" | "page" 
         </header>
         <Show when={p().archived_at}>
           <div class="flash">
-            This project is archived. Its tasks stay in it.{" "}
+            This project is archived.{" "}
             <Button size="sm" variant="outline" onClick={() => attempt(() => props.store.restoreProject(p().id))}>Restore</Button>
           </div>
         </Show>
@@ -317,7 +315,6 @@ export function projectsScreen(store: Store, nav: Nav, id?: string): Screen {
   return mountScreen(() => (id ? <ProjectPage store={store} nav={nav} id={id} /> : <Projects store={store} nav={nav} />), "page projects");
 }
 
-// Lists archived projects to restore.
 function archivedProjects(store: Store) {
   const dispose = render(() => {
     const live = useStore(store);
