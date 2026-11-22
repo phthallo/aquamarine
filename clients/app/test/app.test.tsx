@@ -4,6 +4,7 @@ import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { App } from "../src/app";
+import { SidebarNav } from "../src/screens/sidebar";
 import { PRESETS } from "../src/theme";
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
@@ -485,5 +486,30 @@ describe("app", () => {
     await wait();
     expect(links(second.container)).toEqual(["calendar", "today", "tasks", "pages"]);
     again.stop();
+  });
+
+  it("puts extension tabs under their own heading and keeps each section's order apart", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    store.write("sidebar_order", JSON.stringify(["ext/people/people", "today", "ext/recipes/recipes", "tasks"]));
+    const items = [
+      { route: "today", label: "Today", icon: "•" },
+      { route: "tasks", label: "Tasks", icon: "•" },
+      { route: "ext/recipes/recipes", label: "Recipes", icon: "•", extensionId: "recipes" },
+      { route: "ext/people/people", label: "People", icon: "•", extensionId: "people" }
+    ];
+    const { container } = render(() => (
+      <SidebarNav store={store} items={items} route="today" badge={() => 0} go={() => {}} openTab={() => {}} />
+    ));
+    const navs = [...container.querySelectorAll("nav")].map((nav) => [...nav.querySelectorAll("a")].map((a) => a.getAttribute("href")));
+    expect(navs).toEqual([["#/today", "#/tasks"], ["#/ext/people/people", "#/ext/recipes/recipes"]]);
+    expect(container.querySelector("nav[aria-labelledby]")!.previousElementSibling!.textContent).toBe("Extensions");
+
+    const people = container.querySelector<HTMLElement>('a[href="#/ext/people/people"]')!;
+    fireEvent.contextMenu(people);
+    await wait();
+    const item = (text: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((m) => m.textContent?.trim() === text)!;
+    expect(item("Move up").hasAttribute("data-disabled")).toBe(true);
+    expect(item("Move down").hasAttribute("data-disabled")).toBe(false);
   });
 });
