@@ -72,6 +72,12 @@ pub(super) async fn apply(
     Ok(apply_workspace(conn, action, ws, sealed, None).await?.0)
 }
 
+/// A capture run's change, saved as the agent makes it, with its undo
+/// record. The agent keeps remote changes and publications for the user.
+pub(super) async fn apply_now(conn: &mut PgConnection, action: &Action, ws: &Ws) -> Result<Events, Failure> {
+    Ok(apply_workspace(conn, action, ws, None, None).await?.0)
+}
+
 /// A publication is not in the change list, so it has no undo record.
 async fn apply_publication(
     conn: &mut PgConnection,

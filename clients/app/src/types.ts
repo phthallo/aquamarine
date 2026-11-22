@@ -673,7 +673,9 @@ export type AiBlock =
   | { type: "records"; title: string; empty: string | null; items: AiRecordItem[] }
   | { type: "proposals" }
   | { type: "question"; text: string; options: string[] }
-  | { type: "actions"; items: { label: string; prompt: string }[] };
+  | { type: "actions"; items: { label: string; prompt: string }[] }
+  // A capture run's note for under the user's entry in the daily note.
+  | { type: "journal"; text: string };
 
 // A past conversation as its first run, with how many runs it holds.
 export type AiConversation = Omit<AiRun, "actions"> & { runs: number };
@@ -691,6 +693,8 @@ export interface AiContext {
   page_ids?: string[];
   // The zone the calendar on screen shows; the run uses it over the workspace's.
   timezone?: string;
+  // The capture chat: changes save as the AI makes them.
+  capture?: boolean;
 }
 
 export interface TagUse {

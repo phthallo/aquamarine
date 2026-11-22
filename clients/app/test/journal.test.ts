@@ -1,0 +1,49 @@
+import { describe, it, expect } from "vitest";
+import { aiNote, journalEntry, withAddition, withJournalEntry, withoutJournalEntry } from "../src/journal";
+
+const E = "**09:05** saw sam at the park";
+
+describe("journal entries in the daily note", () => {
+  it("writes the time and the words as typed", () => {
+    expect(journalEntry(new Date(2026, 10, 21, 9, 5), "  saw sam at the park \n")).toBe(E);
+  });
+
+  it.each([
+    ["an empty note", "", `## Journal\n\n${E}\n`],
+    ["a note without the section", "# 2026-11-21\n\nplans\n", `# 2026-11-21\n\nplans\n\n## Journal\n\n${E}\n`],
+    ["the section at the end", "## Journal\n\n**08:00** coffee\n\n\n", `## Journal\n\n**08:00** coffee\n\n${E}\n`],
+    ["the section before another", "## Journal\n\n**08:00** coffee\n\n## Tasks\n- x\n", `## Journal\n\n**08:00** coffee\n\n${E}\n\n## Tasks\n- x\n`],
+    ["an empty section", "## journal\n## Tasks\n", `## journal\n\n${E}\n\n## Tasks\n`],
+    ["a subheading inside the section", "## Journal\n### Morning\nrun\n## Tasks\n", `## Journal\n### Morning\nrun\n\n${E}\n\n## Tasks\n`],
+  ])("appends to %s", (_, body, expected) => {
+    expect(withJournalEntry(body, E)).toBe(expected);
+  });
+
+  it("puts the AI's note right under the entry, marked as the AI's", () => {
+    const body = withJournalEntry("## Journal\n\n**08:00** coffee\n\n## Tasks\n", E);
+    const note = aiNote("Linked [[Sam]]\nLogged a hangout");
+    expect(note).toBe("> [!ai] Added by AI\n> Linked [[Sam]]\n> Logged a hangout");
+    expect(withAddition(body, E, note)).toBe(`## Journal\n\n**08:00** coffee\n\n${E}\n\n${note}\n\n## Tasks\n`);
+  });
+
+  it("undo takes back exactly what was written and leaves the rest", () => {
+    const before = "## Journal\n\n**08:00** coffee\n\n## Tasks\n";
+    const written = `${E}\n\n${aiNote("Linked [[Sam]]")}`;
+    const after = withAddition(withJournalEntry(before, E), E, aiNote("Linked [[Sam]]"))!;
+    expect(withoutJournalEntry(after, written)).toBe(before);
+    expect(withoutJournalEntry(withJournalEntry("", E), E)).toBe("## Journal\n");
+  });
+
+  it("undo removes the newest copy of a repeated message", () => {
+    const body = `## Journal\n\n${E}\n\n**10:00** lunch\n\n${E}\n`;
+    expect(withoutJournalEntry(body, E)).toBe(`## Journal\n\n${E}\n\n**10:00** lunch\n`);
+  });
+
+  it.each([
+    ["edited", `## Journal\n\n${E} and then rain\n`],
+    ["deleted", "## Journal\n\n**08:00** coffee\n"],
+  ])("refuses when the entry was %s", (_, body) => {
+    expect(withoutJournalEntry(body, E)).toBeNull();
+    expect(withAddition(body, E, aiNote("x"))).toBeNull();
+  });
+});

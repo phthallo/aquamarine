@@ -392,6 +392,9 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
       }>
         <Match when={block().type === "text" && (block() as { text: string }).text}>{(text) => <Reply text={text()} brief={!!props.brief && props.run.actions.length > 0} />}</Match>
         <Match when={block().type === "records" && (block() as RecordsBlock)}>{(b) => <Records store={props.store} nav={props.nav} block={b()} />}</Match>
+        <Match when={block().type === "journal" && (block() as { text: string }).text}>{(text) => (
+          <p class="ai-journal" title={text()}>Added to today's note: {text()}</p>
+        )}</Match>
         <Match when={block().type === "proposals"}>
           <Index each={groupActions(props.run)}>{(group) => <GroupRow store={props.store} nav={props.nav} group={group()} route={props.route} />}</Index>
         </Match>

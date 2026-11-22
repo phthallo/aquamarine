@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use super::blocks::{self, SHOW_RECORDS, SUGGEST_ACTIONS};
+use super::blocks::{self, JOURNAL_NOTE, SHOW_RECORDS, SUGGEST_ACTIONS};
 use super::extension_tools::{self, Declared};
 use super::workspace::{self, Writes};
 use super::{internal, servers, web_search};
@@ -21,7 +21,7 @@ pub(super) const ASK: &str = "ask_user";
 pub(super) const FIND_TOOLS: &str = "find_tools";
 const WEB_SEARCH: &str = "web_search";
 /// Names the assistant's own tools take, which no other tool may use.
-const RESERVED: &[&str] = &[ASK, FIND_TOOLS, WEB_SEARCH, SHOW_RECORDS, SUGGEST_ACTIONS];
+const RESERVED: &[&str] = &[ASK, FIND_TOOLS, WEB_SEARCH, SHOW_RECORDS, SUGGEST_ACTIONS, JOURNAL_NOTE];
 const NAME_LIMIT: usize = 64;
 pub(super) const RESULT_LIMIT: usize = 20_000;
 
@@ -253,6 +253,8 @@ pub(super) struct Toolbox {
     author: Author,
     /// Without ask_user and the display blocks, for an answer shown as text.
     bare: bool,
+    /// With `journal_note`, for a capture run.
+    journal: bool,
 }
 
 impl Toolbox {
@@ -354,6 +356,7 @@ impl Toolbox {
             search,
             author,
             bare: false,
+            journal: false,
         })
     }
 
@@ -366,6 +369,9 @@ impl Toolbox {
         if !self.bare {
             out.push(ask_definition());
             out.extend(blocks::definitions());
+            if self.journal {
+                out.push(blocks::journal_definition());
+            }
         }
         out.extend(self.tools.iter().map(definition));
         if !self.remote.is_empty() {
@@ -379,6 +385,10 @@ impl Toolbox {
         self.loaded
             .iter()
             .filter_map(|name| self.remote.iter().find(|t| &t.name == name))
+    }
+
+    pub(super) fn capture(&mut self) {
+        self.journal = true;
     }
 
     /// Keeps only the workspace's own tools that change nothing, for an

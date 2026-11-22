@@ -12,6 +12,8 @@ use crate::routes::tasks::Ws;
 
 pub(super) const SHOW_RECORDS: &str = "show_records";
 pub(super) const SUGGEST_ACTIONS: &str = "suggest_actions";
+pub(super) const JOURNAL_NOTE: &str = "journal_note";
+const JOURNAL_LIMIT: usize = 600;
 
 const RECORDS_LIMIT: usize = 20;
 const LISTS_LIMIT: usize = 4;
@@ -245,7 +247,42 @@ fn item(kind: &str, record: &Value) -> Value {
 
 /// The tools that only shape the answer and never touch the workspace.
 pub(super) fn is_display(name: &str) -> bool {
-    name == SHOW_RECORDS || name == SUGGEST_ACTIONS
+    name == SHOW_RECORDS || name == SUGGEST_ACTIONS || name == JOURNAL_NOTE
+}
+
+/// Offered only in capture runs. The app writes the note into the daily
+/// note itself, which works for encrypted notes too.
+pub(super) fn journal_definition() -> Value {
+    json!({
+        "name": JOURNAL_NOTE,
+        "description": "Add a short note of your own under the user's journal entry for this message in today's daily note, marked as added by AI. The app already writes their message there word for word, so never repeat it. Use it only for something worth keeping: links to the people, events or notes the message mentions as [[Title]], or a fact you looked up.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "text": { "type": "string", "maxLength": JOURNAL_LIMIT, "description": "Markdown, one to three short lines" },
+            },
+            "required": ["text"],
+        },
+    })
+}
+
+/// A `journal_note` call as a block, and what the model is told.
+pub(super) fn journal(input: &Value) -> (Option<Value>, String) {
+    let text: String = input
+        .get("text")
+        .map(params::to_s)
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .take(JOURNAL_LIMIT)
+        .collect();
+    if text.is_empty() {
+        return (None, "Nothing to add: the text was empty.".into());
+    }
+    (
+        Some(json!({ "type": "journal", "text": text })),
+        "Added under the user's journal entry. Don't add it again.".into(),
+    )
 }
 
 /// The answer in order: the reply, the record lists, the proposed changes
@@ -275,6 +312,7 @@ pub(super) fn answer(
         out.push(json!({ "type": "text", "text": reply }));
     }
     out.extend(of("records"));
+    out.extend(of("journal"));
     if proposed {
         out.push(json!({ "type": "proposals" }));
     }
@@ -287,8 +325,8 @@ pub(super) fn answer(
 
 /// Keeps the newest `suggest_actions` and at most `LISTS_LIMIT` lists.
 pub(super) fn keep(stored: &mut Vec<Value>, block: Value) {
-    if block["type"] == json!("actions") {
-        stored.retain(|b| b["type"] != json!("actions"));
+    if block["type"] == json!("actions") || block["type"] == json!("journal") {
+        stored.retain(|b| b["type"] != block["type"]);
     } else if stored
         .iter()
         .filter(|b| b["type"] == json!("records"))

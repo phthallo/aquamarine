@@ -41,7 +41,8 @@ const PROMPT_LIMIT: usize = 8_000;
 const STALE_AFTER_MINUTES: i64 = 15;
 // `light`: a question about a quote in a note, answered with read-only
 // tools, the page around the quote and a few steps. `timezone`: the zone the
-// calendar on screen shows, used over the workspace's.
+// calendar on screen shows, used over the workspace's. `capture`: the user
+// telling the assistant about their day; changes save as it makes them.
 const CONTEXT_SCALARS: &[&str] = &[
     "selection",
     "page_id",
@@ -49,6 +50,7 @@ const CONTEXT_SCALARS: &[&str] = &[
     "extension_id",
     "light",
     "timezone",
+    "capture",
 ];
 const CONTEXT_LISTS: &[&str] = &["task_ids", "event_ids", "page_ids"];
 
