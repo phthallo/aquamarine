@@ -9,7 +9,8 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
-use super::blocks::{self, SHOW_RECORDS, SUGGEST_ACTIONS};
+use super::blocks::{self, JOURNAL_NOTE, SHOW_RECORDS, SUGGEST_ACTIONS};
+use super::{actions, executor};
 use super::providers::{self, Stored as Provider, anthropic_messages, openai_chat};
 use super::toolbox::{self, ASK, Author, FIND_TOOLS, Toolbox};
 use crate::auth::Account;
@@ -28,6 +29,19 @@ const LIGHT_AROUND: usize = 2_000;
 
 fn light(context: &Map<String, Value>) -> bool {
     context.get("light").and_then(params::boolean) == Some(true)
+}
+
+fn capture(context: &Map<String, Value>) -> bool {
+    context.get("capture").and_then(params::boolean) == Some(true)
+}
+
+/// Changes a capture run saves at once. The rest can't be undone, or lose
+/// something, so they wait for the user.
+fn saves_at_once(tool: &toolbox::Tool) -> bool {
+    let name = tool.action_tool();
+    tool.server.is_none()
+        && !name.ends_with("_delete")
+        && !matches!(name.as_str(), "notes_archive" | "notes_move" | "notes_publish" | "notes_unpublish")
 }
 
 /// The part of `body` a light run reads: the quote with `LIGHT_AROUND`
@@ -278,12 +292,17 @@ async fn drive(
     if light {
         tools.read_only();
     }
+    let capture = capture(&run.context) && !light;
+    if capture {
+        tools.capture();
+    }
     *loaded = tools.loaded().to_vec();
     *transcript = opening(&mut conn, &ws, run, &provider).await?;
     let instructions = super::settings::instructions(&mut conn, run.user_id).await?;
     let memory = memory(&mut conn, run.account_id).await?;
     drop(conn);
     let system = system_prompt(&account.name, &user_name, &timezone, &tools.services())
+        + if capture { CAPTURE_PROMPT } else { "" }
         + &personal_prompt(&instructions, memory.as_deref());
 
     // A model often writes its reply beside its last lists and buttons, then
@@ -323,6 +342,12 @@ async fn drive(
                 let (block, told) = blocks::records(&mut conn, &ws, &call.input).await?;
                 blocks::keep(shown, block);
                 results.push(result(&call.id, told, false));
+            } else if call.name == JOURNAL_NOTE && capture {
+                let (block, told) = blocks::journal(&call.input);
+                if let Some(block) = block {
+                    blocks::keep(shown, block);
+                }
+                results.push(result(&call.id, told, false));
             } else if call.name == SUGGEST_ACTIONS {
                 let (block, told) = blocks::actions(&call.input);
                 if let Some(block) = block {
@@ -330,7 +355,8 @@ async fn drive(
                 }
                 results.push(result(&call.id, told, false));
             } else {
-                results.push(handle(&mut conn, &ws, run, &tools, call).await?);
+                let now = capture.then_some(pool);
+                results.push(handle(&mut conn, &ws, run, &tools, call, now).await?);
             }
         }
         for ask in asks.iter().skip(1) {
@@ -761,13 +787,15 @@ async fn retold(conn: &mut PgConnection, run: &Run) -> Result<String, sqlx::Erro
     Ok(format!("<earlier>\n{tail}\n</earlier>"))
 }
 
-/// `handle`: a read runs now; a write becomes a proposed action.
+/// `handle`: a read runs now; a write becomes a proposed action. With
+/// `save` (a capture run), a write that can be undone is also applied now.
 async fn handle(
     conn: &mut PgConnection,
     ws: &Ws,
     run: &Run,
     tools: &Toolbox,
     call: &Call,
+    save: Option<&PgPool>,
 ) -> Result<Value, Stop> {
     let Some(tool) = tools.find(&call.name) else {
         if tools.unloaded(&call.name) {
@@ -849,6 +877,49 @@ async fn handle(
     .bind(now)
     .fetch_one(&mut *conn)
     .await?;
+    if let Some(pool) = save.filter(|_| saves_at_once(tool)) {
+        let mut tx = pool.begin().await?;
+        let row = actions::reload(&mut tx, action).await?;
+        match executor::apply_now(&mut tx, &row, ws).await {
+            Ok(events) => {
+                tx.commit().await?;
+                events.send(pool);
+                let row = actions::reload(conn, action).await?;
+                if row.status == "applied" {
+                    return Ok(result(
+                        &call.id,
+                        format!("Saved as change {action}: {summary}. It is done, and the user sees it with Undo. Don't make it again."),
+                        false,
+                    ));
+                }
+                let error = row.error.unwrap_or_default();
+                return Ok(result(&call.id, format!("The change failed: {error}"), true));
+            }
+            // An encrypted calendar's event is saved by the app, which
+            // encrypts it; it stays proposed until then.
+            Err(executor::Failure::Refused(message)) => {
+                tx.rollback().await?;
+                let who = if tool.action_tool() == "events_create" { "The app saves it" } else { "It waits for the user" };
+                return Ok(result(
+                    &call.id,
+                    format!("Waiting as change {action}: {summary}. {who} ({message}). Don't make it again, and don't use ids from it."),
+                    false,
+                ));
+            }
+            // A change the workspace won't take waits for the user, who
+            // sees why when accepting it.
+            Err(executor::Failure::Api(error)) if error.status().is_client_error() => {
+                tx.rollback().await?;
+                let reason = error.body()["error"].as_str().unwrap_or("it was refused").to_owned();
+                return Ok(result(
+                    &call.id,
+                    format!("Not saved ({reason}); change {action} waits for the user instead. Don't make it again."),
+                    false,
+                ));
+            }
+            Err(executor::Failure::Api(error)) => return Err(error.into()),
+        }
+    }
     Ok(result(
         &call.id,
         format!(
@@ -858,6 +929,24 @@ async fn handle(
         false,
     ))
 }
+
+/// Added to the system prompt for a capture run, where it overrides the
+/// rules about proposed changes.
+const CAPTURE_PROMPT: &str = "
+This conversation is capture: the user texts you about their day, the way they'd text a friend. Here, changes you make
+are saved straight away and shown with Undo, in place of the proposals described above. Deletes, archives, moves and
+publishing still wait for the user. Make only the changes their words support, once each.
+- The app writes each message into the Journal section of today's daily note, word for word. Never write it yourself.
+  Call journal_note only for something worth adding under it, such as [[links]] to the people, events and notes it
+  mentions.
+- Something they did or will do at a time: look for a matching event first and update it, or else create one.
+- People they saw or talked to: when people tools are loaded, find the person and log the interaction. Add a person only
+  when the name matches nobody.
+- A message that is only a task: create the task and nothing else.
+- Reply in one short, friendly sentence, or not at all; the saved changes show themselves. Never list what you saved.
+- Ask at most one gentle question, with ask_user, and only when a missing detail (who, when, where, how it went) would
+  make the log better. Most messages need no question.
+";
 
 /// `system_prompt`.
 fn system_prompt(workspace: &str, user: &str, timezone: &str, services: &[String]) -> String {

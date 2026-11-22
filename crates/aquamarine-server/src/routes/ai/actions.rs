@@ -57,7 +57,7 @@ pub(super) struct Action {
     pub(super) status: String,
     result: Option<Value>,
     pub(super) undo: Option<Value>,
-    error: Option<String>,
+    pub(super) error: Option<String>,
     applied_at: Option<NaiveDateTime>,
     client: Option<String>,
     created_at: NaiveDateTime,

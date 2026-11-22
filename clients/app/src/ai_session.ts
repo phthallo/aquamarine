@@ -310,7 +310,7 @@ export class AiSession {
 
   // A sync brings tasks, events and the page list; a note's body is only
   // fetched when asked for.
-  private async reload(actions: AiAction[]) {
+  async reload(actions: AiAction[]) {
     await this.store.refresh();
     for (const action of actions) {
       if (action.tool === "notes_update" && typeof action.arguments.id === "string" && this.store.pages.has(action.arguments.id)) {

@@ -1,11 +1,12 @@
 import { createSignal, createEffect, createMemo, on, onCleanup, For, Show } from "solid-js";
-import { Sun, ListChecks, CalendarDays, Repeat, FileText, Search, Bell, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, Check, RotateCw, Moon, SunMoon, FolderOpen, Sparkles, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox } from "lucide-solid";
+import { Sun, ListChecks, CalendarDays, Repeat, FileText, Search, Bell, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, Check, RotateCw, Moon, SunMoon, FolderOpen, Sparkles, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle } from "lucide-solid";
 import { hostFor } from "../extensions/host";
 import { viewRoute, VIEW_ICONS } from "../extensions/view";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Page, Project, Routine, Task } from "../types";
 import { AiBar } from "./ai_bar";
+import { CaptureChat } from "./capture_chat";
 import { AnchoredAi, CommandAi, InPlaceAi } from "./ai_layouts";
 import { ProposalBar } from "./ai_inline";
 import { effectiveAiLayout, savedAiLayout } from "../ai_layout";
@@ -109,6 +110,7 @@ export function Shell(props: { store: Store }) {
   // The docked bar and the command box open and close; the other layouts
   // are always there and only take focus.
   const [aiOpen, setAiOpen] = createSignal(false);
+  const [chatOpen, setChatOpen] = createSignal(false);
   const narrowQuery = window.matchMedia?.(NARROW);
   const [narrow, setNarrow] = createSignal(!!narrowQuery?.matches);
   const onNarrow = () => setNarrow(!!narrowQuery?.matches);
@@ -261,7 +263,7 @@ export function Shell(props: { store: Store }) {
       setPaletteOpen(true);
     } else if (mod && e.key === "n") {
       e.preventDefault();
-      captureDialog(s);
+      setChatOpen((open) => !open);
     } else if (mod && e.key === "r") {
       e.preventDefault();
       s.refresh();
@@ -403,7 +405,8 @@ export function Shell(props: { store: Store }) {
       go("Search", Search, "search"),
       { ...go("Inbox", Inbox, "inbox"), aliases: ["unscheduled"] },
       { label: "Notifications", kind: "Go", glyph: Bell, run: () => setNotifOpen(true) },
-      { label: "Capture", kind: "Do", glyph: Plus, keys: "Mod+N", aliases: ["quick add"], run: () => captureDialog(s) },
+      { label: "Capture", kind: "Do", glyph: MessageCircle, keys: "Mod+N", aliases: ["journal", "log my day"], run: () => setChatOpen(true) },
+      { label: "Quick add task", kind: "Do", glyph: Plus, aliases: ["quick add", "new task"], run: () => captureDialog(s) },
       { label: "New task", kind: "Do", glyph: SquareCheck, aliases: ["add task"], run: () => nav.newTask() },
       { label: "New page", kind: "Do", glyph: Plus, aliases: ["new note", "new file"], run: () => nav.newPage() },
       { label: "New project", kind: "Do", glyph: Folder, run: () => projectEditor(s).then((id) => id && nav.go(`project/${id}`)) },
@@ -446,12 +449,11 @@ export function Shell(props: { store: Store }) {
   };
 
   return (
-    <div class="app" classList={{ "drawer-open": drawer() }} style={{ "--sidebar": `${sidebar.width()}px` }}>
+    <div class="app" classList={{ "drawer-open": drawer(), "capture-open": chatOpen() }} style={{ "--sidebar": `${sidebar.width()}px` }}>
       <header class="mobile-bar">
         <button class="tool" onClick={() => setDrawer(true)} aria-label="Open sidebar" aria-expanded={drawer() ? "true" : "false"}><Menu size={18} /></button>
         {ws.switcher}
         <button class="tool" onClick={() => setPaletteOpen(true)} aria-label="Search and commands"><Search size={18} /></button>
-        <button class="tool" onClick={() => captureDialog(s)} aria-label="Capture"><Plus size={18} /></button>
       </header>
       <div class="drawer-scrim" onClick={() => setDrawer(false)} aria-hidden="true" />
       <aside class="side" ref={bridgeTaskDrag}>
@@ -473,7 +475,7 @@ export function Shell(props: { store: Store }) {
               <Notifications store={s} nav={popNav} />
             </PopoverContent>
           </Popover>
-          <button class="tool" onClick={() => captureDialog(s)} title="Capture (Ctrl N)" aria-label="Capture"><Plus size={16} /></button>
+          <button class="tool" onClick={() => setChatOpen((open) => !open)} title="Capture (Ctrl N)" aria-label="Capture" aria-pressed={chatOpen() ? "true" : "false"}><MessageCircle size={16} /></button>
         </div>
         <SidebarNav store={s} items={navItems()} route={["inbox", "projects", "project"].includes(head()) ? "tasks" : route()} badge={badge} go={nav.go} openTab={(path) => nav.openTab(path)} />
         <div class="tree-head">
@@ -488,6 +490,11 @@ export function Shell(props: { store: Store }) {
         </div>
       </aside>
       <main class="content">{ws.el}</main>
+      <Show when={chatOpen()} fallback={
+        <button type="button" class="capture-fab" onClick={() => setChatOpen(true)} aria-label="Capture"><MessageCircle size={22} /></button>
+      }>
+        <CaptureChat store={s} nav={nav} route={route} onClose={() => setChatOpen(false)} />
+      </Show>
       {/* Docked, or a card opened in full from the beside-changes layout. */}
       <Show when={aiOpen() && store().aiEnabled && (aiLayout() === "docked" || aiLayout() === "anchored")}>
         <AiBar store={s} nav={nav} route={route} onClose={() => setAiOpen(false)} thread={aiLayout() === "anchored" ? expanded() : undefined}

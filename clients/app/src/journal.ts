@@ -1,0 +1,64 @@
+// Entries the capture chat writes into the Journal section of the daily
+// note. They are written on this device, so they work with encrypted notes
+// and offline.
+
+const SECTION = /^##\s+journal\s*$/i;
+const HEADING = /^#{1,2}\s/;
+
+// The user's words as written, after the time they were sent.
+export function journalEntry(at: Date, text: string): string {
+  const time = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+  return `**${time}** ${text.trim()}`;
+}
+
+// What the AI added under an entry, marked as the AI's.
+export function aiNote(text: string): string {
+  return ["> [!ai] Added by AI", ...text.trim().split("\n").map((line) => `> ${line}`.trimEnd())].join("\n");
+}
+
+// The body with the entry at the end of its Journal section, which is added
+// at the end of the note when it has none.
+export function withJournalEntry(body: string, entry: string): string {
+  const lines = body.split("\n");
+  const start = lines.findIndex((line) => SECTION.test(line));
+  if (start < 0) {
+    const kept = body.trimEnd();
+    return `${kept ? `${kept}\n\n` : ""}## Journal\n\n${entry}\n`;
+  }
+  let end = lines.findIndex((line, i) => i > start && HEADING.test(line));
+  if (end < 0) end = lines.length;
+  let last = end;
+  while (last > start + 1 && !lines[last - 1].trim()) last--;
+  const after = lines.slice(end);
+  return [...lines.slice(0, last), "", entry, ...(after.length ? ["", ...after] : [""])].join("\n");
+}
+
+// The body with `entry` followed by `addition`, or null when the entry is
+// no longer there as written.
+export function withAddition(body: string, entry: string, addition: string): string | null {
+  const at = blockAt(body, entry);
+  if (at < 0) return null;
+  const end = at + entry.length;
+  return `${body.slice(0, end)}\n\n${addition}${body.slice(end)}`;
+}
+
+// The body without `entry` and the blank line before it, or null when it is
+// no longer there as written.
+export function withoutJournalEntry(body: string, entry: string): string | null {
+  const at = blockAt(body, entry);
+  if (at < 0) return null;
+  let from = at;
+  while (from > 0 && body[from - 1] === "\n") from--;
+  const rest = body.slice(at + entry.length);
+  return from === 0 ? rest.replace(/^\n+/, "") : body.slice(0, from) + (rest.startsWith("\n") ? rest : `\n${rest}`);
+}
+
+// Where `entry` sits as whole lines in `body`; the newest copy, since a
+// later message can repeat an earlier one.
+function blockAt(body: string, entry: string): number {
+  for (let at = body.lastIndexOf(entry); at >= 0; at = at ? body.lastIndexOf(entry, at - 1) : -1) {
+    const end = at + entry.length;
+    if ((at === 0 || body[at - 1] === "\n") && (end === body.length || body[end] === "\n")) return at;
+  }
+  return -1;
+}
