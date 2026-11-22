@@ -22,5 +22,13 @@
     "author": "Aquamarine",
     "version": "2.3.0",
     "url": "people/"
+  },
+  {
+    "id": "personal",
+    "name": "Personal",
+    "description": "Pages about you: themes such as health or work, years, projects, the people you're close to and a short briefing, written by you or by an AI from your notes.",
+    "author": "Aquamarine",
+    "version": "1.0.0",
+    "url": "personal/"
   }
 ]

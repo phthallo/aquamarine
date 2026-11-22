@@ -417,6 +417,8 @@ they see the new request.
 - [recipes](../../community/recipes/main.js): a view with list, detail,
   edit and delete paths, forms, toggles and MCP tools.
 - [people](../../community/people/main.js): a second records-backed view.
+- [personal](../../community/personal/main.js): Markdown pages that an AI
+  can write through MCP tools, with links to People records.
 
 When it works, follow [Sharing extensions](../../community/CONTRIBUTING.md)
 to add it to the index.

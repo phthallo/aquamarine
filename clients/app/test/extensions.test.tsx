@@ -125,7 +125,7 @@ describe("install, enable, disable, uninstall", () => {
   it("installs the sample word-count extension from the index and runs it", async () => {
     const { server, store, host } = await workspace();
     const entries = await host.index();
-    expect(entries.map((e) => e.id)).toEqual(["word-count", "recipes", "people"]);
+    expect(entries.map((e) => e.id)).toEqual(["word-count", "recipes", "people", "personal"]);
     await host.install(entries[0]);
     expect(host.states()).toMatchObject([{ id: "word-count", enabled: false, running: false, source: "index", official: true }]);
 
@@ -989,6 +989,43 @@ describe("extension tabs", () => {
     expect(server.state.extensions.recipes).toBeUndefined();
     expect(store.read("ext_registered:a1:recipes")).toBeNull();
   });
+
+  it("saves a Personal page and relationship from their forms and draws the page's Markdown and record links", async () => {
+    const { host, server } = await community("personal");
+    const render = async (path: string) => { const el = document.createElement("div"); el.innerHTML = sanitizeView(await host.renderView("personal", "personal", path)); return el; };
+    const act = async (name: string, data: Record<string, unknown>, path: string) => (await host.viewAction("personal", "personal", name, data, path)).path;
+    const texts = (el: Element, selector: string) => [...el.querySelectorAll(selector)].map((n) => n.textContent!.trim());
+
+    const page = await act("save_page", {
+      ...submitted(await host.renderView("personal", "personal", "new/theme"), "save"),
+      page_title: "Health and routines", summary: "Sleep keeps *slipping*.",
+      body: "## Sleep\nLate nights in **exam season**.\n\n- Therapy\n- Runs with [Anna](aquamarine:people/anna-1)\n\n> Eight hours is a myth",
+      refs: ["people/anna-1"]
+    }, "new/theme");
+    expect(server.state.records.find((r: any) => r.id === page)!.data).toEqual({
+      title: "Health and routines", section: "theme", summary: "Sleep keeps *slipping*.",
+      body: "## Sleep\nLate nights in **exam season**.\n\n- Therapy\n- Runs with [Anna](aquamarine:people/anna-1)\n\n> Eight hours is a myth",
+      refs: ["people/anna-1"]
+    });
+
+    expect(await act("save_relationship", { person: ["people/anna-1"], kind: "best friend", since: "last spring" }, "relationship/new")).toBe("relationship/new");
+    expect(texts(await render("relationship/new"), ".ext-error")).toEqual([expect.stringContaining("year")]);
+    const rel = await act("save_relationship", { person: ["people/anna-1"], kind: "best friend", since: "2019" }, "relationship/new");
+    expect(server.state.records.find((r: any) => r.id === rel)!.data).toEqual({ ref: "people/anna-1", kind: "best friend", since: "2019" });
+
+    const index = await render("");
+    expect(texts(index, "h2")).toEqual(["Relationships 1", "Themes 1"]);
+    expect(index.querySelector(".ext-ref")!.getAttribute("data-ref")).toBe("people/anna-1");
+    expect(index.querySelector(".ext-clamp")!.textContent).toBe("Sleep keeps slipping.");
+
+    const shown = await render(page);
+    const prose = shown.querySelector(".personal-prose")!;
+    expect(texts(prose, "h2")).toEqual(["Sleep"]);
+    expect(texts(prose, "strong")).toEqual(["exam season"]);
+    expect(texts(prose, "li")).toEqual(["Therapy", "Runs with"]);
+    expect(prose.querySelector("li .ext-ref")!.getAttribute("data-ref")).toBe("people/anna-1");
+    expect(texts(prose, "blockquote")).toEqual(["Eight hours is a myth"]);
+    expect(shown.querySelector(".personal-summary em")!.textContent).toBe("slipping");  });
 
   it("groups a recipe's ingredients by category and filters and sorts the recipe list", async () => {
     const { host, server } = await community("recipes");

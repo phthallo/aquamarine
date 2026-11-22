@@ -8,7 +8,7 @@ Workspace-folder extensions are not supported: the app loads extensions only fro
 
 ## The simple case
 
-The user opens Settings, Integrations. The group lists "None installed" and, under the "Community index" row, Word count, Recipes and People, each with Install. They press Install on Word count. The index row shows "Installed" and the extension appears in the list above with Enable and Uninstall. They press Enable. A confirm "Enable Word count?" says "It asks to: read:notes. It gets a token with only these scopes." They confirm. The row shows Disable, and a Word count widget becomes available to add to a pane.
+The user opens Settings, Integrations. The group lists "None installed" and, under the "Community index" row, Word count, Recipes, People and Personal, each with Install. They press Install on Word count. The index row shows "Installed" and the extension appears in the list above with Enable and Uninstall. They press Enable. A confirm "Enable Word count?" says "It asks to: read:notes. It gets a token with only these scopes." They confirm. The row shows Disable, and a Word count widget becomes available to add to a pane.
 
 ## The interaction, event by event
 

@@ -1,0 +1,74 @@
+{
+  "id": "personal",
+  "name": "Personal",
+  "version": "1.0.0",
+  "minAppVersion": "0.1.0",
+  "description": "A Personal tab of pages about you: themes such as health or work, years, projects, the people you're close to and a short briefing. You or an AI can write them from your notes.",
+  "author": "Aquamarine",
+  "scopes": [],
+  "main": "main.js",
+  "collections": {
+    "pages": {
+      "description": "One page about the person: a theme of their life, a year or a project.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "section"],
+        "properties": {
+          "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "section": { "enum": ["theme", "year", "project"], "description": "theme for a part of life such as health and routines, year for one year, project for one project" },
+          "summary": { "type": "string", "maxLength": 2000, "description": "Two to four sentences that sum up the page, shown above it" },
+          "body": { "type": "string", "maxLength": 100000, "description": "Markdown, with ## headings for sub-topics. Link a record as [label](aquamarine:people/<id>) or a note as [title](aquamarine:aquamarine/note-<id>)" },
+          "refs": { "type": "array", "maxItems": 100, "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,63}/[\\w-]{1,64}$" }, "description": "People, notes and other records the page is about, as \"<extension>/<record id>\", such as \"people/<id>\"" },
+          "sources": { "type": "array", "maxItems": 500, "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,63}/[\\w-]{1,64}$" }, "description": "The notes the page was written from, as \"aquamarine/note-<id>\"" },
+          "order": { "type": "integer", "minimum": 0, "maximum": 10000, "description": "Position in its section; lower comes first. Years sort by title instead" }
+        }
+      }
+    },
+    "relationships": {
+      "description": "Someone the person is close to, and what they are to each other. Each links one record of the People extension.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ref", "kind"],
+        "properties": {
+          "ref": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,63}/[\\w-]{1,64}$", "description": "The person, as \"people/<id>\"" },
+          "kind": { "type": "string", "minLength": 1, "maxLength": 60, "description": "What they are to the person, such as partner, sister, best friend or mentor" },
+          "since": { "type": "string", "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$", "description": "YYYY, YYYY-MM or YYYY-MM-DD" },
+          "summary": { "type": "string", "maxLength": 20000, "description": "Markdown: how they met, what the relationship is like and how it changed" },
+          "sources": { "type": "array", "maxItems": 500, "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,63}/[\\w-]{1,64}$" }, "description": "The notes this was written from, as \"aquamarine/note-<id>\"" }
+        }
+      }
+    },
+    "briefing": {
+      "description": "The one short briefing about the person, read before anything else here.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["body"],
+        "properties": {
+          "body": { "type": "string", "minLength": 1, "maxLength": 20000, "description": "Markdown: who the person is, what they're working on and what matters to them now, in a few short paragraphs" }
+        }
+      }
+    }
+  },
+  "tools": [
+    { "name": "briefing", "collection": "briefing", "action": "list", "description": "The briefing about the person. Read it first, before the pages, when a question is about them. There is at most one." },
+    { "name": "write_briefing", "collection": "briefing", "action": "create", "description": "Write the briefing when `briefing` returns none. When one exists, use update_briefing instead." },
+    { "name": "update_briefing", "collection": "briefing", "action": "update", "description": "Replace the briefing's body with a new version." },
+    { "name": "pages", "collection": "pages", "action": "list", "description": "Pages about the person, without needing their bodies. Filter with { \"section\": \"theme\" }, \"year\" or \"project\"; `query` matches any text." },
+    { "name": "page", "collection": "pages", "action": "get", "description": "One page with its body." },
+    { "name": "add_page", "collection": "pages", "action": "create", "description": "Add a page about the person, written from their notes. Look in `pages` first and update a page on the same topic instead of adding a second one. List the notes it draws on in `sources` and the people and records it mentions in `refs`." },
+    { "name": "update_page", "collection": "pages", "action": "update", "description": "Change a page. A field sent replaces the old one, so send the whole body and the whole `sources` and `refs` lists." },
+    { "name": "relationships", "collection": "relationships", "action": "list", "description": "The people the person is close to. Filter with { \"ref\": \"people/<id>\" } for one person." },
+    { "name": "add_relationship", "collection": "relationships", "action": "create", "description": "Record someone the person is close to. `ref` must be an existing People record (find it with the People extension's tools first, or add the person there). One relationship per person." },
+    { "name": "update_relationship", "collection": "relationships", "action": "update", "description": "Change a relationship. A field sent replaces the old one." }
+  ],
+  "references": [
+    { "prefix": "~", "keyword": "about", "icon": "book", "collection": "pages", "title": "title", "subtitle": "summary", "view": "personal" }
+  ],
+  "links": [
+    { "collection": "pages", "fields": ["refs"], "title": "title" },
+    { "collection": "relationships", "fields": ["ref"], "title": "kind" }
+  ]
+}

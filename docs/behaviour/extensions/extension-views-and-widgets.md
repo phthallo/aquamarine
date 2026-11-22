@@ -2,7 +2,7 @@
 
 ## Summary
 
-An enabled extension can add widgets to panes, views and commands. Each view gets a sidebar entry and a palette row, and opens at the route `ext/<extension>/<view>/<path>`. Each command gets a palette row. The extension's code runs in an embedded JavaScript engine on its own thread, with no network or storage. It returns a tree of the app's own components, not HTML. The app checks the tree and draws it in the person's theme. Pressing a button or submitting a form goes back to the extension as an action. See the [extensions guide](../../extensions/guide.md) and [components](../../extensions/components.md).
+An enabled extension can add widgets to panes, views and commands. Each view gets a palette row and a sidebar entry under the "Extensions" heading, below the app's own entries; it reorders only among the other extension entries. A view opens at the route `ext/<extension>/<view>/<path>`. Each command gets a palette row. The extension's code runs in an embedded JavaScript engine on its own thread, with no network or storage. It returns a tree of the app's own components, not HTML. The app checks the tree and draws it in the person's theme. Pressing a button or submitting a form goes back to the extension as an action. See the [extensions guide](../../extensions/guide.md) and [components](../../extensions/components.md).
 
 ## The simple case
 
