@@ -4,7 +4,8 @@ import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import { attempt } from "../notify";
-import { X } from "lucide-solid";
+import { LayoutGrid, Plus, X } from "lucide-solid";
+import { keyLabel } from "./palette";
 import { normalizeLayout, leaves, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
 import { WIDGETS, widgetByKind as builtinByKind, WidgetIcon, widgetTitle as builtinTitle, pickRecord, type View, type WidgetDef } from "./widgets";
 import { draggable, dropTarget, bridgeTaskDrag, type Payload } from "../dnd";
@@ -359,14 +360,14 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
               >
                 <span class="label">{(tick(), s(), tabName(tab))}</span>
               </button>
-              <button type="button" class="close" aria-label={`Close ${(tick(), s(), tabName(tab))}`} onClick={() => closeTab(i())}>×</button>
+              <button type="button" class="close" aria-label={`Close ${(tick(), s(), tabName(tab))}`} onClick={() => closeTab(i())}><X size={14} /></button>
             </div>
             </ExtensionMenu>
           )}</For>
         </div>
-        <button class="icon-btn" aria-label="New tab" title="New tab (Ctrl T)" onClick={() => tools.openTab(store.pref("start_page") || "today")}>+</button>
+        <button class="icon-btn" aria-label="New tab" title={`New tab (${keyLabel("Mod+T")})`} onClick={() => tools.openTab(store.pref("start_page") || "today")}><Plus size={14} /></button>
         <span class="spacer" />
-        <button class="icon-btn" aria-label="Widgets" title="Widgets" aria-expanded={trayOpen() ? "true" : "false"} onClick={(e) => { e.stopPropagation(); setTrayOpen(!trayOpen()); }}>▣</button>
+        <button class="icon-btn" aria-label="Widgets" title="Widgets" aria-expanded={trayOpen() ? "true" : "false"} onClick={(e) => { e.stopPropagation(); setTrayOpen(!trayOpen()); }}><LayoutGrid size={14} /></button>
         <div class="tray" hidden={!trayOpen()}>
           <Show when={trayOpen()}>
             <For each={[...WIDGETS, ...extensionDefs()]}>{(def) => (
@@ -525,7 +526,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
                   >
                     <span class="title">{(tick(), s(), widgetTitle(store, w))}</span>
                   </button>
-                  <button type="button" class="close" aria-label={`Remove ${(tick(), s(), widgetTitle(store, w))}`} title="Remove" onClick={remove}>×</button>
+                  <button type="button" class="close" aria-label={`Remove ${(tick(), s(), widgetTitle(store, w))}`} title="Remove" onClick={remove}><X size={14} /></button>
                 </div>
                 </ExtensionMenu>
               );

@@ -1,5 +1,5 @@
 import { createSignal, createEffect, createMemo, on, onCleanup, For, Show } from "solid-js";
-import { Sun, ListChecks, CalendarDays, Repeat, FileText, Search, Bell, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, Check, RotateCw, Moon, SunMoon, FolderOpen, Sparkles, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle } from "lucide-solid";
+import { Sun, ListChecks, CalendarDays, Repeat, FileText, Search, Bell, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, Check, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle } from "lucide-solid";
 import { hostFor } from "../extensions/host";
 import { viewRoute, VIEW_ICONS } from "../extensions/view";
 import { useStore } from "../solid";
@@ -44,8 +44,8 @@ import { SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sideba
 // resolve against, leaving an address the server does not serve.
 const hashUrl = (route: string) => `${location.pathname}${location.search}#/${route}`;
 
-// What the shell builds into the active tab. Screens still ported from the
-// old DOM code keep this contract; Solid screens mount under it.
+// What the shell builds into the active tab. Solid screens mount under this
+// contract too.
 export interface Screen {
   el: HTMLElement;
   update?: () => void;
@@ -100,7 +100,7 @@ export function Shell(props: { store: Store }) {
   const store = useStore(s);
   const offline = createMemo(() => store().offline);
   createEffect(on(offline, (now, before) => {
-    if (now) note("Can't reach the server. Changes are kept on this device and sync when it's back.", "warning");
+    if (now) note("Can't reach the server. Changes are saved on this device and sync once you're back online.", "warning");
     else if (before) note("Back online.");
   }));
   const [route, setRoute] = createSignal("");
@@ -414,7 +414,7 @@ export function Shell(props: { store: Store }) {
       { label: "New section", kind: "Do", glyph: Rows3, run: () => tree?.create("section") },
       { label: "Daily note", kind: "Do", glyph: NotebookPen, aliases: ["journal", "today's note"], run: () => nav.daily() },
       { label: "New tab", kind: "Do", glyph: SquarePlus, keys: "Mod+T", run: () => ws.openTab(s.pref("start_page") || "today") },
-      ...(s.aiEnabled ? [{ label: "Ask AI", kind: "Do", glyph: Sparkles, keys: "Mod+J", aliases: ["assistant"], run: openAi }] : []),
+      ...(s.aiEnabled ? [{ label: "Ask AI", kind: "Do", glyph: MessageSquare, keys: "Mod+J", aliases: ["assistant"], run: openAi }] : []),
       focus
         ? { label: "Stop focus session", kind: "Do", glyph: CircleStop, aliases: ["timer"], run: () => attempt(() => s.finishFocus(focus.id, "stopped")) }
         : { label: "Start focus session", kind: "Do", glyph: Timer, aliases: ["timer", "pomodoro"], run: () => attempt(async () => { await s.startFocus(s.currentBlockTask?.id || null); nav.go("focus"); }) },
@@ -475,7 +475,7 @@ export function Shell(props: { store: Store }) {
               <Notifications store={s} nav={popNav} />
             </PopoverContent>
           </Popover>
-          <button class="tool" onClick={() => setChatOpen((open) => !open)} title="Capture (Ctrl N)" aria-label="Capture" aria-pressed={chatOpen() ? "true" : "false"}><MessageCircle size={16} /></button>
+          <button class="tool" onClick={() => setChatOpen((open) => !open)} title={`Capture (${keyLabel("Mod+N")})`} aria-label="Capture" aria-pressed={chatOpen() ? "true" : "false"}><MessageCircle size={16} /></button>
         </div>
         <SidebarNav store={s} items={navItems()} route={["inbox", "projects", "project"].includes(head()) ? "tasks" : route()} badge={badge} go={nav.go} openTab={(path) => nav.openTab(path)} />
         <div class="tree-head">
@@ -524,8 +524,7 @@ export function Shell(props: { store: Store }) {
           <div class="ai-status-ask" data-ai-ui><ProposalBar store={s} bulkKey="status" actions={store().ai.proposals} /></div>
         </Show>
         <Show when={opens() && !aiOpen() && store().aiEnabled && (store().ai.working || store().ai.proposals.length)}>
-          <button type="button" class="ai-pill" title="Show the AI (Ctrl J)" onClick={() => setAiOpen(true)}>
-            <Sparkles size={12} />
+          <button type="button" class="ai-pill" title={`Show the AI (${keyLabel("Mod+J")})`} onClick={() => setAiOpen(true)}>
             {store().ai.working ? "Working…" : `${store().ai.proposals.length} pending`}
           </button>
         </Show>

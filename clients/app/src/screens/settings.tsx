@@ -28,14 +28,10 @@ import { About } from "./settings/about";
 import { PREFERENCE_GROUPS } from "../preference_fields.js";
 import { PreferenceControl, type PreferenceField } from "./preference_control";
 
-// Settings is one tab per area. The preference groups from
-// preference_fields.js each get a tab of their own; the rest of the
-// workspace's settings are grouped by what they belong to.
-
 export const SETTINGS_TABS = ["Appearance", "Theme", "Preferences", "Workday", "Notifications", "Ask", "AI", "Workspace", "Tags", "Account", "Integrations", "Data", "About"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
-// The tab stays chosen while the app runs, so coming back lands where you were.
+// Module-level so the chosen tab survives leaving and reopening Settings.
 const [tab, setTab] = createSignal<SettingsTab>("Appearance");
 
 type Group = { name: string; fields: PreferenceField[] };
@@ -53,7 +49,7 @@ function Control(props: { store: Store; field: PreferenceField }) {
   );
 }
 
-// Custom CSS sits on the Theme tab, after the colours it overrides. Theme
+// Custom CSS is on the Theme tab, after the colours it overrides. Theme
 // and accent are set there by the presets and the colour overrides.
 export const onThemeTab = (field: PreferenceField) => field.type === "css" || field.key === "custom_css_in_extensions";
 const setByTheme = (field: PreferenceField) => field.key === "theme" || field.key === "accent";
@@ -89,7 +85,7 @@ export function Settings(props: { store: Store; extension?: string }) {
   const signOut = () => confirmSignOut(props.store);
   async function deleteWorkspace() {
     const offline = (urls: string[]) =>
-      `${urls.length === 1 ? "1 published page goes" : `${urls.length} published pages go`} offline for good: ${shortList(urls)}.`;
+      `${urls.length === 1 ? "1 published page goes" : `${urls.length} published pages go`} offline permanently: ${shortList(urls)}.`;
     const shown = [...store().pages.values()].filter((p) => p.publication?.live).map((p) => store().publicUrl(p.publication!));
     const title = `Delete the workspace "${store().workspaceName}" and everything in it for every member?`;
     if (!(await confirm(title, { body: shown.length ? offline(shown) : undefined, action: "Delete workspace", danger: true }))) return;
@@ -191,7 +187,7 @@ export function Settings(props: { store: Store; extension?: string }) {
               </div>
               <div class="group">
                 <h2>Danger</h2>
-                <Row label="Delete this workspace" hint="Only the owner can. Tasks, pages and members go with it.">
+                <Row label="Delete this workspace" hint="Only the owner can delete it. Its tasks and pages are deleted and every member loses access.">
                   <Button size="sm" variant="destructive" onClick={deleteWorkspace}>Delete workspace</Button>
                 </Row>
               </div>

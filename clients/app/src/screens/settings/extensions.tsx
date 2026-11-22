@@ -102,7 +102,7 @@ export function Extensions(props: { store: Store; focus?: string }) {
       <Row label="Community index" hint={index.loading ? "Loading" : `${available().length} available at ${host()?.indexUrl || ""}`} block>
         <Show when={indexUrl() == null} fallback={
           <form class="row" onSubmit={saveIndex}>
-            <input type="url" placeholder="https://…/index.json (empty for the server's own)" value={indexUrl()!} onInput={(e) => setIndexUrl(e.currentTarget.value)} />
+            <input type="url" aria-label="Index URL, empty for the server's own" placeholder="https://…/index.json" value={indexUrl()!} onInput={(e) => setIndexUrl(e.currentTarget.value)} />
             <Button size="sm" type="submit">Save</Button>
             <Button size="sm" variant="outline" type="button" onClick={() => setIndexUrl(null)}>Cancel</Button>
           </form>

@@ -37,12 +37,10 @@ interface Run {
   steps: StepRun[];
 }
 
-// Active routines, with the archived ones below. A click on a row opens the
-// editor; Start begins a run.
 export function Routines(props: { store: Store; nav: Pick<Nav, "routine"> }) {
   const store = useStore(props.store);
   const meta = (r: Routine) => [
-    `${(r.steps || []).length} steps`,
+    `${(r.steps || []).length} ${(r.steps || []).length === 1 ? "step" : "steps"}`,
     r.predicted_seconds ? fmtSecondsShort(r.predicted_seconds) : ""
   ].filter(Boolean).join(" · ");
   return (
@@ -173,7 +171,7 @@ function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => 
   }
 
   async function remove() {
-    if (!(await confirm(`Delete ${r!.name}?`, { body: "Its run history goes with it.", action: "Delete", danger: true }))) return;
+    if (!(await confirm(`Delete ${r!.name}?`, { body: "Its run history is deleted too.", action: "Delete", danger: true }))) return;
     await attempt(() => props.store.deleteRoutine(r!.id));
     props.onClose();
   }

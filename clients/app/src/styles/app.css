@@ -502,16 +502,14 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
   gap: 6px;
   padding: 4px 6px;
   border-radius: var(--radius);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--ink-3);
   cursor: pointer;
   user-select: none;
 }
 .tree-section-head .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tree-section-head .rename { text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 13px; }
+.tree-section-head .rename { font-weight: 400; font-size: 13px; }
 .page-tree .empty { padding: 4px 6px 4px 24px; font-size: 12px; color: var(--ink-3); }
 .page-tree.detail .tree-row { padding-top: 7px; padding-bottom: 7px; font-size: 15px; color: var(--ink); }
 .page-tree.detail .tree-section-head { font-size: 12px; padding-top: 8px; }
@@ -631,7 +629,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 /* Undo the Today list's .event row layout, which also matches these blocks. */
 .week .block.event { display: block; margin: 0; min-height: 0; padding: 2px 6px; font-size: 12px; }
 .week .allday button.block { width: 100%; }
-.week .block.tagged { background: color-mix(in srgb, var(--c) 22%, var(--bg)); color: var(--ink); box-shadow: inset 3px 0 0 var(--c); }
+.week .block.tagged { background: color-mix(in srgb, var(--c) 22%, var(--bg)); color: var(--ink); }
 .week .block.tagged:hover { background: color-mix(in srgb, var(--c) 32%, var(--bg)); }
 /* Too short for two lines or too narrow for title and time: the title alone,
    the time stays in the block's title and label. */
@@ -736,7 +734,6 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 
 /* With nothing running, the card offers what Start begins. */
 .focus-offer { flex: none; padding: 20px 20px 0; }
-.focus-offer .eyebrow { font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .focus-offer h2 { margin: 4px 0 2px; }
 .focus-offer .muted { font-size: 14px; padding-bottom: 16px; }
 .focus-offer .footer { margin: 0 -20px; }
@@ -1005,10 +1002,10 @@ button.sg-chip:hover { border-color: var(--sg-line); }
 .suggest-kind { display: contents; }
 .suggest-kind select { width: 100%; min-width: 0; }
 .doc .prose mark { background: var(--warn-bg); color: inherit; padding: 0 2px; border-radius: 2px; }
-.doc .prose .callout { border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--radius); padding: 10px 14px; margin: 12px 0; background: var(--surface-2); }
+.doc .prose .callout { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; margin: 12px 0; background: var(--surface-2); }
 .doc .prose .callout-title { font-weight: 600; margin: 0 0 4px; }
-.doc .prose .callout[data-callout="warning"], .doc .prose .callout[data-callout="danger"] { border-left-color: var(--danger); }
-.doc .prose .callout[data-callout="tip"], .doc .prose .callout[data-callout="success"] { border-left-color: var(--ok); }
+.doc .prose .callout[data-callout="warning"], .doc .prose .callout[data-callout="danger"] { border-color: var(--danger); }
+.doc .prose .callout[data-callout="tip"], .doc .prose .callout[data-callout="success"] { border-color: var(--ok); }
 .doc .prose li.todo { list-style: none; margin-left: -20px; }
 .doc .prose img { max-width: 100%; }
 /* Properties: one line under the meta line, an icon before each value. In
@@ -1295,7 +1292,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 .ai-pill-ask { --pill-inset: var(--sidebar, 0px); position: fixed; left: calc(50% + var(--pill-inset) / 2); bottom: 36px; z-index: 32; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; width: min(440px, calc(100vw - var(--pill-inset) - 32px)); padding: 4px 6px 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); box-shadow: var(--shadow, 0 6px 20px rgba(0, 0, 0, 0.14)); }
 @media (max-width: 767.98px) { .ai-pill-ask { --pill-inset: 0px; --pill-right: 0px; } }
 .ai-pill-ask:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent), var(--shadow, 0 6px 20px rgba(0, 0, 0, 0.14)); }
-.ai-pill-ask .ai-mark { flex: none; color: var(--accent); }
+.ai-pill-ask .ai-mark { flex: none; color: var(--ink-3); }
 .ai-pill-ask .ai-ask { flex: 1; padding: 4px 0; border: 0; background: none; max-height: 4lh; }
 .ai-pill-ask .ai-with { flex: 0 1 auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--ink-3); }
 .ai-card { position: fixed; left: 0; top: 0; z-index: 31; display: flex; flex-direction: column; width: 300px; max-height: min(420px, 60vh); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow, 0 8px 24px rgba(0, 0, 0, 0.16)); will-change: transform; animation: ai-card-in 160ms var(--ease-out); }
@@ -1329,7 +1326,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 
 /* In place: the ask line in the status bar. */
 .app > .status .ai-status-ask { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; }
-.ai-status-ask .ai-mark { flex: none; color: var(--accent); }
+.ai-status-ask .ai-mark { flex: none; color: var(--ink-3); }
 .ai-status-ask .ai-ask { width: 240px; height: 20px; min-height: 0; max-height: 20px; padding: 1px 6px; font-size: 12px; line-height: 16px; field-sizing: fixed; background: var(--bg); }
 .ai-status-ask .ai-ask:focus { width: 360px; }
 .ai-status-ask .ai-proposal-bar { margin: 0; padding: 0; border: 0; background: none; }
@@ -1366,10 +1363,10 @@ span.ai-due { cursor: default; line-height: 22px; }
 .ai-flash { animation: ai-flash 1.2s var(--ease-out); }
 @keyframes ai-flash { from { background-color: color-mix(in srgb, var(--accent) 22%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .ai-flash { animation: none; outline: 2px solid var(--accent); } }
-.ai-change { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; padding: 2px 6px; border-left: 2px dashed var(--accent); font-size: 12px; color: var(--ink-2); min-width: 0; }
+.ai-change { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; padding: 2px 0; font-size: 12px; color: var(--ink-2); min-width: 0; }
 /* Undo sits over the row's right end, so an accepted row keeps its height. */
 .task:has(> .body > .ai-change.applied) { position: relative; }
-.ai-change.applied { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); border-left: 0; padding: 0; margin: 0; visibility: hidden; }
+.ai-change.applied { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); padding: 0; margin: 0; visibility: hidden; }
 .task:is(:hover, :focus-within) .ai-change.applied { visibility: visible; }
 .ai-field { min-width: 0; overflow-wrap: anywhere; }
 :is(.ai-field, .ai-diff) del { color: var(--danger); text-decoration: line-through; background: color-mix(in srgb, var(--danger) 10%, transparent); }
@@ -1586,7 +1583,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 .task-editor .save-as { padding-left: 8px; }
 .task-editor :is(.notes, .subtasks-field) > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .task-editor .notes textarea { min-height: 52px; padding: 6px 8px; border: 0; border-radius: 0; background: none; font: inherit; font-size: 15px; line-height: 1.5; color: var(--ink); resize: none; overflow: hidden; }
-.task-editor .notes textarea:focus { outline: none; box-shadow: inset 2px 0 0 var(--accent); }
+.task-editor .notes textarea:focus { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
 .task-editor .subtasks-field { padding: 0 8px; }
 .task-editor .subtasks { list-style: none; margin: 0; padding: 0; }
 .task-editor .subtasks li { display: flex; align-items: center; gap: 10px; min-height: 32px; font-size: 14px; }

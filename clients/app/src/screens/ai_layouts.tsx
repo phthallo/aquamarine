@@ -1,5 +1,5 @@
 import { createEffect, createSignal, For, on, onCleanup, Show, type Accessor } from "solid-js";
-import { Maximize2, Sparkles } from "lucide-solid";
+import { Maximize2, MessageSquare } from "lucide-solid";
 import type { Store } from "../store";
 import type { AiContext, AiRun } from "../types";
 import type { Nav } from "./shell";
@@ -408,7 +408,7 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
       {/* The chat opened in full has its own field where the pill would sit. */}
       <Show when={!props.chatOpen}>
         <div class="ai-pill-ask ai-convo" data-ai-ui>
-          <Sparkles size={14} class="ai-mark" aria-hidden="true" />
+          <MessageSquare size={14} class="ai-mark" aria-hidden="true" />
           <AskField placeholder="Ask, or describe a change" busy={false} send={ask} onEscape={() => pill?.blur()} ref={(el) => (pill = el)} />
           <Show when={describe(context())}>{(what) => <span class="ai-with" title={`Sent with ${what()}`}>{what()}</span>}</Show>
           <button type="button" class="ai-knob" title="Drag onto anything to ask about it. Enter asks about what has focus." aria-label="Ask about something on the screen"
@@ -465,7 +465,7 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
         <span class="ctx">{(store(), t.label)}</span>
         <Show when={t.route}>{(route) => <button type="button" class="ai-link away" onClick={() => props.nav.go(route())}>Show</button>}</Show>
         <Show when={(store(), t.runs.length)}>
-          <button type="button" class="x" aria-label="Open in the chat" title="Open in the chat, with every message" onClick={props.expand}><Maximize2 size={12} /></button>
+          <button type="button" class="x" aria-label="Open in the chat" title="Open in the chat" onClick={props.expand}><Maximize2 size={12} /></button>
         </Show>
         <button type="button" class="x" aria-label="Close" title="Close (Esc)" onClick={props.close}>×</button>
       </header>
@@ -621,7 +621,7 @@ export function InPlaceAi(props: Common) {
           </div>
         </section>
       </Show>
-      <Sparkles size={12} class="ai-mark" aria-hidden="true" />
+      <MessageSquare size={12} class="ai-mark" aria-hidden="true" />
       <AskField placeholder={ai().busy ? "Queue a message" : "Ask AI"} busy={ai().busy} send={send} onEscape={() => { setOpen(false); input?.blur(); }} ref={(el) => (input = el)} />
       <Show when={!open() && ai().runs.length && !ai().busy}>
         <button type="button" class="ai-link" onClick={() => setOpen(true)}>Answer</button>

@@ -246,7 +246,6 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string }
           fallback={
             <>
               <div class="focus-card focus-offer">
-                <div class="eyebrow">{nowTask() ? "Scheduled now" : "Nothing scheduled now"}</div>
                 <h2>{nowTask()?.title || "Focus without a task"}</h2>
                 <div class="muted">{offerLength()}</div>
                 <div class="footer">
@@ -275,9 +274,8 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string }
               fallback={
                 <>
                   <div class="focus-card focus-offer">
-                    <div class="eyebrow">{finishedLabel(s())}</div>
                     <h2>{s().task_title || "No task"}</h2>
-                    <div class="muted">{fmtClock(timing()!.elapsed)} in total</div>
+                    <div class="muted">{finishedLabel(s())} after {fmtClock(timing()!.elapsed)}</div>
                     <div class="footer">
                       <Show when={task()?.paused_at && s().task_id}>
                         <Button size="sm" onClick={() => start(s().task_id)} disabled={busy()}>Resume</Button>
@@ -294,10 +292,8 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string }
             >
               <div class="focus-card" onContextMenu={(e) => { e.preventDefault(); setActionsOpen(true); }}>
                 <div class="chips">
-                  <span class={project()?.color ? `chip proj c-${project()!.color}` : "chip"}>{project()?.name || (s().task_id ? "Task" : "Focus")}</span>
+                  <Show when={project()}>{(p) => <span class={p().color ? `chip proj c-${p().color}` : "chip"}>{p().name}</span>}</Show>
                   <span class="chip">{fmtMinutes(timing()!.total)}</span>
-                  <Show when={timing()!.over}><span class="chip danger">Overdue</span></Show>
-                  <Show when={s().auto_extend}><span class="chip">Auto-extend</span></Show>
                 </div>
                 <div class="title-row">
                   <Show when={s().task_id}>

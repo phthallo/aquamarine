@@ -44,7 +44,6 @@ export function reorderTarget(list: HTMLElement, store: Store, ids: () => string
   }));
 }
 
-// One task row with a check button. Clicking the row opens the task sheet.
 export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; showDue?: boolean }) {
   const store = useStore(props.store);
   const live = () => store().tasks.get(props.task.id) || props.task;

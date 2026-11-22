@@ -30,7 +30,7 @@ export function AiHistory(props: { store: Store }) {
   return (
     <div class="group ai-history">
       <h2>History</h2>
-      <Show when={list().length} fallback={<p class="muted">Questions you ask the AI show up here.</p>}>
+      <Show when={list().length} fallback={<p class="muted">No conversations yet</p>}>
         <For each={list()}>{(c) => (
           <>
             <Row label={c.prompt} hint={`${when(c.created_at)}${c.runs > 1 ? ` · ${c.runs} messages` : ""}`}>

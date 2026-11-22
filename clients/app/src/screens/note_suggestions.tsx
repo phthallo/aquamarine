@@ -1702,7 +1702,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
         <Show when={data()} fallback={<SuggestNote>This device has no key for it.</SuggestNote>}>{(d) => (
           <>
             <SuggestNote>“{d().quote.length > QUOTE_SHOWN ? `${d().quote.slice(0, QUOTE_SHOWN)}…` : d().quote}”</SuggestNote>
-            <div class="sg-answer" data-waiting={d().answer == null ? "" : undefined} aria-live="polite">{d().answer ?? "Thinking…"}</div>
+            <div class="sg-answer" data-waiting={d().answer == null ? "" : undefined} aria-live="polite">{d().answer ?? "Working…"}</div>
           </>
         )}</Show>
       </SuggestCard>

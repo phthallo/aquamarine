@@ -19,7 +19,7 @@ const SHOW_LABELS: Record<keyof PublicationDisplay, string> = {
 const DEFAULT_DISPLAY = Object.fromEntries(PUBLICATION_DISPLAY.map((k) => [k, k !== "properties"])) as PublicationDisplay;
 
 const REASONS: Record<string, string> = {
-  missing: "no such page", file: "file not included", archived: "in trash", private: "not published",
+  missing: "no such page", file: "file not included", archived: "archived", private: "not published",
   taken_down: "unpublished", expired: "expired", expires_first: "expires before this page",
   password: "needs a password", shown: "visible to readers"
 };
@@ -226,7 +226,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
         <div class="publish-row publish-slug">
           <span aria-hidden="true">{domainId() ? "/" : "/p/"}</span>
           <input id="publish-slug" type="text" maxLength={80} spellcheck={false} autocapitalize="off"
-            placeholder="from the title" value={slug() ?? savedSlug()}
+            placeholder="From the title" value={slug() ?? savedSlug()}
             onInput={(e) => setSlug(e.currentTarget.value.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/-{2,}/g, "-"))}
             onBlur={saveSlug}
             onKeyDown={(e) => {

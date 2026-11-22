@@ -14,8 +14,8 @@ export interface ConfirmOptions {
 export async function confirmLeave(store: { pending: number }, action: string): Promise<boolean> {
   const n = store.pending;
   if (!n) return true;
-  return confirm(`${n === 1 ? "1 change has" : `${n} changes have`} not been sent yet`, {
-    body: "They are lost if you leave this workspace now.", action, danger: true
+  return confirm(`${n === 1 ? "1 change hasn't" : `${n} changes haven't`} synced yet`, {
+    body: `Leaving this workspace now discards ${n === 1 ? "it" : "them"}.`, action, danger: true
   });
 }
 
