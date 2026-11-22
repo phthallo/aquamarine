@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::executor::Failure;
 use super::toolbox::quoted;
-use super::workspace::{self, Reply};
+use super::workspace::{self, Reply, SealedEvent};
 use crate::auth::Session;
 use crate::changes::Changes;
 use crate::json_schema::ruby_to_s;
@@ -65,6 +65,22 @@ impl Declared {
 
     pub(super) fn encrypted(&self) -> bool {
         self.install.encrypted(&self.collection())
+    }
+
+    /// A create in an end-to-end encrypted collection, which the app seals
+    /// when the change is accepted.
+    pub(super) fn sealed_create(&self) -> bool {
+        self.encrypted() && self.action() == "create"
+    }
+
+    /// The summary of a decided change to an end-to-end encrypted record,
+    /// as `redact_ai_history` words it.
+    pub(super) fn sealed_summary(&self) -> String {
+        format!(
+            "{}: {} (end-to-end encrypted record)",
+            self.install.name,
+            self.tool_name().replace('_', " ")
+        )
     }
 
     /// `McpWorkspace.extension_input`.
@@ -262,6 +278,46 @@ async fn execute(
         }
         _ => Value::Null,
     })
+}
+
+/// A proposed create the app sealed on accept: stored as its ciphertext,
+/// with the tags the tool was given. The proposal's plain data is checked
+/// against the collection's schema, as a plain create would be, since the
+/// ciphertext cannot be.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn create_sealed(
+    conn: &mut PgConnection,
+    account: Uuid,
+    zone: Tz,
+    changes: &mut Changes,
+    declared: &Declared,
+    args: &Map<String, Value>,
+    sealed: &SealedEvent,
+) -> Result<Reply, ApiError> {
+    let created = async {
+        let records = records_of(conn, account, zone, None, declared).await?;
+        let mut data = args.clone();
+        data.remove("id");
+        data.remove("tags");
+        let problems = extension_records::data_problems(&records, &data);
+        if !problems.is_empty() {
+            return Err(params::invalid(&problems));
+        }
+        let record = extension_records::create_sealed(
+            conn,
+            &records,
+            changes,
+            sealed.id,
+            &sealed.ciphertext,
+            i64::from(sealed.key_version),
+        )
+        .await?;
+        let names = args.get("tags").map(tag_names);
+        extension_records::retag(conn, &records, changes, record, names)
+            .await?
+            .json(&records)
+    };
+    workspace::reply(created.await)
 }
 
 /// `Ai::Summary.extension`: the record's name or title when it names one,

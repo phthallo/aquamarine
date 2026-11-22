@@ -470,21 +470,22 @@ describe("end-to-end encrypted collections", () => {
 
   // Plays a desktop that set up the account key, approved this browser and
   // encrypted the probe's notes, which hold `rows`. The person then
-  // confirms the approval here.
-  async function encryptedNotes(server: ReturnType<typeof fakeServer>, store: Store, rows: Record<string, unknown>[]) {
+  // confirms the approval here. Another extension's collection in place of
+  // the probe's notes with `extension` and `collection`.
+  async function encryptedNotes(server: ReturnType<typeof fakeServer>, store: Store, rows: Record<string, unknown>[], extension = "probe", collection = "notes") {
     const keys = keysFor(store);
     await keys.ready(true, true);
     const me = await person();
     const key = await identityKey(me, 1);
     const collectionKey = cc.randomBytes(32);
     server.state.identity = await identityIndex(me, key, server.state.devicePublicKey!, "d1");
-    server.state.grants.push(await grant("a1", "probe", "notes", collectionKey, key, me, key.id));
-    server.state.encrypted.probe = { notes: 1 };
+    server.state.grants.push(await grant("a1", extension, collection, collectionKey, key, me, key.id));
+    server.state.encrypted[extension] = { [collection]: 1 };
     const ids: string[] = [];
     for (const data of rows) {
       const id = crypto.randomUUID();
-      const ciphertext = await cc.encrypt(collectionKey, JSON.stringify(data), cc.recordAad("a1", "probe", "notes", id, 1));
-      server.state.records.push({ id, extension_id: "probe", collection: "notes", ciphertext, key_version: 1 });
+      const ciphertext = await cc.encrypt(collectionKey, JSON.stringify(data), cc.recordAad("a1", extension, collection, id, 1));
+      server.state.records.push({ id, extension_id: extension, collection, ciphertext, key_version: 1 });
       ids.push(id);
     }
     await keys.ready(true);
@@ -635,6 +636,38 @@ describe("end-to-end encrypted collections", () => {
     expect((await call("records.list", "notes", { query: "orch" })) as unknown[]).toMatchObject([{ id: tart.id }]);
     await call("records.update", "notes", tart.id, { done: true }, { tags: [] });
     expect((await call("records.list", "notes", { tag: "orchard" })) as unknown[]).toEqual([]);
+  });
+
+  it("encrypts a Personal page the assistant proposed when it is accepted, and refuses one already there", async () => {
+    const applied: { path: string; body: any }[] = [];
+    const { server, store } = await community("personal", (path, body: any) => {
+      applied.push({ path, body });
+      if (path === "/ai/actions/batch") return { results: body.ids.map((id: string) => ({ id, status: 200 })) };
+      return { id: path.split("/")[3], status: "applied" };
+    });
+    await encryptedNotes(server, store, [{ title: "Health and routines", section: "theme" }], "personal", "pages");
+    const proposal = (id: string, title: string) => ({
+      id, tool: "personal_add_page", summary: "", status: "proposed" as const, error: null, remote: false, server: null, undoable: false, client: null, created_at: "",
+      arguments: { title, section: "theme", body: "Long walks after therapy", tags: ["walks"], mood: "low" }
+    });
+
+    expect(await store.ai.decide(proposal("act-1", "Running"), "apply")).toBe(true);
+    expect(applied).toHaveLength(1);
+    expect(applied[0].path).toBe("/ai/actions/act-1/apply");
+    expect(Object.keys(applied[0].body)).toEqual(["sealed"]);
+    expect(applied[0].body.sealed).toMatchObject({ id: expect.any(String), ciphertext: expect.stringMatching(/^v1\./), key_version: 1 });
+    expect(JSON.stringify(applied[0].body)).not.toMatch(/Running|therapy|walks/);
+    // The server checks the proposal's declared fields against the schema; a field it drops is not sealed either.
+    expect((await keysFor(store).open({ ...applied[0].body.sealed, extension_id: "personal", collection: "pages" })).data).toEqual({ title: "Running", section: "theme", body: "Long walks after therapy" });
+
+    expect(await store.ai.decide(proposal("act-2", " health AND routines "), "apply")).toBe(false);
+    expect(applied).toHaveLength(1);
+
+    // Two proposals for the same new page in one bulk accept: the second is refused before either is stored.
+    await store.ai.bulk("all", [proposal("act-3", "Sleep"), proposal("act-4", "sleep ")], "apply");
+    expect(applied).toHaveLength(2);
+    expect(applied[1].body.ids).toEqual(["act-3"]);
+    expect(store.ai.bulks.get("all")!.failed.map((f) => f.action.id)).toEqual(["act-4"]);
   });
 
   it("saves the kind of record, not its name, when a plain note links an encrypted record", async () => {

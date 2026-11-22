@@ -630,7 +630,7 @@ pub(crate) fn well_formed(value: &str) -> bool {
 }
 
 /// `data_matches_schema` for data being saved, as full messages.
-fn data_problems(records: &Records, payload: &Map<String, Value>) -> Vec<String> {
+pub(crate) fn data_problems(records: &Records, payload: &Map<String, Value>) -> Vec<String> {
     let payload = Value::Object(payload.clone());
     if payload.to_string().len() > MAX_BYTES {
         return vec!["Data is larger than 256 KB".into()];
@@ -772,6 +772,45 @@ pub(crate) async fn create(
     Ok(record)
 }
 
+/// A record a device sealed under the collection's current key, stored
+/// under the id the ciphertext is bound to.
+pub(crate) async fn create_sealed(
+    conn: &mut PgConnection,
+    records: &Records,
+    changes: &mut Changes,
+    id: Uuid,
+    ciphertext: &str,
+    key_version: i64,
+) -> Result<Record, ApiError> {
+    let mut errors: Vec<String> = ciphertext_problems(records, ciphertext, key_version)
+        .into_iter()
+        .collect();
+    errors.extend(room_problem(conn, records).await?);
+    if !errors.is_empty() {
+        return Err(params::invalid(&errors));
+    }
+    match_current_key(conn, records, Some(key_version)).await?;
+    let now = time::now();
+    let row = sqlx::query(&format!(
+        "INSERT INTO extension_records (id, account_id, extension_id, collection, ciphertext, \
+         key_version, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7) \
+         ON CONFLICT (id) DO NOTHING RETURNING {COLUMNS}"
+    ))
+    .bind(id)
+    .bind(records.account_id)
+    .bind(&records.install.extension_id)
+    .bind(&records.collection)
+    .bind(ciphertext)
+    .bind(key_version_column(key_version)?)
+    .bind(now)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "a record with that id already exists"))?;
+    let record = Record::from(&row)?;
+    changes.created(RECORD, record.id);
+    Ok(record)
+}
+
 /// `record.update!(payload:)`: replaces the data of `record`, whose data
 /// was `before`.
 pub(crate) async fn save(
@@ -894,35 +933,7 @@ async fn create_record(
         }
         let id = Uuid::parse_str(&id).map_err(|_| params::bad_request())?;
         let (ciphertext, key_version) = sealed(&params);
-        let mut errors: Vec<String> = ciphertext_problems(records, &ciphertext, key_version)
-            .into_iter()
-            .collect();
-        errors.extend(room_problem(&mut tx, records).await?);
-        if !errors.is_empty() {
-            return Err(params::invalid(&errors));
-        }
-        match_current_key(&mut tx, records, Some(key_version)).await?;
-        let now = time::now();
-        let row = sqlx::query(&format!(
-            "INSERT INTO extension_records (id, account_id, extension_id, collection, ciphertext, \
-             key_version, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7) \
-             ON CONFLICT (id) DO NOTHING RETURNING {COLUMNS}"
-        ))
-        .bind(id)
-        .bind(records.account_id)
-        .bind(&records.install.extension_id)
-        .bind(&records.collection)
-        .bind(&ciphertext)
-        .bind(key_version_column(key_version)?)
-        .bind(now)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| {
-            ApiError::new(StatusCode::CONFLICT, "a record with that id already exists")
-        })?;
-        let record = Record::from(&row)?;
-        changes.created(RECORD, record.id);
-        record
+        create_sealed(&mut tx, records, &mut changes, id, &ciphertext, key_version).await?
     } else {
         let payload = data(&params)?;
         create(&mut tx, records, &mut changes, payload, None).await?

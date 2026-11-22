@@ -27,6 +27,7 @@ import { referenceLabel } from "../references";
 import { coreLabel, notesLinking, parseCoreRef, type Backlink } from "../links";
 import { linkIndexFor, refsIn } from "../link_index";
 import * as cc from "../collection_crypto";
+import { hostFor, registerHost } from "./hosts";
 
 const CODE_LIMIT = 512 * 1024;
 const RENDER_LIMIT = 200 * 1024;
@@ -159,10 +160,9 @@ const pick = (value: unknown, keys: string[], what: string) => {
 };
 const withoutBody = ({ body: _body, ...page }: Page) => page;
 
-const HOSTS = new WeakMap<object, ExtensionHost>();
-export function hostFor(store: object): ExtensionHost | null {
-  return HOSTS.get(store) || null;
-}
+export interface ProposedRecord { extension: string; collection: string; values: Record<string, unknown> }
+
+export { hostFor };
 
 export class ExtensionHost extends EventTarget {
   store: Store;
@@ -187,7 +187,7 @@ export class ExtensionHost extends EventTarget {
     this.fetchFn = fetchFn || store.fetchFn || globalThis.fetch.bind(globalThis);
     this.makeSandbox = sandbox;
     this.makeFrame = frame;
-    HOSTS.set(store, this);
+    registerHost(store, this);
     store.subscribe(() => this.storeChanged());
   }
 
@@ -1038,6 +1038,45 @@ export class ExtensionHost extends EventTarget {
     await keys.ready(true);
     if (!keys.encrypted(ext.manifest.id, String(name))) throw new Error(`${ext.manifest.id}'s ${String(name)} are encrypted, but the server did not say so`);
     return keys;
+  }
+
+  // An assistant change that adds a record to an end-to-end encrypted
+  // collection, sealed here under an id this device picks; null for any other
+  // change. The keys are loaded again first, so a key another device moved to
+  // is used rather than failing the change on the server. Only the fields the
+  // collection declares are sealed: the server drops any others before it
+  // checks the proposal against the schema. `earlier`: records sealed for
+  // the same bulk accept, which are not stored yet.
+  async sealProposedRecord(tool: string, args: Record<string, unknown>, earlier: ProposedRecord[] = []) {
+    const found = [...this.installed.values()].flatMap(({ manifest }) =>
+      manifest.tools
+        .filter((t) => t.action === "create" && `${manifest.id.replace(/-/g, "_")}_${t.name}` === tool)
+        .map((t) => ({ manifest, collection: t.collection })))[0];
+    if (!found) return null;
+    const { manifest, collection } = found;
+    const keys = keysFor(this.store);
+    await keys.ready(true);
+    if (!keys.encrypted(manifest.id, collection)) return null;
+    const ext = this.running.get(manifest.id);
+    if (!ext) throw new Error(`Turn on ${manifest.name} to accept this. Its records are end-to-end encrypted, and the running extension encrypts them.`);
+    const declared = (manifest.collections[collection]?.schema as { properties?: Record<string, unknown> } | null)?.properties ?? {};
+    const values = Object.fromEntries(Object.entries(args).filter(([key]) => key !== "id" && key !== "tags" && Object.hasOwn(declared, key)));
+    const others = earlier.filter((r) => r.extension === manifest.id && r.collection === collection).map((r) => r.values);
+    if (manifest.id === PERSONAL) await this.refusePersonalDuplicate(ext, collection, values, others);
+    const record = await keys.seal(manifest.id, collection, crypto.randomUUID(), values);
+    earlier.push({ extension: manifest.id, collection, values });
+    return record;
+  }
+
+  // The assistant cannot read encrypted Personal records, so it may propose
+  // one that is already there.
+  private async refusePersonalDuplicate(ext: Running, collection: string, values: Record<string, unknown>, others: Record<string, unknown>[]) {
+    const rows = await (HANDLERS["records.list"].call(this, ext, [collection, { limit: 200 }]) as Promise<StoredRecord[]>);
+    const data = [...rows.map((row) => row.data || {}), ...others];
+    const same = (a: unknown, b: unknown) => typeof a === "string" && typeof b === "string" && a.trim().toLowerCase() === b.trim().toLowerCase();
+    if (collection === "briefing" && data.length) throw new Error("Personal already has a briefing. Skip this change and edit the briefing in Personal.");
+    if (collection === "relationships" && data.some((d) => d.ref === values.ref)) throw new Error("Personal already has a relationship with this person. Skip this change.");
+    if (collection === "pages" && data.some((d) => same(d.title, values.title))) throw new Error(`Personal already has a page called "${String(values.title).trim()}". Skip this change.`);
   }
 
   // Storage helpers ----------------------------------------------------------

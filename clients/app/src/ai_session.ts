@@ -1,4 +1,6 @@
-import { ApiError } from "./api";
+import { ApiError, type SealedRecord } from "./api";
+import { hostFor } from "./extensions/hosts";
+import type { ProposedRecord } from "./extensions/host";
 import type { Store } from "./store";
 import type { AiAction, AiContext, AiRun, CalendarEvent, Task } from "./types";
 import { note } from "./notify";
@@ -217,7 +219,7 @@ export class AiSession {
   async decide(action: AiAction, verb: Verb): Promise<boolean> {
     const api = this.store.api;
     try {
-      this.set(await (verb === "apply" ? api.applyAiAction(action) : verb === "reject" ? api.rejectAiAction(action.id) : api.undoAiAction(action.id)));
+      this.set(await (verb === "apply" ? api.applyAiAction(action, await this.sealedRecord(action)) : verb === "reject" ? api.rejectAiAction(action.id) : api.undoAiAction(action.id)));
     } catch (e) {
       // A change decided elsewhere comes back as it now stands.
       if (e instanceof ApiError && e.status === 409 && e.data?.action) this.set(e.data.action);
@@ -226,6 +228,14 @@ export class AiSession {
     }
     if (verb !== "reject" && !action.remote) await this.reload([action]);
     return true;
+  }
+
+  // A record for an end-to-end encrypted extension collection, encrypted
+  // here before it is accepted. `earlier`: the records sealed before it in
+  // the same bulk accept.
+  private async sealedRecord(action: AiAction, earlier: ProposedRecord[] = []): Promise<SealedRecord | null> {
+    if (action.remote) return null;
+    return (await hostFor(this.store)?.sealProposedRecord(action.tool, action.arguments, earlier)) ?? null;
   }
 
   // A proposal with changed arguments, then accepted: a note edit with
@@ -284,10 +294,24 @@ export class AiSession {
     };
     update({});
     const decision = verb === "apply" ? "accept" : verb === "reject" ? "skip" : "undo";
+    const proposed: ProposedRecord[] = [];
     for (let i = 0; i < actions.length; i += BATCH) {
-      const chunk = actions.slice(i, i + BATCH);
+      const chunk: AiAction[] = [];
+      const records: Record<string, SealedRecord> = {};
+      const unsealed: Bulk["failed"] = [];
+      for (const action of actions.slice(i, i + BATCH)) {
+        try {
+          const record = decision === "accept" ? await this.sealedRecord(action, proposed) : null;
+          if (record) records[action.id] = record;
+          chunk.push(action);
+        } catch (e) {
+          unsealed.push({ action, error: (e as Error).message || "That didn't work." });
+        }
+      }
+      if (unsealed.length) update({ failed: [...state.failed, ...unsealed] });
+      if (!chunk.length) continue;
       try {
-        const { results } = await this.store.api.decideAiActions(chunk, decision);
+        const { results } = await this.store.api.decideAiActions(chunk, decision, records);
         let done = 0;
         const failed: Bulk["failed"] = [];
         for (const [n, result] of results.entries()) {
