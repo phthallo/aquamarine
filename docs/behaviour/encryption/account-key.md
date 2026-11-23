@@ -38,7 +38,7 @@ Opening the section loads the key state from the server and this device's key. T
 - **Approve this device**: the server has a key and this device is not approved. The section shows a pairing code and a "Check again" button. The user approves it from a desktop that holds the full key ([approve a device](approve-a-device.md)).
 - **Enter recovery code**: offered on a device that has no approval, to take the key back with the recovery code.
 - **Trust the approval**: this device was approved and the approval is new. Button "Codes match".
-- **Replace**: on an approved desktop, "Replace" makes a new key. Danger confirm "Replace the account key?".
+- **Replace**: on an approved desktop, "Replace" makes a new key. Danger confirm "Replace the account key?". Before the key changes, a native dialog with the same title names the devices being removed (or says no device is removed); "Replace" goes on and cancelling changes nothing.
 - **Reset notice**: "Your account key was replaced since this device last trusted it. Continue only if you or your own device did this."
 - With no system keychain the section says so, and falls back to a file in the app data folder (desktop). While the keychain is slow to answer, "Waiting for the system keychain..." appears after 1.5 seconds. If the keychain refuses, the error is "The system keychain did not give access to this device's key. Unlock it and try again."
 
@@ -60,7 +60,7 @@ The buttons are disabled while the call runs. A dialog is native and modal to th
 - **Replace:** a new key version is signed by the previous one and every held collection key is re-wrapped. Devices the new version leaves out are cut off and must be approved again; keys only the old key held are lost.
 - **Recover:** entering the recovery code in the window titled "Recovery code" restores the key. A wrong code gives "that recovery code does not match this account key". A declined window gives "No recovery code was entered."
 - **Revoke a device:** "Revoke" opens "Revoke <name>?"; confirming rotates the account key and re-keys every collection this device holds.
-- **Members:** "Members' keys" lists each member's "Safety number". "Verify" confirms it after comparing the digits in person or on a call you trust; "Share keys" then gives the member the collection keys.
+- **Members:** "Members' keys" lists each member's "Safety number": twelve groups of five digits, six for each person's key, in the same order on both sides. "Verify" confirms it after comparing the digits in person or on a call you trust; "Share keys" then gives the member the collection keys.
 
 ## Modifiers
 

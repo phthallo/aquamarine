@@ -39,7 +39,7 @@ The approving desktop signs a certificate for the device and sends it to the ser
 
 ### While extended
 
-The pairing code does not change while it waits. Another device can register at the same time and appears as its own row.
+The pairing code is eight groups of five digits and does not change while it waits. Another device can register at the same time and appears as its own row.
 
 ### Finishing
 

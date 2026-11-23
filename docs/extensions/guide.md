@@ -69,7 +69,9 @@ title with a `<` in it shows as text.
 After every change to `main.js` or the manifest, press Rescan folder
 again. If the code throws while loading, or a registration is invalid, the
 error shows under the extension's name in Settings → Extensions. A folder
-whose manifest is invalid is listed as "Folder skipped" with the reason.
+whose manifest is invalid is listed as "Folder skipped" with the reason. A
+folder whose `id` is already installed is not loaded; its error says the
+extension is already installed and to remove that copy to load this one.
 
 ## 4. Add a command
 
@@ -180,7 +182,7 @@ How the HTML talks back to the extension:
 | `<form data-action="x">` | On submit, `action("x", fields, { path })`. A field named `x[]` arrives as a list. |
 | `<button data-action="x" data-value="v">` | On click, `action("x", { value: "v" }, { path })`. |
 | `<input>`/`<select>`/`<textarea>` with `data-action` | On change, `action("x", { value }, { path })`; `value` is the field's value, or `true`/`false` for a checkbox. A checkbox's `data-value` arrives as `item`. A textarea changes when it loses focus after an edit. |
-| `data-url="https://..."` | Opens the address in the system browser. Accepts `https:`, `http:`, `mailto:` and `tel:` links. `href` is removed. |
+| `data-url="https://..."` | Asks the person, showing the whole address, then opens it in the system browser. Accepts `https:`, `http:`, `mailto:` and `tel:` links. `href` is removed. |
 | `data-command="<id>"` | Runs one of the extension's commands. |
 | `data-note="<page id>"` | Opens that page of the workspace. |
 | `data-key="n"` | Clicked when the person presses that key outside a text field. `Escape` works too. |

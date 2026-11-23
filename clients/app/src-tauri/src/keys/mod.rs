@@ -2,9 +2,9 @@
 // fetches from the server and posts what these commands answer; the
 // private keys (the account key's halves and every collection key) stay in
 // this process, and every server value is checked against keys this device
-// trusts before use (trust.rs). Approving a device, verifying a member and
-// replacing the account key each ask in a native dialog, which the webview
-// cannot draw or answer.
+// trusts before use (trust.rs). Approving a device, verifying a member,
+// replacing the account key and making a token that carries keys each ask
+// in a native dialog, which the webview cannot draw or answer.
 mod crypto;
 mod messages;
 pub(crate) mod store;
@@ -595,6 +595,22 @@ pub struct RotateBody {
 // every approved device except `revoke`. Kept aside until keys_commit.
 #[tauri::command(async)]
 pub fn keys_rotate(app: AppHandle, state: State<Keys>, revoke: Vec<String>) -> Result<RotateBody> {
+    let names: Vec<String> = {
+        let inner = lock(&state)?;
+        let devices = &index(&inner)?.devices;
+        revoke.iter().map(|id| devices.iter().find(|d| &d.id == id).and_then(|d| d.name.clone()).unwrap_or_else(|| "a device with no name".into())).collect()
+    };
+    let removed = if names.is_empty() {
+        "No device is removed.".to_string()
+    } else {
+        format!("These devices are removed and lose access to your encrypted data:\n\n{}", names.join("\n"))
+    };
+    ask(
+        &app,
+        "Replace the account key?",
+        format!("This makes a new account key for your encrypted data. {removed}\n\nIf you did not ask for this, cancel."),
+        "Replace",
+    )?;
     let device_public_key = crypto::public_key_of(&device(&app)?);
     let mut inner = lock(&state)?;
     let (unlocked, old_signing) = signer_of(&inner)?;
@@ -954,8 +970,21 @@ pub struct KeyTokenBody {
 
 // The parts of a token that carries the keys of `collections` (extension,
 // collection) for POST /settings/devices. The webview shows the secret once.
+// The secret opens those collections outside this process, so the person
+// agrees in a native dialog first.
 #[tauri::command(async)]
-pub fn keys_key_token(state: State<Keys>, account_id: String, collections: Vec<(String, String, u32)>) -> Result<KeyTokenBody> {
+pub fn keys_key_token(app: AppHandle, state: State<Keys>, account_id: String, collections: Vec<(String, String, u32)>) -> Result<KeyTokenBody> {
+    if !collections.is_empty() {
+        let mut names: Vec<String> = collections.iter().map(|(extension, collection, _)| format!("{extension}: {collection}")).collect();
+        names.sort();
+        names.dedup();
+        ask(
+            &app,
+            "Make a token that reads encrypted data?",
+            format!("Whoever holds the token can read these encrypted collections:\n\n{}\n\nIf you did not ask for this, cancel.", names.join("\n")),
+            "Make the token",
+        )?;
+    }
     let inner = lock(&state)?;
     let (unlocked, signing) = signer_of(&inner)?;
     let secret = crypto::random::<32>();

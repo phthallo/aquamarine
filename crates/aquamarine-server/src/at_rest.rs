@@ -25,10 +25,12 @@ const TAG_BYTES: usize = 16;
 /// An encryption key variable, or outside production (`AQUAMARINE_ENV`,
 /// default development) the fixed key Rails uses in that environment.
 pub(crate) fn setting(name: &str) -> Result<String, String> {
-    if let Ok(value) = std::env::var(name) {
-        return Ok(value);
+    // An empty value, such as an unset `${VAR}` in a compose file, would
+    // derive a key anyone can compute.
+    match std::env::var(name) {
+        Ok(value) if !value.is_empty() => Ok(value),
+        _ => fallback(name),
     }
-    fallback(name)
 }
 
 /// What an unset key variable `name` falls back to: the fixed key outside

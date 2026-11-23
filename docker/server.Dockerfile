@@ -14,7 +14,7 @@
 ARG BIN_SOURCE=server
 
 # The toolchain from rust-toolchain.toml.
-FROM docker.io/library/rust:1.95.0-slim-trixie AS toolchain
+FROM docker.io/library/rust:1.95.0-slim-trixie@sha256:e14e87345b4d5964ddcc3491d27ee046a0f23820f340c3c1e24da6880141f7c0 AS toolchain
 WORKDIR /src
 RUN apt-get update -qq && \
     apt-get install --no-install-recommends -y ca-certificates curl pkg-config && \
@@ -40,7 +40,7 @@ RUN CARGO_BUILD_JOBS=2 cargo chef cook --locked --recipe-path recipe.json \
 
 # The client build: one Vite bundle serves the Tauri app and the web app at
 # /:account/app, which reads it from clients/app/dist.
-FROM docker.io/library/node:22-slim AS client
+FROM docker.io/library/node:22-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS client
 WORKDIR /client
 RUN npm install -g pnpm@10
 COPY clients/app/package.json clients/app/pnpm-lock.yaml clients/app/pnpm-workspace.yaml ./
@@ -72,7 +72,7 @@ COPY ci-out/web-dist /src/clients/app/dist
 
 FROM ${BIN_SOURCE} AS built
 
-FROM docker.io/library/debian:trixie-slim
+FROM docker.io/library/debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
 
 # curl is for the health check, Coolify's included.
 RUN apt-get update -qq && \

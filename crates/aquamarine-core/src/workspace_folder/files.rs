@@ -15,7 +15,8 @@ pub(crate) const TASK_LISTS: [&str; 3] = ["Tasks/Inbox.md", "Tasks/Planned.md", 
 const MAX_DEPTH: usize = 50;
 
 /// A title as a file name: `\ / : * ? " < > |` become `-`, and a blank
-/// title, or one of only dots ("." or ".." on disk), is "Untitled".
+/// title, or one of only dots ("." or ".." on disk), is "Untitled". A
+/// leading dot becomes `-` too.
 pub fn file_name(title: &str) -> String {
     let name: String = title
         .chars()
@@ -27,6 +28,9 @@ pub fn file_name(title: &str) -> String {
     let name = js_trim(&name);
     if name.chars().all(|c| c == '.') {
         "Untitled".into()
+    } else if let Some(rest) = name.strip_prefix('.') {
+        // A hidden file is skipped when the folder is read.
+        format!("-{rest}")
     } else {
         name.to_string()
     }

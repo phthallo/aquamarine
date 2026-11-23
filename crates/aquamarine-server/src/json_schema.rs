@@ -3,6 +3,8 @@
 //! check that a declared schema is one. Patterns are Ruby regular
 //! expressions (`ruby_regex`). `format` is not asserted and
 //! `unevaluatedItems`/`unevaluatedProperties` are not applied.
+use std::cell::Cell;
+
 use regex::Regex;
 use serde_json::{Map, Value};
 
@@ -48,6 +50,11 @@ const ORDER: &[&str] = &[
 
 const MAX_DEPTH: usize = 64;
 
+/// Schemas one check may apply. A `$ref` can point back at its own schema,
+/// and each branch that does multiplies the work per level of depth.
+const MAX_STEPS: usize = 200_000;
+const TOO_MANY_STEPS: &str = "value takes too many steps to check against the schema";
+
 /// One schema or keyword result.
 struct Outcome {
     valid: bool,
@@ -70,8 +77,15 @@ impl Outcome {
 /// The problems `JSONSchemer.schema(schema).validate(instance)` lists, as
 /// messages such as "value at `/name` is not a string".
 pub fn problems(schema: &Value, instance: &Value) -> Vec<String> {
-    let checker = Checker { root: schema };
+    let checker = Checker {
+        root: schema,
+        steps: Cell::new(MAX_STEPS),
+        stopped: Cell::new(false),
+    };
     let result = checker.schema(schema, instance, &mut Vec::new(), None, 0);
+    if checker.stopped.get() {
+        return vec![TOO_MANY_STEPS.into()];
+    }
     let mut out = Vec::new();
     if result.valid {
         return out;
@@ -97,6 +111,8 @@ pub fn problems(schema: &Value, instance: &Value) -> Vec<String> {
 
 struct Checker<'s> {
     root: &'s Value,
+    steps: Cell<usize>,
+    stopped: Cell<bool>,
 }
 
 impl Checker<'_> {
@@ -108,6 +124,11 @@ impl Checker<'_> {
         parent: Option<&str>,
         depth: usize,
     ) -> Outcome {
+        let Some(left) = self.steps.get().checked_sub(1) else {
+            self.stopped.set(true);
+            return Outcome::leaf(false, String::new());
+        };
+        self.steps.set(left);
         let fallback = format!("value at {} does not match schema", place(at));
         let map = match schema {
             Value::Bool(false) => {
@@ -930,6 +951,14 @@ mod tests {
         assert!(!valid_schema(
             &json!({ "type": "object", "properties": { "a": { "maxLength": -1 } } })
         ));
+    }
+
+    #[test]
+    fn a_schema_that_refers_to_itself_stops_at_the_step_limit() {
+        let schema = json!({ "type": "object", "allOf": [{ "$ref": "#" }, { "$ref": "#" }, { "$ref": "#" }] });
+        assert_eq!(problems(&schema, &json!({})), vec![TOO_MANY_STEPS]);
+        let list = json!({ "type": "array", "items": { "type": "object", "properties": { "next": { "$ref": "#" } } } });
+        assert!(problems(&list, &json!([{ "next": [{ "next": [] }] }])).is_empty());
     }
 
     #[test]

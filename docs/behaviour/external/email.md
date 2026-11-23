@@ -49,7 +49,7 @@ The recipient has the email. A code is valid for 15 minutes and works once. The 
 - Subject: "Your Aquamarine sign-in code: <CODE>". Body: "Your sign-in code is <CODE>.", the link "Open Aquamarine", and "The code works once and expires in 15 minutes. If you did not ask for it, ignore this email."
 - The code has 8 letters and digits, shown in capitals; entering it in lower case works.
 - The link signs the browser in on a plain visit. A mail scanner that opens the link first can use the code up. Not confirmed.
-- A used or expired code gives "That code has expired. Request a new one."
+- A used or expired code gives "That code has expired. Request a new one." So does any code for an address after 10 wrong guesses within 15 minutes, until the time passes. A new code ends any earlier unused one for that address.
 
 **Invitation.** Subject "You were added to <workspace> on Aquamarine". Body "You were added to the workspace <name>." and a link "Sign in to Aquamarine" that opens the sign-in screen with the address filled in. After first sign-in the person finds the workspace ([workspaces](../start/workspaces.md)).
 

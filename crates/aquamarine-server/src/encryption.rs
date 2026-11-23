@@ -43,3 +43,11 @@ pub fn encrypt(clear: &str) -> Result<String, Error> {
 pub fn decrypt(stored: &str) -> Result<String, Error> {
     key()?.decrypt(stored).map_err(|_| Error::Decryption)
 }
+
+/// [`decrypt`] for a column that older rows hold in the clear: a value that
+/// is not an encrypted message is the clear text itself.
+pub fn decrypt_or_plain(stored: &str) -> Result<String, Error> {
+    Ok(key()?
+        .decrypt(stored)
+        .unwrap_or_else(|_| stored.to_string()))
+}

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import * as cc from "../src/collection_crypto";
-import { messages, webBackend, type IdentityKey } from "../src/account_keys";
+import { messages, pairingCode, webBackend, type IdentityKey } from "../src/account_keys";
 import { person, identityKey, identityIndex, grant as signedGrant, type Person } from "./account_key_fixture";
 
 // Made by the server's OpenSSL (see src-tauri/src/keys/tests.rs).
@@ -29,6 +29,8 @@ describe("account keys in the web app", () => {
 
   it("shows the same pairing code as the desktop app", async () => {
     expect(await cc.digits(["pair", "a", "b"], 2)).toBe("72045 75211");
+    expect(await pairingCode("a", "b")).toBe("18465 09117 58296 50813 08143 14387 96654 56635");
+    expect(await pairingCode("a|x", "b")).not.toBe(await pairingCode("a", "x|b"));
   });
 
   it("opens only collection keys its own account key signed, after the person confirms the approval", async () => {
@@ -47,7 +49,7 @@ describe("account keys in the web app", () => {
 
     const first = await backend.load(ACCOUNT, served, { keys: grants });
     expect(first.state).toBe("confirm");
-    expect(first.pairing_code).toBe(await cc.digits(["pair", key.signing_public_key, device.publicKey], 2));
+    expect(first.pairing_code).toBe(await pairingCode(key.signing_public_key, device.publicKey));
     expect(first.held).toEqual([]);
 
     await backend.trustApproval();

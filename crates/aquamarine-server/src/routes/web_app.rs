@@ -79,7 +79,7 @@ async fn page(mut b: Browser, state: AppState, account_id: String) -> Response {
         let Some(identity) = b
             .signed_in
             .as_ref()
-            .filter(|s| s.full() && s.account_id().is_none() && s.extension_id().is_none())
+            .filter(|s| s.unrestricted())
             .map(|s| s.identity_id)
         else {
             return Ok(b.request_authentication());

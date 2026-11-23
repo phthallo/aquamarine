@@ -15,7 +15,7 @@ use crate::auth::{Controller, Ctx, Rule};
 use crate::outbound::{self, Uri};
 use crate::params::{self, Params};
 use crate::webhooks::EVENTS;
-use crate::{ApiError, AppState, time, token};
+use crate::{ApiError, AppState, encryption, time, token};
 
 pub struct WebhooksController;
 
@@ -194,7 +194,7 @@ async fn create(
     ))
     .bind(ctx.account.id)
     .bind(url)
-    .bind(&secret)
+    .bind(encryption::encrypt(&secret)?)
     .bind(events)
     .bind(enabled)
     .bind(now)

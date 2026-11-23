@@ -138,6 +138,7 @@ After any of these the user is left on the Theme tab or the screen they chose, w
 - **Rejected values.** A value with characters outside the allowed set (anything that could escape the colour) is dropped, so the field goes back to empty after the next read.
 - **Import twice.** Importing a file whose name is already saved replaces the saved theme.
 - **Saved name collision.** "Save current" with an existing name overwrites it silently.
+- **Saved theme CSS and roles.** A member who is not a manager cannot save custom CSS inside a saved theme: the server keeps the CSS already stored under that theme name, or stores none.
 - **Big CSS.** The server limits the size of custom CSS and the number of saved themes; a write over the limit is refused and the theme goes back.
 - **Blank "Radius".** Clears the override and the theme's own radius applies.
 

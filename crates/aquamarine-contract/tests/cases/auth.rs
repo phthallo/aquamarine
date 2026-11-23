@@ -431,13 +431,22 @@ fn session_code_mail(env: &Env) -> Outcome {
     let body = json!({ "email_address": ws.email });
     env.call("POST", "/session/code", None, None, Body::Json(&body))?
         .status(202)?;
-    let code: String = env.scalar(
+    let stored: String = env.scalar(
         sqlx::query_scalar(
             "SELECT code FROM magic_links WHERE identity_id = $1 ORDER BY created_at DESC LIMIT 1",
         )
         .bind(ws.identity_id),
     )?;
     let sent = mail::to(&ws.email)?;
+    let code = sent
+        .subject
+        .rsplit(' ')
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    if code.len() != 8 || stored.contains(&code) {
+        return Err("the code should be 8 characters and stored encrypted".into());
+    }
     // The origin comes from AQUAMARINE_HOST and friends, which differ by setup.
     let link = format!(
         "/session/magic_link/{code}?email={}",
@@ -462,12 +471,60 @@ fn session_code_mail(env: &Env) -> Outcome {
                 && sent.html.contains(&format!("{link}\">Open Aquamarine</a>")),
         ),
     ];
-    match checks.iter().find(|(_, ok)| !ok) {
-        Some((part, _)) => Err(format!(
+    if let Some((part, _)) = checks.iter().find(|(_, ok)| !ok) {
+        return Err(format!(
             "the sign-in message's {part} is not as Rails writes it"
-        )),
-        None => Ok(()),
+        ));
     }
+    // Asking for another code ends this one. The request names another
+    // client address, as a proxy would, so it has its own sign-in limit.
+    mail::forget(&ws.email);
+    let sent = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
+    let again = env.call_out(
+        "POST",
+        "/api/v1/session/code",
+        &[
+            ("Accept", "application/json"),
+            ("Content-Type", "application/json"),
+            ("X-Forwarded-For", "203.0.113.50"),
+        ],
+        Some(&sent),
+    )?;
+    if again.status != 202 {
+        return Err(format!("a second code: expected 202, got {}", again.status));
+    }
+    // Each guess comes from its own client address: the limit on guesses
+    // is counted by email address, not by network.
+    let guess = |code: &str, n: u8| {
+        let sent = json!({ "code": code, "email_address": ws.email, "device_name": "Phone" });
+        env.call_out(
+            "POST",
+            "/api/v1/session",
+            &[
+                ("Accept", "application/json"),
+                ("Content-Type", "application/json"),
+                ("X-Forwarded-For", &format!("203.0.113.{}", 100 + n)),
+            ],
+            Some(sent.to_string().as_bytes()),
+        )
+    };
+    guess(&code, 0)?.refused(401, "That code has expired. Request a new one.")?;
+
+    // Ten guesses for an address, and the right code is refused too. The
+    // old code above was the first guess.
+    let current = mail::to(&ws.email)?
+        .subject
+        .rsplit(' ')
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    if current == code {
+        return Err("the second sign-in message carries the first code".into());
+    }
+    for n in 1..=9 {
+        guess("ZZZZZZZZ", n)?.status(401)?;
+    }
+    guess(&current, 10)?.refused(401, "That code has expired. Request a new one.")
 }
 
 fn session_create(env: &Env) -> Outcome {

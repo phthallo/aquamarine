@@ -509,11 +509,14 @@ fn settings_managers(env: &Env) -> Outcome {
         json!({ "provider": "slack" }),
     )?
     .refused(403, ADMINS_ONLY)?;
-    let prefs = json!({ "preferences": { "custom_css": "body{}", "theme": "dark" } });
+    let theme = json!({ "look": { "theme": "dark" }, "tokens": {}, "css": "body{}", "style": "" });
+    let prefs = json!({ "preferences": { "custom_css": "body{}", "theme": "dark", "themes": { "Mine": theme } } });
     as_ana("PATCH", "/me", prefs)?.status(200)?;
     let me = ws.get("/me")?;
     me.same("/account/preferences/custom_css", json!(""))?;
     me.same("/account/preferences/theme", json!("dark"))?;
+    me.same("/account/preferences/themes/Mine/look/theme", json!("dark"))?;
+    me.same("/account/preferences/themes/Mine/css", json!(""))?;
     ws.get("/settings/webhooks")?.same("", json!([]))?;
     ws.get("/extensions")?.same("", json!([]))
 }
@@ -796,6 +799,10 @@ fn passkey_refusals(env: &Env) -> Outcome {
     )?;
     failed(|c| c.rp_id = "evil.example", "RpIdVerificationError")?;
     failed(|c| c.without_user(), "UserPresenceVerificationError")?;
+    failed(
+        |c| c.without_verification(),
+        "UserVerifiedVerificationError",
+    )?;
     failed(
         |c| c.bad_signature = true,
         "AttestationStatementVerificationError",

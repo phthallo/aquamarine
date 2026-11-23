@@ -44,7 +44,7 @@ The row shows the new key number. Other devices with a key open the records; oth
 
 Search over encrypted records runs on this device. Linked records, mentions, the daily note and imports are worked out on the device, since the server cannot read titles. A plain note that links an encrypted extension record saves the kind of record, not its name.
 
-**Key tokens.** "New MCP token with keys" (Settings, Devices, desktop only) asks for an expiry of 7, 30, 90 or 365 days and a "Can change records" checkbox. The token carries collection keys for pages, calendar events, extension records and MCP only. It never appears in a URL, a log or a response, expires, can be revoked, and failed checks from one address are throttled. "Revoke and re-key" cuts one token off and keeps the others working.
+**Key tokens.** "New MCP token with keys" (Settings, Devices, desktop only) asks for an expiry of 7, 30, 90 or 365 days and a "Can change records" checkbox. The token carries collection keys for pages, calendar events, extension records and MCP only. Before the token is made, a native dialog "Make a token that reads encrypted data?" lists the collections it will read; "Make the token" goes on and cancelling makes nothing. It never appears in a URL, a log or a response, expires, can be revoked, and failed checks from one address are throttled. "Revoke and re-key" cuts one token off and keeps the others working.
 
 ## Modifiers
 

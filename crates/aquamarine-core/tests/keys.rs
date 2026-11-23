@@ -144,14 +144,25 @@ fn both_people_see_the_same_safety_number() {
         trust::safety_number(&mine, &theirs),
         trust::safety_number(&theirs, &mine)
     );
-    assert_ne!(
-        trust::safety_number(&mine, &theirs),
-        trust::safety_number(&mine, &Person::new().key("b", 1))
-    );
+    // Each person's key has its own six groups, so another key for "b"
+    // changes only the second half.
+    let number = trust::safety_number(&mine, &theirs);
+    let other = trust::safety_number(&mine, &Person::new().key("b", 1));
+    assert_eq!(number.len(), 71);
+    assert_eq!(number[..35], other[..35]);
+    assert_ne!(number[36..], other[36..]);
 }
 
 // account_keys.test.ts checks the same value.
 #[test]
 fn pairing_codes_match_the_web_app() {
-    assert_eq!(trust::pairing_code("a", "b"), "72045 75211");
+    assert_eq!(
+        trust::pairing_code("a", "b"),
+        "18465 09117 58296 50813 08143 14387 96654 56635"
+    );
+    // A `|` in a key does not make another pair's code.
+    assert_ne!(
+        trust::pairing_code("a|x", "b"),
+        trust::pairing_code("a", "x|b")
+    );
 }
