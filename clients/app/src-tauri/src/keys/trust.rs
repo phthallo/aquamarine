@@ -111,14 +111,21 @@ pub fn grant_message(grant: &CollectionGrant, account_id: &str, holder_public_ke
     )
 }
 
-// Digits two people (or two devices) read to each other. Both sides hash
-// the same two keys in the same order, so the result does not depend on
-// who computes it.
+// Digits two people read to each other: six groups for each person's key,
+// in the same order on both sides. Each key has its own half, so a server
+// showing each person a false key for the other has to match a whole half
+// and cannot search for any two numbers that agree.
 pub fn safety_number(a: &IdentityKey, b: &IdentityKey) -> String {
     let (first, second) = if a.identity_id <= b.identity_id { (a, b) } else { (b, a) };
-    crypto::digits(&["safety", &messages::verification(first), &messages::verification(second)], 6)
+    let half = |key: &IdentityKey| crypto::digits(&["safety", &messages::verification(key)], 6);
+    format!("{} {}", half(first), half(second))
 }
 
+// Digits two of a person's devices compare. The server hands each device
+// one of the two keys, so it can search for a pair of false keys whose codes
+// agree: the code is the eight groups that put that search out of reach. The
+// length keeps a key that holds a `|` from reading as a different pair with
+// the same bytes.
 pub fn pairing_code(signing_public_key: &str, device_public_key: &str) -> String {
-    crypto::digits(&["pair", signing_public_key, device_public_key], 2)
+    crypto::digits(&["pair", &signing_public_key.len().to_string(), signing_public_key, device_public_key], 8)
 }

@@ -182,7 +182,11 @@ export const messages = {
   identityGrantAad: (publicKey: string, identityId: string, version: number, part: string) => ["identity", publicKey, identityId, version, part].join("|")
 };
 
-export const pairingCode = (signingPublicKey: string, devicePublicKey: string) => cc.digits(["pair", signingPublicKey, devicePublicKey], 2);
+// See `pairing_code` in src-tauri/src/keys/trust.rs for the length and the
+// eight groups. Keys are base64, so the length in characters is the length
+// in bytes.
+export const pairingCode = (signingPublicKey: string, devicePublicKey: string) =>
+  cc.digits(["pair", String(signingPublicKey.length), signingPublicKey, devicePublicKey], 8);
 
 const selfSigned = (k: IdentityKey) => cc.verify(k.signing_public_key, k.self_signature, messages.identityKey(k));
 

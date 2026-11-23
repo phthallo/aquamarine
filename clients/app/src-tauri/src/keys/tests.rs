@@ -397,4 +397,6 @@ fn a_keychain_call_that_never_answers_reads_as_locked_and_does_not_queue_the_nex
 #[test]
 fn digits_match_the_web_app() {
     assert_eq!(crypto::digits(&["pair", "a", "b"], 2), "72045 75211");
+    assert_eq!(trust::pairing_code("a", "b"), "18465 09117 58296 50813 08143 14387 96654 56635");
+    assert_ne!(trust::pairing_code("a|x", "b"), trust::pairing_code("a", "x|b"));
 }
