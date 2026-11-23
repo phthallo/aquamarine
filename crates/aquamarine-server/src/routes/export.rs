@@ -703,6 +703,7 @@ fn read_zip(bytes: &[u8]) -> Result<(Vec<NamedFile>, u64), ApiError> {
     }
     let mut files = Vec::new();
     let mut skipped = 0;
+    let mut total = 0;
     for i in 0..archive.len() {
         let entry = archive.by_index(i).map_err(|_| not_zip())?;
         let Ok(name) = std::str::from_utf8(entry.name_raw()).map(str::to_string) else {
@@ -724,6 +725,13 @@ fn read_zip(bytes: &[u8]) -> Result<(Vec<NamedFile>, u64), ApiError> {
         // rubyzip refuses an entry longer than its header says.
         if contents.len() as u64 > size {
             return Err(not_zip());
+        }
+        // Every note is held in memory until the import ends.
+        total += contents.len();
+        if total > MAX_UPLOAD_BYTES {
+            return Err(unprocessable(
+                "The notes in the archive are larger than 256 MB together.",
+            ));
         }
         files.push((name, contents));
     }

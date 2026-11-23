@@ -292,8 +292,22 @@ pub fn blocked(ip: IpAddr) -> bool {
         (0xfe80 << 112, 10),
         (0xff00 << 112, 8),
     ];
+    // NAT64 (64:ff9b::/96) and 6to4 (2002::/16) addresses carry an IPv4
+    // address that a gateway forwards to.
     let ip = match ip {
-        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, IpAddr::V4),
+        IpAddr::V6(v6) => {
+            let n = u128::from(v6);
+            let carried = if n >> 32 == 0x0064_ff9b << 64 {
+                Some(n as u32)
+            } else if n >> 112 == 0x2002 {
+                Some((n >> 80) as u32)
+            } else {
+                None
+            };
+            v6.to_ipv4_mapped()
+                .or(carried.map(std::net::Ipv4Addr::from))
+                .map_or(ip, IpAddr::V4)
+        }
         v4 => v4,
     };
     match ip {
@@ -401,10 +415,14 @@ mod tests {
             "fe80::1",
             "::ffff:127.0.0.1",
             "224.0.0.1",
+            "64:ff9b::a9fe:a9fe",
+            "2002:7f00:1::1",
         ] {
             assert!(blocked(ip.parse().unwrap()), "{ip}");
         }
         for ip in [
+            "64:ff9b::5db8:d822",
+            "2002:5db8:d822::1",
             "93.184.216.34",
             "172.32.0.1",
             "100.128.0.1",
