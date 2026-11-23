@@ -116,7 +116,7 @@ The input is free for a follow-up in the same conversation. "New conversation" s
 
 **Notifications and webhooks.** An accepted write fires the webhook for its record.
 
-**Preferences.** The "Use AI" switch in [models and servers](models-and-servers.md). The "Instructions" text under it goes into every request, followed by the body of the workspace's note titled "memory" (its first 2,000 characters). Until the user saves their own instructions, the server's default ones are shown and sent. The default instructions ask for one next action when anything is open; the assistant offers it as a next-step button, not as text.
+**Preferences.** The "Use AI" switch in [models and servers](models-and-servers.md). The "Instructions" text under it goes into every request, followed by the body of the workspace's note titled "memory" (its first 2,000 characters). A workspace with more than one member sends no memory note, because any member could write it. Until the user saves their own instructions, the server's default ones are shown and sent. The default instructions ask for one next action when anything is open; the assistant offers it as a next-step button, not as text.
 
 ## Edge cases
 

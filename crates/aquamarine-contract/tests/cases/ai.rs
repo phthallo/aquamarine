@@ -1400,9 +1400,12 @@ fn instructions_and_memory(env: &Env) -> Outcome {
         let started = ws.post("/ai/runs", json!({ "prompt": "Hi" }))?;
         let run = aquamarine_contract::id_of(&started.body)?;
         finished(&ws, &run)?.same("/status", json!("done"))?;
-        let requests = requests.lock().unwrap();
-        let first: Value = serde_json::from_str(&requests.first().ok_or("no request")?.body)
-            .map_err(|e| e.to_string())?;
+        let sent = |at: usize| -> Result<Value, String> {
+            let requests = requests.lock().unwrap();
+            serde_json::from_str(&requests.get(at).ok_or("no request")?.body)
+                .map_err(|e| e.to_string())
+        };
+        let first = sent(0)?;
         let system = first["messages"][0]["content"].as_str().unwrap_or_default();
         let kept: String = remembered.chars().take(2_000).collect();
         if !system.contains("Answer in French.")
@@ -1411,6 +1414,24 @@ fn instructions_and_memory(env: &Env) -> Outcome {
             return Err(format!(
                 "system prompt: {}",
                 aquamarine_contract::excerpt(&first)
+            ));
+        }
+
+        // Any member can write the note, so a shared workspace sends none.
+        let (_, other, _, _) = env.identity("ai", Some("Sam"))?;
+        env.member(ws.account_id, other.ok_or("a user")?, 0)?;
+        let before = requests.lock().unwrap().len();
+        let started = ws.post("/ai/runs", json!({ "prompt": "Hi again" }))?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        finished(&ws, &run)?.same("/status", json!("done"))?;
+        let shared = sent(before)?;
+        let system = shared["messages"][0]["content"]
+            .as_str()
+            .unwrap_or_default();
+        if !system.contains("Answer in French.") || system.contains("</memory>") {
+            return Err(format!(
+                "shared workspace prompt: {}",
+                aquamarine_contract::excerpt(&shared)
             ));
         }
         Ok(())

@@ -41,7 +41,7 @@ The server chooses at most 8 pages, ranked by full-text match to the question, a
 
 The answer shows as formatted text. It is markdown, cleaned of unsafe HTML before display. Under "From" the pages used are listed; clicking one opens it as in [search](search.md).
 
-When the account has not turned Ask on or has no key, the server answers 403 and the screen says "Ask is not set up for this workspace. Add a model key under Settings, Ask." Other errors show the server's message in place of the answer. The question and answer are not kept; leaving the screen loses them.
+When the account has not turned Ask on or has no key, the server answers 403 and the screen says "Ask is not set up for this workspace. Add a model key under Settings, Ask." A person can ask at most 20 questions a minute; past that the server answers 429 and the screen shows "Too many questions. Try again in a minute." Other errors show the server's message in place of the answer. The question and answer are not kept; leaving the screen loses them.
 
 ## Modifiers
 

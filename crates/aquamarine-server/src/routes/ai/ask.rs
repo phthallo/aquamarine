@@ -33,6 +33,8 @@ const NOTE_LIMIT: i64 = 8;
 const NOTE_CHARS: usize = 6_000;
 const MAX_TOKENS: i64 = 8_192;
 const TIMEOUT: Duration = Duration::from_secs(600);
+const RATE: u32 = 20;
+const RATE_WINDOW: Duration = Duration::from_secs(60);
 const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 const SYSTEM: &str = "You answer questions about a person's own notes. Use only the notes given.
 Name the notes you drew on with their titles in square brackets, like [Reading list].
@@ -89,6 +91,16 @@ async fn create(
         params::strip(&params.get("question").map(params::to_s).unwrap_or_default()).to_string();
     if question.is_empty() {
         return Ok(failed("Ask something first.", &[]));
+    }
+    // Each question spends the workspace's model key.
+    if state
+        .rate_limits
+        .exceeded_for("ai/ask", None, Some(ctx.user.id), RATE, RATE_WINDOW)
+    {
+        return Err(ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many questions. Try again in a minute.",
+        ));
     }
     let notes = pick(&mut conn, ctx.account.id, &question).await?;
     drop(conn);
