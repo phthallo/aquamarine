@@ -264,6 +264,11 @@ impl Session {
         self.scopes.is_none()
     }
 
+    /// Every scope, in every workspace, and not made for an extension.
+    pub fn unrestricted(&self) -> bool {
+        self.full() && self.account_id.is_none() && self.extension_id.is_none()
+    }
+
     pub fn allows(&self, scope: &str) -> bool {
         self.scopes
             .as_ref()
@@ -385,8 +390,8 @@ impl FromRequestParts<AppState> for Visitor {
 /// `ApplicationController`: a plain bearer token, else the signed
 /// `session_token` cookie. A request that sends a bearer token is signed in
 /// by that token alone, so a scoped, extension or key token is never
-/// widened to the cookie the browser sends along. An aqm_ token signs in
-/// nowhere here, and is not counted as a failed check.
+/// widened to the cookie the browser sends along. Only an unrestricted
+/// token signs in here. An aqm_ token is not counted as a failed check.
 pub(crate) async fn browser_session(
     parts: &Parts,
     state: &AppState,
@@ -402,7 +407,10 @@ pub(crate) async fn browser_session(
         if token.starts_with("aqm_") {
             return Ok(None);
         }
-        return resume(&state.pool, token, ip.as_deref()).await;
+        // The browser routes link sign-in methods and make workspaces, so a
+        // token limited to scopes, a workspace or an extension stays out.
+        let session = resume(&state.pool, token, ip.as_deref()).await?;
+        return Ok(session.filter(Session::unrestricted));
     }
     let Some(token) = crate::browser::signed_session_token(&parts.headers) else {
         return Ok(None);
@@ -462,12 +470,17 @@ pub(crate) async fn identity_user(
 /// `ActionDispatch::RemoteIp` with Rails' default trusted proxies: the
 /// nearest address in `X-Forwarded-For` and `Client-Ip` that is not a
 /// proxy, else the farthest one, else the peer. Rails' spoofing check, which
-/// raises when the two headers disagree, is not ported.
+/// raises when the two headers disagree, is not ported. The headers count
+/// only when a proxy sent the request: anyone connecting directly could
+/// write them, and the rate limits count by this address.
 pub fn remote_ip(parts: &Parts) -> Option<IpAddr> {
     let peer = parts
         .extensions
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ConnectInfo(addr)| addr.ip());
+    if let Some(direct) = peer.filter(|ip| !trusted_proxy(ip)) {
+        return Some(direct);
+    }
     let header_ips = |name: &str| -> Vec<IpAddr> {
         parts
             .headers
@@ -832,4 +845,27 @@ fn hex(bytes: &[u8]) -> String {
 /// visibly, the contents only in constant time.
 pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn from(peer: &str, forwarded: &str) -> Option<IpAddr> {
+        let request = axum::http::Request::builder()
+            .header("x-forwarded-for", forwarded)
+            .extension(ConnectInfo(SocketAddr::new(peer.parse().unwrap(), 4000)))
+            .body(())
+            .unwrap();
+        remote_ip(&request.into_parts().0)
+    }
+
+    #[test]
+    fn forwarded_addresses_count_only_from_a_proxy() {
+        let client: IpAddr = "203.0.113.7".parse().unwrap();
+        assert_eq!(from("172.18.0.2", "203.0.113.7"), Some(client));
+        assert_eq!(from("127.0.0.1", "198.51.100.1, 203.0.113.7"), Some(client));
+        // Sent straight to the server, the header is the sender's own words.
+        assert_eq!(from("203.0.113.7", "198.51.100.1"), Some(client));
+    }
 }

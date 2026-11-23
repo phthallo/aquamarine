@@ -1243,7 +1243,7 @@ The queue:
 
 Mail:
 
-- In production, mail goes over SMTP (`lettre`, STARTTLS when offered,
+- In production, mail goes over SMTP (`lettre`, STARTTLS required unless the host is localhost,
   PLAIN auth when a user is set) using `AQUAMARINE_SMTP_ADDRESS`,
   `AQUAMARINE_SMTP_PORT` (default 587), `AQUAMARINE_SMTP_USER` and
   `AQUAMARINE_SMTP_PASSWORD`, from `AQUAMARINE_MAIL_FROM` (default

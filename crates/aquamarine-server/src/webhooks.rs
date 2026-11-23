@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::outbound::{self, Refused};
 use crate::queue::{self, Failure, Job};
 use crate::routes::{focus, pages, routines, tasks};
-use crate::{ApiError, jobs, time};
+use crate::{ApiError, encryption, jobs, time};
 
 pub const EVENTS: &[&str] = &[
     "task.created",
@@ -210,7 +210,7 @@ async fn attempt_once(
     };
     let account_id: Uuid = row.try_get("account_id")?;
     let url: String = row.try_get("url")?;
-    let secret: String = row.try_get("secret")?;
+    let secret = encryption::decrypt_or_plain(&row.try_get::<String, _>("secret")?)?;
     let record = record_json(&mut conn, account_id, record_type, record_id).await?;
     drop(conn);
     let body = payload(event, account_id, record_type, record_id, &record);

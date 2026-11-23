@@ -22,7 +22,7 @@ use uuid::Uuid;
 use crate::auth::{self, Controller, Rule, Signed, Visitor};
 use crate::params::{self, Params};
 use crate::queue::{self, Job};
-use crate::{ApiError, AppState, jobs, time, token};
+use crate::{ApiError, AppState, encryption, jobs, time, token};
 
 pub struct SessionsController;
 
@@ -45,6 +45,8 @@ pub fn router() -> Router<AppState> {
 
 const MAGIC_LINK_LIFETIME: TimeDelta = TimeDelta::minutes(15);
 const PENDING_LIFETIME: TimeDelta = TimeDelta::minutes(10);
+/// Guesses at one address's code in the code's lifetime.
+const CODE_ATTEMPTS: u32 = 10;
 
 /// The controller's two `rate_limit`s, each with its own counter.
 enum Limit {
@@ -166,12 +168,22 @@ pub(crate) async fn send_magic_link(
         }
     };
     let now = time::now();
+    // One live code per address, so asking for more codes gives a guesser
+    // no more targets.
+    sqlx::query(
+        "UPDATE magic_links SET used_at = $2, updated_at = $2 \
+         WHERE identity_id = $1 AND purpose = 'sign_in' AND used_at IS NULL",
+    )
+    .bind(identity)
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
     let magic_link: Uuid = sqlx::query_scalar(
         "INSERT INTO magic_links (identity_id, code, purpose, expires_at, created_at, updated_at) \
          VALUES ($1, $2, 'sign_in', $3, $4, $4) RETURNING id",
     )
     .bind(identity)
-    .bind(token::alphanumeric(8)?.to_uppercase())
+    .bind(encryption::encrypt(&token::alphanumeric(8)?.to_uppercase())?)
     .bind(now + MAGIC_LINK_LIFETIME)
     .bind(now)
     .fetch_one(&mut *conn)
@@ -190,6 +202,7 @@ pub(crate) async fn send_magic_link(
 /// guessing one means guessing it for a known address.
 pub(crate) async fn redeem_magic_link(
     conn: &mut PgConnection,
+    limits: &auth::RateLimits,
     code: &str,
     email: &str,
 ) -> Result<Option<Uuid>, ApiError> {
@@ -197,17 +210,44 @@ pub(crate) async fn redeem_magic_link(
         return Ok(None);
     }
     let now = time::now();
-    Ok(sqlx::query_scalar(
-        "UPDATE magic_links SET used_at = $2, updated_at = $2 FROM identities \
-         WHERE magic_links.code = $1 AND magic_links.used_at IS NULL AND magic_links.expires_at > $2 \
-         AND identities.id = magic_links.identity_id AND identities.email_address = $3 \
-         RETURNING magic_links.identity_id",
+    // The stored codes are encrypted, so they are found by address and
+    // compared here.
+    let live: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+        "SELECT magic_links.id, magic_links.identity_id, magic_links.code FROM magic_links \
+         JOIN identities ON identities.id = magic_links.identity_id \
+         WHERE identities.email_address = $1 AND magic_links.used_at IS NULL \
+         AND magic_links.expires_at > $2 FOR UPDATE OF magic_links",
     )
-    .bind(params::strip(code).to_uppercase())
-    .bind(now)
     .bind(params::strip(email).to_lowercase())
-    .fetch_optional(&mut *conn)
-    .await?)
+    .bind(now)
+    .fetch_all(&mut *conn)
+    .await?;
+    let Some(identity) = live.first().map(|(_, identity, _)| *identity) else {
+        return Ok(None);
+    };
+    // Counted per address, whichever network the guesses come from.
+    if limits.exceeded_for(
+        "sign_in_code",
+        None,
+        Some(identity),
+        CODE_ATTEMPTS,
+        Duration::from_secs(15 * 60),
+    ) {
+        return Ok(None);
+    }
+    let given = params::strip(code).to_uppercase();
+    for (id, _, stored) in live {
+        let stored = encryption::decrypt_or_plain(&stored)?;
+        if auth::constant_time_eq(stored.as_bytes(), given.as_bytes()) {
+            sqlx::query("UPDATE magic_links SET used_at = $2, updated_at = $2 WHERE id = $1")
+                .bind(id)
+                .bind(now)
+                .execute(&mut *conn)
+                .await?;
+            return Ok(Some(identity));
+        }
+    }
+    Ok(None)
 }
 
 /// `POST /session`: an emailed code, once and before it expires, becomes a
@@ -232,9 +272,14 @@ async fn create(
         .filter(|v| params::present(v))
         .ok_or_else(expired)?;
     let mut tx = state.pool.begin().await?;
-    let identity = redeem_magic_link(&mut tx, &params::to_s(code), &params.text("email_address"))
-        .await?
-        .ok_or_else(expired)?;
+    let identity = redeem_magic_link(
+        &mut tx,
+        &state.rate_limits,
+        &params::to_s(code),
+        &params.text("email_address"),
+    )
+    .await?
+    .ok_or_else(expired)?;
     let response = issue_device_token(&mut tx, identity, &params, &visitor).await?;
     tx.commit().await?;
     Ok(response)

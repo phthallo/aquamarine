@@ -49,6 +49,11 @@ impl<'a> Ceremony<'a> {
     pub fn without_user(&mut self) {
         self.flags &= !(UP | UV);
     }
+
+    /// A touch with no PIN or biometric.
+    pub fn without_verification(&mut self) {
+        self.flags &= !UV;
+    }
 }
 
 impl Authenticator {

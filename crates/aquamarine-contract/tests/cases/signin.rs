@@ -238,14 +238,6 @@ fn pages(env: &Env) -> Outcome {
 fn magic_link(env: &Env) -> Outcome {
     let (identity, _, email, _) = env.identity("signin", None)?;
     let code = Uuid::new_v4().simple().to_string()[..8].to_uppercase();
-    env.exec(
-        sqlx::query(
-            "INSERT INTO magic_links (identity_id, code, purpose, expires_at, created_at, updated_at) \
-             VALUES ($1, $2, 'sign_in', now() + interval '10 minutes', now(), now())",
-        )
-        .bind(identity)
-        .bind(code.clone()),
-    )?;
     let mut browser = Browser::new(env);
     page(&browser.get("/session/new")?)?;
     let sent = browser.form("POST", "/session", &format!("email_address={email}"))?;
@@ -255,6 +247,15 @@ fn magic_link(env: &Env) -> Outcome {
             "/session/magic_link/new?email={}",
             email.replace('@', "%40")
         ),
+    )?;
+    // After the request above, which ends the address's earlier codes.
+    env.exec(
+        sqlx::query(
+            "INSERT INTO magic_links (identity_id, code, purpose, expires_at, created_at, updated_at) \
+             VALUES ($1, $2, 'sign_in', now() + interval '10 minutes', now(), now())",
+        )
+        .bind(identity)
+        .bind(code.clone()),
     )?;
     let invalid = browser.form("POST", "/session", "email_address=not-an-address")?;
     redirect_to(&invalid, "/session/new")?;
@@ -424,7 +425,7 @@ fn passkey(env: &Env) -> Outcome {
     page(&browser.get("/session/new")?)?;
     let options = browser.json("/session/passkey/options", json!({}))?;
     status(&options, 200)?;
-    options.same("/userVerification", json!("preferred"))?;
+    options.same("/userVerification", json!("required"))?;
     options.same("/rpId", json!(super::authenticator::RP_ID))?;
     options.same("/timeout", json!(300000))?;
     options.same("/allowCredentials", json!([]))?;

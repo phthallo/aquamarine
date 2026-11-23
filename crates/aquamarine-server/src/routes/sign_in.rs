@@ -288,7 +288,8 @@ async fn magic_link_create(
 async fn redeem(b: &mut Browser, state: &AppState, params: &Params) -> Answer {
     let mut tx = state.pool.begin().await?;
     let (code, email) = (params.text("code"), params.text("email"));
-    if let Some(identity) = sessions::redeem_magic_link(&mut tx, &code, &email).await? {
+    if let Some(identity) = sessions::redeem_magic_link(&mut tx, &state.rate_limits, &code, &email).await?
+    {
         b.start_session(&mut tx, identity).await?;
         tx.commit().await?;
         return Ok(redirect(&b.after_sign_in_path()));
@@ -677,7 +678,7 @@ async fn passkey_options(mut b: Browser, params: Result<Params, ApiError>) -> Re
             "timeout": webauthn::TIMEOUT_MS,
             "extensions": {},
             "allowCredentials": [],
-            "userVerification": "preferred",
+            "userVerification": "required",
             "rpId": RelyingParty::current().id,
         }))
         .into_response())

@@ -4,7 +4,7 @@
 
 Sign in proves who the user is to the server chosen in [choose a server](choose-a-server.md). The desktop app uses the method the server advertises: GitHub (in the user's browser, with GitHub's device code as a fallback) or an emailed code. A server offers GitHub when it is configured for it; it offers the emailed code only when mail is set up and GitHub is not, so a server never offers both. On a GitHub server the app goes straight to the browser with no choice screen. Success gives this device a token, and the app moves on to [profile and onboarding](profile-and-onboarding.md) or [workspaces](workspaces.md).
 
-The web app does not show this screen. A visitor who is not signed in meets the server's own sign-in page ("Sign in with GitHub", "Use a passkey", and "Email me a code" when the server offers emailed codes), and after signing in is sent to the web app with a token already stored. The desktop client has no passkey sign-in.
+The web app does not show this screen. A visitor who is not signed in meets the server's own sign-in page ("Sign in with GitHub", "Use a passkey", and "Email me a code" when the server offers emailed codes), and after signing in is sent to the web app with a token already stored. The desktop client has no passkey sign-in. A passkey must be registered and used with user verification (PIN, fingerprint or similar); the server refuses a passkey response without it.
 
 ## The simple case
 
@@ -48,7 +48,7 @@ An empty email address (only spaces) does nothing when "Send code" or Enter is p
 
 ### Becoming extended
 
-- **Emailed code.** After the address is sent, the server creates a code (8 uppercase letters and digits, valid 15 minutes, usable once) and emails it. The screen shows "Code sent to <address>", the "Code" field, "Sign in" and "Back". Enter in the field is the same as "Sign in". The server accepts the code in any case.
+- **Emailed code.** After the address is sent, the server creates a code (8 uppercase letters and digits, valid 15 minutes, usable once) and emails it. Asking for a new code ends any earlier unused code for that address. After 10 wrong guesses for one address within 15 minutes, every code for it is refused until that time passes. The screen shows "Code sent to <address>", the "Code" field, "Sign in" and "Back". Enter in the field is the same as "Sign in". The server accepts the code in any case.
 - **GitHub in the browser.** The screen shows "Opening your browser" while the app asks the server to start a sign-in. It then opens the server's GitHub page in the user's browser, shows "Finish signing in with GitHub in your browser." and "Waiting for the browser", with "Open the browser again", "Use a code instead" and "Change server", and polls every 3 seconds. The pending sign-in lasts 10 minutes.
 - **GitHub device code.** "Use a code instead" shows "Contacting GitHub", then "Enter this code on GitHub", the code, "Waiting for GitHub", "Open GitHub" and "Change server". The app opens GitHub's address in the browser itself and polls through the server every interval GitHub gives (5 seconds when it gives none) plus one second; if GitHub answers "slow down", it adds 5 seconds.
 
@@ -57,7 +57,7 @@ An empty email address (only spaces) does nothing when "Send code" or Enter is p
 - From the browser route the user can switch to the device code with "Use a code instead". There is no control to switch back; "Back" to a method choice appears only when the server offers emailed codes too, which this server never does.
 - Closing the browser tab on GitHub's page does not tell the app; it keeps polling until the pending sign-in expires after 10 minutes, then shows "That sign-in has expired. Try again."
 - A failed GitHub sign-in stops polling and shows the error on the screen with "Try again" (restarts the same route) and, on the browser route, "Use a code instead".
-- A wrong, used or expired emailed code shows "That code has expired. Request a new one." in a note and leaves the field filled so it can be corrected. "Back" returns to the "Email" field with the address kept.
+- A wrong, used or expired emailed code, or any code for an address that has had 10 wrong guesses in 15 minutes, shows "That code has expired. Request a new one." in a note and leaves the field filled so it can be corrected. "Back" returns to the "Email" field with the address kept.
 - The server allows 10 sign-in requests (code requests, code checks, GitHub starts) per 3 minutes, and 30 GitHub polls per minute, counted separately. Over the limit the note or error reads "Request failed (429)".
 
 ### Finishing

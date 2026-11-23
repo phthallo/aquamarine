@@ -74,7 +74,9 @@ None of these are sealed. The server reads them.
 | Session (key token) | `secret_digest` | SHA-256 of the token secret | `app/models/session.rb:58`. |
 | Session (key token) | `encrypted_private_key` | encrypted under a key from the token secret | `app/models/key_ring.rb:31-37`. |
 | Passkey | `public_key`, `external_id`, `name` | plaintext | `db/schema.rb:361-371`. |
-| Webhook | `url`, `events`, `secret` | plaintext | `secret` is `has_secure_token`, not encrypted (`app/models/webhook.rb:8`, `db/schema.rb:652-662`). |
+| Webhook | `url`, `events` | plaintext | `app/models/webhook.rb:8`, `db/schema.rb:652-662`. |
+| Webhook | `secret` | server-keyed | Stored encrypted; the server decrypts it to sign each delivery. |
+| Emailed sign-in code | the code | server-keyed | Stored encrypted until it is used or expires. |
 | Connection (Google, Slack, Todoist) | `access_token`, `refresh_token`, `secondary_token` | server-keyed | `app/models/connection.rb:7`. |
 | AiProvider, WebSearchProvider | `api_key` | server-keyed | `app/models/ai_provider.rb:11`, `app/models/web_search_provider.rb:24`. |
 | User | `decision_api_key` | server-keyed | The user's decision model key (TypeSafe, a gateway or a Cloudflare API token). |
@@ -112,7 +114,7 @@ A published page is public by design. Unpublishing removes the snapshot from
 | Key token certificate | Signed by the account key over `key-token|account|public key` | `sessions.token_certificate` (`app/models/session.rb:143-148`) | Lets devices skip tokens the server added (`docs/research/account-keys.md:36`). |
 | Device or extension bearer token | Server, `has_secure_token` (`app/models/session.rb:19`) | Server: plaintext column. Client: in the webview's `localStorage` under `token`, and `ext_token:<account>:<id>` for extensions (`clients/app/src/main.tsx:12`, `clients/app/src/store.ts:175-178`, `clients/app/src/extensions/host.ts:10`, `:364`). | Anyone with the string, within the token's scopes. |
 | Browser session cookie | Server | Signed, httponly, lax cookie; session row expires after 30 days (`app/controllers/concerns/authentication.rb:163-171`, `app/models/session.rb:3`, `:69-71`). | The browser. Cookie sessions never carry a key ring (see 3). |
-| Webhook secret | Server | Plaintext column; HMAC-SHA256 signs each delivery (`app/models/webhook.rb:8`, `:19-21`) | The webhook owner and the server. |
+| Webhook secret | Server | Stored encrypted (server-keyed); HMAC-SHA256 signs each delivery (`app/models/webhook.rb:8`, `:19-21`) | The webhook owner and the server. |
 | Rails encryption keys | Server | Not in the repo; where they come from is unverified | The server. Every server-keyed field in 1.2 depends on them. |
 
 Operations on the keys happen only on a desktop with the whole account key:
@@ -258,7 +260,7 @@ consent page does not exist (`docs/research/key-wrapped-tokens.md:152`).
 | 6 | Tasks, projects, routines, captures, notifications and tags are never sealed, though pages, events and extension records are; a sealed record's tags are plaintext too. Intended, or planned? The plan's rule "no plaintext in logs" assumes this boundary. |
 | 7 | `pages.record_refs` is cleared on sealing, but `tasks.record_refs` stays plaintext (`db/schema.rb:625`). Intended? |
 | 8 | Webhooks send plaintext task data and the ciphertext of sealed pages. Should the webhook payload for a sealed page omit the ciphertext and legacy title? |
-| 9 | The webhook `secret` and `sessions.token` are stored as plaintext. The Rust backend can keep this or store digests; the sessions lookup would change. |
+| 9 | `sessions.token` is stored as plaintext. The Rust backend can keep this or store digests; the sessions lookup would change. |
 | 10 | Publication bodies are plaintext at rest and a password only gates the view. Is at-rest encryption of publications wanted? |
 | 11 | The plan's Phase 5 line "Also port MCP OAuth (`mcp_oauth.rb`)" refers to outbound OAuth to remote MCP servers only. There is no inbound OAuth server. Confirm the plan means that. |
 | 12 | Phase 4 imports the Tauri `localStorage` (extension tokens, installed extensions). The same storage holds the device bearer token and the snapshot (`clients/app/src/store.ts:1754-1850`). Whether the import should carry the bearer token or require sign-in again is undecided. |

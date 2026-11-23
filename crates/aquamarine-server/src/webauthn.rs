@@ -63,13 +63,18 @@ pub struct Registered {
 pub struct RelyingParty {
     pub id: String,
     pub origin: String,
+    /// webauthn-ruby's `verify(user_verification: true)`.
+    pub user_verification: bool,
 }
 
 impl RelyingParty {
+    /// A passkey is the only factor at sign-in, so the authenticator must
+    /// have checked a PIN or biometric, not only a touch.
     pub fn current() -> Self {
         Self {
             id: site::host(),
             origin: site::origin(),
+            user_verification: true,
         }
     }
 }
@@ -220,6 +225,9 @@ fn check_auth_data(data: &AuthData, rp: &RelyingParty) -> Result<(), Refusal> {
     }
     if data.flags & (UP | UV) == 0 {
         return Err(failed("UserPresenceVerificationError"));
+    }
+    if rp.user_verification && data.flags & UV == 0 {
+        return Err(failed("UserVerifiedVerificationError"));
     }
     if data.flags & BE == 0 && data.flags & BS != 0 {
         return Err(failed("BackupFlagsVerificationError"));
@@ -445,10 +453,12 @@ mod tests {
     // the registration, and the assertion's sign count (7).
     const RUBY: &str = include_str!("../tests/fixtures/webauthn_ruby.json");
 
+    // FakeClient made the fixtures with a touch and no user verification.
     fn rp() -> RelyingParty {
         RelyingParty {
             id: "localhost".into(),
             origin: "http://localhost:3000".into(),
+            user_verification: false,
         }
     }
 
@@ -500,6 +510,14 @@ mod tests {
         assert_eq!(
             register(&other_rp, &r["credential"], challenge),
             Err(failed("RpIdVerificationError"))
+        );
+        let verified = RelyingParty {
+            user_verification: true,
+            ..rp()
+        };
+        assert_eq!(
+            register(&verified, &r["credential"], challenge),
+            Err(failed("UserVerifiedVerificationError"))
         );
         let mut wrong_id = r["credential"].clone();
         wrong_id["id"] = Value::String("AAAA".into());

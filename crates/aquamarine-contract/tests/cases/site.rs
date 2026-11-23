@@ -231,6 +231,18 @@ fn start(env: &Env) -> Outcome {
     )?;
     redirect_to(&kim.get("/not-a-workspace")?, "/accounts")?;
 
+    // A token limited to scopes or to one workspace is not a browser sign-in.
+    for limited in [
+        env.session(ws.identity_id, Some(&["read:notes"]), None)?,
+        env.session(ws.identity_id, None, Some(account))?,
+    ] {
+        let mut scoped = Browser::new(env);
+        scoped.bearer = Some(limited);
+        scoped
+            .get(&format!("/{account}/start"))?
+            .refused(401, "unauthenticated")?;
+    }
+
     let (_, _, _, token) = env.identity("site", None)?;
     let mut new = Browser::new(env);
     new.bearer = Some(token);

@@ -143,7 +143,7 @@ async fn options(
         "rp": { "name": webauthn::RP_NAME, "id": rp.id },
         "user": { "name": ctx.email_address, "id": user_id, "displayName": ctx.user.name },
         "pubKeyCredParams": params,
-        "authenticatorSelection": { "residentKey": "preferred", "userVerification": "preferred" },
+        "authenticatorSelection": { "residentKey": "preferred", "userVerification": "required" },
         "excludeCredentials": exclude,
         "challenge_token": token,
     })))

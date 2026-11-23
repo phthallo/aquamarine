@@ -29,7 +29,7 @@ use crate::auth::Account;
 use crate::browser::esc;
 use crate::queue::Failure;
 use crate::routes::tasks::Ws;
-use crate::{jobs, preferences, reports, site, time};
+use crate::{encryption, jobs, preferences, reports, site, time};
 
 /// One email, as the text and HTML templates render it.
 struct Mail {
@@ -121,8 +121,8 @@ fn build(mail: &Mail) -> Result<Message, Failure> {
         .map_err(|_| Failure::Fail("the message could not be built".into()))
 }
 
-/// `delivery_method :smtp` with `Aquamarine.smtp`: STARTTLS when the
-/// server offers it, PLAIN auth when a user is set.
+/// `delivery_method :smtp` with `Aquamarine.smtp`: STARTTLS, required
+/// unless the server is this machine, and PLAIN auth when a user is set.
 fn send_smtp(message: &Message) -> Result<(), Failure> {
     use lettre::Transport;
     let address = std::env::var("AQUAMARINE_SMTP_ADDRESS").unwrap_or_default();
@@ -132,9 +132,20 @@ fn send_smtp(message: &Message) -> Result<(), Failure> {
         .unwrap_or(587);
     let tls = TlsParameters::new(address.clone())
         .map_err(|_| Failure::Fail("the SMTP TLS settings are invalid".into()))?;
+    // Optional STARTTLS can be stripped on the way, which would send the
+    // password and the sign-in codes in the clear.
+    let local = address == "localhost"
+        || address
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    let tls = if local {
+        Tls::Opportunistic(tls)
+    } else {
+        Tls::Required(tls)
+    };
     let mut builder = SmtpTransport::builder_dangerous(&address)
         .port(port)
-        .tls(Tls::Opportunistic(tls));
+        .tls(tls);
     let user = std::env::var("AQUAMARINE_SMTP_USER").unwrap_or_default();
     if !user.trim().is_empty() {
         let password = std::env::var("AQUAMARINE_SMTP_PASSWORD").unwrap_or_default();
@@ -186,7 +197,8 @@ async fn sign_in(pool: &PgPool, args: &Value) -> Result<Option<Mail>, Failure> {
     let Some(row) = row else {
         return Ok(None);
     };
-    let code: String = row.try_get("code")?;
+    let code = encryption::decrypt_or_plain(&row.try_get::<String, _>("code")?)
+        .map_err(|_| Failure::Fail("the encryption key is not set".into()))?;
     let to: String = row.try_get("email_address")?;
     let url = format!(
         "{}/session/magic_link/{code}?{}",

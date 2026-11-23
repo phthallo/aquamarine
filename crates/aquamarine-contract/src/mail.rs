@@ -17,6 +17,13 @@ pub struct Mail {
     pub html: String,
 }
 
+/// Drops the messages kept for `address`, so [`to`] reads the next one.
+pub fn forget(address: &str) {
+    if let Ok(dir) = std::env::var("CONTRACT_MAIL_DIR") {
+        let _ = std::fs::remove_file(PathBuf::from(dir).join(address));
+    }
+}
+
 /// The one message sent to `address`, waiting up to 15 seconds for the
 /// server's job to write it.
 pub fn to(address: &str) -> Result<Mail, String> {
