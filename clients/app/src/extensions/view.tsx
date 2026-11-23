@@ -10,7 +10,7 @@ import { useStore, mountScreen } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "../screens/shell";
 import { hostFor, type ViewToast } from "./host";
-import { openExternal } from "../platform";
+import { openExtensionUrl } from "./open_url";
 import { confirm } from "../screens/confirm";
 import { inAi } from "../keys";
 import { note } from "../notify";
@@ -103,7 +103,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
       link = connectFrame(frame, {
         go: (path) => props.nav.go(viewRoute(props.extensionId, props.viewId, path)),
         note: (id) => { if (PAGE_ID.test(id)) props.nav.go(`page/${id}`); },
-        url: (url) => openExternal(url),
+        url: (url) => openExtensionUrl(url),
         command: (name) => { host()?.runCommand(props.extensionId, name).catch((err) => setError(err.message)); },
         act: (action, data, ask) => {
           const yes = ask ? confirm(ask.title, { body: ask.body ?? undefined, action: ask.label ?? undefined, danger: ask.danger }) : Promise.resolve(true);

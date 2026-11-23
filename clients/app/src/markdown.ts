@@ -131,16 +131,28 @@ marked.use({
 export type RemoteImages = "link" | "drop" | "keep";
 
 function isRemote(src: string) {
-  return !/^(data:|blob:|\/(?!\/)|\.\.?\/)/i.test(src.trim());
+  // Browsers read "/\host" as "//host".
+  return !/^(data:|blob:|\/(?![/\\])|\.\.?\/)/i.test(src.trim());
 }
+
+// Only <img src> may load anything, and the code below decides which. Every
+// other tag or attribute that fetches a URL without a click is removed, and
+// so is style, which can fetch one and can cover the app.
+const FORBID_TAGS = ["style", "form", "video", "audio", "source", "picture", "track", "svg", "math", "button", "select", "textarea"];
+const FORBID_ATTR = ["style", "srcset", "sizes", "poster", "background", "ping"];
 
 // Safe HTML for a page body. `exists(title)` says whether a wikilink target
 // is a page in this workspace, so missing ones can be styled.
 export function render(source: string, { exists = () => true, remoteImages = "link" }: { exists?: (title: string) => boolean; remoteImages?: RemoteImages } = {}) {
   // <style> would restyle the whole app and <form> could post anywhere.
   const fragment = DOMPurify.sanitize(marked.parse(toCommonMark(source)) as string, {
-    ADD_ATTR: ["data-wiki", "data-callout", "data-ref"], FORBID_TAGS: ["style", "form"], RETURN_DOM_FRAGMENT: true
+    ADD_ATTR: ["data-wiki", "data-callout", "data-ref"], FORBID_TAGS, FORBID_ATTR, RETURN_DOM_FRAGMENT: true
   });
+  // The task list checkbox is the only input a note has.
+  for (const input of fragment.querySelectorAll("input")) {
+    if (input.getAttribute("type") !== "checkbox") input.remove();
+    else input.removeAttribute("src");
+  }
   if (remoteImages !== "keep") {
     for (const img of fragment.querySelectorAll("img")) {
       const src = img.getAttribute("src") || "";

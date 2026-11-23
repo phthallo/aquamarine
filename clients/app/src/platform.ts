@@ -8,8 +8,11 @@ declare global {
 
 export const inTauri = () => typeof window !== "undefined" && !!window.__TAURI_INTERNALS__;
 
-// Opens a link in the system browser.
+// Opens a link in the system browser. Links come from notes and extensions,
+// and the system opener would hand any other scheme (file:, a custom app
+// scheme) to whichever program is registered for it.
 export async function openExternal(url: string) {
+  if (!/^(https?|mailto|tel):/i.test(url.trim())) throw new Error("Only web, email and phone links can be opened.");
   if (inTauri()) {
     const { openUrl } = await import("@tauri-apps/plugin-opener");
     await openUrl(url);

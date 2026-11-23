@@ -249,7 +249,7 @@ function PageEditor(props: PageViewProps) {
   function openLink(link: { wiki?: string; href?: string; text?: string }) {
     if (link.wiki != null) openWiki(link.wiki);
     else if (link.href && parseReference(link.href)) openReference(props.store, props.nav, link.href, link.text || "");
-    else if (link.href) openExternal(link.href);
+    else if (link.href) void attempt(() => openExternal(link.href!));
   }
 
   // The copy opens for editing, as on the web.

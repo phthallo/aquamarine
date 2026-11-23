@@ -58,6 +58,7 @@ describe("vault", () => {
     expect(pagePath({ title: "Dup" }, byId, used)).toBe("Dup.md");
     expect(pagePath({ title: "dup" }, byId, used)).toBe("dup (2).md");
     expect(pagePath({ title: ".." }, byId)).toBe("Untitled.md");
+    expect(pagePath({ title: ".env notes" }, byId)).toBe("-env notes.md");
     expect(pageMarkdown(pages[0])).toBe("---\ntags:\n  - travel\nupdated: 2026-11-01\n---\n# Plan\n");
     expect(pageMarkdown(pages[1])).toBe(pages[1].body);
     expect(taskLine(tasks[0])).toBe("- [ ] Buy milk #home ⏫ 📅 2026-11-04");
@@ -207,6 +208,20 @@ describe("vault", () => {
     store.pages.delete("p3");
     await vault.run();
     expect(fs.files.has("/v/A-B test-.md")).toBe(false);
+  });
+
+  // The read drops an index entry whose file is not in the folder before
+  // anything is written or removed by its path.
+  it("leaves alone a file outside the folder that the index names", async () => {
+    const { store, fs, vault } = await setup();
+    await vault.run();
+    const index = JSON.parse(fs.files.get("/v/.aquamarine/index.json"));
+    index.pages.p3.path = "../secret.md";
+    fs.files.set("/v/.aquamarine/index.json", JSON.stringify(index));
+    fs.files.set("/v/../secret.md", "not a note\n");
+    await new Vault(store, fs).run();
+    expect(fs.files.get("/v/../secret.md")).toBe("not a note\n");
+    expect(JSON.parse(fs.files.get("/v/.aquamarine/index.json")).pages.p3.path).toBe("A-B test-.md");
   });
 
   it("adopts a folder that already has notes without overwriting or moving them", async () => {

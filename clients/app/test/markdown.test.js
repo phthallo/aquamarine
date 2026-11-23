@@ -69,6 +69,25 @@ describe("markdown", () => {
     expect(render(src, { remoteImages: "keep" })).toContain("<img src=\"https://tracker.test/");
   });
 
+  it("removes HTML that loads from another server or restyles the page", () => {
+    for (const html of [
+      '<img src="data:image/png;base64,AA==" srcset="https://tracker.test/a.png 2x">',
+      '<video poster="https://tracker.test/a.png"></video>',
+      '<audio src="https://tracker.test/a.mp3"></audio>',
+      '<picture><source srcset="https://tracker.test/a.png"><img src="data:image/png;base64,AA=="></picture>',
+      '<input type="image" src="https://tracker.test/a.png">',
+      '<table background="https://tracker.test/a.png"><tr><td>x</td></tr></table>',
+      '<p style="background:url(https://tracker.test/a.png);position:fixed;inset:0">x</p>',
+      '<img src="/\\tracker.test/a.png">',
+      '<svg><image href="https://tracker.test/a.png"/></svg>'
+    ]) {
+      const out = render(html, { remoteImages: "drop" });
+      expect(out, html).not.toContain("tracker.test");
+      expect(out, html).not.toContain("style=");
+    }
+    expect(render("- [x] done")).toContain('<input type="checkbox" disabled="" checked="">');
+  });
+
   it("counts words and link targets without the frontmatter", () => {
     const source = "---\ntags: [a, b]\n---\nSee [[Trip to Lisbon#Day 1|the trip]] and ![[Packing list]].";
     expect(wordCount(source)).toBe(6);

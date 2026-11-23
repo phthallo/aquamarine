@@ -246,6 +246,9 @@ export class ExtensionHost extends EventTarget {
         const manifest = validateManifest(JSON.parse(await this.fs.readText(`${dir}/${entry.name}/manifest.json`)));
         const code = await this.fs.readText(`${dir}/${entry.name}/${manifest.main}`);
         if (code.length > CODE_LIMIT) throw new Error(`${manifest.main} is larger than ${CODE_LIMIT / 1024} KB`);
+        // A file dropped into the folder must not take over an installed
+        // extension's token and data.
+        if (this.installed.has(manifest.id)) throw new Error(`${manifest.name} is already installed. Remove that copy to load this one.`);
         this.installed.set(manifest.id, { manifest, code, source: "folder", official: false });
       } catch (e) {
         this.errors.set(entry.name, `${entry.name}: ${(e as Error).message}`);

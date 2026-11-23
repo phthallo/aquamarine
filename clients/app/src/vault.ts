@@ -50,10 +50,11 @@ interface SectionEntry { id?: string; name?: string; items?: string[] }
 
 const pathKey = (account: string) => `vault_path:${account}`;
 
-// A title of only dots would be "." or ".." on disk.
+// A title of only dots would be "." or ".." on disk. A leading dot would
+// make a hidden file, which the folder scan skips and then takes for deleted.
 export function fileName(title: string | null | undefined) {
   const name = (title || "").replace(/[\\/:*?"<>|]/g, "-").trim();
-  return /^\.*$/.test(name) ? "Untitled" : name;
+  return /^\.*$/.test(name) ? "Untitled" : name.replace(/^\./, "-");
 }
 
 // "Folder/Parent/Title.md", as the server's vault export names it. Sections

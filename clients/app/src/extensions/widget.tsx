@@ -6,7 +6,7 @@ import DOMPurify from "dompurify";
 import { useStore } from "../solid";
 import type { WidgetProps } from "../screens/widgets";
 import { hostFor } from "./host";
-import { openExternal } from "../platform";
+import { openExtensionUrl } from "./open_url";
 import { PAGE_ID, prepareHtml, suggestions } from "./enhance";
 import { connectFrame, type Frame } from "./frame_host";
 
@@ -49,7 +49,7 @@ export function ExtensionWidget(props: WidgetProps) {
       frame.el.setAttribute("title", "Extension widget");
       connectFrame(frame, {
         note: (id) => { if (PAGE_ID.test(id)) props.nav.go(`page/${id}`); },
-        url: (url) => openExternal(url),
+        url: (url) => openExtensionUrl(url),
         command: (name) => { hostFor(props.store)?.runCommand(parts()[1], name).catch((err) => setError(err.message)); },
         suggest: (kind, text, exclude) => suggestions(props.store, kind, text, exclude),
         height: (px) => { if (card && frame) frame.el.style.height = `${px}px`; }
