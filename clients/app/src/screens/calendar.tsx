@@ -703,7 +703,11 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     await parseNow();
     const a = attrs();
     if (existing) props.store.updateEvent(existing.id, a);
-    else props.options.onCreated?.("event", props.store.createEvent(a));
+    else {
+      // Outside the optional call, whose arguments are skipped without a callback.
+      const id = props.store.createEvent(a);
+      props.options.onCreated?.("event", id);
+    }
     props.onClose(true);
     return true;
   }

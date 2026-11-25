@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { taskEditor, type TaskEditorOptions } from "../src/screens/task_editor";
+import { eventEditor } from "../src/screens/calendar";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -178,5 +179,22 @@ describe("task editor", () => {
     button(ask, "Delete").click();
     expect(await closed).toBe(true);
     expect(store.tasks.has("t1")).toBe(false);
+  });
+});
+
+describe("event editor", () => {
+  it("creates the event when opened over a time range, as a drag on the calendar does", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const closed = eventEditor(store, { start: new Date("2026-11-20T10:00:00Z"), end: new Date("2026-11-20T11:30:00Z"), zone: "UTC" });
+    await vi.waitFor(() => expect(document.querySelector(".event-editor form")).not.toBeNull());
+    const dialog = document.querySelector<HTMLElement>(".event-editor")!;
+    type(q(dialog, "#event-title"), "Dentist");
+    submit(dialog);
+
+    expect(await closed).toBe(true);
+    await vi.waitFor(() => expect(request(server, "POST", "/calendar_events")).toBeDefined());
+    expect(request(server, "POST", "/calendar_events").body).toMatchObject({ title: "Dentist", starts_at: "2026-11-20T10:00:00.000Z", ends_at: "2026-11-20T11:30:00.000Z" });
   });
 });
