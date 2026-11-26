@@ -576,6 +576,8 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .routine-pill .icon { width: 24px; text-align: center; }
 .routine-pill .when { margin-left: auto; color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
 .event { display: flex; gap: 10px; padding: 4px 8px; margin: 0 -8px; min-height: 32px; align-items: center; font-size: 14px; }
+button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none; border-radius: var(--radius); color: inherit; font-family: inherit; text-align: left; cursor: pointer; }
+button.event:not(.block):hover { background: var(--surface-2); }
 .event .time { width: 58px; color: var(--ink-2); font-size: 13px; font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .event .bar { width: 3px; align-self: stretch; background: var(--accent); border-radius: 2px; }
 

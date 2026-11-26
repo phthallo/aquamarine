@@ -105,6 +105,25 @@ describe("today dashboard", () => {
     store.stop();
   });
 
+  it("opens the event editor from an event on the Schedule card", async () => {
+    const server = fakeServer({ tasks });
+    const event = { id: "e1", title: "Standup", starts_at: "2026-11-03T09:00:00Z", ends_at: "2026-11-03T09:30:00Z", all_day: false };
+    const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await server.fetch(input, init);
+      if (!/\/today$/.test(new URL(String((input as Request).url || input), "https://s").pathname)) return response;
+      return new Response(JSON.stringify({ ...(await response.json()), events: [event] }), { headers: { "content-type": "application/json" } });
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const screen = todayScreen(store, { openTab: vi.fn(), go: vi.fn(), open: vi.fn() } as unknown as Nav);
+    document.body.append(screen.el);
+    await wait();
+
+    card(screen.el, "Schedule").querySelector<HTMLButtonElement>("button.event")!.click();
+    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>(".event-editor input[type=text]")!.value).toBe("Standup"));
+    screen.dispose!();
+  });
+
   it("falls back to the default cards for a missing or malformed saved dashboard", () => {
     const kinds = (raw: unknown) => normalizeDashboard(raw).cards.map((c) => c.kind);
     expect(kinds(undefined)).toContain("summary");

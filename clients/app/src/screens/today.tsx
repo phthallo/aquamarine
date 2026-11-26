@@ -9,6 +9,8 @@ import { fmtDate, fmtMinutes, fmtSecondsShort, fmtTime, isoDate, parseTime } fro
 import { PendingTasks, pendingTasks } from "./ai_inline";
 import { TaskRow } from "./tasks";
 import { autoplanSheet } from "./autoplan";
+import { eventEditor } from "./calendar";
+import { openRecord } from "./open_reference";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { WIDGETS, widgetByKind, widgetTitle, pickRecord, type WidgetProps } from "./widgets";
 import { taskDay } from "../views/task_views";
@@ -248,11 +250,16 @@ function NextCard(props: CardProps) {
 
 function ScheduleCard(props: CardProps) {
   const store = useStore(props.store);
+  // As the calendar does: an extension's event opens its record.
+  function openEvent(e: CalendarEvent) {
+    if (e.extension_id && e.record_id) openRecord(props.store, props.nav, e.extension_id, e.record_id);
+    else eventEditor(props.store, { event: e }).then((changed) => { if (changed) props.store.refresh(); });
+  }
   // Events and scheduled tasks in one list, in time order.
   const timeline = () => {
     const d = props.day;
     const items: { at: string; row: JSX.Element }[] = [
-      ...(d.events || []).map((e) => ({ at: e.starts_at || "", row: <EventRow event={e} timeFormat={store().timeFormat} /> })),
+      ...(d.events || []).map((e) => ({ at: e.starts_at || "", row: <EventRow event={e} timeFormat={store().timeFormat} onOpen={() => openEvent(e)} /> })),
       ...(d.scheduled || []).map((t: Task) => ({ at: t.scheduled_at || "", row: <TaskRow store={props.store} task={t} showTime /> }))
     ];
     return items.sort((a, b) => a.at.localeCompare(b.at));
@@ -297,14 +304,14 @@ const OWN: Record<string, Component<CardProps>> = {
   summary: SummaryCard, next: NextCard, schedule: ScheduleCard, due: DueCard, overdue: OverdueCard, routines: RoutinesCard
 };
 
-function EventRow(props: { event: CalendarEvent; timeFormat: string }) {
+function EventRow(props: { event: CalendarEvent; timeFormat: string; onOpen: () => void }) {
   return (
-    <div class="event">
+    <button type="button" class="event" onClick={props.onOpen}>
       <span class="time">{props.event.all_day ? "All day" : fmtTime(props.event.starts_at, props.timeFormat)}</span>
       <span class="bar" />
-      <span>{props.event.title}</span>
+      <span>{props.event.title || "Untitled"}</span>
       <Show when={props.event.location}><span class="muted"> · {props.event.location}</span></Show>
-    </div>
+    </button>
   );
 }
 
