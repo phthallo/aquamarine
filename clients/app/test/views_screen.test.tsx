@@ -42,6 +42,18 @@ describe("views screen filters", () => {
     expect(viewsScreen(store, nav, "list").filter.tag).toBe("home");
   });
 
+  it("says when the filters match nothing and clears them from there", async () => {
+    const { store } = await setup();
+    const pane = viewsScreen(store, nav, "list", { scope: "local", filter: { text: "no such task" } });
+    document.body.append(pane.el);
+    expect(titles(pane.el)).toEqual([]);
+    const notice = pane.el.querySelector(".no-match")!;
+    expect(notice.textContent).toContain("No tasks match the filters.");
+    notice.querySelector("button")!.click();
+    expect(titles(pane.el)).toEqual(["Buy milk", "Write report"]);
+    expect(pane.el.querySelector(".no-match")).toBeNull();
+  });
+
   it("keeps a local filter to its own screen", async () => {
     const { store } = await setup();
     const main = viewsScreen(store, nav, "list");

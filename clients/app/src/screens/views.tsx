@@ -1,4 +1,5 @@
-import { createSignal, onCleanup, For, Show } from "solid-js";
+import { createMemo, createSignal, onCleanup, For, Show } from "solid-js";
+import { Button } from "~/ui/button";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -8,7 +9,7 @@ import { PendingTasks } from "./ai_inline";
 import { autoplanSheet } from "./autoplan";
 import { ProjectBar } from "./projects";
 import { VIEWS, isViewId, planMove, TaskView, type ViewId, type Patch } from "../views/task_views";
-import { normalizeFilter, filterActive, filterCount, filterTasks, tagNames, FilterBar, type TaskFilter } from "../views/task_filters";
+import { EMPTY_FILTER, normalizeFilter, filterActive, filterCount, filterTasks, tagNames, FilterBar, type TaskFilter } from "../views/task_filters";
 import { CalendarClock, ChevronDown, ListFilter, Plus } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 
@@ -89,6 +90,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
   props.ref?.({ get filter() { return filter(); }, get view() { return view(); } });
 
   const tasks = () => [...store().tasks.values()];
+  const shown = createMemo(() => filterTasks(tasks(), filter(), store().pref("timezone")));
   const projects = () => store().projectList;
   return (
     <>
@@ -121,9 +123,15 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
         <FilterBar filter={filter()} projects={projects()} tags={tagNames(tasks())} onChange={setFilter} />
       </Show>
       <PendingTasks store={props.store} bulkKey="tasks" where={(t) => !t.parent_id && filterTasks([t], filter(), store().pref("timezone")).length > 0} />
+      <Show when={filterActive(filter()) && tasks().length > 0 && shown().length === 0}>
+        <div class="empty no-match" role="status">
+          <span>No tasks match the filters.</span>
+          <Button size="sm" variant="outline" onClick={() => setFilter({ ...EMPTY_FILTER })}>Clear filters</Button>
+        </div>
+      </Show>
       <TaskView
         view={view()}
-        tasks={filterTasks(tasks(), filter(), store().pref("timezone"))}
+        tasks={shown()}
         today={store().today?.date}
         timezone={store().pref("timezone")}
         anchor={anchor()}
