@@ -63,7 +63,7 @@ export function fakeServer(options = {}) {
     state.requests.push({ method, path, query: u.search, body, headers: init.headers });
     if (state.hold) await state.hold;
     if (state.down) throw new TypeError("fetch failed");
-    if (state.refuse && method !== "GET") return json({ error: "Title is too long" }, 422);
+    if (state.refuse && method !== "GET") return json({ error: "Title is too long" }, state.refuse === true ? 422 : state.refuse);
     if (state.unauthorized) return json({ error: "Sign in again" }, 401);
 
     if (path === "/server") return json({ name: "Aquamarine", sign_in: state.signIn });

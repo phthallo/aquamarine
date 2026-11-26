@@ -853,7 +853,9 @@ export class Store extends EventTarget {
         const refusal = e.status === 409 && entry.kind === "page.archive"
           ? new ApiError(409, "Not moved to trash: this page was published from another device.") : e;
         this.fail(refusal);
-        if (e.unreachable || e.unauthenticated) {
+        // A timeout or a rate limit says nothing about the write itself: it
+        // stays queued for the next sync.
+        if (e.unreachable || e.unauthenticated || [408, 425, 429].includes(e.status)) {
           this.changed();
           return;
         }

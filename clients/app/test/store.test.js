@@ -534,6 +534,21 @@ describe("outbox", () => {
     expect(store.error).toBe("Title is too long");
   });
 
+  it("keeps a write queued when the server answers with a rate limit", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    server.state.refuse = 429;
+    await store.updateTask("t1", { title: "Buy oat milk" });
+    await store.flush();
+    expect(store.pending).toBe(1);
+    expect(store.tasks.get("t1").title).toBe("Buy oat milk");
+
+    server.state.refuse = false;
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(server.state.tasks.find((t) => t.id === "t1").title).toBe("Buy oat milk");
+  });
+
   it("keeps a page out of the trash when it was published from another device before the trash flushed", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
