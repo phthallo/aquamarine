@@ -851,14 +851,21 @@ export class Store extends EventTarget {
           return;
         }
         this.dispatchEvent(new CustomEvent(refusal.data?.locked ? "refused-locked" : "refused", { detail: refusal.message }));
-        this.outbox.shift();
+        this.dequeue(entry);
         await this.revert(entry);
         continue;
       }
-      this.outbox.shift();
+      this.dequeue(entry);
       this.snapshot();
       this.changed();
     }
+  }
+
+  // Removes the entry that was sent. Deleting a record while its write is in
+  // flight already took it out of the queue, so the first entry may be another.
+  private dequeue(entry: Entry) {
+    const at = this.outbox.indexOf(entry);
+    if (at >= 0) this.outbox.splice(at, 1);
   }
 
   // The server refused the write: the local record goes back to the
