@@ -1831,7 +1831,7 @@ fn answer_blocks(env: &Env) -> Outcome {
             .map(|m| m["role"].as_str().unwrap_or_default())
             .collect();
         if roles != ["user", "assistant", "tool", "assistant"]
-            || messages[messages.len() - 2]["content"] != json!("")
+            || messages[messages.len() - 2]["content"] != json!("One thing next week.")
             || messages[messages.len() - 3]["tool_call_id"] != json!("call_next")
         {
             return Err(format!(

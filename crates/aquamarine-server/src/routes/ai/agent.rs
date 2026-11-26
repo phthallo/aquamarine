@@ -314,21 +314,26 @@ async fn drive(
     for _ in 0..if light { LIGHT_TURNS } else { MAX_TURNS } {
         let definitions = tools.definitions();
         let turn = turn(&provider, &system, transcript, &definitions).await?;
-        transcript.push(turn.message.clone());
         if turn.calls.is_empty() {
-            let mut reply = if params::blank(&turn.text) {
-                said
-            } else {
-                turn.text
-            };
+            // Anthropic refuses an empty assistant message when the next
+            // reply sends the transcript back, so an empty last turn is
+            // stored with the reply written earlier.
+            let empty = params::blank(&turn.text);
+            if !empty {
+                transcript.push(turn.message);
+            } else if !params::blank(&said) {
+                transcript.push(json!({ "role": "assistant", "content": said }));
+            }
+            let mut reply = if empty { said } else { turn.text };
             if turn.truncated {
                 reply.push_str("\n\n(The reply was cut off at the length limit.)");
             }
             if params::blank(&reply) {
-                break;
+                return Ok(("The model sent an empty answer. Try again.".into(), None));
             }
             return Ok((reply, None));
         }
+        transcript.push(turn.message.clone());
         if turn.calls.iter().all(|c| blocks::is_display(&c.name)) && !params::blank(&turn.text) {
             said = turn.text.clone();
         }
