@@ -11,14 +11,6 @@
 //! - Pages and calendar events carry their text either plain or as a
 //!   [`Sealed`](crate::sealed::Sealed) value, never both: see
 //!   [`pages::PageContent`] and [`calendar::EventContent`].
-//!
-//! Each module also adds [`Store`](crate::store::Store) methods for its
-//! endpoints that the store does not already call through its outbox and
-//! sync, built on [`Store::request`](crate::store::Store::request).
-//! Records they answer are not put in the store, except pages; a call that
-//! changes records the store keeps (autoplan, routine runs, AI actions)
-//! reaches the store through the change feed on the next
-//! [`Store::sync`](crate::store::Store::sync).
 pub mod ai;
 pub mod calendar;
 pub mod changes;
@@ -82,16 +74,6 @@ pub struct Tag {
 /// `{}`: the body of a POST that sends nothing.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Empty {}
-
-pub(crate) const NO_BODY: Option<&Empty> = None;
-
-/// The query pairs whose value is set.
-pub(crate) fn optional<'a>(pairs: &[(&'a str, Option<&'a str>)]) -> Vec<(&'a str, &'a str)> {
-    pairs
-        .iter()
-        .filter_map(|(name, value)| value.map(|v| (*name, v)))
-        .collect()
-}
 
 // For `Option<Option<T>>` request fields: a present null reads as
 // `Some(None)`, where serde alone would read `None`.

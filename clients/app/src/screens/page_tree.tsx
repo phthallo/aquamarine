@@ -19,10 +19,9 @@ import {
 const OPEN_KEY = "aquamarine.page-tree.open";
 
 // Renames note `page` and rewrites [[Old title]] in the notes whose links
-// went to it, as aquamarine-core's links::rename_note does. Links by an
-// alias still go to the note and are left alone. Returns how many notes
-// linking the old title were not rewritten: locked or not loadable, or
-// every one when the new title cannot be linked.
+// went to it. Links by an alias still go to the note and are left alone.
+// Returns how many notes linking the old title were not rewritten: locked
+// or not loadable, or every one when the new title cannot be linked.
 async function renameNote(store: Store, page: Page, title: string) {
   const old = page.title;
   const key = old.trim().toLowerCase();

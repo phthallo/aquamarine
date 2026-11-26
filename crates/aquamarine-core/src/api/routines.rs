@@ -1,8 +1,7 @@
 //! /routines and /routines/:id/runs.
 use serde::{Deserialize, Serialize};
 
-use super::{Empty, NO_BODY, nullable};
-use crate::store::{ApiError, Clock, Keys, Method, Storage, Store, Transport, is_local};
+use super::nullable;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Routine {
@@ -118,90 +117,6 @@ pub struct StepInput {
     pub page_id: Option<Option<String>>,
     #[serde(rename = "_destroy", default, skip_serializing_if = "Option::is_none")]
     pub destroy: Option<bool>,
-}
-
-// Routine writes go through the outbox; runs do not, as a run only makes
-// sense with the server.
-impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
-    /// `GET /routines/:id`: the routine with its running run's id.
-    pub async fn routine_detail(&self, id: &str) -> Result<RoutineDetail, ApiError> {
-        let path = format!("/routines/{}", self.server_id(id));
-        self.request(Method::Get, &path, &[], NO_BODY).await
-    }
-
-    /// The routine's run in progress, on any device, or else a new run
-    /// with its first step started (routine-runs.md "Starting"). A
-    /// routine the server has not taken yet cannot run.
-    pub async fn open_run(&self, routine_id: &str) -> Result<RoutineRun, ApiError> {
-        if is_local(&self.server_id(routine_id)) {
-            return Err(ApiError {
-                status: 0,
-                message: "This routine has not reached the server yet.".into(),
-            });
-        }
-        match self.routine_detail(routine_id).await?.running_run_id {
-            Some(run_id) => self.routine_run(routine_id, &run_id).await,
-            None => self.start_run(routine_id, &StartRun::default()).await,
-        }
-    }
-
-    pub async fn start_run(
-        &self,
-        routine_id: &str,
-        start: &StartRun,
-    ) -> Result<RoutineRun, ApiError> {
-        let path = format!("/routines/{}/runs", self.server_id(routine_id));
-        self.request(Method::Post, &path, &[], Some(start)).await
-    }
-
-    pub async fn routine_run(
-        &self,
-        routine_id: &str,
-        run_id: &str,
-    ) -> Result<RoutineRun, ApiError> {
-        let path = format!("/routines/{}/runs/{run_id}", self.server_id(routine_id));
-        self.request(Method::Get, &path, &[], NO_BODY).await
-    }
-
-    /// Ends the current step with `advance.outcome` and starts the next.
-    pub async fn advance_run(
-        &self,
-        routine_id: &str,
-        run_id: &str,
-        advance: &Advance,
-    ) -> Result<RoutineRun, ApiError> {
-        self.run_action(routine_id, run_id, "advance", Some(advance))
-            .await
-    }
-
-    /// Moves the current step to the end of the run.
-    pub async fn defer_run(&self, routine_id: &str, run_id: &str) -> Result<RoutineRun, ApiError> {
-        self.run_action(routine_id, run_id, "defer", Some(&Empty {}))
-            .await
-    }
-
-    pub async fn abandon_run(
-        &self,
-        routine_id: &str,
-        run_id: &str,
-    ) -> Result<RoutineRun, ApiError> {
-        self.run_action(routine_id, run_id, "abandon", Some(&Empty {}))
-            .await
-    }
-
-    async fn run_action<B: Serialize>(
-        &self,
-        routine_id: &str,
-        run_id: &str,
-        action: &str,
-        body: Option<&B>,
-    ) -> Result<RoutineRun, ApiError> {
-        let path = format!(
-            "/routines/{}/runs/{run_id}/{action}",
-            self.server_id(routine_id)
-        );
-        self.request(Method::Post, &path, &[], body).await
-    }
 }
 
 /// A run of a routine.

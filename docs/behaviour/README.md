@@ -133,7 +133,7 @@ Verified against Aquamarine commit `<sha>`.
 | Layout of tabs and panes | `clients/app/src/layout.ts`, `screens/workspace.tsx`, `screens/widgets.tsx` |
 | Editor and Markdown | `clients/app/src/editor/`, `screens/page_editors.tsx`, `screens/pages.tsx` |
 | Workspace folder | `clients/app/src/vault.ts` |
-| Preferences and their defaults | `clients/app/src/preference_fields.js`, `crates/aquamarine-core/src/preferences.rs`, `crates/aquamarine-server/src/preferences.rs` |
+| Preferences and their defaults | `clients/app/src/preference_fields.js`, `crates/aquamarine-server/src/preferences.rs` |
 | Shortcuts | [kit spec §5](../rewrite/kit-spec.md) |
 | Server rules | `crates/aquamarine-server/src/routes/`, `crates/aquamarine-contract/tests/cases/` |
 | Encryption | [privacy model](../privacy-model.md), `clients/app/src/collection_crypto.ts`, `clients/app/src-tauri/src/keys/` |

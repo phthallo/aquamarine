@@ -1,111 +1,13 @@
 //! The signed-in workspace: /me, /onboarding, /today, /search and /report.
-use std::collections::HashSet;
-
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::calendar::CalendarEvent;
-use super::pages::{FoundPage, FoundTitle};
+use super::pages::FoundPage;
 use super::projects::Project;
 use super::routines::Routine;
 use super::tasks::Task;
-use super::{AccountRef, NO_BODY, optional};
-use crate::store::{
-    ApiError, Clock, Encryption, Keys, Method, NotePage, Storage, Store, Transport,
-};
-
-impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
-    /// `GET /today`, for `date` or today; sealed events come opened.
-    pub async fn today(&self, date: Option<&str>) -> Result<Today, ApiError> {
-        let query = optional(&[("date", date)]);
-        let mut today: Today = self.request(Method::Get, "/today", &query, NO_BODY).await?;
-        today.events = self.open_events(today.events);
-        Ok(today)
-    }
-
-    /// `GET /search?q=`; sealed page titles come opened. While the
-    /// workspace encrypts its notes the server cannot read their text, so
-    /// the notes this device holds open that match are added.
-    pub async fn search(&self, q: &str) -> Result<Search, ApiError> {
-        let mut found: Search = self
-            .request(Method::Get, "/search", &[("q", q)], NO_BODY)
-            .await?;
-        found.pages = found
-            .pages
-            .into_iter()
-            .map(|p| self.open_found(p))
-            .collect();
-        if !matches!(self.page_encryption(), Encryption::Plain) {
-            let known: HashSet<String> = found.pages.iter().map(|p| p.fields.id.clone()).collect();
-            let here = self.search_here(q).pages;
-            found
-                .pages
-                .extend(here.into_iter().filter(|p| !known.contains(&p.fields.id)));
-        }
-        Ok(found)
-    }
-
-    /// What `GET /search` answers, from the records on this device: notes
-    /// by title and body, newest first; tasks by title and notes; projects
-    /// and routines by name. Archived notes, projects and routines are left
-    /// out. The match ignores case; an empty query matches nothing.
-    pub fn search_here(&self, q: &str) -> Search {
-        let needle = q.trim().to_lowercase();
-        let hit = |text: Option<&str>| {
-            !needle.is_empty() && text.is_some_and(|t| t.to_lowercase().contains(&needle))
-        };
-        let mut pages: Vec<NotePage> = self
-            .pages()
-            .into_iter()
-            .filter(|p| p.is_note() && p.fields.archived_at.is_none())
-            .filter(|p| hit(p.title()) || hit(p.body()))
-            .collect();
-        pages.sort_by(|a, b| b.fields.updated_at.cmp(&a.fields.updated_at));
-        Search {
-            query: q.trim().to_string(),
-            pages: pages
-                .into_iter()
-                .map(|p| FoundPage {
-                    title: FoundTitle::Plain(p.title().unwrap_or_default().to_string()),
-                    fields: p.fields,
-                })
-                .collect(),
-            tasks: self
-                .tasks()
-                .into_iter()
-                .filter(|t| hit(Some(&t.title)) || hit(Some(&t.notes)))
-                .collect(),
-            projects: self
-                .projects()
-                .into_iter()
-                .filter(|p| p.archived_at.is_none() && hit(Some(&p.name)))
-                .collect(),
-            routines: self
-                .routines()
-                .into_iter()
-                .filter(|r| r.archived_at.is_none() && hit(Some(&r.name)))
-                .collect(),
-        }
-    }
-
-    /// `GET /report`: the week holding `date`, or this week.
-    pub async fn week_report(&self, date: Option<&str>) -> Result<Report, ApiError> {
-        let query = optional(&[("date", date)]);
-        self.request(Method::Get, "/report", &query, NO_BODY).await
-    }
-
-    pub async fn onboarding(&self) -> Result<Onboarding, ApiError> {
-        self.request(Method::Get, "/onboarding", &[], NO_BODY).await
-    }
-
-    pub async fn update_onboarding(
-        &self,
-        update: &OnboardingUpdate,
-    ) -> Result<Onboarding, ApiError> {
-        self.request(Method::Patch, "/onboarding", &[], Some(update))
-            .await
-    }
-}
+use super::AccountRef;
 
 /// `GET /me` and `PATCH /me`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
