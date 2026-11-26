@@ -162,7 +162,7 @@ export function PageTree(props: TreeProps) {
     if (!options) return;
     attempt(async () => {
       await props.store.archivePage(p.id, options);
-      note(isNote(p) ? `Deleted ${p.title || "Untitled"}. Restore it from Archived on Pages.` : `Deleted ${p.title}. Its contents moved up a level.`);
+      note(isNote(p) ? `Archived ${p.title || "Untitled"}. Restore it from Archived on Pages.` : `Deleted ${p.title}. Its contents moved up a level.`);
     });
   }
 
@@ -246,7 +246,7 @@ export function PageTree(props: TreeProps) {
           </ContextMenuSub>
         </Show>
         <ContextMenuSeparator />
-        <ContextMenuItem class="danger" onSelect={() => remove(p.page)}><Trash2 size={14} />Delete</ContextMenuItem>
+        <ContextMenuItem class="danger" onSelect={() => remove(p.page)}><Trash2 size={14} />{isNote(p.page) ? "Archive" : "Delete"}</ContextMenuItem>
       </ContextMenuContent>
     );
   }

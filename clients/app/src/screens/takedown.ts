@@ -14,7 +14,7 @@ export function shortList(items: string[], max = 3) {
   return `${items.slice(0, max).join(", ")} and ${items.length - max} more`;
 }
 
-// Asks before trashing a published page, which takes it offline. Resolves
+// Asks before archiving a published page, which takes it offline. Resolves
 // to the options for `store.archivePage`, or null when the user backs out.
 export async function confirmArchive(store: Store, page: Page): Promise<{ confirmTakedown: boolean } | null> {
   if (!page.publication?.live) return { confirmTakedown: false };
@@ -24,8 +24,8 @@ export async function confirmArchive(store: Store, page: Page): Promise<{ confir
     linkers.length ? `Links to it from ${shortList(linkers)} turn grey.` : "",
     "Restoring it from Archived puts it back online."
   ];
-  const ok = await confirm(`Delete “${page.title || "Untitled"}” and unpublish it?`, {
-    body: lines.filter(Boolean).join(" "), action: "Delete and unpublish", danger: true
+  const ok = await confirm(`Archive “${page.title || "Untitled"}” and unpublish it?`, {
+    body: lines.filter(Boolean).join(" "), action: "Archive and unpublish", danger: true
   });
   return ok ? { confirmTakedown: true } : null;
 }

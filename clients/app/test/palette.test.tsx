@@ -121,9 +121,9 @@ describe("command palette", () => {
     await openPage("p1");
     await run("archive page");
     const dialog = document.querySelector<HTMLElement>(".confirm")!;
-    expect(dialog.textContent).toContain("Delete “Home” and unpublish it?");
+    expect(dialog.textContent).toContain("Archive “Home” and unpublish it?");
     expect(store.pages.get("p1")!.archived_at).toBeFalsy();
-    fireEvent.click([...dialog.querySelectorAll("button")].find((b) => b.textContent === "Delete and unpublish")!);
+    fireEvent.click([...dialog.querySelectorAll("button")].find((b) => b.textContent === "Archive and unpublish")!);
     await wait(50);
     expect(store.pages.get("p1")!.archived_at).toBeTruthy();
     expect(location.hash).toBe("#/pages");

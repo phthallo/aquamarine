@@ -849,9 +849,9 @@ export class Store extends EventTarget {
           await this.api.sealing?.reload().catch(() => {});
           continue;
         }
-        // Published from another device after this one queued the trash.
+        // Published from another device after this one queued the archive.
         const refusal = e.status === 409 && entry.kind === "page.archive"
-          ? new ApiError(409, "Not moved to trash: this page was published from another device.") : e;
+          ? new ApiError(409, "Not archived: this page was published from another device.") : e;
         this.fail(refusal);
         // A timeout or a rate limit says nothing about the write itself: it
         // stays queued for the next sync.

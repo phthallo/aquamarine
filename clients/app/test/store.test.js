@@ -562,7 +562,7 @@ describe("outbox", () => {
     await store.sync();
     expect(store.pending).toBe(0);
     expect(store.pages.get("p1").archived_at).toBeFalsy();
-    expect(refusals).toEqual(["Not moved to trash: this page was published from another device."]);
+    expect(refusals).toEqual(["Not archived: this page was published from another device."]);
 
     await store.archivePage("p1", { confirmTakedown: true });
     await store.flush();
