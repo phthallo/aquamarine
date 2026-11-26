@@ -2,18 +2,18 @@
 
 ## Summary
 
-Ask answers a question from the user's notes. On the Search screen the user types a question and presses Enter; the server picks the most relevant pages, sends their text to Anthropic with the workspace's own key, and the answer appears with the pages it came from. Ask is off by default and set up in [ask key](../settings/ask-key.md). It is separate from the AI bar ([ai bar](../ai/ai-bar.md)).
+Ask answers a question from the user's notes. On the Search screen the user types a question and presses the Ask button, or Enter when the text has no results; the server picks the most relevant pages, sends their text to Anthropic with the workspace's own key, and the answer appears with the pages it came from. Ask is off by default and set up in [ask key](../settings/ask-key.md). It is separate from the AI bar ([ai bar](../ai/ai-bar.md)).
 
 ## The simple case
 
-The owner has turned Ask on and saved a key. The user types "what did we decide about pricing?" in Search and presses Enter. The box shows "Asking". After a few seconds a formatted answer appears, with a "From" list of the pages it used.
+The owner has turned Ask on and saved a key. The user types "what did we decide about pricing?" in Search and presses the Ask button. The button shows "Asking". After a few seconds a formatted answer appears, with a "From" list of the pages it used.
 
 ## The interaction, event by event
 
 ```mermaid
 stateDiagram-v2
     [*] --> Box
-    Box --> Asking: Enter with text
+    Box --> Asking: Ask button, or Enter with no results
     Asking --> Answer: server answers
     Asking --> NotSetUp: server refuses with 403
     Asking --> Failed: error or unreachable
@@ -23,7 +23,7 @@ stateDiagram-v2
 
 ### Starting
 
-Pressing Enter in the Search box with text asks. The same question is not searched. Ask needs the server: offline the button is labelled "Asking needs the server" and nothing is sent. Not confirmed how Enter behaves offline.
+Pressing the Ask button with text asks. Pressing Enter asks only when the text has no results; otherwise Enter opens the first result ([search](search.md)). If Enter is pressed while results are loading, it acts when they arrive. Ask needs the server: offline the button is labelled "Asking needs the server" and nothing is sent. Not confirmed how Enter behaves offline.
 
 ### Ending at once
 
@@ -39,7 +39,7 @@ The server chooses at most 8 pages, ranked by full-text match to the question, a
 
 ### Finishing
 
-The answer shows as formatted text. It is markdown, cleaned of unsafe HTML before display. Under "From" the pages used are listed; clicking one opens it as in [search](search.md).
+The answer shows as formatted text above the search results, which stay visible under it. It is markdown, cleaned of unsafe HTML before display. Under "From" the pages used are listed; clicking one opens it as in [search](search.md).
 
 When the account has not turned Ask on or has no key, the server answers 403 and the screen says "Ask is not set up for this workspace. Add a model key under Settings, Ask." A person can ask at most 20 questions a minute; past that the server answers 429 and the screen shows "Too many questions. Try again in a minute." Other errors show the server's message in place of the answer. The question and answer are not kept; leaving the screen loses them.
 
