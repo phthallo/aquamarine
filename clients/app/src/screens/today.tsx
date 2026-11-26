@@ -20,6 +20,7 @@ import {
   type Card, type Dashboard
 } from "../today_dashboard";
 import { attempt } from "../notify";
+import { confirm } from "./confirm";
 
 export function Section(props: { title: string; count?: number; children: JSX.Element }) {
   return (
@@ -55,7 +56,10 @@ export function Today(props: { store: Store; nav: Nav }) {
   const [editing, setEditing] = createSignal(false);
   const [adding, setAdding] = createSignal(false);
 
-  const update = (f: (d: Dashboard) => Dashboard) => props.store.updatePreferences({ today_dashboard: f(dashboard()) });
+  const update = (f: (d: Dashboard) => Dashboard) => attempt(() => props.store.updatePreferences({ today_dashboard: f(dashboard()) }));
+  async function reset() {
+    if (await confirm("Reset Today to the default cards?", { action: "Reset", danger: true })) update(defaultDashboard);
+  }
 
   let board: HTMLDivElement | undefined;
   async function showWeek() {
@@ -75,7 +79,7 @@ export function Today(props: { store: Store; nav: Nav }) {
       <header>
         <h1>Today</h1><span class="sub">{fmtDate(date())}</span>
         <OverflowMenu actions={editing() ? [
-          { label: "Reset", icon: RotateCcw, run: () => update(defaultDashboard) },
+          { label: "Reset", icon: RotateCcw, run: reset },
           { label: "Add card", icon: Plus, collapse: "never", expanded: adding(), run: () => setAdding(!adding()) },
           { label: "Done", icon: Check, collapse: "never", primary: true, run: () => { setEditing(false); setAdding(false); } }
         ] : [
