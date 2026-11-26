@@ -420,7 +420,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
       <Dialog open={sourcesOpen()} onOpenChange={setSourcesOpen}>
         <DialogContent>
           <DialogTitle>Calendars</DialogTitle>
-          <CalendarSources store={props.store} onSynced={reload} />
+          <CalendarSources store={props.store} onSynced={reload} onLeave={() => setSourcesOpen(false)} />
         </DialogContent>
       </Dialog>
       <Show when={plan()}>{(p) => (
