@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button, buttonVariants } from "~/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { attempt } from "../notify";
+import { fmtMinutes } from "../format";
 import { confirm, unsavedGuard } from "./confirm";
 import { EditorRow, Field, TagsField, CategoryField, LocationField, PageLinkField, linkedPage, splitTags } from "./shared_fields";
 import { CalendarDays, CalendarX2, Check, Clock, Ellipsis, FileText, Flag, Folder, Link2, ListChecks, MapPin, Pause, Play, Plus, Repeat, RotateCcw, Shapes, Tag, Timer, Trash2, X } from "lucide-solid";
@@ -21,11 +22,6 @@ const DURATIONS = [15, 30, 45, 60, 90, 120, 180, 240];
 // The preset lengths, plus the task's own when it is none of them.
 function durationChoices(current: number): number[] {
   return current > 0 && !DURATIONS.includes(current) ? [...DURATIONS, current].sort((a, b) => a - b) : DURATIONS;
-}
-
-function fmtMinutes(m: number): string {
-  if (m < 60) return `${m} min`;
-  return m % 60 ? `${Math.floor(m / 60)} hr ${m % 60} min` : `${m / 60} hr`;
 }
 
 export interface TaskEditorOptions {
