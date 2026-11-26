@@ -7,7 +7,7 @@ A task can be dragged and dropped to change one thing about it: its day, project
 - **Cards in the task views** ([task views](task-views.md)) use the browser's own drag. A card is dragged by pressing on it and moving.
 - **Task rows and calendar blocks** (in Today, search results, tag screens, task widgets and the calendar) use the app's pointer drag, which starts after 5 px of movement ([actions and input](../foundations/actions-and-input.md#becoming-extended)).
 
-Both kinds can be dropped on the same places outside the task views: the sidebar's Today entry, the project row's "Inbox" and project chips, a calendar day column, and the edge of a pane. Tasks cannot be reordered by drag: no list or column has a place to drop a task between two others.
+Both kinds can be dropped on the same places outside the task views: the sidebar's Today entry and, when shown, its Inbox link, the project row's "Inbox" and project chips, a calendar day column, and the edge of a pane. Tasks cannot be reordered by drag: no list or column has a place to drop a task between two others.
 
 ## The simple case
 
@@ -59,7 +59,7 @@ Releasing over a place that accepts the task makes the change, saves it on this 
 | Planner day or Calendar view day | Moves the task to that day. A task with a scheduled time keeps its clock time (in the workspace time zone) and the due date moves too if it had one. A task without a scheduled time gets that due date. |
 | Matrix cell | Sets the priority and day for the cell: "Important" cells raise the priority to at least medium, other cells lower it to at most low. "Urgent" cells move the task to today if its day is later than two days from today. Cells that are not urgent move an urgent task to a week from today. |
 | Sidebar "Today" entry | A task without a scheduled time is due today. A scheduled task moves to today at the same clock time. |
-| Project row, "Inbox" chip | A scheduled task is unscheduled and returns to the inbox; its due date stays. An unscheduled task is unchanged ([inbox](inbox.md)). |
+| Project row, "Inbox" chip, sidebar "Inbox" link | A scheduled task is unscheduled and returns to the inbox; its due date stays. An unscheduled task is unchanged ([inbox](inbox.md)). |
 | Project row, a project chip | Sets the project, unless it is that project already ([projects](projects.md)). |
 | Calendar day column | Schedules the task at the quarter-hour slot under the pointer, keeping its length. The slot shows as a time range while hovering ([calendar events](../calendar/calendar-events.md)). |
 | Edge or middle of a pane | Adds a task widget showing that task ([panes and widgets](../shell/panes-and-widgets.md)). Nothing about the task changes. |
