@@ -192,8 +192,8 @@ struct Parsed {
     title: String,
 }
 
-/// `CaptureParser#parse`. A clock time Ruby's `Time.utc` refuses, or a
-/// weekday its `downcase` does not name, raises there, so it is a 500 here.
+/// `CaptureParser#parse`. A weekday Ruby's `downcase` does not name raises
+/// there, so it is a 500 here.
 fn parse_line(
     line: &str,
     today: NaiveDate,
@@ -229,21 +229,34 @@ fn parse_line(
         let hour = number(&c[1]) % 12;
         let pm = c[3].eq_ignore_ascii_case("pm");
         let minute = c.get(2).map_or(0, |m| number(m.as_str()));
+        if minute > 59 {
+            return Ok(false);
+        }
         clock = Some((if pm { hour + 12 } else { hour }, minute));
         Ok(true)
     })?;
+    // "at 25:00" is not a time: it stays in the title and schedules nothing.
     let title = remove(&title, &p.clock, |c| {
-        clock = Some((number(&c[1]), number(&c[2])));
-        Ok(true)
+        let (hour, minute) = (number(&c[1]), number(&c[2]));
+        let valid = matches!((hour, minute), (24, 0) | (0..=23, 0..=59));
+        if valid {
+            clock = Some((hour, minute));
+        }
+        Ok(valid)
     })?;
-    let title = remove(&title, &p.minutes, |c| {
-        r.duration_minutes = Some(number(&c[1]).into());
-        Ok(true)
-    })?;
+    // A length a task cannot have ("48 hours") stays in the title, so the
+    // capture is not refused for it.
+    let mut length = |minutes: i64| -> Result<bool, ApiError> {
+        let valid = (1..=1440).contains(&minutes);
+        if valid {
+            r.duration_minutes = Some(minutes);
+        }
+        Ok(valid)
+    };
+    let title = remove(&title, &p.minutes, |c| length(number(&c[1]).into()))?;
     let title = remove(&title, &p.hours, |c| {
         let hours: f64 = c[1].parse().unwrap_or(0.0);
-        r.duration_minutes = Some((hours * 60.0).round() as i64);
-        Ok(true)
+        length((hours * 60.0).round() as i64)
     })?;
     let title = remove(&title, &p.priority_word, |c| {
         r.priority = match c[1].to_lowercase().as_str() {
@@ -578,7 +591,10 @@ mod tests {
         );
         assert_eq!(parsed("Lunch 12am").scheduled_at, at(2026, 11, 3, 0, 0));
         assert_eq!(parsed("Late at 24:00").scheduled_at, at(2026, 11, 4, 0, 0));
-        assert!(parse_line("Late at 24:30", TUESDAY, Tz::UTC, &[]).is_err());
+        for line in ["Late at 24:30", "Late at 25:00", "Late at 9:75"] {
+            let r = parsed(line);
+            assert_eq!((r.title.as_str(), r.scheduled_at), (line, None));
+        }
     }
 
     #[test]
@@ -625,6 +641,10 @@ mod tests {
         let r = parsed("Deep work 1.5h");
         assert_eq!(r.duration_minutes, Some(90));
         assert_eq!(r.title, "Deep work");
+        for line in ["Renovate kitchen 48 hours", "Wait 0 min", "Flight 30h"] {
+            let r = parsed(line);
+            assert_eq!((r.title.as_str(), r.duration_minutes), (line, None));
+        }
         assert_eq!(parsed("tomorrow").title, "tomorrow");
     }
 

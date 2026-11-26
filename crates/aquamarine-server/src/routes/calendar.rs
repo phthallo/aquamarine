@@ -307,6 +307,16 @@ impl Event {
         {
             errors.push("Record is invalid".to_string());
         }
+        // A value that did not parse was assigned as none.
+        if self.starts_at.is_none() {
+            errors.push("Starts at is missing or not a time".to_string());
+        }
+        if self.ends_at.is_none() {
+            errors.push("Ends at is missing or not a time".to_string());
+        }
+        if self.all_day.is_none() {
+            errors.push("All day must be true or false".to_string());
+        }
         if let (Some(starts), Some(ends)) = (self.starts_at, self.ends_at)
             && ends <= starts
         {

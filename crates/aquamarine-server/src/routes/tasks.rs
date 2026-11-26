@@ -364,11 +364,23 @@ impl Stored {
             f.duration_minutes = params::integer(v);
             self.duration_input = Some(v.clone());
         }
+        // A blank value clears the date; one that does not parse is refused,
+        // so a mistyped date cannot remove the stored one.
         if let Some(v) = params.scalar("due_on") {
-            f.due_on = v.as_str().and_then(time::parse_date);
+            f.due_on = match v.as_str().and_then(time::parse_date) {
+                None if params::present(v) => {
+                    return Err(params::invalid(&["Due on is not a date".into()]));
+                }
+                date => date,
+            };
         }
         if let Some(v) = params.scalar("scheduled_at") {
-            f.scheduled_at = v.as_str().and_then(|s| time::parse_time(s, ws.zone));
+            f.scheduled_at = match v.as_str().and_then(|s| time::parse_time(s, ws.zone)) {
+                None if params::present(v) => {
+                    return Err(params::invalid(&["Scheduled at is not a time".into()]));
+                }
+                at => at,
+            };
         }
         if let Some(v) = params.scalar("recurrence") {
             f.recurrence = if params::present(v) {
@@ -879,10 +891,9 @@ async fn index(
         }),
         _ => None,
     };
-    // `Date.parse` raising is not rescued in Rails, so a bad date is a 500.
     let range = if params.present("date") {
         let date = time::parse_date(&params.text("date"))
-            .ok_or_else(|| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error"))?;
+            .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "date must be YYYY-MM-DD"))?;
         Some(day_range(date, ws.zone))
     } else {
         None
@@ -1073,7 +1084,7 @@ async fn reorder(
     let ws = Ws::of(&ctx);
     let mut ids = id_list(params.get("ids"));
     ids.truncate(500);
-    // `params[:board_column].to_i`, which raises for a boolean or a list.
+    // A boolean or a list is not a column; it is refused below.
     let column = params
         .has("board_column")
         .then(|| match params.get("board_column") {
@@ -1096,10 +1107,7 @@ async fn reorder(
     let found = rows(&found)?;
     let column = match column {
         Some(None) if !found.is_empty() => {
-            return Err(ApiError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "internal error",
-            ));
+            return Err(params::invalid(&["Board column is not a number".into()]));
         }
         Some(c) => c,
         None => None,

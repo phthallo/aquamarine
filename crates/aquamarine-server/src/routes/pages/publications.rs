@@ -422,7 +422,11 @@ impl Publication {
         }
         if let Some(value) = params.scalar("expires_at") {
             self.row.expires_at = match value {
-                Value::String(text) if !params::blank(text) => time::parse_time(text, zone),
+                // Refused, not dropped: the page would stay public for good.
+                Value::String(text) if !params::blank(text) => Some(
+                    time::parse_time(text, zone)
+                        .ok_or_else(|| params::invalid(&["Expires at is not a time".into()]))?,
+                ),
                 _ => None,
             };
         }
