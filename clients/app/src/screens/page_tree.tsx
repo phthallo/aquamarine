@@ -98,6 +98,8 @@ export function PageTree(props: TreeProps) {
   }
 
   function rename(p: Page, title: string) {
+    // Removing the input fires blur, which calls this a second time.
+    if (renaming() !== p.id) return;
     setRenaming(null);
     const next = title.trim();
     if (!next || next === p.title) return;
