@@ -64,7 +64,8 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string }
     const t = task();
     const block = t ? taskBlock(t) : s.task_scheduled_at ? { start: Date.parse(s.task_scheduled_at), end: end } : null;
     const from = block && block.start <= started && block.end > started ? block.start : started;
-    const at = s.ended_at ? Date.parse(s.ended_at) : now();
+    // `now` ticks once a second, so it can be older than a session that just started.
+    const at = s.ended_at ? Date.parse(s.ended_at) : Math.max(now(), started);
     const left = Math.round((end - at) / 1000);
     return {
       from, end, left, over: left < 0,
