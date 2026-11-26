@@ -15,6 +15,8 @@ import { filterTasks } from "../views/task_filters";
 import { List as ListIcon, SlidersHorizontal } from "lucide-solid";
 import { projectEditor, projectTasks } from "./projects";
 import { WeekCard } from "./week_card";
+import { eventEditor } from "./calendar";
+import { openRecord } from "./open_reference";
 import { TaskViews } from "./views";
 import { tagRoute } from "./tag";
 import { taskDay, type ViewId } from "../views/task_views";
@@ -284,7 +286,7 @@ function WeekWidget(props: WidgetProps) {
   const [events, setEvents] = createSignal(new Map<string, CalendarEvent[]>());
   const syncedAt = createMemo(() => store().syncedAt?.getTime());
   let generation = 0;
-  createEffect(on([today, syncedAt], async () => {
+  async function load() {
     const mine = ++generation;
     const days = dates();
     try {
@@ -293,7 +295,13 @@ function WeekWidget(props: WidgetProps) {
     } catch {
       // Events stay as last fetched; the status bar reports the sync error.
     }
-  }));
+  }
+  createEffect(on([today, syncedAt], load));
+  // As the calendar does: an extension's event opens its record.
+  function openEvent(e: CalendarEvent) {
+    if (e.extension_id && e.record_id) openRecord(props.store, props.nav, e.extension_id, e.record_id);
+    else eventEditor(props.store, { event: e }).then((changed) => { if (changed) load(); });
+  }
   onCleanup(() => { generation++; });
   const tasks = createMemo(() => {
     const byDay = new Map<string, Task[]>();
@@ -327,8 +335,10 @@ function WeekWidget(props: WidgetProps) {
           <ul class="witems">
             <For each={events().get(ymd) || []}>{(e) => (
               <li class="witem wevent">
-                <span class="time">{e.all_day ? "All day" : fmtTime(e.starts_at, store().timeFormat)}</span>
-                <span class="title">{e.title || "Untitled"}</span>
+                <button type="button" onClick={() => openEvent(e)}>
+                  <span class="time">{e.all_day ? "All day" : fmtTime(e.starts_at, store().timeFormat)}</span>
+                  <span class="title">{e.title || "Untitled"}</span>
+                </button>
               </li>
             )}</For>
             <For each={tasks().get(ymd) || []}>{(t) => (
