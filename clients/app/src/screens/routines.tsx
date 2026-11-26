@@ -166,14 +166,12 @@ function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => 
   }
 
   async function archive() {
-    await attempt(() => props.store.archiveRoutine(r!.id));
-    props.onClose();
+    if (await attempt(() => props.store.archiveRoutine(r!.id))) props.onClose();
   }
 
   async function remove() {
     if (!(await confirm(`Delete ${r!.name}?`, { body: "Its run history is deleted too.", action: "Delete", danger: true }))) return;
-    await attempt(() => props.store.deleteRoutine(r!.id));
-    props.onClose();
+    if (await attempt(() => props.store.deleteRoutine(r!.id))) props.onClose();
   }
 
   return (

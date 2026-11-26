@@ -166,14 +166,12 @@ function ProjectEditor(props: { store: Store; project?: Project; onClose: (saved
   }
 
   async function archive() {
-    await attempt(() => props.store.archiveProject(props.project!.id));
-    props.onClose(null);
+    if (await attempt(() => props.store.archiveProject(props.project!.id))) props.onClose(null);
   }
 
   async function remove() {
     if (!(await confirm(`Delete ${props.project!.name}?`, { body: "Its tasks stay, without a project.", action: "Delete", danger: true }))) return;
-    await attempt(() => props.store.deleteProject(props.project!.id));
-    props.onClose(null);
+    if (await attempt(() => props.store.deleteProject(props.project!.id))) props.onClose(null);
   }
 
   return (

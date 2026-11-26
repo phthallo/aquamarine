@@ -714,8 +714,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
 
   async function remove() {
     if (!(await confirm(`Delete “${existing!.title}”?`, { action: "Delete", danger: true }))) return;
-    props.store.deleteEvent(existing!.id);
-    props.onClose(true);
+    if (await attempt(() => props.store.deleteEvent(existing!.id))) props.onClose(true);
   }
 
   // The same title and time, as a scheduled task instead.
