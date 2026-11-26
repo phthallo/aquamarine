@@ -641,6 +641,15 @@ pub(crate) async fn complete_task(
     ws: &Ws,
     before: &Stored,
 ) -> Result<Stored, ApiError> {
+    // Completing a done task again would leave a second next occurrence.
+    // The row lock makes a request from another device wait for this one.
+    let done: bool = sqlx::query_scalar("SELECT status = 'done' FROM tasks WHERE id = $1 FOR UPDATE")
+        .bind(before.id)
+        .fetch_one(&mut *conn)
+        .await?;
+    if done {
+        return find(conn, ws, &before.id.to_string()).await;
+    }
     let mut task = before.clone();
     task.f.status = "done".into();
     task.f.completed_at = Some(time::now());
