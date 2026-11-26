@@ -223,7 +223,7 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE ai_runs SET transcript = $2, status = $3, reply = COALESCE($4, reply), \
          question = COALESCE($5, question), error = $6, updated_at = $7, loaded_tools = $8, \
-         blocks = $9 WHERE id = $1",
+         blocks = $9 WHERE id = $1 AND status = 'running'",
     )
     .bind(id)
     .bind(Value::Array(transcript))
