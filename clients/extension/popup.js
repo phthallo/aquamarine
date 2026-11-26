@@ -110,7 +110,7 @@ function setStatus(text, kind) {
 function describe(error) {
   switch (error.message) {
     case "unreachable": return "Can't reach the server";
-    case "unauthorized": return "Token rejected. Check Settings > Devices";
+    case "unauthorized": return "The server rejected the token. Make a new one under Settings, Account.";
     case "not_connected": return "Not connected";
     default: return error.message;
   }
