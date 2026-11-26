@@ -1464,6 +1464,9 @@ async fn complete_current(
     run: &Run,
     outcome: &str,
 ) -> Result<(), sqlx::Error> {
+    if !run.running() {
+        return Ok(());
+    }
     let now = time::now();
     let mut steps = step_runs(conn, run.id).await?;
     let Some(i) = current(run, &steps) else {
