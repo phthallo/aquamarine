@@ -544,9 +544,10 @@ pub(crate) async fn push(pool: &PgPool, args: &Value) -> Result<(), Failure> {
         return Ok(());
     }
     drop(conn);
+    // A failed push marks the connection `error`; the retry must still reach it.
     let connected = Connection::all(
         pool,
-        "account_id = $1::uuid AND status = 'connected'",
+        "account_id = $1::uuid AND status IN ('connected', 'error')",
         &[Some(account_id.to_string())],
     )
     .await?;
