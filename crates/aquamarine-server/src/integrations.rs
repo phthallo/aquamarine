@@ -171,7 +171,8 @@ impl Connection {
     /// `mark_error!`.
     pub(crate) async fn mark_error(&self, pool: &PgPool, message: &str) -> Result<(), sqlx::Error> {
         sqlx::query(
-            "UPDATE connections SET status = 'error', last_error = $2, updated_at = $3 WHERE id = $1",
+            "UPDATE connections SET status = CASE WHEN status = 'expired' THEN status ELSE 'error' END, \
+             last_error = $2, updated_at = $3 WHERE id = $1",
         )
         .bind(self.id)
         .bind(truncate(message, 500))
@@ -551,6 +552,8 @@ pub(crate) async fn push(pool: &PgPool, args: &Value) -> Result<(), Failure> {
         &[Some(account_id.to_string())],
     )
     .await?;
+    // One broken connection must not keep the write from the others.
+    let mut failed = None;
     for connection in connected {
         let result = match connection.provider.as_str() {
             "todoist" => todoist::push(pool, &ws, connection.clone(), &pushed).await,
@@ -562,10 +565,17 @@ pub(crate) async fn push(pool: &PgPool, args: &Value) -> Result<(), Failure> {
             Ok(()) => {}
             Err(Error::Provider(message)) => {
                 connection.mark_error(pool, &message).await?;
-                return Err(Failure::Retry(message));
+                if connection.status == "connected" {
+                    notify_failure(pool, connection.account_id, &connection.provider, &message)
+                        .await?;
+                }
+                failed.get_or_insert(message);
             }
             Err(other) => return Err(other.into()),
         }
+    }
+    if let Some(message) = failed {
+        return Err(Failure::Retry(message));
     }
     // Links outlive the record so the delete can be pushed; they go once
     // every provider has been told.
@@ -579,6 +589,26 @@ pub(crate) async fn push(pool: &PgPool, args: &Value) -> Result<(), Failure> {
         .execute(pool)
         .await?;
     }
+    Ok(())
+}
+
+async fn notify_failure(
+    pool: &PgPool,
+    account_id: Uuid,
+    provider: &str,
+    message: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO notifications (account_id, kind, title, body, path, created_at, updated_at) \
+         VALUES ($1, 'sync_error', $2, $3, $4, $5, $5)",
+    )
+    .bind(account_id)
+    .bind(format!("{} sync failed", name(provider)))
+    .bind(truncate(message, 200))
+    .bind(format!("/{account_id}/settings/connections"))
+    .bind(time::now())
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
@@ -616,29 +646,26 @@ pub(crate) async fn sync(pool: &PgPool, args: &Value) -> Result<(), Failure> {
         connection.account_id,
         connection.provider.clone(),
     );
+    let was_working = connection.status == "connected";
     match pull(pool, &ws, connection).await {
         Ok(()) => Ok(()),
         Err(Error::Provider(message)) => {
             let now = time::now();
+            // A refused token refresh has set `expired`, which stops the
+            // polling until the user connects again.
             sqlx::query(
-                "UPDATE connections SET status = 'error', last_error = $2, updated_at = $3 WHERE id = $1",
+                "UPDATE connections SET status = CASE WHEN status = 'expired' THEN status ELSE 'error' END, \
+                 last_error = $2, updated_at = $3 WHERE id = $1",
             )
             .bind(id)
             .bind(truncate(&message, 500))
             .bind(now)
             .execute(pool)
             .await?;
-            sqlx::query(
-                "INSERT INTO notifications (account_id, kind, title, body, path, created_at, updated_at) \
-                 VALUES ($1, 'sync_error', $2, $3, $4, $5, $5)",
-            )
-            .bind(account_id)
-            .bind(format!("{} sync failed", name(&provider)))
-            .bind(truncate(&message, 200))
-            .bind(format!("/{account_id}/settings/connections"))
-            .bind(now)
-            .execute(pool)
-            .await?;
+            // One notification when the sync starts failing, not one per poll.
+            if was_working {
+                notify_failure(pool, account_id, &provider, &message).await?;
+            }
             Ok(())
         }
         Err(other) => Err(other.into()),
