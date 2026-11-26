@@ -9,25 +9,40 @@ import { fmtRelative } from "../format";
 
 // Opens what a notification's Rails path points at, when the client has a
 // screen for it. The path is "/<account id>/<rest>".
-export function follow(nav: Pick<Nav, "go" | "task">, path: string | null | undefined): boolean {
+function target(path: string | null | undefined): ((nav: Pick<Nav, "go" | "task">) => void) | null {
   const rest = (path || "").replace(/^\/[^/]+\//, "");
   let m: RegExpMatchArray | null;
-  if ((m = rest.match(/^routines\/([^/]+)/))) nav.go(`routines/${m[1]}`);
-  else if ((m = rest.match(/^pages\/([^/]+)$/))) nav.go(`page/${m[1]}`);
-  else if ((m = rest.match(/^tasks\/([^/]+)$/))) nav.task(m[1]);
-  else if (rest.startsWith("settings")) nav.go("settings");
-  else if (["today", "tasks", "inbox"].includes(rest)) nav.go(rest);
-  else return false;
-  return true;
+  if ((m = rest.match(/^routines\/([^/]+)/))) { const id = m[1]; return (nav) => nav.go(`routines/${id}`); }
+  if ((m = rest.match(/^pages\/([^/]+)$/))) { const id = m[1]; return (nav) => nav.go(`page/${id}`); }
+  if ((m = rest.match(/^tasks\/([^/]+)$/))) { const id = m[1]; return (nav) => nav.task(id); }
+  if (rest.startsWith("settings")) return (nav) => nav.go("settings");
+  if (["today", "tasks", "inbox"].includes(rest)) return (nav) => nav.go(rest);
+  return null;
+}
+
+export function follow(nav: Pick<Nav, "go" | "task">, path: string | null | undefined): boolean {
+  const open = target(path);
+  open?.(nav);
+  return !!open;
 }
 
 // The sidebar's notification popover.
 export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task"> }) {
   const store = useStore(props.store);
+  const read = (n: Notification) => { if (!n.read_at) attempt(() => props.store.markNotification(n.id)); };
   function open(n: Notification) {
-    if (!n.read_at) attempt(() => props.store.markNotification(n.id));
+    read(n);
     follow(props.nav, n.path);
   }
+  const text = (n: Notification) => (
+    <>
+      <span class="body">
+        <span class="title">{n.title}</span>
+        <Show when={n.body}><span class="muted"> {n.body}</span></Show>
+      </span>
+      <span class="when">{fmtRelative(n.created_at)}</span>
+    </>
+  );
   return (
     <>
       <div class="pop-head">
@@ -37,13 +52,19 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
         </Show>
       </div>
       <For each={store().notificationList} fallback={<div class="empty">No notifications</div>}>{(n) => (
-        <button class={n.read_at ? "notif" : "notif unread"} onClick={() => open(n)}>
-          <span class="body">
-            <span class="title">{n.title}</span>
-            <Show when={n.body}><span class="muted"> {n.body}</span></Show>
-          </span>
-          <span class="when">{fmtRelative(n.created_at)}</span>
-        </button>
+        // A notification with nowhere to go is text with its own "Mark read",
+        // not a button that opens nothing.
+        <Show
+          when={target(n.path)}
+          fallback={
+            <div class={n.read_at ? "notif plain" : "notif plain unread"}>
+              {text(n)}
+              <Show when={!n.read_at}><Button size="sm" variant="ghost" onClick={() => read(n)}>Mark read</Button></Show>
+            </div>
+          }
+        >
+          <button class={n.read_at ? "notif" : "notif unread"} onClick={() => open(n)}>{text(n)}</button>
+        </Show>
       )}</For>
     </>
   );

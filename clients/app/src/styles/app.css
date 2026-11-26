@@ -745,6 +745,8 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 /* Notifications */
 .notif { display: flex; align-items: baseline; gap: 12px; width: calc(100% + 16px); padding: 10px 8px; margin: 0 -8px; border: 0; background: none; border-radius: var(--radius); color: var(--ink-2); font-size: 14px; text-align: left; cursor: pointer; }
 .notif:hover { background: var(--surface-2); }
+.notif.plain { cursor: default; }
+.notif.plain:hover { background: none; }
 .notif .body { flex: 1; min-width: 0; }
 .notif.unread { color: var(--ink); }
 .notif.unread .title { font-weight: 500; }
