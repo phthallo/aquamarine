@@ -97,7 +97,8 @@ describe("AI", () => {
     expect(bar.querySelector(".ai-reply")!.textContent!.trim()).toBe("Renamed it.");
 
     fireEvent.click([...bar.querySelectorAll(".ai-item button")].find((b) => b.textContent === "Change")!);
-    await wait();
+    // The bar lists the change again a frame after the card stops showing it as waiting.
+    await wait(60);
     expect(ai.at(-1)!.path).toBe("/ai/actions/x1/apply");
     expect(bar.querySelector(".ai-item .state")!.textContent).toBe("Changed");
     store.stop();

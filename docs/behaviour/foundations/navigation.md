@@ -47,7 +47,7 @@ A gate is left only by completing it. Signing out or a 401 answer returns to the
 | Screen | Route | Reached from |
 |---|---|---|
 | Today | `today` | Sidebar, Ctrl+1 |
-| Tasks | `tasks`, `tasks/<view>` | Sidebar, Ctrl+2 |
+| Tasks | `tasks`, `tasks/<view>` | Sidebar, Ctrl+2; the palette's "Inbox" and project rows, the Inbox counts and project chips open it filtered |
 | Calendar | `calendar` | Sidebar, Ctrl+3 |
 | Routines | `routines`, `routines/<id>` (a run) | Sidebar, Ctrl+4 |
 | Pages | `pages` | Sidebar, Ctrl+5 |
@@ -58,7 +58,7 @@ A gate is left only by completing it. Signing out or a 401 answer returns to the
 | Settings | `settings`, `settings/<tab>` | Sidebar, palette |
 | An extension view | `ext/...` | Sidebar, palette |
 
-Older routes still open the screen that replaced them: `inbox` opens the task list filtered to the inbox, `projects` opens Tasks, `report` and `notifications` open Today. An unknown route opens Today.
+Older routes still open the screen that replaced them: `inbox` opens the Tasks list view filtered to the status "Inbox", `projects` opens Tasks, `project/<id>` opens the Tasks list view filtered to that project, `report` and `notifications` open Today. There is no separate Inbox or Projects screen; the project row on Tasks is where projects are listed and edited ([projects](../tasks/projects.md)). An unknown route opens Today.
 
 In the web app the route shows in the address bar after `#/`, so a route can be bookmarked and the browser's Back and Forward move between routes in the current tab. The desktop app has no address bar.
 

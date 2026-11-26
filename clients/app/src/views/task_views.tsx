@@ -37,6 +37,8 @@ export interface ViewOptions {
   onMove?: (task: Task, patch: Patch) => void;
   onAdd?: (patch: Patch) => void;
   onNavigate?: (day: string) => void;
+  // Drawn under a card's details, such as changes proposed to that task.
+  cardExtra?: (task: Task) => JSX.Element;
 }
 
 // The classes for a tag chip, tinted when the workspace gave the tag a colour.
@@ -57,6 +59,7 @@ interface Ctx {
   onMove?: (task: Task, patch: Patch) => void;
   onAdd?: (patch: Patch) => void;
   onNavigate?: (day: string) => void;
+  cardExtra?: (task: Task) => JSX.Element;
 }
 
 const COLUMNS = ["Backlog", "Next", "Doing", "Done"];
@@ -81,7 +84,8 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
       onToggle: props.onToggle,
       onMove: props.onMove,
       onAdd: props.onAdd,
-      onNavigate: props.onNavigate
+      onNavigate: props.onNavigate,
+      cardExtra: props.cardExtra
     };
   };
   const id = () => (isViewId(props.view) ? props.view : "list");
@@ -339,6 +343,7 @@ function card(task: Task, ctx: Ctx, { showDay = true, compact = false }: CardOpt
           <Show when={priority >= 2}><span class={priority === 3 ? "prio p3" : "prio"}>{"!".repeat(priority - 1)}</span></Show>
         </button>
         <Show when={meta.length}><div class="vmeta">{meta}</div></Show>
+        <Show when={!compact && ctx.cardExtra}><div class="vextra" onClick={(e) => e.stopPropagation()}>{ctx.cardExtra!(task)}</div></Show>
       </div>
     </div>
   );

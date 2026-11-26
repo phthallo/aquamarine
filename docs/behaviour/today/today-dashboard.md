@@ -67,7 +67,7 @@ The default set is: Task summary (full width), Next up (full width), Schedule, D
 | A pane widget | The widget, adapted to the card's size. |
 | Unknown | "Unknown card". |
 
-The counts in the task summary open the matching task list in a tab: "Left today" with today's date range, "Overdue" with everything up to yesterday, "Inbox" with the inbox filter. "Planned" is not a button.
+The counts in the task summary open the matching task list in a tab: "Left today" with today's date range, "Overdue" with everything up to yesterday, "Inbox" with the status filter "Inbox" (the Tasks list view; there is no Inbox screen). "Planned" is not a button.
 
 An empty dashboard shows "No cards. Use Edit, then Add card."
 

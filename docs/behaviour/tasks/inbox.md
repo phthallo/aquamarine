@@ -4,7 +4,7 @@
 
 The inbox is not a place the user puts tasks. It is a status: every open task with no scheduled time is in the inbox, and every task that gets a scheduled time leaves it. The server sets the status each time a task is saved. A task's due date, project and tags do not matter.
 
-The inbox is shown as a count (on the "Tasks" entry in the sidebar, on Today as "Inbox", on the project row's "Inbox" chip and in the pane counts) and as a filtered task list that each count opens. Quick capture ("Capture", "Add to inbox") is the fastest way to put tasks in; it splits pasted text into several tasks and reads each line with the title rules ([title parsing](title-parsing.md), [quick capture](../shell/quick-capture.md)).
+There is no Inbox screen. The inbox is the status filter "Inbox" of the Tasks screen. It is shown as a count (on the "Tasks" entry in the sidebar, on Today as "Inbox", on the project row's "Inbox" chip and in the Counts pane widget). The counts on Today, in the Counts widget and on the project row's chip open the Tasks list view filtered to the inbox, with the same task cards as any other filter ([task views](task-views.md)). Quick capture ("Capture", "Add to inbox") is the fastest way to put tasks in; it splits pasted text into several tasks and reads each line with the title rules ([title parsing](title-parsing.md), [quick capture](../shell/quick-capture.md)).
 
 ## The simple case
 
@@ -33,7 +33,9 @@ A task enters the inbox when the user:
 - **Unschedules a task:** "Unschedule" in the task editor, clearing the "Scheduled" field, or dropping a scheduled task on the project row's "Inbox" chip ([drag tasks](drag-tasks.md)).
 - **Reopens a done task** that has no scheduled time ([complete, pause and reopen](complete-pause-and-reopen.md)).
 
-The inbox is opened from the "Inbox" count on Today, the "Inbox" chip in the project row, the "Inbox" entry in the palette, and the Inbox count in a pane. Each opens a task list with the filter "Inbox" ([task filters](task-filters.md)). If a tab with that exact filter exists, it is shown instead of a new one.
+The inbox is opened from the "Inbox" count on Today, the "Inbox" chip in the project row, the "Inbox" entry in the palette, and the Inbox count in the Counts widget. Each opens the Tasks list view with the filter "Inbox" ([task filters](task-filters.md)). If a tab with that exact filter exists, it is shown instead of a new one. The old route `inbox` (in a saved tab, a pane widget or a notification link) opens the same list. The sidebar highlights "Tasks" there.
+
+The list has no "Done today" section and no empty-state message with a "Quick add" button. When the workspace has tasks but none is in the inbox, the list shows "No tasks match the filters." with "Clear filters". A task in the inbox shows any change the AI proposed for it on its card, with Accept and Skip, and Undo once accepted ([proposed actions](../ai/proposed-actions.md)).
 
 ### Ending at once
 

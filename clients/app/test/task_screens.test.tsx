@@ -2,8 +2,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import { inboxScreen } from "../src/screens/inbox";
-import { projectsScreen } from "../src/screens/projects";
+import { screenFor } from "../src/screens/routes";
 import { tagScreen } from "../src/screens/tag";
 import { captureDialog } from "../src/screens/tasks";
 import type { Nav, Screen } from "../src/screens/shell";
@@ -34,40 +33,35 @@ function show(made: Screen) {
   return made.el;
 }
 
-describe("inbox screen", () => {
-  it("lists open inbox tasks by due date, marks overdue ones, and reopens a task done today", async () => {
+describe("the Inbox and project addresses", () => {
+  const nav = { task() {}, newTask() {}, capture() {}, replace() {}, page() {} } as unknown as Nav;
+  const cards = (root: ParentNode) => [...root.querySelectorAll(".vcard .vtitle")].map((t) => t.textContent);
+
+  it("open the Tasks list filtered to the inbox or to that project", async () => {
     const { store } = await storeWith({
+      projects: [{ id: "pr1", name: "Work", color: "blue", position: 0, archived_at: null }],
       tasks: [
         { id: "a", title: "Undated", status: "inbox", position: 1, tags: [] },
-        { id: "b", title: "Later", status: "inbox", position: 2, due_on: "2026-11-05", tags: [] },
-        { id: "c", title: "Late", status: "inbox", position: 3, due_on: "2026-11-01", tags: [] },
-        { id: "d", title: "Filed", status: "done", position: 4, completed_at: at(3), tags: [] },
-        { id: "e", title: "Old", status: "done", position: 5, completed_at: at(2), tags: [] },
-        { id: "f", title: "Step", status: "inbox", position: 6, parent_id: "a", tags: [] },
-        { id: "g", title: "Booked", status: "planned", position: 7, scheduled_at: at(3, 14), tags: [] }
+        { id: "b", title: "Booked", status: "planned", position: 2, scheduled_at: at(3, 14), tags: [] },
+        { id: "c", title: "Write report", status: "planned", position: 3, project_id: "pr1", scheduled_at: at(3, 15), tags: [] }
       ]
     });
-    const el = show(inboxScreen(store, { capture: vi.fn() } as unknown as Nav));
+    const inbox = show(screenFor(store, nav, "inbox"));
     await wait();
+    expect(cards(inbox)).toEqual(["Undated"]);
+    expect(inbox.querySelector('.project-bar .chip[aria-pressed="true"]')!.textContent).toContain("Inbox");
+    screen!.dispose?.();
+    inbox.remove();
 
-    const done = el.querySelector(".section")!;
-    expect(done.querySelector("h2")!.textContent).toBe("Done today 1");
-    expect(titles(done)).toEqual(["Filed"]);
-    done.remove();
-    expect(titles(el)).toEqual(["Late", "Later", "Undated"]);
-    expect(el.querySelector(".task.overdue .title")!.textContent).toBe("Late");
-
-    el.append(done);
-    done.querySelector<HTMLButtonElement>(".check-btn")!.click();
+    const project = show(screenFor(store, nav, "project/pr1"));
     await wait();
-    expect(store.tasks.get("d")!.status).toBe("inbox");
-    expect(el.querySelector(".section")).toBeNull();
-    expect(titles(el)).toContain("Filed");
+    expect(cards(project)).toEqual(["Write report"]);
+    expect(project.querySelector('.project-bar .chip[aria-pressed="true"]')!.textContent).toContain("Work");
   });
 
   it("offers Undo after a task is checked off, which reopens it", async () => {
     const { store } = await storeWith({ tasks: [{ id: "a", title: "Undated", status: "inbox", position: 1, tags: [] }] });
-    const el = show(inboxScreen(store, { capture: vi.fn() } as unknown as Nav));
+    const el = show(screenFor(store, nav, "inbox"));
     await wait();
     el.querySelector<HTMLButtonElement>(".check-btn")!.click();
     await wait();
@@ -77,65 +71,20 @@ describe("inbox screen", () => {
     expect(store.tasks.get("a")!.status).toBe("inbox");
   });
 
-  it("offers Capture when the inbox is empty", async () => {
-    const { store } = await storeWith({ tasks: [] });
-    const capture = vi.fn();
-    const el = show(inboxScreen(store, { capture } as unknown as Nav));
+  it("restores an archived project from the project bar", async () => {
+    const { store } = await storeWith({
+      projects: [
+        { id: "pr1", name: "Work", color: "blue", position: 0, archived_at: null },
+        { id: "pr2", name: "Garden", color: "green", position: 1, archived_at: "2026-11-01T10:00:00Z" }
+      ]
+    });
+    const el = show(screenFor(store, nav, "projects"));
     await wait();
-    expect(el.querySelector(".empty")!.textContent).toContain("Nothing in the inbox");
-    button(el.querySelector(".empty")!, "Quick add").click();
-    expect(capture).toHaveBeenCalled();
-  });
-});
-
-describe("projects screen", () => {
-  const projects = [
-    { id: "pr1", name: "Work", color: "blue", position: 0, archived_at: null },
-    { id: "pr2", name: "Garden", color: "green", position: 1, archived_at: "2026-11-01T10:00:00Z" }
-  ];
-  const tasks = [
-    { id: "t1", title: "Write report", status: "inbox", position: 2, project_id: "pr1", tags: [] },
-    { id: "t2", title: "Send invoice", status: "done", position: 1, project_id: "pr1", completed_at: at(2), tags: [] },
-    { id: "t3", title: "Call client", status: "inbox", position: 3, project_id: "pr1", due_on: "2026-11-04", tags: [] },
-    { id: "t4", title: "Draft", status: "inbox", position: 4, project_id: "pr1", parent_id: "t1", tags: [] }
-  ];
-
-  it("shows each project's progress and restores an archived one", async () => {
-    const { store } = await storeWith({ projects, tasks });
-    const el = show(projectsScreen(store, { go: vi.fn() } as unknown as Nav));
+    [...el.querySelectorAll<HTMLButtonElement>(".project-bar .chip.quiet")].find((b) => b.textContent!.startsWith("Archived"))!.click();
     await wait();
-
-    const card = el.querySelector(".project-card")!;
-    expect(card.querySelector("a")!.getAttribute("href")).toBe("#/project/pr1");
-    expect(card.querySelector(".count")!.textContent).toBe("2");
-    expect(card.querySelector(".project-progress span")!.textContent).toBe("1 of 3 done");
-    expect(el.querySelector(".section .project-row .name")!.textContent).toBe("Garden");
-
-    button(el.querySelector(".section")!, "Restore").click();
+    button(document.querySelector(".project-editor")!, "Restore").click();
     await wait();
-    expect([...el.querySelectorAll(".project-card h2")].map((h) => h.textContent)).toEqual(["Work", "Garden"]);
-    expect(el.querySelector(".project-card:last-child .project-progress span")!.textContent).toBe("No tasks");
-    expect(el.querySelector(".section")).toBeNull();
-  });
-
-  it("lists one project's open tasks by due date, then its done tasks", async () => {
-    const { store } = await storeWith({ projects, tasks });
-    const newTask = vi.fn();
-    const el = show(projectsScreen(store, { go: vi.fn(), newTask } as unknown as Nav, "pr1"));
-    await wait();
-
-    expect(el.querySelector("h1")!.textContent).toBe("Work");
-    const done = el.querySelector(".section")!;
-    expect(titles(done)).toEqual(["Send invoice"]);
-    done.remove();
-    expect(titles(el)).toEqual(["Call client", "Write report"]);
-  });
-
-  it("says when the project was deleted", async () => {
-    const { store } = await storeWith({ projects, tasks });
-    const el = show(projectsScreen(store, {} as Nav, "gone"));
-    await wait();
-    expect(el.querySelector(".empty")!.textContent).toBe("This project was deleted.");
+    expect([...el.querySelectorAll(".project-bar .chip.project")].map((c) => c.textContent)).toEqual(["Work", "Garden"]);
   });
 });
 

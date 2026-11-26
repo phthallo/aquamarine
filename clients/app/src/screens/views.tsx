@@ -5,7 +5,7 @@ import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { Task } from "../types";
 import { attempt, finishTask } from "../notify";
-import { PendingTasks } from "./ai_inline";
+import { PendingTasks, TaskChanges } from "./ai_inline";
 import { autoplanSheet } from "./autoplan";
 import { ProjectBar } from "./projects";
 import { VIEWS, SHOWS_DONE, isViewId, planMove, recentlyDone, TaskView, type ViewId, type Patch } from "../views/task_views";
@@ -156,6 +156,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
         onMove={(task, patch) => attempt(() => move(task, patch))}
         onAdd={(patch) => props.nav.newTask(patch)}
         onNavigate={setAnchor}
+        cardExtra={(task) => <TaskChanges store={props.store} task={task} />}
       />
     </>
   );

@@ -88,7 +88,6 @@ const NAV: [string, string, Icon][] = [
 // Reached from a task or the palette. The palette and notifications open
 // over the app from the sidebar header instead.
 const MORE: [string, string, Icon][] = [
-  ["projects", "Projects", Folder],
   ["focus", "Focus", Timer]
 ];
 
@@ -180,7 +179,7 @@ export function Shell(props: { store: Store }) {
   // matches (two tabs can share a route with different filters).
   function onTabChange() {
     const tab = ws.activeTab;
-    if (tab.route === route()) navigate(true);
+    if (tab.route === route() || tab.route === routeFromHash()) navigate(true);
     else location.hash = `#/${tab.route}`;
     hostFor(s)?.viewChanged(ws.view());
   }
@@ -218,6 +217,9 @@ export function Shell(props: { store: Store }) {
     const next = routeFromHash();
     const merged = currentRoute(next);
     if (merged.route !== next) {
+      // The old address leaves the history: Back would only come here again,
+      // and the tab change below reads the address.
+      history.replaceState(null, "", hashUrl(merged.route));
       ws.showInTab(merged.route, merged.filter ? { filter: merged.filter } : {});
       return;
     }
@@ -412,13 +414,13 @@ export function Shell(props: { store: Store }) {
       go("Settings", Settings, "settings"),
       ...SETTINGS_TABS.map((tab) => go(`Settings: ${tab}`, Settings, `settings/${settingsTabSlug(tab)}`)),
       go("Search", Search, "search"),
-      { ...go("Inbox", Inbox, "inbox"), aliases: ["unscheduled"] },
+      { label: "Inbox", kind: "Go", glyph: Inbox, aliases: ["unscheduled"], run: () => nav.open("tasks/list", { filter: { status: "inbox" } }) },
       { label: "Notifications", kind: "Go", glyph: Bell, run: () => setNotifOpen(true) },
       { label: "Capture", kind: "Do", glyph: MessageCircle, keys: desktop("Mod+N"), aliases: ["journal", "log my day"], run: () => setChatOpen(true) },
       { label: "Quick add task", kind: "Do", glyph: Plus, aliases: ["quick add", "new task"], run: () => captureDialog(s) },
       { label: "New task", kind: "Do", glyph: SquareCheck, aliases: ["add task"], run: () => nav.newTask() },
       { label: "New page", kind: "Do", glyph: Plus, aliases: ["new note", "new file"], run: () => nav.newPage() },
-      { label: "New project", kind: "Do", glyph: Folder, run: () => projectEditor(s).then((id) => id && nav.go(`project/${id}`)) },
+      { label: "New project", kind: "Do", glyph: Folder, run: () => projectEditor(s).then((id) => id && nav.open("tasks/list", { filter: { project_id: id } })) },
       { label: "New folder", kind: "Do", glyph: FolderPlus, run: () => tree?.create("folder") },
       { label: "New section", kind: "Do", glyph: Rows3, run: () => tree?.create("section") },
       { label: "Daily note", kind: "Do", glyph: NotebookPen, aliases: ["journal", "today's note"], run: () => nav.daily() },
@@ -442,7 +444,7 @@ export function Shell(props: { store: Store }) {
       ...(hostFor(s)?.views() || []).map((v) => go(v.name, VIEW_ICONS[v.icon] || Puzzle, viewRoute(v.extensionId, v.id))),
       ...(hostFor(s)?.commands() || []).map((c) => ({ label: `${c.extensionName}: ${c.name}`, kind: "Extension", glyph: Puzzle, run: () => attempt(() => hostFor(s)!.runCommand(c.extensionId, c.id)) })),
       ...(s.pageList as Page[]).map((p) => ({ label: p.title, kind: "Page", glyph: p.icon || FileText, run: () => nav.page(p.id) })),
-      ...st.projectList.map((p: Project) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => nav.go(`project/${p.id}`) })),
+      ...st.projectList.map((p: Project) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => nav.open("tasks/list", { filter: { project_id: p.id } }) })),
       ...(s.routineList as Routine[]).map((r) => ({ label: r.name, kind: "Routine", glyph: r.icon || Repeat, run: () => nav.routine(r.id) })),
       ...(s.openTasks as Task[]).map((t) => ({ label: t.title, kind: "Task", glyph: "○", run: () => taskSheet(s, t.id) }))
     ];
@@ -486,7 +488,7 @@ export function Shell(props: { store: Store }) {
           </Popover>
           <button class="tool" onClick={() => setChatOpen((open) => !open)} title={desktopKeys() ? `Capture (${keyLabel("Mod+N")})` : "Capture"} aria-label="Capture" aria-pressed={chatOpen() ? "true" : "false"}><MessageCircle size={16} /></button>
         </div>
-        <SidebarNav store={s} items={navItems()} route={["inbox", "projects", "project"].includes(head()) ? "tasks" : route()} badge={badge} go={nav.go} openTab={(path) => nav.openTab(path)} />
+        <SidebarNav store={s} items={navItems()} route={route()} badge={badge} go={nav.go} openTab={(path) => nav.openTab(path)} />
         <div class="tree-head">
           Pages
           <button class="icon-btn" onClick={() => nav.daily()} title="Daily note" aria-label="Daily note"><NotebookPen size={13} /></button>

@@ -75,7 +75,7 @@ The saved layout is written after 400 ms with no further change.
 | Click on a tab inside the double-click window of an earlier click | The earlier open runs first ([navigation](../foundations/navigation.md#while-extended)). | No effect. |
 | Narrow window | The strip and its tabs are the same; panes are shown one at a time ([narrow window](narrow-window.md)). | No effect. |
 | Web app | Same. | No effect. |
-| Old routes (`inbox`, `projects`, `report`, `notifications`) | Shown with the name of the screen that replaced them. | No effect. |
+| Old routes (`inbox`, `projects`, `project/<id>`, `report`, `notifications`) | Shown with the name of the screen that replaced them. | No effect. |
 | "Start page" preference | Decides what "+" and Ctrl+T open. | No effect. |
 
 ## Cancel and interrupt
@@ -126,7 +126,7 @@ The saved layout is written after 400 ms with no further change.
 
 - Closing the only tab leaves Today, not the start page ([navigation](../foundations/navigation.md#edge-cases)).
 - A saved tab on a route that no longer exists opens Today in that tab.
-- Old routes in saved tabs are replaced when the tab is read: `inbox` becomes the task list filtered to the inbox, `projects` becomes Tasks, `report` and `notifications` become Today.
+- Old routes in saved tabs are replaced when the tab is read: `inbox` becomes the task list filtered to the inbox, `projects` becomes Tasks, `project/<id>` becomes the task list filtered to that project, `report` and `notifications` become Today.
 - A layout saved with fewer or malformed parts is repaired when read: a default layout is filled in and the malformed parts are dropped.
 - When the saved active tab names a route and the app is launched without a route, the saved active tab opens.
 

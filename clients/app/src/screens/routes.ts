@@ -6,14 +6,12 @@ import { pagesScreen, pageScreen } from "./pages";
 import { searchScreen } from "./search";
 import { viewsScreen } from "./views";
 import { tagScreen } from "./tag";
-import { inboxScreen } from "./inbox";
-import { projectsScreen } from "./projects";
 import { extensionViewScreen } from "../extensions/view";
 import { currentRoute } from "../merged_routes";
 
 export const ROUTE_NAMES: Record<string, string> = {
   today: "Today", tasks: "Tasks", calendar: "Calendar", routines: "Routines", pages: "Pages", settings: "Settings",
-  focus: "Focus", search: "Search", inbox: "Inbox", projects: "Projects"
+  focus: "Focus", search: "Search"
 };
 
 // Screens off the usual start pages load on first visit, keeping them out of
@@ -38,7 +36,6 @@ function lazyScreen(load: () => Promise<Screen>): Screen {
 
 const SCREENS: Record<string, (store: Store, nav: Nav) => Screen> = {
   today: todayScreen, calendar: calendarScreen, pages: pagesScreen, search: searchScreen,
-  inbox: inboxScreen, projects: (store, nav) => projectsScreen(store, nav),
   routines: (store, nav) => lazyScreen(async () => (await import("./routines")).routinesScreen(store, nav))
 };
 
@@ -55,7 +52,6 @@ export function screenFor(store: Store, nav: Nav, path: string): Screen {
   if (head === "tasks") return viewsScreen(store, nav, id);
   if (head === "settings") return lazyScreen(async () => (await import("./settings")).settingsScreen(store, path.slice("settings/".length)));
   if (head === "page" && id && id !== "new") return pageScreen(store, nav, id);
-  if (head === "project" && id) return projectsScreen(store, nav, id);
   if (head === "tag" && id) return tagScreen(store, nav, decodeURIComponent(id));
   if (head === "search" && id) return searchScreen(store, nav, decodeURIComponent(id));
   if (head === "ext") return extensionViewScreen(store, nav, path);

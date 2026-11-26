@@ -4,7 +4,7 @@
 
 The Tasks screen shows the workspace's tasks in one of nine views: "List", "Kanban", "Grid", "Planner", "Skyline", "Stream", "Workload", "Matrix" and "Calendar". All nine show the same tasks. They differ in how they group them and in what dropping a card on a group does. Every view shows root tasks only; subtasks never appear as cards ([subtasks](subtasks.md)).
 
-The view is chosen in the "View" drop-down in the screen's header. The choice is saved as the "Task view" preference, so the next tab, the web app and other devices open the same view. Which tasks a view shows is decided by the filter ([task filters](task-filters.md)). The project row above the views is described in [projects](projects.md). Moving a card by drag is described in [drag tasks](drag-tasks.md); this document names where each view accepts a drop.
+The view is chosen in the "View" drop-down in the screen's header. The choice is saved as the "Task view" preference, so the next tab, the web app and other devices open the same view. Which tasks a view shows is decided by the filter ([task filters](task-filters.md)). The project row above the views is described in [projects](projects.md). Tasks is the one place for the inbox and for each project: the inbox and a project are filters of this screen's list, not screens of their own ([inbox](inbox.md)). Moving a card by drag is described in [drag tasks](drag-tasks.md); this document names where each view accepts a drop.
 
 The same views also run inside a pane as a task list widget, with a "Filters" toggle instead of the header ([panes and widgets](../shell/panes-and-widgets.md)).
 
@@ -93,6 +93,8 @@ Within a group, cards are ordered by day, then scheduled time, then position. Th
 **Matrix.** Four cells: "Urgent and important", "Important", "Urgent" and "Neither". A task is important at medium priority or higher and urgent when its day is today, overdue or within the next two days; a task with no day is not urgent. Only unfinished tasks. A task made here gets the cell's priority and day. Each cell accepts drops ([drag tasks](drag-tasks.md)).
 
 **Calendar.** A month grid of six weeks, starting on the "Week starts" day, headed with the month and year ("November 2026"). Days outside the month are dimmed and today is marked. Each task with a day appears as a compact card on it, finished or not (as far as the filter allows). Clicking a day away from a card adds a task due that day. Each day accepts drops, which move the task to that day. This is the month of due dates; the calendar screen with events is described in [calendar views](../calendar/calendar-views.md).
+
+A card shows changes the AI proposed for that task under its details: the field diff (for a rename, the old title struck and the new one marked) with Accept and Skip, and "Undo" on an accepted change. Undo shows on hover or focus. Compact cards (the month's day cells in Calendar) do not show them. When every waiting change is on a card, the AI bar folds its group to one line ending "shown in Tasks" ([proposed actions](../ai/proposed-actions.md)).
 
 Clicking a tag chip on a card opens that tag's screen. Clicking a project chip opens the task list filtered to that project. Right-clicking a tag chip opens its colour menu.
 

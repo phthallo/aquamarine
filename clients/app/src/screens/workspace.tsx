@@ -689,9 +689,13 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         // First sync: take the saved layout and put the open route in its active tab.
         synced = true;
         dirty = false;
+        const open = layout.tabs[layout.active];
         layout = fromServer;
         const tab = layout.tabs[layout.active];
         const current = route();
+        // The filter of the screen that is open is not in the address, so it
+        // comes along, also over the filter of a saved tab on the same route.
+        const filter = !restore && open?.route === current ? open.filter : undefined;
         if (current && tab.route !== current) {
           if (restore) {
             nav.go(tab.route);
@@ -700,6 +704,10 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
             delete tab.filter;
             save();
           }
+        }
+        if (filter) {
+          tab.filter = filter;
+          save();
         }
         restore = false;
         setStructure((n) => n + 1);

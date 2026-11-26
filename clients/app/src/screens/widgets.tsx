@@ -517,7 +517,7 @@ function CountsWidget(props: WidgetProps) {
   return (
     <div class="widget-body">
       <div class="counts">
-        <Count n={store().inbox.length} label="Inbox" route="inbox" />
+        <Count n={store().inbox.length} label="Inbox" route="tasks/list" filter={{ status: "inbox" }} />
         <Count n={dueToday()} label="Today" route="tasks/list" filter={{ from: today(), to: today() }} />
         <Count n={overdue()} label="Overdue" route="tasks/list" filter={{ to: fmtPrev(today()) }} />
         <Count n={open().length} label="Open" route="tasks/list" />
@@ -531,7 +531,7 @@ function CountsWidget(props: WidgetProps) {
 // one lays them out in columns.
 function ProjectsWidget(props: WidgetProps) {
   const store = useStore(props.store);
-  const add = () => projectEditor(props.store).then((id) => { if (id) props.nav.go(`project/${id}`); });
+  const add = () => projectEditor(props.store).then((id) => { if (id) props.nav.open("tasks/list", { filter: { project_id: id } }); });
   return (
     <div class="widget-body">
       <Show when={store().projectList.length} fallback={

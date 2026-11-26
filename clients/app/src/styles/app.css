@@ -791,22 +791,6 @@ button.event:not(.block):hover { background: var(--surface-2); }
 .project-bar .project-tools { display: inline-flex; gap: 2px; margin-left: auto; }
 :is(.project-bar, .linked-chips) .chip.project .dot, .project-row .dot { background: var(--c); }
 
-/* Projects screen */
-.project-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
-.project-cards > .empty { grid-column: 1 / -1; }
-.project-card > header h2 a { color: var(--ink); display: inline-flex; align-items: center; gap: 8px; }
-.project-card > header .count { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-:is(.project-card, .project-title) .dot { background: var(--c); }
-.project-title { display: flex; align-items: center; gap: 10px; }
-.project-title .dot { width: 10px; height: 10px; }
-.project-progress { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--ink-2); margin: 0 0 12px; }
-.project-progress progress { flex: 1; min-width: 60px; height: 6px; appearance: none; border: 0; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
-.project-progress progress::-webkit-progress-bar { background: var(--surface-2); border-radius: 999px; }
-.project-progress progress::-webkit-progress-value { background: var(--accent); border-radius: 999px; }
-.project-progress progress::-moz-progress-bar { background: var(--accent); border-radius: 999px; }
-.project-progress span { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.project-card .project-progress { margin: 0; }
-
 /* Tag screen */
 .tag-edit { margin: 0 0 12px; }
 .tag-edit input { flex: 0 1 240px; min-width: 0; }
@@ -1373,9 +1357,9 @@ span.ai-due { cursor: default; line-height: 22px; }
 @media (prefers-reduced-motion: reduce) { .ai-flash { animation: none; outline: 2px solid var(--accent); } }
 .ai-change { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; padding: 2px 0; font-size: 12px; color: var(--ink-2); min-width: 0; }
 /* Undo sits over the row's right end, so an accepted row keeps its height. */
-.task:has(> .body > .ai-change.applied) { position: relative; }
+:is(.task:has(> .body > .ai-change.applied), .vcard:has(.ai-change.applied)) { position: relative; }
 .ai-change.applied { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); padding: 0; margin: 0; visibility: hidden; }
-.task:is(:hover, :focus-within) .ai-change.applied { visibility: visible; }
+:is(.task, .vcard):is(:hover, :focus-within) .ai-change.applied { visibility: visible; }
 .ai-field { min-width: 0; overflow-wrap: anywhere; }
 :is(.ai-field, .ai-diff) del { color: var(--danger); text-decoration: line-through; background: color-mix(in srgb, var(--danger) 10%, transparent); }
 :is(.ai-field, .ai-diff) ins { color: inherit; text-decoration: none; background: color-mix(in srgb, var(--accent) 20%, transparent); }

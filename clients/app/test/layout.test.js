@@ -15,11 +15,12 @@ describe("layout", () => {
     expect(normalizeLayout({ root: { type: "leaf", widgets: [{ kind: "toc" }] } }).root).toEqual({ type: "main" });
   });
 
-  it("reopens tabs saved on screens merged into Today, and keeps Inbox and Projects tabs", () => {
-    const layout = normalizeLayout({ tabs: [{ route: "inbox" }, { route: "projects" }, { route: "report" }, { route: "notifications" }, { route: "tasks/list", filter: { tag: "x" } }] });
+  it("reopens tabs saved on screens merged into Today and Tasks", () => {
+    const layout = normalizeLayout({ tabs: [{ route: "inbox" }, { route: "projects" }, { route: "project/pr1" }, { route: "report" }, { route: "notifications" }, { route: "tasks/list", filter: { tag: "x" } }] });
     expect(layout.tabs).toEqual([
-      { route: "inbox" },
-      { route: "projects" },
+      { route: "tasks/list", filter: { status: "inbox" } },
+      { route: "tasks" },
+      { route: "tasks/list", filter: { project_id: "pr1" } },
       { route: "today" },
       { route: "today" },
       { route: "tasks/list", filter: { tag: "x" } }
