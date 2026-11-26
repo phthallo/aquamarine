@@ -4,6 +4,7 @@ import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import { attempt } from "../notify";
+import { desktopKeys } from "../platform";
 import { LayoutGrid, Plus, X } from "lucide-solid";
 import { keyLabel } from "./palette";
 import { normalizeLayout, leaves, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
@@ -365,7 +366,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
             </ExtensionMenu>
           )}</For>
         </div>
-        <button class="icon-btn" aria-label="New tab" title={`New tab (${keyLabel("Mod+T")})`} onClick={() => tools.openTab(store.pref("start_page") || "today")}><Plus size={14} /></button>
+        <button class="icon-btn" aria-label="New tab" title={desktopKeys() ? `New tab (${keyLabel("Mod+T")})` : "New tab"} onClick={() => tools.openTab(store.pref("start_page") || "today")}><Plus size={14} /></button>
         <span class="spacer" />
         <button class="icon-btn" aria-label="Widgets" title="Widgets" aria-expanded={trayOpen() ? "true" : "false"} onClick={(e) => { e.stopPropagation(); setTrayOpen(!trayOpen()); }}><LayoutGrid size={14} /></button>
         <div class="tray" hidden={!trayOpen()}>
@@ -712,6 +713,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       setTick((n) => n + 1);
     },
     shortcut(e) {
+      if (!desktopKeys()) return false;
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key === "t") { e.preventDefault(); tools.openTab(store.pref("start_page") || "today"); return true; }
       if (mod && e.key === "w") { e.preventDefault(); closeTab(layout.active); return true; }

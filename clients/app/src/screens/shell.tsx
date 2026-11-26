@@ -24,7 +24,7 @@ import { SETTINGS_TABS, confirmSignOut } from "./settings";
 import { checkServerVersion, copyDiagnostics, updateAvailable, versionsTitle } from "./settings/about";
 import { Bug } from "lucide-solid";
 import { confirmLeave } from "./confirm";
-import { inTauri, openExternal, reloadApp } from "../platform";
+import { desktopKeys, inTauri, openExternal, reloadApp } from "../platform";
 import { screenFor } from "./routes";
 import { currentRoute } from "../merged_routes";
 import { projectEditor } from "./projects";
@@ -257,17 +257,19 @@ export function Shell(props: { store: Store }) {
     if (isPaletteKey(e)) {
       e.preventDefault();
       setPaletteOpen(true);
-    } else if (mod && !e.altKey && (e.key === "k" || e.key === "p" || (e.shiftKey && e.key.toLowerCase() === "f"))) {
+    } else if (mod && !e.altKey && (e.key === "k" || (desktopKeys() && e.key === "p") || (e.shiftKey && e.key.toLowerCase() === "f"))) {
       // The palette's earlier shortcuts, kept.
       e.preventDefault();
       setPaletteOpen(true);
-    } else if (mod && e.key === "n") {
+    } else if (!desktopKeys() || !mod) {
+      return;
+    } else if (e.key === "n") {
       e.preventDefault();
       setChatOpen((open) => !open);
-    } else if (mod && e.key === "r") {
+    } else if (e.key === "r") {
       e.preventDefault();
       s.refresh();
-    } else if (mod && e.key >= "1" && e.key <= String(NAV.length)) {
+    } else if (e.key >= "1" && e.key <= String(NAV.length)) {
       e.preventDefault();
       nav.go(NAV[Number(e.key) - 1][0]);
     }
@@ -386,6 +388,7 @@ export function Shell(props: { store: Store }) {
   onCleanup(() => document.removeEventListener("visibilitychange", checkVersion));
 
   const go = (label: string, glyph: string | Icon, path: string, keys?: string): PaletteItem => ({ label, kind: "Go", glyph, keys, run: () => nav.go(path) });
+  const desktop = (keys: string) => (desktopKeys() ? keys : undefined);
   const THEMES: [string, string, Icon, string[]][] = [
     ["light", "Light theme", Sun, ["light mode"]],
     ["dark", "Dark theme", Moon, ["dark mode", "night"]],
@@ -399,13 +402,13 @@ export function Shell(props: { store: Store }) {
     const vault = st.vault;
     return [
       ...(screen?.commands?.() || []).map((c) => ({ ...c, kind: "This page" })),
-      ...[...NAV, ...MORE].map(([key, label, glyph], i) => go(label, glyph, key, i < NAV.length ? `Mod+${i + 1}` : undefined)),
+      ...[...NAV, ...MORE].map(([key, label, glyph], i) => go(label, glyph, key, i < NAV.length ? desktop(`Mod+${i + 1}`) : undefined)),
       go("Settings", Settings, "settings"),
       ...SETTINGS_TABS.map((tab) => go(`Settings: ${tab}`, Settings, `settings/${tab.toLowerCase()}`)),
       go("Search", Search, "search"),
       { ...go("Inbox", Inbox, "inbox"), aliases: ["unscheduled"] },
       { label: "Notifications", kind: "Go", glyph: Bell, run: () => setNotifOpen(true) },
-      { label: "Capture", kind: "Do", glyph: MessageCircle, keys: "Mod+N", aliases: ["journal", "log my day"], run: () => setChatOpen(true) },
+      { label: "Capture", kind: "Do", glyph: MessageCircle, keys: desktop("Mod+N"), aliases: ["journal", "log my day"], run: () => setChatOpen(true) },
       { label: "Quick add task", kind: "Do", glyph: Plus, aliases: ["quick add", "new task"], run: () => captureDialog(s) },
       { label: "New task", kind: "Do", glyph: SquareCheck, aliases: ["add task"], run: () => nav.newTask() },
       { label: "New page", kind: "Do", glyph: Plus, aliases: ["new note", "new file"], run: () => nav.newPage() },
@@ -413,7 +416,7 @@ export function Shell(props: { store: Store }) {
       { label: "New folder", kind: "Do", glyph: FolderPlus, run: () => tree?.create("folder") },
       { label: "New section", kind: "Do", glyph: Rows3, run: () => tree?.create("section") },
       { label: "Daily note", kind: "Do", glyph: NotebookPen, aliases: ["journal", "today's note"], run: () => nav.daily() },
-      { label: "New tab", kind: "Do", glyph: SquarePlus, keys: "Mod+T", run: () => ws.openTab(s.pref("start_page") || "today") },
+      { label: "New tab", kind: "Do", glyph: SquarePlus, keys: desktop("Mod+T"), run: () => ws.openTab(s.pref("start_page") || "today") },
       ...(s.aiEnabled ? [{ label: "Ask AI", kind: "Do", glyph: MessageSquare, keys: "Mod+J", aliases: ["assistant"], run: openAi }] : []),
       focus
         ? { label: "Stop focus session", kind: "Do", glyph: CircleStop, aliases: ["timer"], run: () => attempt(() => s.finishFocus(focus.id, "stopped")) }
@@ -421,7 +424,7 @@ export function Shell(props: { store: Store }) {
       ...THEMES.filter(([value]) => value !== (s.pref("theme") || "system")).map(([theme, label, glyph, aliases]) => ({
         label, kind: "Do", glyph, aliases, run: () => attempt(() => s.updatePreferences({ theme }))
       })),
-      { label: "Sync now", kind: "Do", glyph: RefreshCw, keys: "Mod+R", run: () => s.refresh() },
+      { label: "Sync now", kind: "Do", glyph: RefreshCw, keys: desktop("Mod+R"), run: () => s.refresh() },
       { label: "Reload app", kind: "Do", glyph: RotateCw, aliases: ["reload client", "restart", "refresh window"], run: reloadApp },
       { label: "Copy diagnostics", kind: "Do", glyph: Bug, aliases: ["version", "bug report", "debug"], run: () => copyDiagnostics(s) },
       ...(vault?.enabled && vault.fs.openFolder ? [{ label: "Open workspace folder", kind: "Do", glyph: FolderOpen, aliases: ["files", "reveal"], run: () => attempt(() => vault.fs.openFolder!(vault.path)) }] : []),
@@ -475,7 +478,7 @@ export function Shell(props: { store: Store }) {
               <Notifications store={s} nav={popNav} />
             </PopoverContent>
           </Popover>
-          <button class="tool" onClick={() => setChatOpen((open) => !open)} title={`Capture (${keyLabel("Mod+N")})`} aria-label="Capture" aria-pressed={chatOpen() ? "true" : "false"}><MessageCircle size={16} /></button>
+          <button class="tool" onClick={() => setChatOpen((open) => !open)} title={desktopKeys() ? `Capture (${keyLabel("Mod+N")})` : "Capture"} aria-label="Capture" aria-pressed={chatOpen() ? "true" : "false"}><MessageCircle size={16} /></button>
         </div>
         <SidebarNav store={s} items={navItems()} route={["inbox", "projects", "project"].includes(head()) ? "tasks" : route()} badge={badge} go={nav.go} openTab={(path) => nav.openTab(path)} />
         <div class="tree-head">
