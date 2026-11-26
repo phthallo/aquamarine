@@ -150,7 +150,7 @@ function PageEditor(props: PageViewProps) {
   // A body changed elsewhere (the workspace folder, another device) replaces
   // the one shown, unless there is an unsaved local edit.
   createEffect(on(() => page()?.body, (latest) => {
-    if (latest == null || latest === body() || state() === "Editing" || saving) return;
+    if (latest == null || latest === body() || state() === "Editing" || state() === "Not saved" || saving) return;
     setBody(latest);
   }, { defer: true }));
 
@@ -234,7 +234,7 @@ function PageEditor(props: PageViewProps) {
   }
 
   function flush() {
-    if (state() === "Editing") save(true);
+    if (state() === "Editing" || state() === "Not saved") save(true);
   }
 
   // The first editor mounts after its chunk loads, so a focus asked for
@@ -333,7 +333,7 @@ function PageEditor(props: PageViewProps) {
       }
       if (mod && e.key === "s") {
         e.preventDefault();
-        if (state() === "Editing") save(); else note("Saved");
+        if (state() === "Editing" || state() === "Not saved") save(); else note("Saved");
         return true;
       }
       return false;
