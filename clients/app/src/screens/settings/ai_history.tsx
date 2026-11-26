@@ -1,4 +1,4 @@
-import { createSignal, For, onMount, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { AiConversation, AiRun } from "../../types";
 import { Button } from "~/ui/button";
@@ -6,16 +6,16 @@ import { attempt } from "../../notify";
 import { fmtDate, fmtTime } from "../../format";
 import { confirm } from "../confirm";
 import { AiRunView } from "../ai_bar";
-import { Row } from "./row";
+import { LoadState, Row, useLoad } from "./row";
 
 // The user's past AI conversations, newest first; one opens to show every
 // message and what became of its changes.
 export function AiHistory(props: { store: Store }) {
   const api = () => props.store.api;
-  const [list, setList] = createSignal<AiConversation[]>([]);
+  const { value: loaded, setValue: setList, error, load } = useLoad(() => api().aiConversations());
+  const list = () => loaded() ?? [];
   const [open, setOpen] = createSignal<string | null>(null);
   const [runs, setRuns] = createSignal<AiRun[]>([]);
-  onMount(() => attempt(async () => setList(await api().aiConversations())));
 
   async function toggle(c: AiConversation) {
     if (open() === c.id) return setOpen(null);
@@ -30,7 +30,8 @@ export function AiHistory(props: { store: Store }) {
   return (
     <div class="group ai-history">
       <h2>History</h2>
-      <Show when={list().length} fallback={<p class="muted">No conversations yet</p>}>
+      <Show when={!loaded()}><LoadState error={error()} retry={load} /></Show>
+      <Show when={list().length} fallback={<Show when={loaded()}><p class="muted">No conversations yet</p></Show>}>
         <For each={list()}>{(c) => (
           <>
             <Row label={c.prompt} hint={`${when(c.created_at)}${c.runs > 1 ? ` · ${c.runs} messages` : ""}`}>
