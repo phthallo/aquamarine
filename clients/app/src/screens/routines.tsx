@@ -12,7 +12,7 @@ import { Field, NEW_PAGE, PageLinkField, linkedPage } from "./shared_fields";
 import { attempt } from "../notify";
 import { draggable } from "../dnd";
 import { fmtClock, fmtSecondsShort, fmtTime } from "../format";
-import { confirm } from "./confirm";
+import { confirm, unsavedGuard } from "./confirm";
 import { PROJECT_COLORS } from "./projects";
 
 // The server's Routine::DAYS.
@@ -99,9 +99,10 @@ export function routineEditor(store: Store, id: string | null = null): Promise<v
         queueMicrotask(dispose);
         resolve();
       };
+      const guard = unsavedGuard(close);
       return (
-        <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
-          <DialogContent class="routine-editor max-w-2xl">
+        <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
+          <DialogContent class="routine-editor max-w-2xl" onInput={guard.touched} onChange={guard.touched}>
             <Show when={!id || store.routines.has(id)} fallback={<p class="muted">This routine was deleted.</p>}>
               <RoutineEditor store={store} routine={id ? store.routines.get(id) : undefined} onClose={close} />
             </Show>

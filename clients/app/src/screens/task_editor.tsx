@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button, buttonVariants } from "~/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { attempt } from "../notify";
-import { confirm } from "./confirm";
+import { confirm, unsavedGuard } from "./confirm";
 import { EditorRow, Field, TagsField, CategoryField, LocationField, PageLinkField, linkedPage, splitTags } from "./shared_fields";
 import { CalendarDays, CalendarX2, Check, Clock, Ellipsis, FileText, Flag, Folder, Link2, ListChecks, MapPin, Pause, Play, Plus, Repeat, RotateCcw, Shapes, Tag, Timer, Trash2, X } from "lucide-solid";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
@@ -48,9 +48,10 @@ export function taskEditor(store: Store, { id = null, patch = {}, parseTitle = t
         queueMicrotask(dispose);
         resolve(result);
       };
+      const guard = unsavedGuard(() => close(null));
       return (
-        <Dialog open onOpenChange={(next) => { if (!next) close(null); }}>
-          <DialogContent class="task-editor sheet overflow-visible">
+        <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
+          <DialogContent class="task-editor sheet overflow-visible" onInput={guard.touched} onChange={guard.touched}>
             <Show when={!id || store.tasks.has(id)} fallback={<p class="muted">This task was deleted.</p>}>
               <TaskEditor store={store} id={id} patch={patch} parseTitle={parseTitle} onCreated={onCreated} onClose={close} />
             </Show>

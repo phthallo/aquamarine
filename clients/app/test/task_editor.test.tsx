@@ -24,6 +24,11 @@ const type = (input: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
 };
 const submit = (dialog: HTMLElement) => q(dialog, "form").dispatchEvent(new Event("submit", { cancelable: true }));
 const button = (root: Element, label: string) => [...root.querySelectorAll("button")].find((b) => b.textContent?.trim() === label)!;
+// Closing a sheet that was typed in asks first.
+const discard = async () => {
+  await wait(0);
+  button(document.body, "Discard").click();
+};
 type Request = { method: string; path: string; body: Record<string, unknown> };
 const request = (server: { state: { requests: Request[] } }, method: string, path: string) =>
   server.state.requests.find((r) => r.method === method && r.path === path)!;
@@ -62,6 +67,7 @@ describe("task editor", () => {
     expect(q(dialog, "#task-priority").value).toBe("1");
     expect(q(dialog, ".save-as").textContent).toBe("Saved as “Plan”");
     button(dialog, "Close").click();
+    await discard();
     expect(await closed).toBeNull();
   });
 
@@ -73,6 +79,7 @@ describe("task editor", () => {
     button(first.dialog, "Page").click();
     button(first.dialog, "New").click();
     button(first.dialog, "Close").click();
+    await discard();
     expect(await first.closed).toBeNull();
     expect(pages()).toBe(before);
 
@@ -137,7 +144,12 @@ describe("task editor", () => {
     expect(document.querySelector(".task-editor")).not.toBeNull();
     expect(q(dialog, "#task-title").value).toBe("Pack");
 
+    // What was typed is not dropped without asking.
     escape();
+    await wait(0);
+    expect(document.querySelector(".confirm")!.textContent).toContain("Discard changes?");
+    expect(document.querySelector(".task-editor")).not.toBeNull();
+    await discard();
     expect(await closed).toBeNull();
   });
 

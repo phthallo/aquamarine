@@ -12,7 +12,7 @@ import { draggable, dropTarget, type Payload } from "../dnd";
 import { blockMinutes } from "../store";
 import { attempt } from "../notify";
 import { moveTask } from "../task_drop";
-import { confirm } from "./confirm";
+import { confirm, unsavedGuard } from "./confirm";
 import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
 import { grow, taskEditor } from "./task_editor";
 import { openRecord } from "./open_reference";
@@ -593,13 +593,14 @@ export function eventEditor(store: Store, options: EventEditorOptions): Promise<
         queueMicrotask(dispose);
         resolve(result);
       };
+      const guard = unsavedGuard(() => close(false));
       const asTask = (patch: Partial<Task>, parseTitle: boolean) => {
         queueMicrotask(dispose);
         taskEditor(store, { patch, parseTitle, onCreated: options.onCreated }).then((saved) => resolve(saved === true));
       };
       return (
-        <Dialog open onOpenChange={(next) => { if (!next) close(false); }}>
-          <DialogContent class="event-editor sheet max-w-xl">
+        <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
+          <DialogContent class="event-editor sheet max-w-xl" onInput={guard.touched} onChange={guard.touched}>
             <EventEditor store={store} options={options} onClose={close} onTask={asTask} />
           </DialogContent>
         </Dialog>

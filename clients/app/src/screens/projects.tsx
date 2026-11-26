@@ -11,7 +11,7 @@ import { TaskRow, byCompleted, byDue } from "./tasks";
 import { PendingTasks } from "./ai_inline";
 import { ColorSwatches, Field, PageLinkField, Picker, knownTags, linkedPage } from "./shared_fields";
 import { attempt } from "../notify";
-import { confirm } from "./confirm";
+import { confirm, unsavedGuard } from "./confirm";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { moveTask, type TaskDestination } from "../task_drop";
 import { normalizeFilter, type TaskFilter } from "../views/task_filters";
@@ -127,9 +127,10 @@ export function projectEditor(store: Store, id?: string): Promise<string | null>
         queueMicrotask(dispose);
         resolve(saved);
       };
+      const guard = unsavedGuard(() => close(null));
       return (
-        <Dialog open onOpenChange={(next) => { if (!next) close(null); }}>
-          <DialogContent class="project-editor">
+        <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
+          <DialogContent class="project-editor" onInput={guard.touched} onChange={guard.touched}>
             <Show when={!id || store.projects.get(id)} fallback={<p class="muted">This project was deleted.</p>}>
               <ProjectEditor store={store} project={id ? store.projects.get(id) : undefined} onClose={close} />
             </Show>
