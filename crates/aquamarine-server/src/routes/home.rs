@@ -282,14 +282,14 @@ async fn show(mut b: Browser) -> Response {
         <div class="home-build-row" data-sc-in data-sc-stagger="60">
           <div class="home-build-text">
             <h3>Let Claude run your plans</h3>
-            <p>Point Claude or any MCP client at <code>/mcp</code> to read and write notes, tasks and routines. Tokens only get the scopes you pick, and your extensions' data becomes tools too. <a href="/docs/mcp">MCP docs</a></p>
+            <p>Point Claude or any MCP client at <code>/mcp</code> to read and write notes, tasks and routines. Tokens only get the scopes you pick. Extension data shows up as tools too. <a href="/docs/mcp">MCP docs</a></p>
           </div>
           {build_mcp}
         </div>
         <div class="home-build-row" data-sc-in data-sc-stagger="60">
           <div class="home-build-text">
-            <h3>An open REST API for every feature</h3>
-            <p>Every endpoint takes and returns JSON. Make a token in Settings and start scripting. <a href="/docs/api">API docs</a></p>
+            <h3>Everything in the app has an endpoint</h3>
+            <p>Make a token in Settings and start scripting. <a href="/docs/api">API docs</a></p>
           </div>
           {build_api}
         </div>
@@ -301,8 +301,8 @@ async fn show(mut b: Browser) -> Response {
     <div class="home-wrap home-spread">
       <div class="home-spread-text" data-sc-in data-sc-stagger="60">
         <h2 id="ask-h">Your AI model, plus any MCP server</h2>
-        <p>Use Anthropic or an OpenAI-compatible model like Ollama, locally if you like. It proposes changes and you accept or skip each one.</p>
-        <p>Connect MCP servers such as GitHub or Linear, sign in with OAuth and choose which tools run without asking.</p>
+        <p>Use Anthropic, or run an OpenAI-compatible model like Ollama on your own machine. It proposes changes and you accept or skip each one.</p>
+        <p>Sign in to MCP servers with OAuth and choose which tools run without asking.</p>
       </div>
       <div class="home-ai-stack" data-sc-in data-sc-stagger="80">
       <figure class="home-ai" aria-label="The AI bar: it asks about an invalid date, then proposes adding a person, with Accept and Skip buttons">
@@ -339,7 +339,7 @@ async fn show(mut b: Browser) -> Response {
 
   <section class="home-ch" id="own" aria-labelledby="own-h">
     <div class="home-wrap home-spread">
-      <h2 id="own-h" data-sc-in>Open source, GPLv3, one Docker image</h2>
+      <h2 id="own-h" data-sc-in>Run it on your own server</h2>
       <dl class="home-facts" data-sc-in data-sc-stagger="50">
         <div><dt>License</dt><dd>GPL-3.0-or-later</dd></div>
         <div><dt>Runs on</dt><dd>{docker}Docker and {postgres}Postgres</dd></div>
@@ -351,9 +351,8 @@ async fn show(mut b: Browser) -> Response {
   </section>
 </main>
 
-<footer class="home-colophon" aria-labelledby="close-h">
+<footer class="home-colophon">
   <div class="home-wrap">
-    <h2 id="close-h">Start with Aquamarine today</h2>
     <div class="home-bars">
       <a class="home-bar home-bar-primary" href="{main_path}">{main_label}{ARROW}</a>
       <a class="home-bar" href="/docs/self-hosting">Host your own{ARROW}</a>

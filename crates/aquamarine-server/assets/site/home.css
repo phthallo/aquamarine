@@ -39,7 +39,7 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home.site-main { max-width: none; padding: 0; }
 .home-wrap { width: min(100% - 2 * var(--home-gut), var(--home-max)); margin-inline: auto; }
 
-.home h1, .home h2, .home-colophon h2 { font-weight: 500; text-wrap: balance; margin: 0; }
+.home h1, .home h2 { font-weight: 500; text-wrap: balance; margin: 0; }
 .home h2 { font-size: clamp(32px, 4.2vw, 52px); line-height: 1.06; letter-spacing: -0.035em; max-width: 18ch; }
 .home h3 { font-size: 20px; line-height: 1.3; font-weight: 500; letter-spacing: -0.01em; margin: 0; }
 .home p { margin: 0; text-wrap: pretty; }
@@ -341,9 +341,8 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-facts img { display: inline-block; vertical-align: -2px; margin: 0 6px 0 2px; }
 
 /* Colophon */
-.home-colophon { padding: clamp(96px, 14vw, 180px) 0 40px; border-top: 1px solid var(--line); }
-.home-colophon h2 { font-size: clamp(44px, 7vw, 88px); line-height: 1.02; letter-spacing: -0.04em; max-width: 12ch; }
-.home-bars { display: grid; gap: 12px; margin-top: clamp(32px, 5vw, 56px); }
+.home-colophon { padding: clamp(48px, 6vw, 80px) 0 40px; border-top: 1px solid var(--line); }
+.home-bars { display: grid; gap: 12px; }
 .home-bar {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
   min-height: 72px; padding: 0 28px; border-radius: var(--home-r);
