@@ -144,6 +144,9 @@ export class Store extends EventTarget {
   captureChat = new CaptureChat(this);
   today: Today | null = null;
   tasks = new Map<string, Task>();
+  // Subtasks by parent id, as last loaded or made on this device. They stay
+  // out of `tasks`; the parent's editor reads them here while offline.
+  subtasks = new Map<string, Task[]>();
   projects = new Map<string, Project>();
   pages = new Map<string, Page>();
   routines = new Map<string, Routine>();
@@ -648,9 +651,11 @@ export class Store extends EventTarget {
     if (this.outbox.some((e) => "id" in e && e.id === id)) return false;
     if (record == null || change.action === "deleted") {
       map.delete(id);
+      if (type === "Task") this.dropSubtask(id);
     } else if (type === "Task" && record.parent_id != null) {
       // Subtasks are not listed on their own; Today is refetched instead.
       map.delete(id);
+      this.keepSubtask(record as unknown as Task);
       return true;
     } else {
       map.set(id, type === "Page" ? { ...this.knownPage(id), ...record } : record);
@@ -939,31 +944,67 @@ export class Store extends EventTarget {
     map.set(record.id, record);
   }
 
+  private acceptTask(task: Task) {
+    if (task.parent_id == null) this.accept(this.tasks, task);
+    else if (!this.outbox.slice(1).some((e) => "id" in e && e.id === task.id)) this.keepSubtask(task);
+  }
+
+  // Puts a subtask in its parent's list when that list is on this device.
+  private keepSubtask(task: Task) {
+    const list = this.subtasks.get(task.parent_id!);
+    if (!list) return;
+    this.subtasks.set(task.parent_id!, list.some((t) => t.id === task.id) ? list.map((t) => (t.id === task.id ? task : t)) : [...list, task]);
+  }
+
+  // Forgets a deleted task as a subtask, and as a parent.
+  private dropSubtask(id: string) {
+    this.subtasks.delete(id);
+    for (const [parent, list] of this.subtasks) if (list.some((t) => t.id === id)) this.subtasks.set(parent, list.filter((t) => t.id !== id));
+  }
+
+  // A task's subtasks from the server, or the ones last seen on this device
+  // while the server is unreachable; null when this device never had them.
+  async loadSubtasks(parentId: string): Promise<Task[] | null> {
+    if (!isLocal(parentId)) {
+      try {
+        const { subtasks } = await this.api.task(parentId);
+        // One with a write still waiting keeps the local version.
+        const waiting = (this.subtasks.get(parentId) ?? []).filter((t) => this.outbox.some((e) => "id" in e && e.id === t.id));
+        const held = new Set(waiting.map((t) => t.id));
+        this.subtasks.set(parentId, [...subtasks.filter((t) => !held.has(t.id)), ...waiting]);
+        this.snapshot();
+      } catch (e) {
+        if (!(e instanceof ApiError && e.unreachable)) throw e;
+      }
+    }
+    return this.subtasks.get(parentId) ?? (isLocal(parentId) ? [] : null);
+  }
+
   private async send(entry: Entry) {
     const api = this.api;
     switch (entry.kind) {
       case "task.create": {
         const task = await api.createTask(entry.attrs);
         this.adopt(entry.id, task.id);
-        if (task.parent_id == null) this.accept(this.tasks, task);
+        this.acceptTask(task);
         break;
       }
       case "task.update": {
         const task = await api.updateTask(entry.id, entry.attrs);
-        if (task.parent_id == null) this.accept(this.tasks, task);
+        this.acceptTask(task);
         break;
       }
       case "task.complete":
       case "task.reopen": {
         const task = await (entry.kind === "task.complete" ? api.completeTask(entry.id) : api.reopenTask(entry.id));
-        if (task.parent_id == null) this.accept(this.tasks, task);
+        this.acceptTask(task);
         break;
       }
       case "task.pause":
       case "task.resume":
       case "task.unschedule": {
         const task = await (entry.kind === "task.pause" ? api.pauseTask(entry.id) : entry.kind === "task.resume" ? api.resumeTask(entry.id) : api.unscheduleTask(entry.id));
-        if (task.parent_id == null) this.accept(this.tasks, task);
+        this.acceptTask(task);
         break;
       }
       case "task.delete":
@@ -1126,6 +1167,12 @@ export class Store extends EventTarget {
         map.set(id, { ...record, id });
       }
     }
+    const children = this.subtasks.get(local);
+    if (children) {
+      this.subtasks.delete(local);
+      this.subtasks.set(id, children.map((t) => ({ ...t, parent_id: id })));
+    }
+    for (const [parent, list] of this.subtasks) if (list.some((t) => t.id === local)) this.subtasks.set(parent, list.map((t) => (t.id === local ? { ...t, id } : t)));
     for (const page of this.pages.values()) if (page.parent_id === local) page.parent_id = id;
     for (const record of [...this.tasks.values(), ...this.projects.values()]) if (record.page_id === local) record.page_id = id;
     for (const routine of this.routines.values()) for (const step of routine.steps || []) if (step.page_id === local) step.page_id = id;
@@ -1157,6 +1204,8 @@ export class Store extends EventTarget {
     // Subtasks stay out of the map, as in the change feed; their parent's
     // editor loads them from the server.
     if (task.parent_id == null) this.tasks.set(task.id, task);
+    else if (isLocal(task.parent_id)) this.subtasks.set(task.parent_id, [...(this.subtasks.get(task.parent_id) ?? []), task]);
+    else this.keepSubtask(task);
     this.enqueue({ kind: "task.create", id: task.id, attrs });
     return task;
   }
@@ -1181,6 +1230,7 @@ export class Store extends EventTarget {
 
   async deleteTask(id: string) {
     this.tasks.delete(id);
+    this.dropSubtask(id);
     // A record the server never saw is just forgotten.
     if (isLocal(id)) {
       this.outbox = this.outbox.filter((e) => !("id" in e && e.id === id));
@@ -1239,8 +1289,11 @@ export class Store extends EventTarget {
 
   private patchTask(id: string, attrs: Partial<Task>): Task {
     const known = this.tasks.get(id);
-    const task = { ...(known || { id, title: "", status: "inbox", tags: [] }), ...attrs, id } as Task;
+    let sub: Task | undefined;
+    if (!known) for (const list of this.subtasks.values()) if ((sub = list.find((t) => t.id === id))) break;
+    const task = { ...(known || sub || { id, title: "", status: "inbox", tags: [] }), ...attrs, id } as Task;
     if (known) this.tasks.set(id, task);
+    else if (sub) this.keepSubtask(task);
     return task;
   }
 
@@ -1941,6 +1994,7 @@ export class Store extends EventTarget {
       me: this.me,
       today: this.today,
       tasks: [...this.tasks.values()],
+      subtasks: [...this.subtasks],
       projects: [...this.projects.values()],
       pages: [...this.pages.values()],
       routines: [...this.routines.values()],
@@ -2079,6 +2133,7 @@ export class Store extends EventTarget {
       const days = (list: CalendarDay[]) => list.map((d) => ({ ...d, events: events(d.events) }));
       this.today = data.today && { ...data.today, events: events(data.today.events || []) };
       this.replaceRecords(this.tasks, data.tasks || []);
+      this.subtasks = new Map(Array.isArray(data.subtasks) ? data.subtasks : []);
       this.replaceRecords(this.projects, data.projects || []);
       this.replaceRecords(this.pages, (data.pages || []).filter(kept).map((p: Page) => this.unopened(p, PAGE_FIELDS)));
       this.replaceRecords(this.routines, data.routines || []);
@@ -2165,6 +2220,7 @@ export class Store extends EventTarget {
     this.today = null;
     this.outbox = [];
     this.adopted.clear();
+    this.subtasks.clear();
     this.calendars.clear();
     this._unopened = new Map();
     this._savedSeq = ++this._saveSeq;

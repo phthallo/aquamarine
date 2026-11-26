@@ -106,20 +106,57 @@ describe("task editor", () => {
     expect(q(dialog, "#task-title").value).toBe("Pack");
     expect([...dialog.querySelectorAll("#task-tags-field .chip > span")].map((c) => c.textContent)).toEqual(["trip"]);
     expect(q(dialog, "#task-location").value).toBe("home");
-    const names = () => [...dialog.querySelectorAll(".subtasks li span")].map((n) => n.textContent);
+    const names = () => [...dialog.querySelectorAll<HTMLInputElement>(".subtasks .subtask-title")].map((n) => n.value);
     expect(names()).toEqual(["Socks"]);
+
+    const socks = q(dialog, ".subtasks .subtask-title");
+    socks.value = "Wool socks";
+    socks.dispatchEvent(new Event("change", { bubbles: true }));
+    await wait(10);
+    expect(request(server, "PATCH", "/tasks/t2").body).toEqual({ title: "Wool socks" });
+    expect(names()).toEqual(["Wool socks"]);
 
     const add = q(dialog, "#task-subtask");
     type(add, "Charger");
     add.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true, bubbles: true }));
     await wait(10);
-    expect(names()).toEqual(["Socks", "Charger"]);
+    expect(names()).toEqual(["Wool socks", "Charger"]);
     expect([...store.tasks.values()].some((t) => t.title === "Charger")).toBe(false);
 
     type(q(dialog, "#task-notes"), "Light and warm");
     submit(dialog);
     await wait(10);
     expect(request(server, "PATCH", "/tasks/t1").body).toEqual({ notes: "Light and warm" });
+  });
+
+  it("shows the subtasks last loaded while the server is unreachable, and says so when there are none on this device", async () => {
+    const tasks = [
+      { id: "t1", title: "Pack", status: "inbox", position: 1, tags: [] },
+      { id: "t2", title: "Socks", status: "inbox", position: 2, tags: [], parent_id: "t1" },
+      { id: "t3", title: "Book", status: "inbox", position: 3, tags: [] }
+    ];
+    const first = await open({ id: "t1" }, { tasks });
+    await wait(10);
+    const names = (dialog: HTMLElement) => [...dialog.querySelectorAll<HTMLInputElement>(".subtasks .subtask-title")].map((n) => n.value);
+    expect(names(first.dialog)).toEqual(["Socks"]);
+    submit(first.dialog);
+    await first.closed;
+
+    // A second launch from the stored copy, with the server down.
+    first.server.state.down = true;
+    const store = new Store(first.store.storage, { fetch: first.server.fetch });
+    store.restore();
+    const closed = taskEditor(store, { id: "t1" });
+    await wait(10);
+    const offline = document.querySelector<HTMLElement>(".task-editor")!;
+    expect(names(offline)).toEqual(["Socks"]);
+    expect(offline.querySelector(".subtask-note")).toBeNull();
+    submit(offline);
+    await closed;
+
+    taskEditor(store, { id: "t3" });
+    await wait(10);
+    expect(document.querySelector(".task-editor .subtask-note")?.textContent).toBe("This task's subtasks show once the server can be reached.");
   });
 
   it("closes an open suggestion list on Escape before the sheet, keeping what was typed", async () => {
