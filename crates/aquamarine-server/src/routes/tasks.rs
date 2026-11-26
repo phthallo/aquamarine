@@ -891,7 +891,7 @@ async fn index(
         "SELECT {COLUMNS} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
          AND ($2::text[] IS NULL OR status = ANY($2)) \
          AND ($3::timestamp IS NULL OR scheduled_at BETWEEN $3 AND $4) \
-         ORDER BY position, created_at LIMIT 500"
+         ORDER BY position, created_at LIMIT 5000"
     ))
     .bind(ws.account_id)
     .bind(statuses)
