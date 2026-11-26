@@ -18,7 +18,7 @@ import { WeekCard } from "./week_card";
 import { TaskViews } from "./views";
 import { tagRoute } from "./tag";
 import { taskDay, type ViewId } from "../views/task_views";
-import { Dialog, DialogContent } from "~/ui/dialog";
+import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import type { TileSize } from "~/ui/responsive";
 
@@ -107,13 +107,34 @@ export function pickRecord(store: Store, needs: "page" | "task" | "routine"): Pr
         queueMicrotask(dispose);
         resolve(value);
       };
+      const [selected, setSelected] = createSignal(0);
+      const pick = (at: number) => {
+        const item = shown()[at];
+        if (item) close({ [item.field]: item.id });
+      };
+      const onKey = (e: KeyboardEvent) => {
+        const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+        if (step && shown().length) {
+          e.preventDefault();
+          setSelected((at) => (at + step + shown().length) % shown().length);
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          pick(selected());
+        }
+      };
       return (
         <Dialog open onOpenChange={(open) => { if (!open) close(null); }}>
           <DialogContent variant="launcher" class="palette">
-            <input type="search" placeholder="Search" aria-label="Search" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} ref={(el) => queueMicrotask(() => el.focus())} />
-            <ul>
-              <For each={shown()} fallback={<li class="none">{items.length ? "Nothing matches" : `No ${needs}s yet`}</li>}>{(i) => (
-                <li onClick={() => close({ [i.field]: i.id })}>{i.label}</li>
+            <DialogTitle class="sr-only">Choose a {needs}</DialogTitle>
+            <input
+              type="search" placeholder="Search" aria-label="Search" role="combobox" aria-expanded="true" aria-controls="record-picker-list"
+              aria-activedescendant={shown().length ? `record-picker-opt-${selected()}` : undefined}
+              value={query()} onInput={(e) => { setQuery(e.currentTarget.value); setSelected(0); }} onKeyDown={onKey}
+              ref={(el) => queueMicrotask(() => el.focus())}
+            />
+            <ul id="record-picker-list" role="listbox" aria-label="Results">
+              <For each={shown()} fallback={<li class="none" role="presentation">{items.length ? "Nothing matches" : `No ${needs}s yet`}</li>}>{(i, at) => (
+                <li id={`record-picker-opt-${at()}`} role="option" aria-selected={at() === selected()} onClick={() => pick(at())} onMouseMove={() => setSelected(at())}>{i.label}</li>
               )}</For>
             </ul>
           </DialogContent>
