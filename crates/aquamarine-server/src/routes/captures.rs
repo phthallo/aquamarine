@@ -476,7 +476,11 @@ pub(crate) async fn run(
         Vec::new()
     };
     let today = time::today(ws.zone);
+    // One transaction: a line that is refused saves none of the lines, so a
+    // retry does not make the earlier ones twice.
     let mut made = Vec::with_capacity(lines.len());
+    let mut tx = pool.begin().await?;
+    let mut changes = Changes::new(ws.account_id);
     for line in &lines {
         let parsed = parse_line(line, today, ws.zone, &projects)?;
         let mut task = Stored::new();
@@ -491,15 +495,12 @@ pub(crate) async fn run(
             location: parsed.location,
             ..Fields::default()
         };
-        let mut tx = pool.begin().await?;
-        let mut changes = Changes::new(ws.account_id);
         let names = tags::split(&parsed.tags.join(","));
-        let saved = tasks::insert(&mut tx, &mut changes, ws, task, Some(names)).await?;
-        let events = changes.save(&mut tx).await?;
-        tx.commit().await?;
-        events.send(pool);
-        made.push(saved);
+        made.push(tasks::insert(&mut tx, &mut changes, ws, task, Some(names)).await?);
     }
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(pool);
     sqlx::query("UPDATE captures SET task_count = $2, updated_at = $3 WHERE id = $1")
         .bind(capture)
         .bind(made.len() as i32)
