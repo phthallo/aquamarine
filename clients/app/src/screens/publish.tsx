@@ -9,6 +9,7 @@ import { attempt, note } from "../notify";
 import { fmtFullDate, fmtRelative, fmtTime } from "../format";
 import { ApiError } from "../api";
 import { confirm } from "./confirm";
+import { LoadState } from "./load_state";
 import { publishedLinkers, shortList } from "./takedown";
 
 const SHOW_LABELS: Record<keyof PublicationDisplay, string> = {
@@ -81,11 +82,18 @@ export function PublishButton(props: { store: Store; page: Page; register?: (ope
 
 function PublishPanel(props: { store: Store; page: Page }) {
   const pageId = props.page.id;
-  const [full, { mutate }] = createResource(async () => {
+  // A failed read is kept here: a resource that rejects would throw where
+  // it is read and leave the panel blank.
+  const [loadError, setLoadError] = createSignal<string | null>(null);
+  const failed = (e: unknown) => { setLoadError((e as Error)?.message || "Publishing could not be loaded."); return undefined; };
+  const [full, { mutate, refetch }] = createResource(async () => {
     if (!props.page.publication) return undefined;
-    try { return await props.store.api.publication(pageId); } catch (e) { if (e instanceof ApiError && e.status === 404) return undefined; throw e; }
+    try { return await props.store.api.publication(pageId); } catch (e) { return e instanceof ApiError && e.status === 404 ? undefined : failed(e); }
   });
-  const [check, { refetch: recheck }] = createResource(async () => (await props.store.publicationCheck(pageId)).items);
+  const [check, { refetch: recheck }] = createResource(async () => {
+    try { return (await props.store.publicationCheck(pageId)).items; } catch (e) { return failed(e); }
+  });
+  const reload = () => { setLoadError(null); refetch(); recheck(); };
   const state = () => stateOf(props.page, full());
   const published = () => state() === "live" || state() === "stale";
 
@@ -95,7 +103,9 @@ function PublishPanel(props: { store: Store; page: Page }) {
   const display = (): PublicationDisplay => ({ ...DEFAULT_DISPLAY, ...full()?.display, ...draft().display });
   const [password, setPassword] = createSignal("");
   const [slug, setSlug] = createSignal<string>();
-  const [domains] = createResource(async () => (await props.store.api.publishingDomains()).filter((d) => d.status === "verified"));
+  const [domains] = createResource(async () => {
+    try { return (await props.store.api.publishingDomains()).filter((d) => d.status === "verified"); } catch { return []; }
+  });
   const domainId = () => draft().domain_id ?? full()?.domain_id ?? "";
   const savedSlug = () => draft().slug ?? full()?.slug ?? "";
   const [busy, setBusy] = createSignal(false);
@@ -166,6 +176,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
 
   return (
     <div class="publish-panel">
+     <Show when={!loadError()} fallback={<LoadState error={loadError()} retry={reload} />}>
       <div class="publish-state" data-state={state()}>
         <span class="dot" aria-hidden="true" />
         <strong>{STATE_LABELS[state()]}</strong>
@@ -264,6 +275,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
           {state() === "live" ? "Republish" : blocking().length ? "Publish anyway" : state() === "none" ? "Publish" : "Republish"}
         </Button>
       </div>
+     </Show>
     </div>
   );
 }
