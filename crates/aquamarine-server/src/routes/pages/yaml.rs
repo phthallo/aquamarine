@@ -155,7 +155,11 @@ pub fn load(text: &str) -> Option<Yaml> {
             text: body.to_string(),
         });
     }
-    let mut parser = Parser { lines, at: 0 };
+    let mut parser = Parser {
+        lines,
+        at: 0,
+        depth: 0,
+    };
     parser.skip_blank();
     if parser.at >= parser.lines.len() {
         return Some(Yaml::Null);
@@ -175,9 +179,14 @@ struct Line {
     text: String,
 }
 
+/// Nesting past this is refused. The parser recurses once per level, and a
+/// stack overflow would abort the server.
+const MAX_DEPTH: usize = 64;
+
 struct Parser {
     lines: Vec<Line>,
     at: usize,
+    depth: usize,
 }
 
 impl Parser {
@@ -194,6 +203,16 @@ impl Parser {
 
     /// A block node whose first line is at `indent`.
     fn block(&mut self, indent: usize) -> Option<Yaml> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return None;
+        }
+        let node = self.block_here(indent);
+        self.depth -= 1;
+        node
+    }
+
+    fn block_here(&mut self, indent: usize) -> Option<Yaml> {
         self.skip_blank();
         let line = &self.lines[self.at];
         if is_seq_entry(&line.text) {
@@ -311,6 +330,7 @@ impl Parser {
                 let mut flow = Flow {
                     chars: source.chars().collect(),
                     at: 0,
+                    depth: self.depth,
                 };
                 let value = flow.node()?;
                 flow.space();
@@ -541,6 +561,7 @@ fn balanced(text: &str) -> Option<bool> {
 struct Flow {
     chars: Vec<char>,
     at: usize,
+    depth: usize,
 }
 
 impl Flow {
@@ -551,6 +572,16 @@ impl Flow {
     }
 
     fn node(&mut self) -> Option<Yaml> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return None;
+        }
+        let node = self.node_here();
+        self.depth -= 1;
+        node
+    }
+
+    fn node_here(&mut self) -> Option<Yaml> {
         self.space();
         match self.chars.get(self.at)? {
             '[' => {
@@ -884,5 +915,16 @@ mod tests {
         assert_eq!(load("a: *ref"), None);
         assert_eq!(load("a: b: c"), None);
         assert_eq!(load("a: [x"), None);
+    }
+
+    #[test]
+    fn deep_nesting_is_refused_without_overflowing_the_stack() {
+        let depth = 200_000;
+        let flow = format!("a: {}{}", "[".repeat(depth), "]".repeat(depth));
+        assert_eq!(load(&flow), None);
+        let block = format!("a:\n  {}x", "- ".repeat(depth));
+        assert_eq!(load(&block), None);
+        let shallow = format!("a: {}1{}", "[".repeat(20), "]".repeat(20));
+        assert!(load(&shallow).is_some());
     }
 }
