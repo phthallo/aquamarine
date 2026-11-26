@@ -227,6 +227,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   }
 
   async function removeSubtask(s: Task) {
+    if (!(await confirm(`Delete “${s.title}”?`, { action: "Delete", danger: true }))) return;
     if (await attempt(() => props.store.deleteTask(s.id))) setSubtasks((list) => list.filter((x) => x.id !== s.id));
   }
 
