@@ -28,14 +28,21 @@ export function confirm(title: string, options: ConfirmOptions = {}): Promise<bo
         queueMicrotask(dispose);
         resolve(answer);
       };
+      let action: HTMLButtonElement | undefined;
+      let cancel: HTMLButtonElement | undefined;
+      // Enter must not confirm something that cannot be undone.
+      const focus = (e: Event) => {
+        e.preventDefault();
+        (options.danger ? cancel : action)?.focus();
+      };
       return (
         <Dialog open onOpenChange={(next) => { if (!next) close(false); }}>
-          <DialogContent class="confirm" closeButton={false}>
+          <DialogContent class="confirm" closeButton={false} onOpenAutoFocus={focus}>
             <DialogTitle>{title}</DialogTitle>
             <Show when={options.body}><DialogDescription>{options.body}</DialogDescription></Show>
             <div class="form-actions">
-              <Button variant={options.danger ? "destructive" : "default"} autofocus onClick={() => close(true)}>{options.action || "OK"}</Button>
-              <Button variant="outline" onClick={() => close(false)}>Cancel</Button>
+              <Button ref={action} variant={options.danger ? "destructive" : "default"} onClick={() => close(true)}>{options.action || "OK"}</Button>
+              <Button ref={cancel} variant="outline" onClick={() => close(false)}>Cancel</Button>
             </div>
           </DialogContent>
         </Dialog>
