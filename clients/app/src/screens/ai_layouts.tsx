@@ -562,7 +562,7 @@ function Receipt(props: { store: Store; run: AiRun; show: () => void; dismiss: (
   const applied = () => actions().filter((a) => a.status === "applied");
   const key = () => `${props.run.id}:workspace`;
   const text = () => {
-    if (props.run.status === "failed") return props.run.error || "That didn't work.";
+    if (props.run.status === "failed") return props.run.error || "The AI didn't answer. Try again.";
     if (proposed().length) return groupLabel(proposed());
     if (applied().length) return `${applied().length} ${pastOfAll(applied())}`;
     return (props.run.reply || "Answered").split("\n")[0].slice(0, 90);

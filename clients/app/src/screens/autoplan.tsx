@@ -27,7 +27,7 @@ export async function previewPlan(store: Store, from?: string, to?: string): Pro
   try {
     plan = await store.autoplanPreview(from, to);
   } catch (e) {
-    note((e as Error)?.message || "That didn't work. Try again.", "error");
+    note((e as Error)?.message || "Couldn't plan the day. Try again.", "error");
     return null;
   }
   if (!plan.past && !plan.placements.length && !plan.unplaced.length) {

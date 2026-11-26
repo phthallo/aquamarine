@@ -172,11 +172,11 @@ describe("AI changes in place", () => {
     await wait(100);
     expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk", "Pack bags", "Water plants"]);
     const status = content().querySelector<HTMLElement>(".ai-bulk")!;
-    expect(status.textContent).toBe("2 added, 1 failed: Title is too longRetry");
+    expect(status.textContent).toBe("2 added, 1 failed: Title is too longTry again");
     expect([...content().querySelectorAll(".task.ai-pending")].map((r) => r.querySelector(".title")!.textContent)).toEqual(["Book taxi"]);
 
     delete fail.a2;
-    fireEvent.click(button(status, "Retry"));
+    fireEvent.click(button(status, "Try again"));
     await wait(100);
     expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk", "Pack bags", "Water plants", "Book taxi"]);
     expect(content().querySelector(".ai-pending-group")).toBeNull();

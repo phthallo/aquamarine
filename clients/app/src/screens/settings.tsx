@@ -169,7 +169,7 @@ export function Settings(props: { store: Store; extension?: string }) {
                       <Button size="sm" variant="outline" onClick={() => attempt(() => vault().fs.openFolder(vault().path))}>Open</Button>
                       <Button size="sm" variant="outline" onClick={chooseVault}>Change</Button>
                       <Show when={vault().error}>
-                        <Button size="sm" variant="outline" onClick={() => vault().run()} disabled={vault().busy}>Retry</Button>
+                        <Button size="sm" variant="outline" onClick={() => vault().run()} disabled={vault().busy}>Try again</Button>
                       </Show>
                     </div>
                   </Row>
