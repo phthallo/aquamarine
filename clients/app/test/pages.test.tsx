@@ -546,7 +546,8 @@ describe("page", () => {
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: text.length } });
     const item = await vi.waitFor(() => {
       const i = el.querySelector<HTMLElement>(".source-host .suggest-plan [data-plan]");
-      expect(i?.textContent).toMatch(/^event · \S+ · add time$/);
+      // The day reads "today", "tomorrow" or "4 Dec" depending on the weekday the test runs.
+      expect(i?.textContent).toMatch(/^event · .+ · add time$/);
       return i!;
     });
     item.click();
