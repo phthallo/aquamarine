@@ -36,8 +36,11 @@ export function AiSettingsPanel(props: { store: Store }) {
   const setServers = (servers: AiServer[]) => setState({ ...state()!, servers });
   const replaceServer = (s: AiServer) => setServers(state()!.servers.map((x) => (x.id === s.id ? s : x)));
 
-  async function toggle(on: boolean) {
+  async function toggle(input: HTMLInputElement) {
+    const on = input.checked;
     if (await attempt(async () => setState(await api().updateAiSettings({ ai_enabled: on })))) props.store.setAiEnabled(on);
+    // The saved value did not change, so nothing else moves the switch back.
+    else input.checked = !on;
   }
   async function saveInstructions(text: string) {
     await attempt(async () => setState(await api().updateAiSettings({ ai_instructions: text })));
@@ -48,7 +51,7 @@ export function AiSettingsPanel(props: { store: Store }) {
       <>
         <div class="group">
           <Row label="Use AI" hint={`${keyLabel("Mod+J")} opens the AI. ${keyLabel("Mod+Shift+J")} sends the selected text and items with the question. Changes are proposed for you to accept.`}>
-            <input type="checkbox" role="switch" aria-label="Use AI" checked={s().ai_enabled} onChange={(e) => toggle(e.currentTarget.checked)} />
+            <input type="checkbox" role="switch" aria-label="Use AI" checked={s().ai_enabled} onChange={(e) => toggle(e.currentTarget)} />
           </Row>
           <Row label="Layout" hint={LAYOUT_HINT[savedAiLayout()]}>
             <select aria-label="AI layout" value={savedAiLayout()} onChange={(e) => saveAiLayout(e.currentTarget.value as AiLayout)}>
