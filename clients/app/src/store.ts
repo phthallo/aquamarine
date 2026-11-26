@@ -3,6 +3,7 @@ import type { Account, Calendar, CalendarDay, CalendarEvent, Change, FocusSessio
 import type { AutoplanPlacement, ImportResult, OnboardingStep, OnboardingUpdate, PagePublication, Publication, PublicationSettings } from "./types";
 import { isoDate, setDateFormat } from "./format";
 import { addDays } from "./calendar";
+import { dayOf } from "./zone";
 import { CORE, forgetKeys, keysFor, loadedKeys } from "./collection_keys";
 import { forgetLinkIndex } from "./link_index";
 import { EVENT_FIELDS, PAGE_FIELDS, Sealing } from "./sealing";
@@ -175,6 +176,9 @@ export class Store extends EventTarget {
   // While true, queued writes are stored and sent once at the end, so an
   // import of thousands of notes does not write the snapshot for each one.
   private _batching = false;
+  // The date at the last sync; `today` is fetched again once it changes, so
+  // an app left open overnight moves to the new day.
+  private _syncedDay: string | null = null;
   // The snapshot as last written to storage.
   private _snapshot: string | null = null;
   // Whether the stored snapshot holds sealed text.
@@ -596,9 +600,11 @@ export class Store extends EventTarget {
         this.write("cursor", feed.cursor);
         more = feed.more === true;
       }
+      const day = dayOf(new Date(), this.pref("timezone") || undefined);
+      const newDay = this._syncedDay != null && this._syncedDay !== day;
       const [me, today] = await Promise.all([
         meChanged || resume ? this.api.me() : null,
-        touched || resume || this.today == null ? this.api.today() : null
+        touched || resume || newDay || this.today == null ? this.api.today() : null
       ]);
       if (this.stale(generation)) return;
       if (me) {
@@ -606,6 +612,7 @@ export class Store extends EventTarget {
         this.accounts = me.accounts;
       }
       if (today) this.today = today;
+      this._syncedDay = day;
       this.error = null;
       this.offline = false;
       this.syncedAt = new Date();
