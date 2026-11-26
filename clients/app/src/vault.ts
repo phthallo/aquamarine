@@ -635,7 +635,9 @@ export class Vault extends EventTarget {
       if (!page) continue;
       const title = titleFromPath(entry.path);
       const parent = this.parentFor(dirOf(entry.path), dirs);
-      if (page.title !== title) await store.updatePage(id, { title });
+      // A file name cannot hold every title ("Meeting: Q4" is "Meeting- Q4.md"),
+      // so a move that kept the name keeps the title.
+      if (titleFromPath(`${fileName(page.title)}.md`) !== title) await store.updatePage(id, { title });
       if ((page.parent_id ?? null) !== parent) store.movePage(id, parent);
       const now = store.pages.get(id)!;
       entry.title = now.title;
