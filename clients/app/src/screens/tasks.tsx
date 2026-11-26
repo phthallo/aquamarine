@@ -167,7 +167,7 @@ export function CaptureDialog(props: { store: Store; open: boolean; onOpenChange
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogContent class="capture">
-        <DialogTitle>Capture</DialogTitle>
+        <DialogTitle>Quick add</DialogTitle>
         <textarea
           value={text()}
           onInput={(e) => edited(e.currentTarget.value)}

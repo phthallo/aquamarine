@@ -71,7 +71,7 @@ describe("inbox screen", () => {
     const el = show(inboxScreen(store, { capture } as unknown as Nav));
     await wait();
     expect(el.querySelector(".empty")!.textContent).toContain("Nothing in the inbox");
-    button(el.querySelector(".empty")!, "Capture").click();
+    button(el.querySelector(".empty")!, "Quick add").click();
     expect(capture).toHaveBeenCalled();
   });
 });

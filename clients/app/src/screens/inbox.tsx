@@ -29,12 +29,12 @@ export function Inbox(props: { store: Store; nav: Pick<Nav, "capture"> }) {
     <>
       <header>
         <h1>Inbox</h1>
-        <OverflowMenu actions={[{ label: "Capture", icon: Plus, collapse: "never", run: () => props.nav.capture() }]} />
+        <OverflowMenu actions={[{ label: "Quick add", icon: Plus, collapse: "never", run: () => props.nav.capture() }]} />
       </header>
       <PendingTasks store={props.store} bulkKey="inbox" where={inInbox} />
       <For each={open()} fallback={
         <Show when={!pendingTasks(store(), inInbox).length}>
-          <div class="empty">Nothing in the inbox <Button size="sm" variant="outline" onClick={() => props.nav.capture()}>Capture</Button></div>
+          <div class="empty">Nothing in the inbox <Button size="sm" variant="outline" onClick={() => props.nav.capture()}>Quick add</Button></div>
         </Show>
       }>{(t) => <TaskRow store={props.store} task={t} showDue />}</For>
       <Show when={doneToday().length}>
