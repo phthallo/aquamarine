@@ -28,14 +28,14 @@ export function AskKey(props: { store: Store }) {
     }
   }
   async function clear() {
-    if (!(await confirm("Remove the Anthropic API key?", { body: "Ask stops answering until a key is saved again.", action: "Remove", danger: true }))) return;
+    if (!(await confirm("Remove the Anthropic API key?", { body: "Search stops answering questions until a key is saved again.", action: "Remove", danger: true }))) return;
     await attempt(async () => setState(await props.store.api.updateAskSettings({ clear_key: true })));
   }
   const hint = () => {
     if (error()) return error();
     const s = state();
     if (!s) return null;
-    return s.key_set ? `Saved key ending ${s.key_hint}. Only used for questions typed on the Ask page.` : "Only used for questions typed on the Ask page.";
+    return s.key_set ? `Saved key ending ${s.key_hint}. Only used for questions typed on the Search page.` : "Only used for questions typed on the Search page.";
   };
   return (
     <Row label="Anthropic API key" for="ask-key" hint={hint()}>

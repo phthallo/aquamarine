@@ -89,7 +89,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
         </Show>
       </form>
       <Show when={notSetUp()}>
-        <p class="empty">Ask isn't set up for this workspace. Add a model key in <a href="#/settings/ask">Settings, Ask</a>.</p>
+        <p class="empty">Answers in search need a key. Add one under <a href="#/settings/search-answers">Settings, Search answers</a>.</p>
       </Show>
       <Show when={error()}><div class="empty">{error()}</div></Show>
       <Show when={answer()}>{(a) => (

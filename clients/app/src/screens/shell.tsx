@@ -20,7 +20,7 @@ import { PageTree } from "./page_tree";
 import { Notifications } from "./notifications";
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Palette, Glyph, isPaletteKey, keyLabel, paletteKeys, type Command, type Icon, type PaletteItem } from "./palette";
-import { SETTINGS_TABS, confirmSignOut } from "./settings";
+import { SETTINGS_TABS, confirmSignOut, settingsTabSlug } from "./settings";
 import { checkServerVersion, copyDiagnostics, updateAvailable, versionsTitle } from "./settings/about";
 import { Bug } from "lucide-solid";
 import { confirmLeave } from "./confirm";
@@ -410,7 +410,7 @@ export function Shell(props: { store: Store }) {
       ...(screen?.commands?.() || []).map((c) => ({ ...c, kind: "This page" })),
       ...[...NAV, ...MORE].map(([key, label, glyph], i) => go(label, glyph, key, i < NAV.length ? desktop(`Mod+${i + 1}`) : undefined)),
       go("Settings", Settings, "settings"),
-      ...SETTINGS_TABS.map((tab) => go(`Settings: ${tab}`, Settings, `settings/${tab.toLowerCase()}`)),
+      ...SETTINGS_TABS.map((tab) => go(`Settings: ${tab}`, Settings, `settings/${settingsTabSlug(tab)}`)),
       go("Search", Search, "search"),
       { ...go("Inbox", Inbox, "inbox"), aliases: ["unscheduled"] },
       { label: "Notifications", kind: "Go", glyph: Bell, run: () => setNotifOpen(true) },

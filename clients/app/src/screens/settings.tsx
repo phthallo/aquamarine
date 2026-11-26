@@ -28,8 +28,10 @@ import { About } from "./settings/about";
 import { PREFERENCE_GROUPS } from "../preference_fields.js";
 import { PreferenceControl, type PreferenceField } from "./preference_control";
 
-export const SETTINGS_TABS = ["Appearance", "Theme", "Preferences", "Workday", "Notifications", "Ask", "AI", "Workspace", "Tags", "Account", "Integrations", "Data", "About"] as const;
+export const SETTINGS_TABS = ["Appearance", "Theme", "Preferences", "Workday", "Notifications", "Search answers", "AI", "Workspace", "Tags", "Account", "Integrations", "Data", "About"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
+// The tab's name in a route and in an element id: "search-answers".
+export const settingsTabSlug = (tab: string) => tab.toLowerCase().replace(/ /g, "-");
 
 // Module-level so the chosen tab survives leaving and reopening Settings.
 const [tab, setTab] = createSignal<SettingsTab>("Appearance");
@@ -117,7 +119,7 @@ export function Settings(props: { store: Store; extension?: string }) {
         <div class="settings-tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical" onKeyDown={onKey}>
           <For each={SETTINGS_TABS}>{(name) => (
             <button
-              type="button" role="tab" id={`settings-tab-${name.toLowerCase()}`} aria-controls="settings-panel"
+              type="button" role="tab" id={`settings-tab-${settingsTabSlug(name)}`} aria-controls="settings-panel"
               aria-selected={tab() === name} tabIndex={tab() === name ? 0 : -1} onClick={() => setTab(name)}
               ref={(el) => createEffect(() => {
                 // At narrow widths the tabs scroll sideways; keep the chosen one in view.
@@ -126,7 +128,7 @@ export function Settings(props: { store: Store; extension?: string }) {
             >{name}</button>
           )}</For>
         </div>
-        <div class="settings-panel" id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${tab().toLowerCase()}`}>
+        <div class="settings-panel" id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${settingsTabSlug(tab())}`}>
           <Switch>
             <Match when={tab() === "Appearance"}>
               <Fields store={props.store} group="Appearance" only={(f) => !onThemeTab(f) && !setByTheme(f)} />
@@ -138,8 +140,8 @@ export function Settings(props: { store: Store; extension?: string }) {
             <Match when={tab() === "Preferences"}><Fields store={props.store} group="Preferences" /></Match>
             <Match when={tab() === "Workday"}><Fields store={props.store} group="Workday" /></Match>
             <Match when={tab() === "Notifications"}><Fields store={props.store} group="Notifications" /></Match>
-            <Match when={tab() === "Ask"}>
-              <Fields store={props.store} group="Ask" />
+            <Match when={tab() === "Search answers"}>
+              <Fields store={props.store} group="Search answers" />
               <div class="group"><AskKey store={props.store} /></div>
             </Match>
             <Match when={tab() === "Tags"}><div class="group"><Tags store={props.store} /></div></Match>
@@ -232,7 +234,7 @@ export function Settings(props: { store: Store; extension?: string }) {
 // `settings/integrations/<extension id>` also scrolls to that extension.
 export function settingsScreen(store: Store, initial?: string): Screen {
   const [name, extension] = (initial || "").split("/");
-  const match = name && SETTINGS_TABS.find((t) => t.toLowerCase() === name.toLowerCase());
+  const match = name && SETTINGS_TABS.find((t) => settingsTabSlug(t) === name.toLowerCase());
   if (match) setTab(match);
   const focus = match === "Integrations" && extension ? decodeURIComponent(extension) : undefined;
   return mountScreen(() => <Settings store={store} extension={focus} />, "page settings");
