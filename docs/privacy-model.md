@@ -1,9 +1,9 @@
 # Privacy model
 
 What the server sees, who holds which keys, and what each token can reach, as
-the code at commit `dfc9e0e` (branch `feat/rust-slint`) does today. Every later
-phase of the Rust and Slint rewrite is checked against this document, so the
-Rust backend and client must keep each row true or change it on purpose.
+the code at commit `dfc9e0e` does today. Changes to the Rust server and the
+Tauri/Solid client are checked against this document, so each row must stay
+true or change on purpose.
 
 Terms used in the tables:
 
@@ -69,7 +69,7 @@ None of these are sealed. The server reads them.
 | User | `name`, `timezone`, `ai_enabled` | plaintext | `db/schema.rb:632-640`. |
 | User | `ai_instructions` | plaintext | Sent to the model provider with every AI request, with the first 2,000 characters of the note titled "memory" (`crates/aquamarine-server/src/routes/ai/agent.rs`). |
 | Identity | `email_address`, `github_id`, `github_login` | plaintext | `db/schema.rb:218-226`. |
-| Session | `token` | plaintext column | Device and browser bearer token, looked up with `find_by(token:)` (`app/models/session.rb:19`, `:45`, `db/schema.rb:540`). `filter_attributes` hides it from inspect output only (`app/models/session.rb:21`). |
+| Session | `token` | SHA-256 (hex) of the token | Device and browser bearer token. The server looks a session up by the digest of the presented token (`crates/aquamarine-server/src/auth.rs:575`, `:583`; `crates/aquamarine-server/migrations/20261117150000_digest_session_tokens.sql`). |
 | Session | `user_agent`, `ip_address`, `last_used_ip`, `last_used_at` | plaintext | `app/models/session.rb:73-77`, `:155-158`. |
 | Session (key token) | `secret_digest` | SHA-256 of the token secret | `app/models/session.rb:58`. |
 | Session (key token) | `encrypted_private_key` | encrypted under a key from the token secret | `app/models/key_ring.rb:31-37`. |
@@ -112,7 +112,7 @@ A published page is public by design. Unpublishing removes the snapshot from
 | Key token secret | 32 random bytes on a desktop at token creation (`app/models/collection_crypto.rb:21`) | Shown once as `aqm_<session id>.<secret>`. Server keeps only SHA-256 of the secret (`app/models/session.rb:4-6`, `:58`). | The client that holds the token, and the server on every request that uses it (see 3.2). |
 | Key token private key | P-256 pair on the desktop at token creation | Server, encrypted under HKDF-SHA256 of the secret (`app/models/collection_crypto.rb:109-112`, `app/models/key_ring.rb:31-37`) | Whoever has the secret. Token lifetime is at most 365 days (`app/models/session.rb:7`, `:135-140`). |
 | Key token certificate | Signed by the account key over `key-token|account|public key` | `sessions.token_certificate` (`app/models/session.rb:143-148`) | Lets devices skip tokens the server added (`docs/research/account-keys.md:36`). |
-| Device or extension bearer token | Server, `has_secure_token` (`app/models/session.rb:19`) | Server: plaintext column. Client: in the webview's `localStorage` under `token`, and `ext_token:<account>:<id>` for extensions (`clients/app/src/main.tsx:12`, `clients/app/src/store.ts:175-178`, `clients/app/src/extensions/host.ts:10`, `:364`). | Anyone with the string, within the token's scopes. |
+| Device or extension bearer token | Server | Server: SHA-256 (hex) in `sessions.token` (`crates/aquamarine-server/src/auth.rs:575`). Client: in the webview's `localStorage` under `token`, and `ext_token:<account>:<id>` for extensions (`clients/app/src/main.tsx:12`, `clients/app/src/store.ts:175-178`, `clients/app/src/extensions/host.ts:10`, `:364`). | Anyone with the string, within the token's scopes. |
 | Browser session cookie | Server | Signed, httponly, lax cookie; session row expires after 30 days (`app/controllers/concerns/authentication.rb:163-171`, `app/models/session.rb:3`, `:69-71`). | The browser. Cookie sessions never carry a key ring (see 3). |
 | Webhook secret | Server | Stored encrypted (server-keyed); HMAC-SHA256 signs each delivery (`app/models/webhook.rb:8`, `:19-21`) | The webhook owner and the server. |
 | Rails encryption keys | Server | Not in the repo; where they come from is unverified | The server. Every server-keyed field in 1.2 depends on them. |

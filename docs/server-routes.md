@@ -1,10 +1,8 @@
 # Server route checklist
 
 This is the porting checklist for the Rust server (`crates/aquamarine-server`,
-axum + sqlx on the same Postgres schema). It lists every route in
-`config/routes.rb`. Rails is swapped out in one cutover once every contract
-test passes. A box is ticked when the route is served by
-`crates/aquamarine-server` and its contract cases pass against both backends.
+axum + sqlx on Postgres). A box is ticked when the route is served by
+`crates/aquamarine-server` and its contract cases pass.
 
 Routes that are not part of the JSON API (HTML pages, OAuth redirects,
 inbound webhooks, published pages, MCP) are marked "out of API". They have no
@@ -19,52 +17,37 @@ the dev database.
 docker exec aquamarine-pg psql -U aquamarine -d postgres -c 'CREATE DATABASE aquamarine_contract'
 ```
 
-The Rust server creates the schema in an empty database when it starts, so
-start it against the new database (see below). To run the suite against Rails
-as well, load Rails' schema instead:
+The Rust server creates the schema in an empty database when it starts
+(`crates/aquamarine-server/src/migrate.rs`), so start it against the new
+database:
 
 ```
-RAILS_ENV=test DATABASE_URL=postgres://aquamarine:aquamarine@127.0.0.1:54329/aquamarine_contract bin/rails db:schema:load
-```
-
-Start the Rails backend. The test environment has no cache, the `:test` job
-adapter and the `:test` mailer, so nothing leaves the machine. The webhook
-and mail cases need the `RUBYOPT` hook in unit 25.
-
-```
-RAILS_ENV=test DATABASE_URL=... bin/rails server -p 3997
-```
-
-Start the Rust backend:
-
-```
-DATABASE_URL=... AQUAMARINE_BIND=127.0.0.1:3996 cargo run -p aquamarine-server
+DATABASE_URL=... AQUAMARINE_ENV=test AQUAMARINE_BIND=127.0.0.1:3971 cargo run -p aquamarine-server
 ```
 
 Environment: `DATABASE_URL` is required. `AQUAMARINE_BIND` defaults to
 `127.0.0.1:3000`. `AQUAMARINE_DB_POOL` defaults to 5. `AQUAMARINE_LOG` sets
-the log level and defaults to `info`. Columns Rails encrypts at rest
-(`encrypts`, such as extension record data) use the same keys as Rails:
-`AQUAMARINE_ENCRYPTION_PRIMARY_KEY` and
-`AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT`, which production must set.
-Browser cookies and the OAuth start tokens use `SECRET_KEY_BASE`, which
-production must also set. Without these the Rust server falls back to
-`aquamarine-<env>-key-not-for-production`, and Rails does the same for the
-encryption keys, where `<env>` is `RAILS_ENV` for Rails and `AQUAMARINE_ENV` (default
-`development`) for Rust, so run the Rust server with `AQUAMARINE_ENV=test`
-against a database Rails wrote in its test environment.
+the log level and defaults to `info`. Columns encrypted at rest (such as
+extension record data) use `AQUAMARINE_ENCRYPTION_PRIMARY_KEY` and
+`AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT`, which production must set. CI
+generates fresh values each run with `openssl rand -hex 32`. Browser cookies
+and the OAuth start tokens use `SECRET_KEY_BASE`, which production must also
+set. Outside production the server falls back to fixed development keys.
+`AQUAMARINE_ENV` defaults to `development`.
 
-Run the suite against one backend at a time:
+Run the suite once the server answers `GET /up`:
 
 ```
-CONTRACT_BASE_URL=http://127.0.0.1:3997 CONTRACT_DATABASE_URL=postgres://aquamarine:aquamarine@127.0.0.1:54329/aquamarine_contract cargo test -p aquamarine-contract --test contract [-- <name filter>]
+CONTRACT_BASE_URL=http://127.0.0.1:3971 CONTRACT_TARGET=rust CONTRACT_DATABASE_URL=postgres://aquamarine:aquamarine@127.0.0.1:54329/aquamarine_contract cargo test -p aquamarine-contract --test contract [-- <name filter>]
 ```
+
+The Slack cases need `AQUAMARINE_SLACK_CLIENT_ID`,
+`AQUAMARINE_SLACK_CLIENT_SECRET` and `AQUAMARINE_SLACK_SIGNING_SECRET` set on
+the server to the values in
+`crates/aquamarine-contract/tests/cases/integrations.rs`, as the contract job
+in `.github/workflows/ci.yml` does.
 
 - Without `CONTRACT_BASE_URL` the suite skips.
-- Cases registered with `rust_only(...)` check fixes to Rails bugs. A run
-  against Rails reports them as skipped. The runner treats the target as Rails
-  when its `GET /up` answers a body (Rust's is empty). Set
-  `CONTRACT_TARGET=rails` or `rust` to override that check.
 - It refuses a database whose name does not contain "contract".
 - Each case seeds its own users and workspace by SQL, so the database never
   needs truncating and cases are independent.
@@ -72,17 +55,9 @@ CONTRACT_BASE_URL=http://127.0.0.1:3997 CONTRACT_DATABASE_URL=postgres://aquamar
   `crates/aquamarine-core/tests/api` by status, key set and JSON types. Ids
   and times are not compared. Each case also makes explicit value assertions.
 
-Mail cases read what each server wrote instead of sending: set
-`CONTRACT_MAIL_DIR` to the directory the server under test writes to (see
-unit 25 for both servers' settings).
-
-Current results are recounted at each full run, not per unit; each unit's
-section lists its own cases. At the last count (unit 26 on 98575d7) Rust
-passed 216 of 216 cases and Rails passed 211 of 211, with
-`focus/finished-webhook`, `settings/connections-settings-must-be-an-object`,
-`signin/csrf-is-checked`, `published/password-tries-are-limited` and
-`ai/run-against-a-local-model` skipped as Rust only. Neither server failed a
-case.
+Mail cases read what the server wrote instead of sending: set
+`AQUAMARINE_MAIL_DIR` for the server and `CONTRACT_MAIL_DIR` for the suite to
+the same directory.
 
 ## Side effects to port with the routes
 
