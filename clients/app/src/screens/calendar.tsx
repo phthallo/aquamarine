@@ -692,7 +692,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
 
   async function save() {
     if (!title().trim()) { titleInput.focus(); return false; }
-    if (!starts() || !ends()) return false;
+    if (!starts() || !ends()) { setStatus("Set a start and an end"); return false; }
     // Checked here because the write may be queued offline.
     if (at(ends()) <= at(starts())) { setStatus("Set the end after the start"); return false; }
     clearTimeout(parseTimer);
@@ -804,7 +804,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       </Show>
       <div class="form-actions">
         <Show when={existing}><Button size="sm" variant="ghost" class="danger" onClick={remove}><Trash2 /> Delete</Button></Show>
-        <span class="muted end">{status()}</span>
+        <span class="muted end" role="status">{status()}</span>
         <Button type="submit">Save</Button>
       </div>
     </form>
