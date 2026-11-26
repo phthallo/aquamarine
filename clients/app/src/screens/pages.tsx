@@ -25,7 +25,7 @@ import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields"
 import { openExternal } from "../platform";
 import { confirmArchive } from "./takedown";
 import { PublishButton, confirmUnpublish, copyPublicLink } from "./publish";
-import type { Command } from "./palette";
+import { keyLabel, type Command } from "./palette";
 import { hostFor } from "../extensions/host";
 import { parseReference } from "../references";
 import { openRecord } from "./open_reference";
@@ -379,7 +379,7 @@ function PageEditor(props: PageViewProps) {
           )}
         </Show>
         <span class="mode">
-          <button aria-pressed={mode() === "read"} aria-label="Read" title="Read (Ctrl+E cycles)" onClick={() => switchTo("read")}><BookOpen size={14} /></button>
+          <button aria-pressed={mode() === "read"} aria-label="Read" title={`Read (${keyLabel("Mod+E")} cycles)`} onClick={() => switchTo("read")}><BookOpen size={14} /></button>
           <button aria-pressed={mode() === "edit"} aria-label="Edit" title="Edit" onClick={() => switchTo("edit")}><Pencil size={14} /></button>
           <button aria-pressed={mode() === "source"} aria-label="Source" title="Markdown source" onClick={() => switchTo("source")}><FileCode size={14} /></button>
         </span>

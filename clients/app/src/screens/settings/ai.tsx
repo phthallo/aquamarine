@@ -5,6 +5,7 @@ import { Button } from "~/ui/button";
 import { attempt, note } from "../../notify";
 import { openExternal } from "../../platform";
 import { confirm } from "../confirm";
+import { keyLabel } from "../palette";
 import { LoadState, Row, useLoad } from "./row";
 import { AiHistory } from "./ai_history";
 import { aiEndpoints, aiEndpointsChanged, endpointsSentence, notesSealed, saveAiSuggestions, saveAutonomy, savedAiHosts, savedAiSuggestions, savedAutonomy, saveSuggestions, suggestionsOn, mistakeChecksOn, saveMistakeChecks } from "../../suggest_setting";
@@ -14,7 +15,7 @@ import { AI_LAYOUTS, saveAiLayout, savedAiLayout, type AiLayout } from "../../ai
 const LAYOUT_HINT: Record<AiLayout, string> = {
   anchored: "Answers float beside what they changed, with lines to each change. Drag + onto anything to ask about it. Set per device; narrow windows use the command box.",
   inplace: "Ask from the status bar. Changes show only where they are made. Answers open above the bar when there is something to read. Set per device; narrow windows use the command box.",
-  command: "Ctrl+J opens a box over the screen. Changes close it and leave a short notice with Accept all and Undo. Set per device.",
+  command: `${keyLabel("Mod+J")} opens a box over the screen. Changes close it and leave a short notice with Accept all and Undo. Set per device.`,
   docked: "The conversation docks under the screen. Set per device."
 };
 
@@ -46,7 +47,7 @@ export function AiSettingsPanel(props: { store: Store }) {
     <Show when={state()} fallback={<div class="group"><LoadState error={error()} retry={load} /></div>}>{(s) => (
       <>
         <div class="group">
-          <Row label="Use AI" hint="Ctrl+J opens the AI. Ctrl+Shift+J sends the selected text and items with the question. Changes are proposed for you to accept.">
+          <Row label="Use AI" hint={`${keyLabel("Mod+J")} opens the AI. ${keyLabel("Mod+Shift+J")} sends the selected text and items with the question. Changes are proposed for you to accept.`}>
             <input type="checkbox" role="switch" aria-label="Use AI" checked={s().ai_enabled} onChange={(e) => toggle(e.currentTarget.checked)} />
           </Row>
           <Row label="Layout" hint={LAYOUT_HINT[savedAiLayout()]}>
