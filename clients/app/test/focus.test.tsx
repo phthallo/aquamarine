@@ -6,7 +6,7 @@ import { focusScreen } from "../src/screens/focus";
 import type { Nav } from "../src/screens/shell";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-// Buttons show their key after the label, as in "Complete E".
+// Buttons show their key after the label, as in "Done E".
 const button = (root: ParentNode, label: string) => [...root.querySelectorAll("button")].find((b) => (b.firstChild?.textContent || "").trim() === label)!;
 
 describe("focus screen", () => {
@@ -30,7 +30,7 @@ describe("focus screen", () => {
     await wait(10);
     expect(screen.el.querySelector(".meta .left")!.textContent).toBe("45 min remaining");
 
-    button(screen.el, "Complete").click();
+    button(screen.el, "Done").click();
     await wait(10);
     const finish = server.state.requests.find((r) => r.path === "/focus_sessions/f1/finish")!;
     expect(finish.body).toMatchObject({ outcome: "finished", then: "done" });

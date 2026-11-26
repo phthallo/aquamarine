@@ -297,7 +297,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string }
                 </div>
                 <div class="title-row">
                   <Show when={s().task_id}>
-                    <button type="button" class="check-btn" aria-label="Complete" title="Complete (E)" onClick={() => finish("done")} disabled={busy()} />
+                    <button type="button" class="check-btn" aria-label="Done" title="Done (E)" onClick={() => finish("done")} disabled={busy()} />
                   </Show>
                   <h2>{s().task_title || "Focus"}</h2>
                 </div>
@@ -335,7 +335,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string }
                 </Show>
                 <div class="footer">
                   <Show when={s().task_id} fallback={<Button size="sm" onClick={() => finish()} disabled={busy()}>Stop <kbd>E</kbd></Button>}>
-                    <Button size="sm" onClick={() => finish("done")} disabled={busy()}>Complete <kbd>E</kbd></Button>
+                    <Button size="sm" onClick={() => finish("done")} disabled={busy()}>Done <kbd>E</kbd></Button>
                   </Show>
                   <DropdownMenu open={extendOpen()} onOpenChange={setExtendOpen}>
                     <DropdownMenuTrigger as="button" type="button" class={buttonVariants({ variant: "ghost", size: "sm" })} disabled={busy() || s().planned_minutes >= MAX_MINUTES}>Extend <kbd>+</kbd></DropdownMenuTrigger>
@@ -351,8 +351,8 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string }
                     <DropdownMenuTrigger as="button" type="button" class={buttonVariants({ variant: "ghost", size: "sm" })}>Actions <kbd>/</kbd></DropdownMenuTrigger>
                     <DropdownMenuContent class="focus-actions">
                       <Show when={s().task_id}>
-                        <DropdownMenuItem onSelect={() => finish("done")}>Complete<DropdownMenuShortcut>E</DropdownMenuShortcut></DropdownMenuItem>
-                        <DropdownMenuItem onSelect={() => finish("done_now")}>Complete now<DropdownMenuShortcut>{MOD}E</DropdownMenuShortcut></DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => finish("done")}>Done<DropdownMenuShortcut>E</DropdownMenuShortcut></DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => finish("done_now")}>Done now<DropdownMenuShortcut>{MOD}E</DropdownMenuShortcut></DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => finish("pause")}>Pause<DropdownMenuShortcut>Space</DropdownMenuShortcut></DropdownMenuItem>
                         <DropdownMenuSeparator />
                       </Show>
