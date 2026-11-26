@@ -1945,7 +1945,15 @@ export class Store extends EventTarget {
       const keys = loadedKeys(this);
       return { pages: keys?.holds(CORE, "pages") ?? false, calendar_events: keys?.holds(CORE, "calendar_events") ?? false };
     };
-    const store = (text: string) => { if (text !== this._snapshot) this.write("snapshot", text); };
+    // A full localStorage must not stop the queued write from being sent.
+    const store = (text: string) => {
+      if (text === this._snapshot) return;
+      try {
+        this.write("snapshot", text);
+      } catch (e) {
+        console.warn("The offline copy could not be saved", e);
+      }
+    };
     // Until the workspace's keys load it is not known which text to seal;
     // a snapshot that held sealed text waits for them.
     const waiting = !loadedKeys(this)?.loaded && this._sealedAtRest;
