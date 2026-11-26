@@ -123,6 +123,29 @@ describe("page", () => {
     screen.dispose!();
   });
 
+  it("shows no editor for a note whose text could not be loaded, and loads it on Try again", async () => {
+    const server = fakeServer({ pages: [{ id: "p1", title: "Home", body: "Hi", updated_at: "2026-11-01T10:00:00Z" }] });
+    let down = false;
+    const fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+      if (down && /\/pages\/p1$/.test(new URL(String((input as Request).url || input), "https://s").pathname)) return Promise.reject(new TypeError("Failed to fetch"));
+      return server.fetch(input, init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    down = true;
+    const screen = pageScreen(store, nav, "p1");
+    document.body.append(screen.el);
+    await vi.waitFor(() => expect(screen.el.querySelector(".load-failed")).not.toBeNull());
+    expect(screen.el.querySelector(".title-input")).toBeNull();
+
+    down = false;
+    q<HTMLButtonElement>(screen.el, ".load-failed button").click();
+    await vi.waitFor(() => expect(q(screen.el, ".title-input").value).toBe("Home"));
+    expect(store.pages.get("p1")!.body).toBe("Hi");
+    expect(store.outbox).toEqual([]);
+    screen.dispose!();
+  });
+
   it("keeps a body that arrives from another device mid-edit as a conflict copy", async () => {
     const { server, store, screen, el } = await open([{ id: "p1", title: "Home", body: "Hi", updated_at: "2026-11-01T10:00:00Z" }], "p1");
     await cycleMode(screen);

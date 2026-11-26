@@ -9,6 +9,7 @@ import { TaskRow } from "./tasks";
 import { NoteProposal, PendingTasks } from "./ai_inline";
 import { Button } from "~/ui/button";
 import { attempt, note } from "../notify";
+import { LoadState } from "./load_state";
 import { fmtDate, fmtFullDate, fmtRelative, isoDate } from "../format";
 import { tagChipClass } from "../views/task_views";
 import { PageTree } from "./page_tree";
@@ -130,6 +131,7 @@ function PageEditor(props: PageViewProps) {
   const [state, setState] = createSignal("");
   const [blocked, setBlocked] = createSignal("");
   const [loading, setLoading] = createSignal(!!props.id && page()?.body == null);
+  const [loadError, setLoadError] = createSignal<string | null>(null);
   let focusEditor: (() => void) | undefined;
   let openSuggestion: (() => void) | null = null;
   let disposed = false;
@@ -155,12 +157,23 @@ function PageEditor(props: PageViewProps) {
   // The editor hides behind the diff, so an edit in progress is saved first.
   createEffect(on(proposed, (now) => { if (now) flush(); }, { defer: true }));
 
-  onMount(async () => {
-    if (loading()) {
-      const ok = await attempt(() => props.store.loadPage(props.id!));
-      if (ok) { setTitle(page()!.title); setBody(page()!.body || ""); }
+  // The editor stays hidden until the text has arrived: an editor opened on
+  // a failed load would show an empty note, and typing in it would replace
+  // the real text.
+  async function load() {
+    setLoadError(null);
+    try {
+      const loaded = await props.store.loadPage(props.id!);
+      setTitle(loaded.title);
+      setBody(loaded.body || "");
       setLoading(false);
+    } catch (e) {
+      setLoadError((e as Error)?.message || "This note could not be loaded.");
     }
+  }
+
+  onMount(async () => {
+    if (loading()) await load();
     if (props.initialTitle) changed();
   });
 
@@ -350,7 +363,7 @@ function PageEditor(props: PageViewProps) {
   });
 
   return (
-    <Show when={!loading()} fallback={<div class="empty">Loading</div>}>
+    <Show when={!loading()} fallback={<LoadState error={loadError()} retry={load} />}>
       <input
         class="title-input"
         type="text"
