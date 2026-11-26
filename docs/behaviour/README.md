@@ -188,7 +188,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 ### Calendar
 
 - calendar/calendar-views.md: day and week views, navigation, the connected calendars shown.
-- calendar/calendar-events.md: creating, editing and deleting events. Events cannot be moved or resized by drag; only tasks are dragged onto the calendar.
+- calendar/calendar-events.md: creating, editing and deleting events. An event made in Aquamarine can be dragged to another time or day; events cannot be resized by drag.
 
 ### Today
 

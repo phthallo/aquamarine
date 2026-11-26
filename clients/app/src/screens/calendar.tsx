@@ -329,18 +329,36 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
   // same way.
   const [dropAt, setDropAt] = createSignal<{ date: string; start: Date; minutes: number } | null>(null);
   const dropMinutes = (p: Payload) => {
+    if (p.type === "event") return p.minutes;
     const task = p.type === "task" && p.task_id ? props.store.tasks.get(p.task_id) : null;
     return task ? blockMinutes(task) : 30;
+  };
+  // Events from a connected calendar stay where that calendar put them, an
+  // extension's event follows its record, and a yearly event has one start
+  // for every year.
+  const movable = (event: CalendarEvent) => (event.source == null || event.source === "aquamarine") && !event.extension_id && !event.recurrence;
+  const eventDrag = (event: CalendarEvent) => {
+    const length = (parseTime(event.ends_at)?.getTime() ?? 0) - (parseTime(event.starts_at)?.getTime() ?? 0);
+    return draggable({ type: "event", event_id: event.id, minutes: Math.max(15, Math.round(length / 60000)) }, event.title);
   };
   const columnTarget = (col: HTMLElement, ymd: string) => {
     const startAt = (e: MouseEvent) => slotAt(ymd, Math.max(0, e.clientY - col.getBoundingClientRect().top), firstHour(), hourHeight(), zone());
     onCleanup(dropTarget(col, {
-      accepts: (p) => p.type === "task",
+      accepts: (p) => p.type === "task" || p.type === "event",
       over: (p, e) => setDropAt({ date: ymd, start: startAt(e), minutes: dropMinutes(p) }),
       leave: () => setDropAt(null),
       drop: (p, e) => {
-        if (p.type !== "task" || !p.task_id) return;
         const at = startAt(e);
+        if (p.type === "event") {
+          attempt(async () => {
+            const problem = await props.store.writeBlocked("calendar_events");
+            if (problem) throw new Error(`Not moved. ${problem}`);
+            props.store.updateEvent(p.event_id, { starts_at: at.toISOString(), ends_at: new Date(at.getTime() + p.minutes * 60000).toISOString() });
+            reload();
+          });
+          return;
+        }
+        if (p.type !== "task" || !p.task_id) return;
         attempt(async () => { await moveTask(props.store, p.task_id!, { kind: "slot", at }); reload(); });
       }
     }));
@@ -545,7 +563,8 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
                     title={`${block.item.kind === "event" ? block.item.event.title : block.item.task.title}, ${timeOf(block.start)}`}
                     data-ref={block.item.kind === "event" ? `event:${block.item.event.id}` : undefined}
                     onClick={() => open(block.item)}
-                    {...(block.item.kind === "task" ? draggable({ type: "task", task_id: block.item.task.id }, block.item.task.title) : {})}
+                    {...(block.item.kind === "task" ? draggable({ type: "task", task_id: block.item.task.id }, block.item.task.title)
+                      : block.item.kind === "event" && movable(block.item.event) ? eventDrag(block.item.event) : {})}
                   >
                     <span class="n">{block.item.kind === "event" ? block.item.event.title : block.item.task.title}</span>
                     <span class="t">{timeOf(block.start)}</span>
