@@ -218,7 +218,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       setLinking(null);
       setAsking(null);
     });
-    const reposition = () => { suggestions.scrolled(); if (view && menu()) place(view); };
+    const reposition = (e: Event) => { suggestions.scrolled(e.target); if (view && menu()) place(view); };
     document.addEventListener("scroll", reposition, true);
     onCleanup(() => document.removeEventListener("scroll", reposition, true));
     props.ref?.(() => view?.focus());
@@ -375,7 +375,7 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
       extensions: [sourceSuggestions(suggestions.hooks)]
     });
     view.contentDOM.addEventListener("blur", (e) => { if (!suggestions.holdsFocus(e.relatedTarget)) suggestions.close(); });
-    const scrolled = () => suggestions.scrolled();
+    const scrolled = (e: Event) => suggestions.scrolled(e.target);
     document.addEventListener("scroll", scrolled, true);
     onCleanup(() => document.removeEventListener("scroll", scrolled, true));
     props.ref?.(() => view?.focus());

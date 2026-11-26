@@ -186,6 +186,24 @@ describe("page", () => {
     screen.dispose!();
   });
 
+  it("keeps a floating suggestion card open while its own content scrolls, and closes it when the page scrolls", async () => {
+    const { screen, el } = await open([
+      { id: "p1", title: "Trip", body: "Met Ada Lovelace.\n", updated_at: "2026-11-01T10:00:00Z" },
+      { id: "p2", title: "Ada Lovelace", body: "", updated_at: "2026-11-01T10:00:00Z" }
+    ], "p1");
+    await cycleMode(screen);
+    await vi.waitFor(() => expect(el.querySelector(".rich-host .suggest")).not.toBeNull());
+    q<HTMLElement>(el, ".rich-host .suggest").click();
+    const card = () => document.querySelector(".suggest-menu");
+    expect(card()).not.toBeNull();
+
+    card()!.firstElementChild!.dispatchEvent(new Event("scroll"));
+    expect(card()).not.toBeNull();
+    el.dispatchEvent(new Event("scroll"));
+    expect(card()).toBeNull();
+    screen.dispose!();
+  });
+
   it("underlines a known note's name outside code and links in both editors, and its menu writes the link", async () => {
     const body = "Met Ada Lovelace. See `Ada Lovelace` and [[Ada Lovelace]].\n\nThe party was on december 4th last year.\n";
     const { screen, el } = await open([
