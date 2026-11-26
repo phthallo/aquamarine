@@ -2,13 +2,13 @@ import { createSignal, createEffect, createMemo, lazy, on, onCleanup, onMount, F
 import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, Ellipsis, FileCode, FilePlus, Folder, FolderPlus, Globe, Link, Pencil, Plus, Rows3, Star, Tag, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
-import type { Store } from "../store";
+import { isNote, type Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { Page, Routine } from "../types";
 import { TaskRow } from "./tasks";
 import { NoteProposal, PendingTasks } from "./ai_inline";
 import { Button } from "~/ui/button";
-import { attempt, note } from "../notify";
+import { attempt, note, undoNote } from "../notify";
 import { LoadState } from "./load_state";
 import { fmtDate, fmtFullDate, fmtRelative, isoDate } from "../format";
 import { tagChipClass } from "../views/task_views";
@@ -280,7 +280,9 @@ function PageEditor(props: PageViewProps) {
     const page = props.store.pages.get(id);
     const options = page ? await confirmArchive(props.store, page) : {};
     if (!options) return;
-    if (await attempt(() => props.store.archivePage(id, options))) props.nav.go("pages");
+    if (!(await attempt(() => props.store.archivePage(id, options)))) return;
+    props.nav.go("pages");
+    if (page && isNote(page)) undoNote(`Archived ${page.title || "Untitled"}`, () => props.store.restorePage(id));
   }
 
   // Pages with a link to this one, by its title or an alias.

@@ -6,7 +6,7 @@ import type { Parsed, Task } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { fmtTime, fmtMinutes, fmtDay, isoDate, parseTime } from "../format";
-import { attempt } from "../notify";
+import { attempt, finishTask } from "../notify";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { PRIORITIES, REPEATS, taskEditor } from "./task_editor";
 import { TaskChanges } from "./ai_inline";
@@ -62,7 +62,8 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
   };
   const toggle = (e: MouseEvent) => {
     e.stopPropagation();
-    attempt(() => (done() ? props.store.reopenTask(live().id) : props.store.completeTask(live().id)));
+    if (done()) attempt(() => props.store.reopenTask(live().id));
+    else finishTask(props.store, live().id);
   };
   return (
     <div class={done() ? "task done" : overdue() ? "task overdue" : "task"} tabIndex={-1} data-task-id={live().id} onClick={() => taskSheet(props.store, live().id)} {...draggable(() => ({ type: "task", task_id: live().id }), () => live().title)}>

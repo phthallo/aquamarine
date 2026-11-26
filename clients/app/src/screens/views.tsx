@@ -4,7 +4,7 @@ import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { Task } from "../types";
-import { attempt } from "../notify";
+import { attempt, finishTask } from "../notify";
 import { PendingTasks } from "./ai_inline";
 import { autoplanSheet } from "./autoplan";
 import { ProjectBar } from "./projects";
@@ -152,7 +152,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
         timeFormat={store().timeFormat}
         tagColors={store().tagColors}
         onOpen={(task) => props.nav.task(task.id)}
-        onToggle={(task) => attempt(() => (task.status === "done" ? props.store.reopenTask(task.id) : props.store.completeTask(task.id)))}
+        onToggle={(task) => (task.status === "done" ? attempt(() => props.store.reopenTask(task.id)) : finishTask(props.store, task.id))}
         onMove={(task, patch) => attempt(() => move(task, patch))}
         onAdd={(patch) => props.nav.newTask(patch)}
         onNavigate={setAnchor}

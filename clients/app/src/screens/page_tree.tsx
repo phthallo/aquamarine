@@ -6,7 +6,7 @@ import type { Page } from "../types";
 import type { Nav } from "./shell";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { doubleClickOpensTab } from "../click_open";
-import { attempt, note } from "../notify";
+import { attempt, note, undoNote } from "../notify";
 import { fmtRelative } from "../format";
 import { tagChipClass } from "../views/task_views";
 import { pickIcon } from "./icon_picker";
@@ -161,7 +161,8 @@ export function PageTree(props: TreeProps) {
     if (!options) return;
     attempt(async () => {
       await props.store.archivePage(p.id, options);
-      note(isNote(p) ? `Archived ${p.title || "Untitled"}. Restore it from Archived on Pages.` : `Deleted ${p.title}. Its contents moved up a level.`);
+      if (isNote(p)) undoNote(`Archived ${p.title || "Untitled"}`, () => props.store.restorePage(p.id));
+      else note(`Deleted ${p.title}. Its contents moved up a level.`);
     });
   }
 

@@ -138,7 +138,7 @@ After any of these the user is on the same screen, in the same view, with the ca
 
 **Other devices and members.** Their changes arrive within 30 seconds, or when the window becomes visible, and regroup the cards. A card with a write waiting keeps this device's version.
 
-**History and undo.** No undo. Moving a card back is another move.
+**History and undo.** The check button offers "Undo" for 8 seconds ("Task done"), except for a repeating task. Moving a card, including to the Done column, has no undo; moving it back is another move.
 
 **Containers.** Projects group tasks in Grid and in the project row ([projects](projects.md)). Pages, folders and sections do not apply.
 

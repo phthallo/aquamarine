@@ -43,9 +43,12 @@ export function applyPlan(store: Store, from: string, to: string, kept: Autoplan
   return attempt(async () => {
     const { planned, moved } = await store.autoplan(from, to, kept);
     const tasks = (n: number) => `${n} ${n === 1 ? "task" : "tasks"}`;
-    if (planned < kept.length) note(`Planned ${planned} of ${tasks(kept.length)}. The free time changed since the preview.`, "warning");
-    else if (moved) note(`Planned ${tasks(planned)}. ${moved} moved because the previewed time was taken.`, "warning");
-    else note(planned ? `Planned ${tasks(planned)}` : "Nothing left to plan.");
+    // Only tasks without a time are planned, so undoing takes the time away again.
+    const placed = kept.filter((p) => store.tasks.get(p.id)?.scheduled_at);
+    const undo = planned ? { label: "Undo", run: () => { void attempt(async () => { for (const p of placed) await store.unscheduleTask(p.id); }); } } : undefined;
+    if (planned < kept.length) note(`Planned ${planned} of ${tasks(kept.length)}. The free time changed since the preview.`, "warning", undo);
+    else if (moved) note(`Planned ${tasks(planned)}. ${moved} moved because the previewed time was taken.`, "warning", undo);
+    else note(planned ? `Planned ${tasks(planned)}` : "Nothing left to plan.", "", undo);
   });
 }
 

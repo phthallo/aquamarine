@@ -21,7 +21,7 @@ import {
   TODAY_CARDS, EXCLUDED_WIDGETS, addCard, defaultDashboard, moveCard, normalizeDashboard, removeCard, toggleWide, withWeekCard,
   type Card, type Dashboard
 } from "../today_dashboard";
-import { attempt } from "../notify";
+import { attempt, undoNote } from "../notify";
 import { confirm } from "./confirm";
 import { LoadState } from "./load_state";
 
@@ -109,7 +109,11 @@ export function Today(props: { store: Store; nav: Nav }) {
               <DashboardCard
                 store={props.store} nav={props.nav} day={d()} card={card} index={i()} count={dashboard().cards.length} editing={editing()}
                 onMove={(from, to) => update((x) => moveCard(x, from, to))}
-                onRemove={() => update((x) => removeCard(x, i()))}
+                onRemove={() => {
+                  const at = i();
+                  // Undo puts back only this card, so edits made since are kept.
+                  update((x) => removeCard(x, at)).then((ok) => { if (ok) undoNote("Card removed", () => update((x) => ({ cards: [...x.cards.slice(0, at), card, ...x.cards.slice(at)] }))); });
+                }}
                 onWide={() => update((x) => toggleWide(x, i()))}
                 onSave={() => update((x) => x)}
               />

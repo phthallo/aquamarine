@@ -42,7 +42,7 @@ Editing starts with "Edit". Each card header then shows a grip, "Move earlier" a
 
 - **Move.** Drag the grip, or use the arrows. A drop line shows before or after the card under the pointer: left or right of a half-width card, above or below a full-width one. "Move earlier" is disabled on the first card and "Move later" on the last.
 - **Width.** The width toggle (labelled "Full width" on a half-width card and "Half width" on a full-width one) switches the card between half and full width.
-- **Remove.** "Remove card" takes the card away at once. Its content is not lost; it is added again later.
+- **Remove.** "Remove card" takes the card away at once and shows the note "Card removed" with an "Undo" button for 8 seconds. "Undo" puts the dashboard back as it was before the removal. Its content is not lost; it is added again later.
 - **Add card.** "Add card" shows a row of buttons, one per kind: the built-in cards (Task summary, Next up, Schedule, Due today, Overdue, Routines, This week) and the pane widgets (Calendar, Task list, Note, Task, Routine, Counts, Recent pages, Tags and extension widgets). The table of contents, links and screen widgets are left out because they follow the open note. A Note, Task or Routine card first asks which record (a picker opens); closing the picker adds nothing. A new card goes to the end of the list.
 - **Reset.** Replaces all cards with the default set.
 - Each change is saved as a preference write at once (not after a 400 ms delay) and shown on other devices after sync.
@@ -110,7 +110,7 @@ An empty dashboard shows "No cards. Use Edit, then Add card."
 
 **Other devices and members.** Each user has their own dashboard.
 
-**History and undo.** "Reset" has no undo.
+**History and undo.** Removing a card offers "Undo" for 8 seconds. "Reset" has no undo.
 
 **Containers.** Each workspace has its own dashboard.
 

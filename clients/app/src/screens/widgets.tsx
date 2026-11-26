@@ -6,7 +6,7 @@ import type { Nav } from "./shell";
 import type { CalendarEvent, Page, Task } from "../types";
 import { addDays } from "../calendar";
 import type { Widget } from "../layout";
-import { attempt } from "../notify";
+import { attempt, finishTask } from "../notify";
 import { draggable } from "../dnd";
 import { fmtFullDate, fmtMonth, fmtRelative, fmtTime, fmtWeekday, isoDate } from "../format";
 import { render, outline } from "../markdown";
@@ -405,7 +405,7 @@ function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown }) {
   };
   const toggle = (e: MouseEvent, t: Task) => {
     e.stopPropagation();
-    attempt(() => props.store.completeTask(t.id));
+    finishTask(props.store, t.id);
   };
   return (
     <div class="simple-tasks">

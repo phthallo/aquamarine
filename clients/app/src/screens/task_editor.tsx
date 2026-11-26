@@ -6,7 +6,7 @@ import type { Parsed, Task } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button, buttonVariants } from "~/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
-import { attempt } from "../notify";
+import { attempt, finishTask } from "../notify";
 import { fmtMinutes } from "../format";
 import { confirm, unsavedGuard } from "./confirm";
 import { EditorRow, Field, TagsField, CategoryField, LocationField, PageLinkField, linkedPage, splitTags } from "./shared_fields";
@@ -251,7 +251,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   const done = existing?.status === "done";
   const paused = !!existing?.paused_at;
   async function finish() {
-    if (await attempt(() => (done ? props.store.reopenTask(id!) : props.store.completeTask(id!)))) props.onClose(true);
+    if (await (done ? attempt(() => props.store.reopenTask(id!)) : finishTask(props.store, id!))) props.onClose(true);
   }
   async function pause() {
     if (await attempt(() => (paused ? props.store.resumeTask(id!) : props.store.pauseTask(id!)))) props.onClose(true);

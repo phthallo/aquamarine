@@ -65,6 +65,18 @@ describe("inbox screen", () => {
     expect(titles(el)).toContain("Filed");
   });
 
+  it("offers Undo after a task is checked off, which reopens it", async () => {
+    const { store } = await storeWith({ tasks: [{ id: "a", title: "Undated", status: "inbox", position: 1, tags: [] }] });
+    const el = show(inboxScreen(store, { capture: vi.fn() } as unknown as Nav));
+    await wait();
+    el.querySelector<HTMLButtonElement>(".check-btn")!.click();
+    await wait();
+    expect(store.tasks.get("a")!.status).toBe("done");
+    button(document.getElementById("note")!, "Undo").click();
+    await wait();
+    expect(store.tasks.get("a")!.status).toBe("inbox");
+  });
+
   it("offers Capture when the inbox is empty", async () => {
     const { store } = await storeWith({ tasks: [] });
     const capture = vi.fn();

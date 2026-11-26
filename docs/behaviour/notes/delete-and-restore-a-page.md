@@ -41,7 +41,7 @@ While the write waits, the page stays archived on this device. The change feed d
 
 ### Finishing
 
-**Delete.** The row leaves the tree and moves to the Archived list. The status note carries no Undo button. When the page is a folder or section, the pages it held are lifted one level up: they go to the container's parent, or the top level. A note that holds notes keeps them; they stay under it in the archive. A page whose parent was archived shows at the top level.
+**Delete.** The row leaves the tree and moves to the Archived list. Archiving a note, from the page tree or from the page's own menu, shows "Archived <title>" with an "Undo" button for 8 seconds; "Undo" restores the page, the same as "Restore" in the Archived list, but does not publish it again if archiving took it down. Deleting a folder or section shows a note with no "Undo". When the page is a folder or section, the pages it held are lifted one level up: they go to the container's parent, or the top level. A note that holds notes keeps them; they stay under it in the archive. A page whose parent was archived shows at the top level.
 
 **The server refuses.** If the note was published from another device since this device last read it, the delete is refused with "Not moved to trash: this page was published from another device." and the page returns to the tree. Other refusals show the server's message the same way.
 
@@ -92,7 +92,7 @@ While the write waits, the page stays archived on this device. The change feed d
 
 **Other devices and members.** They see the change within 30 seconds.
 
-**History and undo.** The Archived list is the only undo. There is no Undo button and no way to erase a page for good from the app. Not confirmed whether archived pages are ever erased.
+**History and undo.** The Archived list restores any archived page. Archiving a note also offers "Undo" for 8 seconds; a folder or section has none. There is no way to erase a page for good from the app. Not confirmed whether archived pages are ever erased.
 
 **Containers.** This document owns the lifting rule above for folders and sections.
 
