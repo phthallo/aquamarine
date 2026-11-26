@@ -85,7 +85,7 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
         </Show>
         <TaskChanges store={props.store} task={live()} />
       </div>
-      <Show when={(live().priority || 0) >= 2}><span class="flag">!</span></Show>
+      <Show when={(live().priority || 0) >= 2}><span class="flag" role="img" aria-label="High priority" title="High priority">!</span></Show>
     </div>
   );
 }
