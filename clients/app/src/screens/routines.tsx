@@ -183,7 +183,7 @@ function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => 
 
   return (
     <>
-      <DialogTitle>{r ? "Edit routine" : "New routine"}</DialogTitle>
+      <DialogTitle>{r ? "Routine" : "New routine"}</DialogTitle>
       <form class="stack tight" onSubmit={save}>
         <div class="row">
           <Field id="routine-icon" label="Icon">
@@ -231,12 +231,11 @@ function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => 
         </div>
 
         <div class="form-actions">
-          <Button type="submit" disabled={!name().trim()}>Save</Button>
           <Show when={r}>
+            <Button type="button" variant="ghost" class="danger" onClick={remove}>Delete</Button>
             <Button type="button" variant="outline" onClick={archive}>Archive</Button>
-            <Button type="button" variant="ghost" onClick={remove}>Delete</Button>
           </Show>
-          <Button type="button" variant="ghost" onClick={props.onClose}>Cancel</Button>
+          <Button type="submit" class="end" disabled={!name().trim()}>Save</Button>
         </div>
       </form>
     </>

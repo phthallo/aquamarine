@@ -1650,6 +1650,8 @@ span.ai-due { cursor: default; line-height: 22px; }
 #note[hidden] { display: none; opacity: 0; transform: translate(-50%, 8px); }
 
 .form-actions { display: flex; gap: 8px; margin-top: 12px; }
+.form-actions .end { margin-left: auto; }
+.form-actions .danger { color: var(--danger); }
 .muted { color: var(--ink-3); }
 .kbd { font-family: var(--font-mono); font-size: 11px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; color: var(--ink-3); }
 

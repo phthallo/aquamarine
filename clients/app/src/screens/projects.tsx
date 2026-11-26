@@ -177,7 +177,7 @@ function ProjectEditor(props: { store: Store; project?: Project; onClose: (saved
 
   return (
     <>
-      <DialogTitle>{props.project ? "Edit project" : "New project"}</DialogTitle>
+      <DialogTitle>{props.project ? "Project" : "New project"}</DialogTitle>
       <form class="stack tight" onSubmit={save}>
         <Field id="project-name" label="Name">
           <input type="text" id="project-name" maxlength={80} value={name()} onInput={(e) => setName(e.currentTarget.value)} ref={(el) => queueMicrotask(() => el.select())} />
@@ -193,11 +193,11 @@ function ProjectEditor(props: { store: Store; project?: Project; onClose: (saved
           <PageLinkField store={props.store} id="project-page_id" value={pageId()} newTitle={name} onChange={setPageId} onOpen={openPage} />
         </Field>
         <div class="form-actions">
-          <Button type="submit" disabled={!name().trim()}>Save</Button>
           <Show when={props.project}>
+            <Button type="button" variant="ghost" class="danger" onClick={remove}>Delete</Button>
             <Button type="button" variant="outline" onClick={archive}>Archive</Button>
-            <Button type="button" variant="ghost" onClick={remove}>Delete</Button>
           </Show>
+          <Button type="submit" class="end" disabled={!name().trim()}>Save</Button>
         </div>
       </form>
     </>
