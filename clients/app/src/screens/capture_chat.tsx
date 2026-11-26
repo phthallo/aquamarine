@@ -26,7 +26,7 @@ export function CaptureChat(props: { store: Store; nav: Pick<Nav, "go" | "task" 
   }
 
   return (
-    <section class="capture-chat" data-ai-ui role="dialog" aria-modal="true" aria-label="Capture"
+    <section class="capture-chat" data-ai-ui role="dialog" aria-label="Capture"
       onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) props.onClose(); }}>
       <header>
         <h2>Today</h2>

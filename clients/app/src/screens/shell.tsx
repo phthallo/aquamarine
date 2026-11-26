@@ -240,8 +240,14 @@ export function Shell(props: { store: Store }) {
     // The page editor handles its own formatting keys, such as Mod-k.
     if (e.defaultPrevented) return;
     if (e.key === "Escape" && drawer()) { setDrawer(false); return; }
-    if (document.querySelector("dialog[open], [role=dialog]")) return;
     const mod = e.ctrlKey || e.metaKey;
+    // The capture chat is a dialog too; the key that opened it closes it.
+    if (desktopKeys() && mod && e.key === "n" && chatOpen() && !document.querySelector("dialog[open], [role=dialog]:not(.capture-chat)")) {
+      e.preventDefault();
+      setChatOpen(false);
+      return;
+    }
+    if (document.querySelector("dialog[open], [role=dialog]")) return;
     if (mod && e.key.toLowerCase() === "j" && s.aiEnabled) {
       e.preventDefault();
       // From inside the bar it folds away; from the screen it opens or takes focus.
