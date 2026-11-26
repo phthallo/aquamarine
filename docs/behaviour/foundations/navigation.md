@@ -49,7 +49,7 @@ A gate is left only by completing it. Signing out or a 401 answer returns to the
 | Today | `today` | Sidebar, Ctrl+1 |
 | Tasks | `tasks`, `tasks/<view>` | Sidebar, Ctrl+2; the palette's "Inbox" and project rows, the Inbox counts and project chips open it filtered |
 | Calendar | `calendar` | Sidebar, Ctrl+3 |
-| Routines | `routines`, `routines/<id>` (a run) | Sidebar, Ctrl+4 |
+| Routines | `routines`, `routines/<id>` (a run, or its Start view); `routines/<id>/start` (from a Start button, replaced by `routines/<id>`) | Sidebar, Ctrl+4 |
 | Pages | `pages` | Sidebar, Ctrl+5 |
 | A note | `page/<id>`, `page/new` | Page tree, links, palette, search |
 | Focus | `focus`, `focus/<id>` | A task, the palette |

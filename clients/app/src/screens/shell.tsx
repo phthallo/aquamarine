@@ -63,7 +63,8 @@ export interface Nav {
   replace(path: string): void;
   task(id: string): void;
   newTask(patch?: Partial<Task>): void;
-  routine(id: string): void;
+  // Opens a routine; `start` begins a run at once, for a Start button.
+  routine(id: string, start?: boolean): void;
   page(id: string): void;
   // A new page, made in `parentId` (a folder or section) once it is saved.
   newPage(title?: string, parentId?: string): void;
@@ -155,10 +156,11 @@ export function Shell(props: { store: Store }) {
     replace: (path) => {
       history.replaceState(null, "", hashUrl(path));
       setRoute(path);
+      ws.setTabRoute(path);
     },
     task: (id) => taskSheet(s, id),
     newTask: (patch) => taskEditor(s, { patch }),
-    routine: (id) => nav.go(`routines/${id}`),
+    routine: (id, start) => nav.go(start ? `routines/${id}/start` : `routines/${id}`),
     page: (id) => nav.go(`page/${id}`),
     newPage: (title, parentId) => {
       pendingTitle = title || null;
@@ -196,7 +198,7 @@ export function Shell(props: { store: Store }) {
         scope: "local",
         filter: tab.filter,
         onFilter: (filter) => ws.setTabFilter(filter),
-        onView: (view) => { nav.replace(`tasks/${view}`); ws.setTabRoute(`tasks/${view}`); }
+        onView: (view) => nav.replace(`tasks/${view}`)
       });
     }
     if (head === "page" && id === "new") {

@@ -62,7 +62,7 @@ The default set is: Task summary (full width), Next up (full width), Schedule, D
 | Schedule | Calendar events and scheduled tasks together in time order. All-day events show "all day". Empty: "Nothing scheduled". |
 | Due today | Open, unscheduled tasks due today. Empty: "Nothing due". |
 | Overdue | Open tasks past their due date, oldest first, with the due date. Empty: "Nothing overdue". |
-| Routines | Today's active routines (by the routine's days) with the predicted time. Click opens the routine as a run. Empty: "No routines today". |
+| Routines | Today's active routines (by the routine's days) with the predicted time. Click opens the routine: the run in progress if there is one, otherwise the Start view, which starts a run only on "Start" ([routine runs](../routines/routine-runs.md#starting)). Empty: "No routines today". |
 | This week | See [week report](week-report.md). |
 | A pane widget | The widget, adapted to the card's size. |
 | Unknown | "Unknown card". |

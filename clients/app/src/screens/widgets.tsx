@@ -492,7 +492,7 @@ function RoutineWidget(props: WidgetProps) {
               </li>
             )}</For>
           </ol>
-          <Button size="sm" onClick={() => props.nav.routine(r().id)}>Start</Button>
+          <Button size="sm" onClick={() => props.nav.routine(r().id, true)}>Start</Button>
         </>
       )}</Show>
     </div>

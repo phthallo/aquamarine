@@ -47,7 +47,7 @@ export function screenFor(store: Store, nav: Nav, path: string): Screen {
   if (merged.filter) return viewsScreen(store, nav, merged.route.split("/")[1], { scope: "local", filter: merged.filter });
   path = merged.route;
   const [head, id] = path.split("/");
-  if (head === "routines" && id) return lazyScreen(async () => (await import("./routines")).routineRunScreen(store, nav, id));
+  if (head === "routines" && id) return lazyScreen(async () => (await import("./routines")).routineRunScreen(store, nav, id, path.split("/")[2] === "start"));
   if (head === "focus") return lazyScreen(async () => (await import("./focus")).focusScreen(store, nav, id || undefined));
   if (head === "tasks") return viewsScreen(store, nav, id);
   if (head === "settings") return lazyScreen(async () => (await import("./settings")).settingsScreen(store, path.slice("settings/".length)));

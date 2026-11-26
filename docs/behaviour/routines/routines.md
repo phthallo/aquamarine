@@ -31,7 +31,7 @@ stateDiagram-v2
 
 - **New routine.** The "New routine" button in the header of the Routines screen opens the editor with empty fields.
 - **Edit.** Clicking a routine row (or pressing Enter on it) opens the editor with its values. A row can be dragged: onto a pane or the Today dashboard it becomes a routine widget.
-- **Start.** The "Start" button on a row starts a run. It is disabled when the routine has no steps. It does not open the editor.
+- **Start.** The "Start" button on a row opens the routine and starts a run at once, without the Start view that other ways of opening a routine show ([routine runs](routine-runs.md#starting)). It is disabled when the routine has no steps. It does not open the editor.
 - **Restore.** Archived routines are listed under "Archived" with a count and a "Restore" button.
 
 The list is in the routines' saved order. Each row shows the icon (a default when none), the name, and "<n> steps" with the predicted total time, such as "3 steps · 25m". The prediction is the sum of the steps' predicted times; see [routine runs](routine-runs.md#predicted-times). An empty list shows "No routines yet".
@@ -109,7 +109,7 @@ If the routine is deleted elsewhere while the editor is open, the editor shows "
 
 **Containers.** A routine belongs to one workspace.
 
-**Archived and locked state.** Archived routines are not listed on Today and do not start from lists. They keep their runs.
+**Archived and locked state.** Archived routines are not listed on Today and have no "Start" button in the list. They keep their runs.
 
 **Workspace folder.** Not written to the workspace folder.
 
@@ -137,6 +137,6 @@ If the routine is deleted elsewhere while the editor is open, the editor shows "
 - **Looks like a bug (medium): "Halfway cue" and "Sound" do nothing.** They are saved and editable but no code in the client or server reads them during a run (`clients/app/src/screens/routines.tsx:209-210`).
 - **Looks like a bug (low): Archive closes the dialog even when the archive is refused** (`routines.tsx:170-173`). The routine stays in the list with no sign why.
 - **Not confirmed:** whether the Routines screen shows a streak; the server computes one (`app/models/routine.rb`) but no client code reads it.
-- Kept tests: `clients/app/test/routines.test.tsx` "starts without asking, shows the estimated finish, then walks the steps to the end" is owned by [routine runs](routine-runs.md#open-questions-and-verification). Server: `test/integration/api_test.rb` "routines are created with steps, edited, archived, restored and deleted"; `test/models/routine_test.rb` "due today follows the chosen days". The offline routine queue test, "queues routine, page and task actions offline and sends them in order, with a new task's server id in the reorder" (`clients/app/test/store.test.js`), is listed by [records and sync](../foundations/records-and-sync.md#open-questions-and-verification).
+- Kept tests: `clients/app/test/routines.test.tsx` "lists the steps and waits for Start, shows the estimated finish, then walks the steps to the end" and "starts at once when a Start button opened it, and resumes a run in progress without starting another" are owned by [routine runs](routine-runs.md#open-questions-and-verification). Server: `test/integration/api_test.rb` "routines are created with steps, edited, archived, restored and deleted"; `test/models/routine_test.rb` "due today follows the chosen days". The offline routine queue test, "queues routine, page and task actions offline and sends them in order, with a new task's server id in the reorder" (`clients/app/test/store.test.js`), is listed by [records and sync](../foundations/records-and-sync.md#open-questions-and-verification).
 
 Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

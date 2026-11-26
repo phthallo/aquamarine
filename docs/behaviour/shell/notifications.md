@@ -48,7 +48,7 @@ The heading "Notifications" has a "Mark all read" button, shown only while somet
 ### Finishing
 
 - **Click on a row.** If it was unread, it is marked read on this device at once and the write is queued ([records and sync](../foundations/records-and-sync.md)). Then the row's link is followed. The link is an address the server made; the app turns it into a route:
-  - `routines/<id>` opens that routine as a run.
+  - `routines/<id>` opens that routine: the run in progress if there is one, otherwise the Start view, which starts a run only on "Start" ([routine runs](../routines/routine-runs.md#starting)).
   - `pages/<id>` opens that note.
   - `tasks/<id>` opens that task.
   - an address beginning with `settings` opens Settings.

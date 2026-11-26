@@ -10,7 +10,7 @@ const button = (root: ParentNode, label: string) => [...root.querySelectorAll("b
 const routines = [{ id: "r1", name: "Morning", steps: [{ name: "Stretch", predicted_seconds: 60 }, { name: "Coffee", predicted_seconds: 120 }], predicted_seconds: 180 }];
 
 describe("routine run", () => {
-  it("starts without asking, shows the estimated finish, then walks the steps to the end", async () => {
+  it("lists the steps and waits for Start, shows the estimated finish, then walks the steps to the end", async () => {
     const server = fakeServer({ routines });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
@@ -19,7 +19,13 @@ describe("routine run", () => {
     document.body.append(screen.el);
     await wait(10);
 
-    expect(document.querySelector("[role=dialog]")).toBeNull();
+    const starts = () => server.state.requests.filter((r: { method: string; path: string }) => r.method === "POST" && r.path === "/routines/r1/runs").length;
+    expect(starts()).toBe(0);
+    expect(screen.el.querySelector(".step-name")!.textContent).toBe("Morning");
+    expect([...screen.el.querySelectorAll(".steps .step .n")].map((n) => n.textContent)).toEqual(["Stretch", "Coffee"]);
+    button(screen.el, "Start").click();
+    await wait(10);
+    expect(starts()).toBe(1);
     expect(screen.el.querySelector(".step-name")!.textContent).toBe("Stretch");
     expect(screen.el.querySelector(".pace")!.textContent).toMatch(/^Done around \d{1,2}:\d{2}.* · 3 min left$/);
     expect([...screen.el.querySelectorAll(".steps .step .n")].map((n) => n.textContent)).toEqual(["Stretch", "Coffee"]);
@@ -34,6 +40,43 @@ describe("routine run", () => {
     expect(screen.el.querySelector(".finished")!.textContent).toBe("Done");
     button(screen.el, "Back to routines").click();
     expect(nav.go).toHaveBeenCalledWith("routines");
+    screen.dispose!();
+  });
+
+  it("starts at once when a Start button opened it, and resumes a run in progress without starting another", async () => {
+    const server = fakeServer({ routines });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const nav = { go: vi.fn(), replace: vi.fn() } as unknown as Nav;
+    const starts = () => server.state.requests.filter((r: { method: string; path: string }) => r.method === "POST" && r.path === "/routines/r1/runs").length;
+
+    const first = routineRunScreen(store, nav, "r1", true);
+    document.body.append(first.el);
+    await wait(10);
+    expect(starts()).toBe(1);
+    expect(first.el.querySelector(".step-name")!.textContent).toBe("Stretch");
+    // The address loses its start marker, so a reload does not start again.
+    expect(nav.replace).toHaveBeenCalledWith("routines/r1");
+    first.dispose!();
+    first.el.remove();
+
+    const again = routineRunScreen(store, nav, "r1");
+    document.body.append(again.el);
+    await wait(10);
+    expect(starts()).toBe(1);
+    expect(again.el.querySelector(".step-name")!.textContent).toBe("Stretch");
+    again.dispose!();
+  });
+
+  it("offers Start for a routine that arrives after the screen opened", async () => {
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: fakeServer({ routines }).fetch });
+    const screen = routineRunScreen(store, { go: vi.fn() } as unknown as Nav, "r1");
+    document.body.append(screen.el);
+    await wait(10);
+    expect(screen.el.textContent).toBe("This routine was deleted.");
+    await store.refresh();
+    await wait(10);
+    expect(button(screen.el, "Start")).toBeDefined();
     screen.dispose!();
   });
 });
