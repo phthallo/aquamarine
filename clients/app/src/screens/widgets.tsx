@@ -8,7 +8,7 @@ import { addDays } from "../calendar";
 import type { Widget } from "../layout";
 import { attempt } from "../notify";
 import { draggable } from "../dnd";
-import { fmtFullDate, fmtRelative, fmtTime, fmtWeekday, isoDate } from "../format";
+import { fmtFullDate, fmtMonth, fmtRelative, fmtTime, fmtWeekday, isoDate } from "../format";
 import { render, outline } from "../markdown";
 import { TaskRow, byDue } from "./tasks";
 import { filterTasks } from "../views/task_filters";
@@ -257,7 +257,7 @@ function CalendarWidget(props: WidgetProps) {
     <div class="widget-body">
       <div class="cal-head">
         <button class="icon-btn" aria-label="Previous month" onClick={() => setMonth(shiftMonth(month(), -1))}>‹</button>
-        <span>{first().toLocaleDateString(undefined, { month: "long", year: "numeric" })}</span>
+        <span>{fmtMonth(first())} {first().getFullYear()}</span>
         <button class="icon-btn" aria-label="Next month" onClick={() => setMonth(shiftMonth(month(), 1))}>›</button>
       </div>
       <div class="cal-grid">
@@ -401,7 +401,7 @@ function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown }) {
     const [y, m, d] = ymd.split("-").map(Number);
     const date = new Date(y, m - 1, d);
     const sameMonth = ymd.slice(0, 7) === today().slice(0, 7);
-    return `${fmtWeekday(date)} ${d}${sameMonth ? "" : ` ${date.toLocaleDateString(undefined, { month: "short" })}`}`;
+    return `${fmtWeekday(date)} ${d}${sameMonth ? "" : ` ${fmtMonth(date)}`}`;
   };
   const toggle = (e: MouseEvent, t: Task) => {
     e.stopPropagation();

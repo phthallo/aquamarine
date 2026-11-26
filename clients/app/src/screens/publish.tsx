@@ -6,7 +6,7 @@ import { PUBLICATION_DISPLAY, type Page, type Publication, type PublicationCheck
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Button } from "~/ui/button";
 import { attempt, note } from "../notify";
-import { fmtRelative } from "../format";
+import { fmtFullDate, fmtRelative, fmtTime } from "../format";
 import { ApiError } from "../api";
 import { confirm } from "./confirm";
 import { publishedLinkers, shortList } from "./takedown";
@@ -250,7 +250,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
         <label for="publish-expiry">Expires</label>
         <select id="publish-expiry" onChange={(e) => change({ expires_at: expiryFrom(e.currentTarget.value) })}>
           <Show when={expiresAt()}>
-            <option value="keep" selected disabled>{new Date(expiresAt()).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</option>
+            <option value="keep" selected disabled>{fmtFullDate(new Date(expiresAt()))}, {fmtTime(expiresAt(), props.store.timeFormat)}</option>
           </Show>
           <For each={EXPIRY}>{([days, label]) => <option value={days} selected={!expiresAt() && days === ""}>{label}</option>}</For>
         </select>
