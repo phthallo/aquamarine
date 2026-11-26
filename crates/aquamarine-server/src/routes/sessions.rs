@@ -192,7 +192,8 @@ pub(crate) async fn send_magic_link(
     let job = Job::new(
         jobs::MAGIC_LINK_MAIL,
         json!({ "magic_link_id": magic_link }),
-    );
+    )
+    .attempts(3);
     queue::enqueue(conn, job).await?;
     Ok(Some(email))
 }

@@ -155,7 +155,12 @@ fn send_smtp(message: &Message) -> Result<(), Failure> {
     }
     builder.build().send(message).map(|_| ()).map_err(|error| {
         // The error carries the server's reply, never the credentials.
-        Failure::Fail(format!("SMTP delivery failed: {error}"))
+        let text = format!("SMTP delivery failed: {error}");
+        if error.is_permanent() {
+            Failure::Fail(text)
+        } else {
+            Failure::Retry(text)
+        }
     })
 }
 
