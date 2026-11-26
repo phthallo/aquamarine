@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { FileText, Plus } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
-import { Field, NEW_PAGE, PageLinkField, linkedPage } from "./shared_fields";
+import { ColorSwatches, Field, NEW_PAGE, PageLinkField, linkedPage } from "./shared_fields";
 import { attempt } from "../notify";
 import { draggable } from "../dnd";
 import { fmtClock, fmtSecondsShort, fmtTime } from "../format";
@@ -193,12 +193,9 @@ function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => 
             <input type="text" id="routine-name" maxlength={80} value={name()} onInput={(e) => setName(e.currentTarget.value)} ref={(el) => queueMicrotask(() => el.focus())} />
           </Field>
         </div>
-        <div class="form-grid">
-          <Field id="routine-color" label="Colour">
-            <select id="routine-color" value={color()} onInput={(e) => setColor(e.currentTarget.value)}>
-              <For each={PROJECT_COLORS}>{(c) => <option value={c}>{c[0].toUpperCase() + c.slice(1)}</option>}</For>
-            </select>
-          </Field>
+        <div class="field">
+          <span class="label" id="routine-color">Colour</span>
+          <ColorSwatches colors={PROJECT_COLORS} value={color()} labelledBy="routine-color" onChange={setColor} />
         </div>
         <div class="field">
           <span class="label">Days</span>

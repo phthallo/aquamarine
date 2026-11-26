@@ -2,7 +2,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import { routineRunScreen } from "../src/screens/routines";
+import { routineEditor, routineRunScreen } from "../src/screens/routines";
 import type { Nav } from "../src/screens/shell";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -35,5 +35,25 @@ describe("routine run", () => {
     button(screen.el, "Back to routines").click();
     expect(nav.go).toHaveBeenCalledWith("routines");
     screen.dispose!();
+  });
+});
+
+describe("routine editor", () => {
+  it("asks before dropping a colour that was picked and not saved", async () => {
+    const server = fakeServer({ routines });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    void routineEditor(store, "r1");
+    await wait(10);
+
+    const dialog = document.querySelector(".routine-editor")!;
+    const teal = dialog.querySelector<HTMLElement>("[role=radio][aria-label=Teal]")!;
+    teal.click();
+    expect(teal.getAttribute("aria-checked")).toBe("true");
+
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true }));
+    await wait(0);
+    expect(document.querySelector(".confirm")!.textContent).toContain("Discard changes?");
+    expect(document.querySelector(".routine-editor")).not.toBeNull();
   });
 });

@@ -58,7 +58,9 @@ export function TagMenu(props: { store: Store; name: string; x: number; y: numbe
 
   return (
     <Portal mount={props.within || document.body}>
-      <div ref={el} class="tag-menu" role="dialog" aria-label={`#${props.name}`} style={{ left: `${pos().x}px`, top: `${pos().y}px`, width: `${WIDTH}px` }}>
+      {/* A colour picked here is saved at once, so its change event must not
+          reach an editor this menu is mounted in and count as an unsaved edit. */}
+      <div ref={el} class="tag-menu" role="dialog" aria-label={`#${props.name}`} onChange={(e) => e.stopPropagation()} style={{ left: `${pos().x}px`, top: `${pos().y}px`, width: `${WIDTH}px` }}>
         <button type="button" class="open" onClick={props.onOpen}>Open #{props.name}</button>
         <Show when={tag()} fallback={<div class="hint">{tag.loading ? "Loading" : "Save something with this tag to colour it."}</div>}>
           <ColorSwatches colors={TAG_COLORS} value={store().tagColors[props.name] || "gray"} label={`Colour of #${props.name}`} onChange={recolor} />
