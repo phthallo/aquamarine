@@ -35,9 +35,10 @@ afterEach(() => {
 
 describe("today dashboard", () => {
   it("shows the default cards with a summary of today's tasks", async () => {
-    // The fake server's day; completing a task stamps the current time.
+    // The fake server's day; completing a task stamps the current time. The
+    // workspace zone is set so the day does not depend on the machine's.
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T15:00:00Z") });
-    const { store, screen } = await mount();
+    const { store, screen } = await mount({ tasks, preferences: { timezone: "UTC" } });
     expect(titles(screen.el)).toEqual(["Task summary", "Next up", "Schedule", "Due today", "Overdue", "Routines", "This week"]);
     const summary = card(screen.el, "Task summary");
     expect(summary.querySelector(".big")!.textContent).toBe("1 of 2 done");
