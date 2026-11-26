@@ -292,6 +292,8 @@ export function fakeServer(options = {}) {
       state.comments = (state.comments ?? []).filter((c) => c.id !== comment[2]);
       return json(null, 204);
     }
+    if (path === "/publishing_domains" && method === "GET") return json([]);
+    if (/^\/pages\/[^/]+\/publication\/check$/.test(path) && method === "GET") return json({ items: [] });
     // Publishing snapshots the body the server holds at that moment.
     const publication = path.match(/^\/pages\/([^/]+)\/publication$/);
     if (publication && method === "PUT") {
