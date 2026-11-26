@@ -246,4 +246,26 @@ describe("event editor", () => {
     await vi.waitFor(() => expect(request(server, "POST", "/calendar_events")).toBeDefined());
     expect(request(server, "POST", "/calendar_events").body).toMatchObject({ title: "Dentist", starts_at: "2026-11-20T10:00:00.000Z", ends_at: "2026-11-20T11:30:00.000Z" });
   });
+
+  it("saves only tags and linked records for an event from a connected calendar", async () => {
+    const event = { id: "e1", title: "Standup", starts_at: "2026-11-20T10:00:00.000Z", ends_at: "2026-11-20T10:15:00.000Z", timezone: "UTC", all_day: false, source: "google", tags: [], record_refs: [] };
+    const server = fakeServer({ events: [event] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const loaded = (await store.calendar("2026-11-20", "2026-11-20")).days[0].events.find((e) => e.id === "e1")!;
+    const closed = eventEditor(store, { event: loaded, zone: "UTC" });
+    await vi.waitFor(() => expect(document.querySelector(".event-editor form")).not.toBeNull());
+    const dialog = document.querySelector<HTMLElement>(".event-editor")!;
+
+    for (const id of ["#event-title", "#event-starts_at", "#event-ends_at", "#event-location", "#event-description"]) expect(q(dialog, id).matches(":disabled")).toBe(true);
+    expect(q(dialog, "#event-tags").matches(":disabled")).toBe(false);
+    expect(button(dialog, "Delete")).toBeUndefined();
+
+    type(q(dialog, "#event-title"), "Renamed");
+    type(q(dialog, "#event-tags"), "work,");
+    submit(dialog);
+    expect(await closed).toBe(true);
+    await vi.waitFor(() => expect(request(server, "PATCH", "/calendar_events/e1")).toBeDefined());
+    expect(request(server, "PATCH", "/calendar_events/e1").body).toEqual({ tags: ["work"], record_refs: [] });
+  });
 });

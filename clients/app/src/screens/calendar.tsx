@@ -631,6 +631,9 @@ export function eventEditor(store: Store, options: EventEditorOptions): Promise<
 
 function EventEditor(props: { store: Store; options: EventEditorOptions; onClose: (result: boolean) => void; onTask: (patch: Partial<Task>, parseTitle: boolean) => void }) {
   const existing = props.options.event;
+  // An event from a connected calendar keeps that calendar's details; only
+  // its tags and linked records, which live here, can change.
+  const external = existing?.source != null && existing.source !== "aquamarine";
   const [title, setTitle] = createSignal(existing?.title || props.options.title || "");
   // The start and end fields are the wall clock in the event's zone;
   // picking another zone keeps the clock times and moves the event.
@@ -661,7 +664,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
 
   async function parseNow() {
     const raw = title().trim();
-    if (!raw || parsed()?.raw === raw || unparsed(raw)) return;
+    if (external || !raw || parsed()?.raw === raw || unparsed(raw)) return;
     let p: Parsed;
     try { p = await props.store.api.parse(raw); } catch { return; }
     if (title().trim() !== raw) return;
@@ -689,6 +692,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   const saveAs = () => (savedTitle() !== title().trim() ? `Saved as “${savedTitle()}”` : "");
 
   function attrs(): Partial<CalendarEvent> {
+    if (external) return { record_refs: refs(), tags: splitTags(tags()) };
     return {
       title: savedTitle(),
       starts_at: at(starts()).toISOString(),
@@ -710,14 +714,15 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   }
 
   async function save() {
-    if (!title().trim()) { titleInput.focus(); return false; }
-    if (!starts() || !ends()) { setStatus("Set a start and an end"); return false; }
-    // Checked here because the write may be queued offline.
-    if (at(ends()) <= at(starts())) { setStatus("Set the end after the start"); return false; }
+    if (!external) {
+      if (!title().trim()) { titleInput.focus(); return false; }
+      if (!starts() || !ends()) { setStatus("Set a start and an end"); return false; }
+      // Checked here because the write may be queued offline.
+      if (at(ends()) <= at(starts())) { setStatus("Set the end after the start"); return false; }
+    }
     clearTimeout(parseTimer);
     setStatus("Saving");
     // Text of events from connected calendars is never sealed.
-    const external = existing?.source != null && existing.source !== "aquamarine";
     const problem = external ? null : await props.store.writeBlocked("calendar_events");
     setBlocked(problem ? `Not saved. ${problem}` : "");
     if (problem) { setStatus(""); return false; }
@@ -759,6 +764,10 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); } }}
     >
       <DialogTitle class="sr-only">{existing ? "Event" : "New event"}</DialogTitle>
+      <Show when={external}>
+        <p class="muted">From {existing!.source}. Change its details in that calendar. Tags and linked records are kept here.</p>
+      </Show>
+      <fieldset class="plain" disabled={external}>
       <Field id="event-title" label="Title" class="title" after={<div class="save-as">{title().trim() ? saveAs() : "Try “lunch friday 1pm 90m @ Café Lune #social”"}</div>}>
         <input ref={titleInput} id="event-title" type="text" value={title()} placeholder="Add title" onInput={(e) => onTitle(e.currentTarget.value)} autofocus maxlength="300" autocomplete="off" />
       </Field>
@@ -784,6 +793,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       <EditorRow icon={<MapPin />}>
         <LocationField store={props.store} prefix="event" placeholder="Add location" value={location()} onInput={typed("location", setLocation)} seen={props.options.locations} />
       </EditorRow>
+      </fieldset>
       <EditorRow icon={<Link2 />}>
         <Field id="event-record_refs" label="Linked">
           <RecordLinksField store={props.store} id="event-record_refs" self={existing && coreRef("event", existing.id)} value={refs()} onChange={setRefs} onOpen={openRef} />
@@ -792,6 +802,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
           <LinkedFrom store={props.store} self={coreRef("event", existing!.id)} onOpen={openRef} />
         </Show>
       </EditorRow>
+      <fieldset class="plain" disabled={external}>
       <EditorRow icon={<Video />}>
         <Field id="event-meeting_url" label="Meeting link">
           <input id="event-meeting_url" type="url" value={meetingUrl()} placeholder="Add meeting link" onInput={(e) => setMeetingUrl(e.currentTarget.value)} />
@@ -809,12 +820,10 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
           />
         </Field>
       </EditorRow>
+      </fieldset>
       <EditorRow icon={<Tag />}>
         <TagsField store={props.store} prefix="event" placeholder="Add tags" value={tags()} onInput={typed("tags", setTags)} />
       </EditorRow>
-      <Show when={existing && existing.source && existing.source !== "aquamarine"}>
-        <p class="muted">From {existing!.source}. Changes here do not reach that calendar.</p>
-      </Show>
       <Show when={blocked()}>
         <p class="form-error" role="alert">
           {blocked()}{" "}
@@ -822,7 +831,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
         </p>
       </Show>
       <div class="form-actions">
-        <Show when={existing}><Button size="sm" variant="ghost" class="danger" onClick={remove}><Trash2 /> Delete</Button></Show>
+        <Show when={existing && !external}><Button size="sm" variant="ghost" class="danger" onClick={remove}><Trash2 /> Delete</Button></Show>
         <span class="muted end" role="status">{status()}</span>
         <Button type="submit">Save</Button>
       </div>

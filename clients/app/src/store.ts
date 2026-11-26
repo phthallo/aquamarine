@@ -725,12 +725,12 @@ export class Store extends EventTarget {
   updateEvent(id: string, attrs: Partial<CalendarEvent>) {
     const known = this.findEvent(id, []);
     if (known) this.placeOnToday(id, { ...known, ...attrs, id });
+    const external = known != null && known.source != null && known.source !== "aquamarine";
     // An encrypted event's text is sealed as a whole, so a change to one
-    // field sends them all.
-    if (known && EVENT_FIELDS.some((f) => f in attrs)) {
+    // field sends them all. A connected calendar's event is never sealed.
+    if (known && !external && EVENT_FIELDS.some((f) => f in attrs)) {
       attrs = { ...Object.fromEntries(EVENT_FIELDS.map((f) => [f, known[f] ?? (f === "record_refs" ? [] : "")])), ...attrs };
     }
-    const external = known != null && known.source != null && known.source !== "aquamarine";
     this.enqueue({ kind: "event.update", id, attrs, ...(external ? { external } : {}) });
   }
 
