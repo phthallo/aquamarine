@@ -58,6 +58,12 @@ export function Today(props: { store: Store; nav: Nav }) {
   const dashboard = createMemo(() => normalizeDashboard(store().preferences.today_dashboard), undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   const [editing, setEditing] = createSignal(false);
   const [adding, setAdding] = createSignal(false);
+  // The preview takes a moment to arrive; a second click would ask twice.
+  const [planning, setPlanning] = createSignal(false);
+  async function plan() {
+    setPlanning(true);
+    try { await autoplanSheet(props.store, day()?.date); } finally { setPlanning(false); }
+  }
 
   const update = (f: (d: Dashboard) => Dashboard) => attempt(() => props.store.updatePreferences({ today_dashboard: f(dashboard()) }));
   async function reset() {
@@ -87,7 +93,7 @@ export function Today(props: { store: Store; nav: Nav }) {
           { label: "Done", icon: Check, collapse: "never", primary: true, run: () => { setEditing(false); setAdding(false); } }
         ] : [
           { label: "This week", icon: ChartColumn, run: showWeek },
-          { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline, run: () => autoplanSheet(props.store, day()?.date) },
+          { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: plan },
           { label: "Edit", icon: Pencil, collapse: "never", title: "Add, remove, move and resize cards", disabled: !store().me, run: () => setEditing(true) }
         ]} />
       </header>

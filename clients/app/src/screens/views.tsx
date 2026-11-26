@@ -90,6 +90,12 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
   props.ref?.({ get filter() { return filter(); }, get view() { return view(); } });
 
   const tasks = () => [...store().tasks.values()];
+  // The preview takes a moment to arrive; a second click would ask twice.
+  const [planning, setPlanning] = createSignal(false);
+  async function plan() {
+    setPlanning(true);
+    try { await autoplanSheet(props.store); } finally { setPlanning(false); }
+  }
   const shown = createMemo(() => filterTasks(tasks(), filter(), store().pref("timezone")));
   const projects = () => store().projectList;
   return (
@@ -106,7 +112,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
             </button>
             <OverflowMenu actions={[
               { label: "New task", icon: Plus, run: () => props.nav.newTask({}) },
-              { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline, run: () => autoplanSheet(props.store) }
+              { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: plan }
             ]} />
           </div>
         </header>
