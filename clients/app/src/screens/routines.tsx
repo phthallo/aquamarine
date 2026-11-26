@@ -52,9 +52,15 @@ export function Routines(props: { store: Store; nav: Pick<Nav, "routine"> }) {
       <For each={store().routineList} fallback={<div class="empty">No routines yet</div>}>{(r) => (
         <div
           class={`routine-row c-${r.color || "blue"}`}
+          role="button"
           tabIndex={0}
           {...draggable({ type: "routine", routine_id: r.id }, r.name)}
           onClick={() => routineEditor(props.store, r.id)}
+          onKeyDown={(e) => {
+            if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+            e.preventDefault();
+            routineEditor(props.store, r.id);
+          }}
         >
           <span class="icon">{r.icon || "◷"}</span>
           <div class="body">
