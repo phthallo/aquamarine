@@ -85,10 +85,13 @@ describe("rich editor Markdown", () => {
     expect(out).toContain("**See** [the docs](https://example.test/docs)");
   });
 
-  it("shows tables, HTML blocks and callouts as raw blocks", () => {
+  it("shows tables and HTML blocks as raw blocks and callouts as callouts", () => {
     const { doc } = fromMarkdown(PAGE);
     const raw = doc.children.filter((n) => n.type === schema.nodes.raw).map((n) => n.attrs.source.split("\n")[0]);
-    expect(raw).toEqual(["> [!warning] Careful", "| a | b |"]);
+    expect(raw).toEqual(["| a | b |"]);
+    const callout = doc.children.find((n) => n.type === schema.nodes.callout)!;
+    expect(callout.attrs).toEqual({ kind: "warning", fold: "", title: "Careful" });
+    expect(callout.textContent).toBe("body");
   });
 
   it("keeps a heading and its paragraph together when the heading is rewritten", () => {

@@ -530,14 +530,63 @@ select { appearance: auto; }
 .prose table { border-collapse: collapse; margin: 0 0 12px; font-size: 14px; display: block; overflow-x: auto; }
 .prose th, .prose td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
 .prose th { background: var(--surface); font-weight: 600; }
-.prose .callout { border: 1px solid var(--line); background: var(--accent-soft); border-radius: var(--radius); padding: 10px 14px; margin: 0 0 12px; }
+/* A callout's type sets its colour, background and icon. The icons are
+   Lucide's, drawn as masks so that they take the type's colour. */
+.prose .callout {
+  --callout: var(--link);
+  --callout-bg: var(--accent-soft);
+  --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z'/%3E%3Cpath d='m15 5 4 4'/%3E%3C/svg%3E");
+  border: 1px solid color-mix(in srgb, var(--callout) 45%, var(--line)); background: var(--callout-bg); border-radius: var(--radius); padding: 10px 14px; margin: 0 0 12px;
+}
 .prose .callout p { margin: 0 0 6px; }
 .prose .callout p:last-child { margin-bottom: 0; }
-.prose .callout-title { font-weight: 600; }
-.prose .callout[data-callout="warning"], .prose .callout[data-callout="caution"], .prose .callout[data-callout="attention"] { border-color: var(--warn); background: var(--warn-bg); }
-.prose .callout[data-callout="danger"], .prose .callout[data-callout="error"], .prose .callout[data-callout="bug"], .prose .callout[data-callout="failure"], .prose .callout[data-callout="fail"], .prose .callout[data-callout="missing"] { border-color: var(--danger); background: var(--danger-bg); }
-.prose .callout[data-callout="success"], .prose .callout[data-callout="check"], .prose .callout[data-callout="done"] { border-color: var(--ok); background: var(--ok-bg); }
-.prose .callout[data-callout="quote"], .prose .callout[data-callout="cite"] { border-color: var(--line-strong); background: var(--surface); }
+.prose .callout-title { position: relative; padding-left: 24px; font-weight: 600; color: var(--callout); }
+.prose .callout-title::before { content: ""; position: absolute; left: 0; top: 0.3em; width: 16px; height: 16px; background: currentColor; -webkit-mask: var(--callout-icon) center / contain no-repeat; mask: var(--callout-icon) center / contain no-repeat; }
+.prose .callout[data-callout="info"] { --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M12 16v-4'/%3E%3Cpath d='M12 8h.01'/%3E%3C/svg%3E"); }
+.prose .callout[data-callout="todo"] { --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='m16 9-5.5 5.5L8 12'/%3E%3C/svg%3E"); }
+.prose .callout[data-callout="abstract"], .prose .callout[data-callout="summary"], .prose .callout[data-callout="tldr"], .prose .callout[data-callout="tip"], .prose .callout[data-callout="hint"], .prose .callout[data-callout="important"] { --callout: color-mix(in srgb, var(--ok) 55%, var(--accent)); --callout-bg: color-mix(in srgb, var(--callout) 12%, var(--bg)); }
+.prose .callout[data-callout="abstract"], .prose .callout[data-callout="summary"], .prose .callout[data-callout="tldr"] { --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='8' height='4' x='8' y='2' rx='1' ry='1'/%3E%3Cpath d='M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2'/%3E%3Cpath d='M12 11h4'/%3E%3Cpath d='M12 16h4'/%3E%3Cpath d='M8 11h.01'/%3E%3Cpath d='M8 16h.01'/%3E%3C/svg%3E"); }
+.prose .callout[data-callout="tip"], .prose .callout[data-callout="hint"], .prose .callout[data-callout="important"] { --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3q1 4 4 6.5t3 5.5a1 1 0 0 1-14 0 5 5 0 0 1 1-3 1 1 0 0 0 5 0c0-2-1.5-3-1.5-5q0-2 2.5-4'/%3E%3C/svg%3E"); }
+.prose .callout[data-callout="success"], .prose .callout[data-callout="check"], .prose .callout[data-callout="done"] { --callout: var(--ok); --callout-bg: var(--ok-bg); --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E"); }
+.prose .callout[data-callout="question"], .prose .callout[data-callout="help"], .prose .callout[data-callout="faq"], .prose .callout[data-callout="warning"], .prose .callout[data-callout="caution"], .prose .callout[data-callout="attention"] { --callout: var(--warn); --callout-bg: var(--warn-bg); }
+.prose .callout[data-callout="question"], .prose .callout[data-callout="help"], .prose .callout[data-callout="faq"] { --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3'/%3E%3Cpath d='M12 17h.01'/%3E%3C/svg%3E"); }
+.prose .callout[data-callout="warning"], .prose .callout[data-callout="caution"], .prose .callout[data-callout="attention"] { --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3'/%3E%3Cpath d='M12 9v4'/%3E%3Cpath d='M12 17h.01'/%3E%3C/svg%3E"); }
+.prose .callout[data-callout="danger"], .prose .callout[data-callout="error"], .prose .callout[data-callout="bug"], .prose .callout[data-callout="failure"], .prose .callout[data-callout="fail"], .prose .callout[data-callout="missing"] { --callout: var(--danger); --callout-bg: var(--danger-bg); }
+.prose .callout[data-callout="failure"], .prose .callout[data-callout="fail"], .prose .callout[data-callout="missing"] { --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 6 6 18'/%3E%3Cpath d='m6 6 12 12'/%3E%3C/svg%3E"); }
+.prose .callout[data-callout="danger"], .prose .callout[data-callout="error"] { --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15.914 4a1.5 1.5 0 00-2.474-1.561l-9 9A1.5 1.5 0 005.5 14h4.002a.5.5 0 01.471.666L8.086 20a1.5 1.5 0 002.475 1.56l9-9A1.5 1.5 0 0018.5 10h-3.997a.5.5 0 01-.472-.667z'/%3E%3C/svg%3E"); }
+.prose .callout[data-callout="bug"] { --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 20v-9'/%3E%3Cpath d='M14 7a4 4 0 0 1 4 4v3a6 6 0 0 1-12 0v-3a4 4 0 0 1 4-4z'/%3E%3Cpath d='M14.12 3.88 16 2'/%3E%3Cpath d='M21 21a4 4 0 0 0-3.81-4'/%3E%3Cpath d='M21 5a4 4 0 0 1-3.55 3.97'/%3E%3Cpath d='M22 13h-4'/%3E%3Cpath d='M3 21a4 4 0 0 1 3.81-4'/%3E%3Cpath d='M3 5a4 4 0 0 0 3.55 3.97'/%3E%3Cpath d='M6 13H2'/%3E%3Cpath d='m8 2 1.88 1.88'/%3E%3Cpath d='M9 7.13V6a3 3 0 1 1 6 0v1.13'/%3E%3C/svg%3E"); }
+.prose .callout[data-callout="example"] { --callout: color-mix(in srgb, var(--accent) 55%, var(--danger)); --callout-bg: color-mix(in srgb, var(--callout) 12%, var(--bg)); --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 5h.01'/%3E%3Cpath d='M3 12h.01'/%3E%3Cpath d='M3 19h.01'/%3E%3Cpath d='M8 5h13'/%3E%3Cpath d='M8 12h13'/%3E%3Cpath d='M8 19h13'/%3E%3C/svg%3E"); }
+.prose .callout[data-callout="quote"], .prose .callout[data-callout="cite"] { --callout: var(--ink-2); --callout-bg: var(--surface); --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z'/%3E%3Cpath d='M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z'/%3E%3C/svg%3E"); }
+/* Column layouts. A column's share of the row is its data-width, a whole
+   percent from 1 to 99; in a narrow container the columns stack. */
+.prose .note-columns { display: flex; flex-wrap: wrap; gap: 0 24px; margin: 0 0 12px; container-type: inline-size; }
+/* A column's width is two digits of percent. The page may not set inline
+   styles, so one rule reads each digit. */
+.prose .note-column { flex: calc(var(--tens, 50) + var(--units, 0)) 1 0; min-width: 0; }
+.prose .note-column > :last-child { margin-bottom: 0; }
+.prose .note-column[data-width^="0"] { --tens: 0; }
+.prose .note-column[data-width^="1"] { --tens: 10; }
+.prose .note-column[data-width^="2"] { --tens: 20; }
+.prose .note-column[data-width^="3"] { --tens: 30; }
+.prose .note-column[data-width^="4"] { --tens: 40; }
+.prose .note-column[data-width^="5"] { --tens: 50; }
+.prose .note-column[data-width^="6"] { --tens: 60; }
+.prose .note-column[data-width^="7"] { --tens: 70; }
+.prose .note-column[data-width^="8"] { --tens: 80; }
+.prose .note-column[data-width^="9"] { --tens: 90; }
+.prose .note-column[data-width$="1"] { --units: 1; }
+.prose .note-column[data-width$="2"] { --units: 2; }
+.prose .note-column[data-width$="3"] { --units: 3; }
+.prose .note-column[data-width$="4"] { --units: 4; }
+.prose .note-column[data-width$="5"] { --units: 5; }
+.prose .note-column[data-width$="6"] { --units: 6; }
+.prose .note-column[data-width$="7"] { --units: 7; }
+.prose .note-column[data-width$="8"] { --units: 8; }
+.prose .note-column[data-width$="9"] { --units: 9; }
+@container (max-width: 480px) {
+  .prose .note-column { flex-basis: 100%; }
+  .prose .note-column:not(:last-child) { margin-bottom: 12px; }
+}
 .prose .footnotes { font-size: 13px; color: var(--ink-2); border-top: 1px solid var(--line); margin-top: 20px; padding-top: 8px; }
 .properties { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; font-size: 13px; margin: 0 0 16px; padding: 10px 12px; background: var(--surface); border-radius: var(--radius); }
 .properties dt { color: var(--ink-3); }

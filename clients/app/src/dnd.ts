@@ -20,6 +20,8 @@ export type Payload =
   | { type: "routine"; routine_id: string }
   // A card on the Today dashboard, by its place in the saved list.
   | { type: "card"; index: number }
+  // A block of a note in the rich editor `view`, by its position there.
+  | { type: "block"; view: object; from: number }
   // A route without a tab yet, with the filter a task list opens with.
   | { type: "route"; route: string; filter?: Record<string, unknown> };
 

@@ -1,12 +1,87 @@
-import { EditorState, EditorSelection, Prec, type Extension } from "@codemirror/state";
-import { EditorView, keymap, placeholder, type KeyBinding } from "@codemirror/view";
+import { EditorState, EditorSelection, Prec, RangeSetBuilder, StateField, type Extension } from "@codemirror/state";
+import { Decoration, EditorView, ViewPlugin, keymap, placeholder, type DecorationSet, type KeyBinding, type ViewUpdate } from "@codemirror/view";
+import { regions } from "../columns";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { indentUnit } from "@codemirror/language";
+import { indentUnit, syntaxTree } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { toggleInline, setHeading, toggleBlock, insertLink, type Edit } from "./format";
 
 // The source view: the page's Markdown as plain text, with the same
 // formatting shortcuts as the rich editor applied as text edits.
+
+// The numbers of the lines the other views read as layout markers.
+function markerLines(lines: string[]): number[] {
+  const found: number[] = [];
+  const layouts = (from: number, to: number) => {
+    for (const region of regions(lines.slice(from, to))) {
+      const marks = [region.start, ...region.breaks, region.end].map((line) => line + from);
+      found.push(...marks);
+      region.breaks.forEach((line, k) => layouts(from + line + 1, marks[k + 2]));
+    }
+  };
+  layouts(0, lines.length);
+  return found.sort((a, b) => a - b);
+}
+
+const markerLine = Decoration.line({ class: "cm-column-marker" });
+
+function markers(state: EditorState) {
+  return Decoration.set(markerLines(state.doc.toString().split("\n")).map((line) => markerLine.range(state.doc.line(line + 1).from)));
+}
+
+// Which lines are markers depends on the lines that are markers or open or
+// close fenced code, and each of those holds one of these.
+const MARKER_TEXT = /%%|```|~~~/;
+
+const markerField = StateField.define<DecorationSet>({
+  create: markers,
+  update(value, tr) {
+    if (!tr.docChanged) return value;
+    let structural = false;
+    // An edit of other lines only moves the markers.
+    tr.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+      const old = tr.startState.doc;
+      const now = tr.state.doc;
+      structural ||= MARKER_TEXT.test(old.sliceString(old.lineAt(fromA).from, old.lineAt(toA).to))
+        || MARKER_TEXT.test(now.sliceString(now.lineAt(fromB).from, now.lineAt(toB).to));
+    });
+    return structural ? markers(tr.state) : value.map(tr.changes);
+  },
+  provide: (field) => EditorView.decorations.from(field)
+});
+
+const CALLOUT_TITLE = /^> ?\[!([a-z]+)\][+-]?/i;
+
+// The first line of each quote on screen that is a callout's title. The
+// quotes come from the editor's own reading of the Markdown, so a later
+// line of a quote that looks like a title is not one.
+function calloutTitles(view: EditorView) {
+  const { doc } = view.state;
+  const found = new RangeSetBuilder<Decoration>();
+  let last = -1;
+  for (const { from, to } of view.visibleRanges) {
+    syntaxTree(view.state).iterate({
+      from, to,
+      enter(node) {
+        if (node.name !== "Blockquote") return;
+        const line = doc.lineAt(node.from);
+        const title = line.from > last && doc.sliceString(node.from, line.to).match(CALLOUT_TITLE);
+        if (!title) return;
+        last = line.from;
+        found.add(line.from, line.from, Decoration.line({ class: "cm-callout-line", attributes: { "data-callout": title[1].toLowerCase() } }));
+      }
+    });
+  }
+  return found.finish();
+}
+
+const calloutLines = ViewPlugin.fromClass(class {
+  decorations: DecorationSet;
+  constructor(view: EditorView) { this.decorations = calloutTitles(view); }
+  update(update: ViewUpdate) {
+    if (update.docChanged || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) this.decorations = calloutTitles(update.view);
+  }
+}, { decorations: (plugin) => plugin.decorations });
 
 function bind(key: string, edit: (text: string, from: number, to: number) => Edit): KeyBinding {
   return {
@@ -50,6 +125,8 @@ export function createSource(parent: HTMLElement, doc: string, options: { placeh
         // Enter continues lists and quotes; no highlighting, so the text
         // reads as written.
         markdown({ base: markdownLanguage }),
+        markerField,
+        calloutLines,
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ spellcheck: "true" }),
         placeholder(options.placeholder),

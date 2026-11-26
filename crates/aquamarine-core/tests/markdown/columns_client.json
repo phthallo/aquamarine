@@ -1,0 +1,82 @@
+[
+  {
+    "name": "two columns",
+    "html": "<div class=\"note-columns\">\n<div class=\"note-column\" data-width=\"50\">\n<p>left</p>\n</div>\n<div class=\"note-column\" data-width=\"50\">\n<p>right</p>\n</div>\n</div>\n"
+  },
+  {
+    "name": "widths and a callout",
+    "html": "<h1>Plan</h1>\n<div class=\"note-columns\">\n<div class=\"note-column\" data-width=\"40\">\n<div class=\"callout\" data-callout=\"tip\"><p class=\"callout-title\">Start here</p><p>Read the brief</p>\n</div>\n<ul>\n<li>one</li>\n<li>two</li>\n</ul>\n</div>\n<div class=\"note-column\" data-width=\"60\">\n<div class=\"callout\" data-callout=\"warning\"><p class=\"callout-title\">Mind the gap</p><p>Stay back</p>\n</div>\n<p>right <em>text</em></p>\n</div>\n</div>\n<p>after</p>\n"
+  },
+  {
+    "name": "one width of three",
+    "html": "<div class=\"note-columns\">\n<div class=\"note-column\" data-width=\"50\">\n<p>a</p>\n</div>\n<div class=\"note-column\" data-width=\"25\">\n<p>b</p>\n</div>\n<div class=\"note-column\" data-width=\"25\">\n<p>c</p>\n</div>\n</div>\n"
+  },
+  {
+    "name": "widths over a hundred",
+    "html": "<div class=\"note-columns\">\n<div class=\"note-column\" data-width=\"50\">\n<p>a</p>\n</div>\n<div class=\"note-column\" data-width=\"50\">\n<p>b</p>\n</div>\n</div>\n"
+  },
+  {
+    "name": "width out of range and style tokens",
+    "html": "<div class=\"note-columns\">\n<div class=\"note-column\" data-width=\"50\">\n<p>a</p>\n</div>\n<div class=\"note-column\" data-width=\"50\">\n<p>b</p>\n</div>\n</div>\n"
+  },
+  {
+    "name": "layout in a column",
+    "html": "<div class=\"note-columns\">\n<div class=\"note-column\" data-width=\"30\">\n<div class=\"note-columns\">\n<div class=\"note-column\" data-width=\"50\">\n<p>inner a</p>\n</div>\n<div class=\"note-column\" data-width=\"50\">\n<p>inner b</p>\n</div>\n</div>\n</div>\n<div class=\"note-column\" data-width=\"70\">\n<p>outer</p>\n</div>\n</div>\n"
+  },
+  {
+    "name": "blank lines around markers",
+    "html": "<p>before</p>\n<div class=\"note-columns\">\n<div class=\"note-column\" data-width=\"50\">\n<p>left</p>\n</div>\n<div class=\"note-column\" data-width=\"50\">\n<p>right</p>\n</div>\n</div>\n<p>after</p>\n"
+  },
+  {
+    "name": "text touching markers",
+    "html": "<p>before</p>\n<div class=\"note-columns\">\n<div class=\"note-column\" data-width=\"50\">\n<p>left</p>\n</div>\n<div class=\"note-column\" data-width=\"50\">\n<ul>\n<li>item</li>\n</ul>\n</div>\n</div>\n<p>after</p>\n"
+  },
+  {
+    "name": "text before the first break",
+    "html": "<div class=\"note-columns\">\n<div class=\"note-column\" data-width=\"50\">\n<p>left</p>\n</div>\n<div class=\"note-column\" data-width=\"50\">\n<p>right</p>\n</div>\n</div>\n"
+  },
+  {
+    "name": "one column and an empty one",
+    "html": "<div class=\"note-columns\">\n<div class=\"note-column\" data-width=\"99\">\n<p>alone</p>\n</div>\n</div>\n<div class=\"note-columns\">\n<div class=\"note-column\" data-width=\"50\">\n</div>\n<div class=\"note-column\" data-width=\"50\">\n<p>second</p>\n</div>\n</div>\n"
+  },
+  {
+    "name": "loose marker spelling",
+    "html": "<div class=\"note-columns\">\n<div class=\"note-column\" data-width=\"25\">\n<p>left</p>\n</div>\n<div class=\"note-column\" data-width=\"75\">\n<p>right</p>\n</div>\n</div>\n"
+  },
+  {
+    "name": "blocks of every kind",
+    "html": "<div class=\"note-columns\">\n<div class=\"note-column\" data-width=\"35\">\n<h2>Heading</h2>\n<p>text under it</p>\n<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n</div>\n<div class=\"note-column\" data-width=\"65\">\n<ol>\n<li>first</li>\n<li>second</li>\n</ol>\n<hr>\n<ul>\n<li class=\"todo\"><input type=\"checkbox\" disabled=\"\" checked=\"\"> done</li>\n<li class=\"todo\"><input type=\"checkbox\" disabled=\"\"> todo</li>\n</ul>\n<p><mark>hot</mark> and <a href=\"#\" class=\"wikilink\" data-wiki=\"Pub page\">a link</a></p>\n</div>\n</div>\n"
+  },
+  {
+    "name": "markers in a fence",
+    "html": "<pre><code>%% col-start %%\n%% col-break %%\n%% col-end %%\n</code></pre>\n"
+  },
+  {
+    "name": "fence in a column",
+    "html": "<div class=\"note-columns\">\n<div class=\"note-column\" data-width=\"50\">\n<pre><code class=\"language-md\">%% col-break %%\n%% col-end %%\n</code></pre>\n</div>\n<div class=\"note-column\" data-width=\"50\">\n<p>right</p>\n</div>\n</div>\n"
+  },
+  {
+    "name": "callout in a quote",
+    "html": "<blockquote>\n<div class=\"callout\" data-callout=\"tip\"><p class=\"callout-title\">Inner title</p><p>x</p>\n</div>\n<p>quote</p>\n</blockquote>\n"
+  },
+  {
+    "name": "callout that holds a table",
+    "html": "<div class=\"callout\" data-callout=\"note\"><p class=\"callout-title\">Numbers</p><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n</div>\n"
+  },
+  {
+    "name": "callout title with markup",
+    "html": "<div class=\"callout\" data-callout=\"tip\"><p class=\"callout-title\"><strong>Bold</strong> title</p><p>body</p>\n</div>\n<div class=\"callout\" data-callout=\"note\"><p class=\"callout-title\"><em>Only</em> a title</p></div>\n"
+  },
+  {
+    "name": "callout without a title",
+    "html": "<div class=\"callout\" data-callout=\"note\"><p class=\"callout-title\">Note</p><p>body\nmore</p>\n</div>\n<div class=\"callout\" data-callout=\"warning\"><p class=\"callout-title\">Warning</p><ul>\n<li>item</li>\n</ul>\n</div>\n"
+  },
+  {
+    "name": "callout body that starts with markup",
+    "html": "<div class=\"callout\" data-callout=\"tip\"><p class=\"callout-title\">Title</p><p><strong>bold</strong> body</p>\n</div>\n<div class=\"callout\" data-callout=\"tip\"><p class=\"callout-title\">Tip</p><p><code>code</code> first</p>\n</div>\n"
+  },
+  {
+    "name": "list open before the layout",
+    "html": "<ul>\n<li>item</li>\n</ul>\n<div class=\"note-columns\">\n<div class=\"note-column\" data-width=\"50\">\n<p>left</p>\n</div>\n<div class=\"note-column\" data-width=\"50\">\n<p>right</p>\n</div>\n</div>\n"
+  }
+]

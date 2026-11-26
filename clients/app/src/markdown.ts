@@ -2,6 +2,7 @@ import { marked, type Tokens } from "marked";
 import DOMPurify from "dompurify";
 import { parseReference } from "./references";
 import { isRawLabel, urlLabel } from "./link_label";
+import { MARK, columnsHtml, markColumns, withoutMarkers } from "./columns";
 
 // Obsidian-flavoured Markdown: frontmatter, [[wikilinks]], ==highlights==,
 // #tags and > [!type] callouts on top of GitHub Markdown. The server renders
@@ -78,8 +79,8 @@ export function setProperties(source: string, patch: Record<string, string | str
 
 // Plain CommonMark: wikilinks become links with the `wiki:` scheme and
 // callouts become quotes whose first line carries the type.
-function toCommonMark(source: string) {
-  return withoutFrontmatter(source).split("\n").map((line) => {
+function toCommonMark(lines: string[]) {
+  return lines.map((line) => {
     const callout = line.match(CALLOUT);
     if (callout) return `${callout[1]}[!${callout[2].toLowerCase()}] ${callout[3].trim()}`;
     return line
@@ -108,12 +109,15 @@ marked.use({
     },
     blockquote({ tokens }: Tokens.Blockquote) {
       const html = this.parser.parse(tokens);
-      const callout = html.match(/^<p>\[!([a-z]+)\]\s*([^\n<]*)\n?/);
+      // The title is the rest of the first line, with its markup.
+      const callout = html.match(/^<p>\[!([a-z]+)\][ \t]*((?:[^\n<]|<(?!\/p>|br>))*)/);
       if (!callout) return `<blockquote>\n${html}</blockquote>\n`;
       const kind = callout[1];
       const title = callout[2].trim() || kind[0].toUpperCase() + kind.slice(1);
-      const rest = html.slice(callout[0].length).replace(/^<\/p>\s*/, "");
-      return `<div class="callout" data-callout="${kind}"><p class="callout-title">${title}</p>${rest.startsWith("<") ? rest : `<p>${rest}`}</div>\n`;
+      const after = html.slice(callout[0].length);
+      // The first paragraph goes on under the title unless the title ended it.
+      const rest = after.startsWith("</p>") ? after.replace(/^<\/p>\s*/, "") : `<p>${after.replace(/^(<br>)?\n?/, "")}`;
+      return `<div class="callout" data-callout="${kind}"><p class="callout-title">${title}</p>${rest}</div>\n`;
     },
     listitem(item: Tokens.ListItem) {
       if (!item.task) return false;
@@ -144,9 +148,13 @@ const FORBID_ATTR = ["style", "srcset", "sizes", "poster", "background", "ping"]
 // Safe HTML for a page body. `exists(title)` says whether a wikilink target
 // is a page in this workspace, so missing ones can be styled.
 export function render(source: string, { exists = () => true, remoteImages = "link" }: { exists?: (title: string) => boolean; remoteImages?: RemoteImages } = {}) {
+  const lines = withoutFrontmatter(source).replaceAll(MARK, String.fromCharCode(0xfffd)).split("\n");
+  const layout = markColumns(lines);
+  const html = (layout.marks ? columnsHtml(marked.parse(toCommonMark(layout.lines)) as string, layout.marks) : null)
+    ?? marked.parse(toCommonMark(layout.marks ? withoutMarkers(lines) : lines)) as string;
   // <style> would restyle the whole app and <form> could post anywhere.
-  const fragment = DOMPurify.sanitize(marked.parse(toCommonMark(source)) as string, {
-    ADD_ATTR: ["data-wiki", "data-callout", "data-ref"], FORBID_TAGS, FORBID_ATTR, RETURN_DOM_FRAGMENT: true
+  const fragment = DOMPurify.sanitize(html, {
+    ADD_ATTR: ["data-wiki", "data-callout", "data-ref", "data-width"], FORBID_TAGS, FORBID_ATTR, RETURN_DOM_FRAGMENT: true
   });
   // The task list checkbox is the only input a note has.
   for (const input of fragment.querySelectorAll("input")) {

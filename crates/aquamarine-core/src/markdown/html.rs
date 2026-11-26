@@ -5,7 +5,8 @@ use comrak::nodes::{AstNode, NodeValue};
 use comrak::{Arena, create_formatter, parse_document};
 
 use super::{
-    Kept, Settle, Token, WikiLink, code_ranges, options, replace_tokens, scan, settle, token_at,
+    Kept, Settle, Token, WikiLink, code_ranges, columns, options, replace_tokens, scan, settle,
+    token_at,
 };
 
 /// How one wikilink is drawn.
@@ -40,12 +41,21 @@ impl Default for RenderOptions<'_> {
 /// data image is shown as its text.
 pub fn render_html(source: &str, opts: &RenderOptions<'_>) -> String {
     let body = &source[scan::frontmatter_len(source).unwrap_or(0)..];
-    let (text, tokens) = settle(
-        super::without_token_chars(body),
-        false,
-        Settle::Wikilinks,
-        Kept::AllCode,
-    );
+    let body = super::without_token_chars(body).replace(columns::MARK, "\u{fffd}");
+    let (marked, marks) = columns::mark_columns(&body);
+    if !marks.is_empty()
+        && let Some(html) = columns::columns_html(&render_body(marked, opts), &marks)
+    {
+        return html;
+    }
+    if !marks.is_empty() {
+        return render_body(columns::without_markers(&body), opts);
+    }
+    render_body(body, opts)
+}
+
+fn render_body(body: String, opts: &RenderOptions<'_>) -> String {
+    let (text, tokens) = settle(body, false, Settle::Wikilinks, Kept::AllCode);
     let text = with_marks(&text);
 
     let links: Vec<String> = tokens.iter().map(|t| token_html(t, opts)).collect();
