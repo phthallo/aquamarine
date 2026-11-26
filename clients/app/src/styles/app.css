@@ -1085,6 +1085,7 @@ button.page-row:hover { background: var(--surface-2); }
 .ask-form .search-box { flex: 1; }
 .ask-answer { margin-top: 24px; font-size: 16px; line-height: 1.65; }
 .empty.error { color: var(--danger); }
+.empty.load-failed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--ink-2); }
 
 /* Settings */
 .page.settings { display: block; max-width: 920px; }

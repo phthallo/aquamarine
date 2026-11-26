@@ -21,6 +21,7 @@ import {
 } from "../today_dashboard";
 import { attempt } from "../notify";
 import { confirm } from "./confirm";
+import { LoadState } from "./load_state";
 
 export function Section(props: { title: string; count?: number; children: JSX.Element }) {
   return (
@@ -93,7 +94,7 @@ export function Today(props: { store: Store; nav: Nav }) {
           <For each={ADDABLE}>{(k) => <button class="btn small" onClick={() => add(k.kind, k.needs)}>{k.name}</button>}</For>
         </div>
       </Show>
-      <Show when={day()} fallback={<div class="empty">{store().error || "Loading"}</div>}>
+      <Show when={day()} fallback={<LoadState error={store().error} retry={() => props.store.refresh()} />}>
         {(d) => (
           <div class="dashboard" ref={board} classList={{ editing: editing() }}>
             <For each={dashboard().cards} fallback={<div class="empty">No cards. Use Edit, then Add card.</div>}>{(card, i) => (

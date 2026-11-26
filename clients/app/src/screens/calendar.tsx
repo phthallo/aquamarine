@@ -16,6 +16,7 @@ import { confirm, unsavedGuard } from "./confirm";
 import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
 import { grow, taskEditor } from "./task_editor";
 import { openRecord } from "./open_reference";
+import { LoadState } from "./load_state";
 import { PAST, UnplacedList, addLabel, applyPlan, placementEnd, previewPlan } from "./autoplan";
 import { CalendarSources } from "./settings/connections";
 import { Clock, Ellipsis, Link2, MapPin, Tag, TextAlignStart, Trash2, Video } from "lucide-solid";
@@ -444,7 +445,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
           </Show>
         </section>
       )}</Show>
-      <Show when={data()} fallback={<div class="empty">{error() || "Loading"}</div>}>
+      <Show when={data()} fallback={<LoadState error={error()} retry={reload} />}>
         <Show when={proposed().length > 1 || store().ai.bulks.get("calendar")}>
           <ProposalBar store={props.store} bulkKey="calendar" actions={proposed()} label={`${proposed().length} proposed events`} />
         </Show>
