@@ -24,7 +24,7 @@ const titles = (el: HTMLElement) => [...el.querySelectorAll(".vcard .vtitle")].m
 // delegates clicks through the document, so the screen is attached first.
 const pickTag = (el: HTMLElement, tag: string) => {
   document.body.append(el);
-  el.querySelector<HTMLButtonElement>('button[aria-label="Filter"]')!.click();
+  el.querySelector<HTMLButtonElement>('button[title="Filters"]')!.click();
   const select = el.querySelector<HTMLSelectElement>('select[aria-label="Tag"]')!;
   select.value = tag;
   select.dispatchEvent(new Event("change"));

@@ -99,7 +99,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
             <select class="vselect" aria-label="View" value={view()} onChange={(e) => pick(e.currentTarget.value as ViewId)}>
               <For each={VIEWS}>{(v) => <option value={v.id} selected={v.id === view()}>{v.name}</option>}</For>
             </select>
-            <button class={filterActive(filter()) ? "btn small icon on" : "btn small icon"} aria-pressed={showFilter() ? "true" : "false"} title="Filter" aria-label="Filter" onClick={() => setShowFilter(!showFilter())}>
+            <button class={filterActive(filter()) ? "btn small icon on" : "btn small icon"} aria-expanded={showFilter() ? "true" : "false"} title="Filters" aria-label={filterCount(filter()) ? `Filters, ${filterCount(filter())} set` : "Filters"} onClick={() => setShowFilter(!showFilter())}>
               <ListFilter size={15} />
             </button>
             <OverflowMenu actions={[
