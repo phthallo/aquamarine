@@ -1157,6 +1157,8 @@ button.page-row:hover { background: var(--surface-2); }
 .settings .row > select, .settings .row > input { width: auto; }
 .settings .row > select { max-width: 260px; }
 .settings .row.block { flex-direction: column; align-items: stretch; }
+.settings .secret { display: flex; align-items: flex-start; gap: 8px; }
+.settings .secret .token { flex: 1; min-width: 0; }
 .settings .row.block textarea { width: 100%; font-family: var(--font-mono); font-size: 12px; }
 .settings .checks, .onboarding .checks { display: flex; flex-wrap: wrap; gap: 4px 10px; }
 .settings .checks { justify-content: flex-end; }

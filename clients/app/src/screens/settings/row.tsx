@@ -2,6 +2,24 @@ import { createSignal, onMount, Show, type JSX } from "solid-js";
 import { Button } from "~/ui/button";
 import { note } from "../../notify";
 
+// A token or secret that is shown once, with a button that copies it.
+export function Secret(props: { value: string }) {
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(props.value);
+      note("Copied");
+    } catch {
+      note("Could not copy. Select the text and copy it by hand.", "error");
+    }
+  }
+  return (
+    <div class="secret">
+      <div class="token">{props.value}</div>
+      <Button size="sm" variant="outline" onClick={copy}>Copy</Button>
+    </div>
+  );
+}
+
 // One settings line: a label with an optional hint on the left, the control
 // on the right. `block` stacks them for wide controls. `for` names the
 // control's id; its label then gets the id `<for>-label` for grouped

@@ -37,6 +37,11 @@ describe("settings sections", () => {
     submit(rowOf(el, "New device token").querySelector("form")!);
     await tick();
     expect(el.querySelector(".token")!.textContent).toBe("tok-d2");
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    el.querySelector<HTMLButtonElement>(".secret button")!.click();
+    expect(writeText).toHaveBeenCalledWith("tok-d2");
+    vi.unstubAllGlobals();
     expect(rowOf(el, "Phone").querySelector("button")!.textContent).toBe("Sign out");
   });
 
