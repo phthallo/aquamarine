@@ -566,6 +566,28 @@ pub(crate) async fn save(
     }
     task.prepare();
     task.validate()?;
+    if task.f.parent_id != before.f.parent_id
+        && let Some(parent) = task.f.parent_id
+    {
+        // A task under itself would never be listed, and deleting it would
+        // recurse without end.
+        let inside: bool = sqlx::query_scalar(
+            "WITH RECURSIVE up(id, parent_id, depth) AS ( \
+               SELECT id, parent_id, 1 FROM tasks WHERE id = $1 \
+               UNION ALL SELECT t.id, t.parent_id, up.depth + 1 FROM tasks t \
+               JOIN up ON t.id = up.parent_id WHERE up.depth < 50) \
+             SELECT EXISTS (SELECT 1 FROM up WHERE id = $2)",
+        )
+        .bind(parent)
+        .bind(task.id)
+        .fetch_one(&mut *conn)
+        .await?;
+        if inside {
+            return Err(params::invalid(&[
+                "Parent cannot be the task itself or one of its subtasks".to_string(),
+            ]));
+        }
+    }
     task.before_save(Some(&before.f));
     if task.done() && task.f.status != before.f.status {
         changes.finished("Task", task.id);
