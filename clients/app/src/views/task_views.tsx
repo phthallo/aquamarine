@@ -119,8 +119,12 @@ function list(tasks: Task[], ctx: Ctx) {
 }
 
 function kanban(tasks: Task[], ctx: Ctx) {
+  // Ticking a card finishes or reopens the task without moving it, so the
+  // status decides the Done column: a finished task is always there, and a
+  // reopened one that was left there goes back to the first column.
+  const at = (t: Task) => (isDone(t) ? 3 : (t.board_column ?? 0) === 3 ? 0 : t.board_column ?? 0);
   return board(COLUMNS.map((name, n) => {
-    const cards = byPosition(tasks.filter((t) => (t.board_column ?? 0) === n));
+    const cards = byPosition(tasks.filter((t) => at(t) === n));
     return column(name, cards, ctx, () => ({ board_column: n }));
   }));
 }
@@ -482,7 +486,11 @@ function two(n: number) {
 const isDone = (t: Task) => t.status === "done";
 const notDone = (t: Task) => t.status !== "done";
 
-function recentlyDone(tasks: Task[], limit: number) {
+// The views with a place for finished tasks: the list's Done group, the
+// board's Done column and the stream's Completed column.
+export const SHOWS_DONE: ViewId[] = ["list", "kanban", "stream"];
+
+export function recentlyDone(tasks: Task[], limit: number) {
   return tasks.filter(isDone).sort((a, b) => (b.completed_at || "").localeCompare(a.completed_at || "")).slice(0, limit);
 }
 

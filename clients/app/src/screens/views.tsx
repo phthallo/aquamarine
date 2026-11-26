@@ -8,7 +8,7 @@ import { attempt } from "../notify";
 import { PendingTasks } from "./ai_inline";
 import { autoplanSheet } from "./autoplan";
 import { ProjectBar } from "./projects";
-import { VIEWS, isViewId, planMove, TaskView, type ViewId, type Patch } from "../views/task_views";
+import { VIEWS, SHOWS_DONE, isViewId, planMove, recentlyDone, TaskView, type ViewId, type Patch } from "../views/task_views";
 import { EMPTY_FILTER, normalizeFilter, filterActive, filterCount, filterTasks, tagNames, FilterBar, type TaskFilter } from "../views/task_filters";
 import { CalendarClock, ChevronDown, ListFilter, Plus } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
@@ -97,6 +97,12 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
     try { await autoplanSheet(props.store); } finally { setPlanning(false); }
   }
   const shown = createMemo(() => filterTasks(tasks(), filter(), store().pref("timezone")));
+  // The Open filter hides finished tasks, but a view with a Done group or
+  // column still gets the latest ones, so a task finished there stays in sight.
+  const drawn = createMemo(() => {
+    if (normalizeFilter(filter()).status !== "open" || !SHOWS_DONE.includes(view())) return shown();
+    return [...shown(), ...recentlyDone(filterTasks(tasks(), { ...normalizeFilter(filter()), status: "done" }, store().pref("timezone")), 30)];
+  });
   const projects = () => store().projectList;
   return (
     <>
@@ -137,7 +143,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
       </Show>
       <TaskView
         view={view()}
-        tasks={shown()}
+        tasks={drawn()}
         today={store().today?.date}
         timezone={store().pref("timezone")}
         anchor={anchor()}
