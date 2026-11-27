@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { aiNote, journalEntry, withAddition, withJournalEntry, withoutJournalEntry } from "../src/journal";
+import { aiNote, entryAnchor, journalEntry, withAddition, withJournalEntry, withoutJournalEntry } from "../src/journal";
 
 const E = "**09:05** saw sam at the park";
 
@@ -45,5 +45,18 @@ describe("journal entries in the daily note", () => {
   ])("refuses when the entry was %s", (_, body) => {
     expect(withoutJournalEntry(body, E)).toBeNull();
     expect(withAddition(body, E, aiNote("x"))).toBeNull();
+  });
+
+  it.each([
+    [E, "09:05"],
+    ["**23:59** late\nsecond line", "23:59"],
+    [journalEntry(new Date(2026, 10, 21, 0, 0), "midnight"), "00:00"],
+    ["**9:05** one digit", null],
+    ["09:05 not bold", null],
+    ["**09:05**no space", null],
+    ["text **09:05** later", null],
+    ["", null],
+  ])("finds the time %j opens with", (entry, anchor) => {
+    expect(entryAnchor(entry)).toBe(anchor);
   });
 });

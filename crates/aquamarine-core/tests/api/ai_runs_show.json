@@ -76,6 +76,7 @@
           "due_on": null,
           "status": "inbox",
           "page_id": null,
+          "source_anchor": null,
           "category": null,
           "location": null,
           "position": 0,

@@ -3,7 +3,7 @@ import type {
   SearchResults, TagUse, Task, Today, Webhook
 } from "./types";
 import type { GithubWebStart, Onboarding, OnboardingStep, OnboardingUpdate, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
-import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, NoteComment, NoteCommentData, SuggestionDecision } from "./types";
+import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision } from "./types";
 import type { Sealing } from "./sealing";
 import { recordRequestFailure, type ServerVersion } from "./diagnostics";
 
@@ -322,7 +322,9 @@ export class Api {
   deleteRoutine(id: string) { return this.delete(`/routines/${id}`); }
   run(routineId: string, runId: string) { return this.get(`/routines/${routineId}/runs/${runId}`); }
 
-  capture(text: string) { return this.post<{ tasks: Task[] }>("/captures", { text, source: "api" }); }
+  capture(text: string, from?: JournalSource) {
+    return this.post<{ tasks: Task[] }>("/captures", { text, source: "api", ...(from && { page_id: from.pageId, source_anchor: from.anchor }) });
+  }
   // Reads dates, times, repeats, places, durations, priorities, tags and
   // project keywords out of one line with the server's capture rules.
   parse(text: string) { return this.post<Parsed>("/parse", { text }); }
@@ -449,9 +451,13 @@ export class Api {
   // The browser URL that starts the server's OAuth sign-in.
   aiServerSignIn(id: string) { return this.post<{ url: string }>(`/ai/servers/${id}/sign_in`); }
   // Starts the agent; the run comes back "running" and is polled with aiRunStatus.
-  // A reply passes the conversation it belongs to; the server keeps that conversation's context.
+  // A reply passes the conversation it belongs to; the server keeps that
+  // conversation's context, apart from the journal entry each message has.
   aiRun(prompt: string, context: AiContext, conversationId?: string) {
-    return this.post<AiRun>("/ai/runs", conversationId ? { prompt, conversation_id: conversationId } : { prompt, context });
+    if (!conversationId) return this.post<AiRun>("/ai/runs", { prompt, context });
+    const { journal_page_id, journal_anchor } = context;
+    const entry = journal_page_id ? { context: { journal_page_id, ...(journal_anchor && { journal_anchor }) } } : {};
+    return this.post<AiRun>("/ai/runs", { prompt, conversation_id: conversationId, ...entry });
   }
   aiRunStatus(id: string) { return this.get<AiRun>(`/ai/runs/${id}`); }
   aiConversations() { return this.get<AiConversation[]>("/ai/runs"); }

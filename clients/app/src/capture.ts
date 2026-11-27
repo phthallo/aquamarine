@@ -1,6 +1,6 @@
 import type { Store } from "./store";
 import type { AiBlock, AiRun } from "./types";
-import { aiNote, journalEntry, withAddition, withJournalEntry, withoutJournalEntry } from "./journal";
+import { aiNote, entryAnchor, journalEntry, withAddition, withJournalEntry, withoutJournalEntry } from "./journal";
 import { note } from "./notify";
 
 // A task line typed without the AI: "- [ ] call mum", "[ ] call mum".
@@ -77,16 +77,18 @@ export class CaptureChat {
     if (store.stale(generation)) return;
     if (!message.chip) await this.journal(message);
     if (store.stale(generation)) return;
+    const from = message.pageId && message.written ? { pageId: message.pageId, anchor: entryAnchor(message.written) } : undefined;
     if (!store.aiEnabled || store.offline) {
       for (const line of message.text.split("\n")) {
         const task = line.match(TASK_LINE)?.[1];
-        if (task) { await store.capture(task.trim()); message.tasks++; }
+        if (task) { await store.capture(task.trim(), from); message.tasks++; }
       }
       return this.update(message);
     }
     const text = message.text;
+    const journal = from ? { journal_page_id: from.pageId, ...(from.anchor && { journal_anchor: from.anchor }) } : {};
     try {
-      let run = await store.api.aiRun(text, { capture: true, screen: "capture", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }, this.conversation);
+      let run = await store.api.aiRun(text, { capture: true, screen: "capture", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...journal }, this.conversation);
       this.conversation = run.conversation_id;
       for (let delay = 300; ; delay = 1000) {
         if (store.stale(generation)) return;
@@ -114,6 +116,14 @@ export class CaptureChat {
       return;
     }
     await this.store.updatePage(message.pageId, { body: next });
+    // Tasks the run made would otherwise link to an entry that is gone.
+    for (const made of message.run?.actions ?? []) {
+      const action = this.store.ai.latest(made);
+      const id = action.result?.id;
+      if (action.tool === "tasks_create" && action.status === "applied" && id && action.arguments.page_id === message.pageId) {
+        await this.store.updateTask(id, { page_id: null, source_anchor: null });
+      }
+    }
     message.written = null;
     this.update(message);
   }

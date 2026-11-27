@@ -1,5 +1,5 @@
 import { Api, ApiError, secureAddress, type SignInResult } from "./api";
-import type { Account, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
+import type { Account, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, JournalSource, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
 import type { AutoplanPlacement, ImportResult, OnboardingStep, OnboardingUpdate, PagePublication, Publication, PublicationSettings } from "./types";
 import { isoDate, setDateFormat } from "./format";
 import { addDays } from "./calendar";
@@ -71,7 +71,7 @@ type Entry = { sealed?: SavedSeal } & (
   | { kind: "task.update"; id: string; attrs: Partial<Task> }
   | { kind: "task.complete" | "task.reopen" | "task.delete" | "task.pause" | "task.resume" | "task.unschedule"; id: string }
   | { kind: "task.reorder"; ids: string[] }
-  | { kind: "capture"; id: string; text: string }
+  | { kind: "capture"; id: string; text: string; from?: JournalSource }
   | { kind: "page.create"; id: string; title: string; body: string; parent_id?: string | null; page_kind?: PageKind }
   // `base_body`: the body the edit started from, for a body edit.
   | { kind: "page.update"; id: string; attrs: Partial<Page>; base_body?: string }
@@ -1015,7 +1015,7 @@ export class Store extends EventTarget {
         entry.ids.forEach((id, index) => { this.patchTask(id, { position: index }); });
         break;
       case "capture": {
-        const result = await api.capture(entry.text);
+        const result = await api.capture(entry.text, entry.from);
         // One line may become several tasks; the local one stands in for the first.
         const first = result.tasks[0];
         if (first) this.adopt(entry.id, first.id);
@@ -1192,10 +1192,10 @@ export class Store extends EventTarget {
     }
   }
 
-  async capture(text: string) {
-    const task: Task = { id: localId(), title: text, status: "inbox", position: 1e9, tags: [], created_at: new Date().toISOString() };
+  async capture(text: string, from?: JournalSource) {
+    const task: Task = { id: localId(), title: text, status: "inbox", position: 1e9, tags: [], created_at: new Date().toISOString(), page_id: from?.pageId ?? null, source_anchor: from?.anchor ?? null };
     this.tasks.set(task.id, task);
-    this.enqueue({ kind: "capture", id: task.id, text });
+    this.enqueue({ kind: "capture", id: task.id, text, ...(from && { from }) });
     return [task];
   }
 

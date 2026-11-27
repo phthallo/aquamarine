@@ -11,6 +11,13 @@ export function journalEntry(at: Date, text: string): string {
   return `**${time}** ${text.trim()}`;
 }
 
+const STAMP = /^\*\*(\d{2}:\d{2})\*\*\s/;
+
+// The HH:MM stamp an entry starts with, which tasks made from it keep.
+export function entryAnchor(entry: string): string | null {
+  return entry.match(STAMP)?.[1] ?? null;
+}
+
 // What the AI added under an entry, marked as the AI's.
 export function aiNote(text: string): string {
   return ["> [!ai] Added by AI", ...text.trim().split("\n").map((line) => `> ${line}`.trimEnd())].join("\n");

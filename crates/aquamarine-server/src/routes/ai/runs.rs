@@ -43,6 +43,9 @@ const STALE_AFTER_MINUTES: i64 = 15;
 // tools, the page around the quote and a few steps. `timezone`: the zone the
 // calendar on screen shows, used over the workspace's. `capture`: the user
 // telling the assistant about their day; changes save as it makes them.
+// `journal_page_id` and `journal_anchor`: the daily note and `HH:MM` stamp
+// of the journal entry this message was written as, which tasks the run
+// makes link to.
 const CONTEXT_SCALARS: &[&str] = &[
     "selection",
     "page_id",
@@ -51,7 +54,11 @@ const CONTEXT_SCALARS: &[&str] = &[
     "light",
     "timezone",
     "capture",
+    "journal_page_id",
+    "journal_anchor",
 ];
+// Sent with each message rather than kept from the conversation's first.
+const CONTEXT_PER_RUN: &[&str] = &["journal_page_id", "journal_anchor"];
 const CONTEXT_LISTS: &[&str] = &["task_ids", "event_ids", "page_ids"];
 
 const COLUMNS: &str =
@@ -337,11 +344,18 @@ async fn create(
                 "This conversation is long enough; start a new one.",
             ));
         }
-        context = conversation
+        let mut kept = conversation
             .context
             .as_object()
             .cloned()
             .unwrap_or_default();
+        kept.retain(|key, _| !CONTEXT_PER_RUN.contains(&key.as_str()));
+        for key in CONTEXT_PER_RUN {
+            if let Some(value) = context.remove(*key) {
+                kept.insert((*key).into(), value);
+            }
+        }
+        context = kept;
     }
     context.retain(|key, _| {
         CONTEXT_SCALARS.contains(&key.as_str()) || CONTEXT_LISTS.contains(&key.as_str())

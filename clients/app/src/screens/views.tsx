@@ -5,6 +5,7 @@ import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { Task } from "../types";
 import { attempt, finishTask } from "../notify";
+import { openJournalEntry } from "../journal_link";
 import { PendingTasks, TaskChanges } from "./ai_inline";
 import { autoplanSheet } from "./autoplan";
 import { ProjectBar } from "./projects";
@@ -157,6 +158,8 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
         onAdd={(patch) => props.nav.newTask(patch)}
         onNavigate={setAnchor}
         cardExtra={(task) => <TaskChanges store={props.store} task={task} />}
+        pageTitle={(id) => store().pages.get(id)?.title}
+        onSource={(task) => openJournalEntry((route) => props.nav.go(route), task.page_id!, task.source_anchor)}
       />
     </>
   );

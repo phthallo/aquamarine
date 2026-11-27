@@ -438,7 +438,20 @@ async fn create(
         .filter(|s| SOURCES.contains(s))
         .unwrap_or("api");
     let ws = Ws::of(&ctx);
-    let made = run(&state.pool, &ws, &text, source).await?;
+    // The journal entry the text was written as, which each task links to.
+    let entry = match params.get("page_id").filter(|v| params::present(v)) {
+        Some(page) => {
+            let mut conn = state.pool.acquire().await?;
+            let page = super::projects::page_of(&mut conn, ws.account_id, page).await?;
+            let anchor = params
+                .get("source_anchor")
+                .filter(|v| params::present(v))
+                .map(params::to_s);
+            Some((page, anchor))
+        }
+        None => None,
+    };
+    let made = run(&state.pool, &ws, &text, source, entry).await?;
     let mut conn = state.pool.acquire().await?;
     let body: Vec<Task> = tasks::serialize(&mut conn, &ws, &made).await?;
     Ok((StatusCode::CREATED, Json(json!({ "tasks": body }))))
@@ -450,6 +463,7 @@ pub(crate) async fn run(
     ws: &Ws,
     text: &str,
     source: &str,
+    entry: Option<(Uuid, Option<String>)>,
 ) -> Result<Vec<Stored>, ApiError> {
     if text.chars().count() > MAX_TEXT {
         return Err(params::invalid(&[format!(
@@ -493,6 +507,8 @@ pub(crate) async fn run(
             priority: Some(parsed.priority),
             recurrence: parsed.recurrence.map(str::to_string),
             location: parsed.location,
+            page_id: entry.as_ref().map(|(page, _)| *page),
+            source_anchor: entry.as_ref().and_then(|(_, anchor)| anchor.clone()),
             ..Fields::default()
         };
         let names = tags::split(&parsed.tags.join(","));

@@ -57,7 +57,8 @@ pub(crate) const REF_LIMIT: usize = 20;
 
 pub(crate) const COLUMNS: &str = "id, project_id, parent_id, page_id, title, notes, status, priority, \
     duration_minutes, due_on, scheduled_at, recurrence, position, board_column, completed_at, \
-    paused_at, created_at, updated_at, location, category, duration_before_focus, record_refs";
+    paused_at, created_at, updated_at, location, category, duration_before_focus, record_refs, \
+    source_anchor";
 
 /// The workspace a request writes in, with what the task model reads from it.
 pub(crate) struct Ws {
@@ -105,6 +106,8 @@ pub(crate) struct Fields {
     pub(crate) category: Option<String>,
     pub(crate) duration_before_focus: Option<i32>,
     pub(crate) record_refs: Vec<String>,
+    /// The `HH:MM` stamp of the journal entry in `page_id` the task came from.
+    pub(crate) source_anchor: Option<String>,
 }
 
 impl Default for Fields {
@@ -130,6 +133,7 @@ impl Default for Fields {
             category: None,
             duration_before_focus: None,
             record_refs: Vec::new(),
+            source_anchor: None,
         }
     }
 }
@@ -175,6 +179,7 @@ impl Stored {
                 category: row.try_get("category")?,
                 duration_before_focus: row.try_get("duration_before_focus")?,
                 record_refs: row.try_get("record_refs")?,
+                source_anchor: row.try_get("source_anchor")?,
             },
             duration_input: None,
             resizing_for_focus: false,
@@ -227,6 +232,7 @@ impl Stored {
             project_id: id(f.project_id),
             parent_id: id(f.parent_id),
             page_id: id(f.page_id),
+            source_anchor: f.source_anchor.clone(),
             completed_at: at(f.completed_at),
             paused_at: at(f.paused_at),
             position: f.position,
@@ -283,6 +289,9 @@ impl Stored {
             .is_some_and(|c| (0..=DONE_COLUMN).contains(&c))
         {
             errors.push("Board column is not included in the list".to_string());
+        }
+        if f.source_anchor.as_deref().is_some_and(|a| !valid_anchor(a)) {
+            errors.push("Source anchor must be a time as HH:MM".to_string());
         }
         if errors.is_empty() {
             Ok(())
@@ -355,7 +364,15 @@ impl Stored {
             f.parent_id = id;
         }
         if let Some(id) = page_id {
+            // An anchor names an entry in one note only.
+            if f.page_id != id {
+                f.source_anchor = None;
+            }
             f.page_id = id;
+        }
+        if let Some(v) = params.scalar("source_anchor") {
+            f.source_anchor =
+                params::present(v).then(|| params::strip(&params::to_s(v)).to_string());
         }
         if let Some(v) = params.scalar("priority") {
             f.priority = params::integer(v);
@@ -441,6 +458,16 @@ pub(crate) fn valid_record_id(text: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
+/// `HH:MM`, the stamp the capture chat writes before a journal entry.
+fn valid_anchor(text: &str) -> bool {
+    let b = text.as_bytes();
+    b.len() == 5
+        && b[2] == b':'
+        && b[..2].iter().chain(&b[3..]).all(u8::is_ascii_digit)
+        && &text[..2] < "24"
+        && &text[3..] < "60"
+}
+
 /// A uuid column's cast: anything that is not one is nil.
 fn cast_uuid(value: &Value) -> Option<Uuid> {
     Uuid::parse_str(&params::to_s(value)).ok()
@@ -498,8 +525,9 @@ pub(crate) async fn insert(
     let row = sqlx::query(&format!(
         "INSERT INTO tasks (account_id, project_id, parent_id, page_id, title, notes, status, priority, \
          duration_minutes, due_on, scheduled_at, recurrence, position, board_column, completed_at, \
-         paused_at, location, category, duration_before_focus, record_refs, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $21) \
+         paused_at, location, category, duration_before_focus, record_refs, source_anchor, \
+         created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $22) \
          RETURNING {COLUMNS}"
     ))
     .bind(ws.account_id)
@@ -522,6 +550,7 @@ pub(crate) async fn insert(
     .bind(&f.category)
     .bind(f.duration_before_focus)
     .bind(&f.record_refs)
+    .bind(&f.source_anchor)
     .bind(now)
     .fetch_one(&mut *conn)
     .await?;
@@ -617,7 +646,8 @@ pub(crate) async fn save(
         "UPDATE tasks SET project_id = $2, parent_id = $3, page_id = $4, title = $5, notes = $6, \
          status = $7, priority = $8, duration_minutes = $9, due_on = $10, scheduled_at = $11, \
          recurrence = $12, position = $13, board_column = $14, completed_at = $15, paused_at = $16, \
-         location = $17, category = $18, duration_before_focus = $19, record_refs = $20, updated_at = $21 \
+         location = $17, category = $18, duration_before_focus = $19, record_refs = $20, \
+         source_anchor = $21, updated_at = $22 \
          WHERE id = $1 RETURNING {COLUMNS}"
     ))
     .bind(task.id)
@@ -640,6 +670,7 @@ pub(crate) async fn save(
     .bind(&f.category)
     .bind(f.duration_before_focus)
     .bind(&f.record_refs)
+    .bind(&f.source_anchor)
     .bind(time::now())
     .fetch_one(&mut *conn)
     .await?;

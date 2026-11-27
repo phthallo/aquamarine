@@ -507,6 +507,7 @@ async fn task_attrs(conn: &mut PgConnection, task: &tasks::Stored) -> Result<Val
         "duration_minutes": f.duration_minutes,
         "project_id": f.project_id.map(|p| p.to_string()),
         "page_id": f.page_id.map(|p| p.to_string()),
+        "source_anchor": f.source_anchor,
         "parent_id": f.parent_id.map(|p| p.to_string()),
         "status": f.status,
         "completed_at": f.completed_at.map(at_text),
@@ -852,6 +853,7 @@ fn put_task_attrs(f: &mut tasks::Fields, attrs: &Map<String, Value>) {
     f.duration_minutes = int("duration_minutes");
     f.project_id = id("project_id");
     f.page_id = id("page_id");
+    f.source_anchor = text("source_anchor");
     f.parent_id = id("parent_id");
     if let Some(status) = text("status") {
         f.status = status;

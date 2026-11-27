@@ -129,6 +129,24 @@ describe("rendering", () => {
     expect(q(movable, ".vcard").getAttribute("draggable")).toBe("true");
   });
 
+  it("links a task to the journal entry it came from, without opening the task", () => {
+    const opened: string[] = [];
+    const sourced: string[] = [];
+    const titles: Record<string, string> = { day: "2026-11-02", ideas: "Ideas" };
+    const linked = [
+      task({ id: "j", title: "From the journal", page_id: "day", source_anchor: "09:05" }),
+      task({ id: "k", title: "From a note", page_id: "ideas", source_anchor: "10:00" }),
+      task({ id: "n", title: "Page only", page_id: "day" })
+    ];
+    const node = renderTaskView("list", linked, { today, pageTitle: (id) => titles[id], onOpen: (t) => opened.push(t.id), onSource: (t) => sourced.push(t.id) });
+    const chips = [...node.querySelectorAll<HTMLElement>(".vcard")].map((card) => card.querySelector(".chip.src")?.textContent ?? null);
+    expect(chips).toEqual(["Journal · Yesterday", "Journal", null]);
+    q(node, ".chip.src").click();
+    expect(sourced).toEqual(["j"]);
+    expect(opened).toEqual([]);
+    expect(renderTaskView("list", linked, { today }).querySelector(".chip.src")).toBeNull();
+  });
+
   it("adds a task placed where the click was, in every view", () => {
     const added: Partial<Task>[] = [];
     const render = (view: string, extra: ViewOptions = {}) => renderTaskView(view, tasks, { today, projects, onAdd: (p) => added.push(p), ...extra });

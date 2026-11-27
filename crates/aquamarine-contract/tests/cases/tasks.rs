@@ -7,6 +7,7 @@ use super::{Case, case, today};
 pub const CASES: &[Case] = &[
     case("tasks/create", create),
     case("tasks/update", update),
+    case("tasks/journal-source", journal_source),
     case("tasks/pause-and-resume", pause_resume),
     case("tasks/complete-and-reopen", complete_reopen),
     case("tasks/unschedule", unschedule),
@@ -87,6 +88,39 @@ fn update(env: &Env) -> Outcome {
     resp.same("/title", json!("Call the bank today"))?;
     resp.same("/notes", json!("About the card"))?;
     resp.same("/category", json!("errand"))
+}
+
+/// A task made from a journal entry keeps the entry's time; the time names
+/// an entry in that one note, so moving the task to another note drops it.
+fn journal_source(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let day = ws.create("/pages", json!({ "title": "2026-11-21" }))?;
+    let other = ws.create("/pages", json!({ "title": "Ideas" }))?;
+    let made = ws.post(
+        "/captures",
+        json!({ "text": "Call mum", "page_id": day, "source_anchor": "09:05" }),
+    )?;
+    made.status(201)?;
+    made.same("/tasks/0/page_id", json!(day))?;
+    made.same("/tasks/0/source_anchor", json!("09:05"))?;
+    let id = made
+        .at("/tasks/0/id")
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    let path = format!("/tasks/{id}");
+    ws.patch(&path, json!({ "title": "Call mum back" }))?
+        .same("/source_anchor", json!("09:05"))?;
+    ws.patch(&path, json!({ "page_id": other }))?
+        .same("/source_anchor", Value::Null)?;
+    for bad in ["9:05", "24:00", "12:60", "ab:cd", "0905"] {
+        ws.post(
+            "/tasks",
+            json!({ "title": "Bad", "page_id": day, "source_anchor": bad }),
+        )?
+        .refused(422, "Source anchor must be a time as HH:MM")?;
+    }
+    Ok(())
 }
 
 fn pause_resume(env: &Env) -> Outcome {

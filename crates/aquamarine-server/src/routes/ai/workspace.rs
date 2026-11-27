@@ -84,6 +84,7 @@ pub(super) fn tools() -> Vec<Tool> {
         "duration_minutes": { "type": "integer" },
         "project_id": id,
         "page_id": id,
+        "source_anchor": { "type": "string", "description": "HH:MM of the journal entry in page_id the task came from" },
         "parent_id": id,
         "tags": tags,
         "record_refs": record_refs,
@@ -927,6 +928,7 @@ fn task_params(args: &Map<String, Value>) -> Params {
         "due_on",
         "scheduled_at",
         "duration_minutes",
+        "source_anchor",
     ] {
         if let Some(value) = args.get(key) {
             attrs.insert(key.into(), value.clone());

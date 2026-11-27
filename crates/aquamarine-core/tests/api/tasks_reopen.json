@@ -20,6 +20,7 @@
     "project_id": null,
     "parent_id": null,
     "page_id": null,
+    "source_anchor": null,
     "completed_at": null,
     "paused_at": null,
     "position": 0,

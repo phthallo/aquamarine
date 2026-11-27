@@ -354,6 +354,9 @@ select { appearance: auto; }
 .chip.danger { background: var(--danger-bg); color: var(--danger); }
 .chip.ok { background: var(--ok-bg); color: var(--ok); }
 .chip.warn { background: var(--warn-bg); color: var(--warn); }
+button.chip { border: 0; font-family: inherit; cursor: pointer; }
+button.chip:hover { color: var(--ink); }
+.entry-flash { background: color-mix(in srgb, var(--accent) 16%, transparent); border-radius: var(--radius); }
 .prio { font-size: 12px; color: var(--warn); letter-spacing: -1px; }
 .prio.p3 { color: var(--danger); }
 .subcount { font-size: 12px; color: var(--ink-3); }
