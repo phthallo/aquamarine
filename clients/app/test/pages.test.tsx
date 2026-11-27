@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, onTestFinished } from "vitest";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { askAbout } from "../src/note_comments";
@@ -604,6 +604,9 @@ describe("page", () => {
   });
 
   it("opens a day's card from its plan label with the missing time ready to fill", async () => {
+    // A Tuesday: written on a Friday, "on friday" is a week away and the label is a date.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 10, 3, 12) });
+    onTestFinished(() => { vi.useRealTimers(); });
     const { screen, el } = await open([{ id: "p1", title: "Week", body: "", updated_at: "2026-11-01T10:00:00Z" }], "p1");
     await cycleMode(screen);
     await cycleMode(screen);
