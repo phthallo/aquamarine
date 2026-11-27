@@ -18,6 +18,29 @@ export function entryAnchor(entry: string): string | null {
   return entry.match(STAMP)?.[1] ?? null;
 }
 
+// The entries in the Journal section: each one's stamp and words, up to a
+// blank line. What the AI added under an entry is left out.
+export function journalEntries(body: string): { anchor: string; text: string }[] {
+  const lines = body.split("\n");
+  const start = lines.findIndex((line) => SECTION.test(line));
+  if (start < 0) return [];
+  const out: { anchor: string; lines: string[] }[] = [];
+  let current: { anchor: string; lines: string[] } | null = null;
+  for (const line of lines.slice(start + 1)) {
+    if (HEADING.test(line)) break;
+    const anchor = entryAnchor(line);
+    if (anchor) {
+      current = { anchor, lines: [line.replace(STAMP, "")] };
+      out.push(current);
+    } else if (!line.trim() || line.startsWith(">")) {
+      current = null;
+    } else {
+      current?.lines.push(line);
+    }
+  }
+  return out.map((e) => ({ anchor: e.anchor, text: e.lines.join("\n").trim() })).filter((e) => e.text);
+}
+
 // What the AI added under an entry, marked as the AI's.
 export function aiNote(text: string): string {
   return ["> [!ai] Added by AI", ...text.trim().split("\n").map((line) => `> ${line}`.trimEnd())].join("\n");

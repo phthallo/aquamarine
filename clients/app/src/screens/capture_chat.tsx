@@ -1,5 +1,5 @@
 import { createEffect, createSignal, For, on, onMount, Show } from "solid-js";
-import { ArrowUp, NotebookPen, X } from "lucide-solid";
+import { ArrowUp, NotebookPen, Plus, X } from "lucide-solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import { useStore } from "../solid";
@@ -15,7 +15,11 @@ export function CaptureChat(props: { store: Store; nav: Pick<Nav, "go" | "task" 
 
   const reveal = () => queueMicrotask(() => { if (list) list.scrollTop = list.scrollHeight; });
   createEffect(on(() => chat().messages, reveal));
-  onMount(() => input.focus());
+  onMount(() => {
+    input.focus();
+    void props.store.captureChat.sweep();
+  });
+  const foundWhen = () => (chat().foundDay === store().today?.date ? "today's" : "yesterday's");
 
   function send() {
     const value = text();
@@ -35,6 +39,22 @@ export function CaptureChat(props: { store: Store; nav: Pick<Nav, "go" | "task" 
         <button type="button" class="tool" title="Close (Esc)" aria-label="Close" onClick={props.onClose}><X size={16} /></button>
       </header>
       <div class="capture-log" ref={list} aria-live="polite">
+        <Show when={chat().found.length}>
+          <section class="capture-found" aria-label="Tasks from the journal">
+            <p>Not tasks yet, from {foundWhen()} journal</p>
+            <For each={chat().found}>{(item) => (
+              <div class="capture-found-item">
+                <Show when={item.added} fallback={<>
+                  <button type="button" class="chip" title={item.quote} onClick={() => attempt(() => props.store.captureChat.addFound(item.key))}><Plus size={12} />{item.title}</button>
+                  <button type="button" class="tool" aria-label={`Dismiss ${item.title}`} title="Dismiss" onClick={() => attempt(() => props.store.captureChat.dismissFound(item.key))}><X size={14} /></button>
+                </>}>
+                  <span>Added “{item.title}”</span>
+                  <button type="button" class="link" onClick={() => attempt(() => props.store.captureChat.dismissFound(item.key))}>Undo</button>
+                </Show>
+              </div>
+            )}</For>
+          </section>
+        </Show>
         <Show when={chat().messages.length} fallback={<p class="capture-empty">Everything you write here goes into today's note.</p>}>
           <For each={chat().messages}>{(message, i) => (
             <div class="capture-turn">

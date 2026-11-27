@@ -51,7 +51,8 @@ export const PREFERENCE_GROUPS = [
       { key: "focus_minutes", label: "Focus length", type: "number", min: 5, max: 240, unit: "min" },
       { key: "break_minutes", label: "Break length", type: "number", min: 0, max: 60, unit: "min" },
       { key: "default_task_minutes", label: "Default task length", type: "number", min: 5, max: 240, unit: "min" },
-      { key: "inbox_zero_required", label: "Show the inbox count on Today until it is empty", type: "check" }
+      { key: "inbox_zero_required", label: "Show the inbox count on Today until it is empty", type: "check" },
+      { key: "journal_sweep", label: "Tasks from the journal", type: "select", hint: "From this time, Capture lists what the day's journal says to do that isn't a task yet. Needs AI suggestions.", options: [["off", "Off"], ["17:00", "17:00"], ["18:00", "18:00"], ["19:00", "19:00"], ["20:00", "20:00"], ["21:00", "21:00"], ["22:00", "22:00"]] }
     ]
   },
   {

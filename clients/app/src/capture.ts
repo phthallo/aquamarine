@@ -1,7 +1,16 @@
-import type { Store } from "./store";
+import { isLocal, type Store } from "./store";
 import type { AiBlock, AiRun } from "./types";
 import { aiNote, entryAnchor, journalEntry, withAddition, withJournalEntry, withoutJournalEntry } from "./journal";
 import { note } from "./notify";
+import type { SweepItem } from "./sweep";
+import { recordDecision } from "./suggest_decisions";
+
+// Loaded when the chat opens: it reaches the note editor's suggestion code,
+// which the store's other users don't need.
+const sweeper = () => import("./sweep");
+
+// A task the sweep found; `added` is the task made from it, until undone.
+export interface SweepFound extends SweepItem { added: string | null }
 
 // A task line typed without the AI: "- [ ] call mum", "[ ] call mum".
 const TASK_LINE = /^\s*(?:-\s*)?\[\s?\]\s+(.+)$/;
@@ -34,6 +43,11 @@ export class CaptureChat {
   private live = new Map<string, CaptureMessage>();
   private conversation: string | undefined;
 
+  // The tasks the end-of-day sweep found and the day it looked through.
+  found: SweepFound[] = [];
+  foundDay: string | null = null;
+  private sweeping: string | null = null;
+
   constructor(private store: Store) {}
 
   get busy() { return this.messages.some((m) => m.run?.status === "running"); }
@@ -42,6 +56,63 @@ export class CaptureChat {
     this.messages = [];
     this.live.clear();
     this.conversation = undefined;
+    this.found = [];
+    this.foundDay = null;
+    this.sweeping = null;
+  }
+
+  // Run when the chat opens: once per day, from the hour the workspace
+  // chose, or the next morning when that was missed. The day is saved as
+  // swept for every device once the model has answered.
+  async sweep() {
+    const store = this.store;
+    const today = store.today?.date;
+    if (!today || !store.aiEnabled || store.offline) return;
+    const { journalSweep, sweepDay } = await sweeper();
+    const day = sweepDay(new Date(), today, store.pref("journal_sweep"), store.pref("journal_swept_on"));
+    if (!day || this.sweeping === day) return;
+    this.sweeping = day;
+    const generation = store.generation;
+    let items: SweepItem[] | null;
+    try {
+      items = await journalSweep(store, day);
+    } catch {
+      // Tried again the next time the chat opens in a new session.
+      return;
+    }
+    if (!items || store.stale(generation)) return;
+    this.found = items.map((item) => ({ ...item, added: null }));
+    this.foundDay = day;
+    store.changed();
+    await store.updatePreferences({ journal_swept_on: day });
+  }
+
+  async addFound(key: string) {
+    const item = this.found.find((f) => f.key === key);
+    if (!item || item.added) return;
+    const task = await this.store.createTask((await sweeper()).sweepTask(item));
+    this.putFound(key, { added: task.id });
+  }
+
+  // Undo deletes the task; either way the suggestion is dismissed, so the
+  // sweep and the note's own suggestions stop offering it.
+  async dismissFound(key: string) {
+    const item = this.found.find((f) => f.key === key);
+    if (!item) return;
+    if (item.added) {
+      // A create still being sent would otherwise be dropped from the queue
+      // here and saved on the server anyway.
+      if (isLocal(this.store.serverId(item.added))) await this.store.flush();
+      await this.store.deleteTask(this.store.serverId(item.added));
+    }
+    recordDecision(this.store, item.pageId, "task", "dismissed", { key: item.key, text: item.quote.slice(0, 500) });
+    this.found = this.found.filter((f) => f.key !== key);
+    this.store.changed();
+  }
+
+  private putFound(key: string, patch: Partial<SweepFound>) {
+    this.found = this.found.map((f) => (f.key === key ? { ...f, ...patch } : f));
+    this.store.changed();
   }
 
   // Messages are handled one at a time, in order: each run continues the

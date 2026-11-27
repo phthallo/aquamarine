@@ -101,7 +101,20 @@ fn me_update(env: &Env) -> Outcome {
         json!(["monday", "tuesday", "wednesday", "thursday"]),
     )?;
     ws.patch("/me", json!({ "preferences": { "theme": "neon" } }))?
-        .status(422)
+        .status(422)?;
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "journal_sweep": "19:00", "journal_swept_on": "2026-11-03" } }),
+    )?
+    .same("/account/preferences/journal_swept_on", json!("2026-11-03"))?;
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "journal_sweep": "18:30", "journal_swept_on": "yesterday" } }),
+    )?
+    .refused(
+        422,
+        "Journal sweep is not included in the list and Journal swept on is invalid",
+    )
 }
 
 fn onboarding_show(env: &Env) -> Outcome {
