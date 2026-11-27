@@ -32,6 +32,9 @@ pub(super) struct Reply {
 pub(super) struct Writes {
     pub(super) changes: Changes,
     pub(super) announce: Vec<Uuid>,
+    /// The MCP client the writes are for, named on the tasks it makes;
+    /// `None` for the app's own AI.
+    pub(super) author: Option<String>,
 }
 
 impl Writes {
@@ -39,6 +42,7 @@ impl Writes {
         Self {
             changes: Changes::new(account),
             announce: Vec::new(),
+            author: None,
         }
     }
 }
@@ -84,6 +88,7 @@ pub(super) fn tools() -> Vec<Tool> {
         "duration_minutes": { "type": "integer" },
         "project_id": id,
         "page_id": id,
+        "source_anchor": { "type": "string", "description": "HH:MM or HH:MM:SS stamp of the journal entry in page_id the task came from" },
         "parent_id": id,
         "tags": tags,
         "record_refs": record_refs,
@@ -851,6 +856,7 @@ async fn result(
             let task = if name == "tasks_create" {
                 let mut task = tasks::Stored::new();
                 let tag_names = task.assign(&params, conn, ws).await?;
+                task.f.created_by = writes.author.clone();
                 tasks::insert(conn, &mut writes.changes, ws, task, tag_names).await?
             } else {
                 let before = tasks::find(conn, ws, &id).await?;
@@ -927,6 +933,7 @@ fn task_params(args: &Map<String, Value>) -> Params {
         "due_on",
         "scheduled_at",
         "duration_minutes",
+        "source_anchor",
     ] {
         if let Some(value) = args.get(key) {
             attrs.insert(key.into(), value.clone());

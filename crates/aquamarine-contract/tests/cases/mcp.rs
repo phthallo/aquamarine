@@ -450,8 +450,26 @@ fn writes_are_recorded(env: &Env) -> Outcome {
         "tasks_create",
         json!({ "title": "Repot the fig" }),
     )?)?;
-    if made["title"] != json!("Repot the fig") || made["status"] != json!("inbox") {
+    // The person's own full token marks no creator; an agent's scoped token
+    // is named on the task, as on REST.
+    if made["title"] != json!("Repot the fig")
+        || made["status"] != json!("inbox")
+        || made["created_by"] != Value::Null
+    {
         return Err(format!("tasks_create answered {}", excerpt(&made)));
+    }
+    let agent = ws.scoped(&["read:tasks", "write:tasks"])?;
+    let by_agent = structured(&rpc(
+        &ws,
+        &agent,
+        "tools/call",
+        json!({ "name": "tasks_create", "arguments": { "title": "Water the fig" } }),
+    )?)?;
+    if by_agent["created_by"] != json!("Contract") {
+        return Err(format!(
+            "an agent's tasks_create answered {}",
+            excerpt(&by_agent)
+        ));
     }
     let id = made["id"].as_str().unwrap_or_default().to_string();
     ws.get(&format!("/tasks/{id}"))?.ok()?;

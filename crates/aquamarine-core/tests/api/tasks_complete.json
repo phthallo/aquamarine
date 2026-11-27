@@ -20,6 +20,8 @@
     "project_id": null,
     "parent_id": null,
     "page_id": null,
+    "source_anchor": null,
+    "created_by": null,
     "completed_at": "2026-11-12T00:00:00.000Z",
     "paused_at": null,
     "position": 0,

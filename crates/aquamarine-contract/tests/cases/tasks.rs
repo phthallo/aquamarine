@@ -1,5 +1,5 @@
 //! /tasks, /captures and /parse.
-use aquamarine_contract::{Env, Outcome, Workspace};
+use aquamarine_contract::{Body, Env, Outcome, Workspace};
 use serde_json::{Value, json};
 
 use super::{Case, case, today};
@@ -7,6 +7,8 @@ use super::{Case, case, today};
 pub const CASES: &[Case] = &[
     case("tasks/create", create),
     case("tasks/update", update),
+    case("tasks/journal-source", journal_source),
+    case("tasks/agent-creator", agent_creator),
     case("tasks/pause-and-resume", pause_resume),
     case("tasks/complete-and-reopen", complete_reopen),
     case("tasks/unschedule", unschedule),
@@ -87,6 +89,94 @@ fn update(env: &Env) -> Outcome {
     resp.same("/title", json!("Call the bank today"))?;
     resp.same("/notes", json!("About the card"))?;
     resp.same("/category", json!("errand"))
+}
+
+/// A token limited to some scopes is an agent's, and the tasks it makes
+/// carry its name; the next task of a recurring one is the workspace's.
+fn agent_creator(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let device = ws.post(
+        "/settings/devices",
+        json!({ "name": "Raycast", "scopes": ["read:tasks", "write:tasks"] }),
+    )?;
+    let token = device.at("/token").as_str().ok_or("no token")?.to_string();
+    let body = json!({ "title": "Water the fig", "recurrence": "daily", "created_by": "Someone" });
+    let made = env.call(
+        "POST",
+        "/tasks",
+        Some(&token),
+        Some(&ws.account()),
+        Body::Json(&body),
+    )?;
+    made.status(201)?;
+    made.same("/created_by", json!("Raycast"))?;
+    let id = made.at("/id").as_str().unwrap_or_default().to_string();
+    ws.patch(
+        &format!("/tasks/{id}"),
+        json!({ "title": "Water the figs", "created_by": null }),
+    )?
+    .same("/created_by", json!("Raycast"))?;
+    ws.post(&format!("/tasks/{id}/complete"), json!({}))?
+        .status(200)?;
+    let next = ws.get("/tasks?status=inbox")?;
+    next.same("/0/title", json!("Water the figs"))?;
+    next.same("/0/created_by", json!(null))?;
+    ws.post(
+        "/tasks",
+        json!({ "title": "Mine", "created_by": "Someone" }),
+    )?
+    .same("/created_by", json!(null))
+}
+
+/// A task made from a journal entry keeps the entry's time; the time names
+/// an entry in that one note, so moving the task to another note drops it.
+fn journal_source(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let day = ws.create("/pages", json!({ "title": "2026-11-21" }))?;
+    let other = ws.create("/pages", json!({ "title": "Ideas" }))?;
+    let made = ws.post(
+        "/captures",
+        json!({ "text": "Call mum", "page_id": day, "source_anchor": " 09:05 " }),
+    )?;
+    made.status(201)?;
+    made.same("/tasks/0/page_id", json!(day))?;
+    made.same("/tasks/0/source_anchor", json!("09:05"))?;
+    // Another workspace's note is not found, and nothing is made.
+    let stranger = env.workspace()?;
+    let theirs = stranger.create("/pages", json!({ "title": "2026-11-21" }))?;
+    ws.post(
+        "/captures",
+        json!({ "text": "Steal", "page_id": theirs, "source_anchor": "09:05" }),
+    )?
+    .status(404)?;
+    if ws.get("/tasks?status=inbox")?.pluck("", "title") != vec![json!("Call mum")] {
+        return Err("a refused capture made a task".into());
+    }
+    let id = made
+        .at("/tasks/0/id")
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    let path = format!("/tasks/{id}");
+    ws.patch(&path, json!({ "title": "Call mum back" }))?
+        .same("/source_anchor", json!("09:05"))?;
+    ws.patch(&path, json!({ "page_id": other }))?
+        .same("/source_anchor", Value::Null)?;
+    // A second entry in the same minute is stamped with its seconds.
+    ws.patch(&path, json!({ "page_id": day, "source_anchor": "09:05:12" }))?
+        .same("/source_anchor", json!("09:05:12"))?;
+    ws.patch(&path, json!({ "page_id": null, "source_anchor": "09:05" }))?
+        .same("/source_anchor", Value::Null)?;
+    for bad in [
+        "9:05", "24:00", "12:60", "ab:cd", "0905", "09:05:60", "09:05:1", "09:05-2",
+    ] {
+        ws.post(
+            "/tasks",
+            json!({ "title": "Bad", "page_id": day, "source_anchor": bad }),
+        )?
+        .refused(422, "Source anchor must be a time as HH:MM or HH:MM:SS")?;
+    }
+    Ok(())
 }
 
 fn pause_resume(env: &Env) -> Outcome {

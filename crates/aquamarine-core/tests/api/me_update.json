@@ -65,7 +65,9 @@
         "today_dashboard": {},
         "theme_tokens": {},
         "theme_style": "",
-        "themes": {}
+        "themes": {},
+        "journal_sweep": "18:00",
+        "journal_swept_on": ""
       }
     },
     "accounts": [

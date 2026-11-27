@@ -36,6 +36,7 @@ pub const CASES: &[Case] = &[
     rust_only("ai/run-against-a-local-model", run_against_local_model),
     rust_only("ai/publish-is-proposed", publish_is_proposed),
     rust_only("ai/answer-blocks", answer_blocks),
+    rust_only("ai/capture-tasks-link-their-entry", capture_links_entry),
     rust_only("ai/instructions-and-memory", instructions_and_memory),
     rust_only(
         "ai/find-tools-loads-other-services",
@@ -1838,6 +1839,92 @@ fn answer_blocks(env: &Env) -> Outcome {
                 "reply request: {}",
                 aquamarine_contract::excerpt(replied)
             ));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    if let Some(model) = model {
+        let _ = model.join();
+    }
+    result
+}
+
+/// A capture run's tasks link to the journal entry its message wrote, even
+/// when the model names no note. A reply in the same chat is a new entry,
+/// so its tasks take the reply's time, not the first message's.
+fn capture_links_entry(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut model = None;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let day = ws.create("/pages", json!({ "title": "2026-11-21" }))?;
+        let create = |id: &str, title: &str| {
+            json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+            { "id": id, "type": "function", "function": { "name": "tasks_create", "arguments": json!({ "title": title }).to_string() } },
+        ] } }] })
+        };
+        let done = json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Saved." } }] });
+        let answers: Vec<&'static str> = [
+            create("call_a", "Call mum"),
+            done.clone(),
+            create("call_b", "Buy milk"),
+            done.clone(),
+            create("call_c", "Feed the cat"),
+            done.clone(),
+            create("call_d", "Post the card"),
+            done,
+        ]
+        .into_iter()
+        .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
+        .collect();
+        model = Some(listen_in_turn(
+            3997,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3997/v1", "model": "llama3" }),
+        )?;
+        let context = |page: &str, anchor: &str| json!({ "capture": true, "journal_page_id": page, "journal_anchor": anchor });
+        let started = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "should call mum", "context": context(&day, "09:05") }),
+        )?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        let first = finished(&ws, &run)?;
+        first.same("/actions/0/status", json!("applied"))?;
+        let mut linked = vec![(first, json!(day), json!("09:05"))];
+        // A stamp or note the task cannot link to is dropped, and the task
+        // is still made.
+        let unknown = Uuid::new_v4().to_string();
+        for (prompt, page, anchor, want_page, want_anchor) in [
+            ("out of milk", day.as_str(), "10:30", json!(day), json!("10:30")),
+            ("cat is hungry", day.as_str(), "10:3", json!(day), Value::Null),
+            ("card for gran", unknown.as_str(), "11:00", Value::Null, Value::Null),
+        ] {
+            let reply = ws.post(
+                "/ai/runs",
+                json!({ "prompt": prompt, "conversation_id": run, "context": context(page, anchor) }),
+            )?;
+            let reply = aquamarine_contract::id_of(&reply.body)?;
+            linked.push((finished(&ws, &reply)?, want_page, want_anchor));
+        }
+        for (resp, page, anchor) in linked {
+            resp.same("/actions/0/status", json!("applied"))?;
+            let task = resp
+                .at("/actions/0/result/id")
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            let task = ws.get(&format!("/tasks/{task}"))?;
+            task.same("/page_id", page)?;
+            task.same("/source_anchor", anchor)?;
         }
         Ok(())
     })();

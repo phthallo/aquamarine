@@ -9,6 +9,10 @@ export interface Task {
   parent_id?: string | null;
   project_id?: string | null;
   page_id?: string | null;
+  // The HH:MM stamp of the journal entry in page_id the task came from.
+  source_anchor?: string | null;
+  // The name of the agent's token that made the task, when one did.
+  created_by?: string | null;
   tags: string[];
   notes?: string | null;
   location?: string | null;
@@ -680,6 +684,12 @@ export type AiBlock =
 // A past conversation as its first run, with how many runs it holds.
 export type AiConversation = Omit<AiRun, "actions"> & { runs: number };
 
+// The journal entry a task came from: the daily note and its HH:MM stamp.
+export interface JournalSource {
+  pageId: string;
+  anchor: string | null;
+}
+
 // What the user had open or selected when they opened the AI bar.
 export interface AiContext {
   selection?: string;
@@ -695,6 +705,10 @@ export interface AiContext {
   timezone?: string;
   // The capture chat: changes save as the AI makes them.
   capture?: boolean;
+  // The daily note and HH:MM stamp of the journal entry this message was
+  // written as. Sent with every message; tasks the run makes link to it.
+  journal_page_id?: string;
+  journal_anchor?: string;
 }
 
 export interface TagUse {

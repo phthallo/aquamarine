@@ -33,6 +33,7 @@ const HASHES: &[(&str, Option<&[&str]>)] = &[
             "to",
             "priority",
             "text",
+            "made_by",
         ]),
     ),
     ("layout", None),
@@ -41,8 +42,10 @@ const HASHES: &[(&str, Option<&[&str]>)] = &[
     ("themes", None),
 ];
 
+const JOURNAL_SWEEP: &[&str] = &["off", "17:00", "18:00", "19:00", "20:00", "21:00", "22:00"];
+
 /// `Account::Preferences::DEFAULTS`, in its order.
-fn defaults() -> [(&'static str, Value); 36] {
+fn defaults() -> [(&'static str, Value); 38] {
     [
         ("theme", json!("system")),
         ("accent", json!("blue")),
@@ -83,6 +86,10 @@ fn defaults() -> [(&'static str, Value); 36] {
         ("theme_tokens", json!({})),
         ("theme_style", json!("")),
         ("themes", json!({})),
+        // The hour the capture chat starts listing tasks the day's journal
+        // mentions, and the last entry it listed them for.
+        ("journal_sweep", json!("18:00")),
+        ("journal_swept_on", json!("")),
     ]
 }
 
@@ -181,7 +188,7 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
     let mut add = |key: &str, message: &str| {
         errors.push(format!("{} {message}", humanize(key)));
     };
-    let inclusions: [(&str, &[&str]); 11] = [
+    let inclusions: [(&str, &[&str]); 12] = [
         ("theme", &["system", "light", "dark"]),
         (
             "accent",
@@ -208,6 +215,7 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
             "date_format",
             &["day_month", "month_day", "dmy", "mdy", "iso"],
         ),
+        ("journal_sweep", JOURNAL_SWEEP),
     ];
     for (key, allowed) in inclusions {
         if !allowed.contains(&text(key).as_str()) {
@@ -222,6 +230,14 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
         if !clock.is_match(&text(key)) {
             add(key, "is invalid");
         }
+    }
+    let swept = text("journal_swept_on");
+    let entry = swept.split_once(' ').is_some_and(|(day, anchor)| {
+        chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").is_ok()
+            && crate::routes::tasks::valid_anchor(anchor)
+    });
+    if !swept.is_empty() && !entry {
+        add("journal_swept_on", "is invalid");
     }
     for (key, min, max) in [
         ("focus_minutes", 5, 240),
@@ -351,7 +367,7 @@ mod tests {
             "custom_css": null
         });
         let prefs = all(&stored);
-        assert_eq!(prefs.len(), 36);
+        assert_eq!(prefs.len(), 38);
         assert_eq!(prefs["theme"], "dark");
         assert_eq!(prefs["accent"], "blue");
         assert_eq!(prefs["focus_minutes"], 40);

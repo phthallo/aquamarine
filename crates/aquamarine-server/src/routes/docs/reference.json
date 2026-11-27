@@ -2169,6 +2169,12 @@
           "description": "The record's id"
         },
         {
+          "name": "source_anchor",
+          "type": "string",
+          "required": false,
+          "description": "HH:MM or HH:MM:SS stamp of the journal entry in page_id the task came from"
+        },
+        {
           "name": "parent_id",
           "type": "string",
           "required": false,
@@ -2246,6 +2252,12 @@
           "type": "string",
           "required": false,
           "description": "The record's id"
+        },
+        {
+          "name": "source_anchor",
+          "type": "string",
+          "required": false,
+          "description": "HH:MM or HH:MM:SS stamp of the journal entry in page_id the task came from"
         },
         {
           "name": "parent_id",

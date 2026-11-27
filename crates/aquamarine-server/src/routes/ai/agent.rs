@@ -795,6 +795,28 @@ async fn retold(conn: &mut PgConnection, run: &Run) -> Result<String, sqlx::Erro
     Ok(format!("<earlier>\n{tail}\n</earlier>"))
 }
 
+/// A task made from a journal entry links to it, unless the model linked
+/// the task to another note.
+fn from_journal(context: &Map<String, Value>, args: &mut Map<String, Value>) {
+    let Some(page) = context
+        .get("journal_page_id")
+        .filter(|p| params::present(p))
+    else {
+        return;
+    };
+    if args
+        .get("page_id")
+        .is_some_and(|p| params::present(p) && p != page)
+    {
+        return;
+    }
+    args.insert("page_id".into(), page.clone());
+    match context.get("journal_anchor").filter(|a| params::present(a)) {
+        Some(anchor) => args.insert("source_anchor".into(), anchor.clone()),
+        None => args.remove("source_anchor"),
+    };
+}
+
 /// `handle`: a read runs now; a write becomes a proposed action. With
 /// `save` (a capture run), a write that can be undone is also applied now.
 async fn handle(
@@ -834,7 +856,10 @@ async fn handle(
         let (text, error) = tools.call(conn, ws, tool, &input).await?;
         return Ok(result(&call.id, text, error));
     }
-    let args = tool.sent_args(&input);
+    let mut args = tool.sent_args(&input);
+    if tool.action_tool() == "tasks_create" && tool.server.is_none() {
+        from_journal(&run.context, &mut args);
+    }
     let summary = toolbox::summary(conn, tool, &args, run.account_id, ws.zone, None).await?;
     let now = time::now();
     // A change to the same record, or a new page or task of the same title,
@@ -1188,6 +1213,45 @@ async fn context_records(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tasks_from_a_journal_entry_link_back_to_it() {
+        let journal = json!({ "journal_page_id": "day", "journal_anchor": "09:05" });
+        let no_anchor = json!({ "journal_page_id": "day" });
+        let cases = [
+            (json!({}), json!({ "title": "x" }), json!({ "title": "x" })),
+            (
+                journal.clone(),
+                json!({ "title": "x" }),
+                json!({ "title": "x", "page_id": "day", "source_anchor": "09:05" }),
+            ),
+            (
+                journal.clone(),
+                json!({ "title": "x", "page_id": "day", "source_anchor": "23:59" }),
+                json!({ "title": "x", "page_id": "day", "source_anchor": "09:05" }),
+            ),
+            (
+                journal.clone(),
+                json!({ "title": "x", "page_id": "ideas" }),
+                json!({ "title": "x", "page_id": "ideas" }),
+            ),
+            (
+                journal.clone(),
+                json!({ "title": "x", "page_id": "" }),
+                json!({ "title": "x", "page_id": "day", "source_anchor": "09:05" }),
+            ),
+            (
+                no_anchor,
+                json!({ "title": "x", "source_anchor": "23:59" }),
+                json!({ "title": "x", "page_id": "day" }),
+            ),
+        ];
+        for (context, args, expected) in cases {
+            let mut args = args.as_object().unwrap().clone();
+            from_journal(context.as_object().unwrap(), &mut args);
+            assert_eq!(Value::Object(args), expected, "context {context}");
+        }
+    }
 
     #[test]
     fn openai_arguments_that_are_not_json_are_kept_unparsed() {

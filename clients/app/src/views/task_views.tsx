@@ -39,6 +39,9 @@ export interface ViewOptions {
   onNavigate?: (day: string) => void;
   // Drawn under a card's details, such as changes proposed to that task.
   cardExtra?: (task: Task) => JSX.Element;
+  // A note's title, for the journal link on tasks made from a journal entry.
+  pageTitle?: (id: string) => string | undefined;
+  onSource?: (task: Task) => void;
 }
 
 // The classes for a tag chip, tinted when the workspace gave the tag a colour.
@@ -60,6 +63,8 @@ interface Ctx {
   onAdd?: (patch: Patch) => void;
   onNavigate?: (day: string) => void;
   cardExtra?: (task: Task) => JSX.Element;
+  pageTitle?: (id: string) => string | undefined;
+  onSource?: (task: Task) => void;
 }
 
 const COLUMNS = ["Backlog", "Next", "Doing", "Done"];
@@ -85,7 +90,9 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
       onMove: props.onMove,
       onAdd: props.onAdd,
       onNavigate: props.onNavigate,
-      cardExtra: props.cardExtra
+      cardExtra: props.cardExtra,
+      pageTitle: props.pageTitle,
+      onSource: props.onSource
     };
   };
   const id = () => (isViewId(props.view) ? props.view : "list");
@@ -313,6 +320,9 @@ function card(task: Task, ctx: Ctx, { showDay = true, compact = false }: CardOpt
   if (task.duration_minutes) meta.push(<span>{minutes(task.duration_minutes)}</span>);
   if (project && !compact) meta.push(<span class={`chip proj ${project.color ? `c-${project.color}` : ""}`.trim()} data-project={project.id}>{project.name}</span>);
   if (!compact) for (const tag of task.tags || []) meta.push(<span class={tagChipClass(ctx.tagColors[tag])} data-tag={tag}>{tag}</span>);
+  const source = !compact && ctx.onSource ? journalLabel(task, ctx) : null;
+  if (source) meta.push(<button type="button" class="chip src" title="Open the journal entry" onClick={(e) => { e.stopPropagation(); ctx.onSource!(task); }}>{source}</button>);
+  if (task.created_by && !compact) meta.push(<span class="chip agent" title={`Made by ${task.created_by}`}>{task.created_by}</span>);
   const priority = task.priority || 0;
   const movable = Boolean(ctx.onMove);
 
@@ -466,6 +476,13 @@ export function endOfWeek(today: string, weekStart: string) {
   const dow = parseYmd(today).getDay();
   const last = weekStart === "sunday" ? 6 : 0;
   return addDays(today, (last - dow + 7) % 7);
+}
+
+// "Journal · 27 Nov" for a task made from an entry in a daily note.
+function journalLabel(task: Task, ctx: Ctx) {
+  if (!task.page_id || !task.source_anchor) return null;
+  const title = ctx.pageTitle?.(task.page_id);
+  return /^\d{4}-\d{2}-\d{2}$/.test(title ?? "") ? `Journal · ${dayLabel(title!, ctx.today)}` : "Journal";
 }
 
 export function dayLabel(day: string, today: string) {

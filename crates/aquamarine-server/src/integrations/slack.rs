@@ -265,7 +265,7 @@ pub(super) async fn handle_event(
             if params::blank(&text) {
                 return Ok(());
             }
-            captures::run(pool, ws, &text, "api").await?;
+            captures::run(pool, ws, &text, "api", None).await?;
             Ok(())
         }
         Some("event_callback") => {

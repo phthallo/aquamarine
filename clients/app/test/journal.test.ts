@@ -1,11 +1,21 @@
 import { describe, it, expect } from "vitest";
-import { aiNote, journalEntry, withAddition, withJournalEntry, withoutJournalEntry } from "../src/journal";
+import { aiNote, entryAnchor, journalEntry, withAddition, withJournalEntry, withoutJournalEntry } from "../src/journal";
 
 const E = "**09:05** saw sam at the park";
 
 describe("journal entries in the daily note", () => {
   it("writes the time and the words as typed", () => {
     expect(journalEntry(new Date(2026, 10, 21, 9, 5), "  saw sam at the park \n")).toBe(E);
+  });
+
+  // Tasks link to an entry by its stamp, so no two entries share one.
+  it.each([
+    ["a free minute", "## Journal\n\n**09:04** coffee\n", "**09:05** rain"],
+    ["a minute in use", `## Journal\n\n${E}\n`, "**09:05:07** rain"],
+    ["its second in use too", `## Journal\n\n${E}\n\n**09:05:07** wind\n`, "**09:05:08** rain"],
+    ["the minute only outside the section", `## Plan\n\n${E}\n\n## Journal\n`, "**09:05** rain"],
+  ])("stamps an entry in %s", (_, body, expected) => {
+    expect(journalEntry(new Date(2026, 10, 21, 9, 5, 7), "rain", body)).toBe(expected);
   });
 
   it.each([
@@ -45,5 +55,20 @@ describe("journal entries in the daily note", () => {
   ])("refuses when the entry was %s", (_, body) => {
     expect(withoutJournalEntry(body, E)).toBeNull();
     expect(withAddition(body, E, aiNote("x"))).toBeNull();
+  });
+
+  it.each([
+    [E, "09:05"],
+    ["**23:59** late\nsecond line", "23:59"],
+    ["**09:05:07** same minute", "09:05:07"],
+    ["**09:05:7** one-digit second", null],
+    [journalEntry(new Date(2026, 10, 21, 0, 0), "midnight"), "00:00"],
+    ["**9:05** one digit", null],
+    ["09:05 not bold", null],
+    ["**09:05**no space", null],
+    ["text **09:05** later", null],
+    ["", null],
+  ])("finds the time %j opens with", (entry, anchor) => {
+    expect(entryAnchor(entry)).toBe(anchor);
   });
 });

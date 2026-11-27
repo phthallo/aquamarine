@@ -23,6 +23,12 @@ pub struct Task {
     pub project_id: Option<String>,
     pub parent_id: Option<String>,
     pub page_id: Option<String>,
+    /// The `HH:MM` stamp of the journal entry in `page_id` the task came from.
+    #[serde(default)]
+    pub source_anchor: Option<String>,
+    /// The name of the agent that made the task, when one did.
+    #[serde(default)]
+    pub created_by: Option<String>,
     pub completed_at: Option<String>,
     pub paused_at: Option<String>,
     pub position: i64,
@@ -68,6 +74,12 @@ pub struct TaskInput {
         skip_serializing_if = "Option::is_none"
     )]
     pub page_id: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub source_anchor: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priority: Option<i64>,
     #[serde(

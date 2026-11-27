@@ -424,7 +424,8 @@ export function fakeServer(options = {}) {
       return json({ cursor: state.cursor, changes: state.changes.filter((c) => c.id > since), more: false });
     }
     if (path === "/captures") {
-      const task = { id: `t${state.tasks.length + 1}`, title: body.text, status: "inbox", position: 99, tags: [] };
+      if (body.page_id && !state.pages.some((p) => p.id === body.page_id)) return json({ error: "not found" }, 404);
+      const task = { id: `t${state.tasks.length + 1}`, title: body.text, status: "inbox", position: 99, tags: [], page_id: body.page_id ?? null, source_anchor: body.source_anchor ?? null };
       state.tasks.push(task);
       return json({ tasks: [task] }, 201);
     }

@@ -1,5 +1,5 @@
 import { Api, ApiError, secureAddress, type SignInResult } from "./api";
-import type { Account, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
+import type { Account, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, JournalSource, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
 import type { AutoplanPlacement, ImportResult, OnboardingStep, OnboardingUpdate, PagePublication, Publication, PublicationSettings } from "./types";
 import { isoDate, setDateFormat } from "./format";
 import { addDays } from "./calendar";
@@ -14,7 +14,7 @@ import type { PublishedText } from "./api";
 import { AiSession } from "./ai_session";
 import { CaptureChat } from "./capture";
 
-const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", panels: "flush", widget_placement: "panes", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "" };
+const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", panels: "flush", widget_placement: "panes", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "", journal_sweep: "18:00", journal_swept_on: "" };
 const SYNC_EVERY = 30000;
 // A snapshot older than this is refetched in full on start; the server
 // prunes the change feed after 90 days, and the page list is capped.
@@ -71,7 +71,7 @@ type Entry = { sealed?: SavedSeal } & (
   | { kind: "task.update"; id: string; attrs: Partial<Task> }
   | { kind: "task.complete" | "task.reopen" | "task.delete" | "task.pause" | "task.resume" | "task.unschedule"; id: string }
   | { kind: "task.reorder"; ids: string[] }
-  | { kind: "capture"; id: string; text: string }
+  | { kind: "capture"; id: string; text: string; from?: JournalSource }
   | { kind: "page.create"; id: string; title: string; body: string; parent_id?: string | null; page_kind?: PageKind }
   // `base_body`: the body the edit started from, for a body edit.
   | { kind: "page.update"; id: string; attrs: Partial<Page>; base_body?: string }
@@ -1015,7 +1015,7 @@ export class Store extends EventTarget {
         entry.ids.forEach((id, index) => { this.patchTask(id, { position: index }); });
         break;
       case "capture": {
-        const result = await api.capture(entry.text);
+        const result = await api.capture(entry.text, entry.from);
         // One line may become several tasks; the local one stands in for the first.
         const first = result.tasks[0];
         if (first) this.adopt(entry.id, first.id);
@@ -1181,6 +1181,7 @@ export class Store extends EventTarget {
       if ("ids" in entry) entry.ids = entry.ids.map((i) => (i === local ? id : i));
       if ("task_id" in entry && entry.task_id === local) entry.task_id = id;
       if ("parent_id" in entry && entry.parent_id === local) entry.parent_id = id;
+      if (entry.kind === "capture" && entry.from?.pageId === local) entry.from.pageId = id;
       if ("attrs" in entry) {
         if (entry.attrs.parent_id === local) entry.attrs.parent_id = id;
         if (entry.attrs.project_id === local) entry.attrs.project_id = id;
@@ -1192,10 +1193,10 @@ export class Store extends EventTarget {
     }
   }
 
-  async capture(text: string) {
-    const task: Task = { id: localId(), title: text, status: "inbox", position: 1e9, tags: [], created_at: new Date().toISOString() };
+  async capture(text: string, from?: JournalSource) {
+    const task: Task = { id: localId(), title: text, status: "inbox", position: 1e9, tags: [], created_at: new Date().toISOString(), page_id: from?.pageId ?? null, source_anchor: from?.anchor ?? null };
     this.tasks.set(task.id, task);
-    this.enqueue({ kind: "capture", id: task.id, text });
+    this.enqueue({ kind: "capture", id: task.id, text, ...(from && { from }) });
     return [task];
   }
 
