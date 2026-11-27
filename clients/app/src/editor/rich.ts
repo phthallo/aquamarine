@@ -1,4 +1,4 @@
-import { EditorState, Plugin, type Command, type Transaction } from "prosemirror-state";
+import { EditorState, Plugin, TextSelection, type Command, type Transaction } from "prosemirror-state";
 import { Decoration, DecorationSet, EditorView, type NodeView } from "prosemirror-view";
 import type { MarkType, Node, NodeType } from "prosemirror-model";
 import { baseKeymap, chainCommands, exitCode, lift, setBlockType, toggleMark, wrapIn } from "prosemirror-commands";
@@ -7,6 +7,7 @@ import { keymap } from "prosemirror-keymap";
 import { InputRule, inputRules, textblockTypeInputRule, wrappingInputRule, undoInputRule } from "prosemirror-inputrules";
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
 import { schema } from "./markdown_doc";
+import { blockHandles, columnWidths } from "./blocks";
 import { fillPill } from "../extensions/icons";
 import type { Pill } from "../links";
 import { isRawLabel, urlLabel } from "../link_label";
@@ -19,7 +20,7 @@ const { nodes: n, marks: m } = schema;
 export type Format =
   | "bold" | "italic" | "strike" | "code" | "link"
   | "paragraph" | "h1" | "h2" | "h3"
-  | "bullet" | "ordered" | "task" | "quote";
+  | "bullet" | "ordered" | "task" | "quote" | "callout";
 
 const MARK: Partial<Record<Format, MarkType>> = { bold: m.strong, italic: m.em, strike: m.strike, code: m.code };
 
@@ -46,6 +47,7 @@ export function active(state: EditorState, format: Format): boolean {
     case "paragraph": return parent.type === n.paragraph && !ancestor(state, (x) => x.type === n.list_item || x.type === n.blockquote);
     case "h1": case "h2": case "h3": return parent.type === n.heading && parent.attrs.level === Number(format[1]);
     case "quote": return !!ancestor(state, (x) => x.type === n.blockquote);
+    case "callout": return !!ancestor(state, (x) => x.type === n.callout);
     case "task": return !!ancestor(state, (x) => x.type === n.list_item && x.attrs.checked != null);
     case "bullet": return listKind(state) === n.bullet_list && !active(state, "task");
     case "ordered": return listKind(state) === n.ordered_list;
@@ -104,6 +106,19 @@ function quote(): Command {
   return (state, dispatch) => (active(state, "quote") ? lift(state, dispatch) : wrapIn(n.blockquote)(state, dispatch));
 }
 
+// Puts the selected blocks in a note callout, or takes them out of the
+// callout they are in.
+function callout(): Command {
+  return (state, dispatch) => {
+    if (!active(state, "callout")) return wrapIn(n.callout)(state, dispatch);
+    const { $from, $to } = state.selection;
+    const range = $from.blockRange($to, (x) => x.type === n.callout);
+    if (!range) return false;
+    if (dispatch) dispatch(state.tr.lift(range, range.depth - 1).scrollIntoView());
+    return true;
+  };
+}
+
 // Sets or clears a link on the selection. An empty href removes it.
 export function setLink(href: string): Command {
   return (state, dispatch) => {
@@ -153,6 +168,7 @@ export function command(format: Format): Command {
     case "ordered": return list(n.ordered_list);
     case "task": return list(n.bullet_list, true);
     case "quote": return quote();
+    case "callout": return callout();
   }
   return () => false;
 }
@@ -196,6 +212,13 @@ function rules() {
         const tr = state.tr.delete(start, end);
         const pos = state.selection.$from.before(state.selection.$from.depth - 1);
         return tr.setNodeMarkup(pos, undefined, { ...item.attrs, checked: match[1] !== " " });
+      }),
+      // `[!note] ` at the start of a quote makes it a callout.
+      new InputRule(/^\[!([a-z]+)\]([+-]?)\s$/i, (state, match, start, end) => {
+        const $from = state.selection.$from;
+        const quote = $from.node($from.depth - 1);
+        if ($from.depth < 2 || quote.type !== n.blockquote || $from.index($from.depth - 1) !== 0) return null;
+        return state.tr.delete(start, end).setNodeMarkup($from.before($from.depth - 1), n.callout, { kind: match[1], fold: match[2], title: "" });
       }),
       textblockTypeInputRule(/^```([\w-]*)\s$/, n.code_block, (match) => ({ params: match[1] || "" })),
       markRule(/(^|[^*])\*\*([^*\s](?:[^*]*[^*\s])?)\*\*$/, m.strong),
@@ -275,6 +298,74 @@ class TaskView implements NodeView {
   }
 }
 
+// The types the picker offers; any other type written in a note is kept.
+export const CALLOUT_KINDS = ["note", "abstract", "info", "todo", "tip", "success", "question", "warning", "failure", "danger", "bug", "example", "quote"];
+
+const titleCase = (kind: string) => kind.charAt(0).toUpperCase() + kind.slice(1).toLowerCase();
+
+// A callout: a title line with a type picker over the icon and the title as
+// a text field, then the blocks inside.
+class CalloutView implements NodeView {
+  dom: HTMLDivElement;
+  contentDOM: HTMLDivElement;
+  head: HTMLDivElement;
+  kind: HTMLSelectElement;
+  title: HTMLInputElement;
+  constructor(private node: Node, view: EditorView, getPos: () => number | undefined) {
+    this.dom = document.createElement("div");
+    this.head = document.createElement("div");
+    this.head.className = "callout-title";
+    this.head.contentEditable = "false";
+    this.kind = document.createElement("select");
+    this.kind.className = "callout-kind";
+    this.kind.setAttribute("aria-label", "Callout type");
+    this.title = document.createElement("input");
+    this.title.className = "callout-name";
+    this.title.type = "text";
+    this.title.setAttribute("aria-label", "Callout title");
+    this.head.append(this.kind, this.title);
+    this.contentDOM = document.createElement("div");
+    this.dom.append(this.head, this.contentDOM);
+    const set = (attrs: Record<string, string>) => {
+      const pos = getPos();
+      if (pos != null) view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, { ...this.node.attrs, ...attrs }));
+    };
+    this.kind.addEventListener("change", () => set({ kind: this.kind.value }));
+    this.title.addEventListener("input", () => set({ title: this.title.value }));
+    this.title.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== "ArrowDown") return;
+      e.preventDefault();
+      const pos = getPos();
+      if (pos == null) return;
+      view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(pos + 1))));
+      view.focus();
+    });
+    this.render(node);
+  }
+  render(node: Node) {
+    const kind = String(node.attrs.kind).toLowerCase();
+    this.dom.className = "callout";
+    this.dom.dataset.callout = kind;
+    const kinds = CALLOUT_KINDS.includes(kind) ? CALLOUT_KINDS : [...CALLOUT_KINDS, kind];
+    if (this.kind.options.length !== kinds.length || !kinds.includes(this.kind.value)) {
+      this.kind.replaceChildren(...kinds.map((k) => new Option(titleCase(k), k)));
+    }
+    this.kind.value = kind;
+    this.title.placeholder = titleCase(kind);
+    if (this.title.value !== node.attrs.title) this.title.value = node.attrs.title;
+  }
+  update(node: Node) {
+    if (node.type !== n.callout) return false;
+    this.node = node;
+    this.render(node);
+    return true;
+  }
+  stopEvent(event: Event) { return this.head.contains(event.target as globalThis.Node); }
+  ignoreMutation(mutation: MutationRecord | { type: "selection"; target: globalThis.Node }) {
+    return this.head.contains(mutation.target);
+  }
+}
+
 class RawView implements NodeView {
   dom: HTMLDivElement;
   constructor(node: Node, render: (source: string) => string) {
@@ -328,6 +419,8 @@ export function createState(doc: Node, options: Pick<RichOptions, "placeholder">
     plugins: [
       ...(options.plugins ?? []),
       urlLabels(),
+      columnWidths(),
+      blockHandles(),
       rules(),
       history(),
       keymap({
@@ -365,6 +458,7 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
     nodeViews: {
       list_item: (node, v, getPos) => new TaskView(node, v, getPos),
       raw: (node) => new RawView(node, options.renderRaw),
+      callout: (node, v, getPos) => new CalloutView(node, v, getPos),
       reference: (node) => new ReferenceView(node, options.referenceLabel, options.referenceSaved)
     },
     handleKeyDown(v, event) {

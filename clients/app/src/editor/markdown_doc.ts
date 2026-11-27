@@ -2,18 +2,26 @@ import MarkdownIt from "markdown-it";
 import type Token from "markdown-it/lib/token.mjs";
 import type StateInline from "markdown-it/lib/rules_inline/state_inline.mjs";
 import { Fragment, Schema, type Node, type NodeSpec } from "prosemirror-model";
-import { MarkdownParser, MarkdownSerializer, defaultMarkdownParser, defaultMarkdownSerializer, schema as base } from "prosemirror-markdown";
+import { MarkdownParser, MarkdownSerializer, defaultMarkdownParser, defaultMarkdownSerializer, schema as base, type MarkdownSerializerState } from "prosemirror-markdown";
 import { parseReference } from "../references";
+import { BREAK, END, FENCE, START, marker, regions, type Marker } from "../columns";
 
 // Markdown to and from the rich editor's document. A page body is cut into
-// its top-level blocks and each block remembers the text it came from; a
-// block the user has not touched is written back as that exact text, so
-// opening and editing a page only rewrites the blocks that changed. Syntax
-// the editor has no node for (tables, HTML, callouts) becomes a `raw` block
-// that shows rendered and is edited in source mode.
+// its blocks and each block remembers the text it came from; a block the
+// user has not touched is written back as that exact text, wherever it has
+// been moved to, so editing or dragging only rewrites what changed. The
+// blocks are the top-level ones, the blocks of each column of a layout and
+// the blocks of a quote or callout that is itself such a block. Syntax the
+// editor has no node for (tables, HTML) becomes a `raw` block that shows
+// rendered and is edited in source mode.
+
+const isMarker = (line: string | undefined, kind: Marker["kind"]): line is string => !!line && !line.includes("\n") && marker(line)?.kind === kind;
+const isPlainLine = (line: string) => !marker(line) && !FENCE.test(line);
 
 const nodes = base.spec.nodes
   .update("bullet_list", { ...base.spec.nodes.get("bullet_list")!, attrs: { tight: { default: false }, bullet: { default: "-" } } })
+  // `delim` is the `.` or `)` after the numbers.
+  .update("ordered_list", { ...base.spec.nodes.get("ordered_list")!, attrs: { ...base.spec.nodes.get("ordered_list")!.attrs, delim: { default: "." } } })
   .update("list_item", {
     ...base.spec.nodes.get("list_item")!,
     attrs: { checked: { default: null } },
@@ -48,7 +56,65 @@ const nodes = base.spec.nodes
     group: "block", atom: true, selectable: true, defining: true,
     attrs: { source: {} },
     toDOM: () => ["div", { class: "raw-block" }]
-  });
+  })
+  // `> [!kind] title`. The kind is kept in the case it was written in and
+  // the title as its Markdown source.
+  .addToEnd("callout", {
+    group: "block", content: "block+", defining: true,
+    attrs: { kind: { default: "note" }, fold: { default: "" }, title: { default: "" } },
+    toDOM: (node) => ["div", {
+      class: "callout", "data-callout": String(node.attrs.kind).toLowerCase(),
+      "data-kind": node.attrs.kind, "data-fold": node.attrs.fold, "data-title": node.attrs.title
+    }, 0],
+    parseDOM: [{
+      tag: "div.callout",
+      getAttrs: (dom) => {
+        const { kind, callout, fold, title } = (dom as HTMLElement).dataset;
+        return {
+          kind: [kind, callout].find((k) => /^[a-z]+$/i.test(k || "")) ?? "note",
+          fold: fold === "+" || fold === "-" ? fold : "",
+          title: (title ?? "").replace(/[\n\r]+/g, " ").trim()
+        };
+      }
+    }]
+  })
+  // A column layout (see columns.ts). `head` is the `col-start` line with
+  // any lines before the first column, `tail` the `col-end` line and
+  // `marker` a column's `col-break` line, all as written. A layout stands
+  // only on the page or in a column: the lines of a quote, callout or list
+  // item hold no layout.
+  .addToEnd("columns", {
+    group: "layout", content: "column+", isolating: true, defining: true,
+    attrs: { head: { default: START }, tail: { default: END } },
+    toDOM: (node) => ["div", { class: "note-columns", "data-head": node.attrs.head, "data-tail": node.attrs.tail }, 0],
+    parseDOM: [{
+      tag: "div.note-columns",
+      getAttrs: (dom) => {
+        const { head, tail } = (dom as HTMLElement).dataset;
+        const [first, ...rest] = (head ?? "").split("\n");
+        // Pasted HTML can carry any text here; it must not end the layout
+        // or open code that would swallow the markers after it.
+        const headOk = isMarker(first, "start") && rest.every(isPlainLine);
+        return { head: headOk ? head : START, tail: isMarker(tail, "end") ? tail : END };
+      }
+    }]
+  })
+  .addToEnd("column", {
+    content: "(block | layout)+", isolating: true,
+    // `refs` holds the link definitions of a column that has no block.
+    attrs: { marker: { default: BREAK }, refs: { default: "" } },
+    toDOM: (node) => ["div", { class: "note-column", "data-marker": node.attrs.marker, ...(node.attrs.refs ? { "data-refs": node.attrs.refs } : {}) }, 0],
+    parseDOM: [{
+      tag: "div.note-column",
+      getAttrs: (dom) => {
+        const { marker: line, refs } = (dom as HTMLElement).dataset;
+        const lines = (refs ?? "").split("\n");
+        const refsOk = REF.test(lines[0]) && lines.every(isPlainLine);
+        return { marker: isMarker(line, "break") ? line : BREAK, refs: refsOk ? refs : "" };
+      }
+    }]
+  })
+  .update("doc", { ...base.spec.nodes.get("doc")!, content: "(block | layout)+" });
 
 const marks = base.spec.marks
   .addToEnd("strike", {
@@ -119,6 +185,7 @@ const tokenizer = MarkdownIt("commonmark", { html: false }).enable(["strikethrou
 const parser = new MarkdownParser(schema, tokenizer, {
   ...defaultMarkdownParser.tokens,
   bullet_list: { block: "bullet_list", getAttrs: (tok: Token, tokens: Token[], i: number) => ({ tight: tight(tokens, i), bullet: tok.markup || "-" }) },
+  ordered_list: { block: "ordered_list", getAttrs: (tok: Token, tokens: Token[], i: number) => ({ order: Number(tok.attrGet("start")) || 1, tight: tight(tokens, i), delim: tok.markup || "." }) },
   s: { mark: "strike" },
   mark: { mark: "highlight" },
   wikilink: { node: "wikilink", noCloseToken: true, getAttrs: (tok: Token) => ({ raw: tok.content }) },
@@ -134,10 +201,152 @@ function tight(tokens: Token[], i: number) {
   return false;
 }
 
+// Writes text that is already Markdown, one line at a time, so each line
+// gets the prefix of the quote or list it is in.
+function writeLines(state: MarkdownSerializerState, text: string) {
+  // The serializer's types leave out the text written so far and the prefix.
+  const s = state as MarkdownSerializerState & { out: string; delim: string };
+  text.replace(/\n+$/, "").split("\n").forEach((line, i) => {
+    if (i) s.out += "\n";
+    if (line) s.write(line);
+    else if (i) s.out += s.delim.trimEnd();
+  });
+}
+
+const trimBlankLines = (text: string) => text.replace(/^([ \t]*\n)+/, "").replace(/(\n[ \t]*)+$/, "");
+
+const isEmptyParagraph = (node: Node) => node.type === schema.nodes.paragraph && !node.content.size;
+
+export const isList = (node: Node) => node.type === schema.nodes.bullet_list || node.type === schema.nodes.ordered_list;
+const listKind = (list: Node) => (list.type === schema.nodes.ordered_list ? `ordered ${list.attrs.delim}` : `bullet ${list.attrs.bullet || "-"}`);
+
+// The Markdown of the blocks in a quote or callout, each line after its
+// `>`. A block written from its remembered text keeps the `>` it had.
+function quoteLines(node: Node): string {
+  const level = joinBlocks(node.children);
+  const text = level.out.replace(/\n+$/, "");
+  if (!text) return "";
+  const lines = text.split("\n");
+  const prefix: string[] = lines.map((line) => (line ? "> " : ">"));
+  for (const { at, group } of level.spans) {
+    const first = level.out.slice(0, at).split("\n").length - 1;
+    group.prefixes?.forEach((p, i) => { if (first + i < lines.length) prefix[first + i] = p; });
+  }
+  return lines.map((line, i) => prefix[i] + line).join("\n");
+}
+
+// A callout's first line: the one it was written with while that still
+// says its type, fold and title.
+function titleLine(node: Node): string {
+  const { kind, fold, title } = node.attrs;
+  for (const child of node.children) {
+    const written = writing?.groups.get(child)?.parent?.title;
+    const m = written?.match(CALLOUT_LINE);
+    if (m && m[1] === kind && m[2] === fold && m[3].trim() === title) return written!;
+  }
+  return `> [!${kind}]${fold}${title ? ` ${title}` : ""}`;
+}
+
+// An item's text with another bullet or number, its other lines indented to
+// match, or null when a line of it is not indented as far as its first.
+function withMarker(text: string, mark: string): string | null {
+  const lines = text.split("\n");
+  const m = lines[0].match(/^( {0,3})(?:\d+[.)]|[-*+])( {1,4}(?=\S)|$)/);
+  if (!m) return null;
+  const width = m[0].length + (m[2] ? 0 : 1);
+  const head = `${m[1]}${mark}${m[2] || ""}`;
+  const rest = lines.slice(1);
+  if (rest.some((line) => line.trim() && !line.startsWith(" ".repeat(width)))) return null;
+  const indent = " ".repeat(head.length + (m[2] ? 0 : 1));
+  return [head + lines[0].slice(m[0].length), ...rest.map((line) => (line.trim() ? indent + line.slice(width) : line))].join("\n");
+}
+
+// The Markdown of a list's items, each from its remembered text when it has
+// one that fits this list, or null when no item has.
+function itemTexts(list: Node): string | null {
+  if (!writing) return null;
+  const { items, usedItems } = writing;
+  const kind = listKind(list);
+  const ordered = list.type === schema.nodes.ordered_list;
+  const marker = ordered ? /^( {0,3}\d+)[.)]/ : /^( {0,3})[-*+]/;
+  const sign = kind.slice(kind.indexOf(" ") + 1);
+  // An item's text as an item of this list, or null when it cannot be one.
+  const fitted = (m: ItemMemory, text: string, i: number) => {
+    if (m.kind === kind) return text;
+    // Another bullet or delimiter is one character too, so no indent changes.
+    if (m.kind.split(" ")[0] === kind.split(" ")[0]) return marker.test(text) ? text.replace(marker, `$1${sign}`) : null;
+    return withMarker(text, ordered ? `${list.attrs.order + i}${sign}` : sign);
+  };
+  const texts: string[] = [];
+  const memory = list.children.map((item, i) => {
+    const m = items.get(item);
+    let text = m && !usedItems.has(m) ? fitted(m, m.text, i) : null;
+    if (text != null) {
+      texts[i] = text;
+      return m!;
+    }
+    const held = item.firstChild ? items.get(item.firstChild) : undefined;
+    if (!held || usedItems.has(held)) return null;
+    usedItems.add(held);
+    const around = aroundLists(item, held);
+    text = around == null ? null : fitted(held, around, i);
+    if (text == null) {
+      usedItems.delete(held);
+      return null;
+    }
+    texts[i] = text;
+    return held;
+  });
+  if (!memory.some(Boolean)) return null;
+  // Numbers are put back in order only in a list that was written in order.
+  const renumber = ordered && memory.every((m) => !m || !m.kind.startsWith("ordered") || m.sequential);
+  let out = "";
+  list.forEach((item, _, i) => {
+    const m = memory[i];
+    if (m) usedItems.add(m);
+    const number = ordered ? list.attrs.order + i : 0;
+    let text = m ? texts[i] : serializer.serialize(schema.topNodeType.create(null, list.type.create(ordered ? { ...list.attrs, order: number } : list.attrs, item)), { tightLists: false });
+    // A number of another length would change the indent the item's other lines need.
+    if (renumber) text = text.replace(/^( {0,3})(\d+)(?=[.)])/, (all, indent: string, written: string) => (String(number).length === written.length ? indent + number : all));
+    const next = memory[i + 1];
+    const sep = m && next && next.owner === m.owner && next.index === m.index + 1 ? m.sep : list.attrs.tight ? "\n" : "\n\n";
+    out += text + (i + 1 < list.childCount ? sep : "");
+  });
+  return out;
+}
+
+// A list in an item of a tight list follows the item's text without a blank
+// line, as the serializer's own list writer has it.
+function afterItemText(state: MarkdownSerializerState) {
+  const s = state as unknown as { inTightList: boolean; flushClose(size: number): void };
+  if (s.inTightList) s.flushClose(1);
+}
+
 const serializer = new MarkdownSerializer({
   ...defaultMarkdownSerializer.nodes,
   bullet_list(state, node) {
-    state.renderList(node, "  ", () => `${node.attrs.bullet || "-"} `);
+    const text = itemTexts(node);
+    if (text == null) return state.renderList(node, "  ", () => `${node.attrs.bullet || "-"} `);
+    afterItemText(state);
+    writeLines(state, text);
+    state.closeBlock(node);
+  },
+  ordered_list(state, node) {
+    const text = itemTexts(node);
+    if (text == null) {
+      const start = node.attrs.order || 1;
+      const width = String(start + node.childCount - 1).length;
+      return state.renderList(node, " ".repeat(width + 2), (i) => `${String(start + i).padStart(width)}${node.attrs.delim} `);
+    }
+    afterItemText(state);
+    writeLines(state, text);
+    state.closeBlock(node);
+  },
+  blockquote(state, node, parent, index) {
+    const text = quoteLines(node);
+    if (!text) return defaultMarkdownSerializer.nodes.blockquote(state, node, parent, index);
+    writeLines(state, text);
+    state.closeBlock(node);
   },
   list_item(state, node) {
     if (node.attrs.checked != null) state.write(node.attrs.checked ? "[x] " : "[ ] ");
@@ -153,9 +362,27 @@ const serializer = new MarkdownSerializer({
     state.write(node.attrs.raw);
   },
   raw(state, node) {
-    state.write(node.attrs.source.replace(/\n+$/, ""));
+    writeLines(state, node.attrs.source);
     state.closeBlock(node);
-  }
+  },
+  callout(state, node) {
+    const body = quoteLines(node);
+    writeLines(state, `${titleLine(node)}${body ? `\n${body}` : ""}`);
+    state.closeBlock(node);
+  },
+  columns(state, node) {
+    // A marker line right after a paragraph or quote line would be read as
+    // part of it, so every marker gets a blank line on each side.
+    const [start, ...head] = node.attrs.head.split("\n");
+    const parts = [start, head.join("\n")];
+    node.forEach((column) => {
+      parts.push(column.attrs.marker, [joinBlocks(column.children).out, column.attrs.refs].map(trimBlankLines).filter(Boolean).join("\n\n"));
+    });
+    parts.push(node.attrs.tail);
+    writeLines(state, parts.map(trimBlankLines).filter(Boolean).join("\n\n"));
+    state.closeBlock(node);
+  },
+  column() {}
 }, {
   ...defaultMarkdownSerializer.marks,
   strike: { open: "~~", close: "~~", mixable: true, expelEnclosingWhitespace: true },
@@ -182,99 +409,339 @@ function escape(text: string, atStart: boolean) {
   }).join("\n");
 }
 
-interface Group { nodes: Node[]; source: string; refs: string[]; index: number }
+// The text one block came from. `owner` is the list of the blocks that
+// were beside it, in their original order, and `index` its place there;
+// `parent` is the column layout, quote or callout it was in. For a block of
+// a quote or callout, `source` is its lines without their `>` and
+// `prefixes` what stood before each line: nothing for a line that
+// continues a paragraph without a `>`.
+// `title` is the first line of a callout.
+interface Group { nodes: Node[]; source: string; refs: string[]; index: number; owner: Group[]; parent: Group | null; prefixes?: string[]; title?: string }
 
-export interface Parsed { doc: Node; groups: WeakMap<Node, Group>; order: Group[]; source: string }
+// The text one item of a list came from, for a list that is a block of the
+// page or of a column. `sep` is what stood between it and the next item.
+// An item that holds lists is also kept under its first block, with its
+// blocks and where its lists are in `text` (`child`, the lines `from` to
+// `to` and their indent), so that it keeps its other lines when an item of
+// one of those lists moves.
+interface ItemMemory {
+  text: string; sep: string; owner: object; index: number; kind: string; sequential: boolean;
+  children?: readonly Node[]; lists?: { child: number; from: number; to: number; indent: string }[];
+}
+
+export interface Parsed { doc: Node; groups: WeakMap<Node, Group>; items: WeakMap<Node, ItemMemory>; order: Group[]; all: Group[]; source: string }
+
+type References = Record<string, { href: string; title: string }>;
+
+// One block of a level: a top-level token of `tokens`, or a column layout.
+interface Item {
+  start: number;
+  end: number;
+  // `base` is the line of the level that the tokens' line numbers count from.
+  token?: { tokens: Token[]; at: number; base: number };
+  layout?: { head: string; tail: string; columns: { marker: string; level: Level }[] };
+}
+interface Level { lines: string[]; items: Item[] }
 
 const REF = /^ {0,3}\[[^\]]+\]:\s*\S/;
+const CALLOUT_LINE = /^ {0,3}> ?\[!([a-z]+)\]([+-]?)[ \t]*(.*)$/i;
+const CALLOUT_TEXT = /^\[!([a-z]+)\]([+-]?)[ \t]*([^\n]*)/i;
+
+// Reads the blocks of `source` and of the columns in it. Every link
+// definition lands in `env`, so a block can use one written anywhere. The
+// lines of a quote hold no layout: a marker starts its line in the note.
+function scan(source: string, env: { references?: References }, layouts = true): Level {
+  const lines = source.split("\n");
+  const items: Item[] = [];
+  let at = 0;
+  const plain = (to: number) => {
+    if (to <= at) return;
+    const tokens = tokenizer.parse(lines.slice(at, to).join("\n"), env);
+    const from = at;
+    tokens.forEach((tok, i) => {
+      if (tok.level === 0 && tok.map && tok.nesting >= 0) items.push({ start: from + tok.map[0], end: from + tok.map[1], token: { tokens, at: i, base: from } });
+    });
+  };
+  for (const region of layouts ? regions(lines) : []) {
+    plain(region.start);
+    const columns = region.breaks.map((line, k) => {
+      const body = lines.slice(line + 1, region.breaks[k + 1] ?? region.end);
+      // The blank lines after a marker stay with the marker, not with the
+      // column's first block, which may be moved out of the column.
+      while (body.length && !body[0].trim()) body.shift();
+      return { marker: lines[line], level: scan(body.length ? `${body.join("\n")}\n` : "", env) };
+    });
+    items.push({ start: region.start, end: region.end + 1, layout: { head: lines.slice(region.start, region.breaks[0]).join("\n"), tail: lines[region.end], columns } });
+    at = region.end + 1;
+  }
+  plain(lines.length);
+  return { lines, items };
+}
+
+function build(level: Level, parsed: Parsed, references: References, parent: Group | null, prefixes: string[] = []): Group[] {
+  const { lines, items } = level;
+  const order: Group[] = [];
+  items.forEach((item, k) => {
+    const start = k === 0 ? 0 : item.start;
+    const end = k + 1 < items.length ? items[k + 1].start : lines.length;
+    const source = lines.slice(start, end).join("\n") + (end < lines.length ? "\n" : "");
+    const group: Group = { nodes: [], source, refs: [], index: order.length, owner: order, parent };
+    if (prefixes.length) group.prefixes = prefixes.slice(start, end);
+    if (item.layout) {
+      const columns = item.layout.columns.map((column) => {
+        const inner = build(column.level, parsed, references, group).flatMap((g) => g.nodes);
+        const refs = inner.length ? "" : column.level.lines.filter((l) => l.trim()).join("\n");
+        return schema.nodes.column.create({ marker: column.marker, refs }, inner.length ? inner : [schema.nodes.paragraph.create()]);
+      });
+      group.nodes = [schema.nodes.columns.create({ head: item.layout.head, tail: item.layout.tail }, columns)];
+    } else {
+      // Link definitions sit outside any block; they are kept with the
+      // block before them and put back if that block is rewritten.
+      group.refs = lines.slice(start, end).filter((l, j) => (start + j < item.start || start + j >= item.end) && REF.test(l));
+      group.nodes = quoteNodes(item, lines, parsed, references, group) ?? blockNodes(item.token!, lines[item.start], source, references);
+      if (group.nodes.length === 1 && isList(group.nodes[0])) rememberItems(parsed, item.token!, lines, item.end, group.nodes[0]);
+    }
+    parsed.groups.set(group.nodes[0], group);
+    parsed.all.push(group);
+    order.push(group);
+  });
+  return order;
+}
+
+// `indent` is what the lines of a list inside an item start with; an item's
+// text is kept without it.
+function rememberItems(parsed: Parsed, { tokens, at, base }: NonNullable<Item["token"]>, lines: string[], end: number, list: Node, indent = "") {
+  const level = tokens[at].level;
+  const opens: number[] = [];
+  for (let i = at + 1; i < tokens.length && tokens[i].level > level; i++) {
+    if (tokens[i].type === "list_item_open" && tokens[i].level === level + 1) opens.push(i);
+  }
+  if (opens.length !== list.childCount) return;
+  const starts = opens.map((i) => base + tokens[i].map![0]);
+  const texts = starts.map((start, k) => lines.slice(start, starts[k + 1] ?? end).map((line) => line.slice(indent.length)).join("\n"));
+  const sequential = texts.every((text, k) => Number(text.match(/^ {0,3}(\d+)[.)]/)?.[1]) === list.attrs.order + k);
+  const owner = {};
+  const kind = listKind(list);
+  list.forEach((item, _, index) => {
+    const text = texts[index].replace(/(\n[ \t]*)+$/, "");
+    const blank = index + 1 < texts.length && texts[index].length > text.length;
+    const memory: ItemMemory = { text, sep: blank ? `${texts[index].slice(text.length)}\n` : "\n", owner, index, kind, sequential };
+    parsed.items.set(item, memory);
+    const blocks: number[] = [];
+    for (let i = opens[index] + 1; i < tokens.length && tokens[i].level > level + 1; i++) {
+      if (tokens[i].level === level + 2 && tokens[i].nesting >= 0 && tokens[i].map) blocks.push(i);
+    }
+    if (blocks.length !== item.childCount || !item.childCount || isList(item.firstChild!)) return;
+    const lists: NonNullable<ItemMemory["lists"]> = [];
+    const inner: (() => void)[] = [];
+    for (const [child, i] of blocks.entries()) {
+      const nested = item.child(child);
+      if (isList(nested) !== /^(bullet|ordered)_list_open$/.test(tokens[i].type)) return;
+      if (!isList(nested)) continue;
+      const from = base + tokens[i].map![0];
+      let to = base + tokens[i].map![1];
+      while (to > from && !lines[to - 1].trim()) to--;
+      const own = lines[from].match(/^[ \t]*/)![0];
+      // A line written with less indent than its list cannot be put back under another one.
+      if (!own.startsWith(indent) || lines.slice(from, to).some((line) => line.trim() && !line.startsWith(own))) return;
+      lists.push({ child, from: from - starts[index], to: to - starts[index], indent: own.slice(indent.length) });
+      inner.push(() => rememberItems(parsed, { tokens, at: i, base }, lines, to, nested, own));
+    }
+    if (!lists.length) return;
+    memory.children = item.children;
+    memory.lists = lists;
+    parsed.items.set(item.firstChild!, memory);
+    inner.forEach((remember) => remember());
+  });
+}
+
+// The text of an item whose own blocks are as they were read and whose
+// lists are not: its lines as written around the lists as they are now.
+function aroundLists(item: Node, m: ItemMemory): string | null {
+  const { children, lists } = m;
+  if (!children || !lists) return null;
+  const lines = m.text.split("\n");
+  const out: string[] = [];
+  let line = 0;
+  let at = 0;
+  for (const [k, child] of children.entries()) {
+    const list = lists.find((l) => l.child === k);
+    const now = at < item.childCount ? item.child(at) : null;
+    if (!list) {
+      if (now !== child) return null;
+      at++;
+      continue;
+    }
+    out.push(...lines.slice(line, list.from));
+    line = list.to;
+    // A list whose last item left is gone.
+    if (!now || !isList(now)) continue;
+    at++;
+    const text = serializer.serialize(schema.topNodeType.create(null, now), { tightLists: false }).replace(/\n+$/, "");
+    out.push(...text.split("\n").map((l) => (l ? list.indent + l : l)));
+  }
+  if (at !== item.childCount) return null;
+  out.push(...lines.slice(line));
+  return out.join("\n").replace(/(\n[ \t]*)+$/, "");
+}
+
+// A quote or callout whose blocks each remember their text, or null when
+// `item` is not one or its lines without their `>` read as other blocks
+// than the quote holds.
+function quoteNodes(item: Item, lines: string[], parsed: Parsed, references: References, group: Group): Node[] | null {
+  const { tokens, at, base } = item.token!;
+  if (tokens[at].type !== "blockquote_open") return null;
+  const inline = tokens.slice(at + 1).find((t) => t.type === "inline");
+  const titled = !!inline && inline.level === 2 && /^\[![a-z]+\]/i.test(inline.content);
+  const title = titled ? lines[item.start].match(CALLOUT_LINE) : null;
+  if (titled && !title) return null;
+  const from = item.start + (title ? 1 : 0);
+  const body = lines.slice(from, item.end);
+  const prefixes = body.map((line) => line.match(/^ {0,3}> ?/)?.[0] ?? "");
+  const inner = scan(body.length ? `${body.map((line, i) => line.slice(prefixes[i].length)).join("\n")}\n` : "", { references: { ...references } }, false);
+
+  const held: [string, number, number][] = [];
+  for (let i = at + 1; i < tokens.length && tokens[i].level > 0; i++) {
+    const tok = tokens[i];
+    if (tok.level === 1 && tok.nesting >= 0 && tok.map) held.push([tok.type, base + tok.map[0] - from, base + tok.map[1] - from]);
+  }
+  // The title is the first line of the callout's first paragraph.
+  if (title && held.length) {
+    if (held[0][2] <= 0) held.shift();
+    else held[0][1] = 0;
+  }
+  const read = inner.items.map((it) => [it.token!.tokens[it.token!.at].type, it.start, it.end]);
+  if (JSON.stringify(read) !== JSON.stringify(held)) return null;
+
+  const blocks = build(inner, parsed, references, group, prefixes).flatMap((g) => g.nodes);
+  if (title) {
+    group.title = lines[item.start];
+    return [schema.nodes.callout.create({ kind: title[1], fold: title[2], title: title[3].trim() }, blocks.length ? blocks : [schema.nodes.paragraph.create()])];
+  }
+  return blocks.length ? [schema.nodes.blockquote.create(null, blocks)] : null;
+}
+
+function blockNodes({ tokens, at }: NonNullable<Item["token"]>, firstLine: string, source: string, references: References): Node[] {
+  const raw = [schema.nodes.raw.create({ source })];
+  const tok = tokens[at];
+  // Tables and HTML blocks have no rich node.
+  if (tok.type === "table_open" || tok.type === "html_block") return raw;
+  let header: Node["attrs"] | null = null;
+  if (tok.type === "blockquote_open") {
+    // Level 2 is a paragraph of this quote, not of a quote inside it.
+    const inline = tokens.slice(at + 1).find((t) => t.type === "inline");
+    if (inline && inline.level === 2 && /^\[![a-z]+\]/i.test(inline.content)) {
+      const m = firstLine.match(CALLOUT_LINE);
+      if (!m) return raw;
+      header = { kind: m[1], fold: m[2], title: m[3].trim() };
+    }
+  }
+  const made: Node[] = [];
+  // A table or other unsupported token nested in a list makes the parser
+  // throw; that block is kept raw instead.
+  try { parser.parse(source, { references: { ...references } }).forEach((n) => made.push(callouts(tasks(n), header))); } catch { return raw; }
+  if (!made.length || (header && (made.length > 1 || made[0].type !== schema.nodes.callout))) return raw;
+  return made;
+}
 
 export function fromMarkdown(source: string): Parsed {
-  const env: { references?: Record<string, { href: string; title: string }> } = {};
-  const tokens = tokenizer.parse(source, env);
-  const blocks = tokens.filter((t) => t.level === 0 && t.map && t.nesting >= 0);
-  const lines = source.split("\n");
-  const groups = new WeakMap<Node, Group>();
-  const order: Group[] = [];
-  const children: Node[] = [];
-  blocks.forEach((tok, k) => {
-    const start = k === 0 ? 0 : tok.map![0];
-    const end = k + 1 < blocks.length ? blocks[k + 1].map![0] : lines.length;
-    const chunk = lines.slice(start, end).join("\n") + (end < lines.length ? "\n" : "");
-    // Link definitions sit outside any block; they are kept with the block
-    // before them and put back if that block is rewritten.
-    const refs = lines.slice(start, end).filter((l, j) => (start + j < tok.map![0] || start + j >= tok.map![1]) && REF.test(l));
-    let made: Node[] = [];
-    if (!isRaw(tokens, tokens.indexOf(tok))) {
-      // A table or other unsupported token nested in a list makes the
-      // parser throw; that block is kept raw instead.
-      try { parser.parse(chunk, { references: { ...env.references } }).forEach((n) => made.push(tasks(n))); } catch { made = []; }
-    }
-    if (!made.length) made = [schema.nodes.raw.create({ source: chunk })];
-    const group = { nodes: made, source: chunk, refs, index: order.length };
-    groups.set(made[0], group);
-    order.push(group);
-    children.push(...made);
-  });
-  const doc = schema.topNodeType.create(null, children.length ? children : [schema.nodes.paragraph.create()]);
-  return { doc, groups, order, source };
+  const env: { references?: References } = {};
+  const level = scan(source, env);
+  const parsed: Parsed = { doc: schema.topNodeType.create(null, [schema.nodes.paragraph.create()]), groups: new WeakMap(), items: new WeakMap(), order: [], all: [], source };
+  parsed.order = build(level, parsed, env.references ?? {}, null);
+  const children = parsed.order.flatMap((g) => g.nodes);
+  if (children.length) parsed.doc = schema.topNodeType.create(null, children);
+  return parsed;
 }
 
 // Blocks a following paragraph may touch without a blank line between.
 const TIGHT = new Set(["heading", "horizontal_rule", "code_block"]);
 
-export function toMarkdown(doc: Node, parsed: Parsed): string {
+// The page being written, for the serializer of a column layout, which
+// writes its own blocks from their remembered text.
+let writing: { groups: WeakMap<Node, Group>; emitted: Set<Group>; items: WeakMap<Node, ItemMemory>; usedItems: Set<ItemMemory> } | null = null;
+
+// The groups that stood between `a` and `b`; null is the level's edge.
+function between(a: Group | null, b: Group | null): Group[] {
+  if (a && b) return a.owner === b.owner ? a.owner.slice(a.index + 1, b.index) : [];
+  if (b) return b.owner.slice(0, b.index);
+  return a ? a.owner.slice(a.index + 1) : [];
+}
+
+// The Markdown of the blocks of one level. `prev` is the last block written
+// from its remembered text and `fresh` says the level ends in rewritten ones.
+function joinBlocks(children: readonly Node[]) {
   let out = "";
   let fresh: Node[] = [];
-  let prev = -1;
+  let prev: Group | null = null;
+  // Whether the block written last is `prev`, not a rewritten one.
+  let direct = false;
   let last: Node | null = null;
-  const emitted = new Set<Group>();
-  // Rewritten blocks keep the spacing the blocks they replace had, where
-  // that spacing still parses the same.
-  const flush = (next: number) => {
-    if (!fresh.length) return;
+  // Where in `out` each block written from its remembered text starts.
+  const spans: { at: number; group: Group }[] = [];
+  const separate = () => {
     const tightBefore = out.endsWith("\n") && !out.endsWith("\n\n") && last && TIGHT.has(last.type.name);
     if (out && !tightBefore && !out.endsWith("\n\n")) out += out.endsWith("\n") ? "\n" : "\n\n";
+  };
+  // Rewritten blocks keep the spacing the blocks they replace had, where
+  // that spacing still parses the same.
+  const flush = (next: Group | null) => {
+    if (!fresh.length) return false;
+    separate();
     out += serializer.serialize(schema.topNodeType.create(null, fresh), { tightLists: false });
-    const replaced = parsed.order.slice(prev + 1, next < 0 ? parsed.order.length : next);
+    const replaced = between(prev, next);
     const trail = replaced.length ? replaced[replaced.length - 1].source.match(/\n*$/)![0] : "\n\n";
     last = fresh[fresh.length - 1];
     out += trail === "\n" && TIGHT.has(last.type.name) ? "\n" : "\n\n";
     fresh = [];
+    direct = false;
+    return true;
   };
-  for (let i = 0; i < doc.childCount;) {
-    const child = doc.child(i);
-    const group = parsed.groups.get(child);
-    if (group && !emitted.has(group) && group.nodes.every((n, k) => i + k < doc.childCount && doc.child(i + k) === n)) {
-      flush(group.index);
+  for (let i = 0; i < children.length;) {
+    const child = children[i];
+    const group = writing?.groups.get(child);
+    if (group && !writing!.emitted.has(group) && group.nodes.every((n, k) => children[i + k] === n)) {
+      const follows: boolean = prev ? direct && prev.owner === group.owner && group.index === prev.index + 1 : !out;
+      // A block that has moved is set apart from the one now before it.
+      if (!flush(group) && !follows) separate();
+      spans.push({ at: out.length, group });
       out += group.source;
-      emitted.add(group);
-      prev = group.index;
+      writing!.emitted.add(group);
+      prev = group;
+      direct = true;
       last = group.nodes[group.nodes.length - 1];
       i += group.nodes.length;
     } else {
       // An empty paragraph left by deleting everything writes nothing.
-      if (!(doc.childCount === 1 && child.type === schema.nodes.paragraph && !child.content.size)) fresh.push(child);
+      if (!(children.length === 1 && isEmptyParagraph(child))) fresh.push(child);
       i += 1;
     }
   }
-  if (fresh.length) {
-    flush(-1);
-    out = out.replace(/\n+$/, parsed.source.endsWith("\n") || !parsed.source ? "\n" : "");
-  }
-  const lost = new Set(parsed.order.filter((g) => !emitted.has(g)).flatMap((g) => g.refs));
-  if (lost.size) out = `${out.replace(/\n*$/, "")}${out.trim() ? "\n\n" : ""}${[...lost].join("\n")}\n`;
-  return out;
+  const endsFresh = flush(null);
+  return { out, fresh: endsFresh, prev: prev as Group | null, spans };
 }
 
-// Tables, HTML blocks and callouts have no rich node.
-function isRaw(tokens: Token[], i: number) {
-  const tok = tokens[i];
-  if (tok.type === "table_open" || tok.type === "html_block") return true;
-  if (tok.type === "blockquote_open") {
-    const inline = tokens.slice(i + 1).find((t) => t.type === "inline");
-    return !!inline && /^\[![a-z]+\]/i.test(inline.content);
+export function toMarkdown(doc: Node, parsed: Parsed): string {
+  writing = { groups: parsed.groups, emitted: new Set(), items: parsed.items, usedItems: new Set() };
+  try {
+    const { emitted } = writing;
+    // A note without a block is blank lines and link definitions.
+    if (!parsed.order.length) {
+      const typed = joinBlocks(doc.children).out;
+      return typed ? `${typed.replace(/\n+$/, "")}\n${parsed.source.trim() ? `\n${parsed.source.replace(/^\n+/, "")}` : ""}` : parsed.source;
+    }
+    const level = joinBlocks(doc.children);
+    let out = level.out;
+    if (level.fresh) out = out.replace(/\n+$/, parsed.source.endsWith("\n") || !parsed.source ? "\n" : "");
+    // A block that was not the last one ends the page the way the page ended.
+    else if (level.prev && level.prev !== parsed.order[parsed.order.length - 1]) out = out.replace(/\n*$/, parsed.source.match(/\n*$/)![0]);
+    const written = (g: Group): boolean => emitted.has(g) || (!!g.parent && written(g.parent));
+    const lost = new Set(parsed.all.filter((g) => !written(g)).flatMap((g) => g.refs));
+    if (lost.size) out = `${out.replace(/\n*$/, "")}${out.trim() ? "\n\n" : ""}${[...lost].join("\n")}\n`;
+    return out;
+  } finally {
+    writing = null;
   }
-  return false;
 }
 
 // `[ ]` and `[x]` at the start of a list item make it a task.
@@ -293,4 +760,36 @@ function tasks(node: Node): Node {
     }
   }
   return node.copy(Fragment.from(children));
+}
+
+// Quotes that open with `[!kind]` become callouts. `header` is the first
+// line of `node` as written, when `node` is a block of its own; a callout
+// further in takes its title from the parsed text, and stays a quote when
+// that title is more than plain text.
+function callouts(node: Node, header: Node["attrs"] | null = null): Node {
+  if (node.isLeaf) return node;
+  const children: Node[] = [];
+  node.forEach((c) => children.push(callouts(c)));
+  const made = node.copy(Fragment.from(children));
+  return (node.type === schema.nodes.blockquote && toCallout(made, header)) || made;
+}
+
+function toCallout(quote: Node, header: Node["attrs"] | null): Node | null {
+  const first = quote.firstChild;
+  if (!first || first.type !== schema.nodes.paragraph) return null;
+  const text = first.textBetween(0, first.content.size, undefined, "￼");
+  const m = text.match(CALLOUT_TEXT);
+  if (!m) return null;
+  const line = text.indexOf("\n");
+  let attrs = header;
+  if (!attrs) {
+    let plain = true;
+    first.content.cut(0, line < 0 ? first.content.size : line).forEach((c) => { if (!c.isText || c.marks.length) plain = false; });
+    if (!plain) return null;
+    attrs = { kind: m[1], fold: m[2], title: escape(m[3].trim(), false) };
+  }
+  const body: Node[] = [];
+  if (line >= 0 && line + 1 < first.content.size) body.push(first.copy(first.content.cut(line + 1)));
+  quote.forEach((c, _, i) => { if (i) body.push(c); });
+  return schema.nodes.callout.create(attrs, body.length ? body : [schema.nodes.paragraph.create()]);
 }

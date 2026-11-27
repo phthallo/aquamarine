@@ -15,6 +15,7 @@
 //!   `![[...]]`, and may span lines. One that runs into code is not a link.
 //! - A highlight is `==text==` on one line, outside code.
 
+mod columns;
 mod frontmatter;
 mod html;
 pub mod publish;
@@ -469,7 +470,8 @@ pub(crate) fn replace_tokens(s: &str, mut with: impl FnMut(usize) -> String) -> 
 ///
 /// With [`Kept::Published`], what the app shows as a comment is removed as
 /// well: a `%%` in a code span pairs differently when the span is not kept,
-/// and text the writer sees hidden must not be published.
+/// and text the writer sees hidden must not be published. The marker lines
+/// of column layouts stay, without their tokens other than widths.
 pub(crate) fn settle(
     mut text: String,
     frontmatter: bool,
@@ -486,6 +488,11 @@ pub(crate) fn settle(
                 &code_ranges(&text, frontmatter, Kept::AllCode),
             ));
             comments = scan::merge(comments);
+            // A published note keeps its column layouts.
+            comments = comments
+                .into_iter()
+                .flat_map(|c| columns::published_marker(&text, &c).unwrap_or_else(|| vec![c]))
+                .collect();
         }
         if !comments.is_empty() {
             text = scan::remove(&text, &comments);

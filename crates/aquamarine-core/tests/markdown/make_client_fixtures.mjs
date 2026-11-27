@@ -1,5 +1,6 @@
 // Runs the desktop client's renderer and link extraction
-// (clients/app/src/markdown.ts) over corpus.json and writes client.json.
+// (clients/app/src/markdown.ts) over corpus.json and columns_corpus.json and
+// writes client.json and columns_client.json.
 // Uses the main checkout's node_modules; run from the repository root:
 //   node crates/aquamarine-core/tests/markdown/make_client_fixtures.mjs <node_modules>
 import { readFileSync, writeFileSync, mkdtempSync } from "node:fs";
@@ -38,3 +39,7 @@ const result = corpus.map(({ name, source }) => ({
   properties: md.properties(source)
 }));
 writeFileSync(join(here, "client.json"), JSON.stringify(result, null, 2) + "\n");
+
+// Column layouts, which only the client and this crate render.
+const columns = JSON.parse(readFileSync(join(here, "columns_corpus.json"), "utf8"));
+writeFileSync(join(here, "columns_client.json"), JSON.stringify(columns.map(({ name, source }) => ({ name, html: md.render(source, { exists }) })), null, 2) + "\n");

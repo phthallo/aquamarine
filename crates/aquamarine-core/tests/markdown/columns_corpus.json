@@ -1,0 +1,22 @@
+[
+  { "name": "two columns", "source": "%% col-start %%\n%% col-break %%\nleft\n%% col-break %%\nright\n%% col-end %%\n" },
+  { "name": "widths and a callout", "source": "# Plan\n\n%% col-start %%\n%% col-break:40 %%\n> [!tip] Start here\n> Read the brief\n\n- one\n- two\n%% col-break:60 %%\n> [!warning] Mind the gap\n> Stay back\n\nright *text*\n%% col-end %%\n\nafter" },
+  { "name": "one width of three", "source": "%% col-start %%\n%% col-break:w:50 %%\na\n%% col-break %%\nb\n%% col-break %%\nc\n%% col-end %%" },
+  { "name": "widths over a hundred", "source": "%% col-start %%\n%% col-break:100 %%\na\n%% col-break:100 %%\nb\n%% col-end %%" },
+  { "name": "width out of range and style tokens", "source": "%% col-start:b:1,bg:blue %%\n%% col-break:150,pad:2 %%\na\n%% col-break:nonsense %%\nb\n%% col-end %%" },
+  { "name": "layout in a column", "source": "%% col-start %%\n%% col-break:30 %%\n%% col-start %%\n%% col-break %%\ninner a\n%% col-break %%\ninner b\n%% col-end %%\n%% col-break:70 %%\nouter\n%% col-end %%" },
+  { "name": "blank lines around markers", "source": "before\n\n%% col-start %%\n\n%% col-break %%\n\nleft\n\n\n%% col-break %%\n\nright\n\n%% col-end %%\n\nafter" },
+  { "name": "text touching markers", "source": "before\n%% col-start %%\n%% col-break %%\nleft\n%% col-break %%\n- item\n%% col-end %%\nafter" },
+  { "name": "text before the first break", "source": "%% col-start %%\nnot shown\n%% col-break %%\nleft\n%% col-break %%\nright\n%% col-end %%" },
+  { "name": "one column and an empty one", "source": "%% col-start %%\n%% col-break %%\nalone\n%% col-end %%\n\n%% col-start %%\n%% col-break %%\n%% col-break %%\nsecond\n%% col-end %%" },
+  { "name": "loose marker spelling", "source": "%%COL-START%%\n%%  Col-Break : 25  %%  \nleft\n%%col-break%%\t\nright\n%%   col-end   %%" },
+  { "name": "blocks of every kind", "source": "%% col-start %%\n%% col-break:35 %%\n## Heading\ntext under it\n\n| a | b |\n|---|---|\n| 1 | 2 |\n%% col-break %%\n1. first\n2. second\n\n---\n\n- [x] done\n- [ ] todo\n\n==hot== and [[Pub page|a link]]\n%% col-end %%" },
+  { "name": "markers in a fence", "source": "```\n%% col-start %%\n%% col-break %%\n%% col-end %%\n```" },
+  { "name": "fence in a column", "source": "%% col-start %%\n%% col-break %%\n```md\n%% col-break %%\n%% col-end %%\n```\n%% col-break %%\nright\n%% col-end %%" },
+  { "name": "callout in a quote", "source": "> > [!tip] Inner title\n> > x\n>\n> quote" },
+  { "name": "callout that holds a table", "source": "> [!note] Numbers\n> | a | b |\n> |---|---|\n> | 1 | 2 |" },
+  { "name": "callout title with markup", "source": "> [!tip] **Bold** title\n> body\n\n> [!note] *Only* a title" },
+  { "name": "callout without a title", "source": "> [!note]\n> body\n> more\n\n> [!warning]-\n> - item" },
+  { "name": "callout body that starts with markup", "source": "> [!tip] Title\n> **bold** body\n\n> [!tip]\n> `code` first" },
+  { "name": "list open before the layout", "source": "- item\n%% col-start %%\n%% col-break %%\nleft\n%% col-break %%\nright\n%% col-end %%" }
+]

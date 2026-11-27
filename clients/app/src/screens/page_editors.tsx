@@ -1,6 +1,6 @@
 import { createEffect, createSignal, on, onCleanup, onMount, For, Show } from "solid-js";
 import { Portal } from "solid-js/web";
-import { Bold, Code, Heading1, Heading2, Heading3, Italic, Link, List, ListOrdered, ListTodo, MessageCircle, Quote, Strikethrough } from "lucide-solid";
+import { Bold, Code, Heading1, Heading2, Heading3, Info, Italic, Link, List, ListOrdered, ListTodo, MessageCircle, Quote, Strikethrough } from "lucide-solid";
 import type { EditorView as RichView } from "prosemirror-view";
 import type { EditorView as SourceView } from "@codemirror/view";
 import { schema, fromMarkdown, toMarkdown, type Parsed } from "../editor/markdown_doc";
@@ -37,7 +37,8 @@ const BUTTONS: { format: Format; label: string; icon: typeof Bold; key?: string 
     { format: "bullet", label: "Bulleted list", icon: List },
     { format: "ordered", label: "Numbered list", icon: ListOrdered },
     { format: "task", label: "Task list", icon: ListTodo },
-    { format: "quote", label: "Quote", icon: Quote }
+    { format: "quote", label: "Quote", icon: Quote },
+    { format: "callout", label: "Callout", icon: Info }
   ]
 ];
 

@@ -334,6 +334,96 @@ fn renders_links_callouts_highlights_and_tasks_as_the_client_did() {
 }
 
 #[test]
+fn column_layouts_render_as_the_client_renders_them() {
+    let list = |json: &str| serde_json::from_str::<Vec<Value>>(json).unwrap();
+    let corpus = list(include_str!("markdown/columns_corpus.json"));
+    let client = list(include_str!("markdown/columns_client.json"));
+    assert_eq!(corpus.len(), client.len(), "fixtures are out of date");
+    for (case, client) in corpus.iter().zip(&client) {
+        assert_eq!(case["name"], client["name"], "fixtures are out of date");
+        let html = render_html(
+            case["source"].as_str().unwrap(),
+            &RenderOptions { link: &exists },
+        );
+        assert_eq!(
+            normalize(&html),
+            normalize(client["html"].as_str().unwrap()),
+            "{}",
+            case["name"]
+        );
+    }
+}
+
+#[test]
+fn a_layout_that_is_not_closed_renders_as_its_blocks() {
+    let html = render_html(
+        "%% col-start %%\n%% col-break:40 %%\nleft\n\n%% col-break %%\nright",
+        &RenderOptions::default(),
+    );
+    assert_eq!(normalize(&html), "<p>left</p><p>right</p>");
+}
+
+#[test]
+fn a_note_drawn_without_its_layouts_keeps_marker_lines_in_fenced_code() {
+    // A layout in an HTML comment cannot be drawn, so none of the note's are.
+    let html = render_html(
+        "<!--\n%% col-start %%\n%% col-break %%\nleft\n%% col-end %%\n-->\n\n%% col-break %%\n\n```\n%% col-break %%\n```",
+        &RenderOptions::default(),
+    );
+    assert!(!html.contains("note-column"), "{html}");
+    assert!(!html.contains("<p>"), "{html}");
+    assert!(html.contains("<code>%% col-break %%\n</code>"), "{html}");
+}
+
+#[test]
+fn a_note_cannot_write_a_layout_without_markers() {
+    let html = render_html(
+        "\u{e000}columns\u{e000}\n\n\u{e000}first 50\u{e000}\n\ntext\n\n\u{e000}end\u{e000}",
+        &RenderOptions::default(),
+    );
+    assert!(!html.contains("<div"), "{html}");
+    assert!(html.contains("text"), "{html}");
+
+    // Character references for the bracketing character, with a real layout
+    // hidden in a comment so that the number of marks still matches.
+    let hidden = "<!--\n%% col-start %%\n%% col-break %%\nleft\n%% col-end %%\n-->";
+    let forged = "&#xE000;end&#xE000;\n\n&#57344;end&#57344;\n\n&#xe000;end&#xe000;";
+    for source in [
+        forged.to_string(),
+        format!("{hidden}\n\n{forged}"),
+        format!("%% col-start %%\n%% col-break %%\nleft\n%% col-end %%\n\n{forged}"),
+    ] {
+        let html = render_html(&source, &RenderOptions::default());
+        assert_eq!(
+            html.matches("<div").count(),
+            html.matches("</div>").count(),
+            "{html}"
+        );
+    }
+}
+
+#[test]
+fn published_pages_keep_layouts_and_drop_what_else_a_marker_says() {
+    let source = "%% hidden %%\n%% col-start:SECRET words %%\nHEAD not shown\n\n```\nHEAD code\n```\n%% col-break:40,SECRET %%\nleft %% gone %%\n%% col-break: w:60 %%\nright\n%% col-end %%\n%% col-break:STRAY %%\n";
+    let snapshot = publish::snapshot(source);
+    assert_eq!(
+        snapshot,
+        "\n%% col-start: %%\n%% col-break:40, %%\nleft \n%% col-break: w:60 %%\nright\n%% col-end %%\n%% col-break: %%\n"
+    );
+    assert_eq!(
+        publish::without_column_markers(&snapshot),
+        "\nleft \nright\n"
+    );
+    let html = publish::render(&snapshot, |_| Target::Missing);
+    assert_eq!(
+        normalize(&html),
+        normalize(
+            r#"<div class="note-columns"><div class="note-column" data-width="40"><p>left</p></div><div class="note-column" data-width="60"><p>right</p></div></div>"#
+        )
+    );
+}
+
+#[test]
 fn render_leaves_out_frontmatter_scripts_and_unsafe_urls() {
     let html = render_html(
         "---\ntags: [a]\n---\n# Title\n<script>alert(1)</script>\n\n[x](javascript:alert(1)) <b>ok</b> <i onclick=\"x\">",

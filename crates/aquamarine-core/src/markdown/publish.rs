@@ -26,9 +26,17 @@ pub enum Target {
 
 /// The text kept when publishing: the note without comments outside kept
 /// code (`Publication.strip_comments`). Unlike [`super::parse`], a `%%` in
-/// the frontmatter opens a comment too.
+/// the frontmatter opens a comment too. A column layout keeps its marker
+/// lines and loses the lines before its first column, which are not shown.
 pub fn snapshot(source: &str) -> String {
-    settle(source.to_string(), true, Settle::Comments, Kept::Published).0
+    let text = settle(source.to_string(), true, Settle::Comments, Kept::Published).0;
+    super::columns::without_heads(&text)
+}
+
+/// The text without the marker lines of column layouts, for a summary of
+/// the note in plain text.
+pub fn without_column_markers(text: &str) -> String {
+    super::columns::without_markers(text)
 }
 
 /// The snapshot as visitors get it, still Markdown: no frontmatter, each

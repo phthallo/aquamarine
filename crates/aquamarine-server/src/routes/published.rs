@@ -422,7 +422,8 @@ fn meta_tags(p: &Publication, view: &Value) -> String {
 fn description(body: &str) -> String {
     static MARKUP: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"<[^>]+>|\]\([^)]*\)|[#*_`>\[\]!=|~-]").unwrap());
-    let plain = MARKUP.replace_all(body, " ");
+    let body = aquamarine_core::markdown::publish::without_column_markers(body);
+    let plain = MARKUP.replace_all(&body, " ");
     let squished = plain.split_whitespace().collect::<Vec<_>>().join(" ");
     if squished.chars().count() > 160 {
         format!("{}...", squished.chars().take(157).collect::<String>())
