@@ -450,7 +450,11 @@ fn writes_are_recorded(env: &Env) -> Outcome {
         "tasks_create",
         json!({ "title": "Repot the fig" }),
     )?)?;
-    if made["title"] != json!("Repot the fig") || made["status"] != json!("inbox") {
+    // The client's token name is the task's creator.
+    if made["title"] != json!("Repot the fig")
+        || made["status"] != json!("inbox")
+        || made["created_by"] != json!("Contract")
+    {
         return Err(format!("tasks_create answered {}", excerpt(&made)));
     }
     let id = made["id"].as_str().unwrap_or_default().to_string();

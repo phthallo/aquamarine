@@ -165,6 +165,8 @@ async fn run(
     tool: &Tool,
     args: &Map<String, Value>,
 ) -> Result<workspace::Reply, ApiError> {
+    // Only MCP clients pass their session; the app's own AI runs without one.
+    writes.author = session.map(|s| s.name().unwrap_or("MCP client").to_string());
     match &tool.extension {
         Some(declared) => {
             extension_tools::run(

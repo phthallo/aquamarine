@@ -58,7 +58,7 @@ pub(crate) const REF_LIMIT: usize = 20;
 pub(crate) const COLUMNS: &str = "id, project_id, parent_id, page_id, title, notes, status, priority, \
     duration_minutes, due_on, scheduled_at, recurrence, position, board_column, completed_at, \
     paused_at, created_at, updated_at, location, category, duration_before_focus, record_refs, \
-    source_anchor";
+    source_anchor, created_by";
 
 /// The workspace a request writes in, with what the task model reads from it.
 pub(crate) struct Ws {
@@ -108,6 +108,9 @@ pub(crate) struct Fields {
     pub(crate) record_refs: Vec<String>,
     /// The `HH:MM` stamp of the journal entry in `page_id` the task came from.
     pub(crate) source_anchor: Option<String>,
+    /// The name of the agent's token that made the task; kept as text, so
+    /// it outlives the token. Set once, on create.
+    pub(crate) created_by: Option<String>,
 }
 
 impl Default for Fields {
@@ -134,6 +137,7 @@ impl Default for Fields {
             duration_before_focus: None,
             record_refs: Vec::new(),
             source_anchor: None,
+            created_by: None,
         }
     }
 }
@@ -180,6 +184,7 @@ impl Stored {
                 duration_before_focus: row.try_get("duration_before_focus")?,
                 record_refs: row.try_get("record_refs")?,
                 source_anchor: row.try_get("source_anchor")?,
+                created_by: row.try_get("created_by")?,
             },
             duration_input: None,
             resizing_for_focus: false,
@@ -233,6 +238,7 @@ impl Stored {
             parent_id: id(f.parent_id),
             page_id: id(f.page_id),
             source_anchor: f.source_anchor.clone(),
+            created_by: f.created_by.clone(),
             completed_at: at(f.completed_at),
             paused_at: at(f.paused_at),
             position: f.position,
@@ -526,8 +532,8 @@ pub(crate) async fn insert(
         "INSERT INTO tasks (account_id, project_id, parent_id, page_id, title, notes, status, priority, \
          duration_minutes, due_on, scheduled_at, recurrence, position, board_column, completed_at, \
          paused_at, location, category, duration_before_focus, record_refs, source_anchor, \
-         created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $22) \
+         created_by, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $23) \
          RETURNING {COLUMNS}"
     ))
     .bind(ws.account_id)
@@ -551,6 +557,7 @@ pub(crate) async fn insert(
     .bind(f.duration_before_focus)
     .bind(&f.record_refs)
     .bind(&f.source_anchor)
+    .bind(&f.created_by)
     .bind(now)
     .fetch_one(&mut *conn)
     .await?;
@@ -976,6 +983,12 @@ async fn create(
     let mut changes = Changes::new(ws.account_id);
     let mut task = Stored::new();
     let tag_names = task.assign(&params, &mut tx, &ws).await?;
+    // The apps and extensions sign in with full or extension tokens; a
+    // token limited to some scopes or one workspace is an agent's.
+    let session = &ctx.session;
+    if !session.unrestricted() && session.extension_id().is_none() {
+        task.f.created_by = Some(session.name().unwrap_or("API client").to_string());
+    }
     let task = insert(&mut tx, &mut changes, &ws, task, tag_names).await?;
     let body = one(&mut tx, &ws, &task).await?;
     let events = changes.save(&mut tx).await?;

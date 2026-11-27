@@ -26,6 +26,9 @@ pub struct Task {
     /// The `HH:MM` stamp of the journal entry in `page_id` the task came from.
     #[serde(default)]
     pub source_anchor: Option<String>,
+    /// The name of the agent that made the task, when one did.
+    #[serde(default)]
+    pub created_by: Option<String>,
     pub completed_at: Option<String>,
     pub paused_at: Option<String>,
     pub position: i64,

@@ -11,6 +11,8 @@ export interface Task {
   page_id?: string | null;
   // The HH:MM stamp of the journal entry in page_id the task came from.
   source_anchor?: string | null;
+  // The name of the agent's token that made the task, when one did.
+  created_by?: string | null;
   tags: string[];
   notes?: string | null;
   location?: string | null;

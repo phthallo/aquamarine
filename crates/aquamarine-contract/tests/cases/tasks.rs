@@ -1,5 +1,5 @@
 //! /tasks, /captures and /parse.
-use aquamarine_contract::{Env, Outcome, Workspace};
+use aquamarine_contract::{Body, Env, Outcome, Workspace};
 use serde_json::{Value, json};
 
 use super::{Case, case, today};
@@ -8,6 +8,7 @@ pub const CASES: &[Case] = &[
     case("tasks/create", create),
     case("tasks/update", update),
     case("tasks/journal-source", journal_source),
+    case("tasks/agent-creator", agent_creator),
     case("tasks/pause-and-resume", pause_resume),
     case("tasks/complete-and-reopen", complete_reopen),
     case("tasks/unschedule", unschedule),
@@ -88,6 +89,43 @@ fn update(env: &Env) -> Outcome {
     resp.same("/title", json!("Call the bank today"))?;
     resp.same("/notes", json!("About the card"))?;
     resp.same("/category", json!("errand"))
+}
+
+/// A token limited to some scopes is an agent's, and the tasks it makes
+/// carry its name; the next task of a recurring one is the workspace's.
+fn agent_creator(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let device = ws.post(
+        "/settings/devices",
+        json!({ "name": "Raycast", "scopes": ["read:tasks", "write:tasks"] }),
+    )?;
+    let token = device.at("/token").as_str().ok_or("no token")?.to_string();
+    let body = json!({ "title": "Water the fig", "recurrence": "daily", "created_by": "Someone" });
+    let made = env.call(
+        "POST",
+        "/tasks",
+        Some(&token),
+        Some(&ws.account()),
+        Body::Json(&body),
+    )?;
+    made.status(201)?;
+    made.same("/created_by", json!("Raycast"))?;
+    let id = made.at("/id").as_str().unwrap_or_default().to_string();
+    ws.patch(
+        &format!("/tasks/{id}"),
+        json!({ "title": "Water the figs", "created_by": null }),
+    )?
+    .same("/created_by", json!("Raycast"))?;
+    ws.post(&format!("/tasks/{id}/complete"), json!({}))?
+        .status(200)?;
+    let next = ws.get("/tasks?status=inbox")?;
+    next.same("/0/title", json!("Water the figs"))?;
+    next.same("/0/created_by", json!(null))?;
+    ws.post(
+        "/tasks",
+        json!({ "title": "Mine", "created_by": "Someone" }),
+    )?
+    .same("/created_by", json!(null))
 }
 
 /// A task made from a journal entry keeps the entry's time; the time names

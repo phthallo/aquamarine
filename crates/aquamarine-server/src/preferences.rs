@@ -33,6 +33,7 @@ const HASHES: &[(&str, Option<&[&str]>)] = &[
             "to",
             "priority",
             "text",
+            "made_by",
         ]),
     ),
     ("layout", None),

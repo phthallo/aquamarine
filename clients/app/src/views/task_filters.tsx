@@ -14,13 +14,16 @@ export interface TaskFilter {
   to: string;
   priority: string;
   text: string;
+  // "agents": only tasks an agent's token made.
+  made_by: string;
 }
 
-export const EMPTY_FILTER: Readonly<TaskFilter> = Object.freeze({ status: "open", tag: "", project_id: "", from: "", to: "", priority: "", text: "" });
+export const EMPTY_FILTER: Readonly<TaskFilter> = Object.freeze({ status: "open", tag: "", project_id: "", from: "", to: "", priority: "", text: "", made_by: "" });
 
 const KEYS = Object.keys(EMPTY_FILTER) as (keyof TaskFilter)[];
 const STATUSES: [string, string][] = [["open", "Open"], ["all", "All"], ["inbox", "Inbox"], ["planned", "Planned"], ["done", "Done"]];
 const PRIORITIES: [string, string][] = [["", "Any priority"], ["1", "Low and up"], ["2", "Medium and up"], ["3", "High"]];
+const MADE_BY: [string, string][] = [["", "Made by anyone"], ["agents", "Made by agents"]];
 
 export function normalizeFilter(filter: unknown): TaskFilter {
   const out: TaskFilter = { ...EMPTY_FILTER };
@@ -48,6 +51,7 @@ export function filterTasks(tasks: Task[], filter: unknown, tz?: string) {
     if (f.tag && !(t.tags || []).includes(f.tag)) return false;
     if (f.project_id && t.project_id !== f.project_id) return false;
     if (priority && (t.priority || 0) < priority) return false;
+    if (f.made_by === "agents" && !t.created_by) return false;
     if (f.from || f.to) {
       const day = taskDay(t, tz);
       if (!day || (f.from && day < f.from) || (f.to && day > f.to)) return false;
@@ -83,6 +87,7 @@ export function FilterBar(props: { filter: unknown; projects?: Project[]; tags?:
       {select("tag", () => [["", "Any tag"], ...(props.tags || []).map((t): [string, string] => [t, `#${t}`])], "Tag")}
       {select("project_id", () => [["", "Any project"], ...(props.projects || []).map((p): [string, string] => [p.id, p.name])], "Project")}
       {select("priority", () => PRIORITIES, "Priority")}
+      {select("made_by", () => MADE_BY, "Made by")}
       <input type="date" aria-label="From" value={f().from} onChange={change("from")} />
       <input type="date" aria-label="To" value={f().to} onChange={change("to")} />
       <Show when={filterActive(f())}>

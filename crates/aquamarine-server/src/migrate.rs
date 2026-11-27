@@ -74,6 +74,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "20261127100000",
         include_str!("../migrations/20261127100000_add_source_anchor_to_tasks.sql"),
     ),
+    (
+        "20261127110000",
+        include_str!("../migrations/20261127110000_add_created_by_to_tasks.sql"),
+    ),
 ];
 
 /// Rails' last migration, the schema the baseline equals.

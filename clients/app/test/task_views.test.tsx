@@ -147,6 +147,12 @@ describe("rendering", () => {
     expect(renderTaskView("list", linked, { today }).querySelector(".chip.src")).toBeNull();
   });
 
+  it("names the agent that made a task", () => {
+    const made = [task({ id: "a", title: "From an agent", created_by: "Claude Code" }), task({ id: "b", title: "Mine" })];
+    const node = renderTaskView("kanban", made, { today });
+    expect([...node.querySelectorAll(".vcard")].map((card) => card.querySelector(".chip.agent")?.textContent ?? null)).toEqual(["Claude Code", null]);
+  });
+
   it("adds a task placed where the click was, in every view", () => {
     const added: Partial<Task>[] = [];
     const render = (view: string, extra: ViewOptions = {}) => renderTaskView(view, tasks, { today, projects, onAdd: (p) => added.push(p), ...extra });

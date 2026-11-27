@@ -235,6 +235,11 @@ impl Session {
         self.account_id
     }
 
+    /// The name the person gave the token, when it has one.
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref().filter(|n| !n.trim().is_empty())
+    }
+
     /// The extension a token was made for, whatever its kind.
     pub fn extension_id(&self) -> Option<&str> {
         self.extension_id.as_deref()

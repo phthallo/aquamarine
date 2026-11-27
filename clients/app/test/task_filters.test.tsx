@@ -10,7 +10,7 @@ const task = (over: Partial<Task> = {}): Task => ({ id: over.id || "t", title: "
 const tasks = [
   task({ id: "a", title: "Pay rent", due_on: "2026-11-01", priority: 3, tags: ["home"] }),
   task({ id: "b", title: "Write report", scheduled_at: "2026-11-05T09:30:00Z", project_id: "p1", tags: ["work"], notes: "quarterly numbers" }),
-  task({ id: "c", title: "Someday", priority: 1 }),
+  task({ id: "c", title: "Someday", priority: 1, created_by: "Claude Code" }),
   task({ id: "d", title: "Finished", status: "done", tags: ["home"] })
 ];
 const ids = (list: Task[]) => list.map((t) => t.id);
@@ -30,6 +30,7 @@ describe("filterTasks", () => {
     expect(ids(filterTasks(tasks, { priority: "3" }))).toEqual(["a"]);
     expect(ids(filterTasks(tasks, { from: "2026-11-02" }))).toEqual(["b"]);
     expect(ids(filterTasks(tasks, { from: "2026-11-01", to: "2026-11-01" }))).toEqual(["a"]);
+    expect(ids(filterTasks(tasks, { made_by: "agents" }))).toEqual(["c"]);
   });
 
   it("searches title, notes and tags", () => {

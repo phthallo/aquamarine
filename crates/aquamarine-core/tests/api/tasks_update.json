@@ -25,6 +25,7 @@
     "parent_id": null,
     "page_id": null,
     "source_anchor": null,
+    "created_by": null,
     "completed_at": null,
     "paused_at": null,
     "position": 0,
