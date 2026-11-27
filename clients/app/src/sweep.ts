@@ -9,6 +9,7 @@ import { aiSuggestionsOn, savedAutonomy } from "./suggest_setting";
 import { dismissedKeys } from "./suggest_decisions";
 import { fromStamp, localStamp } from "./screens/suggest_records";
 import { addDays } from "./calendar";
+import { wallClock } from "./zone";
 
 export interface SweepItem {
   // The note editor's key for the same suggestion, so a dismissal in
@@ -27,28 +28,37 @@ const AT_LEAST = 0.5;
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
-// The day to look through now, or null. From `hour` it is today; before it,
-// yesterday, when that day was not looked through.
-export function sweepDay(now: Date, today: string, hour: string, swept: string): string | null {
+// The day to look through now and the stamp of the last entry in it already
+// looked through, or null. From `hour`, in the workspace's zone `tz`, it is
+// today; before it, yesterday. `swept`: "YYYY-MM-DD HH:MM[:SS]", the last
+// entry swept.
+export function sweepDay(now: Date, today: string, hour: string, swept: string, tz?: string): { day: string; after: string | null } | null {
   if (!/^\d{2}:\d{2}$/.test(hour)) return null;
-  if (`${pad(now.getHours())}:${pad(now.getMinutes())}` >= hour) return swept >= today ? null : today;
-  const yesterday = addDays(today, -1);
-  return swept >= yesterday ? null : yesterday;
+  const clock = wallClock(now, tz);
+  const day = `${pad(clock.hour)}:${pad(clock.minute)}` >= hour ? today : addDays(today, -1);
+  const [sweptDay = "", after = null] = swept.split(" ");
+  if (sweptDay > day) return null;
+  return { day, after: sweptDay === day ? after : null };
 }
 
-// The tasks the day's journal mentions that are not tasks yet, or null when
-// this device could not look, so another device still can. Nothing is sent
-// unless AI suggestions are on for notes, with the opt-in for an encrypted
-// workspace sent along.
-export async function journalSweep(store: Store, day: string): Promise<SweepItem[] | null> {
+// The tasks the day's journal mentions after the entry stamped `after` that
+// are not tasks yet, with the last entry's stamp; or null when this device
+// could not look, so another device still can. Nothing is sent unless AI
+// suggestions are on for notes, with the opt-in for an encrypted workspace
+// sent along.
+export async function journalSweep(store: Store, day: string, after: string | null): Promise<{ items: SweepItem[]; through: string | null } | null> {
   const page = store.pageByTitle(day);
   if (!page || page.template || isLocal(page.id)) return null;
   const allowed = await aiSuggestionsOn(store);
   if (!allowed.on || savedAutonomy(store).task === "off") return null;
   const body = page.body ?? (await store.loadPage(page.id)).body ?? "";
   const linked = new Set([...store.tasks.values()].filter((t) => t.page_id === page.id).map((t) => t.source_anchor));
-  const entries = journalEntries(body).filter((e) => !linked.has(e.anchor) && e.text.length <= MAX_CHARS);
-  if (!entries.length) return [];
+  // Stamps are zero-padded, so they sort as text.
+  const later = journalEntries(body).filter((e) => after == null || e.anchor > after);
+  // An entry edited by hand can sit out of order.
+  const through = later.map((e) => e.anchor).sort().at(-1) ?? null;
+  const entries = later.filter((e) => !linked.has(e.anchor) && e.text.length <= MAX_CHARS);
+  if (!entries.length) return { items: [], through };
   const dismissed = dismissedKeys(await store.api.suggestionDecisions(page.id).catch(() => []));
   // Titles of an encrypted workspace's tasks stay on the device.
   const candidates = allowed.sealed ? [] : [...store.tasks.values()]
@@ -78,7 +88,7 @@ export async function journalSweep(store: Store, day: string): Promise<SweepItem
       items.push({ key, pageId: page.id, anchor: entry.anchor, quote, title: s.fields.title!, due_on: s.fields.due_on || null, scheduled_at: s.fields.scheduled_at || null });
     }
   }
-  return items;
+  return { items, through };
 }
 
 function wanted(s: AiSuggestion) {

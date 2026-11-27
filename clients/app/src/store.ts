@@ -1181,6 +1181,7 @@ export class Store extends EventTarget {
       if ("ids" in entry) entry.ids = entry.ids.map((i) => (i === local ? id : i));
       if ("task_id" in entry && entry.task_id === local) entry.task_id = id;
       if ("parent_id" in entry && entry.parent_id === local) entry.parent_id = id;
+      if (entry.kind === "capture" && entry.from?.pageId === local) entry.from.pageId = id;
       if ("attrs" in entry) {
         if (entry.attrs.parent_id === local) entry.attrs.parent_id = id;
         if (entry.attrs.project_id === local) entry.attrs.project_id = id;

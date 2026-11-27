@@ -1872,6 +1872,10 @@ fn capture_links_entry(env: &Env) -> Outcome {
             create("call_a", "Call mum"),
             done.clone(),
             create("call_b", "Buy milk"),
+            done.clone(),
+            create("call_c", "Feed the cat"),
+            done.clone(),
+            create("call_d", "Post the card"),
             done,
         ]
         .into_iter()
@@ -1887,29 +1891,40 @@ fn capture_links_entry(env: &Env) -> Outcome {
             "/ai/providers",
             json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3997/v1", "model": "llama3" }),
         )?;
-        let context = |anchor: &str| json!({ "capture": true, "journal_page_id": day, "journal_anchor": anchor });
+        let context = |page: &str, anchor: &str| json!({ "capture": true, "journal_page_id": page, "journal_anchor": anchor });
         let started = ws.post(
             "/ai/runs",
-            json!({ "prompt": "should call mum", "context": context("09:05") }),
+            json!({ "prompt": "should call mum", "context": context(&day, "09:05") }),
         )?;
         let run = aquamarine_contract::id_of(&started.body)?;
         let first = finished(&ws, &run)?;
         first.same("/actions/0/status", json!("applied"))?;
-        let reply = ws.post(
-            "/ai/runs",
-            json!({ "prompt": "out of milk", "conversation_id": run, "context": context("10:30") }),
-        )?;
-        let reply = aquamarine_contract::id_of(&reply.body)?;
-        let second = finished(&ws, &reply)?;
-        for (resp, anchor) in [(&first, "09:05"), (&second, "10:30")] {
+        let mut linked = vec![(first, json!(day), json!("09:05"))];
+        // A stamp or note the task cannot link to is dropped, and the task
+        // is still made.
+        let unknown = Uuid::new_v4().to_string();
+        for (prompt, page, anchor, want_page, want_anchor) in [
+            ("out of milk", day.as_str(), "10:30", json!(day), json!("10:30")),
+            ("cat is hungry", day.as_str(), "10:3", json!(day), Value::Null),
+            ("card for gran", unknown.as_str(), "11:00", Value::Null, Value::Null),
+        ] {
+            let reply = ws.post(
+                "/ai/runs",
+                json!({ "prompt": prompt, "conversation_id": run, "context": context(page, anchor) }),
+            )?;
+            let reply = aquamarine_contract::id_of(&reply.body)?;
+            linked.push((finished(&ws, &reply)?, want_page, want_anchor));
+        }
+        for (resp, page, anchor) in linked {
+            resp.same("/actions/0/status", json!("applied"))?;
             let task = resp
                 .at("/actions/0/result/id")
                 .as_str()
                 .unwrap_or_default()
                 .to_string();
             let task = ws.get(&format!("/tasks/{task}"))?;
-            task.same("/page_id", json!(day))?;
-            task.same("/source_anchor", json!(anchor))?;
+            task.same("/page_id", page)?;
+            task.same("/source_anchor", anchor)?;
         }
         Ok(())
     })();

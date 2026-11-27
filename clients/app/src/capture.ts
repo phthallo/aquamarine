@@ -59,40 +59,61 @@ export class CaptureChat {
     this.found = [];
     this.foundDay = null;
     this.sweeping = null;
+    this.sweptTo = null;
   }
 
-  // Run when the chat opens: once per day, from the hour the workspace
-  // chose, or the next morning when that was missed. The day is saved as
-  // swept for every device once the model has answered.
+  // Run when the chat opens, from the hour the workspace chose, or the next
+  // morning for the day before: looks through the entries after the last
+  // one swept. That entry is saved for every device once nothing found is
+  // left to add or dismiss, so a reload before then finds the same tasks.
   async sweep() {
     const store = this.store;
     const today = store.today?.date;
     if (!today || !store.aiEnabled || store.offline) return;
     const { journalSweep, sweepDay } = await sweeper();
-    const day = sweepDay(new Date(), today, store.pref("journal_sweep"), store.pref("journal_swept_on"));
-    if (!day || this.sweeping === day) return;
-    this.sweeping = day;
+    const from = sweepDay(new Date(), today, store.pref("journal_sweep"), store.pref("journal_swept_on"), store.pref("timezone") || undefined);
+    if (!from || (this.foundDay === from.day && this.found.some((f) => !f.added))) return;
+    const attempt = `${from.day} ${from.after}`;
+    if (this.sweeping === attempt) return;
+    this.sweeping = attempt;
     const generation = store.generation;
-    let items: SweepItem[] | null;
+    let swept: Awaited<ReturnType<typeof journalSweep>>;
     try {
-      items = await journalSweep(store, day);
+      swept = await journalSweep(store, from.day, from.after);
     } catch {
       // Tried again the next time the chat opens in a new session.
       return;
     }
-    if (!items || store.stale(generation)) return;
-    this.found = items.map((item) => ({ ...item, added: null }));
-    this.foundDay = day;
+    if (!swept || store.stale(generation)) return;
+    this.sweeping = null;
+    this.found = swept.items.map((item) => ({ ...item, added: null }));
+    this.foundDay = from.day;
+    this.sweptTo = swept.through && `${from.day} ${swept.through}`;
     store.changed();
-    await store.updatePreferences({ journal_swept_on: day });
+    await this.settleFound();
   }
 
   async addFound(key: string) {
     const item = this.found.find((f) => f.key === key);
-    if (!item || item.added) return;
-    const task = await this.store.createTask((await sweeper()).sweepTask(item));
-    this.putFound(key, { added: task.id });
+    if (!item || item.added || this.adding.has(key)) return;
+    this.adding.add(key);
+    try {
+      const task = await this.store.createTask((await sweeper()).sweepTask(item));
+      this.putFound(key, { added: task.id });
+    } finally {
+      this.adding.delete(key);
+    }
+    await this.settleFound();
   }
+  private adding = new Set<string>();
+
+  private async settleFound() {
+    if (!this.sweptTo || this.found.some((f) => !f.added)) return;
+    const swept = this.sweptTo;
+    this.sweptTo = null;
+    await this.store.updatePreferences({ journal_swept_on: swept });
+  }
+  private sweptTo: string | null = null;
 
   // Undo deletes the task; either way the suggestion is dismissed, so the
   // sweep and the note's own suggestions stop offering it.
@@ -108,6 +129,7 @@ export class CaptureChat {
     recordDecision(this.store, item.pageId, "task", "dismissed", { key: item.key, text: item.quote.slice(0, 500) });
     this.found = this.found.filter((f) => f.key !== key);
     this.store.changed();
+    await this.settleFound();
   }
 
   private putFound(key: string, patch: Partial<SweepFound>) {
@@ -157,7 +179,12 @@ export class CaptureChat {
       return this.update(message);
     }
     const text = message.text;
-    const journal = from ? { journal_page_id: from.pageId, ...(from.anchor && { journal_anchor: from.anchor }) } : {};
+    // The run links tasks by the note's server id, which a note made on
+    // this device has once its create is sent.
+    if (from && isLocal(store.serverId(from.pageId))) await store.flush();
+    if (store.stale(generation)) return;
+    const page = from && store.serverId(from.pageId);
+    const journal = page && !isLocal(page) ? { journal_page_id: page, ...(from.anchor && { journal_anchor: from.anchor }) } : {};
     try {
       let run = await store.api.aiRun(text, { capture: true, screen: "capture", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...journal }, this.conversation);
       this.conversation = run.conversation_id;
@@ -187,12 +214,12 @@ export class CaptureChat {
       return;
     }
     await this.store.updatePage(message.pageId, { body: next });
-    // Tasks the run made would otherwise link to an entry that is gone.
-    for (const made of message.run?.actions ?? []) {
-      const action = this.store.ai.latest(made);
-      const id = action.result?.id;
-      if (action.tool === "tasks_create" && action.status === "applied" && id && action.arguments.page_id === message.pageId) {
-        await this.store.updateTask(id, { page_id: null, source_anchor: null });
+    // Tasks made from the entry would otherwise link to one that is gone.
+    const page = this.store.serverId(message.pageId);
+    const anchor = entryAnchor(message.written);
+    for (const task of [...this.store.tasks.values()]) {
+      if (anchor && task.source_anchor === anchor && task.page_id && this.store.serverId(task.page_id) === page) {
+        await this.store.updateTask(task.id, { page_id: null, source_anchor: null });
       }
     }
     message.written = null;
@@ -204,7 +231,7 @@ export class CaptureChat {
       const page = await this.store.dailyPage();
       const body = await this.body(page.id);
       if (body == null) throw new Error("Today's note couldn't be opened.");
-      const entry = journalEntry(new Date(), message.text);
+      const entry = journalEntry(new Date(), message.text, body);
       await this.store.updatePage(page.id, { body: withJournalEntry(body, entry) });
       message.pageId = page.id;
       message.written = entry;

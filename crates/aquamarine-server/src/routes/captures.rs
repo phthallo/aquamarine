@@ -443,10 +443,7 @@ async fn create(
         Some(page) => {
             let mut conn = state.pool.acquire().await?;
             let page = super::projects::page_of(&mut conn, ws.account_id, page).await?;
-            let anchor = params
-                .get("source_anchor")
-                .filter(|v| params::present(v))
-                .map(params::to_s);
+            let anchor = params.get("source_anchor").and_then(tasks::anchor_param);
             Some((page, anchor))
         }
         None => None,

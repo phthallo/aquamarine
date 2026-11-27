@@ -19,6 +19,7 @@ use super::agent::{self, SELECTION_LIMIT};
 use super::{actions, blocks, providers, require_ai_enabled};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
+use crate::routes::tasks;
 use crate::{ApiError, AppState, time};
 
 pub struct RunsController;
@@ -295,6 +296,44 @@ fn permitted(context: Option<&Value>) -> Map<String, Value> {
     kept
 }
 
+/// Drops a journal entry the run's tasks could not link to: a page that is
+/// not the workspace's, or an anchor that is not a stamp. The run goes on
+/// without it, so its tasks are still made.
+async fn journal_entry(
+    conn: &mut PgConnection,
+    account: Uuid,
+    context: &mut Map<String, Value>,
+) -> Result<(), ApiError> {
+    let page = context
+        .get("journal_page_id")
+        .and_then(|p| Uuid::parse_str(&params::to_s(p)).ok());
+    let known = match page {
+        Some(page) => {
+            sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pages WHERE account_id = $1 AND id = $2)",
+            )
+            .bind(account)
+            .bind(page)
+            .fetch_one(&mut *conn)
+            .await?
+        }
+        None => false,
+    };
+    let anchor = context
+        .get("journal_anchor")
+        .and_then(tasks::anchor_param)
+        .filter(|a| tasks::valid_anchor(a));
+    context.remove("journal_page_id");
+    context.remove("journal_anchor");
+    if known && let Some(page) = page {
+        context.insert("journal_page_id".into(), json!(page.to_string()));
+        if let Some(anchor) = anchor {
+            context.insert("journal_anchor".into(), json!(anchor));
+        }
+    }
+    Ok(())
+}
+
 fn refused(message: &str) -> Response {
     (StatusCode::CONFLICT, Json(json!({ "error": message }))).into_response()
 }
@@ -360,6 +399,7 @@ async fn create(
     context.retain(|key, _| {
         CONTEXT_SCALARS.contains(&key.as_str()) || CONTEXT_LISTS.contains(&key.as_str())
     });
+    journal_entry(&mut tx, ctx.account.id, &mut context).await?;
     if let Some(selection) = context.get("selection") {
         let cut: String = params::to_s(selection)
             .chars()

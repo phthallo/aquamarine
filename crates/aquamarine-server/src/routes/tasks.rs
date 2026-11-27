@@ -297,7 +297,7 @@ impl Stored {
             errors.push("Board column is not included in the list".to_string());
         }
         if f.source_anchor.as_deref().is_some_and(|a| !valid_anchor(a)) {
-            errors.push("Source anchor must be a time as HH:MM".to_string());
+            errors.push("Source anchor must be a time as HH:MM or HH:MM:SS".to_string());
         }
         if errors.is_empty() {
             Ok(())
@@ -377,8 +377,10 @@ impl Stored {
             f.page_id = id;
         }
         if let Some(v) = params.scalar("source_anchor") {
-            f.source_anchor =
-                params::present(v).then(|| params::strip(&params::to_s(v)).to_string());
+            f.source_anchor = anchor_param(v);
+        }
+        if f.page_id.is_none() {
+            f.source_anchor = None;
         }
         if let Some(v) = params.scalar("priority") {
             f.priority = params::integer(v);
@@ -464,14 +466,23 @@ pub(crate) fn valid_record_id(text: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-/// `HH:MM`, the stamp the capture chat writes before a journal entry.
-fn valid_anchor(text: &str) -> bool {
+/// A sent `source_anchor`, stripped; blank is none.
+pub(crate) fn anchor_param(value: &Value) -> Option<String> {
+    params::present(value).then(|| params::strip(&params::to_s(value)).to_string())
+}
+
+/// `HH:MM`, the stamp the capture chat writes before a journal entry, or
+/// `HH:MM:SS` for a second entry in the same minute.
+pub(crate) fn valid_anchor(text: &str) -> bool {
     let b = text.as_bytes();
-    b.len() == 5
+    let part = |at: usize, max: &str| {
+        b[at..at + 2].iter().all(u8::is_ascii_digit) && &text[at..at + 2] < max
+    };
+    matches!(b.len(), 5 | 8)
         && b[2] == b':'
-        && b[..2].iter().chain(&b[3..]).all(u8::is_ascii_digit)
-        && &text[..2] < "24"
-        && &text[3..] < "60"
+        && part(0, "24")
+        && part(3, "60")
+        && (b.len() == 5 || (b[5] == b':' && part(6, "60")))
 }
 
 /// A uuid column's cast: anything that is not one is nil.
@@ -983,12 +994,7 @@ async fn create(
     let mut changes = Changes::new(ws.account_id);
     let mut task = Stored::new();
     let tag_names = task.assign(&params, &mut tx, &ws).await?;
-    // The apps and extensions sign in with full or extension tokens; a
-    // token limited to some scopes or one workspace is an agent's.
-    let session = &ctx.session;
-    if !session.unrestricted() && session.extension_id().is_none() {
-        task.f.created_by = Some(session.name().unwrap_or("API client").to_string());
-    }
+    task.f.created_by = ctx.session.agent_name("API client").map(str::to_string);
     let task = insert(&mut tx, &mut changes, &ws, task, tag_names).await?;
     let body = one(&mut tx, &ws, &task).await?;
     let events = changes.save(&mut tx).await?;

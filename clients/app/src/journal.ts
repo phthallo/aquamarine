@@ -5,15 +5,23 @@
 const SECTION = /^##\s+journal\s*$/i;
 const HEADING = /^#{1,2}\s/;
 
-// The user's words as written, after the time they were sent.
-export function journalEntry(at: Date, text: string): string {
-  const time = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+const pad = (n: number) => String(n).padStart(2, "0");
+
+// The user's words as written, after the time they were sent. Tasks link to
+// an entry by its stamp, so one in a minute `body` already has gets the
+// seconds too, moved on until the stamp is free.
+export function journalEntry(at: Date, text: string, body = ""): string {
+  const minute = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
+  const used = new Set(journalEntries(body).map((e) => e.anchor));
+  let time = minute;
+  for (let s = at.getSeconds(); used.has(time) && s < 60; s++) time = `${minute}:${pad(s)}`;
   return `**${time}** ${text.trim()}`;
 }
 
-const STAMP = /^\*\*(\d{2}:\d{2})\*\*\s/;
+const STAMP = /^\*\*(\d{2}:\d{2}(?::\d{2})?)\*\*\s/;
 
-// The HH:MM stamp an entry starts with, which tasks made from it keep.
+// The HH:MM or HH:MM:SS stamp an entry starts with, which tasks made from
+// it keep.
 export function entryAnchor(entry: string): string | null {
   return entry.match(STAMP)?.[1] ?? null;
 }

@@ -88,7 +88,7 @@ pub(super) fn tools() -> Vec<Tool> {
         "duration_minutes": { "type": "integer" },
         "project_id": id,
         "page_id": id,
-        "source_anchor": { "type": "string", "description": "HH:MM of the journal entry in page_id the task came from" },
+        "source_anchor": { "type": "string", "description": "HH:MM or HH:MM:SS stamp of the journal entry in page_id the task came from" },
         "parent_id": id,
         "tags": tags,
         "record_refs": record_refs,

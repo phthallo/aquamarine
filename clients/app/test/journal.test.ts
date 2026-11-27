@@ -8,6 +8,16 @@ describe("journal entries in the daily note", () => {
     expect(journalEntry(new Date(2026, 10, 21, 9, 5), "  saw sam at the park \n")).toBe(E);
   });
 
+  // Tasks link to an entry by its stamp, so no two entries share one.
+  it.each([
+    ["a free minute", "## Journal\n\n**09:04** coffee\n", "**09:05** rain"],
+    ["a minute in use", `## Journal\n\n${E}\n`, "**09:05:07** rain"],
+    ["its second in use too", `## Journal\n\n${E}\n\n**09:05:07** wind\n`, "**09:05:08** rain"],
+    ["the minute only outside the section", `## Plan\n\n${E}\n\n## Journal\n`, "**09:05** rain"],
+  ])("stamps an entry in %s", (_, body, expected) => {
+    expect(journalEntry(new Date(2026, 10, 21, 9, 5, 7), "rain", body)).toBe(expected);
+  });
+
   it.each([
     ["an empty note", "", `## Journal\n\n${E}\n`],
     ["a note without the section", "# 2026-11-21\n\nplans\n", `# 2026-11-21\n\nplans\n\n## Journal\n\n${E}\n`],
@@ -50,6 +60,8 @@ describe("journal entries in the daily note", () => {
   it.each([
     [E, "09:05"],
     ["**23:59** late\nsecond line", "23:59"],
+    ["**09:05:07** same minute", "09:05:07"],
+    ["**09:05:7** one-digit second", null],
     [journalEntry(new Date(2026, 10, 21, 0, 0), "midnight"), "00:00"],
     ["**9:05** one digit", null],
     ["09:05 not bold", null],

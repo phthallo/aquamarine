@@ -87,7 +87,7 @@ fn defaults() -> [(&'static str, Value); 38] {
         ("theme_style", json!("")),
         ("themes", json!({})),
         // The hour the capture chat starts listing tasks the day's journal
-        // mentions, and the last day it listed them for.
+        // mentions, and the last entry it listed them for.
         ("journal_sweep", json!("18:00")),
         ("journal_swept_on", json!("")),
     ]
@@ -232,7 +232,11 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
         }
     }
     let swept = text("journal_swept_on");
-    if !swept.is_empty() && chrono::NaiveDate::parse_from_str(&swept, "%Y-%m-%d").is_err() {
+    let entry = swept.split_once(' ').is_some_and(|(day, anchor)| {
+        chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").is_ok()
+            && crate::routes::tasks::valid_anchor(anchor)
+    });
+    if !swept.is_empty() && !entry {
         add("journal_swept_on", "is invalid");
     }
     for (key, min, max) in [

@@ -136,11 +136,22 @@ fn journal_source(env: &Env) -> Outcome {
     let other = ws.create("/pages", json!({ "title": "Ideas" }))?;
     let made = ws.post(
         "/captures",
-        json!({ "text": "Call mum", "page_id": day, "source_anchor": "09:05" }),
+        json!({ "text": "Call mum", "page_id": day, "source_anchor": " 09:05 " }),
     )?;
     made.status(201)?;
     made.same("/tasks/0/page_id", json!(day))?;
     made.same("/tasks/0/source_anchor", json!("09:05"))?;
+    // Another workspace's note is not found, and nothing is made.
+    let stranger = env.workspace()?;
+    let theirs = stranger.create("/pages", json!({ "title": "2026-11-21" }))?;
+    ws.post(
+        "/captures",
+        json!({ "text": "Steal", "page_id": theirs, "source_anchor": "09:05" }),
+    )?
+    .status(404)?;
+    if ws.get("/tasks?status=inbox")?.pluck("", "title") != vec![json!("Call mum")] {
+        return Err("a refused capture made a task".into());
+    }
     let id = made
         .at("/tasks/0/id")
         .as_str()
@@ -151,12 +162,19 @@ fn journal_source(env: &Env) -> Outcome {
         .same("/source_anchor", json!("09:05"))?;
     ws.patch(&path, json!({ "page_id": other }))?
         .same("/source_anchor", Value::Null)?;
-    for bad in ["9:05", "24:00", "12:60", "ab:cd", "0905"] {
+    // A second entry in the same minute is stamped with its seconds.
+    ws.patch(&path, json!({ "page_id": day, "source_anchor": "09:05:12" }))?
+        .same("/source_anchor", json!("09:05:12"))?;
+    ws.patch(&path, json!({ "page_id": null, "source_anchor": "09:05" }))?
+        .same("/source_anchor", Value::Null)?;
+    for bad in [
+        "9:05", "24:00", "12:60", "ab:cd", "0905", "09:05:60", "09:05:1", "09:05-2",
+    ] {
         ws.post(
             "/tasks",
             json!({ "title": "Bad", "page_id": day, "source_anchor": bad }),
         )?
-        .refused(422, "Source anchor must be a time as HH:MM")?;
+        .refused(422, "Source anchor must be a time as HH:MM or HH:MM:SS")?;
     }
     Ok(())
 }

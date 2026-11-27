@@ -104,12 +104,15 @@ fn me_update(env: &Env) -> Outcome {
         .status(422)?;
     ws.patch(
         "/me",
-        json!({ "preferences": { "journal_sweep": "19:00", "journal_swept_on": "2026-11-03" } }),
+        json!({ "preferences": { "journal_sweep": "19:00", "journal_swept_on": "2026-11-03 17:10:05" } }),
     )?
-    .same("/account/preferences/journal_swept_on", json!("2026-11-03"))?;
+    .same(
+        "/account/preferences/journal_swept_on",
+        json!("2026-11-03 17:10:05"),
+    )?;
     ws.patch(
         "/me",
-        json!({ "preferences": { "journal_sweep": "18:30", "journal_swept_on": "yesterday" } }),
+        json!({ "preferences": { "journal_sweep": "18:30", "journal_swept_on": "2026-11-03" } }),
     )?
     .refused(
         422,

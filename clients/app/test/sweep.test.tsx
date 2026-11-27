@@ -25,15 +25,17 @@ afterEach(() => {
 describe("sweepDay", () => {
   const at = (time: string) => new Date(`2026-11-03T${time}:00`);
   it.each([
-    ["after the hour, not swept", "18:30", "18:00", "", "2026-11-03"],
-    ["at the hour exactly", "18:00", "18:00", "2026-11-01", "2026-11-03"],
-    ["after the hour, already swept today", "19:00", "18:00", "2026-11-03", null],
-    ["before the hour, yesterday missed", "08:00", "18:00", "2026-11-01", "2026-11-02"],
-    ["before the hour, never swept", "08:00", "18:00", "", "2026-11-02"],
-    ["before the hour, yesterday swept", "08:00", "18:00", "2026-11-02", null],
-    ["turned off", "23:00", "off", "", null]
-  ])("%s", (_name, now, hour, swept, day) => {
-    expect(sweepDay(at(now), "2026-11-03", hour, swept)).toBe(day);
+    ["after the hour, not swept", at("18:30"), "18:00", "", undefined, { day: "2026-11-03", after: null }],
+    ["at the hour exactly", at("18:00"), "18:00", "2026-11-01 20:00", undefined, { day: "2026-11-03", after: null }],
+    ["after the hour, swept today up to an entry", at("19:00"), "18:00", "2026-11-03 17:10", undefined, { day: "2026-11-03", after: "17:10" }],
+    ["before the hour, yesterday missed", at("08:00"), "18:00", "2026-11-01 21:00", undefined, { day: "2026-11-02", after: null }],
+    ["before the hour, never swept", at("08:00"), "18:00", "", undefined, { day: "2026-11-02", after: null }],
+    ["before the hour, yesterday swept up to an entry", at("08:00"), "18:00", "2026-11-02 22:15:04", undefined, { day: "2026-11-02", after: "22:15:04" }],
+    ["before the hour, today swept already", at("08:00"), "18:00", "2026-11-03 07:00", undefined, null],
+    ["the hour read in the workspace's zone", new Date("2026-11-03T18:30:00Z"), "18:00", "", "America/New_York", { day: "2026-11-02", after: null }],
+    ["turned off", at("23:00"), "off", "", undefined, null]
+  ])("%s", (_name, now, hour, swept, tz, want) => {
+    expect(sweepDay(now, "2026-11-03", hour, swept, tz)).toEqual(want);
   });
 });
 
@@ -44,7 +46,8 @@ describe("journalEntries", () => {
     ["the AI's note left out", "## Journal\n\n**09:05** Email the plumber\n\n> AI: added a task\n\n**10:30** Call Sam\n", [["09:05", "Email the plumber"], ["10:30", "Call Sam"]]],
     ["other sections left out", "## Plan\n\n**08:00** not journal\n\n## Journal\n\n**09:05** Email the plumber\n\n## Notes\n\n**11:00** also not\n", [["09:05", "Email the plumber"]]],
     ["no Journal section", "Just notes\n", []],
-    ["an empty stamp", "## Journal\n\n**09:05**\n", []]
+    ["an empty stamp", "## Journal\n\n**09:05**\n", []],
+    ["two in one minute", "## Journal\n\n**09:05** Email the plumber\n\n**09:05:40** Call Sam\n", [["09:05", "Email the plumber"], ["09:05:40", "Call Sam"]]]
   ])("%s", (_name, body, want) => {
     expect(journalEntries(body).map((e) => [e.anchor, e.text])).toEqual(want);
   });
@@ -86,34 +89,53 @@ async function openChat(store: Store) {
 }
 
 describe("journal sweep in the capture chat", () => {
-  it("lists tasks the journal mentions once, and Undo deletes the task and dismisses it", async () => {
+  it("lists tasks the journal mentions until each is added or dismissed, then only later entries", async () => {
     const { server, asked, fetch } = sweepServer();
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
-    await store.refresh();
-    await openChat(store);
-
-    const chip = await vi.waitFor(() => {
-      const found = [...document.querySelectorAll<HTMLElement>(".capture-found .chip")];
-      expect(found.map((c) => c.textContent)).toEqual(["Email the plumber"]);
-      return found[0];
-    });
-    // The linked entry is not sent; the swept day is saved for every device.
+    const signedIn = () => memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const first = new Store(signedIn(), { fetch });
+    await first.refresh();
+    await openChat(first);
+    const chips = () => [...document.querySelectorAll<HTMLElement>(".capture-found .chip")];
+    await vi.waitFor(() => expect(chips().map((c) => c.textContent)).toEqual(["Email the plumber"]));
+    // The linked entry is not sent.
     expect(asked.map((r) => r.paragraphs.map((p) => p.text))).toEqual([["Need to email the plumber about the leak.", "Should renew my passport before March."]]);
     expect(asked[0].anchor_date).toBe("2026-11-03");
-    await vi.waitFor(() => expect(server.me.account.preferences.journal_swept_on).toBe("2026-11-03"));
 
+    // Nothing is saved as swept while a task waits, so a reload offers it again.
+    expect(server.me.account.preferences.journal_swept_on).toBe("");
+    cleanup();
+    first.stop();
+    const store = new Store(signedIn(), { fetch });
+    await store.refresh();
+    await openChat(store);
+    const chip = await vi.waitFor(() => {
+      expect(chips().map((c) => c.textContent)).toEqual(["Email the plumber"]);
+      return chips()[0];
+    });
+
+    // A double click adds it once; with nothing left to decide, the day is
+    // saved as swept up to its last entry, for every device.
     fireEvent.click(chip);
-    await vi.waitFor(() => expect(server.state.tasks.find((t: any) => t.title === "Email the plumber")).toMatchObject({ page_id: "p1", source_anchor: "09:05" }));
+    fireEvent.click(chip);
+    await vi.waitFor(() => expect(server.me.account.preferences.journal_swept_on).toBe("2026-11-03 17:10"));
+    await store.flush();
+    expect(server.state.tasks.filter((t: any) => t.title === "Email the plumber")).toMatchObject([{ page_id: "p1", source_anchor: "09:05" }]);
     fireEvent.click([...document.querySelectorAll<HTMLElement>(".capture-found .link")].find((b) => b.textContent === "Undo")!);
     await vi.waitFor(() => expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Book the vet"]));
     await vi.waitFor(() => expect(server.state.decisions.map((d: any) => d.data?.key)).toContain("ai|task|email the plumber"));
     expect(document.querySelector(".capture-found")).toBeNull();
 
-    // Opening the chat again the same day sends nothing.
+    // Opening the chat again sends nothing until an entry is written later.
     cleanup();
     await openChat(store);
     await new Promise((r) => setTimeout(r, 30));
-    expect(asked).toHaveLength(1);
+    expect(asked).toHaveLength(2);
+    await store.updatePage("p1", { body: `${store.pages.get("p1")!.body}\n**19:00** Must ring the dentist.\n` });
+    cleanup();
+    await openChat(store);
+    await vi.waitFor(() => expect(asked).toHaveLength(3));
+    expect(asked[2].paragraphs.map((p) => p.text)).toEqual(["Must ring the dentist."]);
+    await vi.waitFor(() => expect(server.me.account.preferences.journal_swept_on).toBe("2026-11-03 19:00"));
     store.stop();
   });
 
@@ -137,7 +159,7 @@ describe("journal sweep in the capture chat", () => {
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
     await store.refresh();
     await openChat(store);
-    await vi.waitFor(() => expect(server.me.account.preferences.journal_swept_on).toBe("2026-11-03"));
+    await vi.waitFor(() => expect(server.me.account.preferences.journal_swept_on).toBe("2026-11-03 17:00"));
     expect(asked.map((r) => r.paragraphs.length)).toEqual([8, 2]);
     store.stop();
   });
@@ -151,6 +173,38 @@ describe("journal sweep in the capture chat", () => {
     await vi.waitFor(() => expect(asked).toHaveLength(1));
     expect(asked[0]).toMatchObject({ allow_sealed: true });
     expect(asked[0].candidates).toBeUndefined();
+    store.stop();
+  });
+});
+
+describe("tasks typed in the capture chat without the AI", () => {
+  it("links a task typed offline to the daily note made on this device", async () => {
+    const server = fakeServer({ today: "2026-11-03" });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    server.state.down = true;
+    await store.captureChat.send("- [ ] call the plumber");
+    await store.flush();
+    server.state.down = false;
+    await store.flush();
+    const note = server.state.pages.find((p: any) => p.title === "2026-11-03");
+    const stamp = note.body.match(/\*\*(\d{2}:\d{2})\*\* - \[ \] call the plumber/)?.[1];
+    expect(stamp).toBeTruthy();
+    expect(server.state.tasks.find((t: any) => t.title === "call the plumber")).toMatchObject({ page_id: note.id, source_anchor: stamp });
+    store.stop();
+  });
+
+  it("unlinks the tasks made from an entry when the entry is undone", async () => {
+    const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "", updated_at: "2026-11-03T10:00:00Z" }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    await store.captureChat.send("- [ ] call the plumber");
+    await store.flush();
+    const made = () => server.state.tasks.find((t: any) => t.title === "call the plumber");
+    expect(made()).toMatchObject({ page_id: "p1", source_anchor: expect.stringMatching(/^\d{2}:\d{2}$/) });
+    await store.captureChat.unjournal(store.captureChat.messages[0].id);
+    await store.flush();
+    expect(made()).toMatchObject({ page_id: null, source_anchor: null });
     store.stop();
   });
 });

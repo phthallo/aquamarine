@@ -235,9 +235,16 @@ impl Session {
         self.account_id
     }
 
-    /// The name the person gave the token, when it has one.
-    pub fn name(&self) -> Option<&str> {
-        self.name.as_deref().filter(|n| !n.trim().is_empty())
+    /// The name the tasks this token makes are marked with, or `fallback`
+    /// when it has none; `None` for the person's own app or browser session
+    /// and for extension tokens.
+    pub fn agent_name<'a>(&'a self, fallback: &'a str) -> Option<&'a str> {
+        (!self.unrestricted() && self.extension_id.is_none()).then(|| {
+            self.name
+                .as_deref()
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or(fallback)
+        })
     }
 
     /// The extension a token was made for, whatever its kind.
