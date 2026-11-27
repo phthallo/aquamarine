@@ -87,12 +87,18 @@ export function LocationField(props: SharedFieldProps & { store: Store; seen?: s
 export function ColorSwatches(props: { colors: readonly string[]; value: string; onChange: (color: string) => void; label?: string; labelledBy?: string }) {
   const name = (c: string) => c[0].toUpperCase() + c.slice(1);
   const current = () => Math.max(0, props.colors.indexOf(props.value));
+  // The buttons fire no change event of their own, and an editor's unsaved
+  // changes check listens for one.
+  const pick = (color: string, from: EventTarget | null) => {
+    props.onChange(color);
+    from?.dispatchEvent(new Event("change", { bubbles: true }));
+  };
   function keydown(e: KeyboardEvent) {
     const by = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
     if (!by) return;
     e.preventDefault();
     const next = (current() + by + props.colors.length) % props.colors.length;
-    props.onChange(props.colors[next]);
+    pick(props.colors[next], e.currentTarget);
     ((e.currentTarget as HTMLElement).parentElement!.children[next] as HTMLElement).focus();
   }
   return (
@@ -106,7 +112,7 @@ export function ColorSwatches(props: { colors: readonly string[]; value: string;
           aria-label={name(c)}
           title={name(c)}
           tabIndex={i() === current() ? 0 : -1}
-          onClick={() => props.onChange(c)}
+          onClick={(e) => pick(c, e.currentTarget)}
           onKeyDown={keydown}
         />
       )}</For>

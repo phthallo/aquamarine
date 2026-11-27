@@ -26,7 +26,7 @@ export function CaptureChat(props: { store: Store; nav: Pick<Nav, "go" | "task" 
   }
 
   return (
-    <section class="capture-chat" data-ai-ui role="dialog" aria-modal="true" aria-label="Capture"
+    <section class="capture-chat" data-ai-ui role="dialog" aria-label="Capture"
       onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) props.onClose(); }}>
       <header>
         <h2>Today</h2>
@@ -63,7 +63,7 @@ export function CaptureChat(props: { store: Store; nav: Pick<Nav, "go" | "task" 
         </Show>
       </div>
       <form class="capture-input" onSubmit={(e) => { e.preventDefault(); send(); }}>
-        <textarea ref={input} rows={1} value={text()} placeholder="Tell me about your day"
+        <textarea ref={input} rows={1} value={text()} placeholder="Write about your day"
           onInput={(e) => setText(e.currentTarget.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } }} />
         <button type="submit" class="send" aria-label="Send" disabled={!text().trim()}><ArrowUp size={16} /></button>

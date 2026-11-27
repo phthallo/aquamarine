@@ -48,11 +48,11 @@ The heading "Notifications" has a "Mark all read" button, shown only while somet
 ### Finishing
 
 - **Click on a row.** If it was unread, it is marked read on this device at once and the write is queued ([records and sync](../foundations/records-and-sync.md)). Then the row's link is followed. The link is an address the server made; the app turns it into a route:
-  - `routines/<id>` opens that routine as a run.
+  - `routines/<id>` opens that routine: the run in progress if there is one, otherwise the Start view, which starts a run only on "Start" ([routine runs](../routines/routine-runs.md#starting)).
   - `pages/<id>` opens that note.
   - `tasks/<id>` opens that task.
   - an address beginning with `settings` opens Settings.
-  - `today`, `tasks` or `inbox` open that screen.
+  - `today` or `tasks` open that screen. `inbox` opens the Tasks list view filtered to the status "Inbox".
   - any other address opens nothing. The row is still marked read.
 - **"Mark all read".** Every unread notification on this device is marked read at once, and one write is queued.
 - A refused read write shows the server's message as an error note, and the row goes back to unread.

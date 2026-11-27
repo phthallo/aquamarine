@@ -1873,7 +1873,10 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   const holdsFocus = (target: EventTarget | null) => !!menuEl && open() != null && menuEl.contains(target as Node);
 
   // A docked card scrolls with its line; only the floating popover and
-  // sheet close on scroll.
-  const scrolled = () => { if (open() && !open()!.dock) close(false); };
+  // sheet close on scroll, and not when the scroll is inside the card.
+  const scrolled = (target: EventTarget | null) => {
+    if (!open() || open()!.dock || (menuEl && target instanceof Node && menuEl.contains(target))) return;
+    close(false);
+  };
   return { hooks, key, view, holdsFocus, close: () => close(false), scrolled, openAtCaret: () => { edit.focus(); openAtCaret(); } };
 }

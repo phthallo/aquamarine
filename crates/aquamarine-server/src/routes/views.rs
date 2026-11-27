@@ -73,6 +73,13 @@ fn internal() -> ApiError {
     ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
 }
 
+fn bad_date() -> ApiError {
+    ApiError::with(
+        StatusCode::BAD_REQUEST,
+        json!({ "error": "date must be YYYY-MM-DD" }),
+    )
+}
+
 /// `ApiScope::RECORD_FAMILIES`.
 fn family(record_type: &str) -> Option<&'static str> {
     Some(match record_type {
@@ -122,7 +129,12 @@ async fn changes(
     let since = match params.get("since") {
         None | Some(Value::Null) => 0,
         Some(value @ (Value::String(_) | Value::Number(_))) => preferences::integer(value),
-        Some(Value::Bool(_) | Value::Array(_) | Value::Object(_)) => return Err(internal()),
+        Some(Value::Bool(_) | Value::Array(_) | Value::Object(_)) => {
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "since must be a number",
+            ));
+        }
     };
     let ws = Ws::of(&ctx);
     let mut conn = state.pool.acquire().await?;
@@ -289,7 +301,7 @@ async fn today(
 ) -> Result<Json<Value>, ApiError> {
     let ws = Ws::of(&ctx);
     let date = date_param(&params, "date")
-        .map_err(|()| internal())?
+        .map_err(|()| bad_date())?
         .unwrap_or_else(|| time::today(ws.zone));
     let mut conn = state.pool.acquire().await?;
     let (from, to) = tasks::day_range(date, ws.zone);
@@ -474,18 +486,9 @@ async fn report(
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
     let ws = Ws::of(&ctx);
-    let anchor = match params.get("date") {
-        // `Date.parse` raises TypeError, not Date::Error, for a non-string.
-        Some(value) if params::present(value) && !value.is_string() => return Err(internal()),
-        _ => date_param(&params, "date")
-            .map_err(|()| {
-                ApiError::with(
-                    StatusCode::BAD_REQUEST,
-                    json!({ "error": "date must be YYYY-MM-DD" }),
-                )
-            })?
-            .unwrap_or_else(|| time::today(ws.zone)),
-    };
+    let anchor = date_param(&params, "date")
+        .map_err(|()| bad_date())?
+        .unwrap_or_else(|| time::today(ws.zone));
     let mut conn = state.pool.acquire().await?;
     let now = time::now();
     let week = reports::week(&mut conn, &ws, &ctx.account.preferences, anchor).await?;

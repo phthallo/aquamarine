@@ -173,8 +173,13 @@ describe("vault", () => {
     const pageCount = store.pages.size;
     fs.files.set("/v/Work/Lists/Kit.md", fs.files.get("/v/Trip/Packing.md"));
     fs.files.delete("/v/Trip/Packing.md");
+    // Moved under the same name: the file name cannot hold "/" or "?", and
+    // the note keeps the title it has.
+    fs.files.set("/v/Work/A-B test-.md", fs.files.get("/v/A-B test-.md"));
+    fs.files.delete("/v/A-B test-.md");
     await vault.run();
     expect(vault.error).toBeNull();
+    expect(store.pages.get("p3")).toMatchObject({ title: "A/B test?", parent_id: "f1" });
     const packing = store.pages.get("p2");
     expect(packing).toMatchObject({ title: "Kit", body: pages[1].body });
     expect(packing.archived_at).toBeFalsy();

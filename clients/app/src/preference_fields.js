@@ -65,7 +65,7 @@ export const PREFERENCE_GROUPS = [
     ]
   },
   {
-    name: "Ask",
+    name: "Search answers",
     fields: [
       { key: "ai_enabled", label: "Answer questions about this workspace with Claude", type: "check", hint: "Needs an API key, below." },
       { key: "ai_model", label: "Model", type: "text" }

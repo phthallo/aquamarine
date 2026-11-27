@@ -63,7 +63,7 @@ export function fakeServer(options = {}) {
     state.requests.push({ method, path, query: u.search, body, headers: init.headers });
     if (state.hold) await state.hold;
     if (state.down) throw new TypeError("fetch failed");
-    if (state.refuse && method !== "GET") return json({ error: "Title is too long" }, 422);
+    if (state.refuse && method !== "GET") return json({ error: "Title is too long" }, state.refuse === true ? 422 : state.refuse);
     if (state.unauthorized) return json({ error: "Sign in again" }, 401);
 
     if (path === "/server") return json({ name: "Aquamarine", sign_in: state.signIn });
@@ -292,6 +292,8 @@ export function fakeServer(options = {}) {
       state.comments = (state.comments ?? []).filter((c) => c.id !== comment[2]);
       return json(null, 204);
     }
+    if (path === "/publishing_domains" && method === "GET") return json([]);
+    if (/^\/pages\/[^/]+\/publication\/check$/.test(path) && method === "GET") return json({ items: [] });
     // Publishing snapshots the body the server holds at that moment.
     const publication = path.match(/^\/pages\/([^/]+)\/publication$/);
     if (publication && method === "PUT") {

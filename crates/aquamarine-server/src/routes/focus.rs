@@ -232,15 +232,11 @@ async fn task_of(
     }
 }
 
-fn internal() -> ApiError {
-    ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
-}
-
 /// Ruby's `to_i` on a present param; `true`, lists and objects have none.
-fn to_i(value: Option<&Value>) -> Result<i64, ApiError> {
+fn to_i(value: Option<&Value>, label: &str) -> Result<i64, ApiError> {
     match value {
         Some(v @ (Value::Number(_) | Value::String(_))) => Ok(preferences::integer(v)),
-        _ => Err(internal()),
+        _ => Err(params::invalid(&[format!("{label} is not a number")])),
     }
 }
 
@@ -297,7 +293,7 @@ async fn create(
     };
     let now = time::now();
     let asked = match params.get("planned_minutes").filter(|v| params::present(v)) {
-        Some(value) => Some(to_i(Some(value))?),
+        Some(value) => Some(to_i(Some(value), "Planned minutes")?),
         None => None,
     };
     let block_left = task.as_ref().and_then(|t| {
@@ -352,7 +348,7 @@ async fn update(
     if params.present("delta") {
         // `FocusSession#stretch!`: the task's started block keeps the
         // session's end.
-        let delta = to_i(params.get("delta"))?;
+        let delta = to_i(params.get("delta"), "Delta")?;
         let before = focus.clone();
         focus.planned_minutes = (focus.planned_minutes + delta).clamp(1, MAX_PLANNED);
         save(&mut tx, &mut changes, &before, &focus).await?;
@@ -366,11 +362,10 @@ async fn update(
     }
     if params.has("auto_extend") {
         let before = focus.clone();
-        // A null or blank value reaches the column's NOT NULL in Rails.
         focus.auto_extend = params
             .get("auto_extend")
             .and_then(params::boolean)
-            .ok_or_else(internal)?;
+            .ok_or_else(|| params::invalid(&["Auto extend must be true or false".into()]))?;
         save(&mut tx, &mut changes, &before, &focus).await?;
     }
     let body = serialize(&mut tx, &ws, focus.id).await?;

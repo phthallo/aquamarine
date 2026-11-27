@@ -5,10 +5,11 @@ on:
   push:
     branches: [ main ]
 
-# Rust only: Rails is not installed. The contract job runs the suite against
-# the Rust server on the schema the server creates at start.
-# The jobs build the way the development machine's rcheck scripts do.
-# The client is clients/app, which the image workflow builds.
+# Rails is not installed. The contract job runs the suite against the Rust
+# server on the schema the server creates at start.
+# The Rust jobs build the way the development machine's rcheck scripts do.
+# The client is clients/app: the client job checks and tests it, and the
+# image workflow builds it.
 env:
   CARGO_TERM_COLOR: always
   CARGO_BUILD_JOBS: 2
@@ -189,6 +190,11 @@ jobs:
       - name: Audit Cargo.lock
         run: cargo audit
 
+      # The desktop shell is outside the workspace and has its own lock file.
+      - name: Audit the desktop shell's Cargo.lock
+        if: ${{ !cancelled() }}
+        run: cargo audit --file clients/app/src-tauri/Cargo.lock
+
   audit_js:
     name: pnpm audit
     runs-on: ubuntu-24.04
@@ -207,6 +213,41 @@ jobs:
       - name: Audit the client's packages
         working-directory: clients/app
         run: pnpm audit --prod --audit-level high
+
+  client:
+    name: Client
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-client
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: clients/app/pnpm-lock.yaml
+
+      - name: Install the client's packages
+        working-directory: clients/app
+        run: pnpm install --frozen-lockfile
+
+      - name: Type check
+        working-directory: clients/app
+        run: pnpm check
+
+      - name: Test
+        if: ${{ !cancelled() }}
+        working-directory: clients/app
+        run: pnpm test
 
   mutants:
     name: cargo mutants

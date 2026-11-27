@@ -8,6 +8,10 @@ declare global {
 
 export const inTauri = () => typeof window !== "undefined" && !!window.__TAURI_INTERNALS__;
 
+// A browser keeps reload, print, new window and the tab keys for itself, so
+// the app binds Mod+R, P, N, T, W, Tab and the digits only on the desktop.
+export const desktopKeys = inTauri;
+
 // Opens a link in the system browser. Links come from notes and extensions,
 // and the system opener would hand any other scheme (file:, a custom app
 // scheme) to whichever program is registered for it.

@@ -52,7 +52,6 @@ const SESSIONS: &str = "web/sessions";
 const MAGIC_LINKS: &str = "web/sessions/magic_links";
 const GITHUBS: &str = "web/sessions/githubs";
 const PASSKEYS: &str = "web/sessions/passkeys";
-const EXPIRED_CODE: &str = "That code has expired. Request a new one.";
 const DID_NOT_VERIFY: &str = "That passkey did not verify.";
 
 /// `rate_limit to: 10, within: 3.minutes`, counted per controller.
@@ -288,14 +287,19 @@ async fn magic_link_create(
 async fn redeem(b: &mut Browser, state: &AppState, params: &Params) -> Answer {
     let mut tx = state.pool.begin().await?;
     let (code, email) = (params.text("code"), params.text("email"));
-    if let Some(identity) = sessions::redeem_magic_link(&mut tx, &state.rate_limits, &code, &email).await?
+    let refusal = match sessions::redeem_magic_link(&mut tx, &state.rate_limits, &code, &email)
+        .await?
+        .identity()
     {
-        b.start_session(&mut tx, identity).await?;
-        tx.commit().await?;
-        return Ok(redirect(&b.after_sign_in_path()));
-    }
+        Ok(identity) => {
+            b.start_session(&mut tx, identity).await?;
+            tx.commit().await?;
+            return Ok(redirect(&b.after_sign_in_path()));
+        }
+        Err(message) => message,
+    };
     drop(tx);
-    b.flash("alert", EXPIRED_CODE);
+    b.flash("alert", refusal);
     let back = match params.scalar("email").filter(|v| !v.is_null()) {
         Some(email) => format!(
             "/session/magic_link/new?{}",

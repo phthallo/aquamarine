@@ -554,10 +554,10 @@ impl Save {
             return Err(params::invalid(&errors));
         }
         if self.unstorable {
-            return Err(ApiError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "internal error",
-            ));
+            return Err(params::invalid(&[
+                "Title, body, kind, position, template or favorite has a value of the wrong type"
+                    .to_string(),
+            ]));
         }
         let page = &self.page;
         // What the columns get: the text sealed, or a page this request

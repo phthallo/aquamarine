@@ -6,7 +6,7 @@
 //! The OAuth routes recognise a plain bearer token, else the browser
 //! session cookie (`auth::browser_session`). Rails keeps the pending attempt in its session cookie; here the cookie
 //! holds a random handle and the attempt stays in memory, so a restart
-//! drops attempts in flight. Rails' flash notices are not set.
+//! drops attempts in flight.
 //!
 //! Deliveries are stored as `inbound_events` rows and queued for
 //! `Integrations::ProcessInboundEventJob` in the same transaction.
@@ -291,12 +291,12 @@ async fn finish(
         }
         Err(failure) => {
             failure.log(provider);
-            if matches!(failure, oauth::Failure::NotConfigured) {
-                b.flash(
-                    "alert",
-                    &format!("{provider} is not configured on this server."),
-                );
-            }
+            let message = if matches!(failure, oauth::Failure::NotConfigured) {
+                format!("{name} is not configured on this server.")
+            } else {
+                format!("{name} could not be connected. Try again.")
+            };
+            b.flash("alert", &message);
         }
     }
     Ok(redirect(&app))

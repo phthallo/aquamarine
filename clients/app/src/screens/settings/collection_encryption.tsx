@@ -1,4 +1,4 @@
-import { createResource, For, Show } from "solid-js";
+import { createResource, createSignal, For, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { ExtensionState } from "../../extensions/host";
 import { keysFor } from "../../collection_keys";
@@ -22,7 +22,20 @@ export function CollectionEncryption(props: { store: Store; states: ExtensionSta
       body: "Records are encrypted on this device. The server can no longer search them or check them against the schema, and MCP clients need a token that carries the key. Every member's account key gets the key; devices you approved under Account key can open them.",
       action: "Encrypt"
     });
-    if (ok && await attempt(() => keys().moveToNewKey(state.id, collection))) refetch();
+    if (ok) await move(state, collection);
+  }
+  // The collection being re-encrypted, which takes a while; every button
+  // is disabled until it ends.
+  const [moving, setMoving] = createSignal<string | null>(null);
+  const isMoving = (id: string, collection: string) => moving() === `${id}:${collection}`;
+  async function move(state: ExtensionState, collection: string) {
+    if (moving()) return;
+    setMoving(`${state.id}:${collection}`);
+    try {
+      if (await attempt(() => keys().moveToNewKey(state.id, collection))) refetch();
+    } finally {
+      setMoving(null);
+    }
   }
 
   async function rekey(state: ExtensionState, collection: string) {
@@ -30,7 +43,7 @@ export function CollectionEncryption(props: { store: Store; states: ExtensionSta
       body: "Records are re-encrypted on this device. Everyone who holds the current key gets the new one; a device or token signed out since then does not.",
       action: "Move to a new key"
     });
-    if (ok && await attempt(() => keys().moveToNewKey(state.id, collection))) refetch();
+    if (ok) await move(state, collection);
   }
 
   const hint = (id: string, collection: string) => {
@@ -48,10 +61,10 @@ export function CollectionEncryption(props: { store: Store; states: ExtensionSta
       <For each={collections()}>{({ state, collection }) => (
         <Row label={`${state.manifest.name}: ${collection}`} hint={hint(state.id, collection)}>
           <Show when={loaded() === true && keys().desktop && !keys().encrypted(state.id, collection)}>
-            <Button size="sm" variant="outline" onClick={() => encrypt(state, collection)}>Encrypt end to end</Button>
+            <Button size="sm" variant="outline" disabled={moving() != null} onClick={() => encrypt(state, collection)}>{isMoving(state.id, collection) ? "Encrypting" : "Encrypt end to end"}</Button>
           </Show>
           <Show when={loaded() === true && keys().desktop && keys().encrypted(state.id, collection) && keys().holds(state.id, collection)}>
-            <Button size="sm" variant="outline" onClick={() => rekey(state, collection)}>Move to a new key</Button>
+            <Button size="sm" variant="outline" disabled={moving() != null} onClick={() => rekey(state, collection)}>{isMoving(state.id, collection) ? "Re-encrypting" : "Move to a new key"}</Button>
           </Show>
         </Row>
       )}</For>

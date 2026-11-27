@@ -28,7 +28,7 @@ stateDiagram-v2
 
 - **The filter button** in the header ("Filter") opens and closes the bar. In a pane widget the toggle reads "Filters", or "Filters · 2" when two parts differ from the default. The bar starts closed every time the screen opens, even when a filter is set; the button shows as on while a filter applies.
 - **The project row** above the views: "All", "Inbox" and each project's chip set the status and project parts at once ([projects](projects.md)).
-- **A link** that opens the task list with a filter: a tag or project chip, the inbox count, and Today's "Left today" and "Overdue" counts. These open a task list tab with that filter ([inbox](inbox.md), [navigation](../foundations/navigation.md)).
+- **A link** that opens the task list with a filter: a tag or project chip, the inbox count (Today, Counts widget), the palette's "Inbox" and project rows, a project in search results, "New project", and Today's "Left today" and "Overdue" counts. These open a task list tab with that filter ([inbox](inbox.md), [navigation](../foundations/navigation.md)).
 
 ### Ending at once
 

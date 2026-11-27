@@ -6,7 +6,7 @@ import type { Page } from "../types";
 import type { Nav } from "./shell";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { doubleClickOpensTab } from "../click_open";
-import { attempt, note } from "../notify";
+import { attempt, note, undoNote } from "../notify";
 import { fmtRelative } from "../format";
 import { tagChipClass } from "../views/task_views";
 import { pickIcon } from "./icon_picker";
@@ -19,10 +19,9 @@ import {
 const OPEN_KEY = "aquamarine.page-tree.open";
 
 // Renames note `page` and rewrites [[Old title]] in the notes whose links
-// went to it, as aquamarine-core's links::rename_note does. Links by an
-// alias still go to the note and are left alone. Returns how many notes
-// linking the old title were not rewritten: locked or not loadable, or
-// every one when the new title cannot be linked.
+// went to it. Links by an alias still go to the note and are left alone.
+// Returns how many notes linking the old title were not rewritten: locked
+// or not loadable, or every one when the new title cannot be linked.
 async function renameNote(store: Store, page: Page, title: string) {
   const old = page.title;
   const key = old.trim().toLowerCase();
@@ -98,6 +97,8 @@ export function PageTree(props: TreeProps) {
   }
 
   function rename(p: Page, title: string) {
+    // Removing the input fires blur, which calls this a second time.
+    if (renaming() !== p.id) return;
     setRenaming(null);
     const next = title.trim();
     if (!next || next === p.title) return;
@@ -160,7 +161,8 @@ export function PageTree(props: TreeProps) {
     if (!options) return;
     attempt(async () => {
       await props.store.archivePage(p.id, options);
-      note(isNote(p) ? `Deleted ${p.title || "Untitled"}. Restore it from Archived on Pages.` : `Deleted ${p.title}. Its contents moved up a level.`);
+      if (isNote(p)) undoNote(`Archived ${p.title || "Untitled"}`, () => props.store.restorePage(p.id));
+      else note(`Deleted ${p.title}. Its contents moved up a level.`);
     });
   }
 
@@ -244,7 +246,7 @@ export function PageTree(props: TreeProps) {
           </ContextMenuSub>
         </Show>
         <ContextMenuSeparator />
-        <ContextMenuItem class="danger" onSelect={() => remove(p.page)}><Trash2 size={14} />Delete</ContextMenuItem>
+        <ContextMenuItem class="danger" onSelect={() => remove(p.page)}><Trash2 size={14} />{isNote(p.page) ? "Archive" : "Delete"}</ContextMenuItem>
       </ContextMenuContent>
     );
   }

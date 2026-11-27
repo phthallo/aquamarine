@@ -307,6 +307,16 @@ impl Event {
         {
             errors.push("Record is invalid".to_string());
         }
+        // A value that did not parse was assigned as none.
+        if self.starts_at.is_none() {
+            errors.push("Starts at is missing or not a time".to_string());
+        }
+        if self.ends_at.is_none() {
+            errors.push("Ends at is missing or not a time".to_string());
+        }
+        if self.all_day.is_none() {
+            errors.push("All day must be true or false".to_string());
+        }
         if let (Some(starts), Some(ends)) = (self.starts_at, self.ends_at)
             && ends <= starts
         {
@@ -1135,38 +1145,66 @@ async fn calendar(
     let to = to.clamp(from, from + Days::new(tasks::MAX_DAYS - 1));
     let ws = Ws::new(&ctx.account, zone);
     let mut conn = state.pool.acquire().await?;
+    // The whole range is read once and split by day here: a query per day
+    // made a month cost about 200 queries.
+    let (range_start, _) = tasks::day_range(from, zone);
+    let (_, range_end) = tasks::day_range(to, zone);
+    let range_events = occurring(&mut conn, ws.account_id, range_start, range_end, zone).await?;
+    let event_json = serialize_all(&mut conn, &range_events, zone).await?;
+    let scheduled = sqlx::query(&format!(
+        "SELECT {} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
+         AND scheduled_at BETWEEN $2 AND $3 ORDER BY scheduled_at",
+        tasks::COLUMNS
+    ))
+    .bind(ws.account_id)
+    .bind(range_start)
+    .bind(range_end)
+    .fetch_all(&mut *conn)
+    .await?;
+    let due = sqlx::query(&format!(
+        "SELECT {} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
+         AND status <> 'done' AND scheduled_at IS NULL AND due_on BETWEEN $2 AND $3 \
+         ORDER BY position, created_at",
+        tasks::COLUMNS
+    ))
+    .bind(ws.account_id)
+    .bind(from)
+    .bind(to)
+    .fetch_all(&mut *conn)
+    .await?;
+    let scheduled = tasks::rows(&scheduled)?;
+    let due = tasks::rows(&due)?;
+    let scheduled_json = tasks::serialize(&mut conn, &ws, &scheduled).await?;
+    let due_json = tasks::serialize(&mut conn, &ws, &due).await?;
     let mut days = Vec::new();
     let mut date = from;
     while date <= to {
         let (start, end) = tasks::day_range(date, zone);
-        let day_events = occurring(&mut conn, ws.account_id, start, end, zone).await?;
-        let scheduled = sqlx::query(&format!(
-            "SELECT {} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
-             AND scheduled_at BETWEEN $2 AND $3 ORDER BY scheduled_at",
-            tasks::COLUMNS
-        ))
-        .bind(ws.account_id)
-        .bind(start)
-        .bind(end)
-        .fetch_all(&mut *conn)
-        .await?;
-        let due = sqlx::query(&format!(
-            "SELECT {} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
-             AND status <> 'done' AND scheduled_at IS NULL AND due_on = $2 \
-             ORDER BY position, created_at",
-            tasks::COLUMNS
-        ))
-        .bind(ws.account_id)
-        .bind(date)
-        .fetch_all(&mut *conn)
-        .await?;
-        let scheduled = tasks::serialize(&mut conn, &ws, &tasks::rows(&scheduled)?).await?;
-        let due = tasks::serialize(&mut conn, &ws, &tasks::rows(&due)?).await?;
+        let day_events: Vec<&Value> = range_events
+            .iter()
+            .zip(&event_json)
+            .filter(|(e, _)| {
+                e.starts_at.is_some_and(|s| s < end) && e.ends_at.is_some_and(|f| f > start)
+            })
+            .map(|(_, json)| json)
+            .collect();
+        let day_scheduled: Vec<_> = scheduled
+            .iter()
+            .zip(&scheduled_json)
+            .filter(|(t, _)| t.f.scheduled_at.is_some_and(|at| (start..=end).contains(&at)))
+            .map(|(_, json)| json)
+            .collect();
+        let day_due: Vec<_> = due
+            .iter()
+            .zip(&due_json)
+            .filter(|(t, _)| t.f.due_on == Some(date))
+            .map(|(_, json)| json)
+            .collect();
         days.push(json!({
             "date": date.to_string(),
-            "events": serialize_all(&mut conn, &day_events, zone).await?,
-            "scheduled": scheduled,
-            "due": due,
+            "events": day_events,
+            "scheduled": day_scheduled,
+            "due": day_due,
         }));
         date = date + Days::new(1);
     }

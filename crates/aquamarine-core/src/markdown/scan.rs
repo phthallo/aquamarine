@@ -83,6 +83,75 @@ pub(crate) fn wikilink_at(text: &str) -> Option<RawWikiLink> {
     })
 }
 
+/// Where the label of a reference that opens at `b[0]` stops being read.
+fn label_end(b: &[u8]) -> usize {
+    let mut i = 1;
+    loop {
+        match b.get(i) {
+            Some(b'\\') if b.get(i + 1).is_some_and(|&c| c != b'\n') => {
+                i += 1 + utf8_len(b[i + 1]);
+            }
+            Some(b']' | b'\\' | b'\n') | None => return i,
+            Some(&c) => i += utf8_len(c),
+        }
+    }
+}
+
+/// Where failed matches stopped reading, for one pass over a text. An opener
+/// before that point reads to the same place and fails the same way, so it is
+/// skipped: a text of openers with no closer is read once, not once for each.
+#[derive(Default)]
+pub(crate) struct Misses {
+    /// Wikilinks whose title starts at or before this fail.
+    wikilink: usize,
+    /// The first `]` at or after the last title start looked at.
+    close: usize,
+    reference: usize,
+}
+
+impl Misses {
+    /// `find` for the wikilink that may open at the start of `s`, which is
+    /// at `at` in the text. Every wikilink whose title starts before a `]`
+    /// ends at that `]`, so they all match or fail together.
+    pub(crate) fn wikilink<T>(
+        &mut self,
+        s: &str,
+        at: usize,
+        find: impl FnOnce() -> Option<T>,
+    ) -> Option<T> {
+        let open = usize::from(s.starts_with('!'));
+        let title = at + open + 2;
+        if !s[open..].starts_with("[[") || title <= self.wikilink {
+            return None;
+        }
+        let b = s.as_bytes();
+        if self.close < title {
+            let rest = &b[title - at..];
+            self.close = title + rest.iter().position(|&c| c == b']').unwrap_or(rest.len());
+        }
+        let closed = b.get(self.close - at + 1) == Some(&b']');
+        let found = if closed { find() } else { None };
+        // An empty title fails on its own; the next opener may still match.
+        let empty = matches!(b.get(title - at), Some(b']' | b'|' | b'#'));
+        if found.is_none() && !(closed && empty) {
+            self.wikilink = self.close;
+        }
+        found
+    }
+
+    /// [`reference_at`] for `s`, which is at `at` in the text.
+    pub(crate) fn reference(&mut self, s: &str, at: usize) -> Option<(usize, Range<usize>)> {
+        if !s.starts_with('[') || at < self.reference {
+            return None;
+        }
+        let found = reference_at(s);
+        if found.is_none() {
+            self.reference = at + label_end(s.as_bytes());
+        }
+        found
+    }
+}
+
 /// A reference to an extension's record, as
 /// `\[((?:[^\]\\\n]|\\.)+)\]\(aquamarine:[a-z0-9-]+\/[\w-]+\)` matches it
 /// (`Publication::REFERENCE`). Returns the match length and the label as
@@ -92,16 +161,7 @@ pub(crate) fn reference_at(text: &str) -> Option<(usize, Range<usize>)> {
     if b.first() != Some(&b'[') {
         return None;
     }
-    let mut i = 1;
-    loop {
-        match b.get(i) {
-            Some(b'\\') if b.get(i + 1).is_some_and(|&c| c != b'\n') => {
-                i += 1 + utf8_len(b[i + 1]);
-            }
-            Some(b']' | b'\\' | b'\n') | None => break,
-            Some(&c) => i += utf8_len(c),
-        }
-    }
+    let i = label_end(b);
     if i == 1 || b.get(i) != Some(&b']') {
         return None;
     }

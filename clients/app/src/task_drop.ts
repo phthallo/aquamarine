@@ -12,6 +12,7 @@ export type TaskDestination =
 // The sidebar routes a task can be dropped on.
 export function routeDestination(route: string, store: Store): TaskDestination | null {
   if (route === "today") return { kind: "day", date: store.today?.date || isoDate(new Date()) };
+  if (route === "inbox") return { kind: "inbox" };
   return null;
 }
 

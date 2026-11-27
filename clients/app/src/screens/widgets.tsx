@@ -6,19 +6,21 @@ import type { Nav } from "./shell";
 import type { CalendarEvent, Page, Task } from "../types";
 import { addDays } from "../calendar";
 import type { Widget } from "../layout";
-import { attempt } from "../notify";
+import { attempt, finishTask } from "../notify";
 import { draggable } from "../dnd";
-import { fmtFullDate, fmtRelative, fmtTime, fmtWeekday, isoDate } from "../format";
+import { fmtFullDate, fmtMonth, fmtRelative, fmtTime, fmtWeekday, isoDate } from "../format";
 import { render, outline } from "../markdown";
 import { TaskRow, byDue } from "./tasks";
 import { filterTasks } from "../views/task_filters";
 import { List as ListIcon, SlidersHorizontal } from "lucide-solid";
 import { projectEditor, projectTasks } from "./projects";
 import { WeekCard } from "./week_card";
+import { eventEditor } from "./calendar";
+import { openRecord } from "./open_reference";
 import { TaskViews } from "./views";
 import { tagRoute } from "./tag";
 import { taskDay, type ViewId } from "../views/task_views";
-import { Dialog, DialogContent } from "~/ui/dialog";
+import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import type { TileSize } from "~/ui/responsive";
 
@@ -107,13 +109,34 @@ export function pickRecord(store: Store, needs: "page" | "task" | "routine"): Pr
         queueMicrotask(dispose);
         resolve(value);
       };
+      const [selected, setSelected] = createSignal(0);
+      const pick = (at: number) => {
+        const item = shown()[at];
+        if (item) close({ [item.field]: item.id });
+      };
+      const onKey = (e: KeyboardEvent) => {
+        const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+        if (step && shown().length) {
+          e.preventDefault();
+          setSelected((at) => (at + step + shown().length) % shown().length);
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          pick(selected());
+        }
+      };
       return (
         <Dialog open onOpenChange={(open) => { if (!open) close(null); }}>
           <DialogContent variant="launcher" class="palette">
-            <input type="search" placeholder="Search" aria-label="Search" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} ref={(el) => queueMicrotask(() => el.focus())} />
-            <ul>
-              <For each={shown()} fallback={<li class="none">{items.length ? "Nothing matches" : `No ${needs}s yet`}</li>}>{(i) => (
-                <li onClick={() => close({ [i.field]: i.id })}>{i.label}</li>
+            <DialogTitle class="sr-only">Choose a {needs}</DialogTitle>
+            <input
+              type="search" placeholder="Search" aria-label="Search" role="combobox" aria-expanded="true" aria-controls="record-picker-list"
+              aria-activedescendant={shown().length ? `record-picker-opt-${selected()}` : undefined}
+              value={query()} onInput={(e) => { setQuery(e.currentTarget.value); setSelected(0); }} onKeyDown={onKey}
+              ref={(el) => queueMicrotask(() => el.focus())}
+            />
+            <ul id="record-picker-list" role="listbox" aria-label="Results">
+              <For each={shown()} fallback={<li class="none" role="presentation">{items.length ? "Nothing matches" : `No ${needs}s yet`}</li>}>{(i, at) => (
+                <li id={`record-picker-opt-${at()}`} role="option" aria-selected={at() === selected()} onClick={() => pick(at())} onMouseMove={() => setSelected(at())}>{i.label}</li>
               )}</For>
             </ul>
           </DialogContent>
@@ -234,7 +257,7 @@ function CalendarWidget(props: WidgetProps) {
     <div class="widget-body">
       <div class="cal-head">
         <button class="icon-btn" aria-label="Previous month" onClick={() => setMonth(shiftMonth(month(), -1))}>‹</button>
-        <span>{first().toLocaleDateString(undefined, { month: "long", year: "numeric" })}</span>
+        <span>{fmtMonth(first())} {first().getFullYear()}</span>
         <button class="icon-btn" aria-label="Next month" onClick={() => setMonth(shiftMonth(month(), 1))}>›</button>
       </div>
       <div class="cal-grid">
@@ -263,7 +286,7 @@ function WeekWidget(props: WidgetProps) {
   const [events, setEvents] = createSignal(new Map<string, CalendarEvent[]>());
   const syncedAt = createMemo(() => store().syncedAt?.getTime());
   let generation = 0;
-  createEffect(on([today, syncedAt], async () => {
+  async function load() {
     const mine = ++generation;
     const days = dates();
     try {
@@ -272,7 +295,13 @@ function WeekWidget(props: WidgetProps) {
     } catch {
       // Events stay as last fetched; the status bar reports the sync error.
     }
-  }));
+  }
+  createEffect(on([today, syncedAt], load));
+  // As the calendar does: an extension's event opens its record.
+  function openEvent(e: CalendarEvent) {
+    if (e.extension_id && e.record_id) openRecord(props.store, props.nav, e.extension_id, e.record_id);
+    else eventEditor(props.store, { event: e }).then((changed) => { if (changed) load(); });
+  }
   onCleanup(() => { generation++; });
   const tasks = createMemo(() => {
     const byDay = new Map<string, Task[]>();
@@ -306,8 +335,10 @@ function WeekWidget(props: WidgetProps) {
           <ul class="witems">
             <For each={events().get(ymd) || []}>{(e) => (
               <li class="witem wevent">
-                <span class="time">{e.all_day ? "All day" : fmtTime(e.starts_at, store().timeFormat)}</span>
-                <span class="title">{e.title || "Untitled"}</span>
+                <button type="button" onClick={() => openEvent(e)}>
+                  <span class="time">{e.all_day ? "All day" : fmtTime(e.starts_at, store().timeFormat)}</span>
+                  <span class="title">{e.title || "Untitled"}</span>
+                </button>
               </li>
             )}</For>
             <For each={tasks().get(ymd) || []}>{(t) => (
@@ -370,11 +401,11 @@ function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown }) {
     const [y, m, d] = ymd.split("-").map(Number);
     const date = new Date(y, m - 1, d);
     const sameMonth = ymd.slice(0, 7) === today().slice(0, 7);
-    return `${fmtWeekday(date)} ${d}${sameMonth ? "" : ` ${date.toLocaleDateString(undefined, { month: "short" })}`}`;
+    return `${fmtWeekday(date)} ${d}${sameMonth ? "" : ` ${fmtMonth(date)}`}`;
   };
   const toggle = (e: MouseEvent, t: Task) => {
     e.stopPropagation();
-    attempt(() => props.store.completeTask(t.id));
+    finishTask(props.store, t.id);
   };
   return (
     <div class="simple-tasks">
@@ -461,7 +492,7 @@ function RoutineWidget(props: WidgetProps) {
               </li>
             )}</For>
           </ol>
-          <Button size="sm" onClick={() => props.nav.routine(r().id)}>Start</Button>
+          <Button size="sm" onClick={() => props.nav.routine(r().id, true)}>Start</Button>
         </>
       )}</Show>
     </div>
@@ -486,7 +517,7 @@ function CountsWidget(props: WidgetProps) {
   return (
     <div class="widget-body">
       <div class="counts">
-        <Count n={store().inbox.length} label="Inbox" route="inbox" />
+        <Count n={store().inbox.length} label="Inbox" route="tasks/list" filter={{ status: "inbox" }} />
         <Count n={dueToday()} label="Today" route="tasks/list" filter={{ from: today(), to: today() }} />
         <Count n={overdue()} label="Overdue" route="tasks/list" filter={{ to: fmtPrev(today()) }} />
         <Count n={open().length} label="Open" route="tasks/list" />
@@ -500,7 +531,7 @@ function CountsWidget(props: WidgetProps) {
 // one lays them out in columns.
 function ProjectsWidget(props: WidgetProps) {
   const store = useStore(props.store);
-  const add = () => projectEditor(props.store).then((id) => { if (id) props.nav.go(`project/${id}`); });
+  const add = () => projectEditor(props.store).then((id) => { if (id) props.nav.open("tasks/list", { filter: { project_id: id } }); });
   return (
     <div class="widget-body">
       <Show when={store().projectList.length} fallback={

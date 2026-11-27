@@ -27,7 +27,7 @@ An action appears as soon as the assistant proposes it, while the run continues.
 
 When the assistant proposes again a change to the same record, or a new page, task or event with the same title, while the earlier one in the conversation still waits, the earlier one becomes "Replaced" and only the new one can be accepted.
 
-Two or more changes of one run share a card headed by what they do ("Add 2 tasks", or "3 changes" when they differ) with "Add all" (or the shared verb, or "Accept all" when the verbs differ) and "Skip all". The card folds to its heading when the screen already shows every waiting change in place. Changes in a remote server get their own card.
+Two or more changes of one run share a card headed by what they do ("Add 2 tasks", or "3 changes" when they differ) with "Add all" (or the shared verb, or "Accept all" when the verbs differ) and "Skip all". The card folds to its heading when the screen already shows every waiting change in place, and the heading then ends "shown in <screen title>" (for task changes on Tasks, "shown in Tasks"). Tasks shows a change to a task on that task's card in the views, under any filter, including the Inbox filter and a project's list; the compact day cells of the Calendar view do not show it. Changes in a remote server get their own card.
 
 ### Ending at once
 

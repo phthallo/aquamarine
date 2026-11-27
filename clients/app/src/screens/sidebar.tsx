@@ -19,10 +19,13 @@ export interface NavItem {
   icon: string | Icon;
   // Set when an extension added the item.
   extensionId?: string;
+  // Left out of the sidebar until the person shows it.
+  optional?: boolean;
 }
 
 const ORDER_KEY = "sidebar_order";
 const HIDDEN_KEY = "sidebar_hidden";
+const SHOWN_KEY = "sidebar_shown";
 const WIDTH_KEY = "sidebar_width";
 const WIDTH_DEFAULT = 220;
 // The header (workspace button and three tools) needs this much to stay whole.
@@ -68,16 +71,23 @@ export function SidebarNav(props: {
       .sort((a, b) => (rank.get(a.item.route) ?? order().length + a.i) - (rank.get(b.item.route) ?? order().length + b.i))
       .map(({ item }) => item);
   };
-  const visible = () => sorted().filter((item) => !hidden().includes(item.route));
-  const hiddenItems = () => sorted().filter((item) => hidden().includes(item.route));
+  const [shown, setShown] = createSignal(readList(props.store, SHOWN_KEY));
+  const isHidden = (item: NavItem) => (item.optional ? !shown().includes(item.route) : hidden().includes(item.route));
+  const visible = () => sorted().filter((item) => !isHidden(item));
+  const hiddenItems = () => sorted().filter(isHidden);
 
   function saveOrder(routes: string[]) {
     setOrder(routes);
     props.store.write(ORDER_KEY, JSON.stringify(routes));
   }
-  function saveHidden(routes: string[]) {
-    setHidden(routes);
-    props.store.write(HIDDEN_KEY, routes.length ? JSON.stringify(routes) : null);
+  function save(key: string, set: (routes: string[]) => void, routes: string[]) {
+    set(routes);
+    props.store.write(key, routes.length ? JSON.stringify(routes) : null);
+  }
+  function setVisible(item: NavItem, on: boolean) {
+    const [key, set, list] = item.optional ? [SHOWN_KEY, setShown, shown()] as const : [HIDDEN_KEY, setHidden, hidden()] as const;
+    const rest = list.filter((r) => r !== item.route);
+    save(key, set, on === !!item.optional ? [...rest, item.route] : rest);
   }
 
   // Moves `route` to just before `before` (or to the end), counting hidden
@@ -150,13 +160,13 @@ export function SidebarNav(props: {
             <ContextMenuSeparator />
             <ContextMenuItem disabled={visible()[0] === item} onSelect={() => shift(item.route, -1)}><ArrowUp size={14} />Move up</ContextMenuItem>
             <ContextMenuItem disabled={visible()[visible().length - 1] === item} onSelect={() => shift(item.route, 1)}><ArrowDown size={14} />Move down</ContextMenuItem>
-            <ContextMenuItem disabled={visible().length === 1} onSelect={() => saveHidden([...hidden(), item.route])}><EyeOff size={14} />Hide</ContextMenuItem>
+            <ContextMenuItem disabled={visible().length === 1} onSelect={() => setVisible(item, false)}><EyeOff size={14} />Hide</ContextMenuItem>
             <Show when={hiddenItems().length}>
               <ContextMenuSub overlap gutter={4}>
                 <ContextMenuSubTrigger><Eye size={14} />Show hidden</ContextMenuSubTrigger>
                 <ContextMenuSubContent>
                   <For each={hiddenItems()}>{(h) => (
-                    <ContextMenuItem onSelect={() => saveHidden(hidden().filter((r) => r !== h.route))}>{h.label}</ContextMenuItem>
+                    <ContextMenuItem onSelect={() => setVisible(h, true)}>{h.label}</ContextMenuItem>
                   )}</For>
                 </ContextMenuSubContent>
               </ContextMenuSub>

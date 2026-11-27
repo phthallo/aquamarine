@@ -76,15 +76,16 @@ describe("AI changes in place", () => {
   it("marks a proposed rename on the task's row, and Skip leaves the task as it was", async () => {
     const { server, store, ai } = await ask("inbox", [{ id: "a1", tool: "tasks_update", summary: "Rename task “Buy milk”", arguments: { id: "t1", title: "Oat milk" } }]);
 
-    const row = content().querySelector<HTMLElement>('[data-ref="task:t1"]')!;
-    expect(row.querySelector(".ai-change del")!.textContent).toBe("Buy milk");
-    expect(row.querySelector(".ai-change ins")!.textContent).toBe("Oat milk");
+    // The list draws the card again when the proposal goes.
+    const row = () => content().querySelector<HTMLElement>('[data-ref="task:t1"]')!;
+    expect(row().querySelector(".ai-change del")!.textContent).toBe("Buy milk");
+    expect(row().querySelector(".ai-change ins")!.textContent).toBe("Oat milk");
 
-    fireEvent.click(button(row, "Skip"));
+    fireEvent.click(button(row(), "Skip"));
     await wait(60);
     expect(ai.requests.at(-1)!.path).toBe("/ai/actions/a1/reject");
-    expect(row.querySelector(".ai-change")).toBeNull();
-    expect(row.querySelector(".title")!.textContent).toBe("Buy milk");
+    expect(row().querySelector(".ai-change")).toBeNull();
+    expect(row().querySelector(".vtitle")!.textContent).toBe("Buy milk");
     expect(server.state.tasks[0].title).toBe("Buy milk");
     store.stop();
   });
@@ -165,18 +166,18 @@ describe("AI changes in place", () => {
     const { server, store } = await ask("inbox", actions, { fail });
 
     expect(content().querySelector(".ai-proposal-bar .label")!.textContent).toBe("3 proposed tasks");
-    // The inbox shows them, so the bar folds them to one line.
-    expect(document.querySelector(".ai-bar .ai-group-head .toggle")!.textContent).toBe("Add 3 tasks· shown in Inbox");
+    // The inbox list shows them, so the bar folds them to one line.
+    expect(document.querySelector(".ai-bar .ai-group-head .toggle")!.textContent).toBe("Add 3 tasks· shown in Tasks");
     expect(document.querySelector(".ai-bar .ai-items")).toBeNull();
     fireEvent.click(button(content(), "Accept all"));
     await wait(100);
     expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk", "Pack bags", "Water plants"]);
     const status = content().querySelector<HTMLElement>(".ai-bulk")!;
-    expect(status.textContent).toBe("2 added, 1 failed: Title is too longRetry");
+    expect(status.textContent).toBe("2 added, 1 failed: Title is too longTry again");
     expect([...content().querySelectorAll(".task.ai-pending")].map((r) => r.querySelector(".title")!.textContent)).toEqual(["Book taxi"]);
 
     delete fail.a2;
-    fireEvent.click(button(status, "Retry"));
+    fireEvent.click(button(status, "Try again"));
     await wait(100);
     expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk", "Pack bags", "Water plants", "Book taxi"]);
     expect(content().querySelector(".ai-pending-group")).toBeNull();

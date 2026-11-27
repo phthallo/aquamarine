@@ -1,0 +1,58 @@
+// @vitest-environment jsdom
+import { describe, it, expect } from "vitest";
+import { render } from "solid-js/web";
+import { Store } from "../src/store";
+import { fakeServer, memoryStorage } from "./fake_server.js";
+import { Shell } from "../src/screens/shell";
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+describe("an old address in the shell", () => {
+  it("opens the Tasks list with its filter, again when asked for twice, and leaves the history", async () => {
+    const server = fakeServer({ tasks: [{ id: "a", title: "Undated", status: "inbox", position: 1, tags: [] }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    location.hash = "#/today";
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <Shell store={store} />, root);
+    await wait(30);
+    const entries = history.length;
+    const pressed = () => root.querySelector('.project-bar .chip[aria-pressed="true"]')?.textContent;
+
+    location.hash = "#/inbox";
+    await wait(30);
+    expect(location.hash).toBe("#/tasks/list");
+    expect(pressed()).toContain("Inbox");
+    expect(history.length).toBe(entries + 1);
+
+    // The Inbox link while the Inbox is open.
+    location.hash = "#/inbox";
+    await wait(30);
+    expect(location.hash).toBe("#/tasks/list");
+    expect(pressed()).toContain("Inbox");
+    dispose();
+  });
+
+  it.each([
+    ["another screen", { route: "today" }],
+    ["the Tasks list", { route: "tasks/list" }],
+    ["a project's tasks", { route: "tasks/list", filter: { project_id: "p1" } }]
+  ])("keeps its filter on the tab when the app opened on it before the first sync and the saved tab was %s", async (_name, saved) => {
+    const server = fakeServer({
+      preferences: { layout: { tabs: [saved], active: 0 } },
+      tasks: [{ id: "a", title: "Undated", status: "inbox", position: 1, tags: [] }]
+    });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    location.hash = "#/inbox";
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <Shell store={store} />, root);
+    await wait(30);
+    await store.refresh();
+    await wait(30);
+    expect(root.querySelector('.tab[aria-selected="true"]')!.textContent).toContain("Inbox");
+    expect(root.querySelector('.project-bar .chip[aria-pressed="true"]')?.textContent).toContain("Inbox");
+    dispose();
+  });
+});

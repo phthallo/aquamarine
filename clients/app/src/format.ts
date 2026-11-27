@@ -64,6 +64,10 @@ export function fmtRange(a: Date, b: Date, format = dateFormat) {
   return numeric(format) ? to : `${to} ${b.getFullYear()}`;
 }
 
+export function fmtMonth(d: Date) {
+  return MONTHS[d.getMonth()];
+}
+
 export function fmtWeekday(d: Date) {
   return DAYS[d.getDay()];
 }

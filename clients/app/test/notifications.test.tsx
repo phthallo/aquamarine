@@ -50,4 +50,27 @@ describe("notifications popover", () => {
     expect(el.querySelector(".pop-head button")).toBeNull();
     dispose();
   });
+
+  it("shows a notification with nowhere to go as text with its own Mark read", async () => {
+    const server = fakeServer({ notifications: [{ id: "n3", kind: "other", title: "Report ready", body: null, path: "/a1/report", read_at: null, created_at: "2026-11-02T09:00:00Z" }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const nav = { go: vi.fn(), task: vi.fn() } as unknown as Nav;
+    const el = document.createElement("div");
+    document.body.append(el);
+    const dispose = render(() => <Notifications store={store} nav={nav} />, el);
+
+    const row = el.querySelector<HTMLElement>(".notif")!;
+    expect(row.tagName).toBe("DIV");
+    row.click();
+    await wait(10);
+    expect(store.unreadCount).toBe(1);
+
+    [...row.querySelectorAll("button")].find((b) => b.textContent === "Mark read")!.click();
+    await wait(10);
+    expect(store.unreadCount).toBe(0);
+    expect(el.querySelector(".notif button")).toBeNull();
+    expect(nav.go).not.toHaveBeenCalled();
+    dispose();
+  });
 });

@@ -42,7 +42,7 @@ Editing starts with "Edit". Each card header then shows a grip, "Move earlier" a
 
 - **Move.** Drag the grip, or use the arrows. A drop line shows before or after the card under the pointer: left or right of a half-width card, above or below a full-width one. "Move earlier" is disabled on the first card and "Move later" on the last.
 - **Width.** The width toggle (labelled "Full width" on a half-width card and "Half width" on a full-width one) switches the card between half and full width.
-- **Remove.** "Remove card" takes the card away at once. Its content is not lost; it is added again later.
+- **Remove.** "Remove card" takes the card away at once and shows the note "Card removed" with an "Undo" button for 8 seconds. "Undo" puts the dashboard back as it was before the removal. Its content is not lost; it is added again later.
 - **Add card.** "Add card" shows a row of buttons, one per kind: the built-in cards (Task summary, Next up, Schedule, Due today, Overdue, Routines, This week) and the pane widgets (Calendar, Task list, Note, Task, Routine, Counts, Recent pages, Tags and extension widgets). The table of contents, links and screen widgets are left out because they follow the open note. A Note, Task or Routine card first asks which record (a picker opens); closing the picker adds nothing. A new card goes to the end of the list.
 - **Reset.** Replaces all cards with the default set.
 - Each change is saved as a preference write at once (not after a 400 ms delay) and shown on other devices after sync.
@@ -62,12 +62,12 @@ The default set is: Task summary (full width), Next up (full width), Schedule, D
 | Schedule | Calendar events and scheduled tasks together in time order. All-day events show "all day". Empty: "Nothing scheduled". |
 | Due today | Open, unscheduled tasks due today. Empty: "Nothing due". |
 | Overdue | Open tasks past their due date, oldest first, with the due date. Empty: "Nothing overdue". |
-| Routines | Today's active routines (by the routine's days) with the predicted time. Click opens the routine as a run. Empty: "No routines today". |
+| Routines | Today's active routines (by the routine's days) with the predicted time. Click opens the routine: the run in progress if there is one, otherwise the Start view, which starts a run only on "Start" ([routine runs](../routines/routine-runs.md#starting)). Empty: "No routines today". |
 | This week | See [week report](week-report.md). |
 | A pane widget | The widget, adapted to the card's size. |
 | Unknown | "Unknown card". |
 
-The counts in the task summary open the matching task list in a tab: "Left today" with today's date range, "Overdue" with everything up to yesterday, "Inbox" with the inbox filter. "Planned" is not a button.
+The counts in the task summary open the matching task list in a tab: "Left today" with today's date range, "Overdue" with everything up to yesterday, "Inbox" with the status filter "Inbox" (the Tasks list view; there is no Inbox screen). "Planned" is not a button.
 
 An empty dashboard shows "No cards. Use Edit, then Add card."
 
@@ -110,7 +110,7 @@ An empty dashboard shows "No cards. Use Edit, then Add card."
 
 **Other devices and members.** Each user has their own dashboard.
 
-**History and undo.** "Reset" has no undo.
+**History and undo.** Removing a card offers "Undo" for 8 seconds. "Reset" has no undo.
 
 **Containers.** Each workspace has its own dashboard.
 

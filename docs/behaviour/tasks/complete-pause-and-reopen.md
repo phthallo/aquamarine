@@ -59,7 +59,7 @@ In the confirmation, the "Delete" button has the keyboard. The text reads "Delet
 
 If the server refuses any of these, the task goes back to the server's version and an error note shows for 6 seconds ([records and sync](../foundations/records-and-sync.md#finishing)). A delete refused because the task is already gone from the server just leaves it gone.
 
-There is no undo for any of these. To undo a completion, reopen the task; to undo a delete, make the task again.
+Completing a task with its check button or with "Done" in the task editor shows the note "Task done" with an "Undo" button for 8 seconds. "Undo" reopens the task, the same as "Reopen". A repeating task gets no "Undo", because completing it makes the next occurrence and reopening would leave that one behind ([recurrence](recurrence.md)). Subtask check boxes and dragging a card to the Done column show no note. Pause, resume and delete have no undo; to undo a delete, make the task again.
 
 ## Modifiers
 
@@ -103,7 +103,7 @@ After any of these the user is on the same screen with the task in the state the
 
 **Other devices and members.** They see the change within 30 seconds. A device with a write waiting for the same task keeps its own version until it is answered.
 
-**History and undo.** No undo. The AI and MCP clients can complete and reopen tasks and the AI offers undo for its own changes ([proposed actions](../ai/proposed-actions.md)).
+**History and undo.** Completing with the check button or "Done" offers "Undo" for 8 seconds, except for a repeating task. Pause, resume, reopen and delete have no undo. The AI and MCP clients can complete and reopen tasks and the AI offers undo for its own changes ([proposed actions](../ai/proposed-actions.md)).
 
 **Containers.** Completing leaves the task in its project. Deleting a task changes the open count on its project chip ([projects](projects.md)).
 

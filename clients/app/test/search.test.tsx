@@ -1,0 +1,56 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi } from "vitest";
+import { Store } from "../src/store";
+import { fakeServer, memoryStorage } from "./fake_server.js";
+import { searchScreen } from "../src/screens/search";
+import type { Nav } from "../src/screens/shell";
+import type { SearchResults } from "../src/types";
+
+const none: SearchResults = { query: "", pages: [], tasks: [], projects: [], routines: [] };
+
+async function open(results: Partial<SearchResults>) {
+  const server = fakeServer({});
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+  await store.refresh();
+  vi.spyOn(store, "search").mockImplementation(async (query) => ({ ...none, query, ...results }));
+  const ask = vi.spyOn(store.api, "ask").mockResolvedValue({ answer: "Thursday.", sources: [] });
+  const nav = { page: vi.fn(), task: vi.fn(), go: vi.fn(), open: vi.fn() };
+  const screen = searchScreen(store, nav as unknown as Nav);
+  document.body.append(screen.el);
+  const box = screen.el.querySelector<HTMLInputElement>(".search-box")!;
+  const type = (text: string) => { box.value = text; box.dispatchEvent(new InputEvent("input", { bubbles: true })); };
+  const enter = () => box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  return { screen, nav, ask, type, enter };
+}
+
+describe("search", () => {
+  it("opens the first result on Enter, also when Enter comes before the results", async () => {
+    const page = { id: "p1", title: "Pricing", updated_at: "2026-11-01T10:00:00Z" };
+    const { screen, nav, ask, type, enter } = await open({ pages: [page] as SearchResults["pages"] });
+    type("pricing");
+    enter();
+    await vi.waitFor(() => expect(nav.page).toHaveBeenCalledWith("p1"));
+    enter();
+    expect(nav.page).toHaveBeenCalledTimes(2);
+    expect(ask).not.toHaveBeenCalled();
+    screen.dispose!();
+  });
+
+  it("asks on Enter when nothing matches, and keeps the results under an answer from the Ask button", async () => {
+    const empty = await open({});
+    empty.type("when is the review?");
+    empty.enter();
+    await vi.waitFor(() => expect(empty.ask).toHaveBeenCalledWith("when is the review?"));
+    expect(empty.nav.page).not.toHaveBeenCalled();
+    empty.screen.dispose!();
+
+    const page = { id: "p1", title: "Review notes", updated_at: "2026-11-01T10:00:00Z" };
+    const { screen, type } = await open({ pages: [page] as SearchResults["pages"] });
+    type("review");
+    await vi.waitFor(() => expect(screen.el.querySelector(".page-row .title")?.textContent).toBe("Review notes"));
+    screen.el.querySelector<HTMLButtonElement>("button[type=submit]")!.click();
+    await vi.waitFor(() => expect(screen.el.querySelector(".ask-answer")?.textContent).toContain("Thursday."));
+    expect(screen.el.querySelector(".page-row .title")?.textContent).toBe("Review notes");
+    screen.dispose!();
+  });
+});

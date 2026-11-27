@@ -192,7 +192,8 @@ pub(crate) async fn send_magic_link(
     let job = Job::new(
         jobs::MAGIC_LINK_MAIL,
         json!({ "magic_link_id": magic_link }),
-    );
+    )
+    .attempts(3);
     queue::enqueue(conn, job).await?;
     Ok(Some(email))
 }
@@ -205,9 +206,9 @@ pub(crate) async fn redeem_magic_link(
     limits: &auth::RateLimits,
     code: &str,
     email: &str,
-) -> Result<Option<Uuid>, ApiError> {
+) -> Result<Redeemed, ApiError> {
     if params::blank(code) || params::blank(email) {
-        return Ok(None);
+        return Ok(Redeemed::Expired);
     }
     let now = time::now();
     // The stored codes are encrypted, so they are found by address and
@@ -223,7 +224,7 @@ pub(crate) async fn redeem_magic_link(
     .fetch_all(&mut *conn)
     .await?;
     let Some(identity) = live.first().map(|(_, identity, _)| *identity) else {
-        return Ok(None);
+        return Ok(Redeemed::Expired);
     };
     // Counted per address, whichever network the guesses come from.
     if limits.exceeded_for(
@@ -233,7 +234,7 @@ pub(crate) async fn redeem_magic_link(
         CODE_ATTEMPTS,
         Duration::from_secs(15 * 60),
     ) {
-        return Ok(None);
+        return Ok(Redeemed::TooManyAttempts);
     }
     let given = params::strip(code).to_uppercase();
     for (id, _, stored) in live {
@@ -244,11 +245,37 @@ pub(crate) async fn redeem_magic_link(
                 .bind(now)
                 .execute(&mut *conn)
                 .await?;
-            return Ok(Some(identity));
+            return Ok(Redeemed::Identity(identity));
         }
     }
-    Ok(None)
+    Ok(Redeemed::Wrong)
 }
+
+/// What [`redeem_magic_link`] found for a code and an address.
+pub(crate) enum Redeemed {
+    Identity(Uuid),
+    /// The address has an unused code, and this is not it.
+    Wrong,
+    /// The address has no unused, unexpired code.
+    Expired,
+    TooManyAttempts,
+}
+
+impl Redeemed {
+    /// The identity, or the message that says why there is none.
+    pub(crate) fn identity(self) -> Result<Uuid, &'static str> {
+        match self {
+            Redeemed::Identity(id) => Ok(id),
+            Redeemed::Wrong => Err("That code is not right. Check it and try again."),
+            Redeemed::Expired => Err(EXPIRED_CODE),
+            Redeemed::TooManyAttempts => {
+                Err("Too many attempts. Wait 15 minutes, then request a new code.")
+            }
+        }
+    }
+}
+
+const EXPIRED_CODE: &str = "That code has expired. Request a new one.";
 
 /// `POST /session`: an emailed code, once and before it expires, becomes a
 /// device token.
@@ -261,16 +288,11 @@ async fn create(
         return Ok(refused);
     }
     let params = params?;
-    let expired = || {
-        ApiError::new(
-            StatusCode::UNAUTHORIZED,
-            "That code has expired. Request a new one.",
-        )
-    };
+    let refused = |message: &str| ApiError::new(StatusCode::UNAUTHORIZED, message);
     let code = params
         .get("code")
         .filter(|v| params::present(v))
-        .ok_or_else(expired)?;
+        .ok_or_else(|| refused(EXPIRED_CODE))?;
     let mut tx = state.pool.begin().await?;
     let identity = redeem_magic_link(
         &mut tx,
@@ -279,7 +301,8 @@ async fn create(
         &params.text("email_address"),
     )
     .await?
-    .ok_or_else(expired)?;
+    .identity()
+    .map_err(refused)?;
     let response = issue_device_token(&mut tx, identity, &params, &visitor).await?;
     tx.commit().await?;
     Ok(response)

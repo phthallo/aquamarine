@@ -123,6 +123,29 @@ describe("page", () => {
     screen.dispose!();
   });
 
+  it("shows no editor for a note whose text could not be loaded, and loads it on Try again", async () => {
+    const server = fakeServer({ pages: [{ id: "p1", title: "Home", body: "Hi", updated_at: "2026-11-01T10:00:00Z" }] });
+    let down = false;
+    const fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+      if (down && /\/pages\/p1$/.test(new URL(String((input as Request).url || input), "https://s").pathname)) return Promise.reject(new TypeError("Failed to fetch"));
+      return server.fetch(input, init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    down = true;
+    const screen = pageScreen(store, nav, "p1");
+    document.body.append(screen.el);
+    await vi.waitFor(() => expect(screen.el.querySelector(".load-failed")).not.toBeNull());
+    expect(screen.el.querySelector(".title-input")).toBeNull();
+
+    down = false;
+    q<HTMLButtonElement>(screen.el, ".load-failed button").click();
+    await vi.waitFor(() => expect(q(screen.el, ".title-input").value).toBe("Home"));
+    expect(store.pages.get("p1")!.body).toBe("Hi");
+    expect(store.outbox).toEqual([]);
+    screen.dispose!();
+  });
+
   it("keeps a body that arrives from another device mid-edit as a conflict copy", async () => {
     const { server, store, screen, el } = await open([{ id: "p1", title: "Home", body: "Hi", updated_at: "2026-11-01T10:00:00Z" }], "p1");
     await cycleMode(screen);
@@ -135,6 +158,50 @@ describe("page", () => {
     screen.dispose!();
     await vi.waitFor(() => expect(store.pending).toBe(0));
     expect(server.state.pages.map((p: { title: string; body: string }) => [p.title, p.body])).toEqual([["Home", "Hi from here"], ["Home (conflict copy)", "Hi from there"]]);
+  });
+
+  it("keeps typed text that could not be saved when the note changes on another device", async () => {
+    const { server, store, screen, el } = await open([{ id: "p1", title: "Home", body: "Hi", updated_at: "2026-11-01T10:00:00Z" }], "p1");
+    await cycleMode(screen);
+    await cycleMode(screen);
+    vi.spyOn(store, "writeBlocked").mockResolvedValue("This device doesn't have the key.");
+    typeSource(el, "Hi from here");
+    screen.shortcut!(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
+    await vi.waitFor(() => expect(el.querySelector(".save-state")?.textContent).toBe("Not saved"));
+
+    const theirs = { ...server.state.pages.find((p: { id: string }) => p.id === "p1"), body: "Hi from there", updated_at: "2026-11-03T12:00:00Z" };
+    server.state.pages = [theirs];
+    server.change("Page", theirs);
+    await store.sync();
+    await wait(20);
+    expect(store.pages.get("p1")!.body).toBe("Hi from there");
+    expect(source(el).state.doc.toString()).toBe("Hi from here");
+
+    // Once the save goes through, the other device's text is kept as well.
+    vi.mocked(store.writeBlocked).mockResolvedValue(null);
+    screen.shortcut!(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
+    await vi.waitFor(() => expect(el.querySelector(".save-state")?.textContent).toBe("Saved"));
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+    expect(server.state.pages.map((p: { title: string; body: string }) => [p.title, p.body])).toEqual([["Home", "Hi from here"], ["Home (conflict copy)", "Hi from there"]]);
+    screen.dispose!();
+  });
+
+  it("keeps a floating suggestion card open while its own content scrolls, and closes it when the page scrolls", async () => {
+    const { screen, el } = await open([
+      { id: "p1", title: "Trip", body: "Met Ada Lovelace.\n", updated_at: "2026-11-01T10:00:00Z" },
+      { id: "p2", title: "Ada Lovelace", body: "", updated_at: "2026-11-01T10:00:00Z" }
+    ], "p1");
+    await cycleMode(screen);
+    await vi.waitFor(() => expect(el.querySelector(".rich-host .suggest")).not.toBeNull());
+    q<HTMLElement>(el, ".rich-host .suggest").click();
+    const card = () => document.querySelector(".suggest-menu");
+    expect(card()).not.toBeNull();
+
+    card()!.firstElementChild!.dispatchEvent(new Event("scroll"));
+    expect(card()).not.toBeNull();
+    el.dispatchEvent(new Event("scroll"));
+    expect(card()).toBeNull();
+    screen.dispose!();
   });
 
   it("underlines a known note's name outside code and links in both editors, and its menu writes the link", async () => {
@@ -546,7 +613,8 @@ describe("page", () => {
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: text.length } });
     const item = await vi.waitFor(() => {
       const i = el.querySelector<HTMLElement>(".source-host .suggest-plan [data-plan]");
-      expect(i?.textContent).toMatch(/^event · \S+ · add time$/);
+      // The day reads "today", "tomorrow" or "4 Dec" depending on the weekday the test runs.
+      expect(i?.textContent).toMatch(/^event · .+ · add time$/);
       return i!;
     });
     item.click();

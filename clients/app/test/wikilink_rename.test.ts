@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { renameLinks } from "../src/wikilink_rename";
 
-// Ported from aquamarine-core's tests (markdown.rs rename_rewrites_links_by_title,
-// links.rs renaming_a_note_rewrites_links_to_it_outside_code).
+// Partly ported from aquamarine-core's tests/markdown.rs
+// (rename_rewrites_links_by_title).
 describe("renameLinks", () => {
   it("rewrites links by title, keeping heading, alias and embed, outside code and comments", () => {
     const source = "[[Old]] [[old#Part|alias]] ![[ OLD ]] [[Older]] `[[Old]]` %%[[Old]]%%";

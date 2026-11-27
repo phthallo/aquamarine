@@ -13,8 +13,9 @@ import { render } from "../markdown";
 const DEBOUNCE = 250;
 
 // The server's search over pages, tasks, projects and routines; local
-// records only cover what the store has synced. Submitting the box asks
-// the notes instead, when the workspace has a model key.
+// records only cover what the store has synced. Enter opens the first
+// result; with no result it asks the notes, as the Ask button always does,
+// when the workspace has a model key.
 export function Search(props: { store: Store; nav: Nav; initial?: string }) {
   const [query, setQuery] = createSignal(props.initial || "");
   const [results, setResults] = createSignal<SearchResults | null>(null);
@@ -25,11 +26,15 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
   const [notSetUp, setNotSetUp] = createSignal(false);
   const store = useStore(props.store);
 
+  // Enter pressed while the results for the typed text are still on their
+  // way: it is acted on when they arrive.
+  let entered = false;
   let generation = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   createEffect(on(query, (q) => {
     clearTimeout(timer);
     const mine = ++generation;
+    entered = false;
     setAnswer(null);
     if (!q.trim()) { setResults(null); setError(""); setSearching(false); return; }
     setSearching(true);
@@ -41,9 +46,12 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
         if (mine !== generation) return;
         // The records on this device answer while the server is unreachable.
         if (e instanceof ApiError && e.unreachable) { setResults(props.store.localSearch(q)); setError(""); }
-        else setError((e as Error).message);
+        else { setResults(null); setError((e as Error).message); entered = false; }
       } finally {
-        if (mine === generation) setSearching(false);
+        if (mine === generation) {
+          setSearching(false);
+          if (entered) { entered = false; enter(); }
+        }
       }
     }, DEBOUNCE);
   }));
@@ -67,6 +75,17 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
 
   const total = () => { const r = results(); return r ? r.pages.length + r.tasks.length + r.projects.length + r.routines.length : 0; };
 
+  function enter() {
+    if (!query().trim()) return;
+    if (searching()) { entered = true; return; }
+    const r = results();
+    if (!r || total() === 0) { if (!store().offline) ask(); return; }
+    if (r.pages[0]) props.nav.page(r.pages[0].id);
+    else if (r.tasks[0]) props.nav.task(r.tasks[0].id);
+    else if (r.projects[0]) props.nav.open("tasks/list", { filter: { project_id: r.projects[0].id } });
+    else props.nav.go(`routines/${r.routines[0].id}`);
+  }
+
   return (
     <>
       <header>
@@ -82,6 +101,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
           maxlength="1000"
           value={query()}
           onInput={(e) => setQuery(e.currentTarget.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); enter(); } }}
           ref={(el) => queueMicrotask(() => el.focus())}
         />
         <Show when={!notSetUp()}>
@@ -89,7 +109,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
         </Show>
       </form>
       <Show when={notSetUp()}>
-        <p class="empty">Ask isn't set up for this workspace. Add a model key in <a href="#/settings/ask">Settings, Ask</a>.</p>
+        <p class="empty">Answers in search need a key. Add one under <a href="#/settings/search-answers">Settings, Search answers</a>.</p>
       </Show>
       <Show when={error()}><div class="empty">{error()}</div></Show>
       <Show when={answer()}>{(a) => (
@@ -108,7 +128,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
           </Show>
         </>
       )}</Show>
-      <Show when={results() && !answer()}>{(_) => {
+      <Show when={results()}>{(_) => {
         const r = () => results()!;
         return (
           <>

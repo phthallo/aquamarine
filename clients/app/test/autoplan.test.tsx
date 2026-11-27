@@ -78,6 +78,11 @@ describe("autoplan preview", () => {
     expect(autoplanCalls(server)[1]).toEqual(expect.objectContaining({ from: "2026-11-03", placements: [{ id: "a", scheduled_at: new Date(2026, 10, 3, 9).toISOString() }] }));
     expect([status(server, "a"), status(server, "b")]).toEqual(["planned", "inbox"]);
     expect(document.querySelector(".autoplan-sheet")).toBeNull();
+
+    button(document.getElementById("note")!, "Undo")!.click();
+    await wait();
+    expect(status(server, "a")).toBe("inbox");
+    expect(store.tasks.get("a")!.scheduled_at).toBeNull();
   });
 
   it("for days that are over, says so and offers nothing to add", async () => {

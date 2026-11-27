@@ -15,9 +15,12 @@ The user clicks "Start" on "Morning" in the Routines list. The screen shows the 
 ```mermaid
 stateDiagram-v2
     [*] --> Opening: open routines/<id>
-    Opening --> Running: no run in progress, a new one starts
+    [*] --> Opening: Start button on a list row or widget (routines/<id>/start)
     Opening --> Running: a run in progress is resumed
-    Opening --> List: the server cannot be reached (error note)
+    Opening --> Running: opened with start, no run in progress, a new one starts
+    Opening --> Preview: opened any other way, no run in progress
+    Opening --> Preview: the server cannot be reached or refuses the start (error note)
+    Preview --> Running: "Start"
     Running --> Running: "Done", "Skip", "Later"
     Running --> Finished: last step settled
     Running --> Stopped: "Stop" then confirm
@@ -28,13 +31,15 @@ stateDiagram-v2
 
 ### Starting
 
-A run starts by opening the route `routines/<id>`: the "Start" button on a routine row, a routine pill on Today, the palette, a routine widget's start button, or a notification link. There is no confirmation. If a run is already in progress for that routine, on this or another device, it is resumed instead of starting a second one. Otherwise a new run starts with the first step running.
+A routine opens at the route `routines/<id>` from search, the palette, a note's routine chip, a routine pill on Today, a notification link or a saved tab. Opening it does not start a run. If a run is already in progress for that routine, on this or another device, the screen resumes it at once with no click. Otherwise the screen shows the Start view: the routine's icon and name, "About <time>" when the routine has a predicted time, a "Start" button and the list of its steps with their times. The run starts only when the user clicks "Start". There is no confirmation. If the routine has no steps, "Start" is disabled and the list reads "This routine has no steps yet."
+
+The "Start" button on a row of the Routines list and the "Start" button of a routine widget start a run at once. They open `routines/<id>/start`; once the server has said whether a run is in progress, the screen replaces the address, and the tab's saved route, with `routines/<id>`, then resumes the run in progress or starts a new one. A reload or a reopened tab therefore shows the Start view or the run in progress and never starts another run.
 
 While the server answers, the screen shows the routine's icon and name only.
 
 ### Ending at once
 
-There is no "ending at once": opening the screen starts the run. Leaving without pressing anything leaves the run in progress, and opening the routine again resumes it.
+On the Start view, leaving without clicking anything starts nothing. After "Start" has been clicked, or once the screen opened through a Start button has started a run, leaving without pressing anything else leaves the run in progress, and opening the routine again resumes it.
 
 ### Becoming extended
 
@@ -72,7 +77,9 @@ A step's predicted time is its estimate until the routine has two finished runs 
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Run already in progress | Resumed at its current step, with its own clock. | No effect. |
+| Run already in progress | Resumed at its current step, with its own clock, however the routine was opened. | No effect. |
+| Opened from a Start button | The run starts at once, without the Start view. | No effect. |
+| Opened any other way, no run in progress | The Start view; the run starts on "Start". | No effect. |
 | Optional step | In the run list like any step. The pace line counts it. | "Skip" ends it. |
 | Step with a linked note | Shows a note button. | No effect. |
 | Step over its prediction | Clock negative and styled over. | Pressing "Done" ends it. |
@@ -90,7 +97,7 @@ A step's predicted time is its estimate until the routine has two finished runs 
 | Navigate away | The run stays in progress on the server; the clock stops showing. Opening the routine again resumes it. | Same. |
 | Switch workspace | The screen closes; the run stays in progress on the server. | Same. |
 | Window hidden or closed | The run stays in progress. Time keeps passing, so the clock reads the elapsed time when the screen is shown again. | Same. |
-| Server unreachable | Opening shows an error note and returns to Routines. | A button press shows an error note ("Can't reach the server..." or the failure message) and the screen stays on the same step; the press is not queued. |
+| Server unreachable | Opening, or a start that fails, shows an error note and the screen stays on the Start view; "Start" can be clicked again. | A button press shows an error note ("Can't reach the server..." or the failure message) and the screen stays on the same step; the press is not queued. |
 | Signed out | The screen is gone; the run stays in progress on the server. | Same. |
 | Key unavailable | No effect. | No effect. |
 | Changed elsewhere | A run advanced on another device shows its new step only the next time the screen loads, and the next press on this device applies to the current step on the server. Not confirmed. | Same. |
@@ -111,7 +118,7 @@ A step's predicted time is its estimate until the routine has two finished runs 
 
 **Containers.** A run belongs to its routine.
 
-**Archived and locked state.** An archived routine can still be opened by route; a run starts on it.
+**Archived and locked state.** An archived routine can still be opened by route; a run starts on it when "Start" is clicked.
 
 **Workspace folder.** None.
 
@@ -121,23 +128,22 @@ A step's predicted time is its estimate until the routine has two finished runs 
 
 **AI and MCP.** The API starts and advances runs, with the same predictions.
 
-**Notifications and webhooks.** A routine reminder's link opens this screen and so starts the run ([notifications](../shell/notifications.md)).
+**Notifications and webhooks.** A routine reminder's link opens this screen on the Start view, or on the run if one is in progress ([notifications](../shell/notifications.md)).
 
 **Preferences.** None apply to the run. The routine's "Halfway cue" and "Sound" do nothing (see Open questions).
 
 ## Edge cases
 
-- Opening a routine with no steps starts a run with no step: the screen shows the routine's name and the finished state. Not confirmed.
+- Opening a routine with no steps shows the Start view with "Start" disabled and "This routine has no steps yet." No run starts.
+- A reload, or a tab reopened from its saved route, on a routine that was started from a Start button shows the run in progress. It does not start another.
 - Pressing "Later" on the only waiting step moves it to the end of the same list and starts it again with a fresh clock.
 - The total time shown at the end is the sum of the steps' own times, which can be less than the run's wall clock (time between steps is zero; "Later" resets a step's clock).
 - A routine opened twice in two tabs shows the same run in both; each tab's presses go to the same server run.
 
 ## Open questions and verification
 
-- **Product question:** opening `routines/<id>` always starts or resumes a run with no prompt. This includes the routine widget, the notification link and any link to a routine, so looking at a routine can start the clock.
 - **Looks like a bug (low): the pace line counts optional steps** that the server's own estimate leaves out (`clients/app/src/screens/routines.tsx:298` against `app/models/routine_run.rb`, `predicted_finish_at`), so the two disagree on the finish time.
 - **Looks like a bug (medium): "Halfway cue" and "Sound" are never used during a run** (no consumer in the client or server).
-- **Not confirmed:** what the screen shows for a routine with no steps.
-- Kept tests: `clients/app/test/routines.test.tsx` "starts without asking, shows the estimated finish, then walks the steps to the end". Server: `test/integration/api_test.rb` "routines run from the api with time prediction"; `test/models/routine_test.rb` "prediction uses the estimate until there are two runs", "prediction is the median of recent runs so one slow morning is ignored", "start now runs the first step immediately", "finish by scales the required steps into the time left", "behind seconds grows when a step overruns", "done, skip and later move through the steps", "abandon closes the run", "streak counts consecutive days".
+- Kept tests: `clients/app/test/routines.test.tsx` "lists the steps and waits for Start, shows the estimated finish, then walks the steps to the end"; "starts at once when a Start button opened it, and resumes a run in progress without starting another". Server: `test/integration/api_test.rb` "routines run from the api with time prediction"; `test/models/routine_test.rb` "prediction uses the estimate until there are two runs", "prediction is the median of recent runs so one slow morning is ignored", "start now runs the first step immediately", "finish by scales the required steps into the time left", "behind seconds grows when a step overruns", "done, skip and later move through the steps", "abandon closes the run", "streak counts consecutive days".
 
 Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

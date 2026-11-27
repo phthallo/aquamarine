@@ -262,7 +262,8 @@ async fn invite(
         let job = Job::new(
             jobs::INVITATION_MAIL,
             json!({ "invitation_id": invitation }),
-        );
+        )
+        .attempts(3);
         queue::enqueue(&mut tx, job).await?;
     }
     let out = payload(&mut tx, &ctx).await?;

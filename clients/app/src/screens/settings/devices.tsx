@@ -6,7 +6,7 @@ import { attempt } from "../../notify";
 import { fmtDate, fmtRelative } from "../../format";
 import { CORE, keysFor } from "../../collection_keys";
 import { confirm } from "../confirm";
-import { LoadState, Row, useLoad } from "./row";
+import { LoadState, Row, Secret, useLoad } from "./row";
 
 const EXPIRY_DAYS = [7, 30, 90, 365];
 
@@ -109,7 +109,7 @@ export function Devices(props: { store: Store }) {
       <h2>Devices</h2>
       <Show when={token()}>
         <Row label="New token" hint="Paste it into the app or MCP client. It is shown once." block>
-          <div class="token">{token()}</div>
+          <Secret value={token()!} />
         </Row>
       </Show>
       <Show when={!list()}><LoadState error={error()} retry={load} /></Show>

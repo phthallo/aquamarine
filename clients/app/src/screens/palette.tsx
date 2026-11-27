@@ -1,6 +1,6 @@
 import { createSignal, createEffect, on, onCleanup, For, Show, type Component } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { FileText, Repeat, Search, type LucideProps } from "lucide-solid";
+import { FileText, Folder, Repeat, Search, type LucideProps } from "lucide-solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
@@ -112,7 +112,7 @@ export function Palette(props: { store: Store; nav: Nav; commands: () => Palette
           ...r.pages.map((p) => ({ label: p.title, kind: "Page", glyph: p.icon || FileText, run: () => props.nav.page(p.id) })),
           ...r.tasks.map((t) => ({ label: t.title, kind: t.status === "done" ? "Done" : "Task", glyph: t.status === "done" ? "●" : "○", run: () => taskSheet(s, t.id) })),
           ...r.routines.map((routine) => ({ label: routine.name, kind: "Routine", glyph: routine.icon || Repeat, run: () => props.nav.routine(routine.id) })),
-          ...r.projects.map((p) => ({ label: p.name, kind: "Project", glyph: "◆", run: () => props.nav.openTab("tasks/list", { filter: { project_id: p.id } }) }))
+          ...r.projects.map((p) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => props.nav.open("tasks/list", { filter: { project_id: p.id } }) }))
         ]);
       } catch {
         // Local matches stand on their own when the server is unreachable.

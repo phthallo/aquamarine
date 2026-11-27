@@ -364,11 +364,23 @@ impl Stored {
             f.duration_minutes = params::integer(v);
             self.duration_input = Some(v.clone());
         }
+        // A blank value clears the date; one that does not parse is refused,
+        // so a mistyped date cannot remove the stored one.
         if let Some(v) = params.scalar("due_on") {
-            f.due_on = v.as_str().and_then(time::parse_date);
+            f.due_on = match v.as_str().and_then(time::parse_date) {
+                None if params::present(v) => {
+                    return Err(params::invalid(&["Due on is not a date".into()]));
+                }
+                date => date,
+            };
         }
         if let Some(v) = params.scalar("scheduled_at") {
-            f.scheduled_at = v.as_str().and_then(|s| time::parse_time(s, ws.zone));
+            f.scheduled_at = match v.as_str().and_then(|s| time::parse_time(s, ws.zone)) {
+                None if params::present(v) => {
+                    return Err(params::invalid(&["Scheduled at is not a time".into()]));
+                }
+                at => at,
+            };
         }
         if let Some(v) = params.scalar("recurrence") {
             f.recurrence = if params::present(v) {
@@ -566,6 +578,28 @@ pub(crate) async fn save(
     }
     task.prepare();
     task.validate()?;
+    if task.f.parent_id != before.f.parent_id
+        && let Some(parent) = task.f.parent_id
+    {
+        // A task under itself would never be listed, and deleting it would
+        // recurse without end.
+        let inside: bool = sqlx::query_scalar(
+            "WITH RECURSIVE up(id, parent_id, depth) AS ( \
+               SELECT id, parent_id, 1 FROM tasks WHERE id = $1 \
+               UNION ALL SELECT t.id, t.parent_id, up.depth + 1 FROM tasks t \
+               JOIN up ON t.id = up.parent_id WHERE up.depth < 50) \
+             SELECT EXISTS (SELECT 1 FROM up WHERE id = $2)",
+        )
+        .bind(parent)
+        .bind(task.id)
+        .fetch_one(&mut *conn)
+        .await?;
+        if inside {
+            return Err(params::invalid(&[
+                "Parent cannot be the task itself or one of its subtasks".to_string(),
+            ]));
+        }
+    }
     task.before_save(Some(&before.f));
     if task.done() && task.f.status != before.f.status {
         changes.finished("Task", task.id);
@@ -619,6 +653,15 @@ pub(crate) async fn complete_task(
     ws: &Ws,
     before: &Stored,
 ) -> Result<Stored, ApiError> {
+    // Completing a done task again would leave a second next occurrence.
+    // The row lock makes a request from another device wait for this one.
+    let done: bool = sqlx::query_scalar("SELECT status = 'done' FROM tasks WHERE id = $1 FOR UPDATE")
+        .bind(before.id)
+        .fetch_one(&mut *conn)
+        .await?;
+    if done {
+        return find(conn, ws, &before.id.to_string()).await;
+    }
     let mut task = before.clone();
     task.f.status = "done".into();
     task.f.completed_at = Some(time::now());
@@ -848,10 +891,9 @@ async fn index(
         }),
         _ => None,
     };
-    // `Date.parse` raising is not rescued in Rails, so a bad date is a 500.
     let range = if params.present("date") {
         let date = time::parse_date(&params.text("date"))
-            .ok_or_else(|| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error"))?;
+            .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "date must be YYYY-MM-DD"))?;
         Some(day_range(date, ws.zone))
     } else {
         None
@@ -860,7 +902,7 @@ async fn index(
         "SELECT {COLUMNS} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
          AND ($2::text[] IS NULL OR status = ANY($2)) \
          AND ($3::timestamp IS NULL OR scheduled_at BETWEEN $3 AND $4) \
-         ORDER BY position, created_at LIMIT 500"
+         ORDER BY position, created_at LIMIT 5000"
     ))
     .bind(ws.account_id)
     .bind(statuses)
@@ -1042,7 +1084,7 @@ async fn reorder(
     let ws = Ws::of(&ctx);
     let mut ids = id_list(params.get("ids"));
     ids.truncate(500);
-    // `params[:board_column].to_i`, which raises for a boolean or a list.
+    // A boolean or a list is not a column; it is refused below.
     let column = params
         .has("board_column")
         .then(|| match params.get("board_column") {
@@ -1065,10 +1107,7 @@ async fn reorder(
     let found = rows(&found)?;
     let column = match column {
         Some(None) if !found.is_empty() => {
-            return Err(ApiError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "internal error",
-            ));
+            return Err(params::invalid(&["Board column is not a number".into()]));
         }
         Some(c) => c,
         None => None,

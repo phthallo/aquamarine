@@ -508,7 +508,7 @@ fn session_code_mail(env: &Env) -> Outcome {
             Some(sent.to_string().as_bytes()),
         )
     };
-    guess(&code, 0)?.refused(401, "That code has expired. Request a new one.")?;
+    guess(&code, 0)?.refused(401, "That code is not right. Check it and try again.")?;
 
     // Ten guesses for an address, and the right code is refused too. The
     // old code above was the first guess.
@@ -524,7 +524,10 @@ fn session_code_mail(env: &Env) -> Outcome {
     for n in 1..=9 {
         guess("ZZZZZZZZ", n)?.status(401)?;
     }
-    guess(&current, 10)?.refused(401, "That code has expired. Request a new one.")
+    guess(&current, 10)?.refused(
+        401,
+        "Too many attempts. Wait 15 minutes, then request a new code.",
+    )
 }
 
 fn session_create(env: &Env) -> Outcome {

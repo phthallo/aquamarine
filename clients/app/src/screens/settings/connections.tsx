@@ -31,7 +31,7 @@ function status(p: Provider) {
 
 // The calendar providers, each with Sync now once connected. Connecting
 // and disconnecting stay in Settings, Integrations.
-export function CalendarSources(props: { store: Store; onSynced?: () => void }) {
+export function CalendarSources(props: { store: Store; onSynced?: () => void; onLeave?: () => void }) {
   const { providers, error, load } = useProviders(props.store);
   const calendars = () => (providers() || []).filter((p) => p.provider.endsWith("calendar"));
   async function sync(p: Provider) {
@@ -41,20 +41,18 @@ export function CalendarSources(props: { store: Store; onSynced?: () => void }) 
   }
   return (
     <div class="stack">
-      <Show when={!error()} fallback={<div class="error">{error()}</div>}>
-        <Show when={providers()} fallback={<div class="muted">Loading</div>}>
-          <Show when={calendars().length} fallback={<div class="muted">This server offers no calendars to connect.</div>}>
-            <For each={calendars()}>{(p) => (
-              <Row label={p.name} hint={p.connection ? status(p) : p.configured ? "Not connected" : "Not set up on this server"}>
-                <Show when={p.connection}>
-                  <Button size="sm" variant="outline" onClick={() => sync(p)}>Sync now</Button>
-                </Show>
-              </Row>
-            )}</For>
-          </Show>
+      <Show when={providers()} fallback={<LoadState error={error()} retry={load} />}>
+        <Show when={calendars().length} fallback={<div class="muted">This server offers no calendars to connect.</div>}>
+          <For each={calendars()}>{(p) => (
+            <Row label={p.name} hint={p.connection ? status(p) : p.configured ? "Not connected" : "Not set up on this server"}>
+              <Show when={p.connection}>
+                <Button size="sm" variant="outline" onClick={() => sync(p)}>Sync now</Button>
+              </Show>
+            </Row>
+          )}</For>
         </Show>
       </Show>
-      <div class="muted">Connect or disconnect a calendar under Settings, Integrations.</div>
+      <div class="muted">Connect or disconnect a calendar under <a href="#/settings/integrations" onClick={() => props.onLeave?.()}>Settings, Integrations</a>.</div>
     </div>
   );
 }

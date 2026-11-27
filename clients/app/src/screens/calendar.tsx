@@ -12,10 +12,11 @@ import { draggable, dropTarget, type Payload } from "../dnd";
 import { blockMinutes } from "../store";
 import { attempt } from "../notify";
 import { moveTask } from "../task_drop";
-import { confirm } from "./confirm";
+import { confirm, unsavedGuard } from "./confirm";
 import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
 import { grow, taskEditor } from "./task_editor";
 import { openRecord } from "./open_reference";
+import { LoadState } from "./load_state";
 import { PAST, UnplacedList, addLabel, applyPlan, placementEnd, previewPlan } from "./autoplan";
 import { CalendarSources } from "./settings/connections";
 import { Clock, Ellipsis, Link2, MapPin, Tag, TextAlignStart, Trash2, Video } from "lucide-solid";
@@ -328,18 +329,36 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
   // same way.
   const [dropAt, setDropAt] = createSignal<{ date: string; start: Date; minutes: number } | null>(null);
   const dropMinutes = (p: Payload) => {
+    if (p.type === "event") return p.minutes;
     const task = p.type === "task" && p.task_id ? props.store.tasks.get(p.task_id) : null;
     return task ? blockMinutes(task) : 30;
+  };
+  // Events from a connected calendar stay where that calendar put them, an
+  // extension's event follows its record, and a yearly event has one start
+  // for every year.
+  const movable = (event: CalendarEvent) => (event.source == null || event.source === "aquamarine") && !event.extension_id && !event.recurrence;
+  const eventDrag = (event: CalendarEvent) => {
+    const length = (parseTime(event.ends_at)?.getTime() ?? 0) - (parseTime(event.starts_at)?.getTime() ?? 0);
+    return draggable({ type: "event", event_id: event.id, minutes: Math.max(15, Math.round(length / 60000)) }, event.title);
   };
   const columnTarget = (col: HTMLElement, ymd: string) => {
     const startAt = (e: MouseEvent) => slotAt(ymd, Math.max(0, e.clientY - col.getBoundingClientRect().top), firstHour(), hourHeight(), zone());
     onCleanup(dropTarget(col, {
-      accepts: (p) => p.type === "task",
+      accepts: (p) => p.type === "task" || p.type === "event",
       over: (p, e) => setDropAt({ date: ymd, start: startAt(e), minutes: dropMinutes(p) }),
       leave: () => setDropAt(null),
       drop: (p, e) => {
-        if (p.type !== "task" || !p.task_id) return;
         const at = startAt(e);
+        if (p.type === "event") {
+          attempt(async () => {
+            const problem = await props.store.writeBlocked("calendar_events");
+            if (problem) throw new Error(`Not moved. ${problem}`);
+            props.store.updateEvent(p.event_id, { starts_at: at.toISOString(), ends_at: new Date(at.getTime() + p.minutes * 60000).toISOString() });
+            reload();
+          });
+          return;
+        }
+        if (p.type !== "task" || !p.task_id) return;
         attempt(async () => { await moveTask(props.store, p.task_id!, { kind: "slot", at }); reload(); });
       }
     }));
@@ -419,7 +438,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
       <Dialog open={sourcesOpen()} onOpenChange={setSourcesOpen}>
         <DialogContent>
           <DialogTitle>Calendars</DialogTitle>
-          <CalendarSources store={props.store} onSynced={reload} />
+          <CalendarSources store={props.store} onSynced={reload} onLeave={() => setSourcesOpen(false)} />
         </DialogContent>
       </Dialog>
       <Show when={plan()}>{(p) => (
@@ -444,7 +463,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
           </Show>
         </section>
       )}</Show>
-      <Show when={data()} fallback={<div class="empty">{error() || "Loading"}</div>}>
+      <Show when={data()} fallback={<LoadState error={error()} retry={reload} />}>
         <Show when={proposed().length > 1 || store().ai.bulks.get("calendar")}>
           <ProposalBar store={props.store} bulkKey="calendar" actions={proposed()} label={`${proposed().length} proposed events`} />
         </Show>
@@ -544,7 +563,8 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
                     title={`${block.item.kind === "event" ? block.item.event.title : block.item.task.title}, ${timeOf(block.start)}`}
                     data-ref={block.item.kind === "event" ? `event:${block.item.event.id}` : undefined}
                     onClick={() => open(block.item)}
-                    {...(block.item.kind === "task" ? draggable({ type: "task", task_id: block.item.task.id }, block.item.task.title) : {})}
+                    {...(block.item.kind === "task" ? draggable({ type: "task", task_id: block.item.task.id }, block.item.task.title)
+                      : block.item.kind === "event" && movable(block.item.event) ? eventDrag(block.item.event) : {})}
                   >
                     <span class="n">{block.item.kind === "event" ? block.item.event.title : block.item.task.title}</span>
                     <span class="t">{timeOf(block.start)}</span>
@@ -593,13 +613,14 @@ export function eventEditor(store: Store, options: EventEditorOptions): Promise<
         queueMicrotask(dispose);
         resolve(result);
       };
+      const guard = unsavedGuard(() => close(false));
       const asTask = (patch: Partial<Task>, parseTitle: boolean) => {
         queueMicrotask(dispose);
         taskEditor(store, { patch, parseTitle, onCreated: options.onCreated }).then((saved) => resolve(saved === true));
       };
       return (
-        <Dialog open onOpenChange={(next) => { if (!next) close(false); }}>
-          <DialogContent class="event-editor sheet max-w-xl">
+        <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
+          <DialogContent class="event-editor sheet max-w-xl" onInput={guard.touched} onChange={guard.touched}>
             <EventEditor store={store} options={options} onClose={close} onTask={asTask} />
           </DialogContent>
         </Dialog>
@@ -610,6 +631,9 @@ export function eventEditor(store: Store, options: EventEditorOptions): Promise<
 
 function EventEditor(props: { store: Store; options: EventEditorOptions; onClose: (result: boolean) => void; onTask: (patch: Partial<Task>, parseTitle: boolean) => void }) {
   const existing = props.options.event;
+  // An event from a connected calendar keeps that calendar's details; only
+  // its tags and linked records, which live here, can change.
+  const external = existing?.source != null && existing.source !== "aquamarine";
   const [title, setTitle] = createSignal(existing?.title || props.options.title || "");
   // The start and end fields are the wall clock in the event's zone;
   // picking another zone keeps the clock times and moves the event.
@@ -640,7 +664,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
 
   async function parseNow() {
     const raw = title().trim();
-    if (!raw || parsed()?.raw === raw || unparsed(raw)) return;
+    if (external || !raw || parsed()?.raw === raw || unparsed(raw)) return;
     let p: Parsed;
     try { p = await props.store.api.parse(raw); } catch { return; }
     if (title().trim() !== raw) return;
@@ -668,6 +692,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   const saveAs = () => (savedTitle() !== title().trim() ? `Saved as “${savedTitle()}”` : "");
 
   function attrs(): Partial<CalendarEvent> {
+    if (external) return { record_refs: refs(), tags: splitTags(tags()) };
     return {
       title: savedTitle(),
       starts_at: at(starts()).toISOString(),
@@ -689,14 +714,15 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   }
 
   async function save() {
-    if (!title().trim()) { titleInput.focus(); return false; }
-    if (!starts() || !ends()) return false;
-    // Checked here because the write may be queued offline.
-    if (at(ends()) <= at(starts())) { setStatus("Set the end after the start"); return false; }
+    if (!external) {
+      if (!title().trim()) { titleInput.focus(); return false; }
+      if (!starts() || !ends()) { setStatus("Set a start and an end"); return false; }
+      // Checked here because the write may be queued offline.
+      if (at(ends()) <= at(starts())) { setStatus("Set the end after the start"); return false; }
+    }
     clearTimeout(parseTimer);
     setStatus("Saving");
     // Text of events from connected calendars is never sealed.
-    const external = existing?.source != null && existing.source !== "aquamarine";
     const problem = external ? null : await props.store.writeBlocked("calendar_events");
     setBlocked(problem ? `Not saved. ${problem}` : "");
     if (problem) { setStatus(""); return false; }
@@ -714,8 +740,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
 
   async function remove() {
     if (!(await confirm(`Delete “${existing!.title}”?`, { action: "Delete", danger: true }))) return;
-    props.store.deleteEvent(existing!.id);
-    props.onClose(true);
+    if (await attempt(() => props.store.deleteEvent(existing!.id))) props.onClose(true);
   }
 
   // The same title and time, as a scheduled task instead.
@@ -739,6 +764,10 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); } }}
     >
       <DialogTitle class="sr-only">{existing ? "Event" : "New event"}</DialogTitle>
+      <Show when={external}>
+        <p class="muted">From {existing!.source}. Change its details in that calendar. Tags and linked records are kept here.</p>
+      </Show>
+      <fieldset class="plain" disabled={external}>
       <Field id="event-title" label="Title" class="title" after={<div class="save-as">{title().trim() ? saveAs() : "Try “lunch friday 1pm 90m @ Café Lune #social”"}</div>}>
         <input ref={titleInput} id="event-title" type="text" value={title()} placeholder="Add title" onInput={(e) => onTitle(e.currentTarget.value)} autofocus maxlength="300" autocomplete="off" />
       </Field>
@@ -764,6 +793,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       <EditorRow icon={<MapPin />}>
         <LocationField store={props.store} prefix="event" placeholder="Add location" value={location()} onInput={typed("location", setLocation)} seen={props.options.locations} />
       </EditorRow>
+      </fieldset>
       <EditorRow icon={<Link2 />}>
         <Field id="event-record_refs" label="Linked">
           <RecordLinksField store={props.store} id="event-record_refs" self={existing && coreRef("event", existing.id)} value={refs()} onChange={setRefs} onOpen={openRef} />
@@ -772,6 +802,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
           <LinkedFrom store={props.store} self={coreRef("event", existing!.id)} onOpen={openRef} />
         </Show>
       </EditorRow>
+      <fieldset class="plain" disabled={external}>
       <EditorRow icon={<Video />}>
         <Field id="event-meeting_url" label="Meeting link">
           <input id="event-meeting_url" type="url" value={meetingUrl()} placeholder="Add meeting link" onInput={(e) => setMeetingUrl(e.currentTarget.value)} />
@@ -789,12 +820,10 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
           />
         </Field>
       </EditorRow>
+      </fieldset>
       <EditorRow icon={<Tag />}>
         <TagsField store={props.store} prefix="event" placeholder="Add tags" value={tags()} onInput={typed("tags", setTags)} />
       </EditorRow>
-      <Show when={existing && existing.source && existing.source !== "aquamarine"}>
-        <p class="muted">From {existing!.source}. Changes here do not reach that calendar.</p>
-      </Show>
       <Show when={blocked()}>
         <p class="form-error" role="alert">
           {blocked()}{" "}
@@ -802,8 +831,8 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
         </p>
       </Show>
       <div class="form-actions">
-        <Show when={existing}><Button size="sm" variant="ghost" class="danger" onClick={remove}><Trash2 /> Delete</Button></Show>
-        <span class="muted end">{status()}</span>
+        <Show when={existing && !external}><Button size="sm" variant="ghost" class="danger" onClick={remove}><Trash2 /> Delete</Button></Show>
+        <span class="muted end" role="status">{status()}</span>
         <Button type="submit">Save</Button>
       </div>
     </form>

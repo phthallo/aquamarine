@@ -2,13 +2,14 @@ import { createSignal, createEffect, createMemo, lazy, on, onCleanup, onMount, F
 import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, Ellipsis, FileCode, FilePlus, Folder, FolderPlus, Globe, Link, Pencil, Plus, Rows3, Star, Tag, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
-import type { Store } from "../store";
+import { isNote, type Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { Page, Routine } from "../types";
 import { TaskRow } from "./tasks";
 import { NoteProposal, PendingTasks } from "./ai_inline";
 import { Button } from "~/ui/button";
-import { attempt, note } from "../notify";
+import { attempt, note, undoNote } from "../notify";
+import { LoadState } from "./load_state";
 import { fmtDate, fmtFullDate, fmtRelative, isoDate } from "../format";
 import { tagChipClass } from "../views/task_views";
 import { PageTree } from "./page_tree";
@@ -25,7 +26,7 @@ import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields"
 import { openExternal } from "../platform";
 import { confirmArchive } from "./takedown";
 import { PublishButton, confirmUnpublish, copyPublicLink } from "./publish";
-import type { Command } from "./palette";
+import { keyLabel, type Command } from "./palette";
 import { hostFor } from "../extensions/host";
 import { parseReference } from "../references";
 import { openRecord } from "./open_reference";
@@ -130,6 +131,7 @@ function PageEditor(props: PageViewProps) {
   const [state, setState] = createSignal("");
   const [blocked, setBlocked] = createSignal("");
   const [loading, setLoading] = createSignal(!!props.id && page()?.body == null);
+  const [loadError, setLoadError] = createSignal<string | null>(null);
   let focusEditor: (() => void) | undefined;
   let openSuggestion: (() => void) | null = null;
   let disposed = false;
@@ -148,19 +150,30 @@ function PageEditor(props: PageViewProps) {
   // A body changed elsewhere (the workspace folder, another device) replaces
   // the one shown, unless there is an unsaved local edit.
   createEffect(on(() => page()?.body, (latest) => {
-    if (latest == null || latest === body() || state() === "Editing" || saving) return;
+    if (latest == null || latest === body() || state() === "Editing" || state() === "Not saved" || saving) return;
     setBody(latest);
   }, { defer: true }));
 
   // The editor hides behind the diff, so an edit in progress is saved first.
   createEffect(on(proposed, (now) => { if (now) flush(); }, { defer: true }));
 
-  onMount(async () => {
-    if (loading()) {
-      const ok = await attempt(() => props.store.loadPage(props.id!));
-      if (ok) { setTitle(page()!.title); setBody(page()!.body || ""); }
+  // The editor stays hidden until the text has arrived: an editor opened on
+  // a failed load would show an empty note, and typing in it would replace
+  // the real text.
+  async function load() {
+    setLoadError(null);
+    try {
+      const loaded = await props.store.loadPage(props.id!);
+      setTitle(loaded.title);
+      setBody(loaded.body || "");
       setLoading(false);
+    } catch (e) {
+      setLoadError((e as Error)?.message || "This note could not be loaded.");
     }
+  }
+
+  onMount(async () => {
+    if (loading()) await load();
     if (props.initialTitle) changed();
   });
 
@@ -221,7 +234,7 @@ function PageEditor(props: PageViewProps) {
   }
 
   function flush() {
-    if (state() === "Editing") save(true);
+    if (state() === "Editing" || state() === "Not saved") save(true);
   }
 
   // The first editor mounts after its chunk loads, so a focus asked for
@@ -267,7 +280,9 @@ function PageEditor(props: PageViewProps) {
     const page = props.store.pages.get(id);
     const options = page ? await confirmArchive(props.store, page) : {};
     if (!options) return;
-    if (await attempt(() => props.store.archivePage(id, options))) props.nav.go("pages");
+    if (!(await attempt(() => props.store.archivePage(id, options)))) return;
+    props.nav.go("pages");
+    if (page && isNote(page)) undoNote(`Archived ${page.title || "Untitled"}`, () => props.store.restorePage(id));
   }
 
   // Pages with a link to this one, by its title or an alias.
@@ -320,7 +335,7 @@ function PageEditor(props: PageViewProps) {
       }
       if (mod && e.key === "s") {
         e.preventDefault();
-        if (state() === "Editing") save(); else note("Saved");
+        if (state() === "Editing" || state() === "Not saved") save(); else note("Saved");
         return true;
       }
       return false;
@@ -350,7 +365,7 @@ function PageEditor(props: PageViewProps) {
   });
 
   return (
-    <Show when={!loading()} fallback={<div class="empty">Loading</div>}>
+    <Show when={!loading()} fallback={<LoadState error={loadError()} retry={load} />}>
       <input
         class="title-input"
         type="text"
@@ -379,7 +394,7 @@ function PageEditor(props: PageViewProps) {
           )}
         </Show>
         <span class="mode">
-          <button aria-pressed={mode() === "read"} aria-label="Read" title="Read (Ctrl+E cycles)" onClick={() => switchTo("read")}><BookOpen size={14} /></button>
+          <button aria-pressed={mode() === "read"} aria-label="Read" title={`Read (${keyLabel("Mod+E")} cycles)`} onClick={() => switchTo("read")}><BookOpen size={14} /></button>
           <button aria-pressed={mode() === "edit"} aria-label="Edit" title="Edit" onClick={() => switchTo("edit")}><Pencil size={14} /></button>
           <button aria-pressed={mode() === "source"} aria-label="Source" title="Markdown source" onClick={() => switchTo("source")}><FileCode size={14} /></button>
         </span>

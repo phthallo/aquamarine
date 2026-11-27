@@ -136,7 +136,7 @@ impl Events {
         }
         if !self.pushes.is_empty() {
             let connected: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM connections WHERE account_id = $1 AND status = 'connected')",
+                "SELECT EXISTS (SELECT 1 FROM connections WHERE account_id = $1 AND status IN ('connected', 'error'))",
             )
             .bind(self.account_id)
             .fetch_one(&mut *tx)

@@ -89,6 +89,7 @@ export function SignIn(props: { store: Store }) {
   const [error, setError] = createSignal("");
   const [email, setEmail] = createSignal("");
   const [code, setCode] = createSignal("");
+  const [busy, setBusy] = createSignal(false);
   let pollTimer: ReturnType<typeof setTimeout> | undefined;
   let interval = 5000;
 
@@ -173,17 +174,36 @@ export function SignIn(props: { store: Store }) {
     set("start");
   }
 
-  async function sendCode() {
-    const address = email().trim();
-    if (!address) return;
-    setEmail(address);
-    if (await attempt(() => props.store.requestCode(address))) set("code");
+  // One request at a time: a second click would send a second code.
+  async function request(action: () => Promise<unknown>) {
+    if (busy()) return false;
+    setBusy(true);
+    setError("");
+    try {
+      await action();
+      return true;
+    } catch (e) {
+      setError((e as Error).message || "That didn't work. Try again.");
+      return false;
+    } finally {
+      setBusy(false);
+    }
   }
 
-  async function redeem() {
+  async function sendCode() {
+    const address = email().trim();
+    if (!address) return setError("Enter your email address.");
+    setEmail(address);
+    if (await request(() => props.store.requestCode(address))) {
+      setCode("");
+      set("code");
+    }
+  }
+
+  function redeem() {
     const value = code().trim();
-    if (!value) return;
-    await attempt(() => props.store.redeemCode(email(), value));
+    if (!value) return setError("Enter the code from the email.");
+    return request(() => props.store.redeemCode(email(), value));
   }
 
   if (props.store.signInKnown) begin();
@@ -270,7 +290,7 @@ export function SignIn(props: { store: Store }) {
               <TextFieldLabel>Email</TextFieldLabel>
               <TextFieldInput type="email" autocomplete="email" ref={focusOnMount} onKeyDown={onEnter(sendCode)} />
             </TextField>
-            <Button onClick={sendCode}>Send code</Button>
+            <Button onClick={sendCode} disabled={busy()}>{busy() ? "Sending" : "Send code"}</Button>
             {err()}
             <div class="row">
               <Show when={store().githubSignIn}>{backButton()}</Show>
@@ -283,9 +303,12 @@ export function SignIn(props: { store: Store }) {
               <TextFieldLabel>Code</TextFieldLabel>
               <TextFieldInput type="text" inputMode="numeric" autocomplete="one-time-code" spellcheck={false} ref={focusOnMount} onKeyDown={onEnter(redeem)} />
             </TextField>
-            <Button onClick={redeem}>Sign in</Button>
+            <Button onClick={redeem} disabled={busy()}>{busy() ? "Signing in" : "Sign in"}</Button>
             {err()}
-            <div class="row"><Button variant="ghost" size="sm" onClick={() => set("email")}>Back</Button></div>
+            <div class="row">
+              <Button variant="ghost" size="sm" onClick={() => set("email")}>Back</Button>
+              <Button variant="ghost" size="sm" onClick={sendCode} disabled={busy()}>Send a new code</Button>
+            </div>
           </Match>
         </Switch>
       </div>

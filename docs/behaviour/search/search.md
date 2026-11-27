@@ -2,7 +2,7 @@
 
 ## Summary
 
-Search finds pages, tasks, projects and routines by text. It is the Search screen, opened from the palette or the sidebar. The user types, results group by kind, and a click opens one. Pressing Enter in the box asks the notes a question instead, which is described in [ask](ask.md). The quick palette filter on page titles hands its query to this screen ([shell documents](../shell/)).
+Search finds pages, tasks, projects and routines by text. It is the Search screen, opened from the palette or the sidebar. The user types, results group by kind, and a click opens one. Pressing Enter in the box opens the first result. The Ask button, or Enter when nothing matches, asks the notes a question instead, which is described in [ask](ask.md). The quick palette filter on page titles hands its query to this screen ([shell documents](../shell/)).
 
 ## The simple case
 
@@ -40,7 +40,8 @@ Typing starts a search 250 ms after the last keystroke. Each new character cance
 - In an encrypted workspace the server cannot read sealed pages. This device searches the pages it can decrypt and adds them to the results.
 - An older answer never replaces a newer query's results. Not confirmed in the code beyond the debounce.
 - Results show under "Pages", "Tasks", "Projects" and "Routines". When nothing matches, the screen says "Nothing matches “<query>”".
-- Enter asks instead of searching ([ask](ask.md)).
+- Enter opens the first result: the first page, else the first task, else the first project, else the first routine. If Enter is pressed while results are still loading, it acts when they arrive.
+- Enter asks only when the typed text has no results, and the Ask button always asks ([ask](ask.md)). An answer shows above the results, which stay visible.
 
 ### Finishing
 

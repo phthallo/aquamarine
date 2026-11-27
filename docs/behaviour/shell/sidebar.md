@@ -2,7 +2,7 @@
 
 ## Summary
 
-The sidebar is the column on the left of the app. From top to bottom it holds a header (the workspace button, then the "Search and commands", "Notifications" and "Capture" buttons), the links "Today", "Tasks", "Calendar", "Routines" and "Pages" followed by one link per extension view, and the "Pages" heading with the page tree below it. The "Tasks" link shows the number of inbox tasks. The sync status is not in the sidebar; it is in the footer bar along the bottom of the window. The user can reorder the links by dragging or from their context menu, hide some, and resize the column. On a narrow window (under 768 px) it becomes a drawer. The page tree is described in [page tree](../notes/page-tree.md); this document covers the links, their order, hiding, width, the drawer and the workspace button.
+The sidebar is the column on the left of the app. From top to bottom it holds a header (the workspace button, then the "Search and commands", "Notifications" and "Capture" buttons), the links "Today", "Tasks", "Calendar", "Routines" and "Pages" followed by one link per extension view, and the "Pages" heading with the page tree below it. The "Tasks" link shows the number of inbox tasks. The sync status is not in the sidebar; it is in the footer bar along the bottom of the window. Three more built-in links, "Inbox", "Focus" and "Search", are hidden until the user shows them. There is no "Projects" link; projects are the project row of "Tasks". The user can reorder the links by dragging or from their context menu, hide some, and resize the column. On a narrow window (under 768 px) it becomes a drawer. The page tree is described in [page tree](../notes/page-tree.md); this document covers the links, their order, hiding, width, the drawer and the workspace button.
 
 ## The simple case
 
@@ -26,7 +26,7 @@ stateDiagram-v2
 
 - **Click or keyboard** on a link opens its screen under the [click rules](../foundations/actions-and-input.md#starting).
 - **Press on a link** may become a drag after 5 px. The link's tooltip says "Drag to reorder, or into a pane".
-- **Right click on a link** opens its context menu: "Open in new tab", "Move up", "Move down", "Hide", "Show hidden" (a submenu listing the hidden links, present only when some are hidden) and, on an extension view's link, "Extension settings". "Move up" is disabled on the first link, "Move down" on the last, and "Hide" when only one link is visible.
+- **Right click on a link** opens its context menu: "Open in new tab", "Move up", "Move down", "Hide", "Show hidden" (a submenu listing the hidden links, present only when some are hidden; "Inbox", "Focus" and "Search" are listed there until shown) and, on an extension view's link, "Extension settings". "Move up" is disabled on the first link, "Move down" on the last, and "Hide" when only one link is visible.
 - **Press on the right edge** (the "Resize sidebar" handle) starts a resize. Double-clicking the handle sets the width back to 220 px. With the handle focused, Left and Right change the width by 16 px and save it.
 - **Workspace button** at the top (the workspace name, tooltip "Switch workspace") opens the "Workspaces" dialog ([workspaces](../start/workspaces.md)).
 - **Ctrl+1 to Ctrl+5** (Cmd on macOS) open "Today", "Tasks", "Calendar", "Routines" and "Pages" in that fixed order, whatever order the sidebar shows.
@@ -43,13 +43,15 @@ A drag begins at 5 px: the link is dimmed in place and a label with its name fol
 ### While extended
 
 - **Drag.** Another link shows a line above or below it, depending on which half of it the pointer is over. The dragged link cannot be dropped on itself. A link can also be dropped into a pane. Escape or a pointer cancel ends the drag. Other keys do not affect the drag.
-- **Task drag.** A task dragged from a task list onto "Today" highlights that link; no other link takes a task.
+- **Task drag.** A task dragged from a task list onto "Today" or, when shown, "Inbox" highlights that link; no other link takes a task.
 - **Resize.** The content beside the sidebar resizes with it. Escape does not end a resize.
 
 ### Finishing
 
-- **Drop on a link.** The dragged link moves before or after it. The new order is saved on this device. It is not synced to other devices or kept per workspace: every workspace on this device uses the same order. Hidden links are saved the same way, in a separate list.
+- **Drop on a link.** The dragged link moves before or after it. The new order is saved on this device. It is not synced to other devices or kept per workspace: every workspace on this device uses the same order. Hidden links are saved the same way, in a separate list (`sidebar_hidden`). The three optional links are saved the other way round: the list `sidebar_shown` holds the ones the user has shown.
+- **Show or hide an optional link.** "Inbox", "Focus" and "Search" are chosen from "Show hidden" and appear in the sidebar; "Hide" removes one again. "Inbox" opens the "Tasks" list filtered to the inbox ([inbox](../tasks/inbox.md)); "Focus" and "Search" open their screens.
 - **Drop a task on "Today".** A task with no scheduled time becomes due today; a scheduled task moves to today and keeps its time of day. A done task is not changed.
+- **Drop a task on "Inbox".** A scheduled task is unscheduled and returns to the inbox; its due date stays. An unscheduled or done task is not changed.
 - **Resize.** On release (or pointer cancel) the width is saved on this device.
 - **Drawer.** On a narrow window opening a screen closes the drawer; so do Escape and a click on the dimmed content.
 
@@ -62,7 +64,7 @@ The click after a drag is ignored so the dragged link does not also open.
 | Plain click | Opens in the current tab after the double-click window. With "Double-click opens in a new tab" off, opens at once. | A second click opens a new tab. |
 | Click with Ctrl, Cmd, Shift or Alt | The app's click rules do not apply; the link's own default behaviour does. What that is in the desktop app and each browser is not confirmed. | No effect. |
 | Narrow window | Drawer; the resize handle is hidden. | Opening a screen closes it. |
-| Hidden link | Not shown in the sidebar; its screen is still reachable from the palette. Shown again from "Show hidden" in any link's context menu. | No effect. |
+| Hidden link | Not shown in the sidebar; its screen is still reachable from the palette. Shown again from "Show hidden" in any link's context menu. "Inbox", "Focus" and "Search" start hidden. | No effect. |
 | Web app | Same. | No effect. |
 | Several workspaces | The "Workspaces" dialog lists them, the current one checked. | No effect. |
 
@@ -123,7 +125,6 @@ The click after a drag is ignored so the dragged link does not also open.
 - Product question: should sidebar order and hidden items sync across devices, or be kept per workspace?
 - Not confirmed: what happens to a link drag when the window goes from wide to narrow or the workspace is switched during it; no code ends the drag in either case.
 - Not confirmed: what a Ctrl, Cmd, Shift or Alt click on a link does in the desktop app.
-- The code comment in `clients/app/src/screens/sidebar.tsx` says a task can be dropped on Inbox or Today, but `routeDestination` in `clients/app/src/task_drop.ts` only accepts "today", and there is no Inbox link.
-- Kept tests: `clients/app/test/app.test.tsx` "keeps the sidebar order and hidden links the next time the app opens"; "opens the workspace menu and the palette from the shell".
+- Kept tests: `clients/app/test/sidebar.test.tsx`; `clients/app/test/app.test.tsx` "keeps the sidebar order and hidden links the next time the app opens"; "opens the workspace menu and the palette from the shell".
 
 Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

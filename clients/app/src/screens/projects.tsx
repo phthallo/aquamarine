@@ -1,17 +1,13 @@
-import { createMemo, createSignal, onCleanup, For, Show } from "solid-js";
+import { createSignal, onCleanup, For, Show } from "solid-js";
 import { render } from "solid-js/web";
-import { mountScreen, useStore } from "../solid";
+import { useStore } from "../solid";
 import type { Store } from "../store";
-import type { Nav, Screen } from "./shell";
 import type { Project } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
-import { OverflowMenu } from "~/ui/overflow-menu";
-import { TaskRow, byCompleted, byDue } from "./tasks";
-import { PendingTasks } from "./ai_inline";
 import { ColorSwatches, Field, PageLinkField, Picker, knownTags, linkedPage } from "./shared_fields";
 import { attempt } from "../notify";
-import { confirm } from "./confirm";
+import { confirm, unsavedGuard } from "./confirm";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { moveTask, type TaskDestination } from "../task_drop";
 import { normalizeFilter, type TaskFilter } from "../views/task_filters";
@@ -127,9 +123,10 @@ export function projectEditor(store: Store, id?: string): Promise<string | null>
         queueMicrotask(dispose);
         resolve(saved);
       };
+      const guard = unsavedGuard(() => close(null));
       return (
-        <Dialog open onOpenChange={(next) => { if (!next) close(null); }}>
-          <DialogContent class="project-editor">
+        <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
+          <DialogContent class="project-editor" onInput={guard.touched} onChange={guard.touched}>
             <Show when={!id || store.projects.get(id)} fallback={<p class="muted">This project was deleted.</p>}>
               <ProjectEditor store={store} project={id ? store.projects.get(id) : undefined} onClose={close} />
             </Show>
@@ -166,19 +163,17 @@ function ProjectEditor(props: { store: Store; project?: Project; onClose: (saved
   }
 
   async function archive() {
-    await attempt(() => props.store.archiveProject(props.project!.id));
-    props.onClose(null);
+    if (await attempt(() => props.store.archiveProject(props.project!.id))) props.onClose(null);
   }
 
   async function remove() {
     if (!(await confirm(`Delete ${props.project!.name}?`, { body: "Its tasks stay, without a project.", action: "Delete", danger: true }))) return;
-    await attempt(() => props.store.deleteProject(props.project!.id));
-    props.onClose(null);
+    if (await attempt(() => props.store.deleteProject(props.project!.id))) props.onClose(null);
   }
 
   return (
     <>
-      <DialogTitle>{props.project ? "Edit project" : "New project"}</DialogTitle>
+      <DialogTitle>{props.project ? "Project" : "New project"}</DialogTitle>
       <form class="stack tight" onSubmit={save}>
         <Field id="project-name" label="Name">
           <input type="text" id="project-name" maxlength={80} value={name()} onInput={(e) => setName(e.currentTarget.value)} ref={(el) => queueMicrotask(() => el.select())} />
@@ -194,11 +189,11 @@ function ProjectEditor(props: { store: Store; project?: Project; onClose: (saved
           <PageLinkField store={props.store} id="project-page_id" value={pageId()} newTitle={name} onChange={setPageId} onOpen={openPage} />
         </Field>
         <div class="form-actions">
-          <Button type="submit" disabled={!name().trim()}>Save</Button>
           <Show when={props.project}>
+            <Button type="button" variant="ghost" class="danger" onClick={remove}>Delete</Button>
             <Button type="button" variant="outline" onClick={archive}>Archive</Button>
-            <Button type="button" variant="ghost" onClick={remove}>Delete</Button>
           </Show>
+          <Button type="submit" class="end" disabled={!name().trim()}>Save</Button>
         </div>
       </form>
     </>
@@ -211,16 +206,6 @@ export function projectTasks(store: Store, id: string) {
   return { open: mine.filter((t) => t.status !== "done"), done: mine.filter((t) => t.status === "done") };
 }
 
-function Progress(props: { name: string; open: number; done: number }) {
-  const total = () => props.open + props.done;
-  return (
-    <div class="project-progress">
-      <progress max={Math.max(1, total())} value={props.done} aria-label={`${props.name} progress`} />
-      <span>{total() ? `${props.done} of ${total()} done` : "No tasks"}</span>
-    </div>
-  );
-}
-
 function ArchivedRow(props: { store: Store; project: Project }) {
   return (
     <div class={`project-row archived c-${props.project.color || "gray"}`}>
@@ -229,90 +214,6 @@ function ArchivedRow(props: { store: Store; project: Project }) {
       <Button size="sm" variant="ghost" onClick={() => attempt(() => props.store.restoreProject(props.project.id))}>Restore</Button>
     </div>
   );
-}
-
-const projectRoute = (id: string) => `project/${id}`;
-
-export function Projects(props: { store: Store; nav: Pick<Nav, "go"> }) {
-  const store = useStore(props.store);
-  const add = () => projectEditor(props.store).then((id) => { if (id) props.nav.go(projectRoute(id)); });
-  return (
-    <>
-      <header>
-        <h1>Projects</h1>
-        <OverflowMenu actions={[{ label: "New project", icon: Plus, collapse: "never", run: add }]} />
-      </header>
-      <div class="project-cards">
-        <For each={store().projectList} fallback={
-          <div class="empty">No projects yet <Button size="sm" variant="outline" onClick={add}>New project</Button></div>
-        }>{(p) => {
-          const tasks = createMemo(() => projectTasks(store(), p.id));
-          return (
-            <div class={`card project-card c-${p.color || "gray"}`}>
-              <header>
-                <h2><a href={`#/${projectRoute(p.id)}`}><span class="dot" />{p.name}</a></h2>
-                <Show when={tasks().open.length}><span class="count">{tasks().open.length}</span></Show>
-                <button type="button" class="icon-btn" title={`Edit ${p.name}`} aria-label={`Edit ${p.name}`} onClick={() => projectEditor(props.store, p.id)}><Pencil size={14} /></button>
-              </header>
-              <Progress name={p.name} open={tasks().open.length} done={tasks().done.length} />
-            </div>
-          );
-        }}</For>
-      </div>
-      <Show when={store().archivedProjects.length}>
-        <section class="section">
-          <h2>Archived <span class="count">{store().archivedProjects.length}</span></h2>
-          <For each={store().archivedProjects}>{(p) => <ArchivedRow store={props.store} project={p} />}</For>
-        </section>
-      </Show>
-    </>
-  );
-}
-
-export function ProjectPage(props: { store: Store; nav: Pick<Nav, "go" | "page" | "newTask">; id: string }) {
-  const store = useStore(props.store);
-  const project = () => store().projects.get(props.id);
-  const tasks = createMemo(() => {
-    const { open, done } = projectTasks(store(), props.id);
-    return { open: open.sort(byDue), done: done.sort(byCompleted) };
-  });
-  const newTask = () => props.nav.newTask({ project_id: props.id });
-  return (
-    <Show when={project()} fallback={<div class="empty">This project was deleted.</div>}>{(p) => (
-      <>
-        <header>
-          <h1 class={`project-title c-${p().color || "gray"}`}><span class="dot" />{p().name}</h1>
-          <OverflowMenu actions={[
-            { label: "New task", icon: Plus, collapse: "never", run: newTask },
-            ...(p().page_id ? [{ label: "Open project page", icon: FileText, run: () => props.nav.page(p().page_id!) }] : []),
-            { label: "Edit project", icon: Pencil, run: () => projectEditor(props.store, p().id) },
-            { label: "All projects", run: () => props.nav.go("projects") }
-          ]} />
-        </header>
-        <Show when={p().archived_at}>
-          <div class="flash">
-            This project is archived.{" "}
-            <Button size="sm" variant="outline" onClick={() => attempt(() => props.store.restoreProject(p().id))}>Restore</Button>
-          </div>
-        </Show>
-        <Progress name={p().name} open={tasks().open.length} done={tasks().done.length} />
-        <PendingTasks store={props.store} bulkKey={`project:${p().id}`} where={(t) => t.project_id === p().id && !t.parent_id} />
-        <For each={tasks().open} fallback={
-          <div class="empty">No open tasks <Button size="sm" variant="outline" onClick={newTask}>New task</Button></div>
-        }>{(t) => <TaskRow store={props.store} task={t} showDue />}</For>
-        <Show when={tasks().done.length}>
-          <section class="section">
-            <h2>Done <span class="count">{tasks().done.length}</span></h2>
-            <For each={tasks().done}>{(t) => <TaskRow store={props.store} task={t} />}</For>
-          </section>
-        </Show>
-      </>
-    )}</Show>
-  );
-}
-
-export function projectsScreen(store: Store, nav: Nav, id?: string): Screen {
-  return mountScreen(() => (id ? <ProjectPage store={store} nav={nav} id={id} /> : <Projects store={store} nav={nav} />), "page projects");
 }
 
 function archivedProjects(store: Store) {

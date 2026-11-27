@@ -1,4 +1,4 @@
-import { createSignal, createMemo, onCleanup, onMount, For, Show } from "solid-js";
+import { createSignal, createMemo, createEffect, onCleanup, For, Show } from "solid-js";
 import { render } from "solid-js/web";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
@@ -8,11 +8,11 @@ import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { FileText, Plus } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
-import { Field, NEW_PAGE, PageLinkField, linkedPage } from "./shared_fields";
+import { ColorSwatches, Field, NEW_PAGE, PageLinkField, linkedPage } from "./shared_fields";
 import { attempt } from "../notify";
 import { draggable } from "../dnd";
 import { fmtClock, fmtSecondsShort, fmtTime } from "../format";
-import { confirm } from "./confirm";
+import { confirm, unsavedGuard } from "./confirm";
 import { PROJECT_COLORS } from "./projects";
 
 // The server's Routine::DAYS.
@@ -52,16 +52,22 @@ export function Routines(props: { store: Store; nav: Pick<Nav, "routine"> }) {
       <For each={store().routineList} fallback={<div class="empty">No routines yet</div>}>{(r) => (
         <div
           class={`routine-row c-${r.color || "blue"}`}
+          role="button"
           tabIndex={0}
           {...draggable({ type: "routine", routine_id: r.id }, r.name)}
           onClick={() => routineEditor(props.store, r.id)}
+          onKeyDown={(e) => {
+            if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+            e.preventDefault();
+            routineEditor(props.store, r.id);
+          }}
         >
           <span class="icon">{r.icon || "◷"}</span>
           <div class="body">
             <div class="name">{r.name}</div>
             <div class="meta">{meta(r)}</div>
           </div>
-          <Button size="sm" variant="outline" disabled={!(r.steps || []).length} onClick={(e: MouseEvent) => { e.stopPropagation(); props.nav.routine(r.id); }}>Start</Button>
+          <Button size="sm" variant="outline" disabled={!(r.steps || []).length} onClick={(e: MouseEvent) => { e.stopPropagation(); props.nav.routine(r.id, true); }}>Start</Button>
         </div>
       )}</For>
       <Show when={store().archivedRoutines.length}>
@@ -93,9 +99,10 @@ export function routineEditor(store: Store, id: string | null = null): Promise<v
         queueMicrotask(dispose);
         resolve();
       };
+      const guard = unsavedGuard(close);
       return (
-        <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
-          <DialogContent class="routine-editor max-w-2xl">
+        <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
+          <DialogContent class="routine-editor max-w-2xl" onInput={guard.touched} onChange={guard.touched}>
             <Show when={!id || store.routines.has(id)} fallback={<p class="muted">This routine was deleted.</p>}>
               <RoutineEditor store={store} routine={id ? store.routines.get(id) : undefined} onClose={close} />
             </Show>
@@ -166,19 +173,17 @@ function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => 
   }
 
   async function archive() {
-    await attempt(() => props.store.archiveRoutine(r!.id));
-    props.onClose();
+    if (await attempt(() => props.store.archiveRoutine(r!.id))) props.onClose();
   }
 
   async function remove() {
     if (!(await confirm(`Delete ${r!.name}?`, { body: "Its run history is deleted too.", action: "Delete", danger: true }))) return;
-    await attempt(() => props.store.deleteRoutine(r!.id));
-    props.onClose();
+    if (await attempt(() => props.store.deleteRoutine(r!.id))) props.onClose();
   }
 
   return (
     <>
-      <DialogTitle>{r ? "Edit routine" : "New routine"}</DialogTitle>
+      <DialogTitle>{r ? "Routine" : "New routine"}</DialogTitle>
       <form class="stack tight" onSubmit={save}>
         <div class="row">
           <Field id="routine-icon" label="Icon">
@@ -188,12 +193,9 @@ function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => 
             <input type="text" id="routine-name" maxlength={80} value={name()} onInput={(e) => setName(e.currentTarget.value)} ref={(el) => queueMicrotask(() => el.focus())} />
           </Field>
         </div>
-        <div class="form-grid">
-          <Field id="routine-color" label="Colour">
-            <select id="routine-color" value={color()} onInput={(e) => setColor(e.currentTarget.value)}>
-              <For each={PROJECT_COLORS}>{(c) => <option value={c}>{c[0].toUpperCase() + c.slice(1)}</option>}</For>
-            </select>
-          </Field>
+        <div class="field">
+          <span class="label" id="routine-color">Colour</span>
+          <ColorSwatches colors={PROJECT_COLORS} value={color()} labelledBy="routine-color" onChange={setColor} />
         </div>
         <div class="field">
           <span class="label">Days</span>
@@ -226,12 +228,11 @@ function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => 
         </div>
 
         <div class="form-actions">
-          <Button type="submit" disabled={!name().trim()}>Save</Button>
           <Show when={r}>
+            <Button type="button" variant="ghost" class="danger" onClick={remove}>Delete</Button>
             <Button type="button" variant="outline" onClick={archive}>Archive</Button>
-            <Button type="button" variant="ghost" onClick={remove}>Delete</Button>
           </Show>
-          <Button type="button" variant="ghost" onClick={props.onClose}>Cancel</Button>
+          <Button type="submit" class="end" disabled={!name().trim()}>Save</Button>
         </div>
       </form>
     </>
@@ -240,34 +241,56 @@ function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => 
 
 // A routine run: one step at a time with a countdown against the step's
 // predicted time, and an estimated finish from the steps still to do.
-export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go" | "page">; id: string }) {
+export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go" | "page" | "replace">; id: string; start?: boolean }) {
   const store = useStore(props.store);
   const routine = () => store().routines.get(props.id) as Routine | undefined;
   const [run, setRun] = createSignal<Run | null>(null);
+  // Whether the server has said if a run is in progress.
+  const [checked, setChecked] = createSignal(false);
   const [now, setNow] = createSignal(Date.now());
   const [busy, setBusy] = createSignal(false);
   let tick: ReturnType<typeof setInterval> | undefined;
   let disposed = false;
   onCleanup(() => { disposed = true; clearInterval(tick); });
 
-  // Resumes the run in progress, or starts one.
-  onMount(async () => {
-    const r = routine();
-    if (!r) return;
+  function show(next: Run) {
+    setRun(next);
+    clearInterval(tick);
+    tick = setInterval(() => setNow(Date.now()), 1000);
+  }
+
+  async function start() {
+    if (busy()) return;
+    setBusy(true);
+    await attempt(async () => {
+      const made = (await props.store.api.startRun(props.id)) as Run;
+      if (!disposed) show(made);
+    });
+    setBusy(false);
+  }
+
+  // Resumes the run in progress. A new run starts only from a Start button:
+  // this screen's, or one that opened it with `start`.
+  async function resume() {
     let running: Run | null = null;
     await attempt(async () => {
       const { running_run_id: runId } = (await props.store.api.routine(props.id)) as { running_run_id?: string | null };
       if (runId) running = (await props.store.api.run(props.id, runId)) as Run;
     });
     if (disposed) return;
-    if (running) {
-      setRun(running);
-    } else {
-      const ok = await attempt(async () => { setRun((await props.store.api.startRun(props.id)) as Run); });
-      if (disposed) return;
-      if (!ok) return props.nav.go("routines");
-    }
-    tick = setInterval(() => setNow(Date.now()), 1000);
+    // A reload or a saved tab must not start the routine again.
+    if (props.start) props.nav.replace(`routines/${props.id}`);
+    if (running) show(running);
+    else if (props.start) await start();
+    setChecked(true);
+  }
+  // Waits for the routine: a tab restored at launch can open before the
+  // first sync has brought it.
+  let asked = false;
+  createEffect(() => {
+    if (asked || !routine()) return;
+    asked = true;
+    void resume();
   });
 
   async function act(call: () => Promise<unknown>) {
@@ -310,7 +333,27 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go" | "page">;
     <Show when={routine()} fallback={<div class="empty">This routine was deleted.</div>}>
       {(r) => (
         <div class="focus run">
-          <Show when={run()} fallback={<><div class="step-icon">{r().icon || "◷"}</div><div class="step-name">{r().name}</div></>}>
+          <Show when={run()} fallback={
+            <>
+              <div class="step-icon">{r().icon || "◷"}</div>
+              <div class="step-name">{r().name}</div>
+              <Show when={checked()}>
+                <Show when={r().predicted_seconds}><div class="pace">About {fmtSecondsShort(r().predicted_seconds!)}</div></Show>
+                <div class="controls">
+                  <Button size="lg" onClick={start} disabled={busy() || !(r().steps || []).length}>Start</Button>
+                </div>
+                <div class="steps">
+                  <For each={r().steps || []} fallback={<div class="muted">This routine has no steps yet.</div>}>{(s) => (
+                    <div class="step">
+                      <span>{s.icon || "·"}</span>
+                      <span class="n">{s.name}</span>
+                      <span class="dur">{fmtSecondsShort(s.predicted_seconds || s.estimated_seconds || 0)}</span>
+                    </div>
+                  )}</For>
+                </div>
+              </Show>
+            </>
+          }>
             {(current) => (
               <Show
                 when={current().status === "running"}
@@ -355,6 +398,6 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go" | "page">;
   );
 }
 
-export function routineRunScreen(store: Store, nav: Nav, id: string): Screen {
-  return mountScreen(() => <RoutineRun store={store} nav={nav} id={id} />);
+export function routineRunScreen(store: Store, nav: Nav, id: string, start = false): Screen {
+  return mountScreen(() => <RoutineRun store={store} nav={nav} id={id} start={start} />);
 }

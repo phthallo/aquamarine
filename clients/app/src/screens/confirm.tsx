@@ -19,6 +19,25 @@ export async function confirmLeave(store: { pending: number }, action: string): 
   });
 }
 
+// For an editor dialog: `touched` goes on its input and change events, and
+// `dismiss` runs when Escape, the backdrop or the close button asks to close
+// it. Once something was typed or picked, dismissing asks first.
+export function unsavedGuard(close: () => void) {
+  let dirty = false;
+  let asking = false;
+  return {
+    touched: () => { dirty = true; },
+    async dismiss() {
+      if (asking) return;
+      if (!dirty) return close();
+      asking = true;
+      const discard = await confirm("Discard changes?", { action: "Discard", danger: true });
+      asking = false;
+      if (discard) close();
+    }
+  };
+}
+
 // Asks before something that cannot be undone. Resolves true when the
 // action was chosen, false when the dialog was dismissed.
 export function confirm(title: string, options: ConfirmOptions = {}): Promise<boolean> {
@@ -28,14 +47,21 @@ export function confirm(title: string, options: ConfirmOptions = {}): Promise<bo
         queueMicrotask(dispose);
         resolve(answer);
       };
+      let action: HTMLButtonElement | undefined;
+      let cancel: HTMLButtonElement | undefined;
+      // Enter must not confirm something that cannot be undone.
+      const focus = (e: Event) => {
+        e.preventDefault();
+        (options.danger ? cancel : action)?.focus();
+      };
       return (
         <Dialog open onOpenChange={(next) => { if (!next) close(false); }}>
-          <DialogContent class="confirm" closeButton={false}>
+          <DialogContent class="confirm" closeButton={false} onOpenAutoFocus={focus}>
             <DialogTitle>{title}</DialogTitle>
             <Show when={options.body}><DialogDescription>{options.body}</DialogDescription></Show>
             <div class="form-actions">
-              <Button variant={options.danger ? "destructive" : "default"} autofocus onClick={() => close(true)}>{options.action || "OK"}</Button>
-              <Button variant="outline" onClick={() => close(false)}>Cancel</Button>
+              <Button ref={action} variant={options.danger ? "destructive" : "default"} onClick={() => close(true)}>{options.action || "OK"}</Button>
+              <Button ref={cancel} variant="outline" onClick={() => close(false)}>Cancel</Button>
             </div>
           </DialogContent>
         </Dialog>

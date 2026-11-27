@@ -1,6 +1,6 @@
 # Aquamarine behaviour spec
 
-This folder describes, feature by feature and from the user's point of view, what Aquamarine shows, what the user can do, and what happens when they do it, including when they stop halfway or something else interrupts them. It is the acceptance checklist for the Rust and Slint rewrite ([plan](../rust-slint-rewrite.md), Phase 0): a rewritten feature is done when it behaves as its document says, or when the document records a deliberate change.
+This folder describes, feature by feature and from the user's point of view, what Aquamarine shows, what the user can do, and what happens when they do it, including when they stop halfway or something else interrupts them. It is the acceptance checklist for the Rust server and the Tauri/Solid client: a feature is done when it behaves as its document says, or when the document records a deliberate change.
 
 The documents are drafted from the code and tests at the commit named in [goal.md](goal.md) and are then checked against the running product ([verification](verification/README.md)). Suspected defects are collected in [bug-triage.md](bug-triage.md), and product decisions the code cannot settle in [owner-questions.md](owner-questions.md).
 
@@ -11,7 +11,7 @@ Start with [goal.md](goal.md), then [glossary.md](glossary.md), then the [pilot]
 **Product.** Aquamarine as it is today:
 
 - the client in `clients/app` (SolidJS), in two builds: the desktop app (Tauri 2) and the web app served by the server at `/:account/app`;
-- the Rails server in `app/`, including its public pages (site, docs, published pages, sign-in screens) and email;
+- the Rust server in `crates/aquamarine-server`, including its public pages (site, docs, published pages, sign-in screens) and email;
 - the extensions in `clients/app/src/extensions` (built in) and `community/` (word count, people, recipes);
 - the browser extension in `clients/extension`.
 
@@ -133,12 +133,12 @@ Verified against Aquamarine commit `<sha>`.
 | Layout of tabs and panes | `clients/app/src/layout.ts`, `screens/workspace.tsx`, `screens/widgets.tsx` |
 | Editor and Markdown | `clients/app/src/editor/`, `screens/page_editors.tsx`, `screens/pages.tsx` |
 | Workspace folder | `clients/app/src/vault.ts` |
-| Preferences and their defaults | `clients/app/src/preference_fields.js`, `app/models/account/preferences.rb` |
+| Preferences and their defaults | `clients/app/src/preference_fields.js`, `crates/aquamarine-server/src/preferences.rs` |
 | Shortcuts | [kit spec §5](../rewrite/kit-spec.md) |
-| Server rules | `app/models/`, `app/controllers/api/v1/`, `config/routes.rb` |
+| Server rules | `crates/aquamarine-server/src/routes/`, `crates/aquamarine-contract/tests/cases/` |
 | Encryption | [privacy model](../privacy-model.md), `clients/app/src/collection_crypto.ts`, `clients/app/src-tauri/src/keys/` |
 | Extension API | [api](../extensions/api.md), [components](../extensions/components.md), [guide](../extensions/guide.md) |
-| Behaviour tests | `clients/app/test/`, `test/`; kept tests listed in the [test purge](../rewrite/test-purge.md) |
+| Behaviour tests | `clients/app/test/`, `crates/aquamarine-contract/tests/cases/`; kept tests listed in the [test purge](../rewrite/test-purge.md) |
 | Feature inventory | [STATUS.md](../../STATUS.md) |
 
 ## Structure
@@ -181,14 +181,14 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - tasks/drag-tasks.md: moving tasks by drag between views, days, projects, panes and onto the calendar. Reordering by drag has no UI.
 - tasks/subtasks.md: subtasks and their place in lists.
 - tasks/recurrence.md: repeating tasks.
-- tasks/inbox.md: the inbox status and the inbox count.
-- tasks/projects.md: creating, ordering, archiving and restoring projects.
+- tasks/inbox.md: the inbox status, the inbox count and the Inbox filter of Tasks.
+- tasks/projects.md: creating, ordering, archiving and restoring projects in the project row of Tasks.
 - tasks/autoplan.md: planning the day's tasks into the calendar.
 
 ### Calendar
 
 - calendar/calendar-views.md: day and week views, navigation, the connected calendars shown.
-- calendar/calendar-events.md: creating, editing and deleting events. Events cannot be moved or resized by drag; only tasks are dragged onto the calendar.
+- calendar/calendar-events.md: creating, editing and deleting events. An event made in Aquamarine can be dragged to another time or day; events cannot be resized by drag.
 
 ### Today
 

@@ -118,7 +118,7 @@ After an interrupt the user is left on the same range, or on the screen they wen
 ## Open questions and verification
 
 - Not confirmed: how events that cannot be decrypted are drawn.
-- Not confirmed: whether the README's claim that events can be moved or resized by dragging is intended. The code only lets tasks be dragged onto the calendar; events cannot be moved or resized by drag ([calendar events](calendar-events.md)).
+- Not confirmed: whether the README's claim that events can be resized by dragging is intended. Events made in Aquamarine can be moved by drag in the day and week grid, but not resized ([calendar events](calendar-events.md)).
 - Kept tests (`clients/app/test/calendar.test.ts`): "puts overlapping blocks in lanes and leaves separate ones full width"; "reuses a lane once the block in it has ended"; "draws short blocks at a readable height and puts them side by side when that height would reach the next block"; "sizes a block from its time, widens short ones to be readable and leaves a free strip on the right"; "places the current time only inside the rows shown"; "widens the visible hours to cover blocks outside the workday"; "finds the week start by the workspace's week start preference". Server: `test/integration/api_test.rb` "calendar returns events and tasks per day for a range".
 
 Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

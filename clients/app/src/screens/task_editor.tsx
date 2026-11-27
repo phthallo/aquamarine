@@ -6,8 +6,9 @@ import type { Parsed, Task } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button, buttonVariants } from "~/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
-import { attempt } from "../notify";
-import { confirm } from "./confirm";
+import { attempt, finishTask } from "../notify";
+import { fmtMinutes } from "../format";
+import { confirm, unsavedGuard } from "./confirm";
 import { EditorRow, Field, TagsField, CategoryField, LocationField, PageLinkField, linkedPage, splitTags } from "./shared_fields";
 import { CalendarDays, CalendarX2, Check, Clock, Ellipsis, FileText, Flag, Folder, Link2, ListChecks, MapPin, Pause, Play, Plus, Repeat, RotateCcw, Shapes, Tag, Timer, Trash2, X } from "lucide-solid";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
@@ -21,11 +22,6 @@ const DURATIONS = [15, 30, 45, 60, 90, 120, 180, 240];
 // The preset lengths, plus the task's own when it is none of them.
 function durationChoices(current: number): number[] {
   return current > 0 && !DURATIONS.includes(current) ? [...DURATIONS, current].sort((a, b) => a - b) : DURATIONS;
-}
-
-function fmtMinutes(m: number): string {
-  if (m < 60) return `${m} min`;
-  return m % 60 ? `${Math.floor(m / 60)} hr ${m % 60} min` : `${m / 60} hr`;
 }
 
 export interface TaskEditorOptions {
@@ -48,9 +44,10 @@ export function taskEditor(store: Store, { id = null, patch = {}, parseTitle = t
         queueMicrotask(dispose);
         resolve(result);
       };
+      const guard = unsavedGuard(() => close(null));
       return (
-        <Dialog open onOpenChange={(next) => { if (!next) close(null); }}>
-          <DialogContent class="task-editor sheet overflow-visible">
+        <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
+          <DialogContent class="task-editor sheet overflow-visible" onInput={guard.touched} onChange={guard.touched}>
             <Show when={!id || store.tasks.has(id)} fallback={<p class="muted">This task was deleted.</p>}>
               <TaskEditor store={store} id={id} patch={patch} parseTitle={parseTitle} onCreated={onCreated} onClose={close} />
             </Show>
@@ -88,6 +85,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   const [subtasks, setSubtasks] = createSignal<Task[]>([]);
   const [pending, setPending] = createSignal<string[]>([]);
   const [subtaskText, setSubtaskText] = createSignal("");
+  const [subtaskNote, setSubtaskNote] = createSignal("");
   const [status, setStatus] = createSignal("");
   let titleInput!: HTMLInputElement;
 
@@ -230,15 +228,30 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   }
 
   async function removeSubtask(s: Task) {
+    if (!(await confirm(`Delete “${s.title}”?`, { action: "Delete", danger: true }))) return;
     if (await attempt(() => props.store.deleteTask(s.id))) setSubtasks((list) => list.filter((x) => x.id !== s.id));
   }
 
-  if (id) props.store.api.task(id).then((full) => setSubtasks(full.subtasks || [])).catch(() => {});
+  function renameSubtask(s: Task, input: HTMLInputElement) {
+    const title = input.value.trim();
+    if (!title || title === s.title) { input.value = s.title; return; }
+    attempt(async () => {
+      await props.store.updateTask(s.id, { title });
+      setSubtasks((list) => list.map((x) => (x.id === s.id ? { ...x, title } : x)));
+    }).then((ok) => { if (!ok) input.value = s.title; });
+  }
+
+  if (id) {
+    props.store.loadSubtasks(id).then(
+      (list) => (list ? setSubtasks(list) : setSubtaskNote("This task's subtasks show once the server can be reached.")),
+      () => setSubtaskNote("The subtasks could not be loaded.")
+    );
+  }
 
   const done = existing?.status === "done";
   const paused = !!existing?.paused_at;
   async function finish() {
-    if (await attempt(() => (done ? props.store.reopenTask(id!) : props.store.completeTask(id!)))) props.onClose(true);
+    if (await (done ? attempt(() => props.store.reopenTask(id!)) : finishTask(props.store, id!))) props.onClose(true);
   }
   async function pause() {
     if (await attempt(() => (paused ? props.store.resumeTask(id!) : props.store.pauseTask(id!)))) props.onClose(true);
@@ -262,7 +275,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   // are picked there. Once shown, a field stays for the life of the sheet,
   // so clearing it does not pull it out from under the cursor.
   const has: Record<Extra, () => boolean> = {
-    subtasks: () => subtasks().length + pending().length > 0,
+    subtasks: () => subtasks().length + pending().length > 0 || !!subtaskNote(),
     tags: () => splitTags(tags()).length > 0,
     recurrence: () => !!recurrence(),
     page_id: () => !!pageId(),
@@ -309,11 +322,20 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
           <Show when={shows("subtasks")}>
             <div class="field subtasks-field">
               <label for="task-subtask">Subtasks</label>
+              <Show when={subtaskNote()}><p class="muted subtask-note">{subtaskNote()}</p></Show>
               <ul class="subtasks">
                 <For each={subtasks()}>{(s) => (
                   <li class={s.status === "done" ? "done" : ""}>
                     <input type="checkbox" checked={s.status === "done"} aria-label={s.title} onChange={() => toggleSubtask(s)} />
-                    <span>{s.title}</span>
+                    <input
+                      type="text"
+                      class="subtask-title"
+                      aria-label="Subtask title"
+                      autocomplete="off"
+                      value={s.title}
+                      onChange={(e) => renameSubtask(s, e.currentTarget)}
+                      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
+                    />
                     <button type="button" class="btn-quiet small" aria-label={`Remove ${s.title}`} onClick={() => removeSubtask(s)}><X /></button>
                   </li>
                 )}</For>

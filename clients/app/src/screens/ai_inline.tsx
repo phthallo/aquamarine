@@ -80,7 +80,7 @@ export function BulkStatus(props: { store: Store; bulkKey: string }) {
         <Show when={b().failed.length}>
           <span class="ai-bulk" role="status" title={b().failed.map((f) => f.error).join("\n")}>
             {b().done} {b().past}, {b().failed.length} failed: {b().failed[0].error}
-            <button type="button" class="ai-act" onClick={retry}>Retry</button>
+            <button type="button" class="ai-act" onClick={retry}>Try again</button>
           </span>
         </Show>
       }>

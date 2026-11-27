@@ -24,6 +24,11 @@ const type = (input: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
 };
 const submit = (dialog: HTMLElement) => q(dialog, "form").dispatchEvent(new Event("submit", { cancelable: true }));
 const button = (root: Element, label: string) => [...root.querySelectorAll("button")].find((b) => b.textContent?.trim() === label)!;
+// Closing a sheet that was typed in asks first.
+const discard = async () => {
+  await wait(0);
+  button(document.body, "Discard").click();
+};
 type Request = { method: string; path: string; body: Record<string, unknown> };
 const request = (server: { state: { requests: Request[] } }, method: string, path: string) =>
   server.state.requests.find((r) => r.method === method && r.path === path)!;
@@ -62,6 +67,7 @@ describe("task editor", () => {
     expect(q(dialog, "#task-priority").value).toBe("1");
     expect(q(dialog, ".save-as").textContent).toBe("Saved as “Plan”");
     button(dialog, "Close").click();
+    await discard();
     expect(await closed).toBeNull();
   });
 
@@ -73,6 +79,7 @@ describe("task editor", () => {
     button(first.dialog, "Page").click();
     button(first.dialog, "New").click();
     button(first.dialog, "Close").click();
+    await discard();
     expect(await first.closed).toBeNull();
     expect(pages()).toBe(before);
 
@@ -99,20 +106,57 @@ describe("task editor", () => {
     expect(q(dialog, "#task-title").value).toBe("Pack");
     expect([...dialog.querySelectorAll("#task-tags-field .chip > span")].map((c) => c.textContent)).toEqual(["trip"]);
     expect(q(dialog, "#task-location").value).toBe("home");
-    const names = () => [...dialog.querySelectorAll(".subtasks li span")].map((n) => n.textContent);
+    const names = () => [...dialog.querySelectorAll<HTMLInputElement>(".subtasks .subtask-title")].map((n) => n.value);
     expect(names()).toEqual(["Socks"]);
+
+    const socks = q(dialog, ".subtasks .subtask-title");
+    socks.value = "Wool socks";
+    socks.dispatchEvent(new Event("change", { bubbles: true }));
+    await wait(10);
+    expect(request(server, "PATCH", "/tasks/t2").body).toEqual({ title: "Wool socks" });
+    expect(names()).toEqual(["Wool socks"]);
 
     const add = q(dialog, "#task-subtask");
     type(add, "Charger");
     add.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true, bubbles: true }));
     await wait(10);
-    expect(names()).toEqual(["Socks", "Charger"]);
+    expect(names()).toEqual(["Wool socks", "Charger"]);
     expect([...store.tasks.values()].some((t) => t.title === "Charger")).toBe(false);
 
     type(q(dialog, "#task-notes"), "Light and warm");
     submit(dialog);
     await wait(10);
     expect(request(server, "PATCH", "/tasks/t1").body).toEqual({ notes: "Light and warm" });
+  });
+
+  it("shows the subtasks last loaded while the server is unreachable, and says so when there are none on this device", async () => {
+    const tasks = [
+      { id: "t1", title: "Pack", status: "inbox", position: 1, tags: [] },
+      { id: "t2", title: "Socks", status: "inbox", position: 2, tags: [], parent_id: "t1" },
+      { id: "t3", title: "Book", status: "inbox", position: 3, tags: [] }
+    ];
+    const first = await open({ id: "t1" }, { tasks });
+    await wait(10);
+    const names = (dialog: HTMLElement) => [...dialog.querySelectorAll<HTMLInputElement>(".subtasks .subtask-title")].map((n) => n.value);
+    expect(names(first.dialog)).toEqual(["Socks"]);
+    submit(first.dialog);
+    await first.closed;
+
+    // A second launch from the stored copy, with the server down.
+    first.server.state.down = true;
+    const store = new Store(first.store.storage, { fetch: first.server.fetch });
+    store.restore();
+    const closed = taskEditor(store, { id: "t1" });
+    await wait(10);
+    const offline = document.querySelector<HTMLElement>(".task-editor")!;
+    expect(names(offline)).toEqual(["Socks"]);
+    expect(offline.querySelector(".subtask-note")).toBeNull();
+    submit(offline);
+    await closed;
+
+    taskEditor(store, { id: "t3" });
+    await wait(10);
+    expect(document.querySelector(".task-editor .subtask-note")?.textContent).toBe("This task's subtasks show once the server can be reached.");
   });
 
   it("closes an open suggestion list on Escape before the sheet, keeping what was typed", async () => {
@@ -137,7 +181,12 @@ describe("task editor", () => {
     expect(document.querySelector(".task-editor")).not.toBeNull();
     expect(q(dialog, "#task-title").value).toBe("Pack");
 
+    // What was typed is not dropped without asking.
     escape();
+    await wait(0);
+    expect(document.querySelector(".confirm")!.textContent).toContain("Discard changes?");
+    expect(document.querySelector(".task-editor")).not.toBeNull();
+    await discard();
     expect(await closed).toBeNull();
   });
 
@@ -196,5 +245,27 @@ describe("event editor", () => {
     expect(await closed).toBe(true);
     await vi.waitFor(() => expect(request(server, "POST", "/calendar_events")).toBeDefined());
     expect(request(server, "POST", "/calendar_events").body).toMatchObject({ title: "Dentist", starts_at: "2026-11-20T10:00:00.000Z", ends_at: "2026-11-20T11:30:00.000Z" });
+  });
+
+  it("saves only tags and linked records for an event from a connected calendar", async () => {
+    const event = { id: "e1", title: "Standup", starts_at: "2026-11-20T10:00:00.000Z", ends_at: "2026-11-20T10:15:00.000Z", timezone: "UTC", all_day: false, source: "google", tags: [], record_refs: [] };
+    const server = fakeServer({ events: [event] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const loaded = (await store.calendar("2026-11-20", "2026-11-20")).days[0].events.find((e) => e.id === "e1")!;
+    const closed = eventEditor(store, { event: loaded, zone: "UTC" });
+    await vi.waitFor(() => expect(document.querySelector(".event-editor form")).not.toBeNull());
+    const dialog = document.querySelector<HTMLElement>(".event-editor")!;
+
+    for (const id of ["#event-title", "#event-starts_at", "#event-ends_at", "#event-location", "#event-description"]) expect(q(dialog, id).matches(":disabled")).toBe(true);
+    expect(q(dialog, "#event-tags").matches(":disabled")).toBe(false);
+    expect(button(dialog, "Delete")).toBeUndefined();
+
+    type(q(dialog, "#event-title"), "Renamed");
+    type(q(dialog, "#event-tags"), "work,");
+    submit(dialog);
+    expect(await closed).toBe(true);
+    await vi.waitFor(() => expect(request(server, "PATCH", "/calendar_events/e1")).toBeDefined());
+    expect(request(server, "PATCH", "/calendar_events/e1").body).toEqual({ tags: ["work"], record_refs: [] });
   });
 });

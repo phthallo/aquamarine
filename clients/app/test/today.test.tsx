@@ -35,9 +35,10 @@ afterEach(() => {
 
 describe("today dashboard", () => {
   it("shows the default cards with a summary of today's tasks", async () => {
-    // The fake server's day; completing a task stamps the current time.
+    // The fake server's day; completing a task stamps the current time. The
+    // workspace zone is set so the day does not depend on the machine's.
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T15:00:00Z") });
-    const { store, screen } = await mount();
+    const { store, screen } = await mount({ tasks, preferences: { timezone: "UTC" } });
     expect(titles(screen.el)).toEqual(["Task summary", "Next up", "Schedule", "Due today", "Overdue", "Routines", "This week"]);
     const summary = card(screen.el, "Task summary");
     expect(summary.querySelector(".big")!.textContent).toBe("1 of 2 done");
@@ -102,6 +103,25 @@ describe("today dashboard", () => {
     expect(document.querySelector("[role=dialog]")).not.toBeNull();
     screen.dispose();
     store.stop();
+  });
+
+  it("opens the event editor from an event on the Schedule card", async () => {
+    const server = fakeServer({ tasks });
+    const event = { id: "e1", title: "Standup", starts_at: "2026-11-03T09:00:00Z", ends_at: "2026-11-03T09:30:00Z", all_day: false };
+    const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await server.fetch(input, init);
+      if (!/\/today$/.test(new URL(String((input as Request).url || input), "https://s").pathname)) return response;
+      return new Response(JSON.stringify({ ...(await response.json()), events: [event] }), { headers: { "content-type": "application/json" } });
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const screen = todayScreen(store, { openTab: vi.fn(), go: vi.fn(), open: vi.fn() } as unknown as Nav);
+    document.body.append(screen.el);
+    await wait();
+
+    card(screen.el, "Schedule").querySelector<HTMLButtonElement>("button.event")!.click();
+    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>(".event-editor input[type=text]")!.value).toBe("Standup"));
+    screen.dispose!();
   });
 
   it("falls back to the default cards for a missing or malformed saved dashboard", () => {

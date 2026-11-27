@@ -4,7 +4,7 @@ import type { Webhook } from "../../types";
 import { Button } from "~/ui/button";
 import { attempt } from "../../notify";
 import { confirm } from "../confirm";
-import { LoadState, Row, useLoad } from "./row";
+import { LoadState, Row, Secret, useLoad } from "./row";
 
 // The server's Webhook::EVENTS.
 export const WEBHOOK_EVENTS = ["task.created", "task.updated", "task.completed", "page.updated", "routine_run.finished", "focus_session.finished"];
@@ -42,7 +42,7 @@ export function Webhooks(props: { store: Store }) {
       <h2>Webhooks</h2>
       <Show when={secret()}>
         <Row label="New secret" hint="Sign requests with it. It is shown once." block>
-          <div class="token">{secret()}</div>
+          <Secret value={secret()!} />
         </Row>
       </Show>
       <Show when={!loaded()}><LoadState error={error()} retry={load} /></Show>

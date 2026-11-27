@@ -20,11 +20,11 @@ import { PageTree } from "./page_tree";
 import { Notifications } from "./notifications";
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Palette, Glyph, isPaletteKey, keyLabel, paletteKeys, type Command, type Icon, type PaletteItem } from "./palette";
-import { SETTINGS_TABS, confirmSignOut } from "./settings";
+import { SETTINGS_TABS, confirmSignOut, settingsTabSlug } from "./settings";
 import { checkServerVersion, copyDiagnostics, updateAvailable, versionsTitle } from "./settings/about";
 import { Bug } from "lucide-solid";
 import { confirmLeave } from "./confirm";
-import { inTauri, openExternal, reloadApp } from "../platform";
+import { desktopKeys, inTauri, openExternal, reloadApp } from "../platform";
 import { screenFor } from "./routes";
 import { currentRoute } from "../merged_routes";
 import { projectEditor } from "./projects";
@@ -63,7 +63,8 @@ export interface Nav {
   replace(path: string): void;
   task(id: string): void;
   newTask(patch?: Partial<Task>): void;
-  routine(id: string): void;
+  // Opens a routine; `start` begins a run at once, for a Start button.
+  routine(id: string, start?: boolean): void;
   page(id: string): void;
   // A new page, made in `parentId` (a folder or section) once it is saved.
   newPage(title?: string, parentId?: string): void;
@@ -85,10 +86,9 @@ const NAV: [string, string, Icon][] = [
   ["routines", "Routines", Repeat],
   ["pages", "Pages", FileText]
 ];
-// Reached from a task or the palette. The palette and notifications open
-// over the app from the sidebar header instead.
+// Reached from a task or the palette, and from the sidebar once shown there.
+// The palette and notifications open over the app from the sidebar header.
 const MORE: [string, string, Icon][] = [
-  ["projects", "Projects", Folder],
   ["focus", "Focus", Timer]
 ];
 
@@ -156,10 +156,11 @@ export function Shell(props: { store: Store }) {
     replace: (path) => {
       history.replaceState(null, "", hashUrl(path));
       setRoute(path);
+      ws.setTabRoute(path);
     },
     task: (id) => taskSheet(s, id),
     newTask: (patch) => taskEditor(s, { patch }),
-    routine: (id) => nav.go(`routines/${id}`),
+    routine: (id, start) => nav.go(start ? `routines/${id}/start` : `routines/${id}`),
     page: (id) => nav.go(`page/${id}`),
     newPage: (title, parentId) => {
       pendingTitle = title || null;
@@ -180,7 +181,7 @@ export function Shell(props: { store: Store }) {
   // matches (two tabs can share a route with different filters).
   function onTabChange() {
     const tab = ws.activeTab;
-    if (tab.route === route()) navigate(true);
+    if (tab.route === route() || tab.route === routeFromHash()) navigate(true);
     else location.hash = `#/${tab.route}`;
     hostFor(s)?.viewChanged(ws.view());
   }
@@ -197,7 +198,7 @@ export function Shell(props: { store: Store }) {
         scope: "local",
         filter: tab.filter,
         onFilter: (filter) => ws.setTabFilter(filter),
-        onView: (view) => { nav.replace(`tasks/${view}`); ws.setTabRoute(`tasks/${view}`); }
+        onView: (view) => nav.replace(`tasks/${view}`)
       });
     }
     if (head === "page" && id === "new") {
@@ -218,6 +219,9 @@ export function Shell(props: { store: Store }) {
     const next = routeFromHash();
     const merged = currentRoute(next);
     if (merged.route !== next) {
+      // The old address leaves the history: Back would only come here again,
+      // and the tab change below reads the address.
+      history.replaceState(null, "", hashUrl(merged.route));
       ws.showInTab(merged.route, merged.filter ? { filter: merged.filter } : {});
       return;
     }
@@ -240,8 +244,14 @@ export function Shell(props: { store: Store }) {
     // The page editor handles its own formatting keys, such as Mod-k.
     if (e.defaultPrevented) return;
     if (e.key === "Escape" && drawer()) { setDrawer(false); return; }
-    if (document.querySelector("dialog[open], [role=dialog]")) return;
     const mod = e.ctrlKey || e.metaKey;
+    // The capture chat is a dialog too; the key that opened it closes it.
+    if (desktopKeys() && mod && e.key === "n" && chatOpen() && !document.querySelector("dialog[open], [role=dialog]:not(.capture-chat)")) {
+      e.preventDefault();
+      setChatOpen(false);
+      return;
+    }
+    if (document.querySelector("dialog[open], [role=dialog]")) return;
     if (mod && e.key.toLowerCase() === "j" && s.aiEnabled) {
       e.preventDefault();
       // From inside the bar it folds away; from the screen it opens or takes focus.
@@ -257,17 +267,19 @@ export function Shell(props: { store: Store }) {
     if (isPaletteKey(e)) {
       e.preventDefault();
       setPaletteOpen(true);
-    } else if (mod && !e.altKey && (e.key === "k" || e.key === "p" || (e.shiftKey && e.key.toLowerCase() === "f"))) {
+    } else if (mod && !e.altKey && (e.key === "k" || (desktopKeys() && e.key === "p") || (e.shiftKey && e.key.toLowerCase() === "f"))) {
       // The palette's earlier shortcuts, kept.
       e.preventDefault();
       setPaletteOpen(true);
-    } else if (mod && e.key === "n") {
+    } else if (!desktopKeys() || !mod) {
+      return;
+    } else if (e.key === "n") {
       e.preventDefault();
       setChatOpen((open) => !open);
-    } else if (mod && e.key === "r") {
+    } else if (e.key === "r") {
       e.preventDefault();
       s.refresh();
-    } else if (mod && e.key >= "1" && e.key <= String(NAV.length)) {
+    } else if (e.key >= "1" && e.key <= String(NAV.length)) {
       e.preventDefault();
       nav.go(NAV[Number(e.key) - 1][0]);
     }
@@ -361,7 +373,14 @@ export function Shell(props: { store: Store }) {
   let tree: { create(kind: "folder" | "section"): void } | undefined;
   const badge = (key: string) => (key === "tasks" ? store().inbox.length : 0);
   const sidebar = sidebarWidth(s);
-  const builtinItems: NavItem[] = NAV.map(([route, label, icon]) => ({ route, label, icon }));
+  const openLink = (path: string) => {
+    const merged = currentRoute(path);
+    nav.openTab(merged.route, merged.filter && { filter: merged.filter });
+  };
+  const builtinItems: NavItem[] = [
+    ...NAV.map(([route, label, icon]) => ({ route, label, icon })),
+    ...([["inbox", "Inbox", Inbox], ...MORE, ["search", "Search", Search]] as typeof NAV).map(([route, label, icon]) => ({ route, label, icon, optional: true }))
+  ];
   // The same objects come back while nothing changed, so the list keeps its rows.
   const navItems = createMemo<NavItem[]>((prev) => {
     const views = (store(), hostFor(s)?.views() || []).map((v) => ({ route: viewRoute(v.extensionId, v.id), label: v.name, icon: VIEW_ICONS[v.icon] || Puzzle, extensionId: v.extensionId }));
@@ -386,6 +405,7 @@ export function Shell(props: { store: Store }) {
   onCleanup(() => document.removeEventListener("visibilitychange", checkVersion));
 
   const go = (label: string, glyph: string | Icon, path: string, keys?: string): PaletteItem => ({ label, kind: "Go", glyph, keys, run: () => nav.go(path) });
+  const desktop = (keys: string) => (desktopKeys() ? keys : undefined);
   const THEMES: [string, string, Icon, string[]][] = [
     ["light", "Light theme", Sun, ["light mode"]],
     ["dark", "Dark theme", Moon, ["dark mode", "night"]],
@@ -399,21 +419,21 @@ export function Shell(props: { store: Store }) {
     const vault = st.vault;
     return [
       ...(screen?.commands?.() || []).map((c) => ({ ...c, kind: "This page" })),
-      ...[...NAV, ...MORE].map(([key, label, glyph], i) => go(label, glyph, key, i < NAV.length ? `Mod+${i + 1}` : undefined)),
+      ...[...NAV, ...MORE].map(([key, label, glyph], i) => go(label, glyph, key, i < NAV.length ? desktop(`Mod+${i + 1}`) : undefined)),
       go("Settings", Settings, "settings"),
-      ...SETTINGS_TABS.map((tab) => go(`Settings: ${tab}`, Settings, `settings/${tab.toLowerCase()}`)),
+      ...SETTINGS_TABS.map((tab) => go(`Settings: ${tab}`, Settings, `settings/${settingsTabSlug(tab)}`)),
       go("Search", Search, "search"),
-      { ...go("Inbox", Inbox, "inbox"), aliases: ["unscheduled"] },
+      { label: "Inbox", kind: "Go", glyph: Inbox, aliases: ["unscheduled"], run: () => nav.open("tasks/list", { filter: { status: "inbox" } }) },
       { label: "Notifications", kind: "Go", glyph: Bell, run: () => setNotifOpen(true) },
-      { label: "Capture", kind: "Do", glyph: MessageCircle, keys: "Mod+N", aliases: ["journal", "log my day"], run: () => setChatOpen(true) },
+      { label: "Capture", kind: "Do", glyph: MessageCircle, keys: desktop("Mod+N"), aliases: ["journal", "log my day"], run: () => setChatOpen(true) },
       { label: "Quick add task", kind: "Do", glyph: Plus, aliases: ["quick add", "new task"], run: () => captureDialog(s) },
       { label: "New task", kind: "Do", glyph: SquareCheck, aliases: ["add task"], run: () => nav.newTask() },
       { label: "New page", kind: "Do", glyph: Plus, aliases: ["new note", "new file"], run: () => nav.newPage() },
-      { label: "New project", kind: "Do", glyph: Folder, run: () => projectEditor(s).then((id) => id && nav.go(`project/${id}`)) },
+      { label: "New project", kind: "Do", glyph: Folder, run: () => projectEditor(s).then((id) => id && nav.open("tasks/list", { filter: { project_id: id } })) },
       { label: "New folder", kind: "Do", glyph: FolderPlus, run: () => tree?.create("folder") },
       { label: "New section", kind: "Do", glyph: Rows3, run: () => tree?.create("section") },
       { label: "Daily note", kind: "Do", glyph: NotebookPen, aliases: ["journal", "today's note"], run: () => nav.daily() },
-      { label: "New tab", kind: "Do", glyph: SquarePlus, keys: "Mod+T", run: () => ws.openTab(s.pref("start_page") || "today") },
+      { label: "New tab", kind: "Do", glyph: SquarePlus, keys: desktop("Mod+T"), run: () => ws.openTab(s.pref("start_page") || "today") },
       ...(s.aiEnabled ? [{ label: "Ask AI", kind: "Do", glyph: MessageSquare, keys: "Mod+J", aliases: ["assistant"], run: openAi }] : []),
       focus
         ? { label: "Stop focus session", kind: "Do", glyph: CircleStop, aliases: ["timer"], run: () => attempt(() => s.finishFocus(focus.id, "stopped")) }
@@ -421,7 +441,7 @@ export function Shell(props: { store: Store }) {
       ...THEMES.filter(([value]) => value !== (s.pref("theme") || "system")).map(([theme, label, glyph, aliases]) => ({
         label, kind: "Do", glyph, aliases, run: () => attempt(() => s.updatePreferences({ theme }))
       })),
-      { label: "Sync now", kind: "Do", glyph: RefreshCw, keys: "Mod+R", run: () => s.refresh() },
+      { label: "Sync now", kind: "Do", glyph: RefreshCw, keys: desktop("Mod+R"), run: () => s.refresh() },
       { label: "Reload app", kind: "Do", glyph: RotateCw, aliases: ["reload client", "restart", "refresh window"], run: reloadApp },
       { label: "Copy diagnostics", kind: "Do", glyph: Bug, aliases: ["version", "bug report", "debug"], run: () => copyDiagnostics(s) },
       ...(vault?.enabled && vault.fs.openFolder ? [{ label: "Open workspace folder", kind: "Do", glyph: FolderOpen, aliases: ["files", "reveal"], run: () => attempt(() => vault.fs.openFolder!(vault.path)) }] : []),
@@ -433,7 +453,7 @@ export function Shell(props: { store: Store }) {
       ...(hostFor(s)?.views() || []).map((v) => go(v.name, VIEW_ICONS[v.icon] || Puzzle, viewRoute(v.extensionId, v.id))),
       ...(hostFor(s)?.commands() || []).map((c) => ({ label: `${c.extensionName}: ${c.name}`, kind: "Extension", glyph: Puzzle, run: () => attempt(() => hostFor(s)!.runCommand(c.extensionId, c.id)) })),
       ...(s.pageList as Page[]).map((p) => ({ label: p.title, kind: "Page", glyph: p.icon || FileText, run: () => nav.page(p.id) })),
-      ...st.projectList.map((p: Project) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => nav.go(`project/${p.id}`) })),
+      ...st.projectList.map((p: Project) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => nav.open("tasks/list", { filter: { project_id: p.id } }) })),
       ...(s.routineList as Routine[]).map((r) => ({ label: r.name, kind: "Routine", glyph: r.icon || Repeat, run: () => nav.routine(r.id) })),
       ...(s.openTasks as Task[]).map((t) => ({ label: t.title, kind: "Task", glyph: "○", run: () => taskSheet(s, t.id) }))
     ];
@@ -475,9 +495,9 @@ export function Shell(props: { store: Store }) {
               <Notifications store={s} nav={popNav} />
             </PopoverContent>
           </Popover>
-          <button class="tool" onClick={() => setChatOpen((open) => !open)} title={`Capture (${keyLabel("Mod+N")})`} aria-label="Capture" aria-pressed={chatOpen() ? "true" : "false"}><MessageCircle size={16} /></button>
+          <button class="tool" onClick={() => setChatOpen((open) => !open)} title={desktopKeys() ? `Capture (${keyLabel("Mod+N")})` : "Capture"} aria-label="Capture" aria-pressed={chatOpen() ? "true" : "false"}><MessageCircle size={16} /></button>
         </div>
-        <SidebarNav store={s} items={navItems()} route={["inbox", "projects", "project"].includes(head()) ? "tasks" : route()} badge={badge} go={nav.go} openTab={(path) => nav.openTab(path)} />
+        <SidebarNav store={s} items={navItems()} route={route()} badge={badge} go={nav.go} openTab={openLink} />
         <div class="tree-head">
           Pages
           <button class="icon-btn" onClick={() => nav.daily()} title="Daily note" aria-label="Daily note"><NotebookPen size={13} /></button>

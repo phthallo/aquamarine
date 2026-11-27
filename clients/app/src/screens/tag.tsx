@@ -80,7 +80,7 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
           </div>
         )}</Show>
       </header>
-      <Show when={tag()} fallback={<Show when={!tag.loading}><p class="hint">Save something with this tag to rename or colour it.</p></Show>}>{(t) => (
+      <Show when={tag()} fallback={<Show when={!tag.loading}><p class="hint">{store().offline ? "Renaming and colouring a tag need the server." : "Save something with this tag to rename or colour it."}</p></Show>}>{(t) => (
         <div class="row tag-edit">
           <input type="text" maxlength={40} aria-label="Name" value={t().name} onChange={(e) => rename(t(), e.currentTarget)} />
           <span class="hint">{t().uses} {t().uses === 1 ? "use" : "uses"}</span>

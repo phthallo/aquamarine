@@ -1,0 +1,58 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { Store } from "../src/store";
+import { fakeServer, memoryStorage } from "./fake_server.js";
+import { calendarScreen } from "../src/screens/calendar";
+import type { Nav, Screen } from "../src/screens/shell";
+
+const wait = (ms = 10) => new Promise((r) => setTimeout(r, ms));
+// The fake server's workspace date is 2026-11-03.
+const at = (day: number, hour: number) => new Date(2026, 10, day, hour).toISOString();
+
+let screen: Screen | null = null;
+beforeEach(() => vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} }));
+afterEach(() => {
+  screen?.dispose?.();
+  screen = null;
+  vi.unstubAllGlobals();
+});
+
+describe("calendar screen", () => {
+  it("moves an event dragged to another day, keeping its length, and leaves connected, extension and yearly events where they are", async () => {
+    const server = fakeServer({
+      events: [
+        { id: "e1", title: "Standup", starts_at: at(3, 10), ends_at: at(3, 11), all_day: false, source: "aquamarine" },
+        { id: "e2", title: "Dentist", starts_at: at(3, 13), ends_at: at(3, 14), all_day: false, source: "google" },
+        { id: "e3", title: "Dinner", starts_at: at(3, 18), ends_at: at(3, 19), all_day: false, source: "aquamarine", extension_id: "recipes", record_id: "r1" },
+        { id: "e4", title: "Call home", starts_at: at(3, 20), ends_at: at(3, 21), all_day: false, source: "aquamarine", recurrence: "yearly" }
+      ]
+    });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    screen = calendarScreen(store, {} as Nav);
+    document.body.append(screen.el);
+    await wait();
+
+    // jsdom has no layout: the pointer is over the element the move is sent to.
+    const pointer = (type: string, y: number) => new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 50, clientY: y, button: 0 });
+    const block = (id: string) => screen!.el.querySelector<HTMLElement>(`.block[data-ref="event:${id}"]`)!;
+    const column = screen.el.querySelector<HTMLElement>('.col[data-date="2026-11-04"]')!;
+    const drag = async (id: string) => {
+      block(id).dispatchEvent(pointer("pointerdown", 0));
+      window.dispatchEvent(pointer("pointermove", 30));
+      column.dispatchEvent(pointer("pointermove", 0));
+      window.dispatchEvent(pointer("pointerup", 0));
+      await wait();
+    };
+    const patches = () => server.state.requests.filter((r: { method: string; path: string }) => r.method === "PATCH" && r.path.startsWith("/calendar_events/"));
+
+    for (const id of ["e2", "e3", "e4"]) await drag(id);
+    expect(patches()).toEqual([]);
+
+    await drag("e1");
+    expect(patches().map((r: { path: string }) => r.path)).toEqual(["/calendar_events/e1"]);
+    const { starts_at, ends_at } = patches()[0].body as { starts_at: string; ends_at: string };
+    expect(new Date(starts_at).getDate()).toBe(4);
+    expect(new Date(ends_at).getTime() - new Date(starts_at).getTime()).toBe(3600000);
+  });
+});

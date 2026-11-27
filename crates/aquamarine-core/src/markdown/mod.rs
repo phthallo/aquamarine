@@ -494,13 +494,15 @@ pub(crate) fn settle(
         if mode == Settle::Comments {
             return (text, tokens);
         }
+        let mut misses = scan::Misses::default();
         let found = scan::scan(&text, &code, |s, at| {
             if mode == Settle::WikilinksAndReferences
-                && let Some((len, label)) = scan::reference_at(s)
+                && let Some((len, label)) = misses.reference(s, at)
             {
                 return Some((len, Token::Reference(unescape(&s[label]))));
             }
-            wikilink_clear_of(s, at, &code)
+            misses
+                .wikilink(s, at, || wikilink_clear_of(s, at, &code))
                 .map(|raw| (raw.len, Token::Wiki(WikiLink::from_raw(&text, at, &raw))))
         });
         if found.is_empty() {
@@ -555,8 +557,11 @@ fn wikilink_clear_of(s: &str, at: usize, skip: &[Range<usize>]) -> Option<scan::
 }
 
 pub(crate) fn wikilinks_outside(text: &str, skip: &[Range<usize>]) -> Vec<WikiLink> {
+    let mut misses = scan::Misses::default();
     scan::scan(text, skip, |s, at| {
-        wikilink_clear_of(s, at, skip).map(|raw| (raw.len, WikiLink::from_raw(text, at, &raw)))
+        misses
+            .wikilink(s, at, || wikilink_clear_of(s, at, skip))
+            .map(|raw| (raw.len, WikiLink::from_raw(text, at, &raw)))
     })
     .into_iter()
     .map(|(_, link)| link)

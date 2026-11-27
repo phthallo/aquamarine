@@ -9,6 +9,8 @@ import { fmtDate, fmtMinutes, fmtSecondsShort, fmtTime, isoDate, parseTime } fro
 import { PendingTasks, pendingTasks } from "./ai_inline";
 import { TaskRow } from "./tasks";
 import { autoplanSheet } from "./autoplan";
+import { eventEditor } from "./calendar";
+import { openRecord } from "./open_reference";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { WIDGETS, widgetByKind, widgetTitle, pickRecord, type WidgetProps } from "./widgets";
 import { taskDay } from "../views/task_views";
@@ -19,7 +21,9 @@ import {
   TODAY_CARDS, EXCLUDED_WIDGETS, addCard, defaultDashboard, moveCard, normalizeDashboard, removeCard, toggleWide, withWeekCard,
   type Card, type Dashboard
 } from "../today_dashboard";
-import { attempt } from "../notify";
+import { attempt, undoNote } from "../notify";
+import { confirm } from "./confirm";
+import { LoadState } from "./load_state";
 
 export function Section(props: { title: string; count?: number; children: JSX.Element }) {
   return (
@@ -54,8 +58,17 @@ export function Today(props: { store: Store; nav: Nav }) {
   const dashboard = createMemo(() => normalizeDashboard(store().preferences.today_dashboard), undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   const [editing, setEditing] = createSignal(false);
   const [adding, setAdding] = createSignal(false);
+  // The preview takes a moment to arrive; a second click would ask twice.
+  const [planning, setPlanning] = createSignal(false);
+  async function plan() {
+    setPlanning(true);
+    try { await autoplanSheet(props.store, day()?.date); } finally { setPlanning(false); }
+  }
 
-  const update = (f: (d: Dashboard) => Dashboard) => props.store.updatePreferences({ today_dashboard: f(dashboard()) });
+  const update = (f: (d: Dashboard) => Dashboard) => attempt(() => props.store.updatePreferences({ today_dashboard: f(dashboard()) }));
+  async function reset() {
+    if (await confirm("Reset Today to the default cards?", { action: "Reset", danger: true })) update(defaultDashboard);
+  }
 
   let board: HTMLDivElement | undefined;
   async function showWeek() {
@@ -75,12 +88,12 @@ export function Today(props: { store: Store; nav: Nav }) {
       <header>
         <h1>Today</h1><span class="sub">{fmtDate(date())}</span>
         <OverflowMenu actions={editing() ? [
-          { label: "Reset", icon: RotateCcw, run: () => update(defaultDashboard) },
+          { label: "Reset", icon: RotateCcw, run: reset },
           { label: "Add card", icon: Plus, collapse: "never", expanded: adding(), run: () => setAdding(!adding()) },
           { label: "Done", icon: Check, collapse: "never", primary: true, run: () => { setEditing(false); setAdding(false); } }
         ] : [
           { label: "This week", icon: ChartColumn, run: showWeek },
-          { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline, run: () => autoplanSheet(props.store, day()?.date) },
+          { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: plan },
           { label: "Edit", icon: Pencil, collapse: "never", title: "Add, remove, move and resize cards", disabled: !store().me, run: () => setEditing(true) }
         ]} />
       </header>
@@ -89,14 +102,18 @@ export function Today(props: { store: Store; nav: Nav }) {
           <For each={ADDABLE}>{(k) => <button class="btn small" onClick={() => add(k.kind, k.needs)}>{k.name}</button>}</For>
         </div>
       </Show>
-      <Show when={day()} fallback={<div class="empty">{store().error || "Loading"}</div>}>
+      <Show when={day()} fallback={<LoadState error={store().error} retry={() => props.store.refresh()} />}>
         {(d) => (
           <div class="dashboard" ref={board} classList={{ editing: editing() }}>
             <For each={dashboard().cards} fallback={<div class="empty">No cards. Use Edit, then Add card.</div>}>{(card, i) => (
               <DashboardCard
                 store={props.store} nav={props.nav} day={d()} card={card} index={i()} count={dashboard().cards.length} editing={editing()}
                 onMove={(from, to) => update((x) => moveCard(x, from, to))}
-                onRemove={() => update((x) => removeCard(x, i()))}
+                onRemove={() => {
+                  const at = i();
+                  // Undo puts back only this card, so edits made since are kept.
+                  update((x) => removeCard(x, at)).then((ok) => { if (ok) undoNote("Card removed", () => update((x) => ({ cards: [...x.cards.slice(0, at), card, ...x.cards.slice(at)] }))); });
+                }}
                 onWide={() => update((x) => toggleWide(x, i()))}
                 onSave={() => update((x) => x)}
               />
@@ -206,7 +223,7 @@ function SummaryCard(props: CardProps) {
       <div class="counts">
         <Stat n={stats().left} label="Left today" onClick={() => props.nav.open("tasks/list", { filter: { from: props.day.date, to: props.day.date } })} />
         <Stat n={stats().overdue} label="Overdue" warn onClick={() => props.nav.open("tasks/list", { filter: { to: dayBefore(props.day.date) } })} />
-        <Stat n={stats().inbox} label="Inbox" onClick={() => props.nav.open("inbox")} />
+        <Stat n={stats().inbox} label="Inbox" onClick={() => props.nav.open("tasks/list", { filter: { status: "inbox" } })} />
         <Stat n={fmtMinutes(stats().planned) || "0 min"} label="Planned" />
       </div>
     </div>
@@ -243,11 +260,16 @@ function NextCard(props: CardProps) {
 
 function ScheduleCard(props: CardProps) {
   const store = useStore(props.store);
+  // As the calendar does: an extension's event opens its record.
+  function openEvent(e: CalendarEvent) {
+    if (e.extension_id && e.record_id) openRecord(props.store, props.nav, e.extension_id, e.record_id);
+    else eventEditor(props.store, { event: e }).then((changed) => { if (changed) props.store.refresh(); });
+  }
   // Events and scheduled tasks in one list, in time order.
   const timeline = () => {
     const d = props.day;
     const items: { at: string; row: JSX.Element }[] = [
-      ...(d.events || []).map((e) => ({ at: e.starts_at || "", row: <EventRow event={e} timeFormat={store().timeFormat} /> })),
+      ...(d.events || []).map((e) => ({ at: e.starts_at || "", row: <EventRow event={e} timeFormat={store().timeFormat} onOpen={() => openEvent(e)} /> })),
       ...(d.scheduled || []).map((t: Task) => ({ at: t.scheduled_at || "", row: <TaskRow store={props.store} task={t} showTime /> }))
     ];
     return items.sort((a, b) => a.at.localeCompare(b.at));
@@ -292,14 +314,14 @@ const OWN: Record<string, Component<CardProps>> = {
   summary: SummaryCard, next: NextCard, schedule: ScheduleCard, due: DueCard, overdue: OverdueCard, routines: RoutinesCard
 };
 
-function EventRow(props: { event: CalendarEvent; timeFormat: string }) {
+function EventRow(props: { event: CalendarEvent; timeFormat: string; onOpen: () => void }) {
   return (
-    <div class="event">
+    <button type="button" class="event" onClick={props.onOpen}>
       <span class="time">{props.event.all_day ? "All day" : fmtTime(props.event.starts_at, props.timeFormat)}</span>
       <span class="bar" />
-      <span>{props.event.title}</span>
+      <span>{props.event.title || "Untitled"}</span>
       <Show when={props.event.location}><span class="muted"> · {props.event.location}</span></Show>
-    </div>
+    </button>
   );
 }
 

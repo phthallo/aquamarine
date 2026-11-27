@@ -2,7 +2,7 @@
 
 ## Summary
 
-Autoplan gives a scheduled time to the tasks that have none. The user presses "Autoplan"; the server walks the open tasks that are not scheduled, highest priority first, and puts each one in the earliest free gap of the work window on the days asked for. It is a fixed rule, not a language model. Nothing is saved at first: the user sees the proposed blocks, drops the ones they don't want, and adds the rest. There is no undo once added; each added task leaves the inbox ([inbox](inbox.md)).
+Autoplan gives a scheduled time to the tasks that have none. The user presses "Autoplan"; the server walks the open tasks that are not scheduled, highest priority first, and puts each one in the earliest free gap of the work window on the days asked for. It is a fixed rule, not a language model. Nothing is saved at first: the user sees the proposed blocks, drops the ones they don't want, and adds the rest. Right after adding, the status note offers "Undo"; each added task leaves the inbox ([inbox](inbox.md)).
 
 ## The simple case
 
@@ -115,7 +115,7 @@ After any of these the user is on the same screen and no task is half-scheduled.
 
 **Other devices and members.** They see the new blocks within 30 seconds. A device that runs it at the same time as another can plan the same task twice; the last write wins. Not confirmed.
 
-**History and undo.** No undo. To take a block back use "Unschedule" in the task editor or drag the block off the calendar ([task editor](task-editor.md), [calendar events](../calendar/calendar-events.md)).
+**History and undo.** The "Planned N tasks" note, and its two warning variants, carry an "Undo" button for 8 seconds when at least one task was planned. "Undo" unschedules each task the plan placed, with one queued write per task. After that, to take a block back use "Unschedule" in the task editor or drag the block off the calendar ([task editor](task-editor.md), [calendar events](../calendar/calendar-events.md)).
 
 **Containers.** Projects and tags do not matter.
 

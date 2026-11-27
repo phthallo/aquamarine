@@ -17,8 +17,12 @@ async function init() {
   $("server").addEventListener("change", async () => {
     const server = cleanServer();
     if (!server) return;
+    const saved = await AquamarineApi.settings();
+    if (saved.server === server) return;
     stopPolling();
-    await AquamarineApi.save({ server });
+    // The token belongs to the old server and must not be sent to this one.
+    await AquamarineApi.save({ server, token: "", account: "", cursor: 0 });
+    $("token").value = "";
     await showSignIn(server);
   });
 

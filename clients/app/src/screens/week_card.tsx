@@ -3,6 +3,7 @@ import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Report } from "../types";
 import { Button } from "~/ui/button";
+import { LoadState } from "./load_state";
 import { fmtDay, fmtDayMonth, fmtMinutes, fmtSecondsShort, fmtWeekday, isoDate } from "../format";
 
 // Midnight of a YYYY-MM-DD in the device's clock.
@@ -20,7 +21,7 @@ export function WeekCard(props: { store: Store }) {
   const [error, setError] = createSignal("");
 
   let generation = 0;
-  createEffect(on([anchor, () => store().syncedAt], async () => {
+  async function load() {
     const mine = ++generation;
     try {
       const next = await props.store.api.report(anchor());
@@ -28,7 +29,8 @@ export function WeekCard(props: { store: Store }) {
     } catch (e) {
       if (mine === generation) setError((e as Error).message);
     }
-  }));
+  }
+  createEffect(on([anchor, () => store().syncedAt], load));
   onCleanup(() => { generation++; });
 
   const maxMinutes = () => Math.max(1, ...(data()?.by_day.map((d) => d.focus_minutes) || []));
@@ -42,7 +44,7 @@ export function WeekCard(props: { store: Store }) {
         <Button size="sm" variant="ghost" disabled={anchor() === undefined} onClick={() => setAnchor(undefined)}>This week</Button>
         <Button size="sm" variant="ghost" aria-label="Next week" disabled={!data()} onClick={() => setAnchor(data()!.week.next)}>›</Button>
       </div>
-      <Show when={data()} fallback={<div class="empty">{error() || "Loading"}</div>}>{(r) => (
+      <Show when={data()} fallback={<LoadState error={error()} retry={load} />}>{(r) => (
         <Show when={!r().empty} fallback={<p class="empty">Nothing recorded this week</p>}>
           <div class="stats section">
             <div class="stat"><div class="v">{fmtMinutes(r().focus_minutes) || "0 min"}</div><div class="l">focused</div></div>

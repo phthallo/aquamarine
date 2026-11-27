@@ -2,56 +2,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::tasks::Task;
-use super::{NO_BODY, nullable, optional};
+use super::nullable;
 use crate::sealed::SealedEvent;
-use crate::store::{ApiError, Clock, Keys, Method, Storage, Store, Transport};
-
-// Event writes go through the outbox: `Write::CreateEvent` and its kin.
-// Every event these answer comes with its sealed text opened when this
-// device holds the key.
-// `Store::calendar` is in store/calendars.rs, beside the ranges it keeps.
-impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
-    pub async fn event(&self, id: &str) -> Result<CalendarEvent, ApiError> {
-        let path = format!("/calendar_events/{}", self.server_id(id));
-        let event = self.request(Method::Get, &path, &[], NO_BODY).await?;
-        Ok(self.open_event(event))
-    }
-
-    /// `GET /calendar_events?tag=`.
-    pub async fn tagged_events(&self, tag: &str) -> Result<Vec<CalendarEvent>, ApiError> {
-        self.events_where(&[("tag", tag)]).await
-    }
-
-    /// `GET /calendar_events?reference=`: plain events that refer to an
-    /// extension record, "<extension>/<record id>". The server cannot read
-    /// a sealed event's refs.
-    pub async fn events_linking(&self, reference: &str) -> Result<Vec<CalendarEvent>, ApiError> {
-        self.events_where(&[("reference", reference)]).await
-    }
-
-    /// `GET /calendar_events?extension_id=`: an extension's events,
-    /// narrowed to one record's or to one event.
-    pub async fn extension_events(
-        &self,
-        extension_id: &str,
-        record_id: Option<&str>,
-        id: Option<&str>,
-    ) -> Result<Vec<CalendarEvent>, ApiError> {
-        let query = optional(&[
-            ("extension_id", Some(extension_id)),
-            ("record_id", record_id),
-            ("id", id),
-        ]);
-        self.events_where(&query).await
-    }
-
-    async fn events_where(&self, query: &[(&str, &str)]) -> Result<Vec<CalendarEvent>, ApiError> {
-        let events = self
-            .request(Method::Get, "/calendar_events", query, NO_BODY)
-            .await?;
-        Ok(self.open_events(events))
-    }
-}
 
 /// What every event row carries besides its text.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

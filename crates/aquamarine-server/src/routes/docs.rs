@@ -619,7 +619,7 @@ fn self_hosting() -> Doc {
     doc.raw(
         r#"<pre><code>git clone &lt;repository&gt; aquamarine
 cd aquamarine
-docker build -t aquamarine .</code></pre>
+docker build -f docker/server.Dockerfile -t aquamarine .</code></pre>
 
 "#,
     );
@@ -647,7 +647,7 @@ SECRET_KEY_BASE=...
 AQUAMARINE_ENCRYPTION_PRIMARY_KEY=...
 AQUAMARINE_ENCRYPTION_DETERMINISTIC_KEY=...
 AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT=...</code></pre>
-<p>The database user needs to create databases. The app uses three: <code>aquamarine_production</code>, <code>aquamarine_production_cache</code> and <code>aquamarine_production_queue</code>.</p>
+<p>The app uses one database, named by <code>AQUAMARINE_DATABASE_NAME</code> (default <code>aquamarine_production</code>). The background job queue is a table in it. Create the database and a user that can use it before the first start.</p>
 
 "#);
     doc.heading("Sign-in");
@@ -661,7 +661,7 @@ AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT=...</code></pre>
 "#);
     doc.heading("Run");
     doc.raw(r#"<pre><code>docker run -d --name aquamarine --env-file aquamarine.env -p 8080:80 aquamarine</code></pre>
-<p>The container creates and migrates the databases on start, and runs background jobs in the same process. Point your reverse proxy at port 8080.</p>
+<p>The server applies its migrations to the database on start, and runs background jobs in the same process. Point your reverse proxy at port 8080.</p>
 
 "#);
     doc.heading("Integrations");

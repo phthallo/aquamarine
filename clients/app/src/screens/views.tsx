@@ -1,14 +1,15 @@
-import { createSignal, onCleanup, For, Show } from "solid-js";
+import { createMemo, createSignal, onCleanup, For, Show } from "solid-js";
+import { Button } from "~/ui/button";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { Task } from "../types";
-import { attempt } from "../notify";
-import { PendingTasks } from "./ai_inline";
+import { attempt, finishTask } from "../notify";
+import { PendingTasks, TaskChanges } from "./ai_inline";
 import { autoplanSheet } from "./autoplan";
 import { ProjectBar } from "./projects";
-import { VIEWS, isViewId, planMove, TaskView, type ViewId, type Patch } from "../views/task_views";
-import { normalizeFilter, filterActive, filterCount, filterTasks, tagNames, FilterBar, type TaskFilter } from "../views/task_filters";
+import { VIEWS, SHOWS_DONE, isViewId, planMove, recentlyDone, TaskView, type ViewId, type Patch } from "../views/task_views";
+import { EMPTY_FILTER, normalizeFilter, filterActive, filterCount, filterTasks, tagNames, FilterBar, type TaskFilter } from "../views/task_filters";
 import { CalendarClock, ChevronDown, ListFilter, Plus } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 
@@ -89,6 +90,19 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
   props.ref?.({ get filter() { return filter(); }, get view() { return view(); } });
 
   const tasks = () => [...store().tasks.values()];
+  // The preview takes a moment to arrive; a second click would ask twice.
+  const [planning, setPlanning] = createSignal(false);
+  async function plan() {
+    setPlanning(true);
+    try { await autoplanSheet(props.store); } finally { setPlanning(false); }
+  }
+  const shown = createMemo(() => filterTasks(tasks(), filter(), store().pref("timezone")));
+  // The Open filter hides finished tasks, but a view with a Done group or
+  // column still gets the latest ones, so a task finished there stays in sight.
+  const drawn = createMemo(() => {
+    if (normalizeFilter(filter()).status !== "open" || !SHOWS_DONE.includes(view())) return shown();
+    return [...shown(), ...recentlyDone(filterTasks(tasks(), { ...normalizeFilter(filter()), status: "done" }, store().pref("timezone")), 30)];
+  });
   const projects = () => store().projectList;
   return (
     <>
@@ -99,12 +113,12 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
             <select class="vselect" aria-label="View" value={view()} onChange={(e) => pick(e.currentTarget.value as ViewId)}>
               <For each={VIEWS}>{(v) => <option value={v.id} selected={v.id === view()}>{v.name}</option>}</For>
             </select>
-            <button class={filterActive(filter()) ? "btn small icon on" : "btn small icon"} aria-pressed={showFilter() ? "true" : "false"} title="Filter" aria-label="Filter" onClick={() => setShowFilter(!showFilter())}>
+            <button class={filterActive(filter()) ? "btn small icon on" : "btn small icon"} aria-expanded={showFilter() ? "true" : "false"} title="Filters" aria-label={filterCount(filter()) ? `Filters, ${filterCount(filter())} set` : "Filters"} onClick={() => setShowFilter(!showFilter())}>
               <ListFilter size={15} />
             </button>
             <OverflowMenu actions={[
               { label: "New task", icon: Plus, run: () => props.nav.newTask({}) },
-              { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline, run: () => autoplanSheet(props.store) }
+              { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: plan }
             ]} />
           </div>
         </header>
@@ -121,9 +135,15 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
         <FilterBar filter={filter()} projects={projects()} tags={tagNames(tasks())} onChange={setFilter} />
       </Show>
       <PendingTasks store={props.store} bulkKey="tasks" where={(t) => !t.parent_id && filterTasks([t], filter(), store().pref("timezone")).length > 0} />
+      <Show when={filterActive(filter()) && tasks().length > 0 && shown().length === 0}>
+        <div class="empty no-match" role="status">
+          <span>No tasks match the filters.</span>
+          <Button size="sm" variant="outline" onClick={() => setFilter({ ...EMPTY_FILTER })}>Clear filters</Button>
+        </div>
+      </Show>
       <TaskView
         view={view()}
-        tasks={filterTasks(tasks(), filter(), store().pref("timezone"))}
+        tasks={drawn()}
         today={store().today?.date}
         timezone={store().pref("timezone")}
         anchor={anchor()}
@@ -132,10 +152,11 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
         timeFormat={store().timeFormat}
         tagColors={store().tagColors}
         onOpen={(task) => props.nav.task(task.id)}
-        onToggle={(task) => attempt(() => (task.status === "done" ? props.store.reopenTask(task.id) : props.store.completeTask(task.id)))}
+        onToggle={(task) => (task.status === "done" ? attempt(() => props.store.reopenTask(task.id)) : finishTask(props.store, task.id))}
         onMove={(task, patch) => attempt(() => move(task, patch))}
         onAdd={(patch) => props.nav.newTask(patch)}
         onNavigate={setAnchor}
+        cardExtra={(task) => <TaskChanges store={props.store} task={task} />}
       />
     </>
   );

@@ -52,7 +52,7 @@ describe("app", () => {
     type(container, "Code", "000000");
     fireEvent.click(button(container, "Sign in"));
     await wait();
-    expect(document.getElementById("note")?.textContent).toBe("That code is wrong");
+    expect(container.querySelector(".error")?.textContent).toBe("That code is wrong");
     expect(store.signedIn).toBe(false);
 
     type(container, "Code", "123456");

@@ -381,6 +381,29 @@ fn references_render_as_reference_links() {
 }
 
 // From test/integration/publishing_test.rb.
+/// A published page is rendered for every visitor, so link openers with no
+/// closer must not each be read to the end of the text.
+#[test]
+fn openers_without_a_closer_are_read_once() {
+    for opener in ["[[a", "[a", "![[a|"] {
+        let source = opener.repeat(60_000);
+        let started = std::time::Instant::now();
+        assert!(parse(&source).wikilinks().is_empty());
+        assert_eq!(publish::view(&publish::snapshot(&source), resolve), source);
+        let took = started.elapsed();
+        eprintln!("{opener:?} x 60000: {took:?}");
+        assert!(took.as_secs() < 5, "{opener:?} took {took:?}");
+    }
+    let titles = |source: &str| -> Vec<String> {
+        let doc = parse(source);
+        doc.wikilinks().iter().map(|l| l.title.clone()).collect()
+    };
+    assert_eq!(titles("[[a]x [[b] [[c]] ![[d|"), ["c"]);
+    assert_eq!(titles("[[|x [[b]]"), ["b"]);
+    assert_eq!(titles("[[a|x [[b]]"), ["a"]);
+    assert_eq!(titles("[[a [[b `x]]` [[c]] [[d `y` e]]"), ["c", "d `y` e"]);
+}
+
 #[test]
 fn published_pages_leave_out_comments_and_keep_fenced_code() {
     let source = "Kept %%hidden one%% text <!-- hidden two -->\n\n```\n%%fenced%% stays\n```\n\nPress ` to open it\n\n%%hidden four%% and [[Secret plan|the plan]]\n\nthen \\``code` %%hidden five%% ` and\n- a `b\n- %%hidden six%% `\n# title `\n%%hidden seven%% `\n    `x\n%%hidden eight%% [[Secret plan|alias]] `\n```\n%%hidden nine%% after a paragraph\n```\n\nTail %%hidden three\nto the end\n";

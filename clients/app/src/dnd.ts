@@ -14,6 +14,8 @@ export type Payload =
   | { type: "folder"; page_id: string }
   | { type: "project"; project_id: string }
   | { type: "task"; task_id: string | null }
+  // A calendar event moving to another time on the calendar grid.
+  | { type: "event"; event_id: string; minutes: number }
   | { type: "tab"; index: number }
   | { type: "routine"; routine_id: string }
   // A card on the Today dashboard, by its place in the saved list.
@@ -55,6 +57,7 @@ export function dragPayload() {
 function refOf(p: Payload) {
   if (p.type === "task" && p.task_id) return `task:${p.task_id}`;
   if (p.type === "page") return `page:${p.page_id}`;
+  if (p.type === "event") return `event:${p.event_id}`;
   return undefined;
 }
 
