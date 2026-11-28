@@ -183,7 +183,9 @@ pub(crate) async fn send_magic_link(
          VALUES ($1, $2, 'sign_in', $3, $4, $4) RETURNING id",
     )
     .bind(identity)
-    .bind(encryption::encrypt(&token::alphanumeric(8)?.to_uppercase())?)
+    .bind(encryption::encrypt(
+        &token::alphanumeric(8)?.to_uppercase(),
+    )?)
     .bind(now + MAGIC_LINK_LIFETIME)
     .bind(now)
     .fetch_one(&mut *conn)

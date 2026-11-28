@@ -1,8 +1,8 @@
 //! /calendar_events and /calendar.
 use serde::{Deserialize, Serialize};
 
-use super::tasks::Task;
 use super::nullable;
+use super::tasks::Task;
 use crate::sealed::SealedEvent;
 
 /// What every event row carries besides its text.

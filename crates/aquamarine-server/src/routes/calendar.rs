@@ -1191,7 +1191,10 @@ async fn calendar(
         let day_scheduled: Vec<_> = scheduled
             .iter()
             .zip(&scheduled_json)
-            .filter(|(t, _)| t.f.scheduled_at.is_some_and(|at| (start..=end).contains(&at)))
+            .filter(|(t, _)| {
+                t.f.scheduled_at
+                    .is_some_and(|at| (start..=end).contains(&at))
+            })
             .map(|(_, json)| json)
             .collect();
         let day_due: Vec<_> = due

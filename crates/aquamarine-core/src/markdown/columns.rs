@@ -149,9 +149,8 @@ fn skip_fence(lines: &[&str], at: usize) -> usize {
     };
     (at + 1..lines.len())
         .find(|&i| {
-            fence(lines[i]).is_some_and(|(close, close_len, bare)| {
-                close == c && close_len >= len && bare
-            })
+            fence(lines[i])
+                .is_some_and(|(close, close_len, bare)| close == c && close_len >= len && bare)
         })
         .unwrap_or(lines.len() - 1)
 }
