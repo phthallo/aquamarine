@@ -451,6 +451,12 @@ fn event_params(ws: &Ws, args: &Map<String, Value>) -> Result<Params, ApiError> 
             attrs.insert(key.into(), Value::String(value));
         }
     }
+    tags_and_refs(args, &mut attrs);
+    Ok(Params(attrs))
+}
+
+/// `tag_names` and `record_refs` of the tags and links sent.
+fn tags_and_refs(args: &Map<String, Value>, attrs: &mut Map<String, Value>) {
     if args.contains_key("tags") {
         attrs.insert("tag_names".into(), tag_names(args));
     }
@@ -461,7 +467,6 @@ fn event_params(ws: &Ws, args: &Map<String, Value>) -> Result<Params, ApiError> 
             .collect();
         attrs.insert("record_refs".into(), Value::Array(refs));
     }
-    Ok(Params(attrs))
 }
 
 /// A tool's result as its answer, or a 4xx refusal as its failure. The
@@ -582,7 +587,7 @@ fn text(args: &Map<String, Value>, key: &str) -> String {
 }
 
 /// `Array(value)`.
-fn array(value: Option<&Value>) -> Vec<Value> {
+pub(super) fn array(value: Option<&Value>) -> Vec<Value> {
     match value {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::Array(items)) => items.clone(),
@@ -630,6 +635,34 @@ pub(super) async fn serialized(
         .await?
         .unwrap_or_default();
     Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
+}
+
+/// The workspace's records among `ids` as the API answers them, in the
+/// order of `ids`; with `active`, archived ones are left out.
+pub(super) async fn of_workspace(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    (table, record_type, active): (&'static str, &str, bool),
+    ids: &[Uuid],
+) -> Result<Vec<Value>, ApiError> {
+    let filter = if active {
+        " AND archived_at IS NULL"
+    } else {
+        ""
+    };
+    let found: Vec<Uuid> = sqlx::query_scalar(&format!(
+        "SELECT id FROM {table} WHERE account_id = $1 AND id = ANY($2){filter}"
+    ))
+    .bind(ws.account_id)
+    .bind(ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    let ids: Vec<Uuid> = ids
+        .iter()
+        .copied()
+        .filter(|id| found.contains(id))
+        .collect();
+    serialized(conn, ws, record_type, &ids).await
 }
 
 /// One record as the API answers it, or not found.
@@ -944,16 +977,7 @@ fn task_params(args: &Map<String, Value>) -> Params {
             attrs.insert(key.into(), Value::String(text(args, key)));
         }
     }
-    if args.contains_key("tags") {
-        attrs.insert("tag_names".into(), tag_names(args));
-    }
-    if args.contains_key("record_refs") {
-        let refs = array(args.get("record_refs"))
-            .iter()
-            .map(|r| Value::String(params::to_s(r)))
-            .collect();
-        attrs.insert("record_refs".into(), Value::Array(refs));
-    }
+    tags_and_refs(args, &mut attrs);
     Params(attrs)
 }
 

@@ -405,8 +405,6 @@ export function taskAt(blocks: Block[], place: Place | undefined, block: Block, 
   return time || OCCASION.test(sentence) ? 0.3 : 0.6;
 }
 
-// The blocks of Markdown source text, one per line, without the frontmatter
-// and fenced code, which are never matched.
 // Whether a line reads as something to do: "TODO call the bank", a word of
 // intent ("need to", "gotta", "dont forget", "pls", "asap", "due"), or a
 // clause starting with a verb of an errand and no time ("call landlord
@@ -441,6 +439,8 @@ export function unsure(sentence: string) {
   return PAST.has(verb) || (verb.length >= 5 && verb.endsWith("ed") && !verb.endsWith("eed"));
 }
 
+// The blocks of Markdown source text, one per line, without the frontmatter
+// and fenced code, which are never matched.
 export function sourceBlocks(doc: string): Block[] {
   const blocks: Block[] = [];
   let at = 0;
@@ -522,6 +522,10 @@ const SENTENCE_END = /[.!?;:](?:\s|$)/;
 // time may still follow. Once shown it stays while the text still matches.
 export class SuggestionTracker {
   private tracked = new Map<string, { seen: number; shown: boolean }>();
+  // findSuggestions results of the last frame by their inputs, so a frame
+  // scans only the blocks that changed. Valid for `foundWith` only.
+  private found = new Map<string, Suggestion[]>();
+  private foundWith: Vocabulary | null = null;
 
   // `anchor` is the day relative dates are read from: the note's own date
   // when it has one. `dateOrder` reads numeric dates like 11/20.
@@ -532,7 +536,24 @@ export class SuggestionTracker {
   update(frame: Frame): Result {
     const today = this.clock.today?.() ?? isoDate(new Date());
     const anchor = this.clock.anchor?.() ?? today;
+    const order = this.clock.dateOrder?.() ?? null;
     const vocab = this.vocab();
+    if (vocab !== this.foundWith) { this.found.clear(); this.foundWith = vocab; }
+    const found = new Map<string, Suggestion[]>();
+    const days = new Map<string, ContextDay | null>();
+    const suggestionsIn = (block: Block, place: Place) => {
+      let context: ContextDay | null = null;
+      if (place.chain.length) {
+        const chain = place.chain.join(",");
+        if (!days.has(chain)) days.set(chain, contextDay(frame.blocks, place, anchor));
+        context = days.get(chain)!;
+      }
+      const key = `${anchor}|${order}|${context ? `${context.date}|${context.week}` : ""}|${block.text}`;
+      let list = found.get(key) ?? this.found.get(key);
+      if (!list) list = findSuggestions(block.text, vocab, anchor, context, order);
+      found.set(key, list);
+      return list;
+    };
     const { caret } = frame;
     const caretBlock = caret == null ? null : frame.blocks.find((b) => caret >= b.from && caret <= b.from + b.text.length) ?? null;
     const next = new Map<string, { seen: number; shown: boolean }>();
@@ -545,7 +566,7 @@ export class SuggestionTracker {
       const offset = here ? caret! - block.from : -1;
       const place = places[i];
       if (block.done) continue;
-      for (const s of findSuggestions(block.text, vocab, anchor, place.chain.length ? contextDay(frame.blocks, place, anchor) : null, this.clock.dateOrder?.() ?? null)) {
+      for (const s of suggestionsIn(block, place)) {
         // A line with a list under it names the day for the list; it is
         // not a plan of its own.
         if (place.leadIn && s.kind === "date") continue;
@@ -568,6 +589,7 @@ export class SuggestionTracker {
       }
     }
     this.tracked = next;
+    this.found = found;
 
     const distance = (s: Shown) => (caret == null ? s.from : s.to < caret ? caret - s.to : s.from > caret ? s.from - caret : 0);
     const byTarget = new Set<string>();

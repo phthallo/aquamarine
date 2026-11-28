@@ -4,8 +4,7 @@
 //!
 //! The REST and MCP reference lists come from `docs/reference.json`, which
 //! was written from Rails' `ApiDocs` (the route table and
-//! config/api_docs.yml), `ApiScope` and `McpWorkspace`. Neither the route
-//! table nor the MCP tools exist in this server yet.
+//! config/api_docs.yml), `ApiScope` and `McpWorkspace`.
 use std::fmt::Write as _;
 use std::sync::OnceLock;
 

@@ -286,7 +286,7 @@ export interface Notification {
   kind: string;
   title: string;
   body: string | null;
-  // A path in the Rails app; the client maps the ones it has a screen for.
+  // A path in the web app; the client maps the ones it has a screen for.
   path: string | null;
   read_at: string | null;
   created_at: string;

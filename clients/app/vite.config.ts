@@ -54,8 +54,6 @@ function removeStaleAssets(): Plugin {
 }
 
 // Tauri serves the built files from dist and runs the dev server on 1420.
-// The stylesheet and the task views come from the Rails app so the two
-// clients share them.
 export default defineConfig({
   plugins: [solid(), tailwindcss(), removeStaleAssets(), versionFile()],
   clearScreen: false,
@@ -65,19 +63,17 @@ export default defineConfig({
     __APP_COMMIT__: JSON.stringify(build.commit),
     __APP_BUILT_AT__: JSON.stringify(build.built_at)
   },
-  // Relative asset paths let one build serve Tauri and the Rails /app route.
+  // Relative asset paths let one build serve Tauri and the server's web app.
   base: "./",
   resolve: { alias: [{ find: /^~\//, replacement: src }] },
   server: { port: 1420, strictPort: true, fs: { allow: [repo] } },
-  // published.html is the public page Rails serves at /p/:slug; site.html
-  // carries the script tags of the home and docs pages; recovery.html is the
-  // desktop's recovery code window.
+  // site.html carries the script tags of the home and docs pages;
+  // recovery.html is the desktop's recovery code window.
   build: {
     target: ["es2022", "safari16"],
     rollupOptions: {
       input: {
         index: fileURLToPath(new URL("./index.html", import.meta.url)),
-        published: fileURLToPath(new URL("./published.html", import.meta.url)),
         site: fileURLToPath(new URL("./site.html", import.meta.url)),
         recovery: fileURLToPath(new URL("./recovery.html", import.meta.url))
       }

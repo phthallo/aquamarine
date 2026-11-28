@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use axum::extract::{ConnectInfo, FromRequestParts, Query};
 use axum::http::request::Parts;
-use axum::http::{Method, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode, header};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{NaiveDateTime, TimeDelta, Utc};
@@ -198,9 +198,18 @@ pub struct Session {
     secret: Option<TokenSecret>,
     /// The plain token this request signed in with.
     presented: Option<String>,
+    /// Read with the session row, so an extractor needs no second query.
+    email_address: String,
+    user: Option<User>,
 }
 
 impl Session {
+    /// The identity's email address and its user, `None` before the profile
+    /// is set up. Empty once taken.
+    fn take_identity(&mut self) -> (String, Option<User>) {
+        (std::mem::take(&mut self.email_address), self.user.take())
+    }
+
     pub(crate) fn token_secret(&self) -> Option<&TokenSecret> {
         self.secret.as_ref()
     }
@@ -318,8 +327,8 @@ impl<C: Controller> FromRequestParts<AppState> for Ctx<C> {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
         refuse_token_in_query(parts)?;
-        let session = authenticate(parts, state, remote_ip(parts)).await?;
-        let (email_address, user) = identity_user(&state.pool, session.identity_id).await?;
+        let mut session = authenticate(parts, state, remote_ip(parts)).await?;
+        let (email_address, user) = session.take_identity();
         let user = user.ok_or_else(|| ApiError::forbidden("profile incomplete"))?;
 
         let requested = requested_account(parts);
@@ -362,8 +371,8 @@ impl<C: Controller> FromRequestParts<AppState> for Signed<C> {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
         refuse_token_in_query(parts)?;
-        let session = authenticate(parts, state, remote_ip(parts)).await?;
-        let (email_address, user) = identity_user(&state.pool, session.identity_id).await?;
+        let mut session = authenticate(parts, state, remote_ip(parts)).await?;
+        let (email_address, user) = session.take_identity();
         require_scope::<C>(&session, &parts.method)?;
         Ok(Self {
             session,
@@ -409,13 +418,7 @@ pub(crate) async fn browser_session(
     state: &AppState,
 ) -> Result<Option<Session>, ApiError> {
     let ip = remote_ip(parts).map(|ip| ip.to_string());
-    let bearer = parts
-        .headers
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .filter(|t| !t.is_empty());
-    if let Some(token) = bearer {
+    if let Some(token) = bearer_token(&parts.headers) {
         if token.starts_with("aqm_") {
             return Ok(None);
         }
@@ -436,11 +439,19 @@ pub(crate) async fn resume_browser(
     parts: &Parts,
     state: &AppState,
 ) -> Result<Option<Option<User>>, ApiError> {
-    let Some(session) = browser_session(parts, state).await? else {
+    let Some(mut session) = browser_session(parts, state).await? else {
         return Ok(None);
     };
-    let (_, user) = identity_user(&state.pool, session.identity_id).await?;
-    Ok(Some(user))
+    Ok(Some(session.take_identity().1))
+}
+
+/// The `Authorization: Bearer` token, if one is sent.
+pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .filter(|t| !t.is_empty())
 }
 
 /// A key-carrying token in a URL ends up in proxy and browser logs, so it is
@@ -461,22 +472,29 @@ pub(crate) async fn identity_user(
     pool: &PgPool,
     identity_id: Uuid,
 ) -> Result<(String, Option<User>), ApiError> {
-    let row = sqlx::query(
-        "SELECT i.email_address, u.id AS user_id, u.name, u.ai_enabled FROM identities i \
-         LEFT JOIN users u ON u.identity_id = i.id WHERE i.id = $1",
-    )
+    let row = sqlx::query(&format!(
+        "SELECT {IDENTITY_COLUMNS} FROM identities i \
+         LEFT JOIN users u ON u.identity_id = i.id WHERE i.id = $1"
+    ))
     .bind(identity_id)
     .fetch_one(pool)
     .await?;
-    let user = match row.try_get::<Option<Uuid>, _>("user_id")? {
-        Some(id) => Some(User {
-            id,
-            name: row.try_get("name")?,
-            ai_enabled: row.try_get("ai_enabled")?,
-        }),
-        None => None,
+    Ok((row.try_get("email_address")?, user_from(&row)?))
+}
+
+const IDENTITY_COLUMNS: &str =
+    "i.email_address, u.id AS user_id, u.name AS user_name, u.ai_enabled";
+
+/// The user [`IDENTITY_COLUMNS`] read, `None` before the profile is set up.
+fn user_from(row: &sqlx::postgres::PgRow) -> Result<Option<User>, sqlx::Error> {
+    let Some(id) = row.try_get::<Option<Uuid>, _>("user_id")? else {
+        return Ok(None);
     };
-    Ok((row.try_get("email_address")?, user))
+    Ok(Some(User {
+        id,
+        name: row.try_get("user_name")?,
+        ai_enabled: row.try_get("ai_enabled")?,
+    }))
 }
 
 /// `ActionDispatch::RemoteIp` with Rails' default trusted proxies: the
@@ -531,13 +549,7 @@ pub(crate) async fn authenticate(
     state: &AppState,
     ip: Option<IpAddr>,
 ) -> Result<Session, ApiError> {
-    let token = parts
-        .headers
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .filter(|t| !t.is_empty());
-    let Some(token) = token else {
+    let Some(token) = bearer_token(&parts.headers) else {
         return Err(ApiError::unauthenticated());
     };
     let ip_text = ip.map(|ip| ip.to_string());
@@ -561,8 +573,15 @@ pub(crate) async fn authenticate(
     }
 }
 
-const SESSION_COLUMNS: &str = "id, identity_id, kind, name, scopes, account_id, extension_id, secret_digest, expires_at, \
-                               created_at, last_used_at, last_used_ip FROM sessions";
+/// A session with its identity and user: the extractors need all three.
+fn session_query(condition: &str) -> String {
+    format!(
+        "SELECT s.id, s.identity_id, s.kind, s.name, s.scopes, s.account_id, s.extension_id, \
+         s.secret_digest, s.expires_at, s.created_at, s.last_used_at, s.last_used_ip, \
+         {IDENTITY_COLUMNS} FROM sessions s JOIN identities i ON i.id = s.identity_id \
+         LEFT JOIN users u ON u.identity_id = i.id WHERE {condition}"
+    )
+}
 
 fn session_from(row: &sqlx::postgres::PgRow) -> Result<Session, sqlx::Error> {
     Ok(Session {
@@ -580,6 +599,8 @@ fn session_from(row: &sqlx::postgres::PgRow) -> Result<Session, sqlx::Error> {
         last_used_ip: row.try_get("last_used_ip")?,
         secret: None,
         presented: None,
+        email_address: row.try_get("email_address")?,
+        user: user_from(row)?,
     })
 }
 
@@ -591,7 +612,7 @@ pub(crate) fn token_digest(token: &str) -> String {
 /// `Session.resume` for a plain token. A key-carrying session answers only
 /// to its aqm_ token.
 async fn resume(pool: &PgPool, token: &str, ip: Option<&str>) -> Result<Option<Session>, ApiError> {
-    let row = sqlx::query(&format!("SELECT {SESSION_COLUMNS} WHERE token = $1"))
+    let row = sqlx::query(&session_query("s.token = $1"))
         .bind(token_digest(token))
         .fetch_optional(pool)
         .await?;
@@ -624,7 +645,7 @@ async fn resume_key_token(
     let (true, Ok(id)) = (well_formed, Uuid::parse_str(id)) else {
         return Ok(None);
     };
-    let row = sqlx::query(&format!("SELECT {SESSION_COLUMNS} WHERE id = $1"))
+    let row = sqlx::query(&session_query("s.id = $1"))
         .bind(id)
         .fetch_optional(pool)
         .await?;
@@ -830,18 +851,12 @@ fn require_scope<C: Controller>(session: &Session, method: &Method) -> Result<()
 
 /// `SecureRandom.urlsafe_base64(bytes)`, unpadded.
 pub fn random_urlsafe(bytes: usize) -> String {
-    URL_SAFE_NO_PAD.encode(random_bytes(bytes))
+    URL_SAFE_NO_PAD.encode(crate::browser::random(bytes))
 }
 
 /// `SecureRandom.hex(bytes)`.
 pub fn random_hex(bytes: usize) -> String {
-    hex(&random_bytes(bytes))
-}
-
-fn random_bytes(len: usize) -> Vec<u8> {
-    let mut bytes = vec![0u8; len];
-    getrandom::getrandom(&mut bytes).expect("the system random source failed");
-    bytes
+    hex(&crate::browser::random(bytes))
 }
 
 /// `request.get? || request.head?`.
@@ -849,8 +864,15 @@ pub fn read_verb(method: &Method) -> bool {
     method == Method::GET || method == Method::HEAD
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+/// Lowercase hex.
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        out.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
+    }
+    out
 }
 
 /// `ActiveSupport::SecurityUtils.secure_compare`: the lengths may differ

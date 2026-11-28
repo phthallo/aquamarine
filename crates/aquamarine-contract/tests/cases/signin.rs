@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::authenticator::Authenticator;
 use super::integrations::{Jar, redirects_to_path};
-use super::{Case, case, rust_only};
+use super::{Case, case};
 
 pub const CASES: &[Case] = &[
     case("signin/pages-and-redirects", pages),
@@ -21,7 +21,7 @@ pub const CASES: &[Case] = &[
     case("signin/github-without-credentials", github),
     case("signin/passkey", passkey),
     case("signin/return-to-the-web-app", return_to_web_app),
-    rust_only("signin/csrf-is-checked", csrf),
+    case("signin/csrf-is-checked", csrf),
 ];
 
 /// A browser `allow_browser versions: :modern` lets through.

@@ -1,5 +1,7 @@
 // The strings an identity key signs and the associated data its wrapped
-// values bind. Must match app/models/collection_crypto.rb byte for byte.
+// values bind. Must match clients/app/src/account_keys.ts,
+// clients/app/src/collection_crypto.ts and
+// clients/app/src-tauri/src/keys/messages.rs byte for byte.
 use crate::IdentityKey;
 
 pub fn identity_key(key: &IdentityKey) -> String {
@@ -47,10 +49,6 @@ pub fn collection_grant(
     format!(
         "collection-key|{account_id}|{extension_id}|{collection}|{version}|{public_key}|{ephemeral}|{wrapped}"
     )
-}
-
-pub fn identity_grant_aad(public_key: &str, identity_id: &str, version: u32, part: &str) -> String {
-    format!("identity|{public_key}|{identity_id}|{version}|{part}")
 }
 
 pub fn collection_grant_aad(

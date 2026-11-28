@@ -2,8 +2,8 @@ import { PRESETS, activeScheme, applyTheme, cleanSchemeTokens, familyVariant, to
 
 // The theme picker on the home and docs pages: one dropdown for the theme
 // and a second for its variant when it has several. The choice is kept in
-// localStorage as { id, theme, css } so the inline script in the Rails
-// layout (layouts/site.html.erb) can apply it before first paint.
+// localStorage as { id, theme, css } so the inline script in the server's
+// site layout (routes/home.rs) can apply it before first paint.
 
 const KEY = "aquamarine.site-theme";
 

@@ -3,7 +3,7 @@ use aquamarine_contract::{Env, Outcome, Workspace};
 use serde_json::json;
 use uuid::Uuid;
 
-use super::{Case, case, rust_only, today};
+use super::{Case, case, today};
 
 pub const CASES: &[Case] = &[
     case("focus/create-update-finish", focus),
@@ -12,9 +12,7 @@ pub const CASES: &[Case] = &[
     case("focus/block-under-way", focus_block),
     case("focus/offline-times", focus_offline),
     case("focus/notifications", notifications),
-    // Rails never sends focus_session.finished (see unit 10 in
-    // docs/server-routes.md).
-    rust_only("focus/finished-webhook", finished_webhook),
+    case("focus/finished-webhook", finished_webhook),
 ];
 
 /// Ending a session sends one signed focus_session.finished carrying the

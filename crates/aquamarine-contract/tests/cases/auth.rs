@@ -6,13 +6,13 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::{Case, case, rust_only};
+use super::{Case, case};
 
 pub const CASES: &[Case] = &[
     case("auth/health", health),
-    rust_only("auth/version", version),
-    rust_only("auth/request-id", request_id),
-    rust_only("auth/cors", cors),
+    case("auth/version", version),
+    case("auth/request-id", request_id),
+    case("auth/cors", cors),
     case("auth/server", server),
     case("auth/refuses-missing-and-unknown-tokens", unknown_tokens),
     case("auth/refuses-expired-tokens", expired),

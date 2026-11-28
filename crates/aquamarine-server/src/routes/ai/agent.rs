@@ -6,13 +6,14 @@
 use chrono::{NaiveDateTime, TimeZone};
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
+use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::blocks::{self, JOURNAL_NOTE, SHOW_RECORDS, SUGGEST_ACTIONS};
 use super::providers::{self, Stored as Provider, anthropic_messages, openai_chat};
 use super::toolbox::{self, ASK, Author, FIND_TOOLS, Toolbox};
-use super::{actions, executor};
+use super::{actions, executor, workspace};
 use crate::auth::Account;
 use crate::params;
 use crate::preferences;
@@ -290,8 +291,11 @@ async fn drive(
         preferences: account.preferences.clone(),
     };
     let light = light(&run.context);
+    let previous = previous_run(&mut conn, run).await?;
     let mut tools = Toolbox::load(&mut conn, author, run.account_id).await?;
-    tools.carry(&carried_tools(&mut conn, run).await?);
+    if let Some(previous) = &previous {
+        tools.carry(&carried_tools(previous)?);
+    }
     if light {
         tools.read_only();
     }
@@ -300,7 +304,7 @@ async fn drive(
         tools.capture();
     }
     *loaded = tools.loaded().to_vec();
-    *transcript = opening(&mut conn, &ws, run, &provider).await?;
+    *transcript = opening(&mut conn, &ws, run, &provider, previous).await?;
     let instructions = super::settings::instructions(&mut conn, run.user_id).await?;
     let memory = memory(&mut conn, run.account_id).await?;
     drop(conn);
@@ -542,35 +546,31 @@ fn openai_turn(provider_name: &str, answer: &Value) -> Result<Turn, String> {
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    let calls = match message.get("tool_calls") {
-        Some(Value::Array(calls)) => calls.clone(),
-        None | Some(Value::Null) => Vec::new(),
-        Some(other) => vec![other.clone()],
-    }
-    .iter()
-    .map(|call| {
-        let input = match call.pointer("/function/arguments") {
-            Some(Value::String(args)) => {
-                let args_text = if params::blank(args) {
-                    "{}"
-                } else {
-                    args.as_str()
-                };
-                serde_json::from_str(args_text).unwrap_or_else(|_| json!({ "_unparsed": args }))
+    let calls = workspace::array(message.get("tool_calls"))
+        .iter()
+        .map(|call| {
+            let input = match call.pointer("/function/arguments") {
+                Some(Value::String(args)) => {
+                    let args_text = if params::blank(args) {
+                        "{}"
+                    } else {
+                        args.as_str()
+                    };
+                    serde_json::from_str(args_text).unwrap_or_else(|_| json!({ "_unparsed": args }))
+                }
+                None | Some(Value::Null) => json!({}),
+                Some(other) => other.clone(),
+            };
+            Call {
+                id: call.get("id").cloned().unwrap_or(Value::Null),
+                name: call
+                    .pointer("/function/name")
+                    .map(params::to_s)
+                    .unwrap_or_default(),
+                input,
             }
-            None | Some(Value::Null) => json!({}),
-            Some(other) => other.clone(),
-        };
-        Call {
-            id: call.get("id").cloned().unwrap_or(Value::Null),
-            name: call
-                .pointer("/function/name")
-                .map(params::to_s)
-                .unwrap_or_default(),
-            input,
-        }
-    })
-    .collect();
+        })
+        .collect();
     let mut kept = Map::new();
     for key in ["role", "content", "tool_calls"] {
         if let Some(value) = message.get(key) {
@@ -618,17 +618,11 @@ fn tool_result_messages(kind: &str, results: &[Value]) -> Vec<Value> {
     }
 }
 
-/// `opening`: the transcript this run starts from: the previous run's,
-/// carried on, or a new one with the context. A previous transcript from
-/// another kind of provider is retold as text instead.
-async fn opening(
-    conn: &mut PgConnection,
-    ws: &Ws,
-    run: &Run,
-    provider: &Provider,
-) -> Result<Vec<Value>, Stop> {
-    let previous = sqlx::query(
-        "SELECT r.transcript, r.question, p.kind AS provider_kind FROM ai_runs r \
+/// The conversation's last finished run before this one, which `opening`
+/// continues.
+async fn previous_run(conn: &mut PgConnection, run: &Run) -> Result<Option<PgRow>, sqlx::Error> {
+    sqlx::query(
+        "SELECT r.transcript, r.question, r.loaded_tools, p.kind AS provider_kind FROM ai_runs r \
          LEFT JOIN ai_providers p ON p.id = r.ai_provider_id \
          WHERE r.conversation_id = $1 AND r.user_id = $2 AND r.status = 'done' AND r.created_at < $3 \
          ORDER BY r.created_at DESC, r.id DESC LIMIT 1",
@@ -637,7 +631,19 @@ async fn opening(
     .bind(run.user_id)
     .bind(run.created_at)
     .fetch_optional(&mut *conn)
-    .await?;
+    .await
+}
+
+/// `opening`: the transcript this run starts from: the previous run's,
+/// carried on, or a new one with the context. A previous transcript from
+/// another kind of provider is retold as text instead.
+async fn opening(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    run: &Run,
+    provider: &Provider,
+    previous: Option<PgRow>,
+) -> Result<Vec<Value>, Stop> {
     let now = now_line(ws.zone, time::now());
     let Some(previous) = previous else {
         return Ok(vec![user_message(user_text(conn, ws, run).await? + &now)]);
@@ -677,20 +683,10 @@ async fn opening(
 }
 
 /// The tools `find_tools` loaded in the run `opening` continues.
-async fn carried_tools(conn: &mut PgConnection, run: &Run) -> Result<Vec<String>, sqlx::Error> {
-    let loaded: Option<Value> = sqlx::query_scalar(
-        "SELECT loaded_tools FROM ai_runs \
-         WHERE conversation_id = $1 AND user_id = $2 AND status = 'done' AND created_at < $3 \
-         ORDER BY created_at DESC, id DESC LIMIT 1",
-    )
-    .bind(run.conversation_id)
-    .bind(run.user_id)
-    .bind(run.created_at)
-    .fetch_optional(&mut *conn)
-    .await?;
+fn carried_tools(previous: &PgRow) -> Result<Vec<String>, sqlx::Error> {
+    let loaded: Value = previous.try_get("loaded_tools")?;
     Ok(loaded
-        .as_ref()
-        .and_then(Value::as_array)
+        .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
@@ -708,13 +704,8 @@ fn now_line(zone: Tz, at: NaiveDateTime) -> String {
 /// `ask_question`.
 fn ask_question(call: &Call, results: Vec<Value>) -> Value {
     let input = call.input.as_object().cloned().unwrap_or_default();
-    let options = match input.get("options") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(items)) => items.clone(),
-        Some(other) => vec![other.clone()],
-    };
     let mut kept: Vec<String> = Vec::new();
-    for option in options {
+    for option in workspace::array(input.get("options")) {
         let squished = params::to_s(&option)
             .split_whitespace()
             .collect::<Vec<_>>()
@@ -1098,7 +1089,7 @@ async fn user_text(conn: &mut PgConnection, ws: &Ws, run: &Run) -> Result<String
     if !records.is_empty() {
         parts.push(format!(
             "<context>\n{}\n</context>",
-            super::workspace::compact(&Value::Object(records))
+            workspace::compact(&Value::Object(records))
         ));
     }
     Ok(parts.join("\n\n"))
@@ -1106,12 +1097,7 @@ async fn user_text(conn: &mut PgConnection, ws: &Ws, run: &Run) -> Result<String
 
 /// The first `CONTEXT_RECORDS` ids of a context list that are uuids.
 fn context_ids(context: &Map<String, Value>, key: &str) -> Vec<Uuid> {
-    let items = match context.get(key) {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(items)) => items.clone(),
-        Some(other) => vec![other.clone()],
-    };
-    items
+    workspace::array(context.get(key))
         .iter()
         .take(CONTEXT_RECORDS)
         .filter_map(|id| Uuid::parse_str(&params::to_s(id)).ok())
@@ -1140,7 +1126,7 @@ async fn context_records(
         .fetch_optional(&mut *conn)
         .await?;
         if let Some(body) = body
-            && let Some(mut page) = super::workspace::serialized(conn, ws, "Page", &[page_id])
+            && let Some(mut page) = workspace::serialized(conn, ws, "Page", &[page_id])
                 .await?
                 .pop()
         {
@@ -1157,35 +1143,21 @@ async fn context_records(
             records.insert("open_page".into(), page);
         }
     }
-    for (key, table, record_type, active) in [
-        ("task_ids", "tasks", "Task", false),
-        ("event_ids", "calendar_events", "CalendarEvent", false),
-        ("page_ids", "pages", "Page", true),
+    for (key, name, source) in [
+        ("task_ids", "selected_tasks", ("tasks", "Task", false)),
+        (
+            "event_ids",
+            "selected_events",
+            ("calendar_events", "CalendarEvent", false),
+        ),
+        ("page_ids", "selected_pages", ("pages", "Page", true)),
     ] {
         let ids = context_ids(context, key);
         if ids.is_empty() {
             continue;
         }
-        let filter = if active {
-            " AND archived_at IS NULL"
-        } else {
-            ""
-        };
-        let found: Vec<Uuid> = sqlx::query_scalar(&format!(
-            "SELECT id FROM {table} WHERE account_id = $1 AND id = ANY($2){filter}"
-        ))
-        .bind(account)
-        .bind(&ids)
-        .fetch_all(&mut *conn)
-        .await?;
-        let ids: Vec<Uuid> = ids.into_iter().filter(|id| found.contains(id)).collect();
-        let values = super::workspace::serialized(conn, ws, record_type, &ids).await?;
+        let values = workspace::of_workspace(conn, ws, source, &ids).await?;
         if !values.is_empty() {
-            let name = match key {
-                "task_ids" => "selected_tasks",
-                "event_ids" => "selected_events",
-                _ => "selected_pages",
-            };
             records.insert(name.into(), Value::Array(values));
         }
     }

@@ -95,7 +95,7 @@ describe("settings", () => {
   });
 
   it("picks a preset family in the current scheme, then switches its variant", async () => {
-    const { store, el, button } = await open({ theme: "dark" }, "theme");
+    const { store, button } = await open({ theme: "dark" }, "theme");
     const tokens = (id: string) => PRESETS.find((p) => p.id === id)!.tokens;
     expect(button("Default").getAttribute("aria-pressed")).toBe("true");
     expect(button("Dark").getAttribute("aria-pressed")).toBe("true");

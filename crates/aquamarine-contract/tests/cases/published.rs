@@ -2,28 +2,22 @@
 //! verified domain's pages by Host header, and the TLS proxy's domain check.
 //! Pages are compared by status, headers, redirects, cookie flags, the
 //! head's meta tags and pieces of the rendered page, not by whole markup.
-//!
-//! Rails sends a shell that published.ts renders in the browser; Rust
-//! renders the page itself, so the cases that read the page are Rust's.
-//!
-//! Rails' test environment turns CSRF checks off and renders no token, so the
-//! unlock form's token is sent only when the form carried one.
 use aquamarine_contract::{Env, Outcome, Resp, Workspace};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::integrations::Jar;
 use super::signin::{flags_are, page, status};
-use super::{Case, case, rust_only};
+use super::{Case, case};
 
 pub const CASES: &[Case] = &[
-    rust_only("published/page", shown),
-    rust_only("published/password", password),
-    rust_only("published/password-tries-are-limited", tries_limited),
-    rust_only("published/body-is-escaped", escaped),
-    rust_only("published/wikilink", wikilink),
+    case("published/page", shown),
+    case("published/password", password),
+    case("published/password-tries-are-limited", tries_limited),
+    case("published/body-is-escaped", escaped),
+    case("published/wikilink", wikilink),
     case("published/addresses", addresses),
-    rust_only("published/custom-domain", custom_domain),
+    case("published/custom-domain", custom_domain),
     case("published/tls-allowed", tls_allowed),
 ];
 
@@ -72,11 +66,10 @@ impl<'e> Visitor<'e> {
 
     /// Sends `password` through the form `locked` showed.
     fn unlock(&mut self, locked: &Resp, path: &str, password: &str) -> Result<Resp, String> {
-        let mut form = format!("password={password}");
         // The token is urlsafe base64, which needs no form encoding.
-        if let Some(token) = between(text(locked), r#"name="authenticity_token" value=""#, "\"") {
-            form.push_str(&format!("&authenticity_token={token}"));
-        }
+        let token = between(text(locked), r#"name="authenticity_token" value=""#, "\"")
+            .ok_or("the unlock form carries no authenticity_token")?;
+        let form = format!("password={password}&authenticity_token={token}");
         self.send("POST", path, Some(form))
     }
 }

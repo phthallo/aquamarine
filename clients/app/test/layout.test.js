@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { normalizeLayout, leaves, mainNode, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab, closeTab } from "../src/layout";
+import { normalizeLayout, leaves, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab, closeTab } from "../src/layout";
 
 const kinds = (layout) => leaves(layout).map((n) => (n.type === "main" ? "main" : n.widgets.map((w) => w.kind).join("+")));
 
@@ -25,16 +25,6 @@ describe("layout", () => {
       { route: "today" },
       { route: "tasks/list", filter: { tag: "x" } }
     ]);
-  });
-
-  it("reads a layout saved with four side panes", () => {
-    const layout = normalizeLayout({ panes: { left: { widgets: [{ kind: "toc" }], size: 300 }, bottom: { widgets: [{ kind: "tasks" }], hidden: true }, top: { widgets: [] } } });
-    expect(layout.root.dir).toBe("row");
-    // A pane hidden in the old shape is dropped.
-    expect(kinds(layout)).toEqual(["toc", "main"]);
-    expect(layout.root.sizes[0]).toBeCloseTo(0.2);
-    expect(mainNode(layout).type).toBe("main");
-    expect(normalizeLayout({ root: { type: "split", dir: "row", children: [{ type: "leaf", widgets: [{ kind: "tags" }], hidden: true }, { type: "main" }], sizes: [0.5, 0.5] } }).root).toEqual({ type: "main" });
   });
 
   it("docks widgets by splitting, joining a split in the same direction", () => {
@@ -82,7 +72,7 @@ describe("layout", () => {
     expect(left.active).toBe(2);
     moveWidget(layout, left, 2, { leaf: left, at: 0 });
     expect(left.widgets.map((w) => w.kind)).toEqual(["toc", "links", "tags"]);
-    moveWidget(layout, left, 1, { node: mainNode(layout), side: "bottom" });
+    moveWidget(layout, left, 1, { node: leaves(layout).find((n) => n.type === "main"), side: "bottom" });
     expect(kinds(layout)).toEqual(["toc+tags", "main", "links"]);
     const links = leaves(layout)[2];
     moveWidget(layout, links, 0, { node: links, side: "top" });

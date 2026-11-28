@@ -234,13 +234,12 @@ struct PublicationRow {
     taken_down_at: Option<NaiveDateTime>,
 }
 
-impl PublicationRow {
-    fn stale(&self, page: &PageRow) -> bool {
-        if !page.readable() {
-            return page.updated_at > self.edited_at;
-        }
-        page.display_title() != self.title || publish::snapshot(&page.body) != self.body
+/// `Publication#stale?`: the page differs from the snapshot taken of it.
+fn stale(page: &PageRow, title: &str, body: &str, edited_at: NaiveDateTime) -> bool {
+    if !page.readable() {
+        return page.updated_at > edited_at;
     }
+    page.display_title() != title || publish::snapshot(&page.body) != body
 }
 
 pub(crate) fn live(
@@ -302,7 +301,7 @@ async fn serialize_all(
                     "path": path(&p.slug, p.host.as_deref()),
                     "domain": p.host,
                     "live": live(p.taken_down_at, p.expires_at),
-                    "stale": p.stale(page),
+                    "stale": stale(page, &p.title, &p.body, p.edited_at),
                     "published_at": time::json(p.published_at, zone),
                 })
             });
@@ -777,26 +776,30 @@ async fn refresh_links(
     page: &PageRow,
     stamp: NaiveDateTime,
 ) -> Result<(), ApiError> {
-    let titles = if page.sealed() {
+    let titles: Vec<String> = if page.sealed() {
         Vec::new()
     } else {
         text::wikilink_titles(&page.body)
+            .iter()
+            .map(|title| title.to_lowercase())
+            .collect()
     };
     let mut targets: Vec<Uuid> = Vec::new();
-    for title in titles {
-        let target: Option<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM pages WHERE account_id = $1 AND archived_at IS NULL AND kind = 'page' \
-             AND (LOWER(title) = $2 OR EXISTS (SELECT 1 FROM unnest(aliases) a WHERE LOWER(a) = $2)) \
-             ORDER BY id LIMIT 1",
+    if !titles.is_empty() {
+        let found: Vec<Option<Uuid>> = sqlx::query_scalar(
+            "SELECT (SELECT id FROM pages WHERE account_id = $1 AND archived_at IS NULL AND kind = 'page' \
+             AND (LOWER(title) = t.title OR EXISTS (SELECT 1 FROM unnest(aliases) a WHERE LOWER(a) = t.title)) \
+             ORDER BY id LIMIT 1) \
+             FROM unnest($2::text[]) WITH ORDINALITY t(title, n) ORDER BY n",
         )
         .bind(account)
-        .bind(title.to_lowercase())
-        .fetch_optional(&mut *conn)
+        .bind(&titles)
+        .fetch_all(&mut *conn)
         .await?;
-        if let Some(target) = target
-            && !targets.contains(&target)
-        {
-            targets.push(target);
+        for target in found.into_iter().flatten() {
+            if !targets.contains(&target) {
+                targets.push(target);
+            }
         }
     }
     sqlx::query("DELETE FROM page_links WHERE source_page_id = $1 AND target_page_id <> ALL($2)")
@@ -804,14 +807,15 @@ async fn refresh_links(
         .bind(&targets)
         .execute(&mut *conn)
         .await?;
-    for target in targets {
+    if !targets.is_empty() {
         sqlx::query(
             "INSERT INTO page_links (account_id, source_page_id, target_page_id, created_at, updated_at) \
-             VALUES ($1, $2, $3, $4, $4) ON CONFLICT (source_page_id, target_page_id) DO NOTHING",
+             SELECT $1, $2, t.id, $4, $4 FROM unnest($3::uuid[]) WITH ORDINALITY t(id, n) ORDER BY n \
+             ON CONFLICT (source_page_id, target_page_id) DO NOTHING",
         )
         .bind(account)
         .bind(page.id)
-        .bind(target)
+        .bind(&targets)
         .bind(stamp)
         .execute(&mut *conn)
         .await?;
@@ -1150,17 +1154,6 @@ async fn daily(ctx: PageCtx, State(state): State<AppState>) -> Result<Response, 
     Ok(json_response(status, out))
 }
 
-/// A page's publication, for archiving and restoring it.
-struct Publication {
-    id: Uuid,
-    slug: String,
-    title: String,
-    host: Option<String>,
-    expires_at: Option<NaiveDateTime>,
-    taken_down_at: Option<NaiveDateTime>,
-    takedown_reason: Option<String>,
-}
-
 /// A publication as `Publication.guard!` lists it.
 pub(crate) fn link(title: &str, slug: &str, host: Option<&str>) -> Value {
     json!({ "title": title, "path": path(slug, host), "url": url(slug, host) })
@@ -1175,66 +1168,17 @@ fn url(slug: &str, host: Option<&str>) -> String {
     }
 }
 
-async fn publication_of(
-    conn: &mut PgConnection,
-    page: Uuid,
-) -> Result<Option<Publication>, ApiError> {
-    let row = sqlx::query(
-        "SELECT p.id, p.slug, p.title, d.host, p.expires_at, p.taken_down_at, p.takedown_reason \
-         FROM publications p LEFT JOIN publishing_domains d ON d.id = p.domain_id WHERE p.page_id = $1",
-    )
-    .bind(page)
-    .fetch_optional(&mut *conn)
-    .await?;
-    let Some(row) = row else {
-        return Ok(None);
-    };
-    Ok(Some(Publication {
-        id: row.try_get("id")?,
-        slug: row.try_get("slug")?,
-        title: row.try_get("title")?,
-        host: row.try_get("host")?,
-        expires_at: row.try_get("expires_at")?,
-        taken_down_at: row.try_get("taken_down_at")?,
-        takedown_reason: row.try_get("takedown_reason")?,
-    }))
-}
-
 /// `Publication.guard!` for one publication: 409 with what would go
 /// offline and the live pages linking to it.
-async fn guard(
-    conn: &mut PgConnection,
-    publication: &Publication,
-    page: Uuid,
-) -> Result<ApiError, ApiError> {
-    let rows = sqlx::query(
-        "SELECT p.slug, p.title, d.host FROM publications p \
-         LEFT JOIN publishing_domains d ON d.id = p.domain_id \
-         WHERE p.taken_down_at IS NULL AND (p.expires_at IS NULL OR p.expires_at > $1) \
-         AND p.linked_page_ids && ARRAY[$2]::uuid[] AND p.id <> $3",
-    )
-    .bind(time::now())
-    .bind(page)
-    .bind(publication.id)
-    .fetch_all(&mut *conn)
-    .await?;
-    let mut linked_from = Vec::new();
-    for row in rows {
-        let host: Option<String> = row.try_get("host")?;
-        linked_from.push(link(
-            row.try_get("title")?,
-            row.try_get("slug")?,
-            host.as_deref(),
-        ));
-    }
-    Ok(ApiError::with(
+fn offline_conflict(publication: Value, linked_from: Vec<Value>) -> ApiError {
+    ApiError::with(
         StatusCode::CONFLICT,
         json!({
             "error": "This takes a published page offline.",
-            "publications": [link(&publication.title, &publication.slug, publication.host.as_deref())],
+            "publications": [publication],
             "linked_from": linked_from,
         }),
-    ))
+    )
 }
 
 async fn set(
@@ -1296,12 +1240,13 @@ pub(crate) async fn archive_page(
 ) -> Result<(Uuid, bool), ApiError> {
     let mut page = find(conn, account, id).await?;
     page.open(keys);
-    let publication = publication_of(conn, page.id).await?;
+    let publication = publications::of_page(conn, page.id).await?;
     if let Some(publication) = &publication
-        && live(publication.taken_down_at, publication.expires_at)
+        && publication.live()
         && !confirmed
     {
-        return Err(guard(conn, publication, page.id).await?);
+        let linked_from = publications::linking_to(conn, &[publication]).await?;
+        return Err(offline_conflict(publication.link(), linked_from));
     }
     if page.container() {
         let children = sqlx::query(&format!(
@@ -1325,7 +1270,11 @@ pub(crate) async fn archive_page(
         p.archived_at = Some(stamp)
     })
     .await?;
-    let Some(publication) = publication.filter(|p| p.taken_down_at.is_none()) else {
+    let Some(publication) = publication
+        .as_ref()
+        .map(publications::Publication::row)
+        .filter(|p| p.taken_down_at.is_none())
+    else {
         return Ok((page.id, false));
     };
     sqlx::query(
@@ -1384,22 +1333,23 @@ pub(crate) async fn restore_page(
     let mut page = find(conn, account, id).await?;
     page.open(keys);
     let page = set(conn, account, changes, page, keys, |p| p.archived_at = None).await?;
-    let Some(publication) = publication_of(conn, page.id)
+    let Some(publication) = publications::of_page(conn, page.id)
         .await?
-        .filter(|p| p.takedown_reason.as_deref() == Some("archived"))
+        .filter(|p| p.row().takedown_reason.as_deref() == Some("archived"))
     else {
         return Ok((page.id, false));
     };
     let held: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
         "SELECT id, publication_id FROM published_slugs WHERE host = $1 AND slug = $2",
     )
-    .bind(publication.host.clone().unwrap_or_default())
-    .bind(&publication.slug)
+    .bind(publication.host())
+    .bind(&publication.row().slug)
     .fetch_optional(&mut *conn)
     .await?;
     let Some((held, Some(owner))) = held else {
         return Ok((page.id, false));
     };
+    let publication = publication.row();
     if owner != publication.id {
         return Ok((page.id, false));
     }

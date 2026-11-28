@@ -572,7 +572,7 @@ async fn write(
     event: Event,
     tag_ids: Option<Vec<Uuid>>,
 ) -> Result<Event, ApiError> {
-    // Columns that cannot hold null; the database refuses them in Rails.
+    // Columns that cannot hold null.
     let (Some(title), Some(starts_at), Some(ends_at), Some(all_day)) =
         (&event.title, event.starts_at, event.ends_at, event.all_day)
     else {
@@ -626,7 +626,7 @@ async fn write(
             saved
         }
         Some(before) => {
-            // Rails logs an update even when nothing changed.
+            // An update is logged even when nothing changed.
             changes.updated("CalendarEvent", event.id);
             if event == *before {
                 return Ok(event);
@@ -1076,21 +1076,11 @@ async fn occurring(
         let (Some(starts), Some(ends)) = (event.starts_at, event.ends_at) else {
             continue;
         };
-        let first = time::date_in(starts, zone).year();
-        let years = time::date_in(from, zone).year() - 1..=time::date_in(to, zone).year();
-        for year in years {
-            let shift = year - first;
-            if shift < 0 {
-                continue;
-            }
-            let start = tasks::advance_years(starts, shift, zone);
-            let finish = tasks::advance_years(ends, shift, zone);
-            if start < to && finish > from {
-                let mut copy = event.clone();
-                copy.starts_at = Some(start);
-                copy.ends_at = Some(finish);
-                out.push(copy);
-            }
+        for (start, finish) in tasks::yearly_occurrences(starts, ends, from, to, zone) {
+            let mut copy = event.clone();
+            copy.starts_at = Some(start);
+            copy.ends_at = Some(finish);
+            out.push(copy);
         }
     }
     out.sort_by_key(|e| e.starts_at);

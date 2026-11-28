@@ -7,8 +7,6 @@ import * as SwitchPrimitive from "@kobalte/core/switch"
 import { cn } from "~/lib/utils"
 
 const Switch = SwitchPrimitive.Root
-const SwitchDescription = SwitchPrimitive.Description
-const SwitchErrorMessage = SwitchPrimitive.ErrorMessage
 
 type SwitchControlProps = SwitchPrimitive.SwitchControlProps & {
   class?: string | undefined
@@ -74,4 +72,4 @@ const SwitchLabel = <T extends ValidComponent = "label">(
   )
 }
 
-export { Switch, SwitchControl, SwitchThumb, SwitchLabel, SwitchDescription, SwitchErrorMessage }
+export { Switch, SwitchControl, SwitchThumb, SwitchLabel }

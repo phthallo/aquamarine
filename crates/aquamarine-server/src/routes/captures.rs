@@ -101,7 +101,8 @@ static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| {
             r"(?mi)(?:^|{S})({D}{{1,2}}(?:\.{D})?){S}?(h|hr|hrs|hours?)\b"
         )),
         priority_word: re(format!(r"(?mi)(?:^|{S})!(low|med|medium|high)\b")),
-        // Rails follows the run with `(?=\s|$)`; `remove` checks that.
+        // The run must be followed by whitespace or the end; `regex` has no
+        // lookahead, so `remove` checks that.
         bangs: re(format!(r"(?m)(?:^|{S})(!{{1,3}})")),
         hashtag: re(format!(r"(?m)(?:^|{S})#([A-Za-z0-9_-]+)")),
         iso_date: re(format!(r"(?m)\b({D}{{4}}-{D}{{2}}-{D}{{2}})\b")),

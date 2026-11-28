@@ -51,39 +51,14 @@ const FILES: &[(&str, &str, &[u8])] = &[
         site_file!("geist-mono-latin.woff2"),
     ),
     (
-        "/assets/home/icons/chrome.svg",
-        SVG,
-        site_file!("home/icons/chrome.svg"),
-    ),
-    (
         "/assets/home/icons/docker.svg",
         SVG,
         site_file!("home/icons/docker.svg"),
     ),
     (
-        "/assets/home/icons/firefox.svg",
-        SVG,
-        site_file!("home/icons/firefox.svg"),
-    ),
-    (
-        "/assets/home/icons/github.svg",
-        SVG,
-        site_file!("home/icons/github.svg"),
-    ),
-    (
         "/assets/home/icons/google-calendar.svg",
         SVG,
         site_file!("home/icons/google-calendar.svg"),
-    ),
-    (
-        "/assets/home/icons/mcp.svg",
-        SVG,
-        site_file!("home/icons/mcp.svg"),
-    ),
-    (
-        "/assets/home/icons/obsidian.svg",
-        SVG,
-        site_file!("home/icons/obsidian.svg"),
     ),
     (
         "/assets/home/icons/postgres.svg",

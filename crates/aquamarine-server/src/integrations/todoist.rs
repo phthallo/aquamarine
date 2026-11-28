@@ -4,7 +4,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::{Body, Connection, Error, Link, Pushed, request, truncate};
+use super::{Body, Connection, Error, Link, Pushed, request, truncate, truthy};
 use crate::changes::Changes;
 use crate::routes::tasks::{self, Stored, Ws};
 use crate::{params, time};
@@ -103,10 +103,6 @@ fn array(value: Option<&Value>) -> Vec<&Value> {
         Some(Value::Array(items)) => items.iter().collect(),
         Some(other) => vec![other],
     }
-}
-
-fn truthy(value: Option<&Value>) -> bool {
-    !matches!(value, None | Some(Value::Null) | Some(Value::Bool(false)))
 }
 
 fn text(value: Option<&Value>) -> String {

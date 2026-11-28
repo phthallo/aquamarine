@@ -442,7 +442,6 @@ impl Stored {
 }
 
 /// `RecordRefs::FORMAT`: `<extension>/<record id>`.
-/// `RecordRefs::FORMAT`: "<extension>/<record id>".
 pub(crate) fn valid_ref(text: &str) -> bool {
     text.split_once('/')
         .is_some_and(|(extension, id)| valid_extension_id(extension) && valid_record_id(id))
@@ -1365,11 +1364,15 @@ async fn plan(
     fixed: &[(Uuid, NaiveDateTime)],
 ) -> Result<Proposal, ApiError> {
     let today = time::today(ws.zone);
+    let first = from.max(today);
     let mut days = Vec::new();
-    let mut date = from.max(today);
-    while date <= to {
-        days.push(open_day(conn, ws, preferences, date, today).await?);
-        date = date + Days::new(1);
+    if first <= to {
+        let busy = Busy::load(conn, ws, first, to).await?;
+        let mut date = first;
+        while date <= to {
+            days.push(open_day(ws, preferences, &busy, date, today));
+            date = date + Days::new(1);
+        }
     }
     let mut proposal = Proposal {
         past: days.is_empty(),
@@ -1448,13 +1451,71 @@ fn place(days: &mut [OpenDay], minutes: TimeDelta) -> Result<NaiveDateTime, Unpl
     Ok(slot)
 }
 
-async fn open_day(
-    conn: &mut PgConnection,
+/// The scheduled tasks and the events that are not task blocks, over the
+/// days a plan covers.
+struct Busy {
+    /// Each task's start and length.
+    tasks: Vec<(NaiveDateTime, TimeDelta)>,
+    /// Each event's start, end, and whether it repeats yearly.
+    events: Vec<(NaiveDateTime, NaiveDateTime, bool)>,
+}
+
+impl Busy {
+    async fn load(
+        conn: &mut PgConnection,
+        ws: &Ws,
+        first: NaiveDate,
+        last: NaiveDate,
+    ) -> Result<Self, sqlx::Error> {
+        let (from, _) = day_range(first, ws.zone);
+        let (_, to) = day_range(last, ws.zone);
+        let tasks = sqlx::query(
+            "SELECT scheduled_at, duration_minutes FROM tasks WHERE account_id = $1 \
+             AND parent_id IS NULL AND scheduled_at BETWEEN $2 AND $3",
+        )
+        .bind(ws.account_id)
+        .bind(from)
+        .bind(to)
+        .fetch_all(&mut *conn)
+        .await?
+        .iter()
+        .map(|row| {
+            let minutes = row
+                .try_get::<Option<i32>, _>("duration_minutes")?
+                .map_or(ws.default_minutes, i64::from);
+            Ok((row.try_get("scheduled_at")?, TimeDelta::minutes(minutes)))
+        })
+        .collect::<Result<_, sqlx::Error>>()?;
+        let events = sqlx::query(
+            "SELECT starts_at, ends_at, recurrence FROM calendar_events WHERE account_id = $1 \
+             AND task_id IS NULL AND starts_at < $3 \
+             AND (recurrence IS NOT NULL OR ends_at > $2)",
+        )
+        .bind(ws.account_id)
+        .bind(from)
+        .bind(to)
+        .fetch_all(&mut *conn)
+        .await?
+        .iter()
+        .map(|row| {
+            Ok((
+                row.try_get("starts_at")?,
+                row.try_get("ends_at")?,
+                row.try_get::<Option<String>, _>("recurrence")?.is_some(),
+            ))
+        })
+        .collect::<Result<_, sqlx::Error>>()?;
+        Ok(Self { tasks, events })
+    }
+}
+
+fn open_day(
     ws: &Ws,
     preferences: &Value,
+    loaded: &Busy,
     date: NaiveDate,
     today: NaiveDate,
-) -> Result<OpenDay, sqlx::Error> {
+) -> OpenDay {
     let at = |key: &str| {
         let text = preferences::get(preferences, key);
         let clock = chrono::NaiveTime::parse_from_str(text.as_str().unwrap_or(""), "%H:%M")
@@ -1468,65 +1529,56 @@ async fn open_day(
         (start, start)
     };
     let (day_start, day_end) = day_range(date, ws.zone);
-    let mut busy = Vec::new();
-    let scheduled = sqlx::query(
-        "SELECT scheduled_at, duration_minutes FROM tasks WHERE account_id = $1 \
-         AND parent_id IS NULL AND scheduled_at BETWEEN $2 AND $3",
-    )
-    .bind(ws.account_id)
-    .bind(day_start)
-    .bind(day_end)
-    .fetch_all(&mut *conn)
-    .await?;
-    for row in scheduled {
-        let at: NaiveDateTime = row.try_get("scheduled_at")?;
-        let minutes = row
-            .try_get::<Option<i32>, _>("duration_minutes")?
-            .map_or(ws.default_minutes, i64::from);
-        busy.push((at, at + TimeDelta::minutes(minutes)));
-    }
+    let mut busy: Vec<_> = loaded
+        .tasks
+        .iter()
+        .filter(|(at, _)| (day_start..=day_end).contains(at))
+        .map(|&(at, length)| (at, at + length))
+        .collect();
     // `CalendarEvent.occurring`, less the events that are task blocks.
-    let events = sqlx::query(
-        "SELECT starts_at, ends_at, recurrence FROM calendar_events WHERE account_id = $1 \
-         AND task_id IS NULL AND starts_at < $3 \
-         AND (recurrence IS NOT NULL OR ends_at > $2)",
-    )
-    .bind(ws.account_id)
-    .bind(day_start)
-    .bind(day_end)
-    .fetch_all(&mut *conn)
-    .await?;
-    for row in events {
-        let starts: NaiveDateTime = row.try_get("starts_at")?;
-        let ends: NaiveDateTime = row.try_get("ends_at")?;
-        if row.try_get::<Option<String>, _>("recurrence")?.is_none() {
-            busy.push((starts, ends));
+    for &(starts, ends, yearly) in &loaded.events {
+        if starts >= day_end {
             continue;
         }
-        let first = time::date_in(starts, ws.zone).year();
-        let years =
-            time::date_in(day_start, ws.zone).year() - 1..=time::date_in(day_end, ws.zone).year();
-        for year in years {
-            let shift = year - first;
-            if shift < 0 {
-                continue;
+        if !yearly {
+            if ends > day_start {
+                busy.push((starts, ends));
             }
-            let (s, e) = (
-                advance_years(starts, shift, ws.zone),
-                advance_years(ends, shift, ws.zone),
-            );
-            if s < day_end && e > day_start {
-                busy.push((s, e));
-            }
+            continue;
         }
+        busy.extend(yearly_occurrences(
+            starts, ends, day_start, day_end, ws.zone,
+        ));
     }
-    Ok(OpenDay {
+    OpenDay {
         open,
         cursor,
         end,
         window: end - start,
         busy,
-    })
+    }
+}
+
+/// The occurrences of a yearly event from `starts` to `ends` that overlap
+/// `from..to`, earliest first.
+pub(crate) fn yearly_occurrences(
+    starts: NaiveDateTime,
+    ends: NaiveDateTime,
+    from: NaiveDateTime,
+    to: NaiveDateTime,
+    zone: Tz,
+) -> impl Iterator<Item = (NaiveDateTime, NaiveDateTime)> {
+    let first = time::date_in(starts, zone).year();
+    (time::date_in(from, zone).year() - 1..=time::date_in(to, zone).year())
+        .map(move |year| year - first)
+        .filter(|shift| *shift >= 0)
+        .map(move |shift| {
+            (
+                advance_years(starts, shift, zone),
+                advance_years(ends, shift, zone),
+            )
+        })
+        .filter(move |(s, e)| *s < to && *e > from)
 }
 
 /// `advance(years:)` in `zone`: Feb 29 falls back to Feb 28.

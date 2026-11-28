@@ -125,12 +125,7 @@ async fn browser_user(parts: &Parts, state: &AppState) -> Result<Result<Uuid, Re
         Some(Some(user)) => Ok(Ok(user.id)),
         Some(None) => Ok(Err(redirect("/profile/new"))),
         None => {
-            let bearer = parts
-                .headers
-                .get(header::AUTHORIZATION)
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.strip_prefix("Bearer "))
-                .is_some_and(|t| !t.is_empty());
+            let bearer = auth::bearer_token(&parts.headers).is_some();
             let json = parts
                 .headers
                 .get(header::ACCEPT)
@@ -382,7 +377,7 @@ fn slack_signed(headers: &HeaderMap, body: &[u8]) -> bool {
         return false;
     }
     let digest = hmac_sha256(&secret, &[b"v0:", timestamp.as_bytes(), b":", body]);
-    let expected = format!("v0={}", hex(&digest));
+    let expected = format!("v0={}", auth::hex(&digest));
     auth::constant_time_eq(
         expected.as_bytes(),
         header_text(headers, "x-slack-signature"),
@@ -400,10 +395,6 @@ fn todoist_signed(headers: &HeaderMap, body: &[u8]) -> bool {
         expected.as_bytes(),
         header_text(headers, "x-todoist-hmac-sha256"),
     )
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// `POST /integrations/slack/events`: Slack's URL check, else an event.

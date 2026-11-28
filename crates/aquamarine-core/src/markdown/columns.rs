@@ -244,13 +244,16 @@ fn mark_lines(lines: &[&str], out: &mut Vec<String>, marks: &mut Vec<String>) {
 
 /// The text with each layout's marker lines replaced by paragraphs that
 /// [`columns_html`] turns into the layout's elements, and what those
-/// paragraphs say, in order.
-pub(crate) fn mark_columns(text: &str) -> (String, Vec<String>) {
+/// paragraphs say, in order. `None` when the text has no layout.
+pub(crate) fn mark_columns(text: &str) -> Option<(String, Vec<String>)> {
     let lines: Vec<&str> = text.split('\n').collect();
+    if regions(&lines).is_empty() {
+        return None;
+    }
     let mut out = Vec::with_capacity(lines.len());
     let mut marks = Vec::new();
     mark_lines(&lines, &mut out, &mut marks);
-    (out.join("\n"), marks)
+    Some((out.join("\n"), marks))
 }
 
 /// The HTML with the paragraphs of [`mark_columns`] as elements, or `None`

@@ -84,17 +84,18 @@ const STEP_KEYS: &[&str] = &[
     "_destroy",
 ];
 
-const COLUMNS: &str =
+pub(crate) const COLUMNS: &str =
     "id, name, icon, color, finish_by, days, position, halfway_cue, sound, archived_at, updated_at";
 
 const STEP_COLUMNS: &str =
     "id, routine_id, name, icon, estimated_seconds, optional, position, page_id";
 
-const RUN_COLUMNS: &str = "id, routine_id, started_at, finished_at, target_finish_at, status";
+pub(crate) const RUN_COLUMNS: &str =
+    "id, routine_id, started_at, finished_at, target_finish_at, status";
 
 /// A routine as stored, or as a request left it before validation.
 #[derive(Clone, PartialEq)]
-struct Routine {
+pub(crate) struct Routine {
     id: Uuid,
     name: Option<String>,
     icon: Option<String>,
@@ -111,7 +112,7 @@ struct Routine {
 }
 
 impl Routine {
-    fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
+    pub(crate) fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
         Ok(Self {
             id: row.try_get("id")?,
             name: row.try_get("name")?,
@@ -765,7 +766,7 @@ fn predicted(estimated: i64, samples: &[i64]) -> i64 {
 }
 
 /// Ruby's `(later - earlier).to_i`: whole seconds, toward zero.
-fn seconds(later: NaiveDateTime, earlier: NaiveDateTime) -> i64 {
+pub(crate) fn seconds(later: NaiveDateTime, earlier: NaiveDateTime) -> i64 {
     (later - earlier).num_microseconds().unwrap_or(0) / 1_000_000
 }
 
@@ -874,7 +875,7 @@ pub(crate) async fn remind(pool: &sqlx::PgPool) -> Result<(), crate::queue::Fail
 
 /// The routines as the API answers them, with their steps' predictions
 /// (`Routine.with_predictions`).
-async fn serialize(
+pub(crate) async fn serialize(
     conn: &mut PgConnection,
     zone: Tz,
     routines: &[Routine],
@@ -1223,18 +1224,35 @@ async fn find_run(conn: &mut PgConnection, routine_id: Uuid, id: &str) -> Result
 
 /// `run.step_runs`, in position order.
 async fn step_runs(conn: &mut PgConnection, run_id: Uuid) -> Result<Vec<StepRun>, sqlx::Error> {
-    sqlx::query(
-        "SELECT sr.id, sr.routine_step_id, s.name, s.icon, s.optional, sr.position, \
-         sr.predicted_seconds, sr.started_at, sr.ended_at, sr.outcome, sr.paused_seconds \
+    Ok(step_runs_of(conn, &[run_id])
+        .await?
+        .remove(&run_id)
+        .unwrap_or_default())
+}
+
+/// The step runs of each of `runs`, in position order.
+async fn step_runs_of(
+    conn: &mut PgConnection,
+    runs: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<StepRun>>, sqlx::Error> {
+    let rows = sqlx::query(
+        "SELECT sr.id, sr.routine_run_id, sr.routine_step_id, s.name, s.icon, s.optional, \
+         sr.position, sr.predicted_seconds, sr.started_at, sr.ended_at, sr.outcome, \
+         sr.paused_seconds \
          FROM routine_step_runs sr LEFT JOIN routine_steps s ON s.id = sr.routine_step_id \
-         WHERE sr.routine_run_id = $1 ORDER BY sr.position, sr.created_at",
+         WHERE sr.routine_run_id = ANY($1) ORDER BY sr.position, sr.created_at",
     )
-    .bind(run_id)
+    .bind(runs)
     .fetch_all(&mut *conn)
-    .await?
-    .iter()
-    .map(StepRun::from)
-    .collect()
+    .await?;
+    let mut by_run: HashMap<Uuid, Vec<StepRun>> = HashMap::new();
+    for row in &rows {
+        by_run
+            .entry(row.try_get("routine_run_id")?)
+            .or_default()
+            .push(StepRun::from(row)?);
+    }
+    Ok(by_run)
 }
 
 /// `RoutineRun#current_step_run`: the first open step of a running run.
@@ -1270,10 +1288,29 @@ async fn run_json(conn: &mut PgConnection, zone: Tz, run_id: Uuid) -> Result<Run
     .bind(run_id)
     .fetch_one(&mut *conn)
     .await?;
-    let run = Run::from(&row)?;
-    let steps = step_runs(conn, run.id).await?;
+    Ok(runs_json(conn, zone, std::slice::from_ref(&row))
+        .await?
+        .remove(0))
+}
+
+/// Runs as the API answers them, from rows of `RUN_COLUMNS`.
+pub(crate) async fn runs_json(
+    conn: &mut PgConnection,
+    zone: Tz,
+    rows: &[PgRow],
+) -> Result<Vec<RunJson>, sqlx::Error> {
+    let runs = rows.iter().map(Run::from).collect::<Result<Vec<_>, _>>()?;
+    let ids: Vec<Uuid> = runs.iter().map(|r| r.id).collect();
+    let mut steps = step_runs_of(conn, &ids).await?;
     let now = time::now();
-    let cur = current(&run, &steps);
+    Ok(runs
+        .iter()
+        .map(|run| run_value(run, &steps.remove(&run.id).unwrap_or_default(), zone, now))
+        .collect())
+}
+
+fn run_value(run: &Run, steps: &[StepRun], zone: Tz, now: NaiveDateTime) -> RunJson {
+    let cur = current(run, steps);
     let (predicted_finish_at, behind_seconds) = if run.running() {
         // Optional steps not yet started are the first to drop when time is
         // short, so they do not count against the finish.
@@ -1300,7 +1337,7 @@ async fn run_json(conn: &mut PgConnection, zone: Tz, run_id: Uuid) -> Result<Run
     } else {
         (None, None)
     };
-    Ok(RunJson {
+    RunJson {
         id: run.id.to_string(),
         routine_id: run.routine_id.to_string(),
         started_at: time::json(run.started_at, zone),
@@ -1311,7 +1348,7 @@ async fn run_json(conn: &mut PgConnection, zone: Tz, run_id: Uuid) -> Result<Run
         behind_seconds,
         current_step_run_id: cur.map(|i| steps[i].id.to_string()),
         steps: steps.iter().map(|s| s.json(zone, now)).collect(),
-    })
+    }
 }
 
 /// `Time.zone.parse`: a date and time, or a bare time of day today.
@@ -1627,5 +1664,18 @@ mod tests {
         );
         assert_eq!(clock(&json!("")), None);
         assert_eq!(clock(&json!("soon")), None);
+    }
+
+    #[test]
+    fn seconds_truncate_toward_zero() {
+        let t = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S%.f").unwrap();
+        assert_eq!(
+            seconds(t("2026-01-01 00:00:01.9"), t("2026-01-01 00:00:00")),
+            1
+        );
+        assert_eq!(
+            seconds(t("2026-01-01 00:00:00"), t("2026-01-01 00:00:01.9")),
+            -1
+        );
     }
 }

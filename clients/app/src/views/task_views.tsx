@@ -118,8 +118,10 @@ function list(tasks: Task[], ctx: Ctx) {
   const sections: JSX.Element[] = [];
   let rest = open;
   for (const [name, test, add] of groups) {
-    const hit = rest.filter((t) => test(taskDay(t, ctx.tz)));
-    rest = rest.filter((t) => !hit.includes(t));
+    const hit: Task[] = [];
+    const left: Task[] = [];
+    for (const t of rest) (test(taskDay(t, ctx.tz)) ? hit : left).push(t);
+    rest = left;
     if (hit.length) sections.push(group(name, hit, ctx, add));
   }
   // With nothing open there is still one place to add a task.
@@ -231,7 +233,10 @@ function calendar(tasks: Task[], ctx: Ctx) {
   const byDay = new Map<string, Task[]>();
   for (const t of sortByDay(tasks, ctx.tz)) {
     const day = taskDay(t, ctx.tz);
-    if (day) byDay.set(day, [...(byDay.get(day) || []), t]);
+    if (!day) continue;
+    const list = byDay.get(day);
+    if (list) list.push(t);
+    else byDay.set(day, [t]);
   }
   return (
     <>

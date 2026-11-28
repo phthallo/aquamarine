@@ -1,14 +1,10 @@
-//! The Markdown parser against the implementations it replaces. The
-//! fixtures in `markdown/` were written by `make_client_fixtures.mjs` (the
-//! client's `markdown.ts`) and `make_publication_fixtures.rb` (the server's
-//! `publication.rb`) from `markdown/corpus.json`.
-
-use std::collections::BTreeMap;
+//! The Markdown renderer against the implementations it replaced. The
+//! fixtures in `markdown/` were written from `markdown/corpus.json` by
+//! `make_client_fixtures.mjs` (the client's `markdown.ts`) and by the former
+//! Rails server's `publication.rb` (`publication.json`).
 
 use aquamarine_core::markdown::publish::{self, Target};
-use aquamarine_core::markdown::{
-    Link, LinkView, RenameError, RenderOptions, WikiLink, parse, rename_links, render_html,
-};
+use aquamarine_core::markdown::{LinkView, RenderOptions, WikiLink, parse, render_html};
 use proptest::prelude::*;
 use serde_json::Value;
 
@@ -55,7 +51,7 @@ fn cases() -> Vec<Case> {
         .collect()
 }
 
-// Same rules as `fake_page` and `fake_href` in make_publication_fixtures.rb.
+// The rules publication.json was written with.
 fn resolve(link: &WikiLink) -> Target {
     let key = link.key();
     if key.contains("missing") || key.contains("nowhere") {
@@ -185,45 +181,6 @@ fn rendered_html_matches_the_client_except_where_documented() {
 }
 
 #[test]
-fn link_targets_match_the_client_except_in_code_and_frontmatter() {
-    let differ = differing(|c| {
-        let targets: Vec<Value> = parse(&c.source)
-            .link_targets()
-            .into_iter()
-            .map(Value::from)
-            .collect();
-        Value::from(targets) != c.client["linkTargets"]
-    });
-    // Links in code, or running into it, are not links here. Links in
-    // frontmatter are, as in the client's `derivedFields` and the server's
-    // `Page::WIKILINK`.
-    assert_eq!(
-        differ,
-        [
-            "wikilink in code span",
-            "wikilink in fence",
-            "fence after paragraph",
-            "indented code",
-            "wikilink running into code",
-            "frontmatter"
-        ]
-    );
-}
-
-#[test]
-fn properties_match_the_client() {
-    for case in cases() {
-        let mine: BTreeMap<String, String> = parse(&case.source)
-            .frontmatter()
-            .map(|f| f.properties.iter().cloned().collect())
-            .unwrap_or_default();
-        let client: BTreeMap<String, String> =
-            serde_json::from_value(case.client["properties"].clone()).unwrap();
-        assert_eq!(mine, client, "{}", case.name);
-    }
-}
-
-#[test]
 fn wikilinks_carry_their_parts() {
     let source = "x [[Trip to Lisbon#Day 1|the trip]] ![[ Packing list ]] [[A|]]";
     let doc = parse(source);
@@ -235,8 +192,6 @@ fn wikilinks_carry_their_parts() {
                 &source[l.range.clone()],
                 l.embed,
                 l.title.as_str(),
-                &source[l.title_range.clone()],
-                l.heading.as_deref(),
                 l.alias.as_deref(),
                 l.text(),
             )
@@ -249,8 +204,6 @@ fn wikilinks_carry_their_parts() {
                 "[[Trip to Lisbon#Day 1|the trip]]",
                 false,
                 "Trip to Lisbon",
-                "Trip to Lisbon",
-                Some("Day 1"),
                 Some("the trip"),
                 "the trip"
             ),
@@ -258,43 +211,17 @@ fn wikilinks_carry_their_parts() {
                 "![[ Packing list ]]",
                 true,
                 "Packing list",
-                "Packing list",
-                None,
                 None,
                 "Packing list"
             ),
-            ("[[A|]]", false, "A", "A", None, Some(""), "A"),
+            ("[[A|]]", false, "A", Some(""), "A"),
         ]
     );
 }
 
 #[test]
-fn outgoing_links_list_wikilinks_and_markdown_links_in_order() {
-    let doc = parse(
-        "[site](https://example.com) [[Note]] ![img](/a.png \"t\") %%[[Hidden]] [x](/h)%% `[[Code]]`",
-    );
-    let links: Vec<String> = doc
-        .outgoing_links()
-        .into_iter()
-        .map(|l| match l {
-            Link::Wiki(w) => format!("wiki {}", w.title),
-            Link::Markdown(m) => format!(
-                "{} {} {}",
-                if m.image { "image" } else { "link" },
-                m.url,
-                m.title
-            ),
-        })
-        .collect();
-    assert_eq!(
-        links,
-        ["link https://example.com ", "wiki Note", "image /a.png t"]
-    );
-}
-
-#[test]
-fn parse_reports_code_comments_and_highlights() {
-    let source = "---\nk: v\n---\na %%c%% `%%d%%` ==hi== `==no==`\n<!-- e";
+fn parse_reports_code_and_comments() {
+    let source = "---\nk: %%v\n---\na %%c%% `%%d%%`\n<!-- e";
     let doc = parse(source);
     let texts = |ranges: &[std::ops::Range<usize>]| {
         ranges
@@ -302,12 +229,8 @@ fn parse_reports_code_comments_and_highlights() {
             .map(|r| source[r.clone()].to_string())
             .collect::<Vec<_>>()
     };
-    assert_eq!(doc.body(), "a %%c%% `%%d%%` ==hi== `==no==`\n<!-- e");
-    assert_eq!(doc.frontmatter().unwrap().raw, "---\nk: v\n---\n");
-    assert_eq!(doc.frontmatter().unwrap().get("k"), Some("v"));
-    assert_eq!(texts(doc.code()), ["`%%d%%`", "`==no==`"]);
+    assert_eq!(texts(doc.code()), ["`%%d%%`"]);
     assert_eq!(texts(doc.comments()), ["%%c%%", "<!-- e"]);
-    assert_eq!(texts(doc.highlights()), ["==hi=="]);
 }
 
 #[test]
@@ -580,25 +503,6 @@ fn private_titles_never_reach_the_visitor() {
     );
 }
 
-#[test]
-fn rename_rewrites_links_by_title() {
-    let source = "[[Old]] [[old#Part|alias]] ![[ OLD ]] [[Older]] `[[Old]]` %%[[Old]]%%";
-    assert_eq!(
-        rename_links(source, "old", "New name").unwrap().as_deref(),
-        Some(
-            "[[New name]] [[New name#Part|alias]] ![[ New name ]] [[Older]] `[[Old]]` %%[[Old]]%%"
-        )
-    );
-    assert_eq!(rename_links("[[Other]]", "Old", "New"), Ok(None));
-    for bad in ["", "  ", "a]b", "a|b", "a#b"] {
-        assert_eq!(
-            rename_links(source, "Old", bad),
-            Err(RenameError::NotLinkable),
-            "{bad:?}"
-        );
-    }
-}
-
 /// Text built from pieces of Markdown syntax, so random inputs hit the
 /// cases where code, comments and links overlap. A `|` is only part of the
 /// private links: anywhere else it can turn the text after it, private
@@ -677,11 +581,10 @@ proptest! {
     #[test]
     fn parse_and_render_never_panic(source in note()) {
         let doc = parse(&source);
-        for r in doc.code().iter().chain(doc.comments()).chain(doc.highlights()) {
+        for r in doc.code().iter().chain(doc.comments()) {
             prop_assert!(source.get(r.clone()).is_some());
         }
         render_html(&source, &RenderOptions::default());
-        let _ = rename_links(&source, "Private plan", "Renamed");
     }
 
     #[test]

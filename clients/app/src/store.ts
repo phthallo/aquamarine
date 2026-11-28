@@ -1405,8 +1405,9 @@ export class Store extends EventTarget {
     const page = await this.loadPage(pageId);
     if (page.locked || page.body == null) throw new ApiError(403, "This page is end-to-end encrypted and this device has no key for it.");
     const link_targets: Record<string, string> = {};
+    const resolve = this.linkResolver();
     for (const title of derivedFields(page.body).links) {
-      const target = this.linkTarget(title);
+      const target = resolve(title);
       if (target) link_targets[title.toLowerCase()] = target.id;
     }
     return { title: page.title, body: page.body, link_targets };
@@ -1918,7 +1919,9 @@ export class Store extends EventTarget {
     const tree = new Map<string, Page[]>();
     for (const p of active) {
       const key = p.parent_id && ids.has(p.parent_id) ? p.parent_id : "";
-      tree.set(key, [...(tree.get(key) || []), p]);
+      const list = tree.get(key);
+      if (list) list.push(p);
+      else tree.set(key, [p]);
     }
     for (const list of tree.values()) list.sort(byTreeOrder);
     return tree;

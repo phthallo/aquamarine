@@ -113,7 +113,7 @@ pub(crate) struct Stored {
     pub(crate) password_digest: Option<String>,
     pub(crate) password_version: i32,
     pub(crate) expires_at: Option<NaiveDateTime>,
-    taken_down_at: Option<NaiveDateTime>,
+    pub(crate) taken_down_at: Option<NaiveDateTime>,
     pub(crate) takedown_reason: Option<String>,
     created_at: NaiveDateTime,
     updated_at: NaiveDateTime,
@@ -236,13 +236,6 @@ impl Publication {
             .is_some_and(|d| !params::blank(d))
     }
 
-    fn stale(&self, page: &PageRow) -> bool {
-        if !page.readable() {
-            return page.updated_at > self.row.edited_at;
-        }
-        page.display_title() != self.row.title || publish::snapshot(&page.body) != self.row.body
-    }
-
     fn serialize(&self, page: &PageRow, zone: Tz) -> Value {
         let row = &self.row;
         let at = |at: Option<NaiveDateTime>| at.map(|at| time::json(at, zone));
@@ -250,7 +243,7 @@ impl Publication {
             "path": super::path(&row.slug, row.host.as_deref()),
             "domain": row.host,
             "live": self.live(),
-            "stale": self.stale(page),
+            "stale": super::stale(page, &row.title, &row.body, row.edited_at),
             "published_at": time::json(row.published_at, zone),
             "id": row.id.to_string(),
             "slug": row.slug,
@@ -574,17 +567,11 @@ impl Publication {
         }
     }
 
-    /// `take_snapshot`.
-    async fn take_snapshot(
-        &mut self,
-        conn: &mut PgConnection,
-        draft: &Draft,
-        preferences: &Value,
-    ) -> Result<(), ApiError> {
-        let page = &draft.page;
+    /// `take_snapshot`, from what the check read.
+    fn take_snapshot(&mut self, page: &PageRow, snapshot: Snapshot, preferences: &Value) {
+        let Snapshot { body, targets } = snapshot;
         self.row.title = page.display_title().to_string();
-        self.row.body = publish::snapshot(&page.body);
-        let targets = resolve_links(conn, self.row.account_id, &self.row.body, draft).await?;
+        self.row.body = body;
         let mut linked = Vec::new();
         for id in targets.iter().filter_map(|(_, id)| *id) {
             if !linked.contains(&id) {
@@ -609,7 +596,6 @@ impl Publication {
         });
         self.row.edited_at = page.updated_at;
         self.row.published_at = time::now();
-        Ok(())
     }
 }
 
@@ -824,7 +810,7 @@ fn default_slug(title: &str) -> Result<String, ApiError> {
 /// runs of anything but letters, digits, `-` and `_` turned into `-`, no
 /// `-` at either end, lower case. Like Rails, this keeps underscores, which
 /// the slug format then refuses.
-fn parameterize(text: &str) -> String {
+pub(crate) fn parameterize(text: &str) -> String {
     let mut out = String::new();
     let mut gap = false;
     let mut push = |c: char, out: &mut String| {
@@ -858,7 +844,7 @@ fn parameterize(text: &str) -> String {
     trimmed.to_ascii_lowercase()
 }
 
-/// I18n's approximations for Latin-1 and Latin Extended-A; `None` keeps
+/// I18n's approximations for Latin-1, Latin Extended-A, Ǫǫ Ǭǭ and ẞ; `None` keeps
 /// the character, which for anything outside ASCII becomes a separator.
 fn transliterate(c: char) -> Option<&'static str> {
     const LATIN_1: [&str; 64] = [
@@ -877,6 +863,9 @@ fn transliterate(c: char) -> Option<&'static str> {
         0x100..=0x17F => LATIN_EXTENDED_A
             .split_whitespace()
             .nth((code - 0x100) as usize),
+        0x1EA | 0x1EC => Some("O"),
+        0x1EB | 0x1ED => Some("o"),
+        0x1E9E => Some("SS"),
         _ => None,
     }
 }
@@ -1001,20 +990,27 @@ async fn resolve_links(
             })
             .collect());
     }
-    let mut out = Vec::with_capacity(keys.len());
-    for key in keys {
-        let id: Option<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM pages WHERE account_id = $1 AND kind = 'page' AND \
-             (LOWER(title) = $2 OR EXISTS (SELECT 1 FROM unnest(aliases) a WHERE LOWER(a) = $2)) \
-             ORDER BY archived_at IS NOT NULL LIMIT 1",
-        )
-        .bind(account)
-        .bind(&key)
-        .fetch_optional(&mut *conn)
-        .await?;
-        out.push((key, id));
+    if keys.is_empty() {
+        return Ok(Vec::new());
     }
-    Ok(out)
+    let ids: Vec<Option<Uuid>> = sqlx::query_scalar(
+        "SELECT (SELECT id FROM pages WHERE account_id = $1 AND kind = 'page' AND \
+         (LOWER(title) = k.key OR EXISTS (SELECT 1 FROM unnest(aliases) a WHERE LOWER(a) = k.key)) \
+         ORDER BY archived_at IS NOT NULL LIMIT 1) \
+         FROM unnest($2::text[]) WITH ORDINALITY k(key, n) ORDER BY n",
+    )
+    .bind(account)
+    .bind(&keys)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(keys.into_iter().zip(ids).collect())
+}
+
+/// The snapshot body and its resolved links, which the check reads and
+/// publishing stores.
+struct Snapshot {
+    body: String,
+    targets: Vec<(String, Option<Uuid>)>,
 }
 
 /// `Publication.check`: what publishing the page as it is now would show
@@ -1024,7 +1020,7 @@ async fn check_items(
     account: Uuid,
     draft: &Draft,
     existing: Option<&Publication>,
-) -> Result<Vec<Value>, ApiError> {
+) -> Result<(Vec<Value>, Snapshot), ApiError> {
     let page = &draft.page;
     let display = existing
         .map(|p| &p.row.display)
@@ -1035,9 +1031,10 @@ async fn check_items(
         .get("properties")
         .is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false)));
     let body = publish::snapshot(&page.body);
-    let targets: HashMap<String, Option<Uuid>> = resolve_links(conn, account, &body, draft)
-        .await?
-        .into_iter()
+    let resolved = resolve_links(conn, account, &body, draft).await?;
+    let targets: HashMap<&str, Option<Uuid>> = resolved
+        .iter()
+        .map(|(key, id)| (key.as_str(), *id))
         .collect();
     let ids: Vec<Uuid> = targets.values().filter_map(|id| *id).collect();
     let mut archived: HashMap<Uuid, bool> = HashMap::new();
@@ -1091,7 +1088,7 @@ async fn check_items(
         }
         seen.push(key);
         let target = targets
-            .get(&link.title.to_lowercase())
+            .get(link.title.to_lowercase().as_str())
             .copied()
             .flatten()
             .filter(|id| archived.contains_key(id));
@@ -1133,7 +1130,13 @@ async fn check_items(
             "blocking": false,
         }));
     }
-    Ok(items)
+    Ok((
+        items,
+        Snapshot {
+            body,
+            targets: resolved,
+        },
+    ))
 }
 
 /// A linked page's publication, for the check.
@@ -1157,7 +1160,10 @@ async fn load(
         .collect()
 }
 
-async fn of_page(conn: &mut PgConnection, page: Uuid) -> Result<Option<Publication>, ApiError> {
+pub(super) async fn of_page(
+    conn: &mut PgConnection,
+    page: Uuid,
+) -> Result<Option<Publication>, ApiError> {
     Ok(load(conn, "p.page_id = $1", page).await?.pop())
 }
 
@@ -1265,7 +1271,7 @@ pub(crate) async fn publication_state(
 ) -> Result<Value, ApiError> {
     let draft = set_page(conn, by, id, &Params(Map::new()), false).await?;
     let existing = of_page(conn, draft.page.id).await?;
-    let items = check_items(conn, by.account_id, &draft, existing.as_ref()).await?;
+    let (items, _) = check_items(conn, by.account_id, &draft, existing.as_ref()).await?;
     Ok(json!({
         "publication": existing.map(|p| p.serialize(&draft.page, by.zone)),
         "check": items,
@@ -1282,7 +1288,7 @@ async fn check(
     let mut conn = state.pool.acquire().await?;
     let draft = set_page(&mut conn, &Publisher::of(&ctx), &id, &params, true).await?;
     let existing = of_page(&mut conn, draft.page.id).await?;
-    let items = check_items(&mut conn, ctx.account.id, &draft, existing.as_ref()).await?;
+    let (items, _) = check_items(&mut conn, ctx.account.id, &draft, existing.as_ref()).await?;
     Ok(json_response(StatusCode::OK, json!({ "items": items })))
 }
 
@@ -1318,7 +1324,7 @@ pub(crate) async fn publish(
         return Err(locked("this page is end-to-end encrypted"));
     }
     let existing = of_page(conn, page.id).await?;
-    let items = check_items(conn, by.account_id, &draft, existing.as_ref()).await?;
+    let (items, snapshot) = check_items(conn, by.account_id, &draft, existing.as_ref()).await?;
     if items.iter().any(|item| item["blocking"] == json!(true)) && !confirmed(params, "confirm") {
         return Err(ApiError::with(
             StatusCode::CONFLICT,
@@ -1328,9 +1334,7 @@ pub(crate) async fn publish(
     let mut publication = existing
         .unwrap_or_else(|| Publication::new(by.account_id, page.id, by.user_id, by.user_name));
     Publication::check_publishable(page)?;
-    publication
-        .take_snapshot(conn, &draft, by.preferences)
-        .await?;
+    publication.take_snapshot(page, snapshot, by.preferences);
     let mut display = display_defaults();
     if let Value::Object(old) = &publication.row.display {
         for key in DISPLAY {
@@ -1433,18 +1437,9 @@ pub(crate) async fn take_down(
             Events::new(by.account_id),
         ));
     }
-    let linked = !linking_to(conn, &[&publication]).await?.is_empty();
-    if linked && publication.live() && !confirmed(params, "confirm_takedown") {
-        let guarded = super::Publication {
-            id: publication.row.id,
-            slug: publication.row.slug.clone(),
-            title: publication.row.title.clone(),
-            host: publication.row.host.clone(),
-            expires_at: publication.row.expires_at,
-            taken_down_at: publication.row.taken_down_at,
-            takedown_reason: publication.row.takedown_reason.clone(),
-        };
-        return Err(super::guard(conn, &guarded, draft.page.id).await?);
+    let linked_from = linking_to(conn, &[&publication]).await?;
+    if !linked_from.is_empty() && publication.live() && !confirmed(params, "confirm_takedown") {
+        return Err(super::offline_conflict(publication.link(), linked_from));
     }
     publication.row.taken_down_at = Some(time::now());
     publication.row.takedown_reason = Some("unpublished".into());

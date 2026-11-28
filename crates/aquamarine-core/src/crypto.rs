@@ -1,5 +1,5 @@
-// The byte formats shared with app/models/collection_crypto.rb and
-// clients/app/src/collection_crypto.ts. Encrypted value:
+// The byte formats shared with clients/app/src/collection_crypto.ts and
+// clients/app/src-tauri/src/keys. Encrypted value:
 // "v1.<iv>.<ciphertext+tag>", base64url without padding, AES-256-GCM with a
 // 12-byte IV, bound to associated data. A secret reaches a holder wrapped to
 // its P-256 public key: ECDH with a one-time key, HKDF-SHA256 (salt: the
@@ -10,7 +10,6 @@ use aes_gcm::{Aes256Gcm, Nonce};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hkdf::Hkdf;
-use hmac::{Hmac, Mac};
 use p256::ecdsa::signature::{Signer, Verifier};
 use p256::ecdsa::{DerSignature, Signature, SigningKey, VerifyingKey};
 use p256::elliptic_curve::Generate;
@@ -28,9 +27,6 @@ const TAG_BYTES: usize = 16;
 // Every wrap uses this HKDF info; the associated data says what was wrapped.
 const WRAP_INFO: &str = "aquamarine collection key v1";
 const TOKEN_INFO: &str = "aquamarine token private key v1";
-const RECOVERY_INFO: &str = "aquamarine recovery code v1";
-const RECOVERY_CHARS: usize = 32;
-const RECOVERY_ALPHABET: &[u8; 32] = b"ABCDEFGHJKMNPQRSTUVWXYZ023456789";
 
 pub fn encode(bytes: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
@@ -102,38 +98,12 @@ pub fn well_formed(value: &str) -> bool {
     iv.len() == IV_BYTES && body.len() > TAG_BYTES
 }
 
-pub fn hkdf(ikm: &[u8], salt: &[u8], info: &str) -> Zeroizing<[u8; KEY_BYTES]> {
+fn hkdf(ikm: &[u8], salt: &[u8], info: &str) -> Zeroizing<[u8; KEY_BYTES]> {
     let mut okm = Zeroizing::new([0u8; KEY_BYTES]);
     Hkdf::<Sha256>::new(Some(salt), ikm)
         .expand(info.as_bytes(), okm.as_mut())
         .expect("32 bytes is a valid HKDF length");
     okm
-}
-
-fn mac(key: &[u8], message: &str) -> Hmac<Sha256> {
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("HMAC takes any key length");
-    mac.update(message.as_bytes());
-    mac
-}
-
-pub fn hmac(key: &[u8], message: &str) -> String {
-    encode(&mac(key, message).finalize().into_bytes())
-}
-
-pub fn hmac_matches(key: &[u8], message: &str, expected: &str) -> bool {
-    let Ok(expected) = decode(expected) else {
-        return false;
-    };
-    mac(key, message).verify_slice(&expected).is_ok()
-}
-
-pub fn sha256(parts: &[&str]) -> [u8; 32] {
-    let mut hash = Sha256::new();
-    for part in parts {
-        hash.update(part.as_bytes());
-        hash.update(b"|");
-    }
-    hash.finalize().into()
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -164,7 +134,7 @@ pub fn from_pkcs8(der: &[u8]) -> Result<SecretKey> {
     SecretKey::from_pkcs8_der(der).map_err(|_| Error::NotPrivateKey)
 }
 
-pub fn ecdh(secret: &SecretKey, peer: &PublicKey) -> Zeroizing<[u8; 32]> {
+fn ecdh(secret: &SecretKey, peer: &PublicKey) -> Zeroizing<[u8; 32]> {
     let shared = p256::ecdh::diffie_hellman(secret.to_nonzero_scalar(), peer.as_affine());
     let mut out = Zeroizing::new([0u8; 32]);
     out.copy_from_slice(shared.raw_secret_bytes());
@@ -181,24 +151,15 @@ fn wrap_key(
     Ok(hkdf(shared, &salt, &info))
 }
 
-// Wraps each (secret, aad) in `parts` to `recipient` (SPKI, base64url) with
-// one one-time key, so an identity key's two halves share an
-// ephemeral_public_key. Answers the one-time public key and the values.
-pub fn wrap_parts(parts: &[(&[u8], &str)], recipient: &str) -> Result<(String, Vec<String>)> {
+// Wraps `secret` to `recipient` (SPKI, base64url) with a one-time key.
+// Answers the one-time public key and the wrapped value.
+pub fn wrap(secret: &[u8], recipient: &str, aad: &str) -> Result<(String, String)> {
     let ephemeral = SecretKey::generate();
     let ephemeral_public_key = public_key_of(&ephemeral);
     let shared = ecdh(&ephemeral, &public_key(recipient)?);
     let kek = wrap_key(shared.as_ref(), &ephemeral_public_key, recipient)?;
-    let wrapped = parts
-        .iter()
-        .map(|(secret, aad)| encrypt(kek.as_ref(), secret, aad))
-        .collect::<Result<Vec<_>>>()?;
+    let wrapped = encrypt(kek.as_ref(), secret, aad)?;
     Ok((ephemeral_public_key, wrapped))
-}
-
-pub fn wrap(secret: &[u8], recipient: &str, aad: &str) -> Result<(String, String)> {
-    let (ephemeral, mut wrapped) = wrap_parts(&[(secret, aad)], recipient)?;
-    Ok((ephemeral, wrapped.remove(0)))
 }
 
 // Opens a value wrapped to the public key of `secret`.
@@ -219,46 +180,6 @@ pub fn token_key(secret: &[u8], public_key: &str) -> Zeroizing<[u8; KEY_BYTES]> 
     hkdf(secret, public_key.as_bytes(), TOKEN_INFO)
 }
 
-// The recovery key pair and the HMAC key for recovery_check, from a
-// recovery code. Neither is stored: the code is the only copy.
-pub fn recovery_keys(code: &str) -> Result<(SecretKey, Zeroizing<[u8; KEY_BYTES]>)> {
-    // The alphabet has no O, so a typed O can only mean 0.
-    let normal: Zeroizing<String> = Zeroizing::new(
-        code.chars()
-            .filter(|c| c.is_ascii_alphanumeric())
-            .map(|c| match c.to_ascii_uppercase() {
-                'O' => '0',
-                c => c,
-            })
-            .collect(),
-    );
-    if normal.len() != RECOVERY_CHARS {
-        return Err(Error::RecoveryCodeLength);
-    }
-    let check = hkdf(normal.as_bytes(), b"", &format!("{RECOVERY_INFO}|check"));
-    for counter in 0u8.. {
-        let info = format!("{RECOVERY_INFO}|key|{counter}");
-        let bytes = hkdf(normal.as_bytes(), b"", &info);
-        if let Ok(secret) = SecretKey::from_slice(bytes.as_ref()) {
-            return Ok((secret, check));
-        }
-    }
-    unreachable!("a 32-byte value below the curve order turns up within a few tries")
-}
-
-// 32 characters from a 32-letter alphabet: 160 bits, in groups of four.
-pub fn recovery_code() -> Zeroizing<String> {
-    let bytes = random::<RECOVERY_CHARS>();
-    let mut code = Zeroizing::new(String::with_capacity(RECOVERY_CHARS + RECOVERY_CHARS / 4));
-    for (i, b) in bytes.iter().enumerate() {
-        if i > 0 && i % 4 == 0 {
-            code.push('-');
-        }
-        code.push(RECOVERY_ALPHABET[(b & 31) as usize] as char);
-    }
-    code
-}
-
 pub fn sign(key: &SecretKey, message: &str) -> String {
     let signature: Signature = SigningKey::from(key).sign(message.as_bytes());
     let der: DerSignature = signature.to_der();
@@ -277,17 +198,4 @@ pub fn verify(public: &str, signature: &str, message: &str) -> bool {
     VerifyingKey::from(&public)
         .verify(message.as_bytes(), &signature)
         .is_ok()
-}
-
-// Digits from a hash of `parts`, in up to eight groups of five, for people
-// to compare.
-pub fn digits(parts: &[&str], groups: usize) -> String {
-    let hash = sha256(parts);
-    (0..groups.min(8))
-        .map(|i| {
-            let n = u32::from_be_bytes(hash[i * 4..i * 4 + 4].try_into().expect("4 bytes"));
-            format!("{:05}", n % 100_000)
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
 }

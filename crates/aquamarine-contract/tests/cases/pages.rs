@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::extensions::person;
-use super::{Case, case, keys, rust_only, today};
+use super::{Case, case, keys, today};
 
 pub const CASES: &[Case] = &[
     case("pages/create", create),
@@ -42,12 +42,12 @@ pub const CASES: &[Case] = &[
     case("pages/publication-sealed", publication_sealed),
     case("pages/publishing-domain-refused", domains_refused),
     case("pages/publishing-domain-moves", domain_moves),
-    rust_only("pages/suggestion-decisions", suggestion_decisions),
-    rust_only(
+    case("pages/suggestion-decisions", suggestion_decisions),
+    case(
         "pages/suggestion-decisions-sealed",
         suggestion_decisions_sealed,
     ),
-    rust_only("pages/ai-comments", ai_comments),
+    case("pages/ai-comments", ai_comments),
 ];
 
 fn ideas(ws: &Workspace) -> Result<String, String> {

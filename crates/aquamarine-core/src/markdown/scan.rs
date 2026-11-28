@@ -33,7 +33,6 @@ pub(crate) struct RawWikiLink {
     pub(crate) len: usize,
     pub(crate) embed: bool,
     pub(crate) title: Range<usize>,
-    pub(crate) heading: Option<Range<usize>>,
     pub(crate) alias: Option<Range<usize>>,
 }
 
@@ -53,14 +52,11 @@ pub(crate) fn wikilink_at(text: &str) -> Option<RawWikiLink> {
         return None;
     }
     let title = title_start..i;
-    let mut heading = None;
     if b.get(i) == Some(&b'#') {
-        let start = i + 1;
-        i = start;
+        i += 1;
         while i < b.len() && !matches!(b[i], b']' | b'|') {
             i += 1;
         }
-        heading = Some(start..i);
     }
     let mut alias = None;
     if b.get(i) == Some(&b'|') {
@@ -78,7 +74,6 @@ pub(crate) fn wikilink_at(text: &str) -> Option<RawWikiLink> {
         len: i + 2,
         embed,
         title,
-        heading,
         alias,
     })
 }
@@ -258,11 +253,6 @@ pub(crate) fn strip(s: &str) -> &str {
 
 pub(crate) fn is_ruby_space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | '\0')
-}
-
-/// JavaScript's `String#trim`, which the client's frontmatter reader uses.
-pub(crate) fn js_trim(s: &str) -> &str {
-    s.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
 }
 
 /// Sorted, overlapping or touching ranges joined into one.

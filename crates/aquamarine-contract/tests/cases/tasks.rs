@@ -523,8 +523,7 @@ fn capture(env: &Env) -> Outcome {
 }
 
 /// A paste makes one task per bullet, its heading line dropped; blank text
-/// is a missing parameter. Only the status is checked: Rails' test
-/// environment renders that error as an HTML debug page.
+/// is a missing parameter.
 fn capture_bullets(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let resp = ws.post(

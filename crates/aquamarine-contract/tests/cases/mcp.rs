@@ -6,7 +6,7 @@ use aquamarine_contract::{Env, Outcome, Resp, Workspace, excerpt};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{Case, case, rust_only};
+use super::{Case, case};
 
 pub const CASES: &[Case] = &[
     case("mcp/refusals", refusals),
@@ -14,7 +14,7 @@ pub const CASES: &[Case] = &[
     case("mcp/json-rpc-errors", json_rpc_errors),
     case("mcp/scopes", scopes),
     case("mcp/tool-calls", tool_calls),
-    rust_only("mcp/tasks-list-limit", tasks_list_limit),
+    case("mcp/tasks-list-limit", tasks_list_limit),
     case("mcp/writes-are-recorded", writes_are_recorded),
     case("mcp/resources", resources),
     case("mcp/publication-tools", publication_tools),

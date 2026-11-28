@@ -99,7 +99,7 @@ fn inspect_str(s: &str) -> String {
 }
 
 /// Ruby's `Float#to_s`.
-pub fn float_to_s(f: f64) -> String {
+fn float_to_s(f: f64) -> String {
     if f.is_nan() {
         return "NaN".into();
     }

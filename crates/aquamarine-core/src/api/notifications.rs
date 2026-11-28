@@ -12,10 +12,3 @@ pub struct Notification {
     pub read_at: Option<String>,
     pub created_at: String,
 }
-
-/// `PATCH /notifications/:id`. Without `read` the server marks it read.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-pub struct MarkRead {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub read: Option<bool>,
-}
