@@ -224,43 +224,43 @@ pub fn resolve(host: &str) -> Result<Vec<IpAddr>, Refused> {
 /// `None` when it may be used. Blocks on DNS unless private hosts are
 /// allowed.
 pub fn problem(url: &str) -> Option<&'static str> {
+    check(url).err()
+}
+
+/// [`problem`], keeping the addresses it resolved: `None` when private hosts
+/// are allowed and nothing was resolved.
+fn check(url: &str) -> Result<Option<Vec<IpAddr>>, &'static str> {
     let (scheme, host, userinfo) = match parse(url) {
         Uri::Http {
             scheme,
             host,
             userinfo,
         } => (scheme, host, userinfo),
-        Uri::Other => return Some("must be an http or https URL"),
-        Uri::Invalid => return Some("is not a valid URL"),
+        Uri::Other => return Err("must be an http or https URL"),
+        Uri::Invalid => return Err("is not a valid URL"),
     };
     let allowed = private_hosts_allowed();
     if scheme.eq_ignore_ascii_case("http") && !allowed {
-        return Some("must use https");
+        return Err("must use https");
     }
     if userinfo {
-        return Some("must not contain a user name or password");
+        return Err("must not contain a user name or password");
     }
     if allowed {
-        return None;
+        return Ok(None);
     }
-    resolve(host).err().map(|refused| refused.problem())
+    resolve(host).map(Some).map_err(|refused| refused.problem())
 }
 
 /// An agent for one request to `url`, after `OutboundUrl.check!` and
 /// `pin!`: refused with Rails' message, or connecting only to the checked
 /// addresses. Blocks on DNS.
 pub fn agent(url: &str, config: ureq::config::Config) -> Result<ureq::Agent, String> {
-    if let Some(problem) = problem(url) {
-        return Err(format!("The URL {problem}."));
+    match check(url) {
+        Err(problem) => Err(format!("The URL {problem}.")),
+        Ok(None) => Ok(ureq::Agent::new_with_config(config)),
+        Ok(Some(addresses)) => Ok(pinned(config, addresses)),
     }
-    if private_hosts_allowed() {
-        return Ok(ureq::Agent::new_with_config(config));
-    }
-    let Uri::Http { host, .. } = parse(url) else {
-        return Err("The URL is not a valid URL.".into());
-    };
-    let addresses = resolve(host).map_err(|r| format!("The URL {}.", r.problem()))?;
-    Ok(pinned(config, addresses))
 }
 
 pub fn pinned(config: ureq::config::Config, addresses: Vec<IpAddr>) -> ureq::Agent {

@@ -396,9 +396,6 @@ async fn create(
         }
         context = kept;
     }
-    context.retain(|key, _| {
-        CONTEXT_SCALARS.contains(&key.as_str()) || CONTEXT_LISTS.contains(&key.as_str())
-    });
     journal_entry(&mut tx, ctx.account.id, &mut context).await?;
     if let Some(selection) = context.get("selection") {
         let cut: String = params::to_s(selection)

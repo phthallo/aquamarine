@@ -7,14 +7,15 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
-use chrono::{Datelike, Days, NaiveDate, NaiveDateTime, TimeDelta};
+use chrono::{Days, NaiveDate, NaiveDateTime, TimeDelta};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use super::projects;
+use super::pages::like_escape;
 use super::records::{self, Event};
 use super::tasks::{self, Stored, Ws};
+use super::{projects, routines};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, preferences, reports, time};
@@ -269,24 +270,16 @@ async fn occurring(
         .into_iter()
         .map(Event::from)
         .collect::<Result<Vec<_>, _>>()?;
-    let years = time::date_in(from, ws.zone).year() - 1..=time::date_in(to, ws.zone).year();
     for row in yearly {
         let event = Event::from(row)?;
-        let first = time::date_in(event.starts_at, ws.zone).year();
-        for year in years.clone() {
-            let shift = year - first;
-            if shift < 0 {
-                continue;
-            }
-            let starts_at = tasks::advance_years(event.starts_at, shift, ws.zone);
-            let ends_at = tasks::advance_years(event.ends_at, shift, ws.zone);
-            if starts_at < to && ends_at > from {
-                events.push(Event {
-                    row: event.row.clone(),
-                    starts_at,
-                    ends_at,
-                });
-            }
+        for (starts_at, ends_at) in
+            tasks::yearly_occurrences(event.starts_at, event.ends_at, from, to, ws.zone)
+        {
+            events.push(Event {
+                row: event.row.clone(),
+                starts_at,
+                ends_at,
+            });
         }
     }
     events.sort_by_key(|e| e.starts_at);
@@ -334,7 +327,7 @@ async fn today(
     let routine_rows = sqlx::query(&format!(
         "SELECT {} FROM routines WHERE account_id = $1 AND archived_at IS NULL \
          ORDER BY position, created_at",
-        records::ROUTINE_COLUMNS
+        routines::COLUMNS
     ))
     .bind(ws.account_id)
     .fetch_all(&mut *conn)
@@ -352,25 +345,25 @@ async fn today(
     .fetch_one(&mut *conn)
     .await?;
     let now = time::now();
-    let next = scheduled
-        .iter()
-        .find(|t| {
-            t.f.status != "done"
-                && t.f
-                    .scheduled_at
-                    .is_some_and(|at| at + TimeDelta::minutes(t.effective_duration(&ws)) > now)
-        })
+    let next = scheduled.iter().position(|t| {
+        t.f.status != "done"
+            && t.f
+                .scheduled_at
+                .is_some_and(|at| at + TimeDelta::minutes(t.effective_duration(&ws)) > now)
+    });
+    let scheduled = tasks::serialize(&mut conn, &ws, &scheduled).await?;
+    let due = tasks::serialize(&mut conn, &ws, &due).await?;
+    let overdue = tasks::serialize(&mut conn, &ws, &overdue).await?;
+    let next_task = next
+        .map(|i| &scheduled[i])
         .or(due.first())
-        .or(overdue.first());
-    let next_task = match next {
-        Some(task) => json!(tasks::serialize(&mut conn, &ws, std::slice::from_ref(task)).await?[0]),
-        None => Value::Null,
-    };
+        .or(overdue.first())
+        .map_or(Value::Null, |task| json!(task));
     Ok(Json(json!({
         "date": date.to_string(),
-        "scheduled": tasks::serialize(&mut conn, &ws, &scheduled).await?,
-        "due": tasks::serialize(&mut conn, &ws, &due).await?,
-        "overdue": tasks::serialize(&mut conn, &ws, &overdue).await?,
+        "scheduled": scheduled,
+        "due": due,
+        "overdue": overdue,
         "events": records::events(&mut conn, ws.zone, &events).await?,
         "routines": records::routines(&mut conn, ws.zone, &routine_rows).await?,
         "inbox_count": inbox_count,
@@ -379,20 +372,6 @@ async fn today(
 }
 
 const SEARCH_LIMIT: i64 = 20;
-
-/// `sanitize_sql_like`.
-fn like(query: &str) -> String {
-    let mut escaped = String::with_capacity(query.len() + 2);
-    escaped.push('%');
-    for ch in query.chars() {
-        if matches!(ch, '\\' | '%' | '_') {
-            escaped.push('\\');
-        }
-        escaped.push(ch);
-    }
-    escaped.push('%');
-    escaped
-}
 
 /// `GET /search?q=`: pages, tasks, projects and routines matching the
 /// text, each section empty for a family the token cannot read.
@@ -409,7 +388,7 @@ async fn search(
         })));
     }
     let ws = Ws::of(&ctx);
-    let pattern = like(query);
+    let pattern = format!("%{}%", like_escape(query));
     let mut conn = state.pool.acquire().await?;
     let mut pages = Vec::new();
     if can_read(&ctx, Some("notes")) {
@@ -462,7 +441,7 @@ async fn search(
     if can_read(&ctx, Some("routines")) {
         let rows = sqlx::query(&format!(
             "SELECT {} FROM routines WHERE account_id = $1 AND archived_at IS NULL AND name ILIKE $2",
-            records::ROUTINE_COLUMNS
+            routines::COLUMNS
         ))
         .bind(ws.account_id)
         .bind(&pattern)
@@ -524,7 +503,7 @@ async fn report(
                 "name": name,
                 "icon": icon,
                 "finished_at": finished.map(|at| time::json(at, ws.zone)),
-                "actual_seconds": records::seconds(started, finished.unwrap_or(now)),
+                "actual_seconds": routines::seconds(finished.unwrap_or(now), started),
             }))
         })
         .collect::<Result<Vec<_>, sqlx::Error>>()?;
@@ -563,6 +542,6 @@ mod tests {
 
     #[test]
     fn like_patterns_escape_wildcards() {
-        assert_eq!(like(r"50%_off\"), r"%50\%\_off\\%");
+        assert_eq!(like_escape(r"50%_off\"), r"50\%\_off\\");
     }
 }

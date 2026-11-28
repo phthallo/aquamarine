@@ -759,7 +759,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   createEffect(on(() => !!source()?.answers(), (kept) => { if (kept) ai.restore(); }, { defer: true }));
   createEffect(on(anyOn, (on) => { if (!on) { tracker.reset(); setOpen(null); } }, { defer: true }));
 
-  function moment(from: number, to: number, block: Block, caret: number | null, caretBlock: Block | null): Moment {
+  function moment(to: number, block: Block, caret: number | null, caretBlock: Block | null): Moment {
     if (block !== caretBlock || caret == null || caret < to) return "settle";
     return SENTENCE_END.test(block.text.slice(to - block.from, caret - block.from)) ? "settle" : "typing";
   }
@@ -796,7 +796,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const block = blockAt(v.from);
       const kind = localKind(v, block, frame.blocks, places);
       const p = kind === "task" && block ? Math.min(taskAt(frame.blocks, places[frame.blocks.indexOf(block)], block, v.from, v.to, !!(v.refs[0] as DateRef).time), v.confidence + 0.15) : v.confidence;
-      const at = block ? moment(v.from, v.to, block, caret, caretBlock) : "settle";
+      const at = block ? moment(v.to, block, caret, caretBlock) : "settle";
       // A day gone by is a record of what happened, not a plan.
       const day = v.kind === "date" ? (v.refs[0] as DateRef).date : null;
       const context = day && day < today ? 0 : contextOf(block);
@@ -886,7 +886,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       // Words already linked to a task or event are done, until the server
       // answers their new text.
       if ((kind === "task" || kind === "event") && linksRecord(item)) continue;
-      const at = moment(item.from, item.to, item.block, caret, caretBlock);
+      const at = moment(item.to, item.block, caret, caretBlock);
       const day = (sug.fields.starts_at || sug.fields.due_on || sug.fields.scheduled_at || "").slice(0, 10) || null;
       const same = kind === "task" || kind === "event" ? sameFor(s, item.block, item.from, item.to, day, sug.same_as ?? null) : null;
       const target: { to: SameTarget; p: number } | null = same ? { to: { record: same.record }, p: same.p } : named ? { to: { link: named }, p: sug.same_as!.p } : null;
@@ -1202,7 +1202,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const removed: Link = { kind: "text", markdown: "" };
     writing = true;
     try {
-      kept.forEach((k, i) => {
+      kept.forEach((_, i) => {
         const at = kept.length - 1 - i;
         const next = at + 1 < kept.length ? kept[at + 1].start : words.length;
         edit.link(from + kept[at].end, from + next, next === words.length ? removed : { kind: "text", markdown: " " });

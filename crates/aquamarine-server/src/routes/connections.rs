@@ -405,11 +405,7 @@ fn start_key() -> &'static [u8; 32] {
 fn start_mac(payload: &str) -> String {
     let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(start_key()).expect("any key length");
     mac.update(payload.as_bytes());
-    mac.finalize()
-        .into_bytes()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    auth::hex(&mac.finalize().into_bytes())
 }
 
 /// `OauthStart.token_for`: names the provider, workspace and user for ten

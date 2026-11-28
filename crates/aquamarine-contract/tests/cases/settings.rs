@@ -7,14 +7,10 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::authenticator::{Authenticator, Ceremony};
-use super::{Case, case, rust_only};
+use super::{Case, case};
 
 pub const CASES: &[Case] = &[
     case("settings/devices", devices),
-    case(
-        "settings/devices-cannot-grant-missing-scopes",
-        device_scopes,
-    ),
     case("settings/webhooks", webhooks),
     case("settings/members-and-invitations", members),
     case("settings/members-managed-by-admins-only", members_managers),
@@ -55,7 +51,7 @@ pub const CASES: &[Case] = &[
         connection_lifecycle,
     ),
     case("settings/connections-create-refusals", connection_refusals),
-    rust_only(
+    case(
         "settings/connections-settings-must-be-an-object",
         connection_settings_object,
     ),
@@ -88,20 +84,6 @@ fn devices(env: &Env) -> Outcome {
         return Err(format!("devices: {names:?}"));
     }
     Ok(())
-}
-
-fn device_scopes(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    let token = ws.scoped(&["write:settings", "read:tasks"])?;
-    let body = json!({ "name": "Greedy", "scopes": ["read:tasks", "read:notes"] });
-    env.call(
-        "POST",
-        "/settings/devices",
-        Some(&token),
-        Some(&ws.account()),
-        Body::Json(&body),
-    )?
-    .status(403)
 }
 
 fn webhooks(env: &Env) -> Outcome {

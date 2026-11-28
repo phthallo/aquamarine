@@ -3,8 +3,8 @@ use p256::SecretKey;
 use p256::elliptic_curve::Generate;
 use serde_json::Value;
 
-// Made by app/models/collection_crypto.rb, clients/app/test/make_crypto_vector.ts
-// and the desktop's Rust key core. Rails, vitest and src-tauri read the same files.
+// Made by the former Rails server, clients/app/test/make_crypto_vector.ts and
+// the desktop's Rust key core. vitest and src-tauri read the same files.
 const SHARED: &str = include_str!("fixtures/collection_crypto_vectors.json");
 const RUBY: &str = include_str!("../../../clients/app/src-tauri/src/keys/ruby_vectors.json");
 
@@ -21,8 +21,7 @@ fn version(vector: &Value) -> u32 {
 }
 
 // A token's private key, the collection key granted to it and a record
-// sealed with that key, as test/models/collection_crypto_test.rb and
-// clients/app/test/collection_crypto.test.ts open them.
+// sealed with that key, as clients/app/test/collection_crypto.test.ts opens them.
 fn opens_token_grant_and_record(v: &Value) {
     let public_key = field(v, "public_key");
     let secret = crypto::decode(&field(v, "secret")).unwrap();
@@ -99,8 +98,7 @@ fn reads_what_the_server_side_crypto_wrote() {
     assert_eq!(crypto::encode(token_key.as_ref()), ruby("token_key"));
 }
 
-// test/models/collection_crypto_test.rb verifies this signature. ECDSA here
-// is deterministic (RFC 6979), so the bytes must not change.
+// ECDSA here is deterministic (RFC 6979), so the bytes must not change.
 #[test]
 fn signs_a_grant_the_way_the_server_verifies_it() {
     let shared = vectors(SHARED);
@@ -166,58 +164,10 @@ fn a_sealed_value_opens_only_for_its_holder_and_only_untouched() {
     );
 }
 
+// The server stores private keys as these bytes and the other clients read them.
 #[test]
-fn a_recovery_code_rebuilds_the_same_keys() {
-    let code = crypto::recovery_code();
-    let (secret, check) = crypto::recovery_keys(&code).unwrap();
-    let retyped = code.to_lowercase().replace('-', " ").replace('0', "o");
-    let (again, check_again) = crypto::recovery_keys(&retyped).unwrap();
-    assert_eq!(
-        crypto::public_key_of(&secret),
-        crypto::public_key_of(&again)
-    );
-
-    let mac = crypto::hmac(check.as_ref(), "identity-key|me|1");
-    assert!(crypto::hmac_matches(
-        check_again.as_ref(),
-        "identity-key|me|1",
-        &mac
-    ));
-    assert!(!crypto::hmac_matches(
-        check.as_ref(),
-        "identity-key|me|2",
-        &mac
-    ));
-
-    let short = crypto::recovery_keys("ABCD-EFGH");
-    assert_eq!(short.unwrap_err(), Error::RecoveryCodeLength);
-}
-
-// Written by this crate on p256 0.13. A recovery code made before a RustCrypto
-// upgrade must rebuild the same key after it, and private keys must encode
-// to the bytes the server and the other clients read.
-const P256_0_13: &str = include_str!("p256_0_13_vectors.json");
-
-#[test]
-fn recovery_keys_and_pkcs8_match_p256_0_13() {
-    let old = vectors(P256_0_13);
-    let (ruby, old) = (vectors(RUBY), |name: &str| field(&old, name));
-
-    let (recovery, check) = crypto::recovery_keys(&old("recovery_code")).unwrap();
-    assert_eq!(crypto::public_key_of(&recovery), old("recovery_public_key"));
-    assert!(crypto::hmac_matches(
-        check.as_ref(),
-        &old("recovery_check_message"),
-        &old("recovery_check_mac")
-    ));
-
-    let pkcs8 = crypto::decode(&field(&ruby, "holder_pkcs8")).unwrap();
+fn pkcs8_encodes_to_the_bytes_it_was_read_from() {
+    let pkcs8 = crypto::decode(&field(&vectors(RUBY), "holder_pkcs8")).unwrap();
     let holder = crypto::from_pkcs8(&pkcs8).unwrap();
     assert_eq!(&crypto::pkcs8(&holder)[..], &pkcs8[..]);
-}
-
-// clients/app/test/account_keys.test.ts checks the same value.
-#[test]
-fn digits_match_the_web_app() {
-    assert_eq!(crypto::digits(&["pair", "a", "b"], 2), "72045 75211");
 }

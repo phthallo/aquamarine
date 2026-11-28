@@ -363,18 +363,10 @@ impl Browser {
         first(header::ACCEPT).as_deref() == Some("application/json")
     }
 
-    fn bearer(&self) -> bool {
-        self.headers
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
-            .is_some_and(|t| !t.is_empty())
-    }
-
     /// `request_authentication` for a request with no session: 401 for an
     /// API-style request, else back to the sign-in page, remembering a GET.
     pub fn request_authentication(&mut self) -> Response {
-        if self.wants_json() || self.bearer() {
+        if self.wants_json() || auth::bearer_token(&self.headers).is_some() {
             return ApiError::unauthenticated().into_response();
         }
         if self.method == Method::GET {

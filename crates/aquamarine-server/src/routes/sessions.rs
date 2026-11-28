@@ -1,7 +1,7 @@
 //! `/session` (`Api::V1::SessionsController`): native clients sign in with
 //! an emailed code, GitHub's device flow or GitHub in the system browser,
-//! and get a device token. `MagicLinkMailer.sign_in`, which Rails sends for
-//! `POST /session/code`, is not ported yet (see docs/server-routes.md).
+//! and get a device token.
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use aquamarine_core::api::AccountRef;
@@ -68,11 +68,13 @@ fn limited(state: &AppState, visitor: &Visitor, limit: Limit) -> Option<Response
 
 /// `URI::MailTo::EMAIL_REGEXP`.
 pub(crate) fn valid_email(email: &str) -> bool {
-    Regex::new(
-        r"^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$",
-    )
-    .expect("a valid pattern")
-    .is_match(email)
+    static PATTERN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$",
+        )
+        .expect("a valid pattern")
+    });
+    PATTERN.is_match(email)
 }
 
 /// `Identity`'s `normalizes :email_address`.
@@ -221,7 +223,7 @@ pub(crate) async fn redeem_magic_link(
          WHERE identities.email_address = $1 AND magic_links.used_at IS NULL \
          AND magic_links.expires_at > $2 FOR UPDATE OF magic_links",
     )
-    .bind(params::strip(email).to_lowercase())
+    .bind(normalize_email(email))
     .bind(now)
     .fetch_all(&mut *conn)
     .await?;
@@ -701,6 +703,9 @@ pub(crate) mod github {
 
     use serde_json::{Map, Value};
 
+    use super::params::present;
+    use crate::integrations::truthy;
+
     pub const NOT_SET_UP: &str = "GitHub sign-in is not set up on this server.";
     const SCOPE: &str = "read:user user:email";
     const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
@@ -832,15 +837,6 @@ pub(crate) mod github {
                 .map(super::params::to_s),
             email,
         })
-    }
-
-    fn present(value: &Value) -> bool {
-        super::params::present(value)
-    }
-
-    /// Ruby truthiness: anything but nil and false.
-    fn truthy(value: Option<&Value>) -> bool {
-        !matches!(value, None | Some(Value::Null) | Some(Value::Bool(false)))
     }
 
     fn failure(body: &Map<String, Value>) -> String {

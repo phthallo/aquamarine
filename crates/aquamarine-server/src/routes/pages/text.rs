@@ -70,7 +70,7 @@ pub fn without_frontmatter(body: &str) -> &str {
 }
 
 /// `Page#inline_tag_names`: `#tag` outside code, after the frontmatter.
-pub fn inline_tag_names(body: &str) -> Vec<String> {
+fn inline_tag_names(body: &str) -> Vec<String> {
     let after = match FRONTMATTER.find(body) {
         Some(m) => &body[m.end()..],
         None => body,

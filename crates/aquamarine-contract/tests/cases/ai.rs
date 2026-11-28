@@ -5,7 +5,7 @@ use aquamarine_contract::{Body, Env, Outcome, Workspace};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{Case, case, rust_only};
+use super::{Case, case};
 
 pub const CASES: &[Case] = &[
     case("ai/settings", settings),
@@ -29,38 +29,36 @@ pub const CASES: &[Case] = &[
     case("ai/extension-record-undo", extension_record_undo),
     case("ai/orphan-action-refused", orphan_action_refused),
     case("ai/ask-refusals", ask_refusals),
-    // Rails' test adapter never runs the job that calls the model.
-    rust_only("ai/proposed-actions-listed", proposed_listed),
-    rust_only("ai/action-batch", action_batch),
-    rust_only("ai/action-edit", action_edit),
-    rust_only("ai/run-against-a-local-model", run_against_local_model),
-    rust_only("ai/publish-is-proposed", publish_is_proposed),
-    rust_only("ai/answer-blocks", answer_blocks),
-    rust_only("ai/capture-tasks-link-their-entry", capture_links_entry),
-    rust_only("ai/instructions-and-memory", instructions_and_memory),
-    rust_only(
+    case("ai/proposed-actions-listed", proposed_listed),
+    case("ai/action-batch", action_batch),
+    case("ai/action-edit", action_edit),
+    case("ai/run-against-a-local-model", run_against_local_model),
+    case("ai/publish-is-proposed", publish_is_proposed),
+    case("ai/answer-blocks", answer_blocks),
+    case("ai/capture-tasks-link-their-entry", capture_links_entry),
+    case("ai/instructions-and-memory", instructions_and_memory),
+    case(
         "ai/find-tools-loads-other-services",
         find_tools_loads_other_services,
     ),
-    // Rails has no suggestions route.
-    rust_only("ai/suggestions-from-a-local-model", suggestions),
-    rust_only("ai/suggestion-refusals", suggestion_refusals),
-    rust_only(
+    case("ai/suggestions-from-a-local-model", suggestions),
+    case("ai/suggestion-refusals", suggestion_refusals),
+    case(
         "ai/suggestions-labelled-by-decision-model",
         suggestions_by_decision_model,
     ),
-    rust_only(
+    case(
         "ai/suggestions-without-decision-model",
         suggestions_without_decision_model,
     ),
-    rust_only(
+    case(
         "ai/suggestions-labelled-by-clef-without-key",
         suggestions_by_clef,
     ),
-    rust_only("ai/decision-model-refusals", decision_model_refusals),
-    rust_only("ai/suggestion-references", suggestion_references),
-    rust_only("ai/suggestions-in-prose", suggestions_in_prose),
-    rust_only(
+    case("ai/decision-model-refusals", decision_model_refusals),
+    case("ai/suggestion-references", suggestion_references),
+    case("ai/suggestions-in-prose", suggestions_in_prose),
+    case(
         "ai/suggestions-of-collection-entries",
         suggestions_of_collection_entries,
     ),

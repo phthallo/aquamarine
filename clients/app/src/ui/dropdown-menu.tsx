@@ -8,7 +8,6 @@ import { cn } from "~/lib/utils"
 import { MenuDeferProvider, createMenuDefer, useMenuDefer } from "~/ui/menu-defer"
 
 const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger
-const DropdownMenuPortal = DropdownMenuPrimitive.Portal
 const DropdownMenuSub = DropdownMenuPrimitive.Sub
 const DropdownMenuGroup = DropdownMenuPrimitive.Group
 const DropdownMenuRadioGroup = DropdownMenuPrimitive.RadioGroup
@@ -69,16 +68,6 @@ const DropdownMenuItem = <T extends ValidComponent = "div">(
 const DropdownMenuShortcut: Component<ComponentProps<"span">> = (props) => {
   const [, rest] = splitProps(props, ["class"])
   return <span class={cn("ml-auto text-xs tracking-widest opacity-60", props.class)} {...rest} />
-}
-
-const DropdownMenuLabel: Component<ComponentProps<"div"> & { inset?: boolean }> = (props) => {
-  const [, rest] = splitProps(props, ["class", "inset"])
-  return (
-    <div
-      class={cn("px-2 py-1.5 text-sm font-semibold", props.inset && "pl-8", props.class)}
-      {...rest}
-    />
-  )
 }
 
 type DropdownMenuSeparatorProps<T extends ValidComponent = "hr"> =
@@ -251,11 +240,9 @@ const DropdownMenuRadioItem = <T extends ValidComponent = "div">(
 export {
   DropdownMenu,
   DropdownMenuTrigger,
-  DropdownMenuPortal,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuShortcut,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubTrigger,

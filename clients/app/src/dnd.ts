@@ -49,12 +49,6 @@ let drag: Drag | null = null;
 // after pointerup must not open or activate it.
 let swallow: Element | null = null;
 
-export function dragPayload() {
-  return drag?.payload || null;
-}
-
-// Attributes for an element that starts a drag of `payload` (a record or
-// a function returning one) when the pointer moves while pressed on it.
 // The record an element stands for, as the AI bar reads it from a selection.
 function refOf(p: Payload) {
   if (p.type === "task" && p.task_id) return `task:${p.task_id}`;
@@ -63,6 +57,8 @@ function refOf(p: Payload) {
   return undefined;
 }
 
+// Attributes for an element that starts a drag of `payload` (a record or
+// a function returning one) when the pointer moves while pressed on it.
 export function draggable(payload: Payload | (() => Payload), label: string | (() => string)) {
   return {
     get "data-ref"() { return refOf(typeof payload === "function" ? payload() : payload); },

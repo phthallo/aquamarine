@@ -4,8 +4,6 @@
 //! `DELETE /settings/connections/:provider` runs. Requests go to fixed
 //! provider hosts as `Integrations.http` sends them: a form body, 5 second
 //! connect and 15 second overall timeouts, no redirects followed.
-use std::time::Duration;
-
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Map, Value, json};
@@ -14,7 +12,8 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use super::super::connections::{self, Credentials, credentials};
-use crate::{ApiError, encryption, outbound, params, time};
+use crate::integrations::{self, Body, truthy};
+use crate::{ApiError, encryption, params, time};
 
 const GOOGLE_AUTHORIZE: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN: &str = "https://oauth2.googleapis.com/token";
@@ -155,53 +154,24 @@ struct Answer {
     body: Map<String, Value>,
 }
 
-/// Posts `form` to a provider. The error is dropped unread, since ureq's
-/// text can quote the request.
+/// Posts `form` to a provider.
 async fn post(
     url: &'static str,
     form: Vec<(&'static str, String)>,
     bearer: Option<String>,
 ) -> Result<Answer, Failure> {
-    let answer = tokio::task::spawn_blocking(move || {
-        let config = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .max_redirects_will_error(false)
-            .proxy(None)
-            .timeout_connect(Some(Duration::from_secs(5)))
-            .timeout_global(Some(Duration::from_secs(15)))
-            .build();
-        let agent = outbound::agent(url, config).ok()?;
-        let mut request = agent.post(url);
-        if let Some(token) = bearer {
-            request = request.header("Authorization", &format!("Bearer {token}"));
-        }
-        let mut response = request
-            .send_form(form.iter().map(|(k, v)| (*k, v.as_str())))
-            .ok()?;
-        let status = response.status().as_u16();
-        let json = response
-            .headers()
-            .get("content-type")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split(';').next())
-            .is_some_and(|mime| mime.trim().ends_with("json"));
-        let text = response.body_mut().read_to_string().ok()?;
-        let body = match serde_json::from_str(&text) {
-            Ok(Value::Object(map)) if json => map,
-            _ => Map::new(),
-        };
-        Some(Answer { status, body })
+    let form = form.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
+    let answer = integrations::request("POST", url.into(), bearer, Body::Form(form), "")
+        .await
+        .map_err(|_| Failure::Unreachable)?;
+    let body = match answer.body {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    };
+    Ok(Answer {
+        status: answer.status,
+        body,
     })
-    .await
-    .ok()
-    .flatten();
-    answer.ok_or(Failure::Unreachable)
-}
-
-/// Ruby truthiness.
-fn truthy(value: Option<&Value>) -> bool {
-    !matches!(value, None | Some(Value::Null) | Some(Value::Bool(false)))
 }
 
 /// `Integer#to_i` or `String#to_i` for `expires_in`; `None` where Rails

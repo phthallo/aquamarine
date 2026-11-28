@@ -1,4 +1,5 @@
-//! What a published note shows, ported from `app/models/publication.rb`.
+//! What a published note shows, ported from the former Rails server's
+//! `Publication` model, whose names the docs below give.
 //! The titles of notes a visitor cannot open never reach the output: such a
 //! link shows only its text, which for an aliased link is the alias.
 //!
@@ -44,7 +45,7 @@ pub fn without_column_markers(text: &str) -> String {
 /// text (`Publication#view_body`). Kept code is left as written.
 pub fn view(snapshot: &str, resolve: impl Fn(&WikiLink) -> Target) -> String {
     let body = &snapshot[scan::frontmatter_len(snapshot).unwrap_or(0)..];
-    let (text, tokens) = settle(
+    let (text, tokens, _) = settle(
         super::without_token_chars(body),
         false,
         Settle::WikilinksAndReferences,

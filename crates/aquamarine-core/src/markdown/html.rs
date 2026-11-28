@@ -5,8 +5,7 @@ use comrak::nodes::{AstNode, NodeValue};
 use comrak::{Arena, create_formatter, parse_document};
 
 use super::{
-    Kept, Settle, Token, WikiLink, code_ranges, columns, options, replace_tokens, scan, settle,
-    token_at,
+    Kept, Settle, Token, WikiLink, columns, options, replace_tokens, scan, settle, token_at,
 };
 
 /// How one wikilink is drawn.
@@ -41,22 +40,28 @@ impl Default for RenderOptions<'_> {
 /// data image is shown as its text.
 pub fn render_html(source: &str, opts: &RenderOptions<'_>) -> String {
     let body = &source[scan::frontmatter_len(source).unwrap_or(0)..];
-    let body = super::without_token_chars(body).replace(columns::MARK, "\u{fffd}");
-    let (marked, marks) = columns::mark_columns(&body);
-    if !marks.is_empty()
-        && let Some(html) = columns::columns_html(&render_body(marked, opts), &marks)
-    {
+    let body: String = body
+        .chars()
+        .map(|c| {
+            if super::is_token_char(c) || c == columns::MARK {
+                '\u{fffd}'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let Some((marked, marks)) = columns::mark_columns(&body) else {
+        return render_body(body, opts);
+    };
+    if let Some(html) = columns::columns_html(&render_body(marked, opts), &marks) {
         return html;
     }
-    if !marks.is_empty() {
-        return render_body(columns::without_markers(&body), opts);
-    }
-    render_body(body, opts)
+    render_body(columns::without_markers(&body), opts)
 }
 
 fn render_body(body: String, opts: &RenderOptions<'_>) -> String {
-    let (text, tokens) = settle(body, false, Settle::Wikilinks, Kept::AllCode);
-    let text = with_marks(&text);
+    let (text, tokens, code) = settle(body, false, Settle::Wikilinks, Kept::AllCode);
+    let text = with_marks(&text, &code);
 
     let links: Vec<String> = tokens.iter().map(|t| token_html(t, opts)).collect();
     let plain: Vec<String> = tokens.iter().map(|t| t.text().to_string()).collect();
@@ -73,10 +78,9 @@ fn render_body(body: String, opts: &RenderOptions<'_>) -> String {
 }
 
 /// `==text==` outside code as `<mark>text</mark>`, as the client wrote it
-/// before parsing.
-fn with_marks(text: &str) -> String {
-    let code = code_ranges(text, false, Kept::AllCode);
-    let found = scan::scan(text, &code, |s, _| {
+/// before parsing. `code` is all code in `text`.
+fn with_marks(text: &str, code: &[std::ops::Range<usize>]) -> String {
+    let found = scan::scan(text, code, |s, _| {
         scan::highlight_at(s).map(|len| (len, ()))
     });
     let mut out = String::with_capacity(text.len());

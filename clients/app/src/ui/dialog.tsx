@@ -1,4 +1,4 @@
-import type { Component, ComponentProps, JSX, ValidComponent } from "solid-js"
+import type { Component, JSX, ValidComponent } from "solid-js"
 import { Show, splitProps } from "solid-js"
 
 import * as DialogPrimitive from "@kobalte/core/dialog"
@@ -7,7 +7,6 @@ import type { PolymorphicProps } from "@kobalte/core/polymorphic"
 import { cn } from "~/lib/utils"
 
 const Dialog = DialogPrimitive.Root
-const DialogTrigger = DialogPrimitive.Trigger
 
 const DialogPortal: Component<DialogPrimitive.DialogPortalProps> = (props) => {
   const [, rest] = splitProps(props, ["children"])
@@ -109,23 +108,6 @@ const DialogContent = <T extends ValidComponent = "div">(
   )
 }
 
-const DialogHeader: Component<ComponentProps<"div">> = (props) => {
-  const [, rest] = splitProps(props, ["class"])
-  return (
-    <div class={cn("flex flex-col space-y-1.5 text-center sm:text-left", props.class)} {...rest} />
-  )
-}
-
-const DialogFooter: Component<ComponentProps<"div">> = (props) => {
-  const [, rest] = splitProps(props, ["class"])
-  return (
-    <div
-      class={cn("flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2", props.class)}
-      {...rest}
-    />
-  )
-}
-
 type DialogTitleProps<T extends ValidComponent = "h2"> = DialogPrimitive.DialogTitleProps<T> & {
   class?: string | undefined
 }
@@ -161,10 +143,7 @@ const DialogDescription = <T extends ValidComponent = "p">(
 
 export {
   Dialog,
-  DialogTrigger,
   DialogContent,
-  DialogHeader,
-  DialogFooter,
   DialogTitle,
   DialogDescription
 }

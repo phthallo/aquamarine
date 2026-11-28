@@ -2,8 +2,7 @@
 //! sets it up: the key is PBKDF2-HMAC-SHA256 of `SECRET_KEY_BASE` with the
 //! purpose as salt (1000 rounds, 64 bytes), and a message is
 //! `base64(json)--hex(HMAC-SHA1)`, where the JSON is
-//! `{"_rails":{"data":...,"exp":...}}`. With the same `SECRET_KEY_BASE`
-//! the two servers read each other's messages.
+//! `{"_rails":{"data":...,"exp":...}}`.
 //!
 //! `SECRET_KEY_BASE` is the one secret every signed message and cookie is
 //! keyed from, so they survive a restart.
@@ -141,9 +140,7 @@ impl Verifier {
             return None;
         }
         let message: Value = serde_json::from_slice(&STANDARD.decode(encoded).ok()?).ok()?;
-        let Some(envelope) = message.get("_rails") else {
-            return purpose.is_none().then_some(message);
-        };
+        let envelope = message.get("_rails")?;
         let same_purpose = match (envelope.get("pur").filter(|p| !p.is_null()), purpose) {
             (None, None) => true,
             (Some(sent), Some(wanted)) => sent.as_str() == Some(wanted),

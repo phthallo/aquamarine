@@ -16,29 +16,24 @@
 //! - A highlight is `==text==` on one line, outside code.
 
 mod columns;
-mod frontmatter;
 mod html;
 pub mod publish;
 mod scan;
 
 use std::ops::Range;
 
-use comrak::nodes::{AstNode, NodeValue, Sourcepos};
+use comrak::nodes::{NodeValue, Sourcepos};
 use comrak::{Arena, Options, parse_document};
 
-pub use frontmatter::Frontmatter;
 pub use html::{LinkView, RenderOptions, render_html};
 
-/// A parsed note. Ranges are byte offsets into [`Document::source`].
+/// Where a note's code, comments and wikilinks are. Ranges are byte offsets
+/// into the parsed text.
 #[derive(Debug, Clone)]
 pub struct Document {
-    source: String,
-    frontmatter: Option<Frontmatter>,
     code: Vec<Range<usize>>,
     comments: Vec<Range<usize>>,
     wikilinks: Vec<WikiLink>,
-    markdown_links: Vec<MarkdownLink>,
-    highlights: Vec<Range<usize>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,10 +44,6 @@ pub struct WikiLink {
     pub embed: bool,
     /// The note title, with surrounding whitespace removed.
     pub title: String,
-    /// Where the title is written, without surrounding whitespace.
-    pub title_range: Range<usize>,
-    /// The text after `#`, as written.
-    pub heading: Option<String>,
     /// The text after `|`, as written.
     pub alias: Option<String>,
 }
@@ -73,45 +64,21 @@ impl WikiLink {
     }
 
     fn from_raw(text: &str, at: usize, raw: &scan::RawWikiLink) -> WikiLink {
-        let title_raw = &text[at + raw.title.start..at + raw.title.end];
-        let title = scan::strip(title_raw);
-        let lead = title_raw.len() - title_raw.trim_start_matches(scan::is_ruby_space).len();
-        let title_start = at + raw.title.start + lead;
-        let part = |r: &Option<Range<usize>>| {
-            r.as_ref()
-                .map(|r| text[at + r.start..at + r.end].to_string())
-        };
         WikiLink {
             range: at..at + raw.len,
             embed: raw.embed,
-            title: title.to_string(),
-            title_range: title_start..title_start + title.len(),
-            heading: part(&raw.heading),
-            alias: part(&raw.alias),
+            title: scan::strip(&text[at + raw.title.start..at + raw.title.end]).to_string(),
+            alias: raw
+                .alias
+                .as_ref()
+                .map(|r| text[at + r.start..at + r.end].to_string()),
         }
     }
-}
-
-/// A CommonMark link, image or autolink.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MarkdownLink {
-    pub range: Range<usize>,
-    pub image: bool,
-    pub url: String,
-    pub title: String,
-}
-
-/// An outgoing link, in the order written.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Link<'d> {
-    Wiki(&'d WikiLink),
-    Markdown(&'d MarkdownLink),
 }
 
 /// Parses a note. Never fails: any text is a note.
 pub fn parse(source: &str) -> Document {
     let fm_len = scan::frontmatter_len(source).unwrap_or(0);
-    let body = &source[fm_len..];
     let code = code_ranges(source, true, Kept::AllCode);
     // Frontmatter is YAML, so `%%` there opens no comment.
     let not_comment = scan::merge(
@@ -123,72 +90,14 @@ pub fn parse(source: &str) -> Document {
     let comments = comments_outside(source, &not_comment);
     let hidden = scan::merge(code.iter().chain(&comments).cloned().collect());
     let wikilinks = wikilinks_outside(source, &hidden);
-
-    let mut taken = hidden.clone();
-    taken.extend(wikilinks.iter().map(|l| l.range.clone()));
-    let taken = scan::merge(taken);
-    let highlights = scan::scan(body, &shift(&taken, fm_len, body.len()), |s, _| {
-        scan::highlight_at(s).map(|len| (len, ()))
-    })
-    .into_iter()
-    .map(|(r, ())| r.start + fm_len..r.end + fm_len)
-    .filter(|r| !overlaps(&code, r))
-    .collect();
-
-    let arena = Arena::new();
-    let root = parse_document(&arena, body, &options());
-    let lines = LineStarts::new(body);
-    let mut markdown_links = Vec::new();
-    for node in root.descendants() {
-        let data = node.data();
-        let (image, link) = match &data.value {
-            NodeValue::Link(l) => (false, l),
-            NodeValue::Image(l) => (true, l),
-            _ => continue,
-        };
-        let range = lines.range(data.sourcepos);
-        let range = range.start + fm_len..range.end + fm_len;
-        if inside(&taken, range.start) {
-            continue;
-        }
-        markdown_links.push(MarkdownLink {
-            range,
-            image,
-            url: link.url.clone(),
-            title: link.title.clone(),
-        });
-    }
-
     Document {
-        source: source.to_string(),
-        frontmatter: (fm_len > 0).then(|| Frontmatter::new(&source[..fm_len])),
         code,
         comments,
         wikilinks,
-        markdown_links,
-        highlights,
     }
 }
 
 impl Document {
-    pub fn source(&self) -> &str {
-        &self.source
-    }
-
-    pub fn frontmatter(&self) -> Option<&Frontmatter> {
-        self.frontmatter.as_ref()
-    }
-
-    /// The text after the frontmatter.
-    pub fn body(&self) -> &str {
-        &self.source[self.body_offset()..]
-    }
-
-    /// Where the body starts in the source.
-    pub fn body_offset(&self) -> usize {
-        self.frontmatter.as_ref().map_or(0, |f| f.raw.len())
-    }
-
     /// Code spans and code blocks.
     pub fn code(&self) -> &[Range<usize>] {
         &self.code
@@ -199,96 +108,11 @@ impl Document {
         &self.comments
     }
 
-    /// Highlights, `==` included.
-    pub fn highlights(&self) -> &[Range<usize>] {
-        &self.highlights
-    }
-
     /// Wikilinks outside code and comments, frontmatter included.
     pub fn wikilinks(&self) -> &[WikiLink] {
         &self.wikilinks
     }
-
-    /// Links and images in the body, outside comments and wikilinks.
-    pub fn markdown_links(&self) -> &[MarkdownLink] {
-        &self.markdown_links
-    }
-
-    /// Every link, in source order.
-    pub fn outgoing_links(&self) -> Vec<Link<'_>> {
-        let mut out: Vec<Link<'_>> = self.wikilinks.iter().map(Link::Wiki).collect();
-        out.extend(self.markdown_links.iter().map(Link::Markdown));
-        out.sort_by_key(|l| match l {
-            Link::Wiki(w) => w.range.start,
-            Link::Markdown(m) => m.range.start,
-        });
-        out
-    }
-
-    /// The titles the wikilinks point at, lower case, each once, in the
-    /// order first linked.
-    pub fn link_targets(&self) -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        for key in self.wikilinks.iter().map(WikiLink::key) {
-            if !out.contains(&key) {
-                out.push(key);
-            }
-        }
-        out
-    }
-
-    /// Runs `f` on comrak's tree of the body. Its source positions are
-    /// relative to [`Document::body`]; the Obsidian syntax is in the
-    /// ranges above, not in the tree.
-    pub fn with_ast<R>(&self, f: impl for<'a> FnOnce(&'a AstNode<'a>) -> R) -> R {
-        let arena = Arena::new();
-        f(parse_document(&arena, self.body(), &options()))
-    }
 }
-
-/// Rewrites the wikilinks to `old_title` so they point at `new_title`,
-/// keeping their heading, alias and embed mark. Titles match without regard
-/// to case. Returns `None` when nothing links to `old_title`.
-pub fn rename_links(
-    source: &str,
-    old_title: &str,
-    new_title: &str,
-) -> Result<Option<String>, RenameError> {
-    let new_title = scan::strip(new_title);
-    if new_title.is_empty() || new_title.contains([']', '|', '#']) {
-        return Err(RenameError::NotLinkable);
-    }
-    let old = scan::strip(old_title).to_lowercase();
-    let doc = parse(source);
-    let hits: Vec<&WikiLink> = doc.wikilinks.iter().filter(|l| l.key() == old).collect();
-    if hits.is_empty() {
-        return Ok(None);
-    }
-    let mut out = String::with_capacity(source.len());
-    let mut at = 0;
-    for link in hits {
-        out.push_str(&source[at..link.title_range.start]);
-        out.push_str(new_title);
-        at = link.title_range.end;
-    }
-    out.push_str(&source[at..]);
-    Ok(Some(out))
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RenameError {
-    /// The new title is blank or holds `]`, `|` or `#`, which end a wikilink
-    /// title.
-    NotLinkable,
-}
-
-impl std::fmt::Display for RenameError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("a title linked to with [[...]] cannot be blank or contain ], | or #")
-    }
-}
-
-impl std::error::Error for RenameError {}
 
 pub(crate) fn options() -> Options<'static> {
     let mut o = Options::default();
@@ -316,9 +140,16 @@ pub(crate) enum Kept {
 /// Code spans and blocks of a note, or of a body when `frontmatter` is
 /// false. Frontmatter holds no code.
 pub(crate) fn code_ranges(text: &str, frontmatter: bool, kept: Kept) -> Vec<Range<usize>> {
-    if kept == Kept::Published && text.split('\n').any(opens_raw_html_block) {
-        return Vec::new();
+    match kept {
+        Kept::AllCode => code_sets(text, frontmatter).0,
+        Kept::Published if opens_raw_html(text) => Vec::new(),
+        Kept::Published => code_sets(text, frontmatter).1,
     }
+}
+
+/// All code, and the fenced blocks publishing keeps when the note opens no
+/// raw HTML block, from one parse.
+fn code_sets(text: &str, frontmatter: bool) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
     let fm_len = if frontmatter {
         scan::frontmatter_len(text).unwrap_or(0)
     } else {
@@ -328,20 +159,19 @@ pub(crate) fn code_ranges(text: &str, frontmatter: bool, kept: Kept) -> Vec<Rang
     let arena = Arena::new();
     let root = parse_document(&arena, body, &options());
     let lines = LineStarts::new(body);
-    let mut out = Vec::new();
+    let (mut all, mut published) = (Vec::new(), Vec::new());
     for node in root.descendants() {
         let data = node.data();
-        let range = match &data.value {
-            NodeValue::CodeBlock(_) if kept == Kept::AllCode => lines.range(data.sourcepos),
-            NodeValue::CodeBlock(block) if block.fenced => {
+        let r = match &data.value {
+            NodeValue::CodeBlock(block) => {
                 let r = lines.range(data.sourcepos);
                 let at = r.start + fm_len;
-                if !(at == 0 || text[..at].ends_with("\n\n")) {
-                    continue;
+                if block.fenced && (at == 0 || text[..at].ends_with("\n\n")) {
+                    published.push(at..r.end + fm_len);
                 }
                 r
             }
-            NodeValue::Code(_) if kept == Kept::AllCode => {
+            NodeValue::Code(_) => {
                 let r = lines.range(data.sourcepos);
                 // Inline positions are not always exact. A span that does not
                 // start and end on a backtick is left out, so the text it
@@ -354,9 +184,13 @@ pub(crate) fn code_ranges(text: &str, frontmatter: bool, kept: Kept) -> Vec<Rang
             }
             _ => continue,
         };
-        out.push(range.start + fm_len..range.end + fm_len);
+        all.push(r.start + fm_len..r.end + fm_len);
     }
-    scan::merge(out)
+    (scan::merge(all), scan::merge(published))
+}
+
+fn opens_raw_html(text: &str) -> bool {
+    text.split('\n').any(opens_raw_html_block)
 }
 
 /// `^ {0,3}(?:<(?:pre|script|style|textarea)\b|<[?!])` with `i`
@@ -472,34 +306,44 @@ pub(crate) fn replace_tokens(s: &str, mut with: impl FnMut(usize) -> String) -> 
 /// well: a `%%` in a code span pairs differently when the span is not kept,
 /// and text the writer sees hidden must not be published. The marker lines
 /// of column layouts stay, without their tokens other than widths.
+///
+/// Also answers the kept code of the settled text.
 pub(crate) fn settle(
     mut text: String,
     frontmatter: bool,
     mode: Settle,
     kept: Kept,
-) -> (String, Vec<Token>) {
+) -> (String, Vec<Token>, Vec<Range<usize>>) {
     let mut tokens = Vec::new();
     loop {
-        let code = code_ranges(&text, frontmatter, kept);
-        let mut comments = comments_outside(&text, &code);
-        if kept == Kept::Published {
-            comments.extend(comments_outside(
-                &text,
-                &code_ranges(&text, frontmatter, Kept::AllCode),
-            ));
-            comments = scan::merge(comments);
-            // A published note keeps its column layouts.
-            comments = comments
-                .into_iter()
-                .flat_map(|c| columns::published_marker(&text, &c).unwrap_or_else(|| vec![c]))
-                .collect();
-        }
+        let (all_code, published_code) = code_sets(&text, frontmatter);
+        let (code, comments) = match kept {
+            Kept::AllCode => {
+                let comments = comments_outside(&text, &all_code);
+                (all_code, comments)
+            }
+            Kept::Published => {
+                let code = if opens_raw_html(&text) {
+                    Vec::new()
+                } else {
+                    published_code
+                };
+                let mut comments = comments_outside(&text, &code);
+                comments.extend(comments_outside(&text, &all_code));
+                // A published note keeps its column layouts.
+                let comments = scan::merge(comments)
+                    .into_iter()
+                    .flat_map(|c| columns::published_marker(&text, &c).unwrap_or_else(|| vec![c]))
+                    .collect();
+                (code, comments)
+            }
+        };
         if !comments.is_empty() {
             text = scan::remove(&text, &comments);
             continue;
         }
         if mode == Settle::Comments {
-            return (text, tokens);
+            return (text, tokens, code);
         }
         let mut misses = scan::Misses::default();
         let found = scan::scan(&text, &code, |s, at| {
@@ -513,7 +357,7 @@ pub(crate) fn settle(
                 .map(|raw| (raw.len, Token::Wiki(WikiLink::from_raw(&text, at, &raw))))
         });
         if found.is_empty() {
-            return (text, tokens);
+            return (text, tokens, code);
         }
         let mut out = String::with_capacity(text.len());
         let mut at = 0;
@@ -573,23 +417,6 @@ pub(crate) fn wikilinks_outside(text: &str, skip: &[Range<usize>]) -> Vec<WikiLi
     .into_iter()
     .map(|(_, link)| link)
     .collect()
-}
-
-fn inside(ranges: &[Range<usize>], at: usize) -> bool {
-    ranges.iter().any(|r| r.contains(&at))
-}
-
-fn overlaps(ranges: &[Range<usize>], r: &Range<usize>) -> bool {
-    ranges.iter().any(|c| c.start < r.end && r.start < c.end)
-}
-
-/// `ranges` moved back by `by` and cut to `0..len`.
-fn shift(ranges: &[Range<usize>], by: usize, len: usize) -> Vec<Range<usize>> {
-    ranges
-        .iter()
-        .filter(|r| r.end > by)
-        .map(|r| r.start.saturating_sub(by)..(r.end - by).min(len))
-        .collect()
 }
 
 struct LineStarts<'t> {

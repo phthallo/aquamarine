@@ -12,7 +12,6 @@ base64 = "0.22.1"
 # Without default features: no syntect (native regex) and no command line.
 comrak = { version = "=0.59.0", default-features = false }
 hkdf = "0.12.4"
-hmac = "0.12.1"
 getrandom = "0.4.3"
 p256 = { version = "0.14.0", features = ["ecdh", "ecdsa", "pkcs8"] }
 serde = { version = "1.0.229", features = ["derive"] }
@@ -22,8 +21,3 @@ zeroize = "1.9.1"
 
 [dev-dependencies]
 proptest = { version = "1.9.0", default-features = false, features = ["std"] }
-
-# getrandom has no entropy source on wasm32-unknown-unknown without the
-# browser's crypto.getRandomValues, which the "wasm_js" feature binds.
-[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
-getrandom = { version = "0.4.3", features = ["wasm_js"] }

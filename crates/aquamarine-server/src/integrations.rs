@@ -28,6 +28,11 @@ mod google;
 mod slack;
 mod todoist;
 
+/// Ruby truthiness: anything but nil and false.
+pub(crate) fn truthy(value: Option<&Value>) -> bool {
+    !matches!(value, None | Some(Value::Null) | Some(Value::Bool(false)))
+}
+
 /// Why a provider call failed: Rails' `Integrations::Error`,
 /// `Faraday::Error`, `Google::Apis::Error` and `SlackError`, which the jobs
 /// rescue, or anything else, which fails the job. The provider message is
@@ -641,30 +646,15 @@ pub(crate) async fn sync(pool: &PgPool, args: &Value) -> Result<(), Failure> {
         return Ok(());
     };
     drop(conn);
-    let (id, account_id, provider) = (
-        connection.id,
-        connection.account_id,
-        connection.provider.clone(),
-    );
-    let was_working = connection.status == "connected";
-    match pull(pool, &ws, connection).await {
+    match pull(pool, &ws, connection.clone()).await {
         Ok(()) => Ok(()),
         Err(Error::Provider(message)) => {
-            let now = time::now();
             // A refused token refresh has set `expired`, which stops the
             // polling until the user connects again.
-            sqlx::query(
-                "UPDATE connections SET status = CASE WHEN status = 'expired' THEN status ELSE 'error' END, \
-                 last_error = $2, updated_at = $3 WHERE id = $1",
-            )
-            .bind(id)
-            .bind(truncate(&message, 500))
-            .bind(now)
-            .execute(pool)
-            .await?;
+            connection.mark_error(pool, &message).await?;
             // One notification when the sync starts failing, not one per poll.
-            if was_working {
-                notify_failure(pool, account_id, &provider, &message).await?;
+            if connection.status == "connected" {
+                notify_failure(pool, connection.account_id, &connection.provider, &message).await?;
             }
             Ok(())
         }

@@ -1,4 +1,4 @@
-import { createRoot, createSignal, onCleanup, Show, For } from "solid-js";
+import { createSignal, onCleanup, Show, For } from "solid-js";
 import { render } from "solid-js/web";
 import { useStore } from "../solid";
 import type { Store } from "../store";
@@ -91,11 +91,6 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
   );
 }
 
-// For screens not yet in Solid. The row is static; the caller redraws it.
-export function taskRow(store: Store, task: Task, options: { showTime?: boolean; showDue?: boolean } = {}) {
-  return createRoot(() => (<TaskRow store={store} task={task} {...options} />) as HTMLElement);
-}
-
 export function taskSheet(store: Store, id: string) {
   return taskEditor(store, { id });
 }
@@ -108,12 +103,6 @@ export function byDue(a: Task, b: Task) {
     || (a.position ?? 0) - (b.position ?? 0)
     || (a.created_at || "").localeCompare(b.created_at || "");
 }
-
-// The most recently completed first.
-export function byCompleted(a: Task, b: Task) {
-  return (b.completed_at || "").localeCompare(a.completed_at || "");
-}
-
 const PARSE_AFTER_MS = 300;
 
 // The capture preview: the title the task gets and the fields the server

@@ -23,6 +23,7 @@ use webauthn_rs_core::proto::{
     RegistrationState,
 };
 
+use crate::auth::constant_time_eq;
 use crate::site;
 
 pub const RP_NAME: &str = "Aquamarine";
@@ -438,10 +439,6 @@ pub fn authenticate(
         return Err(failed("SignCountVerificationError"));
     }
     Ok(count)
-}
-
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 #[cfg(test)]

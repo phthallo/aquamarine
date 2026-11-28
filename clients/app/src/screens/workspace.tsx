@@ -192,7 +192,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     };
     onCleanup(dropTarget(list, {
       accepts,
-      over: (p, e) => {
+      over: (_p, e) => {
         clear();
         list.classList.add("drop-active");
         const i = indexAt(e);

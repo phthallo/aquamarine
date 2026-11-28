@@ -175,7 +175,7 @@ async fn ensure_watch(pool: &PgPool, connection: &Connection) -> Result<(), Erro
     let mut bytes = [0u8; 16];
     getrandom::getrandom(&mut bytes)
         .map_err(|_| Error::Provider("No randomness for the channel token.".into()))?;
-    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let token = crate::auth::hex(&bytes);
     let address = format!("{origin}/integrations/google_calendar/notifications");
     let answer = send(
         &connection,

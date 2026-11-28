@@ -9,7 +9,6 @@ import type { Nav, Screen } from "../src/screens/shell";
 
 const wait = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 const button = (root: ParentNode, label: string) => [...root.querySelectorAll("button")].find((b) => b.textContent?.trim() === label)!;
-const titles = (root: ParentNode) => [...root.querySelectorAll(".task .title")].map((t) => t.textContent);
 // The fake server's workspace date is 2026-11-03.
 const at = (day: number, hour = 9) => new Date(2026, 10, day, hour).toISOString();
 

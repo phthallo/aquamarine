@@ -1,4 +1,3 @@
-//! The routes ported so far; docs/server-routes.md lists the rest.
 use aquamarine_core::api::AccountRef;
 use aquamarine_core::api::workspace::{Account, Me, PendingInvitation, User};
 use axum::Json;

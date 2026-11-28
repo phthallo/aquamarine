@@ -202,7 +202,7 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
     return out;
   };
 
-  function place(rects: DOMRect[], w: number, h: number, vw: number) {
+  function place(rects: DOMRect[], w: number, vw: number) {
     const u = rects.reduce((a, r) => ({ left: Math.min(a.left, r.left), top: Math.min(a.top, r.top), right: Math.max(a.right, r.right), bottom: Math.max(a.bottom, r.bottom) }), { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity });
     let x = u.right + CARD_GAP, y = u.top - 8;
     if (x + w > vw - EDGE) x = u.left - CARD_GAP - w;
@@ -250,7 +250,7 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
       const { t, w, h, rects } = m;
       const pin = moved.get(t.id);
       // A card whose targets scrolled away or went stays where it was.
-      let pos = pin || (rects.length ? place(rects, w, h, vw) : placed.get(t.id));
+      let pos = pin || (rects.length ? place(rects, w, vw) : placed.get(t.id));
       if (!pos && bar) {
         pos = { x: bar.left + bar.width / 2 - w / 2, y: stackTop - h };
         stackTop = pos.y - m.stack - CARD_GAP / 2;

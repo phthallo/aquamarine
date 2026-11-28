@@ -41,7 +41,7 @@ const OUTCOMES: &[&str] = &["finished", "stopped"];
 const MAX_PLANNED: i64 = 240;
 const MAX_BLOCK: i64 = 1440;
 
-const COLUMNS: &str = "f.id, f.task_id, f.started_at, f.ended_at, f.planned_minutes, f.outcome, \
+pub(crate) const COLUMNS: &str = "f.id, f.task_id, f.started_at, f.ended_at, f.planned_minutes, f.outcome, \
                        f.auto_extend, t.title AS task_title, t.scheduled_at AS task_scheduled_at";
 
 #[derive(Clone, PartialEq)]
@@ -77,7 +77,7 @@ fn from_row(row: &PgRow) -> Result<(Focus, Option<String>, Option<NaiveDateTime>
     ))
 }
 
-fn json(row: &PgRow, zone: Tz) -> Result<FocusSession, sqlx::Error> {
+pub(crate) fn json(row: &PgRow, zone: Tz) -> Result<FocusSession, sqlx::Error> {
     let (f, task_title, task_scheduled_at) = from_row(row)?;
     let at = |t: NaiveDateTime| time::json(t, zone);
     Ok(FocusSession {
@@ -262,9 +262,9 @@ async fn show(
     Path(id): Path<String>,
 ) -> Result<Json<FocusSession>, ApiError> {
     let ws = Ws::new(&ctx.account, ctx.zone);
+    let id = Uuid::parse_str(&id).map_err(|_| ApiError::not_found())?;
     let mut conn = state.pool.acquire().await?;
-    let focus = find(&mut conn, &ws, &id).await?;
-    Ok(Json(serialize(&mut conn, &ws, focus.id).await?))
+    Ok(Json(json(&find_row(&mut conn, &ws, id).await?, ws.zone)?))
 }
 
 /// `POST /focus_sessions`: one session runs at a time, so starting while

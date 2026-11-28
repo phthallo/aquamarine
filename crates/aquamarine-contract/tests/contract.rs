@@ -30,13 +30,7 @@ fn main() -> ExitCode {
         .filter(|c| filter.as_deref().is_none_or(|f| c.name.contains(f)))
         .collect();
     let mut failed = Vec::new();
-    let mut skipped = 0;
     for case in &cases {
-        if case.rust_only && env.rails() {
-            println!("skip {} (Rust only)", case.name);
-            skipped += 1;
-            continue;
-        }
         let outcome = catch_unwind(AssertUnwindSafe(|| (case.run)(&env)))
             .unwrap_or_else(|_| Err("panicked".to_string()));
         match outcome {
@@ -47,10 +41,10 @@ fn main() -> ExitCode {
             }
         }
     }
-    let run = cases.len() - skipped;
     println!(
-        "\n{} of {run} contract cases passed, {skipped} skipped",
-        run - failed.len(),
+        "\n{} of {} contract cases passed",
+        cases.len() - failed.len(),
+        cases.len(),
     );
     if failed.is_empty() {
         ExitCode::SUCCESS

@@ -1306,18 +1306,25 @@ async fn members<C>(conn: &mut PgConnection, ctx: &Ctx<C>) -> Result<Vec<Value>,
     .bind(identity)
     .fetch_all(&mut *conn)
     .await?;
-    let mut out = Vec::with_capacity(users.len());
-    for user in users {
-        let member: Uuid = user.try_get("identity_id")?;
-        let keys = sqlx::query(&format!(
-            "SELECT {KEY_COLUMNS} FROM identity_keys WHERE identity_id = $1 ORDER BY version"
-        ))
-        .bind(member)
-        .fetch_all(&mut *conn)
-        .await?
+    let ids = users
         .iter()
-        .map(Key::from)
+        .map(|user| user.try_get::<Uuid, _>("identity_id"))
         .collect::<Result<Vec<_>, _>>()?;
+    let all_keys = sqlx::query(&format!(
+        "SELECT {KEY_COLUMNS} FROM identity_keys WHERE identity_id = ANY($1) ORDER BY version"
+    ))
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?
+    .iter()
+    .map(Key::from)
+    .collect::<Result<Vec<_>, _>>()?;
+    let mut out = Vec::with_capacity(users.len());
+    for (user, member) in users.iter().zip(ids) {
+        let keys: Vec<&Key> = all_keys
+            .iter()
+            .filter(|k| k.identity_id == member)
+            .collect();
         let mut theirs = Vec::new();
         for key in &keys {
             for row in &signatures {

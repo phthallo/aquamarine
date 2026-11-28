@@ -1,8 +1,7 @@
 //! The messages a server wrote to `CONTRACT_MAIL_DIR` instead of sending
-//! them: Rails' `:file` delivery and the Rust server's `AQUAMARINE_MAIL_DIR`
-//! both append each message to a file named after its recipient. Cases
-//! compare parts of a message and never print it, since a sign-in message
-//! carries a code.
+//! them: the server's `AQUAMARINE_MAIL_DIR` delivery appends each message
+//! to a file named after its recipient. Cases compare parts of a message
+//! and never print it, since a sign-in message carries a code.
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 

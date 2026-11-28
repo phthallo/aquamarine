@@ -4,8 +4,6 @@ mod error;
 pub mod keys;
 pub mod markdown;
 pub mod messages;
-pub mod sealed;
-pub mod trust;
 mod types;
 
 pub use error::{Error, Result};

@@ -1,7 +1,7 @@
 // The app icon. Inline copies take their colours from the theme through the
 // .logo classes in application.css; the favicon is a data URL, which cannot
 // read the page's variables, so it is redrawn with the resolved colours
-// whenever the theme changes. public/icon.svg and the Rails `logo_tag` helper
+// whenever the theme changes. The server's icon.svg and its `browser::logo`
 // carry the same shapes.
 
 export const FRONT = "M96 300c40 0 40-36 80-36s40 36 80 36 40-36 80-36 40 36 80 36";

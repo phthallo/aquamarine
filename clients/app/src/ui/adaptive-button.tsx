@@ -39,4 +39,3 @@ const AdaptiveButton = (props: AdaptiveButtonProps) => {
 }
 
 export { AdaptiveButton }
-export type { AdaptiveButtonProps }

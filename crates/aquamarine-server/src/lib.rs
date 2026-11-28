@@ -1,7 +1,5 @@
-//! The /api/v1 server that replaces the Rails app. It owns the schema:
-//! migrations/ holds a baseline equal to the one Rails made (db/schema.rb)
-//! and the job queue's tables, applied by [`migrate::run`];
-//! docs/server-routes.md lists the routes still to port.
+//! The /api/v1 server. It owns the schema in migrations/, applied by
+//! [`migrate::run`].
 use std::net::SocketAddr;
 use std::sync::Arc;
 

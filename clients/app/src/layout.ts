@@ -64,7 +64,7 @@ export function normalizeLayout(raw: unknown): Layout {
     if (!out.tabs.length) out.tabs = [{ route: "today" }];
   }
   out.active = Math.min(Math.max(0, Number(data.active) || 0), out.tabs.length - 1);
-  const root = data.root ? normalizeNode(data.root) : data.panes ? fromPanes(data.panes) : null;
+  const root = data.root ? normalizeNode(data.root) : null;
   if (root && countMain(root) === 1) out.root = root;
   return out;
 }
@@ -77,8 +77,6 @@ function normalizeNode(raw: any): LayoutNode | null {
   if (!raw || typeof raw !== "object") return null;
   if (raw.type === "main") return { type: "main" };
   if (raw.type === "leaf") {
-    // Older layouts could hide a leaf; those leaves are dropped.
-    if (raw.hidden === true) return null;
     const widgets = normalizeWidgets(raw.widgets);
     if (!widgets.length) return null;
     return { type: "leaf", widgets, active: Math.min(Math.max(0, Number(raw.active) || 0), widgets.length - 1) };
@@ -97,29 +95,6 @@ function normalizeNode(raw: any): LayoutNode | null {
     return { type: "split", dir: raw.dir === "col" ? "col" : "row", children, sizes: share(sizes) };
   }
   return null;
-}
-
-// Layouts saved before the tree: widgets docked on four sides of the main view.
-function fromPanes(panes: Record<string, any>): LayoutNode {
-  const leaf = (side: string): LeafNode | null => {
-    const pane = panes[side];
-    const widgets = normalizeWidgets(pane?.widgets);
-    if (!widgets.length || pane.hidden) return null;
-    return { type: "leaf", widgets, active: 0 };
-  };
-  const part = (side: string, across: number) => Math.min(0.4, Math.max(MIN_SHARE, (Number(panes[side]?.size) || 240) / across));
-  let node: LayoutNode = { type: "main" };
-  const top = leaf("top");
-  const bottom = leaf("bottom");
-  if (top || bottom) {
-    node = { type: "split", dir: "col", children: [top, node, bottom].filter(Boolean) as LayoutNode[], sizes: share([top ? part("top", 800) : 0, 1, bottom ? part("bottom", 800) : 0].filter(Boolean)) };
-  }
-  const left = leaf("left");
-  const right = leaf("right");
-  if (left || right) {
-    node = { type: "split", dir: "row", children: [left, node, right].filter(Boolean) as LayoutNode[], sizes: share([left ? part("left", 1200) : 0, 1, right ? part("right", 1200) : 0].filter(Boolean)) };
-  }
-  return node;
 }
 
 function share(sizes: number[]) {
@@ -148,10 +123,6 @@ export function leaves(layout: Layout, node: LayoutNode = layout.root, out: (Lea
   if (node.type === "split") node.children.forEach((c) => leaves(layout, c, out));
   else out.push(node);
   return out;
-}
-
-export function mainNode(layout: Layout): MainNode {
-  return leaves(layout).find((n) => n.type === "main") as MainNode;
 }
 
 // Splits `node` on `side`, giving half of its space to a new leaf holding

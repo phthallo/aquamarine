@@ -6,6 +6,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::workspace::{array, of_workspace};
 use crate::ApiError;
 use crate::params;
 use crate::routes::tasks::Ws;
@@ -86,18 +87,10 @@ fn squished(value: Option<&Value>, limit: usize) -> String {
         .collect()
 }
 
-fn items(value: Option<&Value>) -> Vec<Value> {
-    match value {
-        Some(Value::Array(items)) => items.clone(),
-        None | Some(Value::Null) => Vec::new(),
-        Some(other) => vec![other.clone()],
-    }
-}
-
 /// A `suggest_actions` call as a block, and what the model is told.
 pub(super) fn actions(input: &Value) -> (Option<Value>, String) {
     let mut kept: Vec<Value> = Vec::new();
-    for item in items(input.get("actions")) {
+    for item in array(input.get("actions")) {
         let label = squished(item.get("label"), LABEL_LIMIT);
         let prompt = squished(item.get("prompt"), PROMPT_LIMIT);
         let prompt = if prompt.is_empty() {
@@ -134,7 +127,7 @@ pub(super) async fn records(
     let title = squished(input.get("title"), TITLE_LIMIT);
     let empty = squished(input.get("empty"), 60);
     let mut wanted: Vec<(&'static str, Uuid)> = Vec::new();
-    for item in items(input.get("records")) {
+    for item in array(input.get("records")) {
         let kind = match item.get("kind").and_then(Value::as_str) {
             Some("task") => "task",
             Some("event") => "event",
@@ -154,10 +147,10 @@ pub(super) async fn records(
     }
     wanted.truncate(RECORDS_LIMIT);
     let mut found: Map<String, Value> = Map::new();
-    for (kind, table, record_type, active) in [
-        ("task", "tasks", "Task", false),
-        ("event", "calendar_events", "CalendarEvent", false),
-        ("note", "pages", "Page", true),
+    for (kind, source) in [
+        ("task", ("tasks", "Task", false)),
+        ("event", ("calendar_events", "CalendarEvent", false)),
+        ("note", ("pages", "Page", true)),
     ] {
         let ids: Vec<Uuid> = wanted
             .iter()
@@ -167,19 +160,7 @@ pub(super) async fn records(
         if ids.is_empty() {
             continue;
         }
-        let filter = if active {
-            " AND archived_at IS NULL"
-        } else {
-            ""
-        };
-        let mine: Vec<Uuid> = sqlx::query_scalar(&format!(
-            "SELECT id FROM {table} WHERE account_id = $1 AND id = ANY($2){filter}"
-        ))
-        .bind(ws.account_id)
-        .bind(&ids)
-        .fetch_all(&mut *conn)
-        .await?;
-        for record in super::workspace::serialized(conn, ws, record_type, &mine).await? {
+        for record in of_workspace(conn, ws, source, &ids).await? {
             let id = record["id"].as_str().unwrap_or_default().to_string();
             found.insert(format!("{kind}:{id}"), item(kind, &record));
         }
@@ -293,7 +274,7 @@ pub(super) fn answer(
     proposed: bool,
     question: Option<&Value>,
 ) -> Value {
-    let stored = stored.as_array().cloned().unwrap_or_default();
+    let stored = stored.as_array().map_or(&[][..], Vec::as_slice);
     let of = |kind: &'static str| {
         stored
             .iter()

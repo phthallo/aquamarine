@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
+use chrono::NaiveDateTime;
 use chrono_tz::Tz;
 use regex::Regex;
 use serde_json::{Value, json};
@@ -12,7 +12,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use super::{projects, tasks};
+use super::{focus, projects, routines, tasks};
 use crate::params;
 use crate::time;
 
@@ -28,11 +28,6 @@ fn presence(text: Option<String>) -> Value {
 
 fn sealed(ciphertext: &Option<String>) -> bool {
     ciphertext.as_deref().is_some_and(|c| !params::blank(c))
-}
-
-/// Seconds between two times, truncated as Ruby's `(a - b).to_i` does.
-pub(crate) fn seconds(from: NaiveDateTime, to: NaiveDateTime) -> i64 {
-    (to - from).num_microseconds().unwrap_or(0) / 1_000_000
 }
 
 pub(crate) const PAGE_COLUMNS: &str = "id, kind, title, icon, body, parent_id, position, template, \
@@ -271,134 +266,21 @@ pub(crate) async fn events(
     Ok(out)
 }
 
-/// `RoutineStep::HISTORY`.
-const HISTORY: i64 = 7;
-
-/// Each step's `predicted_seconds`: the median of its last completed runs
-/// once it has two, else its estimate.
-async fn step_predictions(
-    conn: &mut PgConnection,
-    steps: &[(Uuid, i64)],
-) -> Result<HashMap<Uuid, i64>, sqlx::Error> {
-    let ids: Vec<Uuid> = steps.iter().map(|(id, _)| *id).collect();
-    let rows = sqlx::query(
-        "SELECT routine_step_id, started_at, ended_at, paused_seconds FROM ( \
-           SELECT *, ROW_NUMBER() OVER (PARTITION BY routine_step_id ORDER BY ended_at DESC) AS history_rank \
-           FROM routine_step_runs WHERE outcome = 'done' AND started_at IS NOT NULL \
-           AND routine_step_id = ANY($1)) ranked \
-         WHERE history_rank <= $2 ORDER BY ended_at DESC",
-    )
-    .bind(&ids)
-    .bind(HISTORY)
-    .fetch_all(&mut *conn)
-    .await?;
-    let now = time::now();
-    let mut actuals: HashMap<Uuid, Vec<i64>> = HashMap::new();
-    for row in rows {
-        let started: NaiveDateTime = row.try_get("started_at")?;
-        let ended: Option<NaiveDateTime> = row.try_get("ended_at")?;
-        let paused: i32 = row.try_get("paused_seconds")?;
-        actuals
-            .entry(row.try_get("routine_step_id")?)
-            .or_default()
-            .push(seconds(started, ended.unwrap_or(now)) - i64::from(paused));
-    }
-    Ok(steps
-        .iter()
-        .map(|(id, estimate)| {
-            let mut samples = actuals.remove(id).unwrap_or_default();
-            if samples.len() < 2 {
-                return (*id, *estimate);
-            }
-            samples.sort_unstable();
-            let mid = samples.len() / 2;
-            let median = if samples.len() % 2 == 1 {
-                samples[mid]
-            } else {
-                ((samples[mid - 1] + samples[mid]) as f64 / 2.0).round() as i64
-            };
-            (*id, median)
-        })
-        .collect())
-}
-
-pub(crate) const ROUTINE_COLUMNS: &str =
-    "id, name, icon, color, days, halfway_cue, sound, position, archived_at, updated_at, finish_by";
-
-/// Routines with their steps and the steps' predictions.
+/// Routines as the API answers them, from rows of `routines::COLUMNS`.
 pub(crate) async fn routines(
     conn: &mut PgConnection,
     zone: Tz,
     rows: &[PgRow],
 ) -> Result<Vec<Value>, sqlx::Error> {
-    let ids = rows
+    let list = rows
         .iter()
-        .map(|r| r.try_get("id"))
-        .collect::<Result<Vec<Uuid>, _>>()?;
-    let step_rows = sqlx::query(
-        "SELECT id, routine_id, name, icon, estimated_seconds, optional, position, page_id \
-         FROM routine_steps WHERE routine_id = ANY($1) ORDER BY position, created_at",
-    )
-    .bind(&ids)
-    .fetch_all(&mut *conn)
-    .await?;
-    let estimates = step_rows
+        .map(routines::Routine::from)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(routines::serialize(conn, zone, &list)
+        .await?
         .iter()
-        .map(|r| {
-            Ok((
-                r.try_get("id")?,
-                i64::from(r.try_get::<i32, _>("estimated_seconds")?),
-            ))
-        })
-        .collect::<Result<Vec<(Uuid, i64)>, sqlx::Error>>()?;
-    let predicted = step_predictions(conn, &estimates).await?;
-    let mut steps: HashMap<Uuid, Vec<Value>> = HashMap::new();
-    let mut totals: HashMap<Uuid, i64> = HashMap::new();
-    for row in &step_rows {
-        let id: Uuid = row.try_get("id")?;
-        let routine: Uuid = row.try_get("routine_id")?;
-        let seconds = predicted.get(&id).copied().unwrap_or(0);
-        *totals.entry(routine).or_default() += seconds;
-        steps.entry(routine).or_default().push(json!({
-            "id": id.to_string(),
-            "name": row.try_get::<String, _>("name")?,
-            "icon": row.try_get::<Option<String>, _>("icon")?,
-            "estimated_seconds": row.try_get::<i32, _>("estimated_seconds")?,
-            "optional": row.try_get::<bool, _>("optional")?,
-            "position": row.try_get::<i32, _>("position")?,
-            "page_id": row.try_get::<Option<Uuid>, _>("page_id")?.map(|id| id.to_string()),
-            "predicted_seconds": seconds,
-        }));
-    }
-    let mut out = Vec::with_capacity(rows.len());
-    for (row, id) in rows.iter().zip(&ids) {
-        let finish_by: Option<NaiveTime> = row.try_get("finish_by")?;
-        out.push(json!({
-            "id": id.to_string(),
-            "name": row.try_get::<String, _>("name")?,
-            "icon": row.try_get::<Option<String>, _>("icon")?,
-            "color": row.try_get::<String, _>("color")?,
-            "days": row.try_get::<Vec<String>, _>("days")?,
-            "halfway_cue": row.try_get::<bool, _>("halfway_cue")?,
-            "sound": row.try_get::<bool, _>("sound")?,
-            "position": row.try_get::<i32, _>("position")?,
-            "archived_at": at(row.try_get("archived_at")?, zone),
-            "updated_at": time::json(row.try_get("updated_at")?, zone),
-            "finish_by": finish_by.map(|t| clock(t, zone)),
-            "predicted_seconds": totals.get(id).copied().unwrap_or(0),
-            "steps": steps.remove(id).unwrap_or_default(),
-        }));
-    }
-    Ok(out)
-}
-
-/// A `time` column as Rails reads it: 2000-01-01 at that UTC time, in the
-/// workspace's zone, as `%H:%M`.
-fn clock(t: NaiveTime, zone: Tz) -> String {
-    let utc = NaiveDate::from_ymd_opt(2000, 1, 1)
-        .expect("a date")
-        .and_time(t);
-    zone.from_utc_datetime(&utc).format("%H:%M").to_string()
+        .map(|r| json!(r))
+        .collect())
 }
 
 fn step(row: &PgRow) -> Result<Value, sqlx::Error> {
@@ -412,131 +294,6 @@ fn step(row: &PgRow) -> Result<Value, sqlx::Error> {
         "position": row.try_get::<i32, _>("position")?,
         "page_id": row.try_get::<Option<Uuid>, _>("page_id")?.map(|id| id.to_string()),
     }))
-}
-
-/// A run's step as `RoutineRun#step_runs` loads it, with its step's name.
-struct StepRun {
-    id: Uuid,
-    step_id: Uuid,
-    name: String,
-    icon: Option<String>,
-    optional: bool,
-    position: i32,
-    predicted: i64,
-    started_at: Option<NaiveDateTime>,
-    ended_at: Option<NaiveDateTime>,
-    paused: i64,
-    outcome: Option<String>,
-}
-
-impl StepRun {
-    fn elapsed(&self, now: NaiveDateTime) -> i64 {
-        self.started_at.map_or(0, |started| {
-            seconds(started, self.ended_at.unwrap_or(now)) - self.paused
-        })
-    }
-
-    fn remaining(&self) -> bool {
-        self.ended_at.is_none() && self.outcome.is_none()
-    }
-}
-
-async fn runs(
-    conn: &mut PgConnection,
-    zone: Tz,
-    rows: &[PgRow],
-) -> Result<Vec<Value>, sqlx::Error> {
-    let ids = rows
-        .iter()
-        .map(|r| r.try_get("id"))
-        .collect::<Result<Vec<Uuid>, _>>()?;
-    let step_rows = sqlx::query(
-        "SELECT sr.id, sr.routine_run_id, sr.routine_step_id, sr.position, sr.predicted_seconds, \
-         sr.started_at, sr.ended_at, sr.paused_seconds, sr.outcome, s.name, s.icon, s.optional \
-         FROM routine_step_runs sr JOIN routine_steps s ON s.id = sr.routine_step_id \
-         WHERE sr.routine_run_id = ANY($1) ORDER BY sr.position",
-    )
-    .bind(&ids)
-    .fetch_all(&mut *conn)
-    .await?;
-    let mut by_run: HashMap<Uuid, Vec<StepRun>> = HashMap::new();
-    for row in &step_rows {
-        by_run
-            .entry(row.try_get("routine_run_id")?)
-            .or_default()
-            .push(StepRun {
-                id: row.try_get("id")?,
-                step_id: row.try_get("routine_step_id")?,
-                name: row.try_get("name")?,
-                icon: row.try_get("icon")?,
-                optional: row.try_get("optional")?,
-                position: row.try_get("position")?,
-                predicted: row.try_get::<i32, _>("predicted_seconds")?.into(),
-                started_at: row.try_get("started_at")?,
-                ended_at: row.try_get("ended_at")?,
-                paused: row.try_get::<i32, _>("paused_seconds")?.into(),
-                outcome: row.try_get("outcome")?,
-            });
-    }
-    let now = time::now();
-    let mut out = Vec::with_capacity(rows.len());
-    for (row, id) in rows.iter().zip(&ids) {
-        let steps = by_run.remove(id).unwrap_or_default();
-        let status: String = row.try_get("status")?;
-        let target: Option<NaiveDateTime> = row.try_get("target_finish_at")?;
-        let running = status == "running";
-        let current = if running {
-            steps.iter().find(|s| s.remaining())
-        } else {
-            None
-        };
-        let (predicted_finish_at, behind_seconds) = if running {
-            let mut remaining: i64 = steps
-                .iter()
-                .filter(|s| s.remaining())
-                .map(|s| {
-                    if current.is_some_and(|c| c.id == s.id) || !s.optional {
-                        s.predicted
-                    } else {
-                        0
-                    }
-                })
-                .sum();
-            if let Some(c) = current {
-                remaining -= c.elapsed(now).min(c.predicted);
-            }
-            let finish = now + chrono::TimeDelta::seconds(remaining);
-            let behind = target.map_or(0, |t| seconds(t, finish));
-            (at(Some(finish), zone), json!(behind))
-        } else {
-            (Value::Null, Value::Null)
-        };
-        out.push(json!({
-            "id": id.to_string(),
-            "routine_id": row.try_get::<Uuid, _>("routine_id")?.to_string(),
-            "started_at": time::json(row.try_get("started_at")?, zone),
-            "finished_at": at(row.try_get("finished_at")?, zone),
-            "target_finish_at": at(target, zone),
-            "status": status,
-            "predicted_finish_at": predicted_finish_at,
-            "behind_seconds": behind_seconds,
-            "current_step_run_id": current.map(|c| c.id.to_string()),
-            "steps": steps.iter().map(|s| json!({
-                "id": s.id.to_string(),
-                "step_id": s.step_id.to_string(),
-                "name": s.name,
-                "icon": s.icon,
-                "optional": s.optional,
-                "position": s.position,
-                "predicted_seconds": s.predicted,
-                "started_at": at(s.started_at, zone),
-                "ended_at": at(s.ended_at, zone),
-                "outcome": s.outcome,
-                "elapsed_seconds": s.elapsed(now),
-            })).collect::<Vec<_>>(),
-        }));
-    }
-    Ok(out)
 }
 
 fn ids_of(rows: &[PgRow]) -> Result<Vec<Uuid>, sqlx::Error> {
@@ -613,34 +370,23 @@ pub(crate) async fn by_ids(
             (found, events(conn, zone, &list).await?)
         }
         "FocusSession" => {
-            let rows = fetch!(
-                "SELECT f.id, f.task_id, f.started_at, f.ended_at, f.planned_minutes, f.outcome, \
-                 f.auto_extend, t.title AS task_title, t.scheduled_at AS task_scheduled_at \
-                 FROM focus_sessions f LEFT JOIN tasks t ON t.id = f.task_id WHERE f.id = ANY($1)"
-            )
+            let rows = fetch!(format!(
+                "SELECT {} FROM focus_sessions f LEFT JOIN tasks t ON t.id = f.task_id \
+                 WHERE f.id = ANY($1)",
+                focus::COLUMNS
+            ))
             .fetch_all(&mut *conn)
             .await?;
             let values = rows
                 .iter()
-                .map(|row| {
-                    Ok(json!({
-                        "id": row.try_get::<Uuid, _>("id")?.to_string(),
-                        "task_id": row.try_get::<Option<Uuid>, _>("task_id")?.map(|id| id.to_string()),
-                        "started_at": time::json(row.try_get("started_at")?, zone),
-                        "ended_at": at(row.try_get("ended_at")?, zone),
-                        "planned_minutes": row.try_get::<i32, _>("planned_minutes")?,
-                        "outcome": row.try_get::<Option<String>, _>("outcome")?,
-                        "auto_extend": row.try_get::<bool, _>("auto_extend")?,
-                        "task_title": row.try_get::<Option<String>, _>("task_title")?,
-                        "task_scheduled_at": at(row.try_get("task_scheduled_at")?, zone),
-                    }))
-                })
+                .map(|row| Ok(json!(focus::json(row, zone)?)))
                 .collect::<Result<Vec<_>, sqlx::Error>>()?;
             (ids_of(&rows)?, values)
         }
         "Routine" => {
             let rows = fetch!(format!(
-                "SELECT {ROUTINE_COLUMNS} FROM routines WHERE id = ANY($1)"
+                "SELECT {} FROM routines WHERE id = ANY($1)",
+                routines::COLUMNS
             ))
             .fetch_all(&mut *conn)
             .await?;
@@ -657,13 +403,14 @@ pub(crate) async fn by_ids(
             (ids_of(&rows)?, values)
         }
         "RoutineRun" => {
-            let rows = fetch!(
-                "SELECT id, routine_id, started_at, finished_at, target_finish_at, status \
-                 FROM routine_runs WHERE id = ANY($1)"
-            )
+            let rows = fetch!(format!(
+                "SELECT {} FROM routine_runs WHERE id = ANY($1)",
+                routines::RUN_COLUMNS
+            ))
             .fetch_all(&mut *conn)
             .await?;
-            (ids_of(&rows)?, runs(conn, zone, &rows).await?)
+            let values = routines::runs_json(conn, zone, &rows).await?;
+            (ids_of(&rows)?, values.iter().map(|r| json!(r)).collect())
         }
         "Tag" => {
             let rows = fetch!("SELECT id, name, color FROM tags WHERE id = ANY($1)")
@@ -766,19 +513,6 @@ mod tests {
         assert_eq!(
             strip_comments("<pre>\n\n```\n%%a%%\n```"),
             "<pre>\n\n```\n\n```"
-        );
-    }
-
-    #[test]
-    fn seconds_truncate_toward_zero() {
-        let t = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S%.f").unwrap();
-        assert_eq!(
-            seconds(t("2026-01-01 00:00:00"), t("2026-01-01 00:00:01.9")),
-            1
-        );
-        assert_eq!(
-            seconds(t("2026-01-01 00:00:01.9"), t("2026-01-01 00:00:00")),
-            -1
         );
     }
 }

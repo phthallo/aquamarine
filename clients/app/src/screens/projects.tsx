@@ -1,4 +1,4 @@
-import { createSignal, onCleanup, For, Show } from "solid-js";
+import { createMemo, createSignal, onCleanup, For, Show } from "solid-js";
 import { render } from "solid-js/web";
 import { useStore } from "../solid";
 import type { Store } from "../store";
@@ -23,7 +23,12 @@ export const PROJECT_COLORS = ["gray", "blue", "teal", "green", "amber", "rose",
 export function ProjectBar(props: { store: Store; filter: TaskFilter; onFilter: (filter: TaskFilter) => void; openPage: (id: string) => void }) {
   const store = useStore(props.store);
   const f = () => normalizeFilter(props.filter);
-  const openCount = (p: Project) => [...store().tasks.values()].filter((t) => t.project_id === p.id && t.status !== "done").length;
+  const openCounts = createMemo(() => {
+    const counts = new Map<string, number>();
+    for (const t of store().tasks.values()) if (t.project_id && t.status !== "done") counts.set(t.project_id, (counts.get(t.project_id) ?? 0) + 1);
+    return counts;
+  });
+  const openCount = (p: Project) => openCounts().get(p.id) ?? 0;
   const isAll = () => !f().project_id && f().status === "open";
   const isInbox = () => !f().project_id && f().status === "inbox";
   const active = () => (f().project_id ? store().projects.get(f().project_id) : undefined);

@@ -1,8 +1,8 @@
-//! HTTP-level contract tests for `/api/v1`, run against whichever backend
-//! serves `CONTRACT_BASE_URL`: Rails today, `aquamarine-server` as its routes
-//! land. Each case seeds its own workspace straight into the database at
-//! `CONTRACT_DATABASE_URL`, so a case passes or fails on the routes it calls
-//! and not on what other cases left behind.
+//! HTTP-level contract tests for `/api/v1`, run against the
+//! `aquamarine-server` at `CONTRACT_BASE_URL`. Each case seeds its own
+//! workspace straight into the database at `CONTRACT_DATABASE_URL`, so a
+//! case passes or fails on the routes it calls and not on what other cases
+//! left behind.
 //!
 //! Responses are checked against the fixtures recorded from Rails in
 //! `crates/aquamarine-core/tests/api/` (see [`shape`]): the same status, the
@@ -11,8 +11,7 @@
 //! them.
 //!
 //! The database must be a throwaway one whose name contains "contract"; the
-//! runner refuses any other. See `docs/server-routes.md` for setting it up
-//! and running the suite against each backend.
+//! runner refuses any other. See `docs/server-routes.md` for setting it up.
 pub mod mail;
 pub mod shape;
 
@@ -68,7 +67,6 @@ pub struct Env {
     rt: tokio::runtime::Runtime,
     agent: ureq::Agent,
     fixtures: PathBuf,
-    rails: bool,
 }
 
 /// One answer from the server. `body` is `Null` for an empty body and a
@@ -134,29 +132,14 @@ impl Env {
             .timeout_global(Some(Duration::from_secs(60)))
             .build()
             .into();
-        let mut env = Env {
+        Ok(Some(Env {
             base: base.trim_end_matches('/').to_string(),
             pool,
             rt,
             agent,
             fixtures: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("../aquamarine-core/tests/api"),
-            rails: false,
-        };
-        env.rails = match std::env::var("CONTRACT_TARGET").as_deref() {
-            Ok("rails") => true,
-            Ok("rust") => false,
-            Ok(other) => return Err(format!("CONTRACT_TARGET is {other}, not rails or rust")),
-            // Rails' health check answers an HTML page, Rust's an empty body.
-            Err(_) => env.call_raw("GET", "/up")?.body != Value::Null,
-        };
-        Ok(Some(env))
-    }
-
-    /// Whether the suite runs against the Rails backend, which skips the
-    /// cases marked Rust-only.
-    pub fn rails(&self) -> bool {
-        self.rails
+        }))
     }
 
     pub fn exec(&self, query: Query<'_, Postgres, PgArguments>) -> Result<u64, String> {

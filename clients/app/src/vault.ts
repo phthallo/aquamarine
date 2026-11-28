@@ -31,7 +31,6 @@ const TASK_PATHS = new Set(Object.values(TASK_FILES));
 const APPEARANCE = ["theme", "accent", "font", "density", "panels", "widget_placement", "theme_tokens", "theme_style", "themes", "time_format", "week_start", "start_page"];
 const FRONTMATTER = /^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/;
 const PRIORITY = ["", "🔽", "🔼", "⏫"];
-const LEGACY_PATH_KEY = "vault_path";
 // Page bodies fetched at once on the first mirror of a workspace.
 const BODY_FETCHES = 6;
 const SCHEDULE_DELAY = 300;
@@ -182,7 +181,6 @@ export class Vault extends EventTarget {
   // The workspace and folder the current run works on.
   private account: string | null;
   private root: string | null = null;
-  private legacyRoot: string | null = null;
   private home: string | null = null;
 
   constructor(store: Store, fs: LocalFs | null) {
@@ -191,15 +189,6 @@ export class Vault extends EventTarget {
     this.fs = fs;
     this.account = store.accountId;
     fs?.homeDir?.().then((home) => { this.home = home; this.changed(); }, () => {});
-    // One folder used to serve every workspace; it stays with the one open.
-    const legacy = store.read(LEGACY_PATH_KEY);
-    if (legacy != null && this.account) {
-      if (store.read(pathKey(this.account)) == null) {
-        store.write(pathKey(this.account), legacy);
-        this.legacyRoot = legacy;
-      }
-      store.write(LEGACY_PATH_KEY, null);
-    }
   }
 
   get available() { return this.fs != null; }
@@ -331,14 +320,6 @@ export class Vault extends EventTarget {
       index = JSON.parse(await this.fs!.readText(this.file(`${META}/index.json`)));
     } catch {
       index = null;
-    }
-    // An index from before folders were per workspace is this workspace's
-    // only when the folder was the one in use then.
-    if (index && index.account == null && this.root === this.legacyRoot) {
-      index.account = account;
-      index.tasks = true;
-      index.pages ||= {};
-      await this.writeIndex(index);
     }
     if (!index || index.account !== account) index = { pages: {}, account };
     index.pages ||= {};

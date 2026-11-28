@@ -48,7 +48,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
   const [showFilter, setShowFilter] = createSignal(false);
   // The global filter as edited here until the preference catches up.
   const [unsaved, setUnsaved] = createSignal<TaskFilter | null>(null);
-  const filter = () => (scope() === "global" ? normalizeFilter(unsaved() ?? store().preferences.task_filter) : local());
+  const filter = createMemo(() => normalizeFilter(scope() === "global" ? unsaved() ?? store().preferences.task_filter : local()));
 
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   function saveGlobal(next: TaskFilter) {
@@ -90,7 +90,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
 
   props.ref?.({ get filter() { return filter(); }, get view() { return view(); } });
 
-  const tasks = () => [...store().tasks.values()];
+  const tasks = createMemo(() => [...store().tasks.values()]);
   // The preview takes a moment to arrive; a second click would ask twice.
   const [planning, setPlanning] = createSignal(false);
   async function plan() {
@@ -101,8 +101,8 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
   // The Open filter hides finished tasks, but a view with a Done group or
   // column still gets the latest ones, so a task finished there stays in sight.
   const drawn = createMemo(() => {
-    if (normalizeFilter(filter()).status !== "open" || !SHOWS_DONE.includes(view())) return shown();
-    return [...shown(), ...recentlyDone(filterTasks(tasks(), { ...normalizeFilter(filter()), status: "done" }, store().pref("timezone")), 30)];
+    if (filter().status !== "open" || !SHOWS_DONE.includes(view())) return shown();
+    return [...shown(), ...recentlyDone(filterTasks(tasks(), { ...filter(), status: "done" }, store().pref("timezone")), 30)];
   });
   const projects = () => store().projectList;
   return (

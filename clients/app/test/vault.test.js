@@ -42,7 +42,7 @@ const tasks = [
 async function setup() {
   // Copies, since the fake server changes the records it is given.
   const server = fakeServer({ tasks: tasks.map((t) => ({ ...t })), pages: pages.map((p) => ({ ...p })), preferences: { layout: { tabs: [{ route: "today" }], active: 0, root: { type: "main" } }, custom_css: "body { color: red }", theme_tokens: { dark: { bg: "#101010" } } } });
-  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", vault_path: "/v" }), { fetch: server.fetch });
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", "vault_path:a1": "/v" }), { fetch: server.fetch });
   await store.refresh();
   const fs = memoryFs();
   const vault = new Vault(store, fs);
@@ -88,7 +88,7 @@ describe("vault", () => {
   it("never writes a page over a task list", async () => {
     const at = "2026-11-02T10:00:00Z";
     const server = fakeServer({ tasks, pages: [{ id: "q1", title: "Tasks", body: "", updated_at: at }, { id: "q2", title: "Inbox", body: "my note", parent_id: "q1", updated_at: at }] });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", vault_path: "/v" }), { fetch: server.fetch });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", "vault_path:a1": "/v" }), { fetch: server.fetch });
     await store.refresh();
     const fs = memoryFs();
     await new Vault(store, fs).run();

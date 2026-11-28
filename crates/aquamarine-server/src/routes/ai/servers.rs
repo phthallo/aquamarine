@@ -497,9 +497,10 @@ pub(super) async fn refresh_tools(
     server: Stored,
 ) -> Result<Result<(), String>, ApiError> {
     let remote = server.clone();
-    let (listed, writes) = tokio::task::spawn_blocking(move || remote_tools(&remote))
-        .await
-        .map_err(|_| internal("the MCP refresh panicked"))?;
+    let (listed, writes) =
+        tokio::task::spawn_blocking(move || session(&remote, |client| client.tools()))
+            .await
+            .map_err(|_| internal("the MCP refresh panicked"))?;
     oauth::save(pool, server.id, writes).await?;
     let now = time::now();
     let listed = match listed {
@@ -631,17 +632,12 @@ pub(super) async fn call_tool(
 
 /// The text and error flag of a `tools/call` answer.
 fn tool_text(response: &Value) -> (String, bool) {
+    let empty = json!({});
     let result = response
         .get("result")
         .filter(|r| r.is_object())
-        .cloned()
-        .unwrap_or_else(|| json!({}));
-    let content = match result.get("content") {
-        Some(Value::Array(items)) => items.clone(),
-        None | Some(Value::Null) => Vec::new(),
-        Some(other) => vec![other.clone()],
-    };
-    let mut text = content
+        .unwrap_or(&empty);
+    let mut text = super::workspace::array(result.get("content"))
         .iter()
         .filter(|c| c.get("type").and_then(Value::as_str) == Some("text"))
         .filter_map(|c| c.get("text").filter(|t| !t.is_null()).map(params::to_s))
@@ -663,15 +659,9 @@ fn tool_text(response: &Value) -> (String, bool) {
     )
 }
 
-/// `Ai::RemoteSession`'s client and `guarded`: the tools the server
-/// lists, or the error message Rails saves. Blocks on DNS and HTTP.
-fn remote_tools(server: &Stored) -> (Result<Vec<Value>, String>, oauth::Writes) {
-    session(server, |client| client.tools())
-}
-
 /// One connection to the server, used by `work`, with the session's
 /// errors as Rails words them, and what the OAuth flow wrote to the
-/// server's storage on the way.
+/// server's storage on the way. Blocks on DNS and HTTP.
 fn session<T>(
     server: &Stored,
     work: impl FnOnce(&mut Client) -> Result<T, Failure>,
