@@ -2,12 +2,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use super::AccountRef;
 use super::calendar::CalendarEvent;
 use super::pages::FoundPage;
 use super::projects::Project;
 use super::routines::Routine;
 use super::tasks::Task;
-use super::AccountRef;
 
 /// `GET /me` and `PATCH /me`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

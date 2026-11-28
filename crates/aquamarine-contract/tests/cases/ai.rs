@@ -1904,9 +1904,27 @@ fn capture_links_entry(env: &Env) -> Outcome {
         // is still made.
         let unknown = Uuid::new_v4().to_string();
         for (prompt, page, anchor, want_page, want_anchor) in [
-            ("out of milk", day.as_str(), "10:30", json!(day), json!("10:30")),
-            ("cat is hungry", day.as_str(), "10:3", json!(day), Value::Null),
-            ("card for gran", unknown.as_str(), "11:00", Value::Null, Value::Null),
+            (
+                "out of milk",
+                day.as_str(),
+                "10:30",
+                json!(day),
+                json!("10:30"),
+            ),
+            (
+                "cat is hungry",
+                day.as_str(),
+                "10:3",
+                json!(day),
+                Value::Null,
+            ),
+            (
+                "card for gran",
+                unknown.as_str(),
+                "11:00",
+                Value::Null,
+                Value::Null,
+            ),
         ] {
             let reply = ws.post(
                 "/ai/runs",

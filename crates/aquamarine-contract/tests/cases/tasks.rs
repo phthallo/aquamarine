@@ -163,8 +163,11 @@ fn journal_source(env: &Env) -> Outcome {
     ws.patch(&path, json!({ "page_id": other }))?
         .same("/source_anchor", Value::Null)?;
     // A second entry in the same minute is stamped with its seconds.
-    ws.patch(&path, json!({ "page_id": day, "source_anchor": "09:05:12" }))?
-        .same("/source_anchor", json!("09:05:12"))?;
+    ws.patch(
+        &path,
+        json!({ "page_id": day, "source_anchor": "09:05:12" }),
+    )?
+    .same("/source_anchor", json!("09:05:12"))?;
     ws.patch(&path, json!({ "page_id": null, "source_anchor": "09:05" }))?
         .same("/source_anchor", Value::Null)?;
     for bad in [

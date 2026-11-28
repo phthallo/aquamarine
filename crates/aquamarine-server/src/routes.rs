@@ -127,7 +127,10 @@ pub async fn update_me(
         for (name, theme) in themes.iter_mut() {
             if let Some(theme) = theme.as_object_mut() {
                 let css = kept.get(name).and_then(|t| t.get("css")).cloned();
-                theme.insert("css".into(), css.unwrap_or_else(|| Value::String(String::new())));
+                theme.insert(
+                    "css".into(),
+                    css.unwrap_or_else(|| Value::String(String::new())),
+                );
             }
         }
     }
