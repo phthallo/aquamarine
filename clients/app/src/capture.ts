@@ -2,6 +2,7 @@ import { isLocal, type Store } from "./store";
 import type { AiBlock, AiRun } from "./types";
 import { aiNote, entryAnchor, journalEntry, withAddition, withJournalEntry, withoutJournalEntry } from "./journal";
 import { note } from "./notify";
+import { RUN_POLL_MS } from "./ai_session";
 import type { SweepItem } from "./sweep";
 import { recordDecision } from "./suggest_decisions";
 
@@ -188,11 +189,11 @@ export class CaptureChat {
     try {
       let run = await store.api.aiRun(text, { capture: true, screen: "capture", timezone: store.pref("timezone") || Intl.DateTimeFormat().resolvedOptions().timeZone, ...journal }, this.conversation);
       this.conversation = run.conversation_id;
-      for (let delay = 300; ; delay = 1000) {
+      for (;;) {
         if (store.stale(generation)) return;
         this.put(message, run);
         if (run.status !== "running") break;
-        await new Promise((r) => setTimeout(r, delay));
+        await new Promise((r) => setTimeout(r, RUN_POLL_MS));
         run = await store.api.aiRunStatus(run.id);
       }
     } catch (e) {

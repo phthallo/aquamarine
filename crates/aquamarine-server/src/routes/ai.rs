@@ -27,6 +27,7 @@ mod references;
 pub mod runs;
 pub mod servers;
 pub mod settings;
+mod stream;
 pub mod suggestions;
 mod toolbox;
 pub mod web_search;
