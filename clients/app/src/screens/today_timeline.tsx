@@ -150,7 +150,7 @@ export function TimelineView(props: { store: Store; nav: Nav; day: Day }) {
             <Match when={row.kind === "gap" && row}>{(r) => (
               <li class="tl-row gap"><time>{clock(r().at, tf(), tz())}</time><i />
                 <div class="tl-gap">
-                  <div class="tl-meta">{r().last ? "Free for the rest of the day" : `${fmtMinutes(r().minutes)} free`}</div>
+                  <div class="tl-meta">{!r().minutes ? "No time set" : r().last ? "Free for the rest of the day" : `${fmtMinutes(r().minutes)} free`}</div>
                   <For each={r().tasks}>{(t) => (
                     <button type="button" class="tl-pick" title="Do this now" onClick={() => setPicked(t.id)} {...draggable(() => ({ type: "task", task_id: t.id }), () => t.title)}>
                       <span>{t.title}</span><small>{fmtMinutes(t.duration_minutes || Number(store().pref("default_task_minutes")) || 30)}</small>
