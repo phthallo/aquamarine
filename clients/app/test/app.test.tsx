@@ -27,6 +27,7 @@ afterEach(() => {
   cleanup();
   document.getElementById("note")?.remove();
   location.hash = "";
+  localStorage.removeItem("today:view");
 });
 
 describe("app", () => {
@@ -245,8 +246,7 @@ describe("app", () => {
     const answers = { uses: ["study", "personal", "writing"], hours: "evenings" };
     expect(server.state.requests.filter((r) => r.path === "/onboarding").at(-1)!.body).toEqual({ step: "first", projects: ["Thesis", "Home", "Writing"], starter: false, answers });
     expect(location.hash).toBe("#/today");
-    const cards = [...container.querySelectorAll(".dashboard > .card")].map((c) => c.className.match(/kind-(\w+)/)![1]);
-    expect(cards).toEqual(["summary", "next", "schedule", "due", "overdue", "recent", "projects", "week"]);
+    expect(container.querySelector(".today-timeline")).not.toBeNull();
     expect(server.state.requests.some((r) => r.path === "/me" && r.method === "PATCH" && r.body.preferences.today_dashboard)).toBe(true);
     store.stop();
   });
@@ -376,6 +376,7 @@ describe("app", () => {
   });
 
   it("opens in the current tab on a click and in a new tab on a double click, unless turned off", async () => {
+    localStorage.setItem("today:view", "cards");
     const server = fakeServer({ preferences: { double_click_ms: 150 } });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);

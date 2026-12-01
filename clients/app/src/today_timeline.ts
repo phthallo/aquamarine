@@ -1,0 +1,157 @@
+// Today as one timeline: what was done, the task to do now, events and
+// scheduled tasks, and the free time between them. Free time lists tasks
+// without a time that fit it; they are suggestions and get no time.
+
+import type { CalendarEvent, Task } from "./types";
+
+const MINUTE = 60_000;
+// Shorter free time isn't worth showing or filling.
+const MIN_GAP = 15;
+const PER_GAP = 3;
+// A task with no deadline untouched this long is asked about once.
+const STALE_DAYS = 28;
+
+export type Row =
+  | { kind: "done"; at: number; task: Task }
+  | { kind: "now"; at: number; task: Task; minutes: number }
+  | { kind: "task"; at: number; task: Task; minutes: number }
+  | { kind: "event"; at: number; event: CalendarEvent }
+  | { kind: "gap"; at: number; minutes: number; tasks: Task[]; last: boolean };
+
+export interface TimelineInput {
+  now: number;
+  // The work window today, as instants; null when today has none.
+  workStart: number | null;
+  workEnd: number | null;
+  events: CalendarEvent[];
+  // Top-level tasks with a time today, done or not.
+  scheduled: Task[];
+  // Top-level tasks finished today without a time today.
+  doneToday: Task[];
+  // Open top-level tasks with no time, overdue ones left out.
+  unscheduled: Task[];
+  // Tasks the user moved out of the Now row this session; they can still
+  // be suggested for free time.
+  skipped: ReadonlySet<string>;
+  // An unscheduled task the user picked for the Now row.
+  picked?: string | null;
+  defaultMinutes: number;
+}
+
+export interface Timeline {
+  rows: Row[];
+  // Unscheduled tasks that fit no gap.
+  more: number;
+}
+
+const minutesOf = (t: Task, fallback: number) => t.duration_minutes || fallback;
+const startOf = (t: Task) => Date.parse(t.scheduled_at || "");
+
+// Due today first, then higher priority, then the one waiting longest.
+function byUrgency(a: Task, b: Task) {
+  const due = (t: Task) => t.due_on || "9999";
+  const made = (t: Task) => t.created_at || "9999";
+  return due(a).localeCompare(due(b)) || (b.priority || 0) - (a.priority || 0) || made(a).localeCompare(made(b));
+}
+
+export function buildTimeline(input: TimelineInput): Timeline {
+  const { now, defaultMinutes } = input;
+  const rows: Row[] = [];
+  const open = input.scheduled.filter((t) => t.status !== "done");
+  const done = [...input.doneToday, ...input.scheduled.filter((t) => t.status === "done")];
+  for (const t of done) rows.push({ kind: "done", at: Date.parse(t.completed_at || t.scheduled_at || "") || now, task: t });
+
+  const pool = [...input.unscheduled].sort(byUrgency);
+  const used = new Set<string>();
+  const take = (capacity: number, limit: number, skip: ReadonlySet<string> = new Set()) => {
+    const picked: Task[] = [];
+    for (const t of pool) {
+      if (picked.length >= limit) break;
+      const m = minutesOf(t, defaultMinutes);
+      if (used.has(t.id) || skip.has(t.id) || m > capacity) continue;
+      used.add(t.id);
+      picked.push(t);
+      capacity -= m;
+    }
+    return picked;
+  };
+
+  // The Now row: a task the user picked, else the scheduled task running
+  // now, else the earliest one whose time has passed, else an unscheduled
+  // task that fits before the next fixed thing.
+  const live = open.filter((t) => !input.skipped.has(t.id));
+  let current: Task | undefined = (input.picked ? pool.find((t) => t.id === input.picked) : undefined)
+    || live.find((t) => startOf(t) <= now && startOf(t) + minutesOf(t, defaultMinutes) * MINUTE > now)
+    || live.filter((t) => startOf(t) <= now).sort((a, b) => startOf(a) - startOf(b))[0];
+
+  const fixed = [
+    ...input.events.filter((e) => !e.all_day && e.starts_at).map((e) => ({ start: Date.parse(e.starts_at!), end: Date.parse(e.ends_at || e.starts_at!), row: { kind: "event", at: Date.parse(e.starts_at!), event: e } as Row })),
+    ...open.filter((t) => t !== current).map((t) => ({ start: startOf(t), end: startOf(t) + minutesOf(t, defaultMinutes) * MINUTE, row: { kind: "task", at: startOf(t), task: t, minutes: minutesOf(t, defaultMinutes) } as Row }))
+  ].sort((a, b) => a.start - b.start);
+  for (const f of fixed) rows.push(f.row);
+
+  // Free time from now (or the work start) to the work end, between fixed things.
+  let cursor = Math.max(now, input.workStart ?? now);
+  if (current?.scheduled_at) cursor =Math.max(cursor, startOf(current) + minutesOf(current, defaultMinutes) * MINUTE);
+  const end = input.workEnd;
+  const gaps: { at: number; minutes: number }[] = [];
+  if (end != null && cursor < end) {
+    for (const f of fixed) {
+      if (f.end <= cursor) continue;
+      if (f.start >= end) break;
+      if (f.start - cursor >= MIN_GAP * MINUTE) gaps.push({ at: cursor, minutes: Math.round((f.start - cursor) / MINUTE) });
+      cursor = Math.max(cursor, f.end);
+    }
+    if (end - cursor >= MIN_GAP * MINUTE) gaps.push({ at: cursor, minutes: Math.round((end - cursor) / MINUTE) });
+  }
+
+  // An unscheduled task in the Now row takes the start of the free time.
+  const first = gaps[0];
+  const startsNow = first && first.at - now < MIN_GAP * MINUTE;
+  if (!current) {
+    const fits = startsNow ? first.minutes : end == null ? Infinity : 0;
+    current = fits > 0 ? take(fits, 1, input.skipped)[0] : undefined;
+  }
+  if (current && !current.scheduled_at) {
+    used.add(current.id);
+    if (startsNow) {
+      const m = minutesOf(current, defaultMinutes);
+      first.at += m * MINUTE;
+      first.minutes -= m;
+      if (first.minutes < MIN_GAP) gaps.shift();
+    }
+  }
+  if (current) rows.push({ kind: "now", at: current.scheduled_at ? startOf(current) : now, task: current, minutes: minutesOf(current, defaultMinutes) });
+
+  gaps.forEach((g, i) => rows.push({ kind: "gap", at: g.at, minutes: g.minutes, tasks: take(g.minutes, PER_GAP), last: i === gaps.length - 1 }));
+
+  // Ties sort done before now before gaps and planned items.
+  const order = { done: 0, now: 1, gap: 2, event: 3, task: 3 } as const;
+  rows.sort((a, b) => a.at - b.at || order[a.kind] - order[b.kind]);
+  return { rows, more: pool.filter((t) => !used.has(t.id)).length };
+}
+
+export type Question =
+  | { kind: "overdue"; task: Task }
+  | { kind: "stale"; task: Task; weeks: number };
+
+// One thing to ask at a time: an overdue task, else the task with no
+// deadline that has waited longest past the stale limit.
+export function nextQuestion(overdue: Task[], unscheduled: Task[], now: number, dismissed: ReadonlySet<string>): Question | null {
+  const late = overdue.find((t) => !dismissed.has(t.id));
+  if (late) return { kind: "overdue", task: late };
+  const waited = (t: Task) => now - Date.parse(t.updated_at || t.created_at || "");
+  const stale = unscheduled
+    .filter((t) => !t.due_on && !dismissed.has(t.id) && waited(t) >= STALE_DAYS * 24 * 60 * MINUTE)
+    .sort((a, b) => waited(b) - waited(a))[0];
+  return stale ? { kind: "stale", task: stale, weeks: Math.floor(waited(stale) / (7 * 24 * 60 * MINUTE)) } : null;
+}
+
+// The last day of this work week (Friday), or today from Friday on.
+export function endOfWeek(today: string) {
+  const d = new Date(`${today}T00:00:00`);
+  const toFriday = (5 - d.getDay() + 7) % 7;
+  if (d.getDay() === 6 || d.getDay() === 0) return today;
+  d.setDate(d.getDate() + toFriday);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}

@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Show, onCleanup, onMount, type Component, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { ArrowLeft, ArrowRight, CalendarClock, ChartColumn, Check, GripVertical, Maximize2, Minimize2, Pencil, Plus, RotateCcw, X } from "lucide-solid";
+import { ArrowLeft, ArrowRight, CalendarClock, ChartColumn, Check, GripVertical, LayoutGrid, ListOrdered, Maximize2, Minimize2, Pencil, Plus, RotateCcw, X } from "lucide-solid";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -24,6 +24,9 @@ import {
 import { attempt, undoNote } from "../notify";
 import { confirm } from "./confirm";
 import { LoadState } from "./load_state";
+import { TimelineView } from "./today_timeline";
+
+const VIEW_KEY = "today:view";
 
 export function Section(props: { title: string; count?: number; children: JSX.Element }) {
   return (
@@ -83,8 +86,25 @@ export function Today(props: { store: Store; nav: Nav }) {
     setAdding(false);
   }
 
+  // Kept per device: the server accepts only known preference keys.
+  const [view, setView] = createSignal(localStorage.getItem(VIEW_KEY) === "cards" ? "cards" : "timeline");
+  const switchView = (to: "cards" | "timeline") => { localStorage.setItem(VIEW_KEY, to); setView(to); setEditing(false); setAdding(false); };
+
   return (
-    <>
+    <Show when={view() === "cards"} fallback={
+      <>
+        <header>
+          <h1>Today</h1><span class="sub">{fmtDate(date())}</span>
+          <OverflowMenu actions={[
+            { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: plan },
+            { label: "Cards", icon: LayoutGrid, title: "Show Today as cards", run: () => switchView("cards") }
+          ]} />
+        </header>
+        <Show when={day()} fallback={<LoadState error={store().error} retry={() => props.store.refresh()} />}>
+          {(d) => <TimelineView store={props.store} nav={props.nav} day={d()} />}
+        </Show>
+      </>
+    }>
       <header>
         <h1>Today</h1><span class="sub">{fmtDate(date())}</span>
         <OverflowMenu actions={editing() ? [
@@ -94,7 +114,8 @@ export function Today(props: { store: Store; nav: Nav }) {
         ] : [
           { label: "This week", icon: ChartColumn, run: showWeek },
           { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: plan },
-          { label: "Edit", icon: Pencil, collapse: "never", title: "Add, remove, move and resize cards", disabled: !store().me, run: () => setEditing(true) }
+          { label: "Edit", icon: Pencil, collapse: "never", title: "Add, remove, move and resize cards", disabled: !store().me, run: () => setEditing(true) },
+          { label: "Timeline", icon: ListOrdered, title: "Show Today as one timeline", run: () => switchView("timeline") }
         ]} />
       </header>
       <Show when={adding()}>
@@ -121,7 +142,7 @@ export function Today(props: { store: Store; nav: Nav }) {
           </div>
         )}
       </Show>
-    </>
+    </Show>
   );
 }
 
