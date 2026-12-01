@@ -43,12 +43,12 @@ let threadCount = 0;
 let queuedCount = 0;
 const newThread = (from: Partial<Thread> = {}): Thread => ({ id: `t${++threadCount}`, runs: [], busy: false, queued: [], error: null, ...from });
 
-// A thread worth keeping on screen: it has messages, is waiting, failed, or
-// was started about something.
 // The server stores a run's reply text every 250 ms while it streams.
 export const RUN_POLL_MS = 300;
 
-export const hasContent =(t: Thread) => !!(t.runs.length || t.busy || t.queued.length || t.error || t.label);
+// A thread worth keeping on screen: it has messages, is waiting, failed, or
+// was started about something.
+export const hasContent = (t: Thread) => !!(t.runs.length || t.busy || t.queued.length || t.error || t.label);
 
 // The AI conversations and the changes they proposed, kept apart from what
 // shows them: closing a thread leaves its proposals on the screens they

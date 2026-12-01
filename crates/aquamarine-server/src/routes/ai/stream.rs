@@ -22,6 +22,10 @@ impl Reply {
     }
 }
 
+/// The most a streamed answer may send, as `read_to_string` allows for a
+/// whole one.
+const STREAM_LIMIT: u64 = 10 * 1024 * 1024;
+
 /// Like `super::answer`, except that a 2xx event stream is left unread.
 /// An endpoint that ignores `stream` answers JSON, which reads as before.
 pub(super) fn reply(
@@ -31,7 +35,8 @@ pub(super) fn reply(
     let status = response.status().as_u16();
     let mut body = response.into_body();
     if (200..300).contains(&status) && body.mime_type() == Some("text/event-stream") {
-        return Some(Reply::Events(status, body.into_reader()));
+        let reader = body.into_with_config().limit(STREAM_LIMIT).reader();
+        return Some(Reply::Events(status, reader));
     }
     let text = body.read_to_string().ok()?;
     Some(Reply::Whole(status, text))

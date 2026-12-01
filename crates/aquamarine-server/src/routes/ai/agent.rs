@@ -10,7 +10,7 @@ use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 use uuid::Uuid;
 
 use super::blocks::{self, JOURNAL_NOTE, SHOW_RECORDS, SUGGEST_ACTIONS};
@@ -455,7 +455,8 @@ async fn turn(
     body["stream"] = json!(true);
     let provider = provider.clone();
     let (sender, receiver) = watch::channel(String::new());
-    let writer = tokio::spawn(write_partial(pool.clone(), run, receiver));
+    let (ended, end) = oneshot::channel();
+    let writer = tokio::spawn(write_partial(pool.clone(), run, receiver, end));
     let answer = tokio::task::spawn_blocking(move || {
         let mut on_text = |piece: &str| sender.send_modify(|text| text.push_str(piece));
         if anthropic {
@@ -466,27 +467,41 @@ async fn turn(
         }
     })
     .await;
+    // The writer is awaited, not aborted, so that none of its writes can
+    // land after the ones below.
+    let _ = ended.send(());
     let _ = writer.await;
-    let answer = answer.map_err(|_| Stop::Broken("the provider call panicked"))?;
-    if answer.is_err() {
-        let mut conn = pool.acquire().await?;
-        sqlx::query("UPDATE ai_runs SET reply = $2 WHERE id = $1 AND status = 'running'")
-            .bind(run)
-            .bind(before)
-            .execute(&mut *conn)
-            .await?;
-    }
-    answer.map_err(Stop::Provider)
+    let answer = match answer {
+        Ok(Ok(turn)) => return Ok(turn),
+        Ok(Err(message)) => Stop::Provider(message),
+        Err(_) => Stop::Broken("the provider call panicked"),
+    };
+    let mut conn = pool.acquire().await?;
+    sqlx::query("UPDATE ai_runs SET reply = $2 WHERE id = $1 AND status = 'running'")
+        .bind(run)
+        .bind(before)
+        .execute(&mut *conn)
+        .await?;
+    Err(answer)
 }
 
 /// How often the reply text of a streaming turn is stored.
 const PARTIAL_EVERY: Duration = Duration::from_millis(250);
 
-/// Stores the turn's reply text so far until the sender is dropped. A
-/// failed write is skipped: the next one, or the run's final update,
-/// replaces it.
-async fn write_partial(pool: PgPool, run: Uuid, mut receiver: watch::Receiver<String>) {
-    while receiver.changed().await.is_ok() {
+/// Stores the turn's reply text so far until `end` fires. A failed write is
+/// skipped: the next one, or the run's final update, replaces it.
+async fn write_partial(
+    pool: PgPool,
+    run: Uuid,
+    mut receiver: watch::Receiver<String>,
+    mut end: oneshot::Receiver<()>,
+) {
+    loop {
+        tokio::select! {
+            biased;
+            _ = &mut end => return,
+            changed = receiver.changed() => if changed.is_err() { return },
+        }
         let text = receiver.borrow_and_update().clone();
         if !params::blank(&text)
             && let Ok(mut conn) = pool.acquire().await
@@ -501,7 +516,10 @@ async fn write_partial(pool: PgPool, run: Uuid, mut receiver: watch::Receiver<St
             .execute(&mut *conn)
             .await;
         }
-        tokio::time::sleep(PARTIAL_EVERY).await;
+        tokio::select! {
+            _ = &mut end => return,
+            () = tokio::time::sleep(PARTIAL_EVERY) => {}
+        }
     }
 }
 
