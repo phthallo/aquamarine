@@ -141,7 +141,7 @@ export function ThemeEditor(props: { store: Store }) {
 
   return (
     <>
-      <Row label="Preset" hint="Styles also change the layout. Font, density, panels and custom CSS stay as they are." block>
+      <Row label="Preset" hint="Styles also change the layout. Font, density, panels and custom CSS are kept." block>
         <For each={GROUPS}>{(g) => (
           <div class="preset-group">
             <span class="preset-group-label" id={`preset-group-${g.label}`}>{g.label}</span>

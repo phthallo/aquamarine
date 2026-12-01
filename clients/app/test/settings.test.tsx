@@ -35,18 +35,20 @@ describe("settings", () => {
   it("shows every preference on its group's tab", async () => {
     const { el, show } = await open({ font: "serif", work_days: ["monday"], focus_minutes: 25, ai_enabled: false, timezone: "Europe/London", custom_css: "" });
     expect([...el.querySelectorAll("[role=tab]")].map((t) => t.textContent)).toEqual([...SETTINGS_TABS]);
+    // Groups shown on a tab with another name.
+    const tabOf: Record<string, string> = { Preferences: "General", Workday: "General", "Search answers": "AI" };
     for (const group of PREFERENCE_GROUPS) {
       for (const field of group.fields) {
         // The presets and colour overrides on the Theme tab set these.
         if (field.key === "theme" || field.key === "accent") continue;
-        show(onThemeTab(field) ? "Theme" : group.name);
+        show(onThemeTab(field) ? "Theme" : tabOf[group.name] ?? group.name);
         const labels = [...el.querySelectorAll(".row > div > label")].map((n) => n.textContent);
         expect(labels, field.key).toContain(field.label);
       }
     }
     show("Appearance");
     expect(el.querySelector('.segment button[aria-pressed="true"]')!.textContent).toBe("Serif");
-    show("Workday");
+    show("General");
     expect([...el.querySelectorAll<HTMLInputElement>(".checks input")].filter((i) => i.checked).length).toBe(1);
   });
 

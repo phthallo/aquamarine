@@ -23,7 +23,7 @@ export const PREFERENCE_GROUPS = [
       { key: "accent", label: "Accent", type: "accent", options: ACCENTS },
       { key: "font", label: "Font", type: "segment", options: [["sans", "Sans"], ["serif", "Serif"], ["mono", "Mono"]] },
       { key: "density", label: "Density", type: "segment", options: [["comfortable", "Comfortable"], ["compact", "Compact"]] },
-      { key: "panels", label: "Panels", type: "segment", hint: "Rounded draws the sidebar and each pane as a separate panel with rounded corners.", options: [["flush", "Flush"], ["rounded", "Rounded"]] },
+      { key: "panels", label: "Panels", type: "segment", hint: "Rounded draws the sidebar and each pane as a separate card.", options: [["flush", "Flush"], ["rounded", "Rounded"]] },
       { key: "widget_placement", label: "Widgets", type: "segment", options: [["panes", "Separate panes"], ["inside", "Inside the main panel"]] },
       { key: "start_page", label: "Start page", type: "select", options: [["today", "Today"], ["tasks", "Tasks"], ["calendar", "Calendar"], ["pages", "Pages"], ["routines", "Routines"]] },
       { key: "task_view", label: "Task view", type: "select", options: [["list", "List"], ["kanban", "Kanban"], ["grid", "Grid"], ["planner", "Planner"], ["skyline", "Skyline"], ["stream", "Stream"], ["workload", "Workload"], ["matrix", "Matrix"], ["calendar", "Calendar"]] },
@@ -34,8 +34,8 @@ export const PREFERENCE_GROUPS = [
   {
     name: "Preferences",
     fields: [
-      { key: "double_click_new_tab", label: "Double-click opens in a new tab", type: "check", hint: "A single click waits a moment to tell the two apart. Turn off to open on the first click." },
-      { key: "double_click_ms", label: "Double-click speed", type: "number", min: 150, max: 800, unit: "ms", hint: "How long a single click waits for a second one." }
+      { key: "double_click_new_tab", label: "Double-click opens in a new tab", type: "check", hint: "A single click then waits a moment before it opens." },
+      { key: "double_click_ms", label: "Double-click speed", type: "number", min: 150, max: 800, unit: "ms" }
     ]
   },
   {
@@ -52,7 +52,7 @@ export const PREFERENCE_GROUPS = [
       { key: "break_minutes", label: "Break length", type: "number", min: 0, max: 60, unit: "min" },
       { key: "default_task_minutes", label: "Default task length", type: "number", min: 5, max: 240, unit: "min" },
       { key: "inbox_zero_required", label: "Show the inbox count on Today until it is empty", type: "check" },
-      { key: "journal_sweep", label: "Tasks from the journal", type: "select", hint: "From this time, Capture lists what the day's journal says to do that isn't a task yet. Needs AI suggestions.", options: [["off", "Off"], ["17:00", "17:00"], ["18:00", "18:00"], ["19:00", "19:00"], ["20:00", "20:00"], ["21:00", "21:00"], ["22:00", "22:00"]] }
+      { key: "journal_sweep", label: "Tasks from the journal", type: "select", hint: "From this time, Capture lists to-dos in the day's journal that aren't tasks yet. Needs AI suggestions.", options: [["off", "Off"], ["17:00", "17:00"], ["18:00", "18:00"], ["19:00", "19:00"], ["20:00", "20:00"], ["21:00", "21:00"], ["22:00", "22:00"]] }
     ]
   },
   {
@@ -68,7 +68,7 @@ export const PREFERENCE_GROUPS = [
   {
     name: "Search answers",
     fields: [
-      { key: "ai_enabled", label: "Answer questions about this workspace with Claude", type: "check", hint: "Needs an API key, below." },
+      { key: "ai_enabled", label: "Answer questions about this workspace with Claude", type: "check" },
       { key: "ai_model", label: "Model", type: "text" }
     ]
   }

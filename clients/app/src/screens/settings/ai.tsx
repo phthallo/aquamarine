@@ -12,10 +12,13 @@ import { aiEndpoints, aiEndpointsChanged, endpointsSentence, notesSealed, saveAi
 import { POLICY_KINDS, type Autonomy, type PolicyKind } from "../../suggest_policy";
 import { AI_LAYOUTS, saveAiLayout, savedAiLayout, type AiLayout } from "../../ai_layout";
 
+// Shown on controls that stay disabled while "Use AI" is off.
+const NEEDS_AI = "Turn on Use AI first.";
+
 const LAYOUT_HINT: Record<AiLayout, string> = {
-  anchored: "Answers float beside what they changed, with lines to each change. Drag + onto anything to ask about it. Set per device; narrow windows use the command box.",
-  inplace: "Ask from the status bar. Changes show only where they are made. Answers open above the bar when there is something to read. Set per device; narrow windows use the command box.",
-  command: `${keyLabel("Mod+J")} opens a box over the screen. Changes close it and leave a short notice with Accept all and Undo. Set per device.`,
+  anchored: "Answers float beside what they changed. Drag + onto anything to ask about it. Set per device. Narrow windows use the command box.",
+  inplace: "Ask from the status bar. Changes show where they are made. Set per device. Narrow windows use the command box.",
+  command: `${keyLabel("Mod+J")} opens a box over the screen. Set per device.`,
   docked: "The conversation docks under the screen. Set per device."
 };
 
@@ -50,7 +53,7 @@ export function AiSettingsPanel(props: { store: Store }) {
     <Show when={state()} fallback={<div class="group"><LoadState error={error()} retry={load} /></div>}>{(s) => (
       <>
         <div class="group">
-          <Row label="Use AI" hint={`${keyLabel("Mod+J")} opens the AI. ${keyLabel("Mod+Shift+J")} sends the selected text and items with the question. Changes are proposed for you to accept.`}>
+          <Row label="Use AI" hint={`${keyLabel("Mod+J")} opens the AI. ${keyLabel("Mod+Shift+J")} sends the selection with the question.`}>
             <input type="checkbox" role="switch" aria-label="Use AI" checked={s().ai_enabled} onChange={(e) => toggle(e.currentTarget)} />
           </Row>
           <Row label="Layout" hint={LAYOUT_HINT[savedAiLayout()]}>
@@ -90,7 +93,7 @@ function WritingSuggestions(props: { store: Store }) {
     setOn(next);
   }
   return (
-    <Row label="Suggestions while writing" hint={`Underlines names and dates as you write, to link them or make an event or task. Set per device.${sealed() ? " Off by default for encrypted notes." : ""}`}>
+    <Row label="Suggestions while writing" hint={`Underlines names and dates to link them or turn them into events and tasks. Set per device.${sealed() ? " Off by default for encrypted notes." : ""}`}>
       <input type="checkbox" role="switch" aria-label="Suggestions while writing" checked={on()} onChange={(e) => toggle(e.currentTarget.checked)} />
     </Row>
   );
@@ -124,6 +127,7 @@ function AiWritingSuggestions(props: { store: Store; enabled: boolean; settings:
     setOn(turnOn);
   }
   const hint = () => {
+    if (!props.enabled) return NEEDS_AI;
     if (!sealed()) return "Sends paragraphs you change to your model to suggest tasks, events, notes, people and links. Set per device.";
     const sent = endpointsSentence(endpoints(), "When on, paragraphs you change are sent to");
     if (changed()) return `Notes here are encrypted. Off since a new endpoint was added. ${sent}`;
@@ -139,7 +143,7 @@ function AiWritingSuggestions(props: { store: Store; enabled: boolean; settings:
 function MistakeChecks(props: { store: Store; enabled: boolean }) {
   const [on, setOn] = createSignal(mistakeChecksOn(props.store));
   return (
-    <Row label="Point out mistakes">
+    <Row label="Point out mistakes" hint={props.enabled ? null : NEEDS_AI}>
       <input type="checkbox" role="switch" aria-label="Point out mistakes" disabled={!props.enabled} checked={props.enabled && on()} onChange={(e) => { saveMistakeChecks(props.store, e.currentTarget.checked); setOn(e.currentTarget.checked); }} />
     </Row>
   );
@@ -154,7 +158,7 @@ function SuggestionKinds(props: { store: Store }) {
     setAutonomy(savedAutonomy(props.store));
   }
   return (
-    <Row label="Suggestions" hint="Suggest shows one when you're likely to want it. Auto also applies it without asking when you're unlikely to undo it. Learns from what you accept and skip on this device." block>
+    <Row label="Suggestions" hint="Auto applies a suggestion without asking when you rarely undo that kind. Learns from what you accept and skip on this device." block>
       <div class="suggest-kinds">
         <For each={POLICY_KINDS}>{(kind) => (
           <label class="suggest-kind">
@@ -407,7 +411,7 @@ function WebSearch(props: { store: Store; search: AiWebSearch | null; enabled: b
       <Show when={props.search}>{(s) => (
         <Row label={SEARCH_KINDS[s().kind].label} hint={hint(s())}>
           <div class="row">
-            <Button size="sm" variant="outline" disabled={!props.enabled} onClick={test}>Test</Button>
+            <Button size="sm" variant="outline" disabled={!props.enabled} title={props.enabled ? undefined : NEEDS_AI} onClick={test}>Test</Button>
             <Button size="sm" variant="destructive" onClick={remove}>Remove</Button>
           </div>
         </Row>
@@ -496,9 +500,9 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
                 <Button size="sm" variant="outline" aria-expanded={open() === s.id} onClick={() => setOpen(open() === s.id ? null : s.id)}>Tools</Button>
               </Show>
               <Show when={s.auth_kind === "oauth"}>
-                <Button size="sm" variant="outline" disabled={!props.enabled} onClick={() => signIn(s)}>{s.status === "needs_sign_in" ? "Sign in" : "Sign in again"}</Button>
+                <Button size="sm" variant="outline" disabled={!props.enabled} title={props.enabled ? undefined : NEEDS_AI} onClick={() => signIn(s)}>{s.status === "needs_sign_in" ? "Sign in" : "Sign in again"}</Button>
               </Show>
-              <Button size="sm" variant="outline" disabled={!props.enabled} onClick={() => refresh(s)}>Refresh</Button>
+              <Button size="sm" variant="outline" disabled={!props.enabled} title={props.enabled ? undefined : NEEDS_AI} onClick={() => refresh(s)}>Refresh</Button>
               <Button size="sm" variant="outline" onClick={() => attempt(async () => props.replace(await api().updateAiServer(s.id, { enabled: !s.enabled })))}>
                 {s.enabled ? "Turn off" : "Turn on"}
               </Button>

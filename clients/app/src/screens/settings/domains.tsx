@@ -83,15 +83,13 @@ export function Domains(props: { store: Store }) {
           </Show>
         </>
       )}</For>
-      <form class="row block" onSubmit={add}>
-        <div>
-          <label for="domain-host">Add a domain</label>
-          <div class="hint">Published pages can then be moved to it from their Publish panel.</div>
-        </div>
-        <input type="text" id="domain-host" required value={host()} placeholder="notes.yourdomain.com" spellcheck={false} autocapitalize="off"
-          onInput={(e) => setHost(e.currentTarget.value)} />
-        <div class="form-actions"><Button size="sm" type="submit">Add domain</Button></div>
-      </form>
+      <Row label="Add a domain" for="domain-host" hint="Published pages can then be moved to it from their Publish panel.">
+        <form class="row" onSubmit={add}>
+          <input type="text" id="domain-host" required value={host()} placeholder="notes.yourdomain.com" spellcheck={false} autocapitalize="off"
+            onInput={(e) => setHost(e.currentTarget.value)} />
+          <Button size="sm" type="submit">Add domain</Button>
+        </form>
+      </Row>
     </div>
   );
 }
