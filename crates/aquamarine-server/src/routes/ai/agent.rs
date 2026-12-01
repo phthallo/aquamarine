@@ -386,6 +386,7 @@ async fn drive(
             }
             return Ok((parts.join("\n\n"), Some(question)));
         }
+        progress(&mut conn, run.id, &turn.text, shown).await?;
         transcript.extend(tool_result_messages(provider.kind(), &results));
     }
     let steps = if light { LIGHT_TURNS } else { MAX_TURNS };
@@ -393,6 +394,29 @@ async fn drive(
         format!("I stopped after {steps} steps without finishing. Try a narrower request."),
         None,
     ))
+}
+
+/// Stores the text and blocks of a turn that called tools, so a client
+/// polling the run shows them before the run ends. The final update in
+/// `perform` replaces both, except that a failed run keeps this reply.
+async fn progress(
+    conn: &mut PgConnection,
+    id: Uuid,
+    text: &str,
+    shown: &[Value],
+) -> Result<(), sqlx::Error> {
+    let text = (!params::blank(text)).then_some(text);
+    sqlx::query(
+        "UPDATE ai_runs SET reply = COALESCE($2, reply), blocks = $3, updated_at = $4 \
+         WHERE id = $1 AND status = 'running'",
+    )
+    .bind(id)
+    .bind(text)
+    .bind(Value::Array(shown.to_vec()))
+    .bind(time::now())
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 /// One request to the provider, off the async workers.
