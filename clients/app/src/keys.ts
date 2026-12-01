@@ -51,9 +51,9 @@ export function listKey(e: KeyboardEvent, scope: HTMLElement, actions: { focusTa
     e.preventDefault();
     row!.click();
     return true;
-  } else if (onRow && (key === " " || key === "x") && row!.querySelector(".check-btn")) {
+  } else if (onRow && (key === " " || key === "x") && row!.querySelector(".check-btn, [data-check]")) {
     e.preventDefault();
-    row!.querySelector<HTMLElement>(".check-btn")!.click();
+    row!.querySelector<HTMLElement>(".check-btn, [data-check]")!.click();
     return true;
   } else if (onRow && key === "f" && row!.dataset.taskId && actions.focusTask) {
     e.preventDefault();
