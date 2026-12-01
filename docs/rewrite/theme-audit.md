@@ -1,6 +1,6 @@
 # Theme audit
 
-Phase 0 step of `docs/rust-slint-rewrite.md`. Lists everything the preset CSS
+Phase 0 step of the Rust rewrite. Lists everything the preset CSS
 in `clients/app/src/theme_styles.ts` does beyond colour tokens, for every
 preset, and maps each rule to a level of the theme schema.
 

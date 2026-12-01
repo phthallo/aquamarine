@@ -1,6 +1,6 @@
 [workspace]
 members = ["crates/*"]
-exclude = ["clients/app/src-tauri", "spikes"]
+exclude = ["clients/app/src-tauri"]
 resolver = "2"
 
 [workspace.package]

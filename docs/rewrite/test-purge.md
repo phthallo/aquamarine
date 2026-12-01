@@ -1,6 +1,6 @@
 # Test purge (Phase 0)
 
-This is the ledger for the Phase 0 test purge in [the rewrite plan](../rust-slint-rewrite.md). Every test in the Rails suite (`test/`) and the client suite (`clients/app/test/`) has a verdict. The owner approved the list with one change: the 3 `preference_fields_test.rb` tests stay until the Tauri client is removed. The cuts and the merge have been applied. The keep (fix) items, the seams and the client suite's unhandled errors are follow-ups that have not been done yet.
+This is the ledger for the Phase 0 test purge of the Rust rewrite. Every test in the Rails suite (`test/`) and the client suite (`clients/app/test/`) has a verdict. The owner approved the list with one change: the 3 `preference_fields_test.rb` tests stay until the Tauri client is removed. The cuts and the merge have been applied. The keep (fix) items, the seams and the client suite's unhandled errors are follow-ups that have not been done yet.
 
 Verdicts:
 

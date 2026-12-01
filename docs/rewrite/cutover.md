@@ -1,8 +1,7 @@
 # Cutover runbook: Rails to the Rust server
 
 This swaps the Rails app for `crates/aquamarine-server` in one step. There is
-no shared session, no reverse-proxy split and no data migration (see "Single
-cutover" in [rust-slint-rewrite.md](../rust-slint-rewrite.md), Phase 5). The
+no shared session, no reverse-proxy split and no data migration. The
 Rust server owns the schema. Its first migration is a baseline equal to the
 final Rails schema, and its second adds two queue tables.
 
