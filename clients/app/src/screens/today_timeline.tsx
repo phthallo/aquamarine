@@ -215,7 +215,7 @@ function Tray(props: { store: Store; nav: Nav; children: unknown }) {
             <div class="tray-reply">
               <Show when={run().status === "running"}><span aria-label="Working">…</span></Show>
               <Show when={run().status === "failed"}><span class="error">{run().error || "The AI couldn't finish. Your words are in today's note."}</span></Show>
-              <Answer store={props.store} nav={props.nav} route={() => "today"} run={run()} latest
+              <Answer store={props.store} nav={props.nav} route={() => "today"} run={run()} latest={run().status !== "running"}
                 send={(value) => void props.store.captureChat.send(value, { chip: true })} other={() => input.focus()} brief />
             </div>
           )}</Show>
