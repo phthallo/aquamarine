@@ -8,9 +8,13 @@
 const regionTokens = (bg: string, ink: string, ink2: string) =>
   `--surface-2: ${bg}; --surface: color-mix(in srgb, ${ink} 10%, ${bg}); --line: color-mix(in srgb, ${ink} 14%, ${bg}); --ink: ${ink}; --ink-2: ${ink2}; --ink-3: ${ink2};`;
 
-const TEXT_INPUTS = `input[type="text"]:not(.title-input), input[type="email"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], select, textarea`;
+// Borderless fields that sit inside a box drawing its own border and focus
+// state. :where keeps the exclusion from raising the rules' specificity.
+const EMBEDDED = `:where(:not(.tray-write textarea, .pick .box input, .palette input, .launcher > :is(input, textarea), .doc .props-editor input, .doc .icon-input, .doc textarea.body, .sheet .field.title input, .task-editor .notes textarea, .task-editor .subtask-add input, .task-editor .subtasks .subtask-title, .focus-card .subtasks input, .format-menu .link-form input, .ext-tag-input > input))`;
+const TEXT_INPUT_LIST = [`input[type="text"]:not(.title-input)`, ...["email", "password", "number", "time", "date", "datetime-local", "url", "search"].map((t) => `input[type="${t}"]`), "select", "textarea"].map((s) => s + EMBEDDED);
+const TEXT_INPUTS = TEXT_INPUT_LIST.join(", ");
 // Not `${TEXT_INPUTS}:focus`: that only puts :focus on the last selector in the list.
-const TEXT_INPUTS_FOCUS = TEXT_INPUTS.split(", ").map((s) => `${s}:focus`).join(", ");
+const TEXT_INPUTS_FOCUS = TEXT_INPUT_LIST.map((s) => `${s}:focus`).join(", ");
 const HEADINGS = `:is(.prose, .doc .rich-host)`;
 
 // Shared components across every screen: the stylesheet's buttons and the
