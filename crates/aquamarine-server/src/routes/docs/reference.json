@@ -148,7 +148,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Saves one onboarding step. `step` is `workday`, `look` or `first`; `first` takes `projects` (up to five names) and `starter`, and marks the workspace onboarded. `at` records the step the person is on."
+          "description": "Saves one onboarding step. `step` is `workday`, `look` or `first`. `first` takes `projects` (up to five names) and `starter`, and marks the workspace onboarded. `at` records the step the person is on."
         }
       ]
     },
@@ -305,7 +305,7 @@
           "scope": [
             "write:tasks"
           ],
-          "description": "Saves the order of `ids`, optionally with a `board_column`. Moving into column 3 completes a task; moving out of it reopens one."
+          "description": "Saves the order of `ids`, optionally with a `board_column`. Moving a task into column 3 completes it, and moving it out reopens it."
         },
         {
           "verbs": [
@@ -315,7 +315,7 @@
           "scope": [
             "write:tasks"
           ],
-          "description": "Schedules unscheduled open tasks into the free time of the days `from` to `to` (default today; at most 31 days, past days skipped), each into the earliest day it fits. Answers `placements` (`id`, `title`, `scheduled_at`, `duration_minutes`), `planned` (their count) and `unplaced` (`id`, `title`, `duration_minutes`, `reason`: `too_long` when longer than the work hours, `no_room` when no free gap is long enough). With `preview: true` nothing is saved. With `ids`, only those tasks' placements are saved and returned; the rest of the plan is still worked out, so they land where a preview of the same state showed them. With `placements` (`id` and `scheduled_at` pairs from a preview), only those tasks are planned: each keeps its time while that time is still free (on today, up to one 5-minute step before the current start) and is planned again otherwise; `moved` counts the ones planned again. `past` is true when every day asked for is before today; then nothing is planned or listed. Today's plan starts at the current time rounded up to 5 minutes. `date` is accepted in place of `from`."
+          "description": "Schedules unscheduled open tasks into the free time of the days `from` to `to` (default today; at most 31 days, past days skipped), each into the earliest day it fits. Answers `placements` (`id`, `title`, `scheduled_at`, `duration_minutes`), `planned` (their count) and `unplaced` (`id`, `title`, `duration_minutes`, `reason`: `too_long` when longer than the work hours, `no_room` when no free gap is long enough). With `preview: true` nothing is saved. With `ids`, only those tasks' placements are saved and returned. The whole plan is still worked out, which puts them where a preview of the same state showed them. With `placements` (`id` and `scheduled_at` pairs from a preview), only those tasks are planned. Each keeps its time while that time is still free (on today, up to one 5-minute step before the current start) and is planned again otherwise. `moved` counts the ones planned again. `past` is true when every day asked for is before today, and nothing is planned or listed. Today's plan starts at the current time rounded up to 5 minutes. `date` is accepted in place of `from`."
         },
         {
           "verbs": [
@@ -517,7 +517,7 @@
           "scope": [
             "read:notes"
           ],
-          "description": "Active pages without bodies, newest first, with every folder and section. `q` searches titles and bodies; `archived=1` includes archived pages."
+          "description": "Active pages without bodies, newest first, with every folder and section. `q` searches titles and bodies. `archived=1` includes archived pages."
         },
         {
           "verbs": [
@@ -878,7 +878,7 @@
           "scope": [
             "read:calendar"
           ],
-          "description": "Events carrying `tag`, or an extension's events (`extension_id`, optionally narrowed to `record_id`), newest first, up to 200. With `reference` (`<extension>/<record id>`), the plain events linking that record; the app finds end-to-end encrypted ones on the device. An extension's own token gets its own events."
+          "description": "Events carrying `tag`, or an extension's events (`extension_id`, optionally narrowed to `record_id`), newest first, up to 200. With `reference` (`<extension>/<record id>`), the plain events linking that record. The app finds end-to-end encrypted ones on the device. An extension's own token gets its own events."
         },
         {
           "verbs": [
@@ -888,7 +888,7 @@
           "scope": [
             "write:calendar"
           ],
-          "description": "Creates an event from `title`, `starts_at`, `ends_at`, `all_day`, `location`, `meeting_url`, `tags`, `record_refs` (up to 20 `<extension>/<record id>` links) and `recurrence` (`yearly` or empty). `timezone` (an IANA name, default the workspace's) is the zone times without an offset are read in. `extension_id` and `record_id` link it to an extension's record; an extension's own token always makes its own events."
+          "description": "Creates an event from `title`, `starts_at`, `ends_at`, `all_day`, `location`, `meeting_url`, `tags`, `record_refs` (up to 20 `<extension>/<record id>` links) and `recurrence` (`yearly` or empty). `timezone` (an IANA name, default the workspace's) is the zone times without an offset are read in. `extension_id` and `record_id` link it to an extension's record. An extension's own token always makes its own events."
         },
         {
           "verbs": [
@@ -1032,7 +1032,7 @@
           ],
           "path": "/collection_keys/countersign",
           "scope": "full",
-          "description": "Re-signs keys another member wrapped to the signed-in person's account key with that key: each entry has `id` and `signature`. A desktop device that holds the whole account key only."
+          "description": "Re-signs keys another member wrapped to the signed-in person's account key with that key. Each entry has `id` and `signature`. Only a desktop device that holds the whole account key can call this."
         },
         {
           "verbs": [
@@ -1040,7 +1040,7 @@
           ],
           "path": "/collection_keys",
           "scope": "full",
-          "description": "The wrapped collection keys this session can open, its `public_key`, its approved `identity_key_id`, the members' account keys (`people`) and the tokens that carry keys (`holders`, with `token_certificate` and `token_signer_id`), each with the key versions it holds. A session that holds the whole account key also gets other members' tokens (`member_tokens`: `public_key`, `certificate`, `signer_id`). `collections_to_rekey` lists the collections (`extension_id`, `collection`) a member who left held keys for; a re-key of each removes it. The app's own sessions only."
+          "description": "The wrapped collection keys this session can open, its `public_key`, its approved `identity_key_id`, the members' account keys (`people`) and the tokens that carry keys (`holders`, with `token_certificate` and `token_signer_id`), each with the key versions it holds. A session that holds the whole account key also gets other members' tokens (`member_tokens`: `public_key`, `certificate`, `signer_id`). `collections_to_rekey` lists the collections (`extension_id`, `collection`) a member who left held keys for. Re-keying a collection removes it from this list. The app's own sessions only."
         },
         {
           "verbs": [
@@ -1203,7 +1203,7 @@
           ],
           "path": "/extensions/aquamarine/encryption/:collection/records",
           "scope": "full",
-          "description": "Pages or the workspace's own calendar events, 500 at a time from `offset`, as `id`, `updated_at` and either their text fields as `data` or `ciphertext` and `key_version`. What a device reads before it moves them to a new key. With `stamps=1`, the `id` and `updated_at` of every encrypted one instead; with `ids` (comma-separated, up to 100), those rows. The app's own sessions only."
+          "description": "Pages or the workspace's own calendar events, 500 at a time from `offset`, as `id`, `updated_at` and either their text fields as `data` or `ciphertext` and `key_version`. A device reads these before it moves them to a new key. With `stamps=1`, it answers the `id` and `updated_at` of every encrypted one instead. With `ids` (comma-separated, up to 100), those rows. The app's own sessions only."
         }
       ]
     },
@@ -1218,7 +1218,7 @@
           "scope": [
             "read:extensions"
           ],
-          "description": "Records in one of the extension's collections. Search with `query`, match fields with `filter` (a JSON object) and cap with `limit`. With `stamps=1`, the `id` and `updated_at` of every encrypted record instead; with `ids` (comma-separated, up to 100), those records. Needs `read:extensions`, unless the token is the extension's own."
+          "description": "Records in one of the extension's collections. Search with `query`, match fields with `filter` (a JSON object) and cap with `limit`. With `stamps=1`, it answers the `id` and `updated_at` of every encrypted record instead. With `ids` (comma-separated, up to 100), those records. Needs `read:extensions`, unless the token is the extension's own."
         },
         {
           "verbs": [
@@ -1292,7 +1292,7 @@
       ]
     },
     {
-      "title": "Ai: Settings",
+      "title": "AI: Settings",
       "endpoints": [
         {
           "verbs": [
@@ -1300,7 +1300,7 @@
           ],
           "path": "/ai/settings",
           "scope": "full",
-          "description": "The signed-in user's AI settings: whether AI is on, whether it is ready, their providers and their MCP servers, and their decision model: decision_format (system_one or cloudflare), decision_base_url and decision_model (null for the format's default), and decision_key_set when they saved a key (the key is never answered)."
+          "description": "The signed-in user's AI settings: whether AI is on and ready, their providers, their MCP servers and their decision model. The decision model is `decision_format` (`system_one` or `cloudflare`), `decision_base_url` and `decision_model` (null for the format's default), and `decision_key_set` when they saved a key. The key itself is never returned."
         },
         {
           "verbs": [
@@ -1309,12 +1309,12 @@
           ],
           "path": "/ai/settings",
           "scope": "full",
-          "description": "Turns AI on or off with `ai_enabled`, saves `ai_instructions`, and saves the decision model with `decision_format` (`system_one` or `cloudflare`), `decision_base_url`, `decision_model` and `decision_api_key` (a blank key keeps the saved one; a blank format, base URL or model resets it to the default; `clear_decision_key: true` removes the key). The base URL follows the provider rules: https, and no private or local address unless the server allows private hosts; the `cloudflare` format needs one. Answers 422 for an unknown format, an invalid model or a refused base URL. Answers the same shape as `GET /ai/settings`."
+          "description": "Turns AI on or off with `ai_enabled`, saves `ai_instructions`, and saves the decision model with `decision_format` (`system_one` or `cloudflare`), `decision_base_url`, `decision_model` and `decision_api_key`. A blank key keeps the saved one, a blank format, base URL or model resets that field to the default, and `clear_decision_key: true` removes the key. The base URL follows the provider rules: https, and no private or local address unless the server allows private hosts. The `cloudflare` format needs a base URL. Answers 422 for an unknown format, an invalid model or a refused base URL. Answers the same shape as `GET /ai/settings`."
         }
       ]
     },
     {
-      "title": "Ai: Providers",
+      "title": "AI: Providers",
       "endpoints": [
         {
           "verbs": [
@@ -1347,7 +1347,7 @@
           ],
           "path": "/ai/providers/:id",
           "scope": "full",
-          "description": "Changes a provider. A blank `api_key` keeps the saved key; `clear_key` removes it. `selected` makes it the one used."
+          "description": "Changes a provider. A blank `api_key` keeps the saved key, and `clear_key` removes it. `selected` makes it the one used."
         },
         {
           "verbs": [
@@ -1360,7 +1360,7 @@
       ]
     },
     {
-      "title": "Ai: Web searches",
+      "title": "AI: Web search and decision model",
       "endpoints": [
         {
           "verbs": [
@@ -1398,7 +1398,7 @@
       ]
     },
     {
-      "title": "Ai: Servers",
+      "title": "AI: MCP servers",
       "endpoints": [
         {
           "verbs": [
@@ -1452,7 +1452,7 @@
       ]
     },
     {
-      "title": "Ai: Runs",
+      "title": "AI: Runs",
       "endpoints": [
         {
           "verbs": [
@@ -1476,7 +1476,7 @@
           ],
           "path": "/ai/runs",
           "scope": "full",
-          "description": "Asks the AI `prompt`, with optional `context` (`selection`, `page_id`, `screen`, `extension_id`, `task_ids`, `event_ids`, `page_ids`). With `conversation_id` it replies in that conversation, keeping its context and answering any `question`; 409 while its last run is still running. Runs in the background and answers 202 with the run."
+          "description": "Asks the AI `prompt`, with optional `context` (`selection`, `page_id`, `screen`, `extension_id`, `task_ids`, `event_ids`, `page_ids`). With `conversation_id` it replies in that conversation, keeping its context and answering any `question`. Answers 409 while its last run is still running. Runs in the background and answers 202 with the run."
         },
         {
           "verbs": [
@@ -1484,7 +1484,7 @@
           ],
           "path": "/ai/runs/:id",
           "scope": "full",
-          "description": "One AI request, its proposed actions, and `question` when the model asked one. `blocks` lists the answer in display order: `text` (the reply), `records` (a `title`, an `empty` line and `items` of tasks, events and notes the model showed, each with `kind`, `id`, `title`, `when`, `all_day` and `status`), `proposals` (where the proposed actions go), `question` (the `text` of the model's question and up to 4 `options`; the reply's `text` block leaves it out) and `actions` (up to 3 suggested follow-ups, each a `label` and the `prompt` it sends). Clients should show the `text` of a block type they don't know. An action proposed again by a later run of the conversation, for the same record or title, has status `replaced`."
+          "description": "One AI request, its proposed actions, and `question` when the model asked one. `blocks` lists the answer in display order: `text` (the reply), `records` (a `title`, an `empty` line and `items` of tasks, events and notes the model showed, each with `kind`, `id`, `title`, `when`, `all_day` and `status`), `proposals` (where the proposed actions go), `question` (the `text` of the model's question and up to 4 `options`, which the reply's `text` block leaves out) and `actions` (up to 3 suggested follow-ups, each a `label` and the `prompt` it sends). Clients should show the `text` of a block type they don't know. An action proposed again by a later run of the conversation, for the same record or title, has status `replaced`."
         },
         {
           "verbs": [
@@ -1497,7 +1497,7 @@
       ]
     },
     {
-      "title": "Ai: Actions",
+      "title": "AI: Actions",
       "endpoints": [
         {
           "verbs": [
@@ -1529,7 +1529,7 @@
           ],
           "path": "/ai/actions",
           "scope": "full",
-          "description": "The 100 latest changes MCP clients made for the signed-in user in this workspace, applied or undone, newest first. With status=proposed, the 100 latest changes the assistant proposed that are still waiting. Works with AI turned off."
+          "description": "The 100 latest changes MCP clients made for the signed-in user in this workspace, applied or undone, newest first. With `status=proposed`, the 100 latest changes the assistant proposed that are still waiting. Works with AI turned off."
         },
         {
           "verbs": [
@@ -1537,7 +1537,7 @@
           ],
           "path": "/ai/actions/batch",
           "scope": "full",
-          "description": "Decides up to 100 actions in order: ids, decision (accept, skip or undo) and, for accepted events in an encrypted calendar, sealed keyed by action id. Each action is decided in its own transaction, so one failure leaves the others decided. Answers each id's status with its action or error."
+          "description": "Decides up to 100 actions in order: ids, decision (accept, skip or undo) and, for accepted events in an encrypted calendar, sealed keyed by action id. Each action is decided in its own transaction, and one failure does not undo the others. Answers each id's status with its action or error."
         },
         {
           "verbs": [
@@ -1553,7 +1553,7 @@
           ],
           "path": "/ai/suggestions",
           "scope": "full",
-          "description": "Proposes new tasks, events, notes, people and links from up to 8 note paragraphs (paragraphs: id, text, at most 2,000 characters each, and optional context, at most 300 characters: the headings, the line ending in \":\" and the parent bullets the paragraph sits under, read with it but never quoted; anchor_date: optional YYYY-MM-DD, the note's own day, which relative dates are read from instead of today; known: matches the app already shows, by paragraph_id and span; candidates: up to 20 records the app has, each with id, kind (task, event, note, person, link or record), title and optional start, end and due; a record, an entry of a content collection, also has collection, its collection's name, at most 60 characters; note: optional {title, tags, kind} about the whole note, the title at most 200 characters, at most 20 tags and the kind, what the app reads the note as, at most 60 characters each). Each suggestion has paragraph_id, span (UTF-16 offsets), kind, fields (always a short title of at most 60 characters, or \"title\" in blanks), blanks (fields the text does not state, left empty), confidence (0.35 to 1) and label; same_as: {id, p} when it is one of the candidates; group, shared by suggestions about the same thing; and owner, from 0 to 1 when the model gave it, how likely the record is the writer's own plan rather than something the note describes. note_kind is the model's short label for the note (\"D&D session notes\", \"pasted email\"), at most 60 characters, or null for an ordinary note. A cheap model, or the user's decision model when they saved a key or base URL for one, picks the paragraphs worth reading and only those reach the user's model; an unchanged paragraph is answered from memory. When the decision model flags no paragraph, the cheap model is asked too. trace gives labelled_by, flagged, proposed and kept counts for a request that reached a model, and is null when every paragraph was answered from memory. Nothing is saved. Answers 403 with AI off, 422 without a provider, with more than 20 candidates, a context over 300 characters, an anchor_date that is not a date or a note title, tag or tag count over its limit, 409 when the workspace's notes are encrypted unless allow_sealed is true, 429 past 30 model requests a minute, and 502 when the provider fails."
+          "description": "Proposes new tasks, events, notes, people and links from up to 8 note paragraphs. Each item in `paragraphs` has `id`, `text` (at most 2,000 characters) and an optional `context` of at most 300 characters: the headings, the line ending in \":\" and the parent bullets that the paragraph sits under. The model reads the context with the paragraph but never quotes it. `anchor_date` (optional, YYYY-MM-DD) is the note's own day, and relative dates are read from it instead of today. `known` lists the matches the app already shows, by `paragraph_id` and `span`. `candidates` lists up to 20 records the app has, each with `id`, `kind` (task, event, note, person, link or record), `title` and optional `start`, `end` and `due`. A record is an entry of a content collection and also has `collection`, the collection's name, at most 60 characters. `note` is an optional `{title, tags, kind}` about the whole note: a title of at most 200 characters, at most 20 tags, and the kind that the app reads the note as. Each tag and the kind are at most 60 characters. Each suggestion has `paragraph_id`, `span` (UTF-16 offsets), `kind`, `fields` (always a short title of at most 60 characters, or \"title\" in `blanks`), `blanks` (fields the text does not state, left empty), `confidence` (0.35 to 1) and `label`. A suggestion may also have `same_as` (`{id, p}`) when it is one of the candidates, `group`, shared by suggestions about the same thing, and `owner`, from 0 to 1 when the model gave it: how likely the record is the writer's own plan rather than something the note describes. `note_kind` is the model's short label for the note (\"D&D session notes\", \"pasted email\"), at most 60 characters, or null for an ordinary note. A cheap model picks the paragraphs worth reading, and only those reach the user's model. When the user saved a key or base URL for a decision model, that model picks them, and the cheap model is also asked when the decision model flags no paragraph. An unchanged paragraph is answered from a cache. `trace` gives `labelled_by`, `flagged`, `proposed` and `kept` counts for a request that reached a model, and is null when every paragraph came from the cache. Nothing is saved. Answers 403 with AI off. Answers 422 without a provider, with more than 20 candidates, with a context over 300 characters, with an `anchor_date` that is not a date, or with a note title, tag or tag count over its limit. Answers 409 when the workspace's notes are encrypted unless `allow_sealed` is true, 429 past 30 model requests a minute, and 502 when the provider fails."
         }
       ]
     },
@@ -1634,7 +1634,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Makes a token from `name`, `scopes`, `kind` (device or extension) and `extension_id`. The token is in this response only. A scoped token cannot grant scopes it lacks. With `key_token` (`secret_digest`, `public_key`, `encrypted_private_key`, `expires_at`, `grants`, and `certificate`, a signature of `key-token|<workspace id>|<public_key>` by the current account key `signer_id`) it makes a token that carries collection keys; the device builds that token as `aqm_<id>.<secret>` and the response has no token."
+          "description": "Makes a token from `name`, `scopes`, `kind` (device or extension) and `extension_id`. The token is in this response only. A scoped token cannot grant scopes it lacks. With `key_token` (`secret_digest`, `public_key`, `encrypted_private_key`, `expires_at`, `grants`, and `certificate`, a signature of `key-token|<workspace id>|<public_key>` by the current account key `signer_id`) it makes a token that carries collection keys. The device builds that token as `aqm_<id>.<secret>` and the response has no token."
         },
         {
           "verbs": [
@@ -1715,7 +1715,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Removes a member. Admins only; the owner cannot be removed."
+          "description": "Removes a member. Admins only. The owner cannot be removed."
         }
       ]
     },
@@ -1730,7 +1730,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Invites `email_address`. Someone with a profile joins at once; anyone else gets an email. Admins only."
+          "description": "Invites `email_address`. Someone with a profile joins at once, and anyone else gets an email. Admins only."
         },
         {
           "verbs": [
@@ -1745,7 +1745,7 @@
       ]
     },
     {
-      "title": "Settings: Exports",
+      "title": "Settings: Export",
       "endpoints": [
         {
           "verbs": [
@@ -1770,7 +1770,7 @@
       ]
     },
     {
-      "title": "Settings: Imports",
+      "title": "Settings: Import",
       "endpoints": [
         {
           "verbs": [
@@ -1785,7 +1785,7 @@
       ]
     },
     {
-      "title": "Settings: Asks",
+      "title": "Settings: Ask",
       "endpoints": [
         {
           "verbs": [
@@ -1806,7 +1806,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Changes `ai_enabled`, `ai_model` or `ai_api_key`. A blank key keeps the saved one; `clear_key` removes it."
+          "description": "Changes `ai_enabled`, `ai_model` or `ai_api_key`. A blank key keeps the saved one, and `clear_key` removes it."
         }
       ]
     },

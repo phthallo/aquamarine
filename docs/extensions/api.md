@@ -3,7 +3,7 @@
 <!-- Describes `clients/app/src/extensions/spec.json`. Maintained by hand. -->
 
 Client API version 1. An extension declares the scopes it
-needs in its manifest; every call checks them, and a call outside them
+needs in its manifest. Every call checks them, and a call outside them
 fails with a scope error. The same scopes authorize MCP clients and
 scoped REST tokens.
 
@@ -35,16 +35,16 @@ scoped REST tokens.
 | `write:extensions` | Change the records every extension stores, such as recipes and people |
 | `publish:notes` | Publish and unpublish pages |
 
-A token made before scopes existed, or minted without a list, holds every
+A token made before scopes existed, or minted without a list, has every
 scope. Mint a scoped token with `POST /api/v1/settings/devices`
-(`{ "name", "scopes": [...], "kind": "extension", "extension_id" }`); the
+(`{ "name", "scopes": [...], "kind": "extension", "extension_id" }`). The
 list must be a subset of the caller's own scopes. A scoped token is bound
 to the workspace it was minted in and is refused in any other.
 
 ## Client API (`aquamarine`)
 
 Every method is asynchronous and returns a promise. Arguments are listed
-in order. Records have the shape the REST API answers.
+in order. Records have the shape the REST API returns.
 
 ### `aquamarine.notes`
 
@@ -73,7 +73,7 @@ in order. Records have the shape the REST API answers.
 | Method | Scope | Returns | Description |
 | --- | --- | --- | --- |
 | `calendar.list({ record_id })` | `read:calendar` | Event[] | The extension's own calendar events, newest first, or only those linked to `record_id`. |
-| `calendar.create({ title, starts_at, ends_at, all_day, location, meeting_url, description, recurrence, record_id, tags })` | `write:calendar` | Event | Puts an event on the workspace's calendar. `recurrence: "yearly"` shows it on the same date every year, as for a birthday; `record_id` links it to one of the extension's records, which opens when the person clicks the event. |
+| `calendar.create({ title, starts_at, ends_at, all_day, location, meeting_url, description, recurrence, record_id, tags })` | `write:calendar` | Event | Puts an event on the workspace's calendar. `recurrence: "yearly"` shows it on the same date every year, as for a birthday. `record_id` links it to one of the extension's records, which opens when the person clicks the event. |
 | `calendar.update(id, attrs)` | `write:calendar` | Event | Changes one of the extension's events. Takes the same fields as create. |
 | `calendar.delete(id)` | `write:calendar` |  | Deletes one of the extension's events. |
 
@@ -121,15 +121,15 @@ in order. Records have the shape the REST API answers.
 
 | Method | Scope | Returns | Description |
 | --- | --- | --- | --- |
-| `files.put(image)` | none | handle | Stores an image, given as a base64 `data:` URL of a PNG, JPEG, WebP or GIF of at most 1 MB. The app encrypts it under a key of its own and returns a handle holding that key: keep the handle in a record, and the image is as private as the record. `ui.imageInput` sends images already resized. |
+| `files.put(image)` | none | handle | Stores an image, given as a base64 `data:` URL of a PNG, JPEG, WebP or GIF of at most 1 MB. The app encrypts it under a key of its own and returns a handle containing that key: keep the handle in a record, and the image is as private as the record. `ui.imageInput` sends images already resized. |
 | `files.get(handle)` | none | data: URL | One of the extension's images. To only show it, use `ui.image`. |
-| `files.delete(handle)` | none |  | Deletes an image. Images are not deleted with the record that holds their handle, so delete them first. |
+| `files.delete(handle)` | none |  | Deletes an image. Images are not deleted with the record that has their handle, so delete them first. |
 
 ### Registrations
 
 | Call | Arguments | Description |
 | --- | --- | --- |
-| `aquamarine.widgets.register` | `{ kind, name, render }` | Adds a widget to the tray. `render({ view, note, size })` returns HTML; it runs again when the workspace or the active tab changes, and when `size`, the size class of the widget's pane (`compact`, `medium` or `full`), changes. `view` is what the active tab shows when the extension holds `read:workspace`, else an empty route. `note` is the open page when the extension holds `read:notes`. Elements with `data-command="<id>"` run that command when clicked. |
+| `aquamarine.widgets.register` | `{ kind, name, render }` | Adds a widget to the tray. `render({ view, note, size })` returns HTML. It runs again when the workspace or the active tab changes, and when `size`, the size class of the widget's pane (`compact`, `medium` or `full`), changes. `view` is what the active tab shows when the extension has `read:workspace`, else an empty route. `note` is the open page when the extension has `read:notes`. Elements with `data-command="<id>"` run that command when clicked. |
 | `aquamarine.commands.register` | `{ id, name, run }` | Adds a command to the palette (Ctrl+K), shown as "<extension name>: <name>". |
 | `aquamarine.views.register` | `{ id, name, icon, render, action }` | Adds a tab to the sidebar. `render({ path, size })` returns HTML for the view; `path` is what follows the view in the route `ext/<extension>/<view>/<path>`, and `size` is the size class of the pane showing it (`compact`, `medium` or `full`). Views may use forms and tables; the app cleans the HTML as it does a widget's, removing `href` (use `data-url` for an `https:` page, opened in the browser, or a `mailto:` or `tel:` address), styles and any form field named `name` or `id` after a form property. A field named `x[]` arrives as a list. An element with `data-go="<path>"` opens that path; a form with `data-action="<name>"` calls `action(name, fields, { path })` on submit, and a button, select, input or textarea with it calls `action(name, { value }, { path })` on click or change (a textarea changes when it loses focus after an edit), where `value` is its `data-value` or its value. A checkbox's `value` is true or false, with its `data-value` as `item`. `action` may return `{ go: path, toast }`, where `toast` is text for the status line or `{ text, undo: { action, value, label } }` for one with a button that runs that action. An element with `data-key="<key>"` is clicked when that key is pressed outside a text field, and one with `data-note="<page id>"` opens that page. The view renders again after an action, when the extension's records change and when `size` changes. `icon` is one of chef-hat, users, book, heart, star, box. |
 | `aquamarine.ui.crud` | `{ id, name, icon, collection, singular, title, subtitle, columns, sorts, filters, pageSize, fields, defaults, detail, beforeSave, action, tags }` | Registers a whole view over one collection: a searchable list, a record page, a form for new and edited records built from the collection's schema, and Delete with a confirmation and Undo. `tags: true` adds the record's workspace tags to the form and page. See [components](components.md#uicrud). |
@@ -167,7 +167,7 @@ a JSON Schema every record must match; its `tools` turn actions on them
 into MCP tools. The app registers both with the server when the extension
 is enabled. Records are stored encrypted, scoped to the workspace.
 
-| Request | Answers |
+| Request | Returns |
 | --- | --- |
 | `GET /api/v1/extensions` | The registered extensions, with their collections and MCP tool names |
 | `PUT /api/v1/extensions/<id>` | Registers `{ name, version, collections, tools }`; needs `write:settings` |
@@ -178,13 +178,13 @@ is enabled. Records are stored encrypted, scoped to the workspace.
 | `PATCH /api/v1/extensions/<id>/records/<collection>/<record id>` | Merges `{ data }` into the record; a `null` field removes it. `tags`, when sent, replaces the record's tags |
 | `DELETE /api/v1/extensions/<id>/records/<collection>/<record id>` | Deletes the record and its tags |
 
-A record answers `{ id, extension_id, collection, data, tags, created_at, updated_at }`.
+A record has the shape `{ id, extension_id, collection, data, tags, created_at, updated_at }`.
 `tags` are workspace tags, shared with pages and tasks: renaming, recolouring
 or deleting one in Settings changes every record that has it. They are
 stored in the clear, also in end-to-end encrypted collections, so a
 collection's schema must not declare its own `tags` property.
-An extension's own token reaches its own records without a scope and no
-one else's; any other token needs `read:extensions` or `write:extensions`.
+An extension's own token can access its own records without a scope, and
+no one else's; any other token needs `read:extensions` or `write:extensions`.
 A collection holds at most 5000 records of at most 256 KB each.
 
 Each declared tool becomes the MCP tool `<id>_<name>` (dashes in the id
@@ -227,12 +227,12 @@ show only what the token can use.
 | `tasks_reopen` | `write:tasks` | `id` | Reopen a done task. |
 | `routines_list` | `read:routines` | none | List active routines with their steps. |
 | `routines_get` | `read:routines` | `id` | A routine with its steps and the id of its running run. |
-| `routines_start` | `write:routines` | `id`, `finish_by?` | Start a routine, or answer the run already going. |
+| `routines_start` | `write:routines` | `id`, `finish_by?` | Start a routine, or return the run already going. |
 | `events_list` | `read:calendar` | `from?`, `to?` | List calendar events overlapping a range of days, 14 days from today by default. |
 | `events_create` | `write:calendar` | `title`, `starts_at`, `ends_at`, `all_day?`, `location?`, `meeting_url?`, `description?`, `tags?`, `record_refs?` | Create a calendar event. |
 | `events_update` | `write:calendar` | `id`, `title?`, `starts_at?`, `ends_at?`, `all_day?`, `location?`, `meeting_url?`, `description?`, `tags?`, `record_refs?` | Change or reschedule a calendar event. |
 | `events_delete` | `write:calendar` | `id` | Delete a calendar event. |
-| `search` | any `read:` scope | `query` | Search notes, tasks, projects and routines; only the families the token can read are searched. |
+| `search` | any `read:` scope | `query` | Search notes, tasks, projects and routines. Only the families the token can read are searched. |
 
 ### Resources
 
@@ -242,4 +242,4 @@ show only what the token can use.
 | `aquamarine://tasks/<id>` | `read:tasks` | One task as JSON |
 | `aquamarine://routines/<id>` | `read:routines` | One routine as JSON |
 
-`resources/list` lists the active notes of a token holding `read:notes`.
+`resources/list` lists the active notes of a token with `read:notes`.
