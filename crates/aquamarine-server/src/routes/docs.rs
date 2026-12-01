@@ -332,7 +332,7 @@ fn api(base_url: &str) -> Doc {
         );
     }
     doc.raw(&format!(
-        r#"<p>A token made without a scope list can do everything its owner can. A token with a list is refused anything outside it. GET requests need the read scope of their family; other methods need the write scope.</p>
+        r#"<p>A token made without a scope list can do everything its owner can. A token with a list is refused anything outside it. GET requests need the read scope of their family, and other methods need the write scope.</p>
 <div class="docs-table">
   <table>
     <thead><tr><th>Scope</th><th>Covers</th></tr></thead>

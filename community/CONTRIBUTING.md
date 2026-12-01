@@ -30,7 +30,7 @@ A folder with two files:
 }
 ```
 
-- `id`: lowercase letters, digits and dashes; it is the folder name and
+- `id`: lowercase letters, digits and dashes. It is the folder name and
   must be unique in the index.
 - `version` and `minAppVersion`: `major.minor.patch`. The app refuses an
   extension whose `minAppVersion` is newer than itself.
@@ -43,7 +43,7 @@ A folder with two files:
 An extension that keeps its own data declares `collections`: each has a
 JSON Schema that every record must match. `tools` then turns actions on a
 collection into MCP tools, so a client such as Claude can read and write
-that data. No extension code runs on the server; the server stores the
+that data. No extension code runs on the server. The server stores the
 records (encrypted at rest), validates them against the schema and answers
 the tools itself. See the [recipes manifest](recipes/manifest.json) for a
 full example.
@@ -70,15 +70,15 @@ full example.
 - In the app, the extension reads and writes its records with
   `aquamarine.records.*` and its own token; it needs no scope for that.
   It shows them in a tab with `aquamarine.views.register`.
-- Uninstalling an extension removes its tools but keeps its records, so
-  installing it again brings them back.
+- Uninstalling an extension removes its tools but keeps its records.
+  Installing it again brings them back.
 
 ## Links, images and the calendar
 
 - `references` lets notes link to an extension's records. Each entry has a
   one-character `prefix` (one of `@ % & ^ ~ $ !`), a declared `collection`,
   `title` and optional `subtitle` fields to show in the picker, and the
-  `view` that opens a record. An extension claims a prefix once; if
+  `view` that opens a record. An extension claims a prefix once. If
   several extensions claim the same one, the editor asks which to use. See
   the [people manifest](people/manifest.json).
 - `aquamarine.files.put` stores an encrypted image (up to 1 MB) and
@@ -102,7 +102,7 @@ Before opening a pull request, check that the extension:
 2. Add an entry to `index.json` with `id`, `name`, `description`, `author`,
    `version` (the manifest's) and `url` (the folder, relative to the index,
    with a trailing slash). When you release a change, raise `version` in
-   both files; installed copies show Update when the index's is newer.
+   both files. Installed copies show Update when the index's is newer.
 3. Run the client tests from `clients/app` with `pnpm test`; they install
    every entry of the index and check its manifest.
 4. Open a pull request. Say what the extension does and why it needs each
@@ -112,4 +112,4 @@ Before opening a pull request, check that the extension:
 
 Unpack the folder into `<workspace folder>/.aquamarine/extensions/<id>/` and press
 Rescan folder in Settings → Extensions. Folder extensions load before the
-index and cannot be uninstalled from the app; remove the folder instead.
+index and cannot be uninstalled from the app. To remove one, delete the folder.

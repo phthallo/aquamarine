@@ -301,7 +301,7 @@ async fn show(mut b: Browser) -> Response {
     <div class="home-wrap home-spread">
       <div class="home-spread-text" data-sc-in data-sc-stagger="60">
         <h2 id="ask-h">Your AI model, plus any MCP server</h2>
-        <p>Use Anthropic, or run an OpenAI-compatible model like Ollama on your own machine. It proposes changes and you accept or skip each one.</p>
+        <p>Use Anthropic, or run an OpenAI-compatible model like Ollama on your own machine. The AI proposes changes, and you accept or skip each one.</p>
         <p>Sign in to MCP servers with OAuth and choose which tools run without asking.</p>
       </div>
       <div class="home-ai-stack" data-sc-in data-sc-stagger="80">

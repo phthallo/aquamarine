@@ -4,7 +4,7 @@
 classes, so they follow the person's theme. Each builder returns HTML that
 a view's `render` can return or put inside its own markup. The ones that
 need the page (pickers, charts, sortable lists, confirmations) are drawn
-by the app after it cleans the HTML; the extension sees only what the
+by the app after it cleans the HTML. The extension sees only what the
 person submits.
 
 Start with [`ui.crud`](#uicrud) when a tab is a list of one collection's
@@ -85,15 +85,15 @@ under a new id.
 | `action(name, data, ctx)` | | Runs any other action the view's HTML sends |
 | `tags` | `false` | `true` adds a Tags field for the record's [workspace tags](api.md#extension-records), coloured chips on its page |
 
-The list reads every record, 500 at a time, so search and sorting see the
+The list reads every record, 500 at a time. Search and sorting see the
 whole collection. Press `n` on the list for a new record, `e` on a record
 to edit it and `Escape` to go back.
 
 ## ui.list
 
 A search box, sort menu and filter menus for a list the view renders
-itself. The app runs them, so the view's `action` never sees their
-actions.
+itself. The app runs these controls, and the view's `action` never sees
+their actions.
 
 ```js
 const list = aquamarine.ui.list({
@@ -113,7 +113,7 @@ async function render() {
 - `text(item)` returns the strings search matches; by default every string in `item.data`.
 - Each sort is `{ id, label, key(item), desc }`. The first is the default, and items without a key go last.
 - Each filter is `{ id, label, all, options, match(item, value) }`. `options` is a list of strings or `{ value, label }`, or a function of every item that returns one.
-- `apply(items)` answers `{ items, total, active, toolbar, more }`: the matching items in order (only the first pages with `pageSize`), how many matched, whether a search or filter is set, the toolbar, and the "Show more" button (empty when everything is shown).
+- `apply(items)` returns `{ items, total, active, toolbar, more }`: the matching items in order (only the first pages with `pageSize`), how many matched, whether a search or filter is set, the toolbar, and the "Show more" button (empty when everything is shown).
 - `list.search`, `list.sort` and `list.filter(id)` read the current state. A button with `data-action` set to `list.clearAction` clears the search and filters.
 
 ## ui.table
@@ -163,7 +163,7 @@ the form) back to `ui.form` to show them. Options: `action` (default
 `title`, `fields` (which properties, in order) and `confirm` (ask this
 first).
 
-`readForm` answers `{ data, errors, ok }` with the values converted to the
+`readForm` returns `{ data, errors, ok }` with the values converted to the
 schema's types. A field left empty is `null` in `data`, which
 `records.update` reads as "remove"; `ui.crud` leaves them out when it
 creates a record.
@@ -182,7 +182,7 @@ Each property becomes a field:
 
 `title` labels the field (otherwise the property name, capitalized) and
 `description` goes under it. Properties marked `readOnly` are left out.
-Two keywords the server ignores tune the form:
+Two keywords the server ignores change how the form looks:
 
 - `"x-input"`: `"textarea"`, `"tags"` (a [tag picker](#uitagpicker)), `"note"` (a [page picker](#uinotepicker)), `"hidden"` or any field kind from the table, such as `"text"`.
 - `"x-labels"`: labels for `enum` values, as `{ "value": "Label" }`.
@@ -204,7 +204,7 @@ or form can do the same with `data-confirm="<question>"`, plus
 
 ## Fitting the pane
 
-Every widget and tab sits in a pane with a size class: `compact` (under
+Every widget and tab is in a pane with a size class: `compact` (under
 420px wide), `medium` (under 640px) or `full`. `render` receives it as
 `size` and runs again when it changes:
 
@@ -215,8 +215,8 @@ aquamarine.views.register({ id: "books", name: "Books", icon: "book", render: ({
 
 Use `size` to pick a different layout, for example fewer table columns in
 `compact`. For buttons, use [ui.overflowMenu](#uioverflowmenu) and
-[ui.adaptiveButton](#uiadaptivebutton) instead. They adapt without
-rendering again, because the app's stylesheet picks what shows.
+[ui.adaptiveButton](#uiadaptivebutton). They adapt without rendering
+again, because the app's stylesheet picks what shows.
 
 ## ui.overflowMenu
 
@@ -273,7 +273,7 @@ names. The builders take these names as `icon`. Your own markup can use
 
 ## Toasts and Undo
 
-An action can answer a line for the status bar, with a button that runs
+An action can return a line for the status bar, with a button that runs
 another action:
 
 ```js
@@ -379,7 +379,7 @@ aquamarine.ui.recordPicker("refs", entry.data.refs)
 Chips with a text box that finds records of every running extension whose
 manifest lists `references`, such as people or recipes, by their title. It
 sends `refs[]`, a list of `"<extension>/<record id>"`. The app fills in the
-titles, so an extension can link another's records without being able to
+titles. An extension can link another's records without being able to
 read them.
 
 ## ui.recordLink
@@ -513,11 +513,11 @@ while the tab is on screen and they are not typing in a field:
 ```
 
 Use a single letter or a key name such as `Escape`. Shortcuts with Ctrl,
-Alt or Cmd stay the app's.
+Alt or Cmd are left to the app.
 
 ## Paging records
 
-`records.list` answers up to 500 records. To read past them, pass
+`records.list` returns up to 500 records. To read past them, pass
 `offset`:
 
 ```js

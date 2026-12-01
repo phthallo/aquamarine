@@ -33,7 +33,7 @@ Create `<workspace folder>/.aquamarine/extensions/reading-list/manifest.json`:
 ```
 
 The folder name must match `id`. Leave `scopes` empty until the code calls
-something that needs one; every scope is shown to the person when they
+something that needs one. Every scope is shown to the person when they
 enable the extension.
 
 ## 2. Add a widget
@@ -70,7 +70,7 @@ After every change to `main.js` or the manifest, press Rescan folder
 again. If the code throws while loading, or a registration is invalid, the
 error shows under the extension's name in Settings → Extensions. A folder
 whose manifest is invalid is listed as "Folder skipped" with the reason. A
-folder whose `id` is already installed is not loaded; its error says the
+folder whose `id` is already installed is not loaded. Its error says the
 extension is already installed and to remove that copy to load this one.
 
 ## 4. Add a command
@@ -89,7 +89,7 @@ aquamarine.commands.register({
 ```
 
 In the widget, `<button data-command="open">Open</button>` runs it.
-`workspace.open` only works while a command or a view action runs, so an
+`workspace.open` only works while a command or a view action runs. An
 extension cannot move the person around on its own.
 
 ## 5. Store records
@@ -116,8 +116,8 @@ against its JSON Schema and stores it encrypted:
 ```
 
 Bump `version` (to `0.2.0`) whenever `collections` or `tools` change. The
-app registers them with the server only when it sees a new version, so
-without the bump the server keeps the old schema.
+app registers them with the server only when it sees a new version.
+Without the bump the server keeps the old schema.
 
 The extension reads and writes its own records without any scope:
 
@@ -127,7 +127,7 @@ const book = await aquamarine.records.create("books", { title: "Piranesi", autho
 await aquamarine.records.update("books", book.id, { read: true });
 ```
 
-A record is `{ id, collection, data, created_at, updated_at, ... }`; your
+A record is `{ id, collection, data, created_at, updated_at, ... }`. Your
 fields are under `data`. `update` merges, and a field set to `null` is
 removed. A collection holds up to 5000 records of up to 256 KB each.
 
@@ -245,7 +245,7 @@ A collection can be linked from notes, tasks and calendar events. Add
 When the person types the prefix or keyword in a note, a picker lists the extension's
 records. Choosing one inserts a link such as
 `[@Anna](aquamarine:people/<record id>)`. The editor shows it as a pill
-with the record's current name, so a rename shows in every note. If
+with the record's current name. A rename shows in every note. If
 several extensions claim the same prefix, the editor first asks which one
 to use. Each extension can claim a prefix once.
 
@@ -299,9 +299,9 @@ Linked from, use [`ui.tabs`](components.md#uitabs).
 WebP or GIF, up to 1 MB) encrypted and returns a handle. Keep the handle
 in a record field. Show it with `ui.image(handle, { alt, round })`. Add a
 `ui.imageInput(name, { label })` to a form to let the person choose a
-photo; it submits a JPEG data URL.
+photo. It submits a JPEG data URL.
 
-A file is not deleted with the record that holds its handle. Save in this
+A file is not deleted with the record that has its handle. Save in this
 order, so a failure never leaves a record pointing at a missing file:
 
 ```js
@@ -357,12 +357,12 @@ Each entry in the manifest's `tools` becomes an MCP tool named
 ```
 
 This adds `reading_list_add` and `reading_list_list`. The server answers
-them itself; no extension code runs there. The `description` is all the
+them itself. No extension code runs there. The `description` is all the
 MCP client sees, so say what format each field should have. Bump `version`
 and rescan.
 
-A tool works on one collection and one action, so a client can do only
-what `tools` lists. Leave out `delete` unless a client should be able to
+A tool works on one collection and one action. A client can do only what
+`tools` lists. Leave out `delete` unless a client should be able to
 delete. The tools go away when the extension is uninstalled, and the
 records stay. The `scopes` array covers the extension's own code, not its
 tools.
@@ -376,7 +376,7 @@ should sync.
 `aquamarine.events.on("change", fn)` runs `fn` when synced data changes.
 `events.on("view", fn)` runs when the active tab changes and needs
 `read:workspace`. Both return a function that stops listening. Views and
-widgets already re-render on these, so most extensions need neither.
+widgets already re-render on these. Most extensions need neither.
 
 ## What the sandbox allows
 
