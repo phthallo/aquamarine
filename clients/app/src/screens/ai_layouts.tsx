@@ -626,7 +626,7 @@ export function InPlaceAi(props: Common) {
       <Show when={!open() && ai().runs.length && !ai().busy}>
         <button type="button" class="ai-link" onClick={() => setOpen(true)}>Answer</button>
       </Show>
-      <ProposalBar store={props.store} bulkKey="status" actions={ai().proposals} />
+      <ProposalBar store={props.store} bulkKey="status" actions={ai().proposals} nav={props.nav} />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
 import { useStore } from "../solid";
 import type { Store } from "../store";
+import type { Nav } from "./shell";
 import type { AiAction, Task } from "../types";
 import { extensionOf, groupLabel, itemLabel, pendingTask, targetOf, type Verb } from "../ai_session";
 import { fmtDay, fmtMinutes, fmtTime, isoDate, parseTime } from "../format";
@@ -36,6 +37,36 @@ export function revealOnScreen(action: AiAction, root: ParentNode = document) {
   void el.offsetWidth;
   el.classList.add("ai-flash");
   setTimeout(() => el.classList.remove("ai-flash"), 1200);
+  return true;
+}
+
+// Where a change's record lives, for a link that the screen can't reveal.
+function placeOf(store: Store, action: AiAction): { path?: string; task?: string; page?: string } | null {
+  const target = targetOf(action);
+  if (target?.kind === "task" && store.tasks.has(target.id)) return { task: target.id };
+  if (target?.kind === "page") return { page: target.id };
+  if (target?.kind === "event" || action.tool === "events_create") return { path: "calendar" };
+  if (action.tool === "tasks_create") {
+    const t = pendingTask(action);
+    if (t.page_id) return { page: t.page_id };
+    if (t.project_id) return { path: `project/${t.project_id}` };
+    const at = parseTime(t.scheduled_at);
+    if (t.due_on === todayDate(store) || (at && isoDate(at) === todayDate(store))) return { path: "today" };
+    return { path: t.scheduled_at ? "tasks" : "inbox" };
+  }
+  return null;
+}
+
+// Reveals the change on this screen, or opens the screen it lives on and
+// reveals it there. Answers false when it has no place to go.
+export function showChange(store: Store, nav: Pick<Nav, "go" | "task" | "page">, action: AiAction) {
+  if (revealOnScreen(action)) return true;
+  const place = placeOf(store, action);
+  if (!place) return false;
+  if (place.task) nav.task(place.task);
+  else if (place.page) nav.page(place.page);
+  else if (place.path) nav.go(place.path);
+  setTimeout(() => revealOnScreen(action), 150);
   return true;
 }
 
@@ -90,16 +121,28 @@ export function BulkStatus(props: { store: Store; bulkKey: string }) {
   );
 }
 
-// Accept all and Skip all over the proposals shown in one place.
-export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiAction[]; label?: string }) {
+// Accept all and Skip all over the proposals shown in one place. Given
+// `nav`, the label goes to the changes, the next one on each click.
+export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiAction[]; label?: string; nav?: Pick<Nav, "go" | "task" | "page"> }) {
   const store = useStore(props.store);
   const running = () => !!store().ai.bulks.get(props.bulkKey)?.running;
   const failed = () => !!store().ai.bulks.get(props.bulkKey)?.failed.length;
+  const text = () => props.label || `${props.actions.length} proposed ${props.actions.length === 1 ? "change" : "changes"}`;
+  let next = 0;
+  const showNext = () => {
+    const list = props.actions;
+    for (let tried = 0; tried < list.length; tried++) {
+      const action = list[next++ % list.length];
+      if (showChange(props.store, props.nav!, action)) return;
+    }
+  };
   return (
     <Show when={props.actions.length || running() || failed()}>
       <div class="ai-proposal-bar" role="group" aria-label="Proposed changes">
         <Show when={props.actions.length}>
-          <span class="label" title={props.label}>{props.label || `${props.actions.length} proposed ${props.actions.length === 1 ? "change" : "changes"}`}</span>
+          <Show when={props.nav} fallback={<span class="label" title={props.label}>{text()}</span>}>
+            <button type="button" class="label ai-link" title={props.actions.map((a) => a.summary).join("\n")} onClick={showNext}>{text()}</button>
+          </Show>
         </Show>
         <BulkStatus store={props.store} bulkKey={props.bulkKey} />
         <Show when={props.actions.length && !running() && !failed()}>

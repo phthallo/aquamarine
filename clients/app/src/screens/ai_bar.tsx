@@ -6,8 +6,8 @@ import type { Nav } from "./shell";
 import { useStore } from "../solid";
 import { render } from "../markdown";
 import { fmtDay, fmtTime, isoDate, parseTime } from "../format";
-import { acceptVerb, groupActions, itemLabel, pastOf, pastOfAll, pendingTask, targetOf, type Group, type Thread, type Verb } from "../ai_session";
-import { BulkStatus, marks, revealOnScreen } from "./ai_inline";
+import { acceptVerb, groupActions, itemLabel, pastOf, pastOfAll, pendingTask, type Group, type Thread, type Verb } from "../ai_session";
+import { BulkStatus, marks, showChange } from "./ai_inline";
 import { todayDate } from "./tasks";
 import { calendarZone } from "../zone";
 
@@ -91,23 +91,6 @@ export function AiRunView(props: { run: AiRun }) {
   );
 }
 
-// Where a change's record lives, for a link that the screen can't reveal.
-function placeOf(store: Store, action: AiAction): { path?: string; task?: string; page?: string } | null {
-  const target = targetOf(action);
-  if (target?.kind === "task" && store.tasks.has(target.id)) return { task: target.id };
-  if (target?.kind === "page") return { page: target.id };
-  if (target?.kind === "event" || action.tool === "events_create") return { path: "calendar" };
-  if (action.tool === "tasks_create") {
-    const t = pendingTask(action);
-    if (t.page_id) return { page: t.page_id };
-    if (t.project_id) return { path: `project/${t.project_id}` };
-    const at = parseTime(t.scheduled_at);
-    if (t.due_on === todayDate(store) || (at && isoDate(at) === todayDate(store))) return { path: "today" };
-    return { path: t.scheduled_at ? "tasks" : "inbox" };
-  }
-  return null;
-}
-
 type Navigate = Pick<Nav, "go" | "task" | "page">;
 
 // Edits of a card's proposals still on their way to the server; accepting
@@ -174,14 +157,7 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
   const [busy, setBusy] = createSignal(false);
   const editable = () => action().tool === "tasks_create" && action().status === "proposed";
   const show = () => {
-    const a = action();
-    if (revealOnScreen(a)) return;
-    const place = placeOf(props.store, a);
-    if (!place) return setDetails(!details());
-    if (place.task) props.nav.task(place.task);
-    else if (place.page) props.nav.page(place.page);
-    else if (place.path) props.nav.go(place.path);
-    setTimeout(() => revealOnScreen(a), 150);
+    if (!showChange(props.store, props.nav, action())) setDetails(!details());
   };
   const decide = async (verb: Verb) => {
     if (busy()) return;

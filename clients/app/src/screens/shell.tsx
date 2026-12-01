@@ -541,7 +541,7 @@ export function Shell(props: { store: Store }) {
         </Show>
         {/* Cards close; the changes they proposed still wait on the screens. */}
         <Show when={store().aiEnabled && aiLayout() === "anchored"}>
-          <div class="ai-status-ask" data-ai-ui><ProposalBar store={s} bulkKey="status" actions={store().ai.proposals} /></div>
+          <div class="ai-status-ask" data-ai-ui><ProposalBar store={s} bulkKey="status" actions={store().ai.proposals} nav={nav} /></div>
         </Show>
         <Show when={opens() && !aiOpen() && store().aiEnabled && (store().ai.working || store().ai.proposals.length)}>
           <button type="button" class="ai-pill" title={`Show the AI (${keyLabel("Mod+J")})`} onClick={() => setAiOpen(true)}>
