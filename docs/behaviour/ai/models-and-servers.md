@@ -33,17 +33,17 @@ stateDiagram-v2
 
 ### Becoming extended
 
-Saving sends the form to the server and waits; these settings are not queued ([records and sync](../foundations/records-and-sync.md)). "Test" calls the provider and does nothing until AI is on.
+Saving sends the form to the server and waits; these settings are not queued ([records and sync](../foundations/records-and-sync.md)). Every saved model, decision model, web search and MCP server row has "Edit", "Test" and "Remove", in that order. "Test" calls the provider, and stays disabled with "Turn on Use AI first." until AI is on. For a decision model it asks one question and shows "The decision model answered". For an MCP server it reloads the tools and shows how many came back.
 
 ### While extended
 
-- Editing a saved model keeps its key when the key field is left blank.
+- Editing a saved model, decision model, web search or MCP server keeps its key or header value when that field is left blank. The web search form shows only when nothing is saved or after "Edit".
 - Selecting a model makes it the one used, and deselects the others. Removing the selected one selects another.
 - A base URL pasted with the API's request path is saved as the base the client appends to.
 - A private address is refused for a model URL unless the deployment allows private hosts. A host that resolves to a private address after being checked is never connected to.
 - A new OAuth server sends the user to the browser to sign in; the sign-in finishes only in the browser that started it, then returns. A row can show "Needs sign-in" with "Sign in again".
 - Each server lists its tools. By default every write tool asks. The user can allow one tool to run without asking, keeping the others asking.
-- "Refresh" reloads a server's tools. "Turn off" and "Turn on" disable and enable a server. "Remove" deletes it and its saved sign-in, after confirmation ("Its saved sign-in is deleted.").
+- A new server URL clears the server's allowed tools and its OAuth sign-in. "Turn off" and "Turn on" disable and enable a server. "Remove" deletes it and its saved sign-in, after confirmation ("Its saved sign-in is deleted.").
 - Removing web search asks first: "Remove web search?" / "The AI can no longer search the web."
 
 ### Finishing

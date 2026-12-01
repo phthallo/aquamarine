@@ -443,6 +443,7 @@ export class Api {
   saveAiWebSearch(attrs: { kind: AiWebSearch["kind"]; base_url: string | null; api_key?: string }) { return this.patch<AiWebSearch>("/ai/web_search", attrs); }
   deleteAiWebSearch() { return this.delete("/ai/web_search"); }
   testAiWebSearch() { return this.post<{ ok: boolean; count: number }>("/ai/web_search/test"); }
+  testAiDecision() { return this.post<{ ok: boolean }>("/ai/decision/test"); }
   createAiServer(attrs: Partial<AiServer> & { header_value?: string; oauth_client_secret?: string }) { return this.post<AiServer>("/ai/servers", attrs); }
   updateAiServer(id: string, attrs: Partial<AiServer> & { header_value?: string; oauth_client_secret?: string; allowed_tools?: string[] }) { return this.patch<AiServer>(`/ai/servers/${id}`, attrs); }
   deleteAiServer(id: string) { return this.delete(`/ai/servers/${id}`); }

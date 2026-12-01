@@ -233,6 +233,13 @@ impl Decision {
         format!("{} {} {}", self.format, self.base, self.model)
     }
 
+    /// One question about a fixed paragraph: whether the endpoint, model
+    /// and key answer at all.
+    pub(super) fn check(&self) -> Result<(), String> {
+        self.classify(&["Call Sam tomorrow about the lease.".into()], &["task"])
+            .map(|_| ())
+    }
+
     fn url(&self) -> String {
         if self.format == "cloudflare" {
             format!("{}/ai/run/{CLEF_PREFIX}{}", self.base, self.model)
