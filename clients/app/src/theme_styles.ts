@@ -119,7 +119,7 @@ export const DISCORD_CSS = `
 .tab { border: 0; border-radius: 6px 6px 0 0; }
 .tab[aria-selected="true"] { background: var(--bg); font-weight: 600; }
 .leaf-head { background: var(--surface); border-bottom: 0; box-shadow: 0 1px 0 rgba(0, 0, 0, 0.2); height: 40px; font-size: 14px; font-weight: 700; color: var(--ink); position: relative; z-index: 1; }
-.leaf-body { background: var(--surface); }
+.leaf-body { --pane-bg: var(--surface); background: var(--pane-bg); }
 .doc .toolbar { order: -1; margin: -48px -48px 24px; padding: 0 48px; min-height: 48px; box-shadow: 0 1px 0 rgba(0, 0, 0, 0.2); }
 .doc .title-input { font-size: 32px; font-weight: 800; letter-spacing: 0; }
 ${HEADINGS} h2 { font-weight: 700; }
@@ -466,7 +466,7 @@ export const CLAUDE_CSS = `
 .tab { border: 0; border-radius: 8px; padding-top: 6px; padding-bottom: 6px; }
 .tab[aria-selected="true"] { background: var(--surface-2); }
 .leaf-head { background: var(--surface); border-bottom: 0.5px solid var(--line); font-family: var(--font-serif); font-size: 17px; font-weight: 400; color: var(--ink); }
-.leaf-body { background: var(--surface); }
+.leaf-body { --pane-bg: var(--surface); background: var(--pane-bg); }
 .doc .title-input, .page > header h1, ${HEADINGS} :is(h1, h2, h3), .card > header h2 { font-family: var(--font-serif); font-weight: 400; letter-spacing: -0.01em; }
 .doc .title-input { font-size: 32px; }
 .page > header h1 { font-size: 30px; }
