@@ -10,7 +10,7 @@ publish.workspace = true
 aes-gcm = { version = "0.10.3", default-features = false, features = ["aes", "alloc"] }
 base64 = "0.22.1"
 # Without default features: no syntect (native regex) and no command line.
-comrak = { version = "=0.59.0", default-features = false }
+comrak = { version = "=1.2.0", default-features = false }
 hkdf = "0.12.4"
 getrandom = "0.4.3"
 p256 = { version = "0.14.0", features = ["ecdh", "ecdsa", "pkcs8"] }
