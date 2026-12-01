@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from "vitest";
 import {
-  PRESETS, activeScheme, applyTheme, cleanSchemeTokens, exportTheme, importTheme, matchingPreset, presetPrefs, snapshot, snapshotPrefs, tokenCss
+  PRESETS, activeScheme, applyTheme, cleanSchemeTokens, contrast, declarations, exportTheme, importTheme, matchingPreset, presetPrefs, snapshot, snapshotPrefs, tokenCss
 } from "../src/theme";
 
 const paper = PRESETS.find((p) => p.id === "paper")!;
@@ -67,6 +67,34 @@ describe("presets and theme files", () => {
     expect(presetPrefs(spotify)).toEqual({ theme: "dark", accent: "blue", theme_tokens: { dark: spotify.tokens }, theme_style: "spotify" });
     expect(presetPrefs(paper).theme_style).toBe("");
     expect(presetPrefs(paper)).not.toHaveProperty("custom_css");
+  });
+
+  it("measures contrast as WCAG defines it", () => {
+    expect(contrast("#000000", "#ffffff")).toBeCloseTo(21, 5);
+    expect(contrast("#ffffff", "#777777")).toBeCloseTo(4.48, 2);
+  });
+
+  // WCAG AA: 4.5:1 for text, 3:1 for borders. Muted text must still be
+  // dimmer than body text by a visible step.
+  it.each(PRESETS.filter((p) => p.tokens.bg))("keeps $name readable", (p) => {
+    const t = p.tokens;
+    const derived = Object.fromEntries([...declarations(t).matchAll(/--([\w-]+): ([^;]+);/g)].map((m) => [m[1], m[2]]));
+    const fails: string[] = [];
+    const check = (label: string, fg: string, bg: string, min: number) => {
+      if (contrast(fg, bg) < min) fails.push(`${label} ${contrast(fg, bg).toFixed(2)}`);
+    };
+    for (const ground of ["bg", "surface", "surface-2"]) {
+      check(`ink on ${ground}`, t.ink, t[ground], 4.5);
+      check(`ink-2 on ${ground}`, t["ink-2"], t[ground], 4.5);
+    }
+    for (const ground of ["bg", "surface"]) {
+      check(`ink-3 on ${ground}`, derived["ink-3"], t[ground], 4.5);
+      check(`link on ${ground}`, derived.link, t[ground], 4.5);
+    }
+    check("accent-ink on accent", t["accent-ink"], t.accent, 4.5);
+    check("line-strong on bg", derived["line-strong"], t.bg, 3);
+    if (contrast(t.ink, t.bg) < contrast(t["ink-2"], t.bg) * 1.25) fails.push("ink-2 too close to ink");
+    expect(fails).toEqual([]);
   });
 
   it("round-trips a theme through its file and rejects other files", () => {

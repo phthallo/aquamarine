@@ -56,19 +56,19 @@ export const PRESETS: Preset[] = [
   { id: "mono", name: "Mono", base: "light", tokens: { bg: "#ffffff", surface: "#f2f2f2", "surface-2": "#e6e6e6", line: "#cfcfcf", ink: "#111111", "ink-2": "#555555", accent: "#111111", "accent-ink": "#ffffff", radius: "0px" } },
   { id: "midnight", name: "Midnight", base: "dark", tokens: { bg: "#0f1420", surface: "#171d2c", "surface-2": "#1f2638", line: "#2a3348", ink: "#e6ebf5", "ink-2": "#9aa6c0", accent: "#7aa2ff", "accent-ink": "#0f1420", radius: "8px" } },
   { id: "forest", name: "Forest", base: "dark", tokens: { bg: "#111a15", surface: "#18241d", "surface-2": "#1f2f26", line: "#2b3f33", ink: "#e4ece6", "ink-2": "#9fb3a6", accent: "#7cc68a", "accent-ink": "#111a15", radius: "4px" } },
-  { id: "catppuccin-latte", name: "Catppuccin Latte", family: "Catppuccin", variant: "Latte", base: "light", tokens: { bg: "#eff1f5", surface: "#e6e9ef", "surface-2": "#dce0e8", line: "#ccd0da", ink: "#4c4f69", "ink-2": "#5c5f77", accent: "#8839ef", "accent-ink": "#eff1f5" } },
-  { id: "catppuccin-frappe", name: "Catppuccin Frappé", family: "Catppuccin", variant: "Frappé", base: "dark", tokens: { bg: "#303446", surface: "#414559", "surface-2": "#51576d", line: "#51576d", ink: "#c6d0f5", "ink-2": "#a5adce", accent: "#ca9ee6", "accent-ink": "#232634" } },
-  { id: "catppuccin-macchiato", name: "Catppuccin Macchiato", family: "Catppuccin", variant: "Macchiato", base: "dark", tokens: { bg: "#24273a", surface: "#363a4f", "surface-2": "#494d64", line: "#494d64", ink: "#cad3f5", "ink-2": "#a5adcb", accent: "#c6a0f6", "accent-ink": "#181926" } },
-  { id: "catppuccin-mocha", name: "Catppuccin Mocha", family: "Catppuccin", variant: "Mocha", base: "dark", tokens: { bg: "#1e1e2e", surface: "#313244", "surface-2": "#45475a", line: "#45475a", ink: "#cdd6f4", "ink-2": "#a6adc8", accent: "#cba6f7", "accent-ink": "#11111b" } },
+  { id: "catppuccin-latte", name: "Catppuccin Latte", family: "Catppuccin", variant: "Latte", base: "light", tokens: { bg: "#eff1f5", surface: "#e6e9ef", "surface-2": "#dce0e8", line: "#ccd0da", ink: "#4c4f69", "ink-2": "#5f627a", accent: "#8839ef", "accent-ink": "#eff1f5" } },
+  { id: "catppuccin-frappe", name: "Catppuccin Frappé", family: "Catppuccin", variant: "Frappé", base: "dark", tokens: { bg: "#303446", surface: "#292c3c", "surface-2": "#414559", line: "#51576d", ink: "#c6d0f5", "ink-2": "#aab2d3", accent: "#ca9ee6", "accent-ink": "#232634" } },
+  { id: "catppuccin-macchiato", name: "Catppuccin Macchiato", family: "Catppuccin", variant: "Macchiato", base: "dark", tokens: { bg: "#24273a", surface: "#1e2030", "surface-2": "#363a4f", line: "#494d64", ink: "#cad3f5", "ink-2": "#a5adcb", accent: "#c6a0f6", "accent-ink": "#181926" } },
+  { id: "catppuccin-mocha", name: "Catppuccin Mocha", family: "Catppuccin", variant: "Mocha", base: "dark", tokens: { bg: "#1e1e2e", surface: "#181825", "surface-2": "#313244", line: "#45475a", ink: "#cdd6f4", "ink-2": "#a6adc8", accent: "#cba6f7", "accent-ink": "#11111b" } },
   { id: "dracula", name: "Dracula", family: "Dracula", variant: "Dracula", base: "dark", tokens: { bg: "#282a36", surface: "#343746", "surface-2": "#424450", line: "#44475a", ink: "#f8f8f2", "ink-2": "#c4c9d7", accent: "#bd93f9", "accent-ink": "#282a36" } },
   { id: "alucard", name: "Alucard", family: "Dracula", variant: "Alucard", base: "light", tokens: { bg: "#fffbeb", surface: "#f3f0e8", "surface-2": "#e7e5e4", line: "#cfcfde", ink: "#1f1f1f", "ink-2": "#635d97", accent: "#644ac9", "accent-ink": "#fffbeb" } },
-  { id: "everforest-dark-hard", name: "Everforest Dark Hard", family: "Everforest", variant: "Dark Hard", base: "dark", tokens: { bg: "#272e33", surface: "#2e383c", "surface-2": "#374145", line: "#414b50", ink: "#d3c6aa", "ink-2": "#9da9a0", accent: "#a7c080", "accent-ink": "#272e33" } },
-  { id: "everforest-dark", name: "Everforest Dark", family: "Everforest", variant: "Dark", base: "dark", tokens: { bg: "#2d353b", surface: "#343f44", "surface-2": "#3d484d", line: "#475258", ink: "#d3c6aa", "ink-2": "#9da9a0", accent: "#a7c080", "accent-ink": "#2d353b" } },
-  { id: "everforest-dark-soft", name: "Everforest Dark Soft", family: "Everforest", variant: "Dark Soft", base: "dark", tokens: { bg: "#333c43", surface: "#3a464c", "surface-2": "#434f55", line: "#4d5960", ink: "#d3c6aa", "ink-2": "#9da9a0", accent: "#a7c080", "accent-ink": "#333c43" } },
-  { id: "everforest-light-hard", name: "Everforest Light Hard", family: "Everforest", variant: "Light Hard", base: "light", tokens: { bg: "#fffbef", surface: "#f8f5e4", "surface-2": "#f2efdf", line: "#bec5b2", ink: "#5c6a72", "ink-2": "#4f5c50", accent: "#556200", "accent-ink": "#fffbef" } },
-  { id: "everforest-light", name: "Everforest Light", family: "Everforest", variant: "Light", base: "light", tokens: { bg: "#fdf6e3", surface: "#f4f0d9", "surface-2": "#efebd4", line: "#bdc3af", ink: "#5c6a72", "ink-2": "#4f5c50", accent: "#556200", "accent-ink": "#fdf6e3" } },
-  { id: "everforest-light-soft", name: "Everforest Light Soft", family: "Everforest", variant: "Light Soft", base: "light", tokens: { bg: "#f3ead3", surface: "#eae4ca", "surface-2": "#e5dfc5", line: "#b9c0ab", ink: "#5c6a72", "ink-2": "#4f5c50", accent: "#556200", "accent-ink": "#f3ead3" } },
-  { id: "nord", name: "Nord", family: "Nord", variant: "Dark", base: "dark", tokens: { bg: "#2e3440", surface: "#3b4252", "surface-2": "#434c5e", line: "#4c566a", ink: "#eceff4", "ink-2": "#d8dee9", accent: "#88c0d0", "accent-ink": "#2e3440" } },
+  { id: "everforest-dark-hard", name: "Everforest Dark Hard", family: "Everforest", variant: "Dark Hard", base: "dark", tokens: { bg: "#272e33", surface: "#1e2326", "surface-2": "#2e383c", line: "#414b50", ink: "#d3c6aa", "ink-2": "#9da9a0", accent: "#a7c080", "accent-ink": "#272e33" } },
+  { id: "everforest-dark", name: "Everforest Dark", family: "Everforest", variant: "Dark", base: "dark", tokens: { bg: "#2d353b", surface: "#232a2e", "surface-2": "#343f44", line: "#475258", ink: "#d3c6aa", "ink-2": "#a0aba1", accent: "#a7c080", "accent-ink": "#2d353b" } },
+  { id: "everforest-dark-soft", name: "Everforest Dark Soft", family: "Everforest", variant: "Dark Soft", base: "dark", tokens: { bg: "#333c43", surface: "#293136", "surface-2": "#3a464c", line: "#4d5960", ink: "#d3c6aa", "ink-2": "#afb3a3", accent: "#a7c080", "accent-ink": "#333c43" } },
+  { id: "everforest-light-hard", name: "Everforest Light Hard", family: "Everforest", variant: "Light Hard", base: "light", tokens: { bg: "#fffbef", surface: "#f8f5e4", "surface-2": "#f2efdf", line: "#bec5b2", ink: "#374247", "ink-2": "#56636a", accent: "#556200", "accent-ink": "#fffbef" } },
+  { id: "everforest-light", name: "Everforest Light", family: "Everforest", variant: "Light", base: "light", tokens: { bg: "#fdf6e3", surface: "#f4f0d9", "surface-2": "#efebd4", line: "#bdc3af", ink: "#374247", "ink-2": "#56636a", accent: "#556200", "accent-ink": "#fdf6e3" } },
+  { id: "everforest-light-soft", name: "Everforest Light Soft", family: "Everforest", variant: "Light Soft", base: "light", tokens: { bg: "#f3ead3", surface: "#eae4ca", "surface-2": "#e5dfc5", line: "#b9c0ab", ink: "#374247", "ink-2": "#56636a", accent: "#556200", "accent-ink": "#f3ead3" } },
+  { id: "nord", name: "Nord", family: "Nord", variant: "Dark", base: "dark", tokens: { bg: "#2e3440", surface: "#3b4252", "surface-2": "#434c5e", line: "#4c566a", ink: "#eceff4", "ink-2": "#b6bcc7", accent: "#88c0d0", "accent-ink": "#2e3440" } },
   { id: "nord-light", name: "Nord Light", family: "Nord", variant: "Light", base: "light", tokens: { bg: "#eceff4", surface: "#e5e9f0", "surface-2": "#d8dee9", line: "#d8dee9", ink: "#2e3440", "ink-2": "#4c566a", accent: "#44628a", "accent-ink": "#eceff4" } },
   { id: "spotify", name: "Spotify", base: "dark", css: SPOTIFY_CSS, tokens: { bg: "#121212", surface: "#181818", "surface-2": "#282828", line: "#2a2a2a", ink: "#ffffff", "ink-2": "#b3b3b3", accent: "#1db954", "accent-ink": "#000000", radius: "8px" } },
   { id: "discord", name: "Discord", family: "Discord", variant: "Dark", base: "dark", css: DISCORD_CSS, tokens: { bg: "#313338", surface: "#2b2d31", "surface-2": "#1e1f22", line: "#3f4147", ink: "#f2f3f5", "ink-2": "#b5bac1", accent: "#5865f2", "accent-ink": "#ffffff", radius: "8px" } },
@@ -77,9 +77,9 @@ export const PRESETS: Preset[] = [
   { id: "slack-dark", name: "Slack Dark", family: "Slack", variant: "Dark", base: "dark", css: slackCss("#19171d"), tokens: { bg: "#1a1d21", surface: "#222529", "surface-2": "#2c2d30", line: "#35373b", ink: "#d1d2d3", "ink-2": "#ababad", accent: "#1d9bd1", "accent-ink": "#1a1d21", radius: "8px" } },
   { id: "github", name: "GitHub", family: "GitHub", variant: "Light", base: "light", css: githubCss("#fd8c73", "#0969da"), tokens: { bg: "#ffffff", surface: "#f6f8fa", "surface-2": "#eff2f5", line: "#d1d9e0", ink: "#1f2328", "ink-2": "#59636e", accent: "#1f883d", "accent-ink": "#ffffff", radius: "6px" } },
   { id: "github-dark", name: "GitHub Dark", family: "GitHub", variant: "Dark", base: "dark", css: githubCss("#f78166", "#4493f8"), tokens: { bg: "#0d1117", surface: "#151b23", "surface-2": "#010409", line: "#3d444d", ink: "#f0f6fc", "ink-2": "#9198a1", accent: "#238636", "accent-ink": "#ffffff", radius: "6px" } },
-  { id: "macos", name: "macOS", family: "macOS", variant: "Light", base: "light", css: MACOS_CSS, tokens: { bg: "#ffffff", surface: "#f5f5f7", "surface-2": "#e8e8ed", line: "#e0e0e5", ink: "#1d1d1f", "ink-2": "#6e6e73", accent: "#007aff", "accent-ink": "#ffffff", radius: "8px" } },
-  { id: "macos-dark", name: "macOS Dark", family: "macOS", variant: "Dark", base: "dark", css: MACOS_CSS, tokens: { bg: "#1e1e1e", surface: "#2a2a2a", "surface-2": "#323232", line: "#3d3d3d", ink: "#f5f5f7", "ink-2": "#a1a1a6", accent: "#0a84ff", "accent-ink": "#ffffff", radius: "8px" } },
-  { id: "claude", name: "Claude", family: "Claude", variant: "Light", base: "light", css: CLAUDE_CSS, tokens: { bg: "#faf9f5", surface: "#f5f4ed", "surface-2": "#f0eee6", line: "#e8e6dc", ink: "#141413", "ink-2": "#5e5d59", accent: "#c96442", "accent-ink": "#ffffff", radius: "8px" } },
+  { id: "macos", name: "macOS", family: "macOS", variant: "Light", base: "light", css: MACOS_CSS, tokens: { bg: "#ffffff", surface: "#f5f5f7", "surface-2": "#e8e8ed", line: "#e0e0e5", ink: "#1d1d1f", "ink-2": "#636366", accent: "#0066d6", "accent-ink": "#ffffff", radius: "8px" } },
+  { id: "macos-dark", name: "macOS Dark", family: "macOS", variant: "Dark", base: "dark", css: MACOS_CSS, tokens: { bg: "#1e1e1e", surface: "#2a2a2a", "surface-2": "#323232", line: "#3d3d3d", ink: "#f5f5f7", "ink-2": "#a1a1a6", accent: "#0071e3", "accent-ink": "#ffffff", radius: "8px" } },
+  { id: "claude", name: "Claude", family: "Claude", variant: "Light", base: "light", css: CLAUDE_CSS, tokens: { bg: "#faf9f5", surface: "#f5f4ed", "surface-2": "#f0eee6", line: "#e8e6dc", ink: "#141413", "ink-2": "#5e5d59", accent: "#b4573a", "accent-ink": "#ffffff", radius: "8px" } },
   { id: "claude-dark", name: "Claude Dark", family: "Claude", variant: "Dark", base: "dark", css: CLAUDE_CSS, tokens: { bg: "#262624", surface: "#30302e", "surface-2": "#1f1e1d", line: "#3e3e38", ink: "#faf9f5", "ink-2": "#c2c0b6", accent: "#d97757", "accent-ink": "#1f1e1d", radius: "8px" } },
   { id: "tui", name: "TUI", base: "dark", css: TUI_CSS, tokens: { bg: "#0c0c0c", surface: "#161616", "surface-2": "#0c0c0c", line: "#3a3a3a", ink: "#d0d0d0", "ink-2": "#8a8a8a", accent: "#5fd75f", "accent-ink": "#0c0c0c", radius: "0px" } },
   { id: "retro", name: "Retro", base: "light", css: RETRO_CSS, tokens: { bg: "#ffffff", surface: "#d4d0c8", "surface-2": "#c0c0c0", line: "#808080", ink: "#000000", "ink-2": "#404040", accent: "#000080", "accent-ink": "#ffffff", radius: "0px" } }
@@ -127,17 +127,65 @@ export function cleanSchemeTokens(raw: unknown): SchemeTokens {
   return out;
 }
 
+const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
+
+function rgb(hex: string): number[] {
+  let h = hex.slice(1);
+  if (h.length === 3) h = [...h].map((c) => c + c).join("");
+  return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+}
+
+// Matches CSS `color-mix(in srgb, a p, b)`.
+function mixHex(a: string, b: string, p: number): string {
+  const [x, y] = [rgb(a), rgb(b)];
+  return "#" + x.map((v, i) => Math.round(v * p + y[i] * (1 - p)).toString(16).padStart(2, "0")).join("");
+}
+
+// WCAG 2 contrast ratio between two hex colours.
+export function contrast(a: string, b: string): number {
+  const lum = (hex: string) => {
+    const [r, g, bl] = rgb(hex).map((v) => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [hi, lo] = [lum(a), lum(b)].sort((m, n) => n - m);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+// `fg`, moved toward `toward` until it reaches `min` against every colour in `on`.
+function readable(fg: string, toward: string, on: string[], min: number): string {
+  for (let p = 1; p > 0; p -= 0.05) {
+    const c = mixHex(fg, toward, p);
+    if (on.every((bg) => contrast(c, bg) >= min)) return c;
+  }
+  return toward;
+}
+
 // The declarations for one scheme's overrides, with the derived variables
-// the design system would otherwise compute from the stock values.
+// the design system would otherwise compute from the stock values. When the
+// colours they depend on are hex, the derived text colours are adjusted to
+// keep 4.5:1 on `bg` and `surface`, and the strong border 3:1 on `bg`.
 export function declarations(tokens: Tokens): string {
   const lines = Object.entries(tokens).map(([key, value]) => `--${key}: ${value};`);
+  const hex = (...keys: string[]) => keys.every((k) => HEX.test(tokens[k] || ""));
+  const grounds = [tokens.bg, tokens.surface];
   if (tokens.accent) {
-    lines.push(`--focus: ${tokens.accent};`);
-    lines.push(`--link: ${tokens.accent};`);
+    const link = hex("accent", "ink", "bg", "surface") ? readable(tokens.accent, tokens.ink, grounds, 4.5) : tokens.accent;
+    lines.push(`--focus: ${link};`);
+    lines.push(`--link: ${link};`);
     lines.push(`--accent-soft: color-mix(in srgb, ${tokens.accent} 18%, var(--bg));`);
   }
-  if (tokens.line) lines.push(`--line-strong: color-mix(in srgb, ${tokens.line} 60%, var(--ink));`);
-  if (tokens["ink-2"]) lines.push(`--ink-3: color-mix(in srgb, ${tokens["ink-2"]} 90%, var(--bg));`);
+  if (tokens.line) {
+    const strong = hex("line", "ink", "bg") ? readable(mixHex(tokens.line, tokens.ink, 0.6), tokens.ink, [tokens.bg], 3) : `color-mix(in srgb, ${tokens.line} 60%, var(--ink))`;
+    lines.push(`--line-strong: ${strong};`);
+  }
+  if (tokens["ink-2"]) {
+    let ink3 = `color-mix(in srgb, ${tokens["ink-2"]} 90%, var(--bg))`;
+    if (hex("ink-2", "bg", "surface")) {
+      const faded = mixHex(tokens["ink-2"], tokens.bg, 0.9);
+      ink3 = grounds.every((g) => contrast(faded, g) >= 4.5) ? faded : tokens["ink-2"];
+    }
+    lines.push(`--ink-3: ${ink3};`);
+  }
   if (tokens.radius) lines.push(`--radius-lg: calc(${tokens.radius} + 4px);`);
   return lines.join(" ");
 }
