@@ -17,8 +17,6 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_TEST_DEBUG: 0
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
-  # The crates without Slint.
-  RUST_PACKAGES: -p aquamarine-core -p aquamarine-server -p aquamarine-contract
 
 permissions:
   contents: read
@@ -44,7 +42,7 @@ jobs:
 
       - name: Clippy
         if: ${{ !cancelled() }}
-        run: cargo clippy $RUST_PACKAGES --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Test aquamarine-core
         if: ${{ !cancelled() }}
@@ -289,7 +287,7 @@ jobs:
 
       - name: Mutate the changed code
         if: steps.diff.outputs.rust == 'true'
-        run: cargo mutants $RUST_PACKAGES --in-place --in-diff "$RUNNER_TEMP/pr.diff" --timeout 300 --build-timeout 1800
+        run: cargo mutants --workspace --in-place --in-diff "$RUNNER_TEMP/pr.diff" --timeout 300 --build-timeout 1800
 
       - name: List surviving mutants
         if: ${{ always() && steps.diff.outputs.rust == 'true' }}

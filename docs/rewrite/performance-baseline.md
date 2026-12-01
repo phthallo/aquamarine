@@ -1,6 +1,6 @@
 # Performance baseline
 
-Phase 0 of the [Rust and Slint rewrite](../rust-slint-rewrite.md). This file
+Phase 0 of the Rust and Slint rewrite. This file
 records how the current SolidJS + Tauri client and the Rails server perform,
 and the target each measure has to meet before the rewrite is finished. The
 targets are checked at the end of every later phase.
@@ -403,7 +403,7 @@ baselines in this table.
 | Scrolling 500 tasks, Down held at 30 per second | p90 40 to 69 ms press to frame, longest gap 166 to 667 ms, no blank rows seen | Focus reaches row 500; press to next changed frame p90 under 33 ms; no gap between changed frames over 50 ms; no blank rows |
 | Server idle PSS, with the job runner | 362 MB | Under 60 MB for the axum process including its job runner |
 | Server PSS after the request load above | 547 MB | Under 100 MB |
-| Web app, download for the first screen | 604 KiB gzipped (SolidJS) | At most 3.25 MiB brotli: wasm, JS glue and any font the first screen needs (owner, 2026-11-14, from the fat LTO build above; was 1.5 MiB brotli and 2 MiB gzip from `docs/rewrite/spikes/web.md`). The CI build reports the brotli size and fails over the target. |
+| Web app, download for the first screen | 604 KiB gzipped (SolidJS) | At most 3.25 MiB brotli: wasm, JS glue and any font the first screen needs (owner, 2026-11-14, from the fat LTO build above). The CI build reports the brotli size and fails over the target. |
 
 Rust server, measured 2026-11-14: the release build of
 `crates/aquamarine-server` (one process, 13 threads, job runner in process)

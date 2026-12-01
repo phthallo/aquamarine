@@ -1,6 +1,6 @@
 # Kit spec
 
-Output of the Phase 0 duplication inventory in `docs/rust-slint-rewrite.md`.
+Output of the Phase 0 duplication inventory of the Rust rewrite.
 It lists every distinct component `aquamarine-kit` needs, how the extension
 vocabulary maps onto them, the slots extensions can add to, the logic that
 moves to `aquamarine-core`, and the keyboard handlers the shortcut registry
