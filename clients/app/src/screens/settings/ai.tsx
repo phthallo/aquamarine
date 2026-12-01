@@ -69,8 +69,8 @@ export function AiSettingsPanel(props: { store: Store }) {
             <textarea rows={12} aria-label="Instructions" value={s().ai_instructions} onChange={(e) => saveInstructions(e.currentTarget.value)} />
           </Row>
         </div>
-        <Providers store={props.store} providers={s().providers} onChange={(list) => { setProviders(list); }} reload={load} />
-        <DecisionModel store={props.store} settings={s()} onChange={setState} />
+        <Providers store={props.store} providers={s().providers} enabled={s().ai_enabled} onChange={(list) => { setProviders(list); }} reload={load} />
+        <DecisionModel store={props.store} settings={s()} enabled={s().ai_enabled} onChange={setState} />
         <WebSearch store={props.store} search={s().web_search} enabled={s().ai_enabled} onChange={(web_search) => setState({ ...state()!, web_search })} />
         <Servers store={props.store} servers={s().servers} enabled={s().ai_enabled} onChange={setServers} replace={replaceServer} reload={load} />
         <AiHistory store={props.store} />
@@ -175,7 +175,12 @@ function SuggestionKinds(props: { store: Store }) {
   );
 }
 
-function Providers(props: { store: Store; providers: AiProvider[]; onChange: (list: AiProvider[]) => void; reload: () => void }) {
+// Every saved row has the same buttons in the same order: Edit, Test, Remove.
+function TestButton(props: { enabled: boolean; onClick: () => void }) {
+  return <Button size="sm" variant="outline" disabled={!props.enabled} title={props.enabled ? undefined : NEEDS_AI} onClick={() => props.onClick()}>Test</Button>;
+}
+
+function Providers(props: { store: Store; providers: AiProvider[]; enabled: boolean; onChange: (list: AiProvider[]) => void; reload: () => void }) {
   const api = () => props.store.api;
   const [kind, setKind] = createSignal<AiProvider["kind"]>("anthropic");
   const [name, setName] = createSignal("");
@@ -224,7 +229,7 @@ function Providers(props: { store: Store; providers: AiProvider[]; onChange: (li
           <div class="row">
             <Show when={!p.selected}><Button size="sm" variant="outline" onClick={() => select(p)}>Use</Button></Show>
             <Button size="sm" variant="outline" onClick={() => edit(p)}>Edit</Button>
-            <Button size="sm" variant="outline" onClick={() => test(p)}>Test</Button>
+            <TestButton enabled={props.enabled} onClick={() => test(p)} />
             <Button size="sm" variant="destructive" onClick={() => remove(p)}>Remove</Button>
           </div>
         </Row>
@@ -299,7 +304,7 @@ const SYSTEM_ONE_URLS = [
 ];
 
 // The key is write-only: the server only says whether one is saved.
-function DecisionModel(props: { store: Store; settings: AiSettings; onChange: (s: AiSettings) => void }) {
+function DecisionModel(props: { store: Store; settings: AiSettings; enabled: boolean; onChange: (s: AiSettings) => void }) {
   const api = () => props.store.api;
   const s = () => props.settings;
   const [editing, setEditing] = createSignal(false);
@@ -324,6 +329,9 @@ function DecisionModel(props: { store: Store; settings: AiSettings; onChange: (s
       setKey("");
       setEditing(false);
     }
+  }
+  async function test() {
+    if (await attempt(() => api().testAiDecision())) note("The decision model answered");
   }
   async function remove() {
     if (!(await confirm("Remove the decision model?", { body: "Your main model's provider classifies paragraphs instead.", action: "Remove", danger: true }))) return;
@@ -371,6 +379,7 @@ function DecisionModel(props: { store: Store; settings: AiSettings; onChange: (s
         <Row label={DECISION_FORMATS[s().decision_format].label} hint={`${summary()}. ${hint}`}>
           <div class="row">
             <Button size="sm" variant="outline" onClick={edit}>Edit</Button>
+            <TestButton enabled={props.enabled} onClick={test} />
             <Button size="sm" variant="destructive" onClick={remove}>Remove</Button>
           </div>
         </Row>
@@ -386,11 +395,19 @@ function WebSearch(props: { store: Store; search: AiWebSearch | null; enabled: b
   const [key, setKey] = createSignal("");
   const keyHint = () => props.search?.key_hint?.replace("…", "");
   const keepsKey = () => props.search?.key_set && props.search.kind === kind();
+  const [editing, setEditing] = createSignal(false);
 
+  function edit() {
+    setKind(props.search?.kind ?? "brave"); setBaseUrl(props.search?.base_url ?? ""); setKey("");
+    setEditing(true);
+  }
   async function save(e: SubmitEvent) {
     e.preventDefault();
     const attrs = { kind: kind(), base_url: baseUrl().trim() || null, api_key: key().trim() || undefined };
-    if (await attempt(async () => props.onChange(await api().saveAiWebSearch(attrs)))) setKey("");
+    if (await attempt(async () => props.onChange(await api().saveAiWebSearch(attrs)))) {
+      setKey("");
+      setEditing(false);
+    }
   }
   async function test() {
     let count = 0;
@@ -408,17 +425,10 @@ function WebSearch(props: { store: Store; search: AiWebSearch | null; enabled: b
   return (
     <div class="group">
       <h2>Web search</h2>
-      <Show when={props.search}>{(s) => (
-        <Row label={SEARCH_KINDS[s().kind].label} hint={hint(s())}>
-          <div class="row">
-            <Button size="sm" variant="outline" disabled={!props.enabled} title={props.enabled ? undefined : NEEDS_AI} onClick={test}>Test</Button>
-            <Button size="sm" variant="destructive" onClick={remove}>Remove</Button>
-          </div>
-        </Row>
-      )}</Show>
+      <Show when={props.search && !editing() ? props.search : null} fallback={
       <form class="row block ai-form" onSubmit={save}>
         <div>
-          <div class="form-title">{props.search ? "Change web search" : "Add web search"}</div>
+          <div class="form-title">{props.search ? "Edit web search" : "Add web search"}</div>
           <div class="hint">Gives the AI a web_search tool, for models whose provider has no search built in. Any API in the same format works with its base URL.</div>
         </div>
         <div class="ai-fields">
@@ -435,8 +445,20 @@ function WebSearch(props: { store: Store; search: AiWebSearch | null; enabled: b
               placeholder={keepsKey() ? `Blank keeps key ending ${keyHint()}` : ""} />
           </Field>
         </div>
-        <div class="form-actions"><Button size="sm" type="submit">{props.search ? "Save" : "Add web search"}</Button></div>
+        <div class="form-actions">
+          <Show when={editing()}><Button size="sm" variant="outline" type="button" onClick={() => setEditing(false)}>Cancel</Button></Show>
+          <Button size="sm" type="submit">{props.search ? "Save" : "Add web search"}</Button>
+        </div>
       </form>
+      }>{(s) => (
+        <Row label={SEARCH_KINDS[s().kind].label} hint={hint(s())}>
+          <div class="row">
+            <Button size="sm" variant="outline" onClick={edit}>Edit</Button>
+            <TestButton enabled={props.enabled} onClick={test} />
+            <Button size="sm" variant="destructive" onClick={remove}>Remove</Button>
+          </div>
+        </Row>
+      )}</Show>
     </div>
   );
 }
@@ -449,22 +471,39 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
   const [headerName, setHeaderName] = createSignal("Authorization");
   const [headerValue, setHeaderValue] = createSignal("");
   const [open, setOpen] = createSignal<string | null>(null);
+  const [editing, setEditing] = createSignal<AiServer | null>(null);
+  // A saved header value stays when the field is left blank.
+  const keepsHeader = () => editing()?.auth_kind === "header" && editing()!.header_set;
 
-  async function add(e: SubmitEvent) {
+  function reset() {
+    setEditing(null); setName(""); setUrl(""); setAuth("oauth"); setHeaderName("Authorization"); setHeaderValue("");
+  }
+  function edit(s: AiServer) {
+    setEditing(s); setName(s.name); setUrl(s.url); setAuth(s.auth_kind); setHeaderName(s.header_name ?? "Authorization"); setHeaderValue("");
+  }
+  async function save(e: SubmitEvent) {
     e.preventDefault();
+    const current = editing();
     const ok = await attempt(async () => {
-      const header = auth() === "header" ? { header_name: headerName().trim(), header_value: headerValue() } : {};
-      const server = await api().createAiServer({ name: name().trim(), url: url().trim(), auth_kind: auth(), ...header });
+      const header = auth() === "header" ? { header_name: headerName().trim(), header_value: headerValue() || undefined } : {};
+      const attrs = { name: name().trim(), url: url().trim(), auth_kind: auth(), ...header };
+      if (current) {
+        props.replace(await api().updateAiServer(current.id, attrs));
+        return;
+      }
+      const server = await api().createAiServer(attrs);
       props.onChange([...props.servers, server]);
       if (!props.enabled) return;
       if (server.auth_kind === "oauth") await signIn(server);
       else await refresh(server);
     });
-    if (ok) { setName(""); setUrl(""); setHeaderValue(""); }
+    if (ok) reset();
   }
-  async function refresh(s: AiServer) {
+  async function refresh(s: AiServer, announce = false) {
     try {
-      props.replace(await api().refreshAiServer(s.id));
+      const server = await api().refreshAiServer(s.id);
+      props.replace(server);
+      if (announce) note(`${server.name} answered with ${server.tools.length} tool${server.tools.length === 1 ? "" : "s"}`);
     } catch (e) {
       note((e as Error).message, "error");
       props.reload();
@@ -485,7 +524,9 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
   }
   async function remove(s: AiServer) {
     if (!(await confirm(`Remove ${s.name}?`, { body: "Its saved sign-in is deleted.", action: "Remove", danger: true }))) return;
-    if (await attempt(() => api().deleteAiServer(s.id))) props.onChange(props.servers.filter((x) => x.id !== s.id));
+    if (!(await attempt(() => api().deleteAiServer(s.id)))) return;
+    props.onChange(props.servers.filter((x) => x.id !== s.id));
+    if (editing()?.id === s.id) reset();
   }
   const hint = (s: AiServer) => [SERVER_STATUS[s.status], s.url, s.tools.length ? `${s.tools.length} tools` : null, s.last_error].filter(Boolean).join(" · ");
 
@@ -502,10 +543,11 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
               <Show when={s.auth_kind === "oauth"}>
                 <Button size="sm" variant="outline" disabled={!props.enabled} title={props.enabled ? undefined : NEEDS_AI} onClick={() => signIn(s)}>{s.status === "needs_sign_in" ? "Sign in" : "Sign in again"}</Button>
               </Show>
-              <Button size="sm" variant="outline" disabled={!props.enabled} title={props.enabled ? undefined : NEEDS_AI} onClick={() => refresh(s)}>Refresh</Button>
               <Button size="sm" variant="outline" onClick={() => attempt(async () => props.replace(await api().updateAiServer(s.id, { enabled: !s.enabled })))}>
                 {s.enabled ? "Turn off" : "Turn on"}
               </Button>
+              <Button size="sm" variant="outline" onClick={() => edit(s)}>Edit</Button>
+              <TestButton enabled={props.enabled} onClick={() => refresh(s, true)} />
               <Button size="sm" variant="destructive" onClick={() => remove(s)}>Remove</Button>
             </div>
           </Row>
@@ -525,9 +567,9 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
           </Show>
         </>
       )}</For>
-      <form class="row block ai-form" onSubmit={add}>
+      <form class="row block ai-form" onSubmit={save}>
         <div>
-          <div class="form-title">Add an MCP server</div>
+          <div class="form-title">{editing() ? `Edit ${editing()!.name}` : "Add an MCP server"}</div>
           <div class="hint">A streamable HTTP MCP server, such as Slack, Notion, Linear or GitHub. Its tools ask you before each call until you allow them under Tools.</div>
         </div>
         <div class="ai-fields">
@@ -549,11 +591,14 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
               <input type="text" required value={headerName()} onInput={(e) => setHeaderName(e.currentTarget.value)} />
             </Field>
             <Field label="Header value">
-              <input type="password" required autocomplete="off" placeholder="Bearer …" value={headerValue()} onInput={(e) => setHeaderValue(e.currentTarget.value)} />
+              <input type="password" required={!keepsHeader()} autocomplete="off" placeholder={keepsHeader() ? "Blank keeps the saved value" : "Bearer …"} value={headerValue()} onInput={(e) => setHeaderValue(e.currentTarget.value)} />
             </Field>
           </Show>
         </div>
-        <div class="form-actions"><Button size="sm" type="submit">Add server</Button></div>
+        <div class="form-actions">
+          <Show when={editing()}><Button size="sm" variant="outline" type="button" onClick={reset}>Cancel</Button></Show>
+          <Button size="sm" type="submit">{editing() ? "Save" : "Add server"}</Button>
+        </div>
       </form>
     </div>
   );

@@ -1372,6 +1372,14 @@
         },
         {
           "verbs": [
+            "POST"
+          ],
+          "path": "/ai/decision/test",
+          "scope": "full",
+          "description": "Asks the saved decision model one question. Answers `ok`, 422 with what failed, or 404 when none is saved."
+        },
+        {
+          "verbs": [
             "PUT",
             "PATCH"
           ],

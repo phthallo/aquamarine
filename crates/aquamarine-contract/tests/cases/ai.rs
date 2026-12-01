@@ -56,6 +56,7 @@ pub const CASES: &[Case] = &[
         suggestions_by_clef,
     ),
     case("ai/decision-model-refusals", decision_model_refusals),
+    case("ai/decision-model-test", decision_model_test),
     case("ai/suggestion-references", suggestion_references),
     case("ai/suggestions-in-prose", suggestions_in_prose),
     case(
@@ -2462,6 +2463,49 @@ fn decision_model_refusals(env: &Env) -> Outcome {
             "Decision base url points at a private or local address",
         )
     }
+}
+
+/// The decision model's Test button: refused while AI is off, 404 with
+/// none saved, then one question with the user's key, and the failure
+/// when the endpoint errors.
+fn decision_model_test(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let ws = env.workspace()?;
+    ws.post("/ai/decision/test", json!({}))?
+        .refused(403, "Turn on AI in Settings > AI first.")?;
+    ws.patch("/ai/settings", json!({ "ai_enabled": true }))?
+        .ok()?;
+    ws.post("/ai/decision/test", json!({}))?.status(404)?;
+    let jev = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_with(3994, jev.clone(), stop.clone(), |_, n| {
+        if n == 0 {
+            (200, JEV_LOW)
+        } else {
+            (500, r#"{"error":"down"}"#)
+        }
+    })?;
+    let result = (|| {
+        save_decision_model(&ws)?;
+        let tested = ws.post("/ai/decision/test", json!({}))?;
+        tested.status(200)?;
+        tested.same("", json!({ "ok": true }))?;
+        ws.post("/ai/decision/test", json!({}))?
+            .refused(422, "The decision model gave status 500.")?;
+        let jev = taken(&jev);
+        let Some(first) = jev.first() else {
+            return Err("the decision model took no requests".into());
+        };
+        if first.header("authorization") != Some(format!("Bearer {DECISION_KEY}").as_str()) {
+            return Err("the decision model was not sent the user's key".into());
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
 }
 
 /// When the decision model fails the default model labels the paragraphs

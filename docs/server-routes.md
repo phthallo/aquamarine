@@ -495,6 +495,7 @@ are ported.
 - [x] PATCH /api/v1/ai/web_search
 - [x] DELETE /api/v1/ai/web_search
 - [x] POST /api/v1/ai/web_search/test (searches through the configured web search provider)
+- [x] POST /api/v1/ai/decision/test (asks the saved decision model one question)
 
 `outbound.rs` holds `OutboundUrl`: the Ruby URI parse, `problem`, the blocked
 ranges and an agent pinned to the resolved addresses. Webhook delivery uses

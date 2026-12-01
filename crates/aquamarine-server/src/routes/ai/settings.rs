@@ -1,9 +1,10 @@
 //! `/ai/settings` (`Api::V1::Ai::SettingsController`): whether the user
 //! turned AI on, and their providers, MCP servers and web search.
-use aquamarine_core::api::ai::{AiSettings, McpServer, McpTool};
+use aquamarine_core::api::ai::{AiSettings, McpServer, McpTool, TestResult};
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::routing::get;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono_tz::Tz;
 use serde_json::Value;
@@ -11,7 +12,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::decision::Saved;
-use super::{decrypt, providers, web_search};
+use super::{decrypt, internal, providers, require_ai_enabled, web_search};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, time};
@@ -25,7 +26,37 @@ impl Controller for SettingsController {
 }
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/ai/settings", get(show).patch(update).put(update))
+    Router::new()
+        .route("/ai/settings", get(show).patch(update).put(update))
+        .route("/ai/decision/test", post(test_decision))
+}
+
+/// `POST /ai/decision/test`: one question to the saved decision model.
+/// Answers `ok`, 422 with what failed, or 404 when none is saved.
+async fn test_decision(
+    ctx: Ctx<SettingsController>,
+    State(state): State<AppState>,
+) -> Result<Response, ApiError> {
+    require_ai_enabled(&ctx.user)?;
+    let decision = {
+        let mut conn = state.pool.acquire().await?;
+        Saved::load(&mut conn, ctx.user.id).await?.model_to_ask()
+    };
+    let Some(decision) = decision else {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    };
+    let result = tokio::task::spawn_blocking(move || decision.check())
+        .await
+        .map_err(|_| internal("the decision model test panicked"))?;
+    let (status, ok, error) = match result {
+        Ok(()) => (StatusCode::OK, true, None),
+        Err(error) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            false,
+            Some(format!("The decision model gave {error}.")),
+        ),
+    };
+    Ok((status, Json(TestResult { ok, reply: None, count: None, error })).into_response())
 }
 
 async fn payload(
