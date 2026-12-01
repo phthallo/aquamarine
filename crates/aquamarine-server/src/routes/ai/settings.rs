@@ -56,7 +56,16 @@ async fn test_decision(
             Some(format!("The decision model gave {error}.")),
         ),
     };
-    Ok((status, Json(TestResult { ok, reply: None, count: None, error })).into_response())
+    Ok((
+        status,
+        Json(TestResult {
+            ok,
+            reply: None,
+            count: None,
+            error,
+        }),
+    )
+        .into_response())
 }
 
 async fn payload(
