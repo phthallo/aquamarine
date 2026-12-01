@@ -1,0 +1,39 @@
+import { createSignal } from "solid-js"
+import { ArrowUp } from "lucide-solid"
+
+import { Button } from "~/ui/button"
+import { cn } from "~/lib/utils"
+
+// A write box that grows with its text: Enter sends, Shift+Enter makes a
+// new line. The box draws the border and focus state; the textarea has none.
+export function Composer(props: {
+  placeholder: string
+  label?: string
+  onSend: (text: string) => void
+  ref?: (el: HTMLTextAreaElement) => void
+  class?: string
+}) {
+  const [text, setText] = createSignal("")
+  let input!: HTMLTextAreaElement
+  function send() {
+    const value = text()
+    if (!value.trim()) return
+    setText("")
+    props.onSend(value)
+    input.focus()
+  }
+  return (
+    <form class={cn("composer", props.class)} onSubmit={(e) => { e.preventDefault(); send() }}>
+      <textarea
+        ref={(el) => { input = el; props.ref?.(el) }}
+        rows={1}
+        value={text()}
+        placeholder={props.placeholder}
+        aria-label={props.label ?? props.placeholder}
+        onInput={(e) => setText(e.currentTarget.value)}
+        onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send() } }}
+      />
+      <Button type="submit" size="icon" class="size-8 shrink-0 rounded-full" aria-label="Send" disabled={!text().trim()}><ArrowUp /></Button>
+    </form>
+  )
+}

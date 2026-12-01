@@ -1,5 +1,4 @@
 import { createMemo, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js";
-import { ArrowUp } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -12,6 +11,8 @@ import { confirm } from "./confirm";
 import { eventEditor } from "./calendar";
 import { openRecord } from "./open_reference";
 import { Answer } from "./ai_bar";
+import { Button } from "../ui/button";
+import { Composer } from "../ui/composer";
 import { buildTimeline, endOfWeek, nextQuestion, type Question } from "../today_timeline";
 
 const DAY_NAMES = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
@@ -131,9 +132,9 @@ export function TimelineView(props: { store: Store; nav: Nav; day: Day }) {
                   <div class="tl-meta">Now · {fmtMinutes(r().minutes)}<Show when={r().task.due_on}>{(due) => <> · due {fmtDay(due(), today()).toLowerCase()}</>}</Show></div>
                   <button type="button" class="tl-now-title" onClick={() => props.nav.task(r().task.id)} {...draggable(() => ({ type: "task", task_id: r().task.id }), () => r().task.title)}>{r().task.title}</button>
                   <div class="tl-actions">
-                    <button type="button" class="btn-primary" onClick={() => focus(r().task.id)}>Start focus</button>
-                    <button type="button" class="btn check-btn" onClick={() => finishTask(props.store, r().task.id)}>Done</button>
-                    <button type="button" class="btn-quiet" onClick={() => skip(r().task.id)}>Later today</button>
+                    <Button size="sm" onClick={() => focus(r().task.id)}>Start focus</Button>
+                    <Button variant="outline" size="sm" data-check onClick={() => finishTask(props.store, r().task.id)}>Done</Button>
+                    <Button variant="ghost" size="sm" onClick={() => skip(r().task.id)}>Later today</Button>
                   </div>
                 </div></li>
             )}</Match>
@@ -157,7 +158,7 @@ export function TimelineView(props: { store: Store; nav: Nav; day: Day }) {
                     </button>
                   )}</For>
                   <Show when={r().last && timeline().more}>
-                    <button type="button" class="link" onClick={() => props.nav.open("tasks/list")}>{timeline().more === 1 ? "1 more task without a time" : `${timeline().more} more tasks without a time`}</button>
+                    <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.nav.open("tasks/list")}>{timeline().more === 1 ? "1 more task without a time" : `${timeline().more} more tasks without a time`}</Button>
                   </Show>
                 </div></li>
             )}</Match>
@@ -170,13 +171,13 @@ export function TimelineView(props: { store: Store; nav: Nav; day: Day }) {
             <span><b>{q().task.title}</b> {asked(q())}</span>
             <span class="tl-actions">
               <Show when={q().kind === "overdue"} fallback={<>
-                <button type="button" class="btn small" onClick={() => answer(q().task, (t) => setDue(t, endOfWeek(today()), "Due this week"))}>This week</button>
-                <button type="button" class="btn small" onClick={() => answer(q().task, someday)}>Someday</button>
+                <Button variant="outline" size="sm" onClick={() => answer(q().task, (t) => setDue(t, endOfWeek(today()), "Due this week"))}>This week</Button>
+                <Button variant="outline" size="sm" onClick={() => answer(q().task, someday)}>Someday</Button>
               </>}>
-                <button type="button" class="btn small" onClick={() => answer(q().task, (t) => setDue(t, today(), "Due today"))}>Do today</button>
-                <button type="button" class="btn small" onClick={() => answer(q().task, (t) => setDue(t, tomorrow(), "Due tomorrow"))}>Tomorrow</button>
+                <Button variant="outline" size="sm" onClick={() => answer(q().task, (t) => setDue(t, today(), "Due today"))}>Do today</Button>
+                <Button variant="outline" size="sm" onClick={() => answer(q().task, (t) => setDue(t, tomorrow(), "Due tomorrow"))}>Tomorrow</Button>
               </Show>
-              <button type="button" class="btn-quiet small" onClick={() => drop(q().task)}>Drop</button>
+              <Button variant="ghost" size="sm" onClick={() => drop(q().task)}>Drop</Button>
             </span>
           </div>
         )}</Show>
@@ -190,17 +191,9 @@ export function TimelineView(props: { store: Store; nav: Nav; day: Day }) {
 // note and the AI, when on, files them.
 function Tray(props: { store: Store; nav: Nav; children: unknown }) {
   const store = useStore(props.store);
-  const [text, setText] = createSignal("");
   const chat = () => (store(), props.store.captureChat);
   const last = () => chat().messages[chat().messages.length - 1];
   let input!: HTMLTextAreaElement;
-  function send() {
-    const value = text();
-    if (!value.trim()) return;
-    setText("");
-    void props.store.captureChat.send(value);
-    input.focus();
-  }
   return (
     <div class="today-tray">
       {props.children as never}
@@ -210,11 +203,11 @@ function Tray(props: { store: Store; nav: Nav; children: unknown }) {
           <span class="tray-meta">
             <Show when={m().written}>
               <span>In today's note</span>
-              <button type="button" class="link" onClick={() => props.store.captureChat.unjournal(m().id)}>Undo</button>
+              <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.unjournal(m().id)}>Undo</Button>
             </Show>
             <Show when={m().tasks}>{(n) => <span>{n() === 1 ? "Task added" : `${n()} tasks added`}</span>}</Show>
             <Show when={!m().run && !m().chip && !m().tasks && (!store().aiEnabled || store().offline)}>
-              <button type="button" class="link" onClick={() => props.store.captureChat.toTask(m().id)}>Make it a task</button>
+              <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.toTask(m().id)}>Make it a task</Button>
             </Show>
             <Show when={m().error}>{(error) => <span class="error">{error()}</span>}</Show>
           </span>
@@ -228,12 +221,8 @@ function Tray(props: { store: Store; nav: Nav; children: unknown }) {
           )}</Show>
         </div>
       )}</Show>
-      <form class="tray-write" onSubmit={(e) => { e.preventDefault(); send(); }}>
-        <textarea ref={input} rows={1} value={text()} placeholder="Write anything: tasks, plans, how the day went" aria-label="Write to today's note"
-          onInput={(e) => setText(e.currentTarget.value)}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } }} />
-        <button type="submit" class="icon-btn" aria-label="Send" disabled={!text().trim()}><ArrowUp size={16} /></button>
-      </form>
+      <Composer placeholder="Write anything: tasks, plans, how the day went" label="Write to today's note" ref={(el) => (input = el)}
+        onSend={(value) => void props.store.captureChat.send(value)} />
     </div>
   );
 }

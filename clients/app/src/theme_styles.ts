@@ -10,7 +10,7 @@ const regionTokens = (bg: string, ink: string, ink2: string) =>
 
 // Borderless fields that sit inside a box drawing its own border and focus
 // state. :where keeps the exclusion from raising the rules' specificity.
-const EMBEDDED = `:where(:not(.tray-write textarea, .pick .box input, .palette input, .launcher > :is(input, textarea), .doc .props-editor input, .doc .icon-input, .doc textarea.body, .sheet .field.title input, .task-editor .notes textarea, .task-editor .subtask-add input, .task-editor .subtasks .subtask-title, .focus-card .subtasks input, .format-menu .link-form input, .ext-tag-input > input))`;
+const EMBEDDED = `:where(:not(.composer textarea, .pick .box input, .palette input, .launcher > :is(input, textarea), .doc .props-editor input, .doc .icon-input, .doc textarea.body, .sheet .field.title input, .task-editor .notes textarea, .task-editor .subtask-add input, .task-editor .subtasks .subtask-title, .focus-card .subtasks input, .format-menu .link-form input, .ext-tag-input > input))`;
 const TEXT_INPUT_LIST = [`input[type="text"]:not(.title-input)`, ...["email", "password", "number", "time", "date", "datetime-local", "url", "search"].map((t) => `input[type="${t}"]`), "select", "textarea"].map((s) => s + EMBEDDED);
 const TEXT_INPUTS = TEXT_INPUT_LIST.join(", ");
 // Not `${TEXT_INPUTS}:focus`: that only puts :focus on the last selector in the list.

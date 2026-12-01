@@ -1,15 +1,15 @@
-import { createEffect, createSignal, For, on, onMount, Show } from "solid-js";
-import { ArrowUp, NotebookPen, Plus, X } from "lucide-solid";
+import { createEffect, For, on, onMount, Show } from "solid-js";
+import { NotebookPen, Plus, X } from "lucide-solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import { useStore } from "../solid";
 import { Answer } from "./ai_bar";
+import { Composer } from "../ui/composer";
 import { attempt } from "../notify";
 
 export function CaptureChat(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">; route: () => string; onClose: () => void }) {
   const store = useStore(props.store);
   const chat = () => (store(), props.store.captureChat);
-  const [text, setText] = createSignal("");
   let input!: HTMLTextAreaElement;
   let list!: HTMLDivElement;
 
@@ -20,14 +20,6 @@ export function CaptureChat(props: { store: Store; nav: Pick<Nav, "go" | "task" 
     void props.store.captureChat.sweep();
   });
   const foundWhen = () => (chat().foundDay === store().today?.date ? "today's" : "yesterday's");
-
-  function send() {
-    const value = text();
-    if (!value.trim()) return;
-    setText("");
-    void props.store.captureChat.send(value);
-    input.focus();
-  }
 
   return (
     <section class="capture-chat" data-ai-ui role="dialog" aria-label="Capture"
@@ -82,12 +74,9 @@ export function CaptureChat(props: { store: Store; nav: Pick<Nav, "go" | "task" 
           )}</For>
         </Show>
       </div>
-      <form class="capture-input" onSubmit={(e) => { e.preventDefault(); send(); }}>
-        <textarea ref={input} rows={1} value={text()} placeholder="Write about your day"
-          onInput={(e) => setText(e.currentTarget.value)}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } }} />
-        <button type="submit" class="send" aria-label="Send" disabled={!text().trim()}><ArrowUp size={16} /></button>
-      </form>
+      <div class="capture-input">
+        <Composer placeholder="Write about your day" ref={(el) => (input = el)} onSend={(value) => void props.store.captureChat.send(value)} />
+      </div>
     </section>
   );
 }
