@@ -17,7 +17,8 @@ const tasks = [
   { id: "t3", title: "Late", status: "planned", due_on: "2026-11-01", tags: [] }
 ];
 
-async function mount(options: Record<string, unknown> = { tasks }) {
+async function mount(options: Record<string, unknown> = { tasks }, view = "cards") {
+  localStorage.setItem("today:view", view);
   const server = fakeServer(options);
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
@@ -129,5 +130,33 @@ describe("today dashboard", () => {
     expect(kinds(undefined)).toContain("summary");
     expect(kinds({ cards: "x" })).toContain("summary");
     expect(kinds({ cards: [{ kind: "toc" }, { nope: 1 }, { kind: "calendar" }] })).toEqual(["calendar"]);
+  });
+});
+
+describe("today timeline", () => {
+  it("leads with one task, suggests others for the free time and asks about a forgotten one", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 3, 10, 0));
+    const { server, screen } = await mount({
+      preferences: { work_start: "09:00", work_end: "17:00" },
+      tasks: [
+        { id: "t1", title: "Send invoice", status: "planned", due_on: "2026-11-03", duration_minutes: 30, tags: [] },
+        { id: "t2", title: "Tidy desk", status: "planned", duration_minutes: 15, tags: [] },
+        { id: "t3", title: "Learn Spanish", status: "planned", created_at: "2026-08-01T00:00:00Z", updated_at: "2026-08-01T00:00:00Z", tags: [] }
+      ]
+    }, "timeline");
+
+    expect(screen.el.querySelector(".tl-now-title")?.textContent).toBe("Send invoice");
+    expect([...screen.el.querySelectorAll(".tl-pick span")].map((s) => s.textContent)).toEqual(["Tidy desk"]);
+    expect(screen.el.querySelector(".tray-row.ask")?.textContent).toContain("Learn Spanish");
+
+    button(screen.el, "Someday").click();
+    await vi.waitFor(() => expect(server.state.tasks.find((t: { id: string }) => t.id === "t3").paused_at).toBeTruthy());
+    expect(screen.el.querySelector(".tray-row.ask")).toBeNull();
+
+    button(screen.el, "Done").click();
+    await vi.waitFor(() => expect(server.state.tasks.find((t: { id: string }) => t.id === "t1").status).toBe("done"));
+    await vi.waitFor(() => expect(screen.el.querySelector(".tl-row.done")?.textContent).toContain("Send invoice"));
+    screen.dispose!();
   });
 });

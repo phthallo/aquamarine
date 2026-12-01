@@ -585,6 +585,58 @@ button.event:not(.block):hover { background: var(--surface-2); }
 .event .time { width: 58px; color: var(--ink-2); font-size: 13px; font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .event .bar { width: 3px; align-self: stretch; background: var(--accent); border-radius: 2px; }
 
+/* Today timeline: colour marks state only. Blue is now, amber needs an
+   answer, green is done or filed. */
+.page:has(> .today-timeline) { max-width: 720px; }
+.today-timeline { display: flex; flex-direction: column; gap: 16px; }
+.tl-progress { display: flex; align-items: center; gap: 10px; color: var(--ink-2); font-size: 13px; }
+.tl-progress .track { flex: 0 0 120px; height: 4px; border-radius: 2px; background: var(--surface-2); overflow: hidden; }
+.tl-progress .track > span { display: block; height: 100%; background: var(--ok); transition: width 300ms var(--ease-out); }
+.tl { list-style: none; margin: 0; padding: 0; position: relative; }
+.tl::before { content: ""; position: absolute; left: 51px; top: 12px; bottom: 12px; width: 1px; background: var(--line); }
+.tl-row { display: grid; grid-template-columns: 42px 20px minmax(0, 1fr) auto; align-items: baseline; padding: 6px 0; position: relative; }
+.tl-row time { color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tl-row > i { justify-self: center; width: 9px; height: 9px; border-radius: 50%; background: var(--bg); border: 2px solid var(--ink-3); position: relative; top: 1px; z-index: 1; }
+.tl-row > small { color: var(--ink-3); font-size: 12px; padding-left: 8px; }
+.tl-title { background: none; border: 0; padding: 0 0 0 8px; font: inherit; color: var(--ink); text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-title:hover { text-decoration: underline; }
+.tl-row.done > i { background: var(--ok); border-color: var(--ok); }
+.tl-row.done .tl-title { color: var(--ink-3); text-decoration: line-through; }
+.tl-row.tl-event > i { background: var(--ink-3); }
+.tl-row.now { align-items: start; padding: 8px 0; }
+.tl-row.now time { padding-top: 12px; color: var(--accent); }
+.tl-row.now > i { top: 14px; border-color: var(--accent); background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+.tl-now { grid-column: 3 / -1; margin-left: 8px; padding: 12px 14px; border: 1px solid var(--accent); border-radius: var(--radius-lg); background: var(--accent-soft); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.tl-now-title { background: none; border: 0; padding: 0; text-align: left; font: inherit; font-size: 17px; font-weight: 600; color: var(--ink); cursor: pointer; }
+.tl-meta { color: var(--ink-2); font-size: 12px; }
+.tl-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+/* .check-btn makes Done the row's x key target; keep it a normal button. */
+.tl-now .btn.check-btn { width: auto; height: auto; border-radius: var(--radius); color: var(--ink); padding: 0 12px; }
+.tl-row.gap { align-items: start; }
+.tl-row.gap time { padding-top: 9px; }
+.tl-row.gap > i { visibility: hidden; }
+.tl-gap { grid-column: 3 / -1; margin-left: 8px; padding: 8px 12px; border: 1px dashed var(--line); border-radius: var(--radius-lg); display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+.tl-pick { display: flex; align-items: baseline; gap: 8px; width: 100%; background: none; border: 0; border-radius: 6px; padding: 4px 6px; margin-left: -6px; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
+.tl-pick::before { content: ""; flex: none; width: 10px; height: 10px; border: 1.5px solid var(--ink-3); border-radius: 50%; position: relative; top: 1px; }
+.tl-pick span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-pick small { color: var(--ink-3); font-size: 12px; }
+.tl-pick:hover { background: var(--surface); }
+.tl-gap button.link { font-size: 13px; margin-top: 4px; }
+.tl-empty { color: var(--ink-2); padding: 12px 0; }
+.today-tray { position: sticky; bottom: 0; display: flex; flex-direction: column; gap: 8px; padding: 12px 0 4px; background: var(--bg); border-top: 1px solid var(--line); }
+.tray-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 12px; border-radius: var(--radius); font-size: 14px; }
+.tray-row > span:first-child { flex: 1; min-width: 0; }
+.tray-row.ask { background: var(--warn-bg); border-left: 3px solid var(--warn); }
+.tray-row.filed { background: var(--ok-bg); border-left: 3px solid var(--ok); }
+.tray-said { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tray-meta { display: flex; align-items: center; gap: 10px; color: var(--ok); font-size: 13px; }
+.tray-meta .error, .tray-reply .error { color: var(--danger); }
+.tray-reply { flex-basis: 100%; }
+.tray-write { display: flex; align-items: flex-end; gap: 8px; padding: 6px 6px 6px 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
+.tray-write:focus-within { border-color: var(--accent); }
+.tray-write textarea { flex: 1; min-height: 28px; max-height: 160px; resize: none; border: 0; background: none; font: inherit; color: var(--ink); padding: 4px 0; field-sizing: content; }
+.tray-write textarea:focus { outline: none; }
+
 /* Today dashboard */
 .page:has(> .dashboard) { max-width: 1080px; }
 .dashboard { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
@@ -2146,6 +2198,8 @@ span.ai-due { cursor: default; line-height: 22px; }
   .capture-scrim { display: none; }
   .capture-fab { display: inline-flex; align-items: center; justify-content: center; position: fixed; right: 16px; bottom: calc(40px + env(safe-area-inset-bottom)); z-index: 30; width: 56px; height: 56px; border: 0; border-radius: 50%; background: var(--accent); color: var(--accent-ink); box-shadow: var(--shadow); cursor: pointer; }
   .capture-fab:active { transform: scale(0.96); }
+  /* Today's timeline has its own write box. */
+  body:has(.today-tray) .capture-fab { display: none; }
   /* Room to scroll the last row above the capture button. */
   .widget-body.screen > .page { padding-bottom: calc(112px + env(safe-area-inset-bottom)); }
   .capture-input textarea { font-size: 16px; }

@@ -11,7 +11,7 @@ import { autoplanSheet } from "./autoplan";
 import { ProjectBar } from "./projects";
 import { VIEWS, SHOWS_DONE, isViewId, planMove, recentlyDone, TaskView, type ViewId, type Patch } from "../views/task_views";
 import { EMPTY_FILTER, normalizeFilter, filterActive, filterCount, filterTasks, tagNames, FilterBar, type TaskFilter } from "../views/task_filters";
-import { CalendarClock, ChevronDown, ListFilter, Plus } from "lucide-solid";
+import { CalendarClock, ChevronDown, ListFilter, Plus, Repeat } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 
 // Every task in one of the views. The chosen view is a workspace
@@ -109,7 +109,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
     <>
       <Show when={!props.compact}>
         <header>
-          <h1>{props.title || "Tasks"}</h1>
+          <h1>{props.title || "Lists"}</h1>
           <div class="actions">
             <select class="vselect" aria-label="View" value={view()} onChange={(e) => pick(e.currentTarget.value as ViewId)}>
               <For each={VIEWS}>{(v) => <option value={v.id} selected={v.id === view()}>{v.name}</option>}</For>
@@ -119,7 +119,8 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
             </button>
             <OverflowMenu actions={[
               { label: "New task", icon: Plus, run: () => props.nav.newTask({}) },
-              { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: plan }
+              { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: plan },
+              { label: "Routines", icon: Repeat, collapse: "medium", run: () => props.nav.open("routines") }
             ]} />
           </div>
         </header>

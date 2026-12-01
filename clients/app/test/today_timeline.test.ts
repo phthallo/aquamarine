@@ -1,0 +1,107 @@
+import { describe, it, expect } from "vitest";
+import { buildTimeline, endOfWeek, nextQuestion, type TimelineInput } from "../src/today_timeline";
+import type { CalendarEvent, Task } from "../src/types";
+
+const at = (h: number, m = 0) => new Date(2026, 10, 3, h, m).getTime();
+const iso = (h: number, m = 0) => new Date(at(h, m)).toISOString();
+const task = (id: string, extra: Partial<Task> = {}): Task => ({ id, title: id, status: "planned", parent_id: null, project_id: null, tags: [], ...extra } as Task);
+const event = (id: string, h: number, end: number, endMinute = 0): CalendarEvent => ({ id, title: id, starts_at: iso(h), ends_at: iso(end, endMinute), all_day: false } as CalendarEvent);
+
+function timeline(input: Partial<TimelineInput>) {
+  return buildTimeline({
+    now: at(9), workStart: at(9), workEnd: at(17), events: [], scheduled: [], doneToday: [], unscheduled: [],
+    skipped: new Set(), defaultMinutes: 30, ...input
+  });
+}
+const shape = (t: ReturnType<typeof timeline>) => t.rows.map((r) =>
+  r.kind === "gap" ? `gap ${new Date(r.at).getHours()}:${String(new Date(r.at).getMinutes()).padStart(2, "0")} ${r.minutes} [${r.tasks.map((x) => x.id)}]`
+    : r.kind === "event" ? `event ${r.event.id}` : `${r.kind} ${r.task.id}`);
+
+describe("today timeline", () => {
+  it("shows free time between fixed things inside the work window", () => {
+    const t = timeline({
+      events: [event("standup", 10, 10, 30), event("lunch", 12, 13)],
+      scheduled: [task("review", { scheduled_at: iso(14), duration_minutes: 60 })]
+    });
+    expect(shape(t)).toEqual([
+      "gap 9:00 60 []", "event standup", "gap 10:30 90 []", "event lunch", "gap 13:00 60 []", "task review", "gap 15:00 120 []"
+    ]);
+  });
+
+  it("leaves out free time shorter than 15 minutes and anything past the work end", () => {
+    const t = timeline({ now: at(16, 50), events: [event("late", 18, 19)] });
+    expect(shape(t)).toEqual(["event late"]);
+  });
+
+  it("makes the running scheduled task Now, else the earliest missed one", () => {
+    const missed = task("missed", { scheduled_at: iso(8) });
+    const running = task("running", { scheduled_at: iso(9), duration_minutes: 60 });
+    const nowRow = (input: Partial<TimelineInput>) => shape(timeline({ now: at(9, 30), ...input })).filter((r) => r.startsWith("now"));
+    expect(nowRow({ scheduled: [missed, running] })).toEqual(["now running"]);
+    expect(nowRow({ scheduled: [missed] })).toEqual(["now missed"]);
+    expect(nowRow({ scheduled: [missed, running], skipped: new Set(["running"]) })).toEqual(["now missed"]);
+  });
+
+  it("fills free time with unscheduled tasks that fit, each suggested once, most urgent first", () => {
+    const t = timeline({
+      events: [event("call", 10, 11)],
+      unscheduled: [
+        task("long", { duration_minutes: 120 }),
+        task("old", { created_at: "2026-01-01T00:00:00Z", duration_minutes: 20 }),
+        task("due", { due_on: "2026-11-03", duration_minutes: 20 }),
+        task("high", { priority: 3, duration_minutes: 20 }),
+        task("spare", { duration_minutes: 20 })
+      ]
+    });
+    // "due" takes the Now row and its 20 minutes; the rest go where they fit.
+    expect(shape(t)).toEqual(["now due", "gap 9:20 40 [high,old]", "event call", "gap 11:00 360 [long,spare]"]);
+    expect(t.more).toBe(0);
+  });
+
+  it("counts tasks that fit no free time and lists three at most per gap", () => {
+    const many = Array.from({ length: 6 }, (_, i) => task(`t${i}`, { duration_minutes: 10 }));
+    const t = timeline({ workEnd: at(10), unscheduled: [...many, task("huge", { duration_minutes: 600 })] });
+    expect(shape(t)).toEqual(["now t0", "gap 9:10 50 [t1,t2,t3]"]);
+    expect(t.more).toBe(3);
+  });
+
+  it("puts a picked unscheduled task in the Now row, even over a running scheduled one", () => {
+    expect(shape(timeline({ unscheduled: [task("a"), task("b")], picked: "b" }))[0]).toBe("now b");
+    const running = task("running", { scheduled_at: iso(9), duration_minutes: 60 });
+    expect(shape(timeline({ now: at(9, 10), scheduled: [running], unscheduled: [task("b")], picked: "b" }))).toEqual(["task running", "now b", "gap 10:00 420 []"]);
+  });
+
+  it("keeps a task moved out of the Now row in the free time", () => {
+    const t = timeline({ unscheduled: [task("a"), task("b")], skipped: new Set(["a"]) });
+    expect(shape(t)).toEqual(["now b", "gap 9:30 450 [a]"]);
+  });
+
+  it("orders finished tasks by when they were done", () => {
+    const t = timeline({ now: at(17, 30), doneToday: [task("late", { status: "done", completed_at: iso(15) }), task("early", { status: "done", completed_at: iso(9) })] });
+    expect(shape(t)).toEqual(["done early", "done late"]);
+  });
+});
+
+describe("today question", () => {
+  const now = Date.parse("2026-11-03T12:00:00Z");
+  it("asks about an overdue task before a stale one, skipping answered ones", () => {
+    const stale = task("stale", { created_at: "2026-09-01T00:00:00Z" });
+    expect(nextQuestion([task("late")], [stale], now, new Set())).toMatchObject({ kind: "overdue", task: { id: "late" } });
+    expect(nextQuestion([task("late")], [stale], now, new Set(["late"]))).toMatchObject({ kind: "stale", task: { id: "stale" }, weeks: 9 });
+  });
+
+  it("asks only about tasks without a due date untouched for four weeks", () => {
+    const recent = task("recent", { created_at: "2026-10-20T00:00:00Z" });
+    const dated = task("dated", { created_at: "2026-01-01T00:00:00Z", due_on: "2026-12-20" });
+    const touched = task("touched", { created_at: "2026-01-01T00:00:00Z", updated_at: "2026-11-01T00:00:00Z" });
+    expect(nextQuestion([], [recent, dated, touched], now, new Set())).toBeNull();
+  });
+});
+
+describe("end of week", () => {
+  it("is the coming Friday on a weekday and today at the weekend", () => {
+    expect(endOfWeek("2026-11-03")).toBe("2026-11-06");
+    expect(endOfWeek("2026-11-06")).toBe("2026-11-06");
+    expect(endOfWeek("2026-11-07")).toBe("2026-11-07");
+  });
+});

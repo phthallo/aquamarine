@@ -10,7 +10,7 @@ import { extensionViewScreen } from "../extensions/view";
 import { currentRoute } from "../merged_routes";
 
 export const ROUTE_NAMES: Record<string, string> = {
-  today: "Today", tasks: "Tasks", calendar: "Calendar", routines: "Routines", pages: "Pages", settings: "Settings",
+  today: "Today", tasks: "Lists", calendar: "Calendar", routines: "Routines", pages: "Notes", settings: "Settings",
   focus: "Focus", search: "Search"
 };
 

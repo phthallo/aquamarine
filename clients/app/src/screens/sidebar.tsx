@@ -55,7 +55,6 @@ export function SidebarNav(props: {
   store: Store;
   items: NavItem[];
   route: string;
-  badge(route: string): number;
   go(path: string): void;
   openTab(path: string): void;
 }) {
@@ -153,7 +152,6 @@ export function SidebarNav(props: {
             {...draggable({ type: "route", route: item.route }, item.label)}
           >
             <Glyph of={item.icon} />{item.label}
-            <Show when={props.badge(item.route)}><span class="count">{props.badge(item.route)}</span></Show>
           </ContextMenuTrigger>
           <ContextMenuContent>
             <ContextMenuItem onSelect={() => props.openTab(item.route)}><PanelTop size={14} />Open in new tab</ContextMenuItem>

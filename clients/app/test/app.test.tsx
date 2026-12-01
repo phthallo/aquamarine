@@ -27,6 +27,7 @@ afterEach(() => {
   cleanup();
   document.getElementById("note")?.remove();
   location.hash = "";
+  localStorage.removeItem("today:view");
 });
 
 describe("app", () => {
@@ -245,8 +246,7 @@ describe("app", () => {
     const answers = { uses: ["study", "personal", "writing"], hours: "evenings" };
     expect(server.state.requests.filter((r) => r.path === "/onboarding").at(-1)!.body).toEqual({ step: "first", projects: ["Thesis", "Home", "Writing"], starter: false, answers });
     expect(location.hash).toBe("#/today");
-    const cards = [...container.querySelectorAll(".dashboard > .card")].map((c) => c.className.match(/kind-(\w+)/)![1]);
-    expect(cards).toEqual(["summary", "next", "schedule", "due", "overdue", "recent", "projects", "week"]);
+    expect(container.querySelector(".today-timeline")).not.toBeNull();
     expect(server.state.requests.some((r) => r.path === "/me" && r.method === "PATCH" && r.body.preferences.today_dashboard)).toBe(true);
     store.stop();
   });
@@ -376,6 +376,7 @@ describe("app", () => {
   });
 
   it("opens in the current tab on a click and in a new tab on a double click, unless turned off", async () => {
+    localStorage.setItem("today:view", "cards");
     const server = fakeServer({ preferences: { double_click_ms: 150 } });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);
@@ -391,7 +392,7 @@ describe("app", () => {
     await wait();
     expect(tabs()).toEqual(["*Today"]);
     await settle();
-    expect(tabs()).toEqual(["*Tasks"]);
+    expect(tabs()).toEqual(["*Lists"]);
 
     click(link("calendar"), 1);
     // The second press would otherwise select the link's text.
@@ -400,39 +401,39 @@ describe("app", () => {
     expect(press.defaultPrevented).toBe(true);
     click(link("calendar"), 2);
     await settle();
-    expect(tabs()).toEqual(["Tasks", "*Calendar"]);
+    expect(tabs()).toEqual(["Lists", "*Calendar"]);
 
     // A second click after the wait ran is not a double click.
-    click(link("routines"), 1);
+    click(link("pages"), 1);
     await settle();
-    click(link("routines"), 2);
+    click(link("pages"), 2);
     await settle();
-    expect(tabs()).toEqual(["Tasks", "*Routines"]);
+    expect(tabs()).toEqual(["Lists", "*Notes"]);
 
     // Switching tabs during the wait opens the link in the tab it was clicked from.
-    click(link("pages"), 1);
-    click(tab("Tasks"), 1);
+    click(link("calendar"), 1);
+    click(tab("Lists"), 1);
     await settle();
-    expect(tabs()).toEqual(["*Tasks", "Pages"]);
+    expect(tabs()).toEqual(["*Lists", "Calendar"]);
 
     // Enter on a focused link is a click with detail 0 and opens at once.
     click(link("today"), 0);
     await wait();
-    expect(tabs()).toEqual(["*Today", "Pages"]);
+    expect(tabs()).toEqual(["*Today", "Calendar"]);
 
     // A button that opens a filtered list retargets the current tab too.
     const left = button(container, "0Left today");
     click(left, 1);
     await settle();
     expect(tabs()).toHaveLength(2);
-    expect(tabs()[1]).toBe("Pages");
+    expect(tabs()[1]).toBe("Calendar");
     expect(location.hash).toBe("#/tasks/list");
 
     await store.updatePreferences({ double_click_new_tab: false });
     click(link("tasks"), 1);
     click(link("tasks"), 2);
     await wait();
-    expect(tabs()).toEqual(["*Tasks", "Pages"]);
+    expect(tabs()).toEqual(["*Lists", "Calendar"]);
     store.stop();
   });
 
@@ -472,13 +473,13 @@ describe("app", () => {
     window.dispatchEvent(pointer("pointerup", 10));
     expect(links(root).slice(0, 3)).toEqual(["calendar", "today", "tasks"]);
 
-    fireEvent.contextMenu(link(root, "routines"));
+    fireEvent.contextMenu(link(root, "pages"));
     await wait();
     const hide = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((m) => m.textContent?.trim() === "Hide")!;
     hide.focus();
     fireEvent.keyDown(hide, { key: "Enter" });
     // A menu item runs once the menu has closed, which jsdom never reports.
-    await vi.waitFor(() => expect(links(root)).not.toContain("routines"));
+    await vi.waitFor(() => expect(links(root)).not.toContain("pages"));
     store.stop();
     first.unmount();
 
@@ -486,7 +487,7 @@ describe("app", () => {
     const second = render(() => <App store={again} />);
     await again.refresh();
     await wait();
-    expect(links(second.container)).toEqual(["calendar", "today", "tasks", "pages"]);
+    expect(links(second.container)).toEqual(["calendar", "today", "tasks"]);
     again.stop();
   });
 });
