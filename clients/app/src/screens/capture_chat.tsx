@@ -66,7 +66,7 @@ export function CaptureChat(props: { store: Store; nav: Pick<Nav, "go" | "task" 
                 <div class="capture-reply">
                   <Show when={run().status === "running"}><span class="capture-typing" aria-label="Working">…</span></Show>
                   <Show when={run().status === "failed"}><span class="error">{run().error || "The AI couldn't finish. Your words are in today's note."}</span></Show>
-                  <Answer store={props.store} nav={props.nav} route={props.route} run={run()} latest={i() === chat().messages.length - 1}
+                  <Answer store={props.store} nav={props.nav} route={props.route} run={run()} latest={i() === chat().messages.length - 1 && run().status !== "running"}
                     send={(value) => void props.store.captureChat.send(value, { chip: true })} other={() => input.focus()} brief />
                 </div>
               )}</Show>
