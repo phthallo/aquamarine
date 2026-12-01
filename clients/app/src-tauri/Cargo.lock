@@ -90,7 +90,7 @@ dependencies = [
  "base64 0.22.1",
  "dbus",
  "hkdf 0.12.4",
- "hmac 0.12.1",
+ "hmac 0.13.0",
  "keyring",
  "libc",
  "p256",
