@@ -124,6 +124,12 @@ export function buildTimeline(input: TimelineInput): Timeline {
   if (current) rows.push({ kind: "now", at: current.scheduled_at ? startOf(current) : now, task: current, minutes: minutesOf(current, defaultMinutes) });
 
   gaps.forEach((g, i) => rows.push({ kind: "gap", at: g.at, minutes: g.minutes, tasks: take(g.minutes, PER_GAP), last: i === gaps.length - 1 }));
+  // Outside work hours there is no free time to fill, but unscheduled tasks
+  // still show, in a row with no length.
+  if (!gaps.length) {
+    const rest = take(Infinity, PER_GAP);
+    if (rest.length) rows.push({ kind: "gap", at: now, minutes: 0, tasks: rest, last: true });
+  }
 
   // Ties sort done before now before gaps and planned items.
   const order = { done: 0, now: 1, gap: 2, event: 3, task: 3 } as const;

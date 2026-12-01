@@ -28,9 +28,10 @@ describe("today timeline", () => {
     ]);
   });
 
-  it("leaves out free time shorter than 15 minutes and anything past the work end", () => {
-    const t = timeline({ now: at(16, 50), events: [event("late", 18, 19)] });
-    expect(shape(t)).toEqual(["event late"]);
+  it("leaves out free time shorter than 15 minutes and past the work end, but still lists unscheduled tasks", () => {
+    expect(shape(timeline({ now: at(16, 50), events: [event("late", 18, 19)] }))).toEqual(["event late"]);
+    const t = timeline({ now: at(18), unscheduled: [task("a"), task("b")] });
+    expect(shape(t)).toEqual(["gap 18:00 0 [a,b]"]);
   });
 
   it("makes the running scheduled task Now, else the earliest missed one", () => {
