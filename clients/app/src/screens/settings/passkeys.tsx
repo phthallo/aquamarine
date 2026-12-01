@@ -42,7 +42,7 @@ export function Passkeys(props: { store: Store }) {
           </div>
         )}</For>
       </Show>
-      <Row label="Add a passkey" hint="Registered on the web settings page.">
+      <Row label="Add a passkey">
         <Button size="sm" variant="outline" onClick={() => openExternal(`${props.store.server}/${props.store.accountId}/settings/passkeys`)}>Open in browser</Button>
       </Row>
     </div>

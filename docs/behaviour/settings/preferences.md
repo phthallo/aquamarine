@@ -2,9 +2,9 @@
 
 ## Summary
 
-Preferences are the workspace's choices about how the app looks, how clicks behave, when the workday is, what is emailed and whether Ask is on. They are edited on the Settings screen, in the tabs "Appearance", "Preferences", "Workday", "Notifications" and "Ask". Every control saves the moment it is changed; there is no Save button. The change shows at once and is sent to the server in the background ([records and sync](../foundations/records-and-sync.md)).
+Preferences are the workspace's choices about how the app looks, how clicks behave, when the workday is, what is emailed and whether Ask is on. They are edited on the Settings screen, in the tabs "Appearance", "General", "Notifications" and "AI". Every control saves the moment it is changed; there is no Save button. The change shows at once and is sent to the server in the background ([records and sync](../foundations/records-and-sync.md)).
 
-This document also owns the Settings screen itself: its twelve tabs and how they are reached. The other settings documents link here for that. The "Theme" tab is in [theme](theme.md), "Tags" in [tags](tags.md), "Ask" also holds the key row in [ask key](ask-key.md), "Account" in [passkeys and devices](passkeys-and-devices.md), "Integrations" in [connections](connections.md) and [webhooks](webhooks.md), and "Workspace" in [members](members.md) and the start documents ([workspaces](../start/workspaces.md), [sign out](../start/sign-out.md)).
+This document also owns the Settings screen itself: its eleven tabs and how they are reached. The other settings documents link here for that. The "Theme" tab is in [theme](theme.md), "Tags" in [tags](tags.md), "AI" also holds the key row in [ask key](ask-key.md), "Account" in [passkeys and devices](passkeys-and-devices.md), "Integrations" in [connections](connections.md) and [webhooks](webhooks.md), and "Workspace" in [members](members.md) and the start documents ([workspaces](../start/workspaces.md), [sign out](../start/sign-out.md)).
 
 Preferences belong to the workspace, not to the person. Every member of a workspace reads and writes the same set, on every device. That includes the theme, the start page, the task view, the click settings, the pane layout and the Today dashboard. One member changing "Density" changes it for all of them within 30 seconds. Any member can change any preference.
 
@@ -29,11 +29,11 @@ stateDiagram-v2
 
 ### Starting
 
-The user opens Settings. It opens on the tab named in the route (`settings/workday` opens "Workday"; names are matched without regard to case). With no tab in the route it opens on the tab last used since the app started, or "Appearance" the first time. Clicking a tab changes the panel but not the route.
+The user opens Settings. It opens on the tab named in the route (`settings/general` opens "General"; names are matched without regard to case). The old routes `settings/preferences` and `settings/workday` open "General", and `settings/search-answers` opens "AI". With no tab in the route it opens on the tab last used since the app started, or "Appearance" the first time. Clicking a tab changes the panel but not the route.
 
 The tab list is a vertical set of tabs. Down or Right moves to the next tab, Up or Left to the previous, and both wrap around.
 
-The twelve tabs are "Appearance", "Theme", "Preferences", "Workday", "Notifications", "Ask", "AI", "Workspace", "Tags", "Account", "Integrations" and "Data".
+The eleven tabs sit under three headings: "You" ("Appearance", "Theme", "General", "Notifications", "AI"), "Workspace" ("Workspace", "Tags", "Integrations", "Data") and "Account" ("Account", "About"). In a narrow window each heading starts a line of its tabs.
 
 ### Ending at once
 
@@ -73,14 +73,7 @@ Defaults are the server's. A new workspace may differ where onboarding set a val
 | Start page | Drop-down | Today, Tasks, Calendar, Pages, Routines | Today | The screen a new tab opens on (Ctrl+T, "+", the palette's "New tab") and the screen at launch when no layout is saved ([navigation](../foundations/navigation.md)). |
 | Task view | Drop-down | List, Kanban, Grid, Planner, Skyline, Stream, Workload, Matrix, Calendar | List | The view the main Tasks screen opens in. Choosing a different view on that screen also writes this setting, so the last view picked there becomes the new default for the workspace. |
 
-**Preferences tab.**
-
-| Label | Control | Range | Default | What it changes |
-|---|---|---|---|---|
-| Double-click opens in a new tab | Tick box | on or off | on | Hint: "A single click waits a moment to tell the two apart. Turn off to open on the first click." The rules are in [actions and input](../foundations/actions-and-input.md#starting). |
-| Double-click speed | Number, "ms" | 150 to 800 | 225 | Hint: "How long a single click waits for a second one." |
-
-**Workday tab.**
+**General tab.** The workday fields come first, then the click fields.
 
 | Label | Control | Range | Default | What it changes |
 |---|---|---|---|---|
@@ -95,6 +88,8 @@ Defaults are the server's. A new workspace may differ where onboarding set a val
 | Break length | Number, "min" | 0 to 60 | 5 | No reader found. See Open questions. |
 | Default task length | Number, "min" | 5 to 240 | 30 | The length counted for a task that has none, in the planner and in Today's planned time. |
 | Show the inbox count on Today until it is empty | Tick box | on or off | off | No reader found. See Open questions. |
+| Double-click opens in a new tab | Tick box | on or off | on | Hint: "A single click then waits a moment before it opens." The rules are in [actions and input](../foundations/actions-and-input.md#starting). |
+| Double-click speed | Number, "ms" | 150 to 800 | 225 | How long a single click waits for a second one. |
 
 **Notifications tab.**
 
@@ -106,7 +101,7 @@ Defaults are the server's. A new workspace may differ where onboarding set a val
 | Halfway cue during routine steps | Tick box | on or off | on | No reader found. Each routine has its own "Halfway cue" box. See Open questions. |
 | Sync integrations every | Number, "min" | 5 to 120 | 15 | How long the server waits before polling a connected provider again ([connections](connections.md)). |
 
-**Ask tab.** "Answer questions about this workspace with Claude" (tick box, default off; hint "Needs an API key, below."), "Model" (text, default `claude-opus-5-5`; letters, digits, `.`, `_` and `-` only, at most 80 characters), then the key row in [ask key](ask-key.md). Ask works only when the box is ticked and a key is saved ([ask](../search/ask.md)).
+**AI tab, "Search answers" section.** Below the AI settings: "Answer questions about this workspace with Claude" (tick box, default off), "Model" (text, default `claude-opus-5-5`; letters, digits, `.`, `_` and `-` only, at most 80 characters), then the key row in [ask key](ask-key.md). Ask works only when the box is ticked and a key is saved ([ask](../search/ask.md)).
 
 ## Modifiers
 
@@ -162,7 +157,7 @@ After any of these the user is left on the Settings screen, or the screen they w
 
 **Extensions.** Extensions can read the workspace's time zone. Font, density, panels and the theme apply to extension views and widgets; custom CSS applies only if the Theme tab's switch is on ([theme](theme.md)).
 
-**AI and MCP.** The "Model" and tick box under "Ask" are what the Ask page uses. An MCP client with `write:settings` can change any preference.
+**AI and MCP.** The "Model" and tick box under "Search answers" are what the Ask page uses. An MCP client with `write:settings` can change any preference.
 
 **Notifications and webhooks.** The three emails and the routine reminder are switched here. Changing a preference writes to the change feed so other devices read it; no webhook fires for it.
 

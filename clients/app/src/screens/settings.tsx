@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, Show, Switch, Match } from "solid-js";
+import { createEffect, createSignal, For, Show, Switch, Match, type JSX } from "solid-js";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Screen } from "./shell";
@@ -28,10 +28,17 @@ import { About } from "./settings/about";
 import { PREFERENCE_GROUPS } from "../preference_fields.js";
 import { PreferenceControl, type PreferenceField } from "./preference_control";
 
-export const SETTINGS_TABS = ["Appearance", "Theme", "Preferences", "Workday", "Notifications", "Search answers", "AI", "Workspace", "Tags", "Account", "Integrations", "Data", "About"] as const;
-export type SettingsTab = (typeof SETTINGS_TABS)[number];
-// The tab's name in a route and in an element id: "search-answers".
+export const SETTINGS_GROUPS = [
+  { name: "You", tabs: ["Appearance", "Theme", "General", "Notifications", "AI"] },
+  { name: "Workspace", tabs: ["Workspace", "Tags", "Integrations", "Data"] },
+  { name: "Account", tabs: ["Account", "About"] }
+] as const;
+export type SettingsTab = (typeof SETTINGS_GROUPS)[number]["tabs"][number];
+export const SETTINGS_TABS: readonly SettingsTab[] = SETTINGS_GROUPS.flatMap((g) => g.tabs);
+// The tab's name in a route and in an element id.
 export const settingsTabSlug = (tab: string) => tab.toLowerCase().replace(/ /g, "-");
+// Routes of tabs that were merged into another one.
+const MERGED_TABS: Record<string, SettingsTab> = { preferences: "General", workday: "General", "search-answers": "AI" };
 
 // Module-level so the chosen tab survives leaving and reopening Settings.
 const [tab, setTab] = createSignal<SettingsTab>("Appearance");
@@ -56,13 +63,15 @@ function Control(props: { store: Store; field: PreferenceField }) {
 export const onThemeTab = (field: PreferenceField) => field.type === "css" || field.key === "custom_css_in_extensions";
 const setByTheme = (field: PreferenceField) => field.key === "theme" || field.key === "accent";
 
-function Fields(props: { store: Store; group: string; only?: (field: PreferenceField) => boolean; hint?: string }) {
+function Fields(props: { store: Store; group: string; title?: string; only?: (field: PreferenceField) => boolean; hint?: string; children?: JSX.Element }) {
   const fields = () => (groups.find((g) => g.name === props.group)?.fields || []).filter(props.only || (() => true));
   return (
     <div class="group">
+      <Show when={props.title}><h2>{props.title}</h2></Show>
       <For each={fields()}>{(field) => (
         <Row label={field.label} for={`pref-${field.key}`} hint={field.type === "css" ? props.hint ?? field.hint : field.hint} block={field.type === "css"}><Control store={props.store} field={field} /></Row>
       )}</For>
+      {props.children}
     </div>
   );
 }
@@ -117,15 +126,20 @@ export function Settings(props: { store: Store; extension?: string }) {
       <header><h1>Settings</h1></header>
       <div class="settings-body">
         <div class="settings-tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical" onKeyDown={onKey}>
-          <For each={SETTINGS_TABS}>{(name) => (
-            <button
-              type="button" role="tab" id={`settings-tab-${settingsTabSlug(name)}`} aria-controls="settings-panel"
-              aria-selected={tab() === name} tabIndex={tab() === name ? 0 : -1} onClick={() => setTab(name)}
-              ref={(el) => createEffect(() => {
-                // At narrow widths the tabs scroll sideways; keep the chosen one in view.
-                if (tab() === name) requestAnimationFrame(() => el.scrollIntoView?.({ block: "nearest", inline: "nearest" }));
-              })}
-            >{name}</button>
+          <For each={SETTINGS_GROUPS}>{(group) => (
+            <div class="settings-tab-group" role="presentation">
+              <div class="settings-tab-heading" aria-hidden="true">{group.name}</div>
+              <For each={group.tabs}>{(name) => (
+                <button
+                  type="button" role="tab" id={`settings-tab-${settingsTabSlug(name)}`} aria-controls="settings-panel"
+                  aria-selected={tab() === name} tabIndex={tab() === name ? 0 : -1} onClick={() => setTab(name)}
+                  ref={(el) => createEffect(() => {
+                    // At narrow widths the tabs scroll sideways; keep the chosen one in view.
+                    if (tab() === name) requestAnimationFrame(() => el.scrollIntoView?.({ block: "nearest", inline: "nearest" }));
+                  })}
+                >{name}</button>
+              )}</For>
+            </div>
           )}</For>
         </div>
         <div class="settings-panel" id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${settingsTabSlug(tab())}`}>
@@ -137,18 +151,19 @@ export function Settings(props: { store: Store; extension?: string }) {
               <div class="group"><ThemeEditor store={props.store} /></div>
               <Fields store={props.store} group="Appearance" only={onThemeTab} hint="Loads after the colours above. Hover a colour's name for its variable, such as --bg." />
             </Match>
-            <Match when={tab() === "Preferences"}><Fields store={props.store} group="Preferences" /></Match>
-            <Match when={tab() === "Workday"}><Fields store={props.store} group="Workday" /></Match>
-            <Match when={tab() === "Notifications"}><Fields store={props.store} group="Notifications" /></Match>
-            <Match when={tab() === "Search answers"}>
-              <Fields store={props.store} group="Search answers" />
-              <div class="group"><AskKey store={props.store} /></div>
+            <Match when={tab() === "General"}>
+              <Fields store={props.store} group="Workday" />
+              <Fields store={props.store} group="Preferences" />
             </Match>
+            <Match when={tab() === "Notifications"}><Fields store={props.store} group="Notifications" /></Match>
             <Match when={tab() === "Tags"}><div class="group"><Tags store={props.store} /></div></Match>
-            <Match when={tab() === "AI"}><AiSettingsPanel store={props.store} /></Match>
+            <Match when={tab() === "AI"}>
+              <AiSettingsPanel store={props.store} />
+              <Fields store={props.store} group="Search answers" title="Search answers"><AskKey store={props.store} /></Fields>
+            </Match>
             <Match when={tab() === "Workspace"}>
               <div class="group">
-                <Row label={store().workspaceName} hint={store().userName}>
+                <Row label={store().accounts.length > 1 ? "Workspace" : store().workspaceName} hint={store().userName}>
                   <div class="row">
                     <Show when={store().accounts.length > 1}>
                       <select aria-label="Switch workspace" onChange={async (e) => {
@@ -234,7 +249,8 @@ export function Settings(props: { store: Store; extension?: string }) {
 // `settings/integrations/<extension id>` also scrolls to that extension.
 export function settingsScreen(store: Store, initial?: string): Screen {
   const [name, extension] = (initial || "").split("/");
-  const match = name && SETTINGS_TABS.find((t) => settingsTabSlug(t) === name.toLowerCase());
+  const slug = name?.toLowerCase();
+  const match = slug && (MERGED_TABS[slug] ?? SETTINGS_TABS.find((t) => settingsTabSlug(t) === slug));
   if (match) setTab(match);
   const focus = match === "Integrations" && extension ? decodeURIComponent(extension) : undefined;
   return mountScreen(() => <Settings store={store} extension={focus} />, "page settings");

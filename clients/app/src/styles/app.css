@@ -174,7 +174,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .widget-body { padding: 8px 12px; font-size: 13px; overflow: auto; min-height: 0; flex: 1; }
 .widget-body .empty { color: var(--ink-3); padding: 4px 0; font-size: 13px; }
 /* A whole screen in a pane: its own page padding, scaled down, in place of the widget's. */
-.widget-body.screen { padding: 0; font-size: inherit; container-type: size; }
+.widget-body.screen { padding: 0; font-size: inherit; container-type: size; scrollbar-gutter: stable; }
 .widget-body.screen > .page { padding: 16px 16px 48px; }
 .widget-body.screen > .page > header h1 { font-size: 18px; }
 .widget-body h3 { font-size: 11px; font-weight: 600; color: var(--ink-3); margin: 8px 0 4px; text-transform: none; }
@@ -1111,11 +1111,22 @@ button.page-row:hover { background: var(--surface-2); }
 .settings-tabs button { text-align: left; border: 0; background: none; padding: 6px 10px; border-radius: var(--radius); font-size: 14px; color: var(--ink-2); cursor: pointer; }
 .settings-tabs button:hover { background: var(--surface); color: var(--ink); }
 .settings-tabs button[aria-selected="true"] { background: var(--surface); color: var(--ink); font-weight: 500; }
+.settings-tab-group { display: flex; flex-direction: column; gap: 2px; }
+.settings-tab-group + .settings-tab-group { margin-top: 12px; }
+.settings-tab-heading { padding: 4px 10px 2px; font-size: 12px; font-weight: 600; color: var(--ink-3); }
 .settings-panel > .group:first-child { margin-top: 0; }
 :is([data-tile="compact"], [data-tile="medium"]) .settings-body { grid-template-columns: 1fr; gap: 16px; }
-:is([data-tile="compact"], [data-tile="medium"]) .settings-tabs { flex-direction: row; flex-wrap: wrap; position: static; }
+/* One line per group: its heading in a fixed column, then its tabs. */
+:is([data-tile="compact"], [data-tile="medium"]) .settings-tabs { position: static; }
+:is([data-tile="compact"], [data-tile="medium"]) .settings-tab-group { position: relative; flex-direction: row; flex-wrap: wrap; padding-left: 80px; }
+:is([data-tile="compact"], [data-tile="medium"]) .settings-tab-group + .settings-tab-group { margin-top: 0; }
+/* Absolute, so tabs that wrap line up under the first tab rather than the heading. */
+:is([data-tile="compact"], [data-tile="medium"]) .settings-tab-heading { position: absolute; left: 0; top: 0; padding: 0; line-height: 33px; }
 /* One scrolling row rather than several wrapped ones above the settings. */
-:is([data-tile="compact"], [data-tile-short]) .settings-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+:is([data-tile="compact"], [data-tile-short]) .settings-tabs { flex-direction: row; align-items: center; overflow-x: auto; scrollbar-width: thin; }
+:is([data-tile="compact"], [data-tile-short]) .settings-tab-group { display: contents; }
+:is([data-tile="compact"], [data-tile-short]) .settings-tab-heading { position: static; flex: none; padding: 0 4px 0 12px; line-height: normal; }
+:is([data-tile="compact"], [data-tile-short]) .settings-tab-group:first-child .settings-tab-heading { padding-left: 0; }
 :is([data-tile="compact"], [data-tile-short]) .settings-tabs button { flex: none; }
 .settings .group { margin-top: 24px; }
 .settings .about .version { font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); }
@@ -2026,6 +2037,8 @@ span.ai-due { cursor: default; line-height: 22px; }
 .page:has(> .focus.run) { height: 100%; }
 .focus.run { max-height: none; }
 [data-tile="medium"] .settings .row, [data-tile="compact"] .settings .row { flex-wrap: wrap; row-gap: 6px; }
+/* A checkbox stays on its label's line, however long the hint. */
+:is([data-tile="medium"], [data-tile="compact"]) .settings .row:has(> input[type="checkbox"]) { flex-wrap: nowrap; }
 [data-tile="medium"] :is(.page, .page.wide) { padding: 20px 16px 48px; }
 [data-tile="medium"] .page > header h1 { font-size: 22px; }
 [data-tile="compact"] :is(.page, .page.wide) { padding: 16px 12px 40px; }
@@ -2131,5 +2144,7 @@ span.ai-due { cursor: default; line-height: 22px; }
   .capture-scrim { display: none; }
   .capture-fab { display: inline-flex; align-items: center; justify-content: center; position: fixed; right: 16px; bottom: calc(40px + env(safe-area-inset-bottom)); z-index: 30; width: 56px; height: 56px; border: 0; border-radius: 50%; background: var(--accent); color: var(--accent-ink); box-shadow: var(--shadow); cursor: pointer; }
   .capture-fab:active { transform: scale(0.96); }
+  /* Room to scroll the last row above the capture button. */
+  .widget-body.screen > .page { padding-bottom: calc(112px + env(safe-area-inset-bottom)); }
   .capture-input textarea { font-size: 16px; }
 }

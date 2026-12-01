@@ -19,7 +19,7 @@ export function CollectionEncryption(props: { store: Store; states: ExtensionSta
 
   async function encrypt(state: ExtensionState, collection: string) {
     const ok = await confirm(`Encrypt ${state.manifest.name}'s ${collection} end to end?`, {
-      body: "Records are encrypted on this device. The server can no longer search them or check them against the schema, and MCP clients need a token that carries the key. Every member's account key gets the key; devices you approved under Account key can open them.",
+      body: "Records are encrypted on this device. The server can no longer search them or check them against the schema, and MCP clients need a token that carries the key. Every member's account key gets the key, and devices you approved under Account key can open the records.",
       action: "Encrypt"
     });
     if (ok) await move(state, collection);
@@ -40,7 +40,7 @@ export function CollectionEncryption(props: { store: Store; states: ExtensionSta
 
   async function rekey(state: ExtensionState, collection: string) {
     const ok = await confirm(`Move ${state.manifest.name}'s ${collection} to a new key?`, {
-      body: "Records are re-encrypted on this device. Everyone who holds the current key gets the new one; a device or token signed out since then does not.",
+      body: "Records are re-encrypted on this device. Everyone who holds the current key gets the new one. A device or token signed out since then does not.",
       action: "Move to a new key"
     });
     if (ok) await move(state, collection);
@@ -52,7 +52,7 @@ export function CollectionEncryption(props: { store: Store; states: ExtensionSta
     if (state !== true) return state || "Could not reach the server";
     const version = keys().version(id, collection);
     if (version == null) return "Encrypted on the server";
-    return keys().holds(id, collection) ? `End-to-end encrypted, key ${version}` : `End-to-end encrypted, key ${version}; this device has no key`;
+    return keys().holds(id, collection) ? `End-to-end encrypted, key ${version}` : `End-to-end encrypted, key ${version}. This device has no key`;
   };
 
   return (

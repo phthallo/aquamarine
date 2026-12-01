@@ -81,7 +81,7 @@ export function Extensions(props: { store: Store; focus?: string }) {
   return (
     <div class="group" id="extensions">
       <h2>Extensions</h2>
-      <For each={states()} fallback={<Row label="None installed" hint="Install one from the list below, or unpack one into the extensions folder."><span /></Row>}>{(state) => (
+      <For each={states()} fallback={<Row label="None installed"><span /></Row>}>{(state) => (
         <Row
           ref={(el) => { if (!revealed && state.id === props.focus) { revealed = true; reveal(el); } }}
           label={<>{state.manifest.name} {state.manifest.version}<Show when={state.official}> <Verified /></Show></>}

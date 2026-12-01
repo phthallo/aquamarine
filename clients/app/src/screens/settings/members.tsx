@@ -56,7 +56,7 @@ export function Members(props: { store: Store }) {
         </Row>
       )}</For>
       <Show when={manager()}>
-        <Row label="Invite" hint="Someone with a profile joins at once; anyone else gets an email.">
+        <Row label="Invite" hint="Someone with a profile joins at once. Anyone else gets an email.">
           <form class="row" onSubmit={invite}>
             <input type="email" required value={email()} placeholder="sam@company.com" aria-label="Email address" spellcheck={false} onInput={(e) => setEmail(e.currentTarget.value)} />
             <Button size="sm" type="submit">Invite</Button>
