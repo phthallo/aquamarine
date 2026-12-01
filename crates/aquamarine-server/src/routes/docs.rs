@@ -300,7 +300,7 @@ fn api(base_url: &str) -> Doc {
     let base = esc(&format!("{base_url}/api/v1"));
     let mut doc = Doc::default();
     doc.raw(r#"<h1>REST API</h1>
-<p class="docs-lede">The JSON API the web app, desktop app and browser extension use. Everything they do, you can do with a token.</p>
+<p class="docs-lede">The JSON API that the web app, desktop app and browser extension use. A token can do anything they can.</p>
 
 "#);
     doc.heading("Requests");
@@ -309,7 +309,7 @@ fn api(base_url: &str) -> Doc {
 <pre><code>curl {base}/tasks \
   -H "Authorization: Bearer &lt;token&gt;" \
   -H "X-Aquamarine-Account: &lt;workspace id&gt;"</code></pre>
-<p>Make a token in the app under Settings → Devices, or with <code>POST /settings/devices</code>. Native clients get one from the sign-in endpoints below. <code>X-Aquamarine-Account</code> (or an <code>account_id</code> parameter) picks the workspace; it can be left out when the person has one workspace or the token is scoped, since a scoped token only works in the workspace it was made in.</p>
+<p>Make a token in the app under Settings → Devices, or with <code>POST /settings/devices</code>. Native clients get one from the sign-in endpoints below. <code>X-Aquamarine-Account</code> (or an <code>account_id</code> parameter) picks the workspace. You can leave it out when the person has one workspace or the token is scoped, because a scoped token only works in the workspace it was made in.</p>
 <p>Clients that keep a local copy poll <code>GET /changes?since=&lt;cursor&gt;</code> to catch up with what changed elsewhere.</p>
 
 "#
@@ -352,7 +352,7 @@ fn api(base_url: &str) -> Doc {
       <tr><td><code>401</code></td><td>No token, or one that has been signed out.</td></tr>
       <tr><td><code>403</code></td><td>The token lacks a scope (the body lists them under <code>scopes</code>), the profile is not set up, or the workspace is not the caller's.</td></tr>
       <tr><td><code>404</code></td><td>No such record in this workspace.</td></tr>
-      <tr><td><code>409</code></td><td>The action needs confirmation, such as taking a published page down. The body says what would be affected; repeat the request with the flag it names.</td></tr>
+      <tr><td><code>409</code></td><td>The action needs confirmation, such as taking a published page down. The body says what would be affected. Repeat the request with the flag it names.</td></tr>
       <tr><td><code>422</code></td><td>The record did not validate. <code>error</code> holds the messages.</td></tr>
       <tr><td><code>429</code></td><td>Too many sign-in attempts. Try again in a few minutes.</td></tr>
     </tbody>
@@ -398,7 +398,7 @@ fn mcp(base_url: &str) -> Doc {
     doc.heading("Connecting");
     doc.raw(&format!(
         r#"<p><code>POST {url}</code> is a streamable HTTP MCP endpoint without a server-to-client stream: each request carries one JSON-RPC message and is answered in full. It accepts only bearer tokens, never the browser's session cookie.</p>
-<p>Make a token in the app under Settings → Devices. Give it only the scopes the client needs. Add the workspace id in <code>X-Aquamarine-Account</code>; it can be left out when you have one workspace or the token is scoped.</p>
+<p>Make a token in the app under Settings → Devices. Give it only the scopes the client needs. Add the workspace id in <code>X-Aquamarine-Account</code>. You can leave it out when you have one workspace or the token is scoped.</p>
 <pre><code>{{
   "mcpServers": {{
     "aquamarine": {{
@@ -508,7 +508,7 @@ fn publishing(base_url: &str) -> Doc {
 "#,
     );
     doc.heading("Publishing a page");
-    doc.raw(r#"<p>Open a page and use the globe button in its header. Publishing takes a snapshot of the page as it is now. Later edits stay private until you republish; the button shows a dot while there are unpublished changes.</p>
+    doc.raw(r#"<p>Open a page and use the globe button in its header. Publishing takes a snapshot of the page as it is now. Later edits stay private until you republish. The button shows a dot while there are unpublished changes.</p>
 <p>Only pages can be published. Folders, sections, archived pages and conflict copies cannot.</p>
 <p>The published copy has the page's title, body and table of contents, in the workspace's theme and custom CSS at the time of publishing. You choose whether it also shows:</p>
 <ul class="docs-list">
@@ -525,8 +525,8 @@ fn publishing(base_url: &str) -> Doc {
     doc.heading("What stays private");
     doc.raw(r#"<ul class="docs-list">
   <li>A link to another page works only if that page is published too. Otherwise it shows as plain text, and an alias hides the target's title.</li>
-  <li>Links are checked each time the page is viewed, so a link lights up when its target is published and goes grey when it is taken down, without a republish.</li>
-  <li>Embedded pages show a link if published, otherwise "Embedded page not shared". Local image embeds show "Image not available"; images from <code>https</code> URLs are kept.</li>
+  <li>Links are checked each time the page is viewed. A link starts working when its target is published and turns grey when the target is taken down, without a republish.</li>
+  <li>Embedded pages show a link if published, otherwise "Embedded page not shared". Local image embeds show "Image not available". Images from <code>https</code> URLs are kept.</li>
   <li>Tags are plain text. Obsidian <code>%%comments%%</code> and HTML comments are removed when publishing.</li>
   <li>Backlink counts include only published pages.</li>
 </ul>
@@ -569,8 +569,7 @@ fn publishing(base_url: &str) -> Doc {
 </div>
 <p>For a domain without subdomain, use an <code>A</code> record pointing at the server's address instead of the <code>CNAME</code>. The domain is checked when it is added, then every 10 minutes for a day, then hourly for a week. Settings shows "Waiting for DNS", "Verified" or "Failed" with what was found, and "Check now" checks again at once. Only one workspace can verify a domain.</p>
 <p>Once verified, pick the domain in a page's Publish panel. The page moves to <code>https://&lt;domain&gt;/&lt;slug&gt;</code> and its old address redirects there with a <code>301</code>. The domain's root lists its published pages that have no password.</p>
-<p>Removing a domain asks first and names the pages on it. They move back to <code>/p/&lt;slug&gt;</code>; links shared with the domain address stop working.</p>
-<p>On a verified domain, <code>/&lt;slug&gt;</code> serves that domain's pages and <code>/</code> lists them. Removing a domain moves its pages back to the default domain under the same slugs, or a suffixed slug when one is taken.</p>
+<p>Removing a domain asks first and names the pages on it. They move back to <code>/p/&lt;slug&gt;</code> under the same slugs, or a suffixed slug when one is taken. Links shared with the domain address stop working.</p>
 
 "#,
         esc(host(base_url))

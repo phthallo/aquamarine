@@ -78,7 +78,7 @@ export function Devices(props: { store: Store }) {
 
   async function signOut(d: Device) {
     const keyDevice = keys().identity?.devices.some((x) => x.id === d.id && x.approved);
-    const body = keyDevice ? "This device was approved for the account key and may still hold it. To cut it off from encrypted data, revoke it under Account key instead." : undefined;
+    const body = keyDevice ? "This device was approved for the account key and may still hold it. To remove its access to encrypted data, revoke it under Account key instead." : undefined;
     if (!(await confirm(`Sign out ${label(d)}?`, { body, action: "Sign out", danger: true }))) return;
     if (await attempt(() => api().deleteDevice(d.id))) setDevices(devices().filter((x) => x.id !== d.id));
   }

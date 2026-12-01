@@ -52,7 +52,7 @@ export function AccountKey(props: { store: Store }) {
 
   async function revoke(d: KeyDevice) {
     const ok = await confirm(`Revoke ${label(d)}?`, {
-      body: "Signs it out, replaces the account key and moves every encrypted collection to a new key, so what it kept opens nothing written later.",
+      body: "Signs it out, replaces the account key and moves every encrypted collection to a new key. The keys it kept can't open anything written after this.",
       action: "Revoke", danger: true
     });
     if (ok) run(() => keys().revokeDevice(d.id));
@@ -66,7 +66,7 @@ export function AccountKey(props: { store: Store }) {
   const coreHint = (collection: CoreCollection) => {
     const version = keys().version(CORE, collection);
     if (version == null) return "Encrypted on the server";
-    return keys().holds(CORE, collection) ? `End-to-end encrypted, key ${version}` : `End-to-end encrypted, key ${version}; this device has no key`;
+    return keys().holds(CORE, collection) ? `End-to-end encrypted, key ${version}` : `End-to-end encrypted, key ${version}. This device has no key`;
   };
 
   async function encryptCore(collection: CoreCollection, name: string, body: string) {
@@ -85,7 +85,7 @@ export function AccountKey(props: { store: Store }) {
 
   async function rekeyCore(collection: CoreCollection, name: string) {
     const ok = await confirm(`Move ${name.toLowerCase()} to a new key?`, {
-      body: "Everything is re-encrypted on this device. Everyone who holds the current key gets the new one; a device or token signed out since then does not.",
+      body: "Everything is re-encrypted on this device. Everyone who holds the current key gets the new one. A device or token signed out since then does not.",
       action: "Move to a new key"
     });
     if (ok && await attempt(() => keys().moveToNewKey(CORE, collection))) refetch();
@@ -119,7 +119,7 @@ export function AccountKey(props: { store: Store }) {
         </Match>
         <Match when={status()?.state === "none"}>
           <Show when={keys().desktop} fallback={<p class="muted">Set up the account key in the desktop app first.</p>}>
-            <Row label="Set up the account key" hint="End-to-end encrypted collections are locked with it. You get a recovery code once; keep it somewhere safe.">
+            <Row label="Set up the account key" hint="End-to-end encrypted collections are locked with it. You get a recovery code once. Keep it somewhere safe.">
               <Button size="sm" onClick={() => run(() => keys().setUpAccountKey())}>Set up</Button>
             </Row>
           </Show>
