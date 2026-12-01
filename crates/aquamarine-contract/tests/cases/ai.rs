@@ -33,6 +33,7 @@ pub const CASES: &[Case] = &[
     case("ai/action-batch", action_batch),
     case("ai/action-edit", action_edit),
     case("ai/run-against-a-local-model", run_against_local_model),
+    case("ai/streamed-reply", streamed_reply),
     case("ai/publish-is-proposed", publish_is_proposed),
     case("ai/answer-blocks", answer_blocks),
     case("ai/capture-tasks-link-their-entry", capture_links_entry),
@@ -1274,7 +1275,7 @@ fn listen_with(
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     answer: impl Fn(&super::settings::Delivery, usize) -> (u16, &'static str) + Send + 'static,
 ) -> Result<std::thread::JoinHandle<()>, String> {
-    use std::io::{Read, Write};
+    use std::io::Write;
     use std::sync::atomic::Ordering;
 
     let listener = std::net::TcpListener::bind(("127.0.0.1", port))
@@ -1286,35 +1287,7 @@ fn listen_with(
                 std::thread::sleep(std::time::Duration::from_millis(50));
                 continue;
             };
-            let _ = stream.set_nonblocking(false);
-            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
-            let mut data = Vec::new();
-            let mut buf = [0u8; 8192];
-            let request = loop {
-                let Ok(n) = stream.read(&mut buf) else {
-                    break None;
-                };
-                if n == 0 {
-                    break None;
-                }
-                data.extend_from_slice(&buf[..n]);
-                let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") else {
-                    continue;
-                };
-                let head = String::from_utf8_lossy(&data[..end]).to_string();
-                let length = super::settings::Delivery {
-                    head: head.clone(),
-                    body: String::new(),
-                }
-                .header("content-length")
-                .and_then(|v| v.parse::<usize>().ok())
-                .unwrap_or(0);
-                if data.len() >= end + 4 + length {
-                    let body =
-                        String::from_utf8_lossy(&data[end + 4..end + 4 + length]).to_string();
-                    break Some(super::settings::Delivery { head, body });
-                }
-            };
+            let request = read_request(&mut stream);
             let mut requests = requests.lock().unwrap();
             let unread = super::settings::Delivery {
                 head: String::new(),
@@ -1333,6 +1306,236 @@ fn listen_with(
             }
         }
     }))
+}
+
+/// One HTTP request read from an accepted connection, or None when the
+/// client closed or stalled before sending all of it.
+fn read_request(stream: &mut std::net::TcpStream) -> Option<super::settings::Delivery> {
+    use std::io::Read;
+
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+    let mut data = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        let n = stream.read(&mut buf).ok()?;
+        if n == 0 {
+            return None;
+        }
+        data.extend_from_slice(&buf[..n]);
+        let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") else {
+            continue;
+        };
+        let head = String::from_utf8_lossy(&data[..end]).to_string();
+        let length = super::settings::Delivery {
+            head: head.clone(),
+            body: String::new(),
+        }
+        .header("content-length")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0);
+        if data.len() >= end + 4 + length {
+            let body = String::from_utf8_lossy(&data[end + 4..end + 4 + length]).to_string();
+            return Some(super::settings::Delivery { head, body });
+        }
+    }
+}
+
+/// Part of a streamed answer: bytes to send, or a pause before the next part.
+enum Part {
+    Send(&'static str),
+    Pause(u64),
+}
+
+/// A local listener that answers request `n` with the server-sent events in
+/// `answers[n]`, then closes the connection, and keeps each request. An
+/// answer without `message_stop` is a stream cut off mid-answer.
+fn listen_streaming(
+    port: u16,
+    requests: std::sync::Arc<std::sync::Mutex<Vec<super::settings::Delivery>>>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    answers: &'static [&'static [Part]],
+) -> Result<std::thread::JoinHandle<()>, String> {
+    use std::io::Write;
+    use std::sync::atomic::Ordering;
+
+    let listener = std::net::TcpListener::bind(("127.0.0.1", port))
+        .map_err(|e| format!("cannot listen on 127.0.0.1:{port}: {e}"))?;
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    Ok(std::thread::spawn(move || {
+        while !stop.load(Ordering::Relaxed) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                continue;
+            };
+            let Some(request) = read_request(&mut stream) else {
+                continue;
+            };
+            let seen = {
+                let mut requests = requests.lock().unwrap();
+                requests.push(request);
+                requests.len() - 1
+            };
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n",
+            );
+            for part in answers[seen.min(answers.len() - 1)] {
+                match part {
+                    Part::Send(text) => {
+                        let _ = stream.write_all(text.as_bytes());
+                        let _ = stream.flush();
+                    }
+                    Part::Pause(ms) => std::thread::sleep(std::time::Duration::from_millis(*ms)),
+                }
+            }
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+    }))
+}
+
+/// A streamed tool turn: text, a pause long enough to poll the run, then a
+/// task proposal whose input arrives in two pieces.
+const STREAMED_TOOL_TURN: &[Part] = &[
+    Part::Send(concat!(
+        "event: message_start\n",
+        "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-contract\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\n",
+        "event: content_block_start\n",
+        "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Adding \"}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"a weeding task.\"}}\n\n",
+    )),
+    Part::Pause(2_000),
+    Part::Send(concat!(
+        "event: content_block_stop\n",
+        "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+        "event: content_block_start\n",
+        "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_make\",\"name\":\"tasks_create\",\"input\":{}}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"title\\\":\\\"We\"}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"ed\\\"}\"}}\n\n",
+        "event: content_block_stop\n",
+        "data: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
+        "event: message_delta\n",
+        "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":20}}\n\n",
+        "event: message_stop\n",
+        "data: {\"type\":\"message_stop\"}\n\n",
+    )),
+];
+
+/// A streamed last turn that finishes.
+const STREAMED_REPLY: &[Part] = &[Part::Send(concat!(
+    "event: message_start\n",
+    "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_2\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-contract\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":30,\"output_tokens\":1}}}\n\n",
+    "event: content_block_start\n",
+    "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+    "event: content_block_delta\n",
+    "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Proposed it.\"}}\n\n",
+    "event: content_block_stop\n",
+    "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+    "event: message_delta\n",
+    "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":4}}\n\n",
+    "event: message_stop\n",
+    "data: {\"type\":\"message_stop\"}\n\n",
+))];
+
+/// A streamed last turn whose connection closes mid-sentence.
+const STREAMED_CUT: &[Part] = &[
+    Part::Send(concat!(
+        "event: message_start\n",
+        "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_3\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-contract\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":30,\"output_tokens\":1}}}\n\n",
+        "event: content_block_start\n",
+        "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Half a sen\"}}\n\n",
+    )),
+    // Long enough for the half sentence to be stored before the cut.
+    Part::Pause(700),
+];
+
+/// A streamed run shows its reply while the model is still writing, runs
+/// the tool call whose input came in pieces, and ends on the last reply. A
+/// stream cut off mid-turn fails the run, which keeps the reply of the turn
+/// before rather than the half sentence.
+fn streamed_reply(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_streaming(
+        3998,
+        requests.clone(),
+        stop.clone(),
+        &[
+            STREAMED_TOOL_TURN,
+            STREAMED_REPLY,
+            STREAMED_TOOL_TURN,
+            STREAMED_CUT,
+        ],
+    )?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Claude", "kind": "anthropic", "base_url": "http://127.0.0.1:3998", "model": "claude-contract", "api_key": "sk-contract-4444" }),
+        )?;
+
+        let started = ws.post("/ai/runs", json!({ "prompt": "Add weeding" }))?;
+        started.status(202)?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1_800);
+        loop {
+            let shown = ws.get(&format!("/ai/runs/{run}"))?;
+            if shown.at("/reply") == &json!("Adding a weeding task.") {
+                shown.same("/status", json!("running"))?;
+                break;
+            }
+            if std::time::Instant::now() > deadline {
+                return Err(format!(
+                    "the reply so far never showed while the model wrote: {}",
+                    aquamarine_contract::excerpt(&shown.body)
+                ));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let done = finished(&ws, &run)?;
+        done.same("/status", json!("done"))?;
+        done.same("/reply", json!("Proposed it."))?;
+        done.same("/actions/0/tool", json!("tasks_create"))?;
+        done.same("/actions/0/arguments", json!({ "title": "Weed" }))?;
+        {
+            let requests = requests.lock().unwrap();
+            let first: Value =
+                serde_json::from_str(&requests[0].body).map_err(|e| e.to_string())?;
+            if first["stream"] != json!(true) {
+                return Err("the run did not ask for a stream".into());
+            }
+        }
+
+        let started = ws.post("/ai/runs", json!({ "prompt": "Add weeding again" }))?;
+        started.status(202)?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        let failed = finished(&ws, &run)?;
+        failed.same("/status", json!("failed"))?;
+        failed.same("/reply", json!("Adding a weeding task."))?;
+        if !failed
+            .at("/error")
+            .as_str()
+            .is_some_and(|e| e.contains("closed before the answer finished"))
+        {
+            return Err(format!(
+                "cut stream: {}",
+                aquamarine_contract::excerpt(&failed.body)
+            ));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
 }
 
 /// The run once it stops running, or as it is after 20 seconds.
