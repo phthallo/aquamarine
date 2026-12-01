@@ -1,6 +1,8 @@
 /* Aquamarine design system. Colours are tokens; theme, accent, font and density
    are set as data attributes on <html> from the account's preferences. */
 
+@layer theme, base, fields, theme-fields;
+
 :root {
   --bg: #ffffff;
   --surface: #f4f4f2;
@@ -151,7 +153,8 @@ a { color: var(--link); text-decoration: none; }
 a:hover { text-decoration: underline; }
 ul, ol { margin: 0; padding: 0; list-style: none; }
 img { max-width: 100%; }
-button, input, select, textarea { font: inherit; color: inherit; }
+button { font: inherit; color: inherit; }
+input, select, textarea { font: inherit; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius); }
 ::placeholder { color: var(--ink-3); }
 small, .muted { color: var(--ink-2); }
@@ -299,12 +302,23 @@ input[type="text"], input[type="email"], input[type="password"], input[type="num
   width: 100%;
   min-height: 36px;
   padding: 6px 10px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
-  background: var(--bg);
 }
+/* Resting field looks sit in a layer under every unlayered component rule,
+   so a component that clears a border never fights the defaults or a
+   theme's theme-fields rules. A focused field shows its border in the
+   accent instead of the outline other focused controls get; focus sets
+   only border-color, so a borderless field shows nothing. */
+@layer fields {
+  :is(input, select, textarea) { color: inherit; }
+  input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], select, textarea {
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius);
+    background: var(--bg);
+  }
+  input:user-invalid { border-color: var(--danger); }
+}
+:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select):focus-visible { outline: none; border-color: var(--accent); }
 textarea { min-height: 96px; resize: vertical; line-height: 1.5; }
-input:user-invalid { border-color: var(--danger); }
 select { appearance: auto; }
 .inline-form { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .inline-form input { flex: 1 1 200px; }

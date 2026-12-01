@@ -8,13 +8,16 @@
 const regionTokens = (bg: string, ink: string, ink2: string) =>
   `--surface-2: ${bg}; --surface: color-mix(in srgb, ${ink} 10%, ${bg}); --line: color-mix(in srgb, ${ink} 14%, ${bg}); --ink: ${ink}; --ink-2: ${ink2}; --ink-3: ${ink2};`;
 
-// Borderless fields that sit inside a box drawing its own border and focus
-// state. :where keeps the exclusion from raising the rules' specificity.
-const EMBEDDED = `:where(:not(.composer textarea, .ai-pill-ask .ai-ask, .ai-bar > textarea,.pick .box input, .palette input, .launcher > :is(input, textarea), .doc .props-editor input, .doc .icon-input, .doc textarea.body, .sheet .field.title input, .task-editor .notes textarea, .task-editor .subtask-add input, .task-editor .subtasks .subtask-title, .focus-card .subtasks input, .format-menu .link-form input, .ext-tag-input > input))`;
-const TEXT_INPUT_LIST = [`input[type="text"]:not(.title-input)`, ...["email", "password", "number", "time", "date", "datetime-local", "url", "search"].map((t) => `input[type="${t}"]`), "select", "textarea"].map((s) => s + EMBEDDED);
-const TEXT_INPUTS = TEXT_INPUT_LIST.join(", ");
-// Not `${TEXT_INPUTS}:focus`: that only puts :focus on the last selector in the list.
-const TEXT_INPUTS_FOCUS = TEXT_INPUT_LIST.map((s) => `${s}:focus`).join(", ");
+const TEXT_INPUTS = `:is(input:is([type="text"], [type="email"], [type="password"], [type="number"], [type="time"], [type="date"], [type="datetime-local"], [type="url"], [type="search"]):not(.title-input), select, textarea)`;
+// Resting field looks go in the theme-fields layer (see application.css), so
+// any component rule, such as a borderless field inside a bordered box, wins
+// over them. Focus stays unlayered so fields with their own border still
+// show it. Use only border properties: a box-shadow or outline would reach
+// fields that reset only their border.
+const fields = (rest: string, focus: string) => `@layer theme-fields {
+${TEXT_INPUTS} { ${rest} }
+}
+${TEXT_INPUTS}:focus { ${focus} }`;
 const HEADINGS = `:is(.prose, .doc .rich-host)`;
 
 // Shared components across every screen: the stylesheet's buttons and the
@@ -86,8 +89,7 @@ ${MENU} { border-radius: 4px; padding: 4px; }
 :root { --sg-surface: #282828; --sg-line: transparent; --sg-radius: 8px; --sg-shadow: 0 16px 24px rgba(0, 0, 0, 0.3), 0 6px 8px rgba(0, 0, 0, 0.2); }
 ${ITEM} { border-radius: 2px; }
 ${ITEM_ON} { background: #3e3e3e; color: var(--ink); }
-${TEXT_INPUTS} { background: #242424; border-color: transparent; border-radius: 4px; }
-${TEXT_INPUTS_FOCUS} { border-color: var(--ink); }
+${fields("background: #242424; border-color: transparent; border-radius: 4px;", "border-color: var(--ink);")}
 ${SEGMENTS} { border: 0; background: none; gap: 8px; }
 ${SEGMENTS} :is(a, button) { border-radius: 999px; background: #2a2a2a; color: var(--ink); }
 ${SEGMENT_ON} { background: var(--ink); color: #000000; }
@@ -134,7 +136,7 @@ ${MENU} { padding: 6px 8px; }
 :root { --sg-surface: color-mix(in srgb, var(--surface-2) 70%, #000000); --sg-line: transparent; --sg-radius: 4px; --sg-shadow: 0 8px 16px rgba(0, 0, 0, 0.24); }
 ${ITEM} { border-radius: 2px; font-weight: 500; }
 ${ITEM_ON} { background: var(--accent); color: var(--accent-ink); }
-${TEXT_INPUTS} { border: 0; border-radius: 3px; background: var(--surface-2); }
+${fields("border-color: transparent; border-radius: 3px; background: var(--surface-2);", "border-color: var(--accent);")}
 ${SWITCH} { border-color: transparent; background: #80848e; }
 ${SWITCH}[data-checked] { background: #23a55a; }
 ${SEGMENTS} { border: 0; background: none; gap: 4px; }
@@ -185,8 +187,7 @@ ${MENU} { border-radius: 6px; padding: 12px 0; box-shadow: 0 0 0 1px rgba(29, 28
 ${ITEM} { border-radius: 0; padding-left: 24px; padding-right: 24px; font-size: 15px; }
 ${ITEM_ON} { background: #1264a3; color: #ffffff; }
 ${TOOLTIP} { border: 0; background: #1d1c1d; color: #ffffff; font-weight: 700; }
-${TEXT_INPUTS} { border-radius: 4px; border-color: color-mix(in srgb, var(--ink) 30%, transparent); }
-${TEXT_INPUTS_FOCUS} { border-color: #1264a3; box-shadow: 0 0 0 1px #1264a3, 0 0 0 5px rgba(29, 155, 209, 0.3); }
+${fields("border-radius: 4px; border-color: color-mix(in srgb, var(--ink) 30%, transparent);", "border-color: #1264a3;")}
 ${SEGMENTS} { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; gap: 0; }
 ${SEGMENTS} :is(a, button) { border-radius: 0; background: none; font-weight: 700; }
 ${SEGMENT_ON} { background: none; color: var(--ink); box-shadow: inset 0 -2px 0 var(--accent); }
@@ -238,8 +239,7 @@ ${MENU} { border: 0; border-radius: 12px; padding: 8px; box-shadow: 0 0 0 1px va
 ${ITEM} { border-radius: 6px; }
 ${ITEM_ON} { background: color-mix(in srgb, var(--ink-2) 12%, transparent); color: var(--ink); }
 ${TOOLTIP} { border: 0; border-radius: 6px; background: #25292e; color: #ffffff; font-size: 12px; }
-${TEXT_INPUTS} { border-radius: 6px; border-color: var(--line); background: var(--bg); box-shadow: inset 0 1px 0 rgba(208, 215, 222, 0.2); }
-${TEXT_INPUTS_FOCUS} { border-color: ${link}; box-shadow: inset 0 0 0 1px ${link}; outline: none; }
+${fields("border-radius: 6px; border-color: var(--line); background: var(--bg);", `border-color: ${link};`)}
 ${SEGMENTS} { border: 1px solid var(--line); border-radius: 6px; padding: 2px; background: var(--surface-2); gap: 0; }
 ${SEGMENTS} :is(a, button) { border-radius: 6px; }
 ${SEGMENT_ON} { background: var(--bg); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--line); }
@@ -288,8 +288,7 @@ ${MENU} { border: 1px solid var(--ink-2); background: var(--bg); box-shadow: non
 :root { --sg-surface: var(--bg); --sg-line: var(--ink-2); --sg-shadow: none; --sg-chip-radius: 0; }
 ${ITEM_ON} { background: var(--accent); color: var(--accent-ink); }
 ${TOOLTIP} { border: 0; background: var(--ink); color: var(--bg); box-shadow: none; }
-${TEXT_INPUTS} { border: 0; border-bottom: 1px dashed var(--ink-2); background: none; }
-${TEXT_INPUTS_FOCUS} { border-bottom-style: solid; border-bottom-color: var(--accent); }
+${fields("border-width: 0 0 1px; border-style: dashed; border-color: var(--ink-2); background: none;", "border-style: solid; border-color: var(--accent);")}
 ${SWITCH} { border: 1px solid var(--ink-2); background: var(--bg); }
 ${SWITCH}[data-checked] { background: var(--accent); }
 ${SWITCH} > * { background: var(--ink); box-shadow: none; }
@@ -361,8 +360,7 @@ ${MENU} { border-radius: 8px; padding: 5px; }
 ${ITEM} { border-radius: 4px; font-size: 13px; padding-top: 3px; padding-bottom: 3px; }
 ${ITEM_ON} { background: var(--accent); color: #ffffff; }
 ${TOOLTIP} { border: 0; border-radius: 4px; background: var(--bg); color: var(--ink); font-size: 11px; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.2), 0 2px 6px rgba(0, 0, 0, 0.15); }
-${TEXT_INPUTS} { border-radius: 6px; border-color: transparent; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.2), inset 0 0.5px 1px rgba(0, 0, 0, 0.08); }
-${TEXT_INPUTS_FOCUS} { box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--accent) 45%, transparent); outline: none; }
+${fields("border-radius: 6px; border-color: color-mix(in srgb, var(--ink) 20%, transparent);", "border-color: var(--accent);")}
 ${SWITCH} { width: 38px; height: 22px; border: 0; background: color-mix(in srgb, var(--ink) 12%, transparent); }
 ${SWITCH}[data-checked] { background: var(--accent); }
 ${SWITCH} > * { width: 20px; height: 20px; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.1), 0 2px 4px rgba(0, 0, 0, 0.2); }
@@ -425,7 +423,7 @@ ${MENU} { border: 0; background: #c0c0c0; color: #000000; padding: 2px; box-shad
 ${ITEM} { padding-left: 20px; }
 ${ITEM_ON} { background: #000080; color: #ffffff; }
 ${TOOLTIP} { border: 1px solid #000000; background: #ffffe1; color: #000000; box-shadow: none; font-size: 12px; }
-${TEXT_INPUTS} { background: #ffffff; color: #000000; border: 0; box-shadow: ${SUNKEN}; }
+${fields("background: #ffffff; color: #000000; border-width: 2px; border-style: solid; border-color: #808080 #ffffff #ffffff #808080; border-radius: 0;", "border-color: #0a0a0a #dfdfdf #dfdfdf #0a0a0a;")}
 ${SWITCH} { border: 0; background: #ffffff; box-shadow: ${SUNKEN}; }
 ${SWITCH}[data-checked] { background: #000080; }
 ${SWITCH} > * { background: #c0c0c0; box-shadow: ${RAISED}; }
@@ -485,8 +483,8 @@ ${MENU} { border: 0.5px solid var(--line); border-radius: 12px; padding: 6px; ba
 ${ITEM} { border-radius: 8px; }
 ${ITEM_ON} { background: var(--surface-2); color: var(--ink); }
 ${TOOLTIP} { border: 0; border-radius: 8px; background: var(--ink); color: var(--bg); }
-${TEXT_INPUTS}, .search-box { border-radius: 12px; border: 0.5px solid var(--line-strong); background: var(--surface); }
-${TEXT_INPUTS_FOCUS} { border-color: var(--ink-3); box-shadow: 0 0.25rem 1.25rem rgba(0, 0, 0, 0.035); outline: none; }
+.search-box { border-radius: 12px; border: 0.5px solid var(--line-strong); background: var(--surface); }
+${fields("border-radius: 12px; border-width: 0.5px; border-color: var(--line-strong); background: var(--surface);", "border-color: var(--ink-3);")}
 ${SEGMENTS} { border: 0.5px solid var(--line); border-radius: 10px; padding: 3px; background: var(--surface-2); gap: 0; }
 ${SEGMENTS} :is(a, button) { border-radius: 7px; }
 ${SEGMENT_ON} { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06); }
