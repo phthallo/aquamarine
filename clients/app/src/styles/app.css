@@ -624,12 +624,10 @@ button.event:not(.block):hover { background: var(--surface-2); }
 .tl-gap button.link { font-size: 13px; margin-top: 4px; }
 .tl-empty { color: var(--ink-2); padding: 12px 0; }
 .today-tray { position: sticky; bottom: 0; display: flex; flex-direction: column; gap: 8px; padding: 12px 0 4px; background: var(--bg); border-top: 1px solid var(--line); }
-.tray-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 12px; border-radius: var(--radius); font-size: 14px; }
+.tray-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 0 2px; font-size: 14px; }
 .tray-row > span:first-child { flex: 1; min-width: 0; }
-.tray-row.ask { background: var(--warn-bg); border-left: 3px solid var(--warn); }
-.tray-row.filed { background: var(--ok-bg); border-left: 3px solid var(--ok); }
 .tray-said { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tray-meta { display: flex; align-items: center; gap: 10px; color: var(--ok); font-size: 13px; }
+.tray-meta { display: flex; align-items: center; gap: 10px; color: var(--ink-3); font-size: 13px; }
 .tray-meta .error, .tray-reply .error { color: var(--danger); }
 .tray-reply { flex-basis: 100%; }
 .tray-write { display: flex; align-items: flex-end; gap: 8px; padding: 6px 6px 6px 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
@@ -1424,7 +1422,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 .ai-act:active { transform: scale(0.97); }
 .ai-act.accept { border-color: var(--accent); color: var(--accent); }
 .ai-act:disabled { opacity: 0.5; cursor: default; }
-.ai-item .ai-act, .block .ai-act { width: 22px; padding: 0; text-align: center; }
+.ai-item .ai-act, .block .ai-act { min-width: 22px; padding: 0 6px; text-align: center; }
 .ai-pending:not(.block) { border: 1px dashed var(--accent) !important; background: color-mix(in srgb, var(--accent) 6%, transparent) !important; }
 .ai-pending-group { margin: 0 0 6px; border: 1px dashed var(--accent); border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 4%, transparent); }
 .ai-pending-group > .ai-proposal-bar { margin: 0; border: 0; border-radius: 0; padding: 4px 8px; }
