@@ -17,7 +17,7 @@ function mount(saved: Record<string, string> = {}) {
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", ...saved }), { fetch: fakeServer().fetch });
   const root = document.createElement("div");
   document.body.append(root);
-  const dispose = render(() => <SidebarNav store={store} items={items} route="today" badge={() => 0} go={() => {}} openTab={() => {}} />, root);
+  const dispose = render(() => <SidebarNav store={store} items={items} route="today" go={() => {}} openTab={() => {}} />, root);
   const links = () => [...root.querySelectorAll("nav a")].map((a) => a.textContent);
   return { store, root, links, dispose };
 }

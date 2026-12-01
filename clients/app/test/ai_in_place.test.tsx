@@ -167,7 +167,7 @@ describe("AI changes in place", () => {
 
     expect(content().querySelector(".ai-proposal-bar .label")!.textContent).toBe("3 proposed tasks");
     // The inbox list shows them, so the bar folds them to one line.
-    expect(document.querySelector(".ai-bar .ai-group-head .toggle")!.textContent).toBe("Add 3 tasks· shown in Tasks");
+    expect(document.querySelector(".ai-bar .ai-group-head .toggle")!.textContent).toBe("Add 3 tasks· shown in Lists");
     expect(document.querySelector(".ai-bar .ai-items")).toBeNull();
     fireEvent.click(button(content(), "Accept all"));
     await wait(100);

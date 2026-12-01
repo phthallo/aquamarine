@@ -270,12 +270,12 @@ describe("workspace", () => {
   it("tiles or stacks a sidebar entry as a screen widget and opens it as a tab", async () => {
     const { ws, tabChanges } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "counts" }), { type: "main" }], sizes: [0.3, 0.7] } });
     ws.setRoute("today");
-    // Pages, dropped on the counts pane's header, stacks as a tab there.
+    // Notes, dropped on the counts pane's header, stacks as a tab there.
     drag({ type: "route", route: "pages" }, ws.el.querySelector('[data-kind="counts"] .leaf-head'));
     expect(kinds(ws)).toEqual(["counts+screen", "main"]);
     expect(ws.layout.root.children[0].widgets[1]).toEqual({ kind: "screen", route: "pages" });
-    expect(ws.el.querySelector('[data-kind="screen"] .wtab[aria-selected="true"] .title').textContent).toBe("Pages");
-    expect(ws.el.querySelector('[data-kind="screen"] .widget-body.screen h1').textContent).toBe("Pages");
+    expect(ws.el.querySelector('[data-kind="screen"] .wtab[aria-selected="true"] .title').textContent).toBe("Notes");
+    expect(ws.el.querySelector('[data-kind="screen"] .widget-body.screen h1').textContent).toBe("Notes");
     // Routines, dropped on the main view's right edge, tiles beside it.
     drag({ type: "route", route: "routines" }, ws.el.querySelector(".main-leaf .leaf-body"), 95, 50);
     expect(kinds(ws)).toEqual(["counts+screen", "main", "screen"]);

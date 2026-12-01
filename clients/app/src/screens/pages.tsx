@@ -52,7 +52,7 @@ export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" |
   return (
     <>
       <header>
-        <h1>Pages</h1>
+        <h1>Notes</h1>
         <OverflowMenu actions={[
           { label: "Daily note", icon: CalendarDays, run: () => props.nav.daily() },
           { label: "New section", icon: Rows3, collapse: "medium", run: () => tree?.create("section") },

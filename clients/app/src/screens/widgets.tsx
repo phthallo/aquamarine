@@ -521,7 +521,7 @@ function CountsWidget(props: WidgetProps) {
         <Count n={dueToday()} label="Today" route="tasks/list" filter={{ from: today(), to: today() }} />
         <Count n={overdue()} label="Overdue" route="tasks/list" filter={{ to: fmtPrev(today()) }} />
         <Count n={open().length} label="Open" route="tasks/list" />
-        <Count n={store().pageList.length} label="Pages" route="pages" />
+        <Count n={store().pageList.length} label="Notes" route="pages" />
       </div>
     </div>
   );

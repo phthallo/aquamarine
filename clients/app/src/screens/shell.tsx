@@ -81,10 +81,9 @@ export interface Nav {
 
 const NAV: [string, string, Icon][] = [
   ["today", "Today", Sun],
-  ["tasks", "Tasks", ListChecks],
   ["calendar", "Calendar", CalendarDays],
-  ["routines", "Routines", Repeat],
-  ["pages", "Pages", FileText]
+  ["tasks", "Lists", ListChecks],
+  ["pages", "Notes", FileText]
 ];
 // Reached from a task or the palette, and from the sidebar once shown there.
 // The palette and notifications open over the app from the sidebar header.
@@ -371,7 +370,6 @@ export function Shell(props: { store: Store }) {
   const head = () => route().split("/")[0];
   const activePage = () => (head() === "page" ? route().split("/")[1] : null);
   let tree: { create(kind: "folder" | "section"): void } | undefined;
-  const badge = (key: string) => (key === "tasks" ? store().inbox.length : 0);
   const sidebar = sidebarWidth(s);
   const openLink = (path: string) => {
     const merged = currentRoute(path);
@@ -379,7 +377,7 @@ export function Shell(props: { store: Store }) {
   };
   const builtinItems: NavItem[] = [
     ...NAV.map(([route, label, icon]) => ({ route, label, icon })),
-    ...([["inbox", "Inbox", Inbox], ...MORE, ["search", "Search", Search]] as typeof NAV).map(([route, label, icon]) => ({ route, label, icon, optional: true }))
+    ...([["routines", "Routines", Repeat], ["inbox", "Inbox", Inbox], ...MORE, ["search", "Search", Search]] as typeof NAV).map(([route, label, icon]) => ({ route, label, icon, optional: true }))
   ];
   // The same objects come back while nothing changed, so the list keeps its rows.
   const navItems = createMemo<NavItem[]>((prev) => {
@@ -497,9 +495,9 @@ export function Shell(props: { store: Store }) {
           </Popover>
           <button class="tool" onClick={() => setChatOpen((open) => !open)} title={desktopKeys() ? `Capture (${keyLabel("Mod+N")})` : "Capture"} aria-label="Capture" aria-pressed={chatOpen() ? "true" : "false"}><MessageCircle size={16} /></button>
         </div>
-        <SidebarNav store={s} items={navItems()} route={route()} badge={badge} go={nav.go} openTab={openLink} />
+        <SidebarNav store={s} items={navItems()} route={route()} go={nav.go} openTab={openLink} />
         <div class="tree-head">
-          Pages
+          Notes
           <button class="icon-btn" onClick={() => nav.daily()} title="Daily note" aria-label="Daily note"><NotebookPen size={13} /></button>
           <button class="icon-btn" onClick={() => tree?.create("section")} title="New section" aria-label="New section"><Rows3 size={13} /></button>
           <button class="icon-btn" onClick={() => tree?.create("folder")} title="New folder" aria-label="New folder"><FolderPlus size={13} /></button>
