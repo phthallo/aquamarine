@@ -9,6 +9,8 @@ const regionTokens = (bg: string, ink: string, ink2: string) =>
   `--surface-2: ${bg}; --surface: color-mix(in srgb, ${ink} 10%, ${bg}); --line: color-mix(in srgb, ${ink} 14%, ${bg}); --ink: ${ink}; --ink-2: ${ink2}; --ink-3: ${ink2};`;
 
 const TEXT_INPUTS = `input[type="text"]:not(.title-input), input[type="email"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], select, textarea`;
+// Not `${TEXT_INPUTS}:focus`: that only puts :focus on the last selector in the list.
+const TEXT_INPUTS_FOCUS = TEXT_INPUTS.split(", ").map((s) => `${s}:focus`).join(", ");
 const HEADINGS = `:is(.prose, .doc .rich-host)`;
 
 // Shared components across every screen: the stylesheet's buttons and the
@@ -81,7 +83,7 @@ ${MENU} { border-radius: 4px; padding: 4px; }
 ${ITEM} { border-radius: 2px; }
 ${ITEM_ON} { background: #3e3e3e; color: var(--ink); }
 ${TEXT_INPUTS} { background: #242424; border-color: transparent; border-radius: 4px; }
-${TEXT_INPUTS}:focus { border-color: var(--ink); }
+${TEXT_INPUTS_FOCUS} { border-color: var(--ink); }
 ${SEGMENTS} { border: 0; background: none; gap: 8px; }
 ${SEGMENTS} :is(a, button) { border-radius: 999px; background: #2a2a2a; color: var(--ink); }
 ${SEGMENT_ON} { background: var(--ink); color: #000000; }
@@ -180,7 +182,7 @@ ${ITEM} { border-radius: 0; padding-left: 24px; padding-right: 24px; font-size: 
 ${ITEM_ON} { background: #1264a3; color: #ffffff; }
 ${TOOLTIP} { border: 0; background: #1d1c1d; color: #ffffff; font-weight: 700; }
 ${TEXT_INPUTS} { border-radius: 4px; border-color: color-mix(in srgb, var(--ink) 30%, transparent); }
-${TEXT_INPUTS}:focus { border-color: #1264a3; box-shadow: 0 0 0 1px #1264a3, 0 0 0 5px rgba(29, 155, 209, 0.3); }
+${TEXT_INPUTS_FOCUS} { border-color: #1264a3; box-shadow: 0 0 0 1px #1264a3, 0 0 0 5px rgba(29, 155, 209, 0.3); }
 ${SEGMENTS} { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; gap: 0; }
 ${SEGMENTS} :is(a, button) { border-radius: 0; background: none; font-weight: 700; }
 ${SEGMENT_ON} { background: none; color: var(--ink); box-shadow: inset 0 -2px 0 var(--accent); }
@@ -233,7 +235,7 @@ ${ITEM} { border-radius: 6px; }
 ${ITEM_ON} { background: color-mix(in srgb, var(--ink-2) 12%, transparent); color: var(--ink); }
 ${TOOLTIP} { border: 0; border-radius: 6px; background: #25292e; color: #ffffff; font-size: 12px; }
 ${TEXT_INPUTS} { border-radius: 6px; border-color: var(--line); background: var(--bg); box-shadow: inset 0 1px 0 rgba(208, 215, 222, 0.2); }
-${TEXT_INPUTS}:focus { border-color: ${link}; box-shadow: inset 0 0 0 1px ${link}; outline: none; }
+${TEXT_INPUTS_FOCUS} { border-color: ${link}; box-shadow: inset 0 0 0 1px ${link}; outline: none; }
 ${SEGMENTS} { border: 1px solid var(--line); border-radius: 6px; padding: 2px; background: var(--surface-2); gap: 0; }
 ${SEGMENTS} :is(a, button) { border-radius: 6px; }
 ${SEGMENT_ON} { background: var(--bg); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--line); }
@@ -283,7 +285,7 @@ ${MENU} { border: 1px solid var(--ink-2); background: var(--bg); box-shadow: non
 ${ITEM_ON} { background: var(--accent); color: var(--accent-ink); }
 ${TOOLTIP} { border: 0; background: var(--ink); color: var(--bg); box-shadow: none; }
 ${TEXT_INPUTS} { border: 0; border-bottom: 1px dashed var(--ink-2); background: none; }
-${TEXT_INPUTS}:focus { border-bottom-style: solid; border-bottom-color: var(--accent); }
+${TEXT_INPUTS_FOCUS} { border-bottom-style: solid; border-bottom-color: var(--accent); }
 ${SWITCH} { border: 1px solid var(--ink-2); background: var(--bg); }
 ${SWITCH}[data-checked] { background: var(--accent); }
 ${SWITCH} > * { background: var(--ink); box-shadow: none; }
@@ -356,7 +358,7 @@ ${ITEM} { border-radius: 4px; font-size: 13px; padding-top: 3px; padding-bottom:
 ${ITEM_ON} { background: var(--accent); color: #ffffff; }
 ${TOOLTIP} { border: 0; border-radius: 4px; background: var(--bg); color: var(--ink); font-size: 11px; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.2), 0 2px 6px rgba(0, 0, 0, 0.15); }
 ${TEXT_INPUTS} { border-radius: 6px; border-color: transparent; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.2), inset 0 0.5px 1px rgba(0, 0, 0, 0.08); }
-${TEXT_INPUTS}:focus { box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--accent) 45%, transparent); outline: none; }
+${TEXT_INPUTS_FOCUS} { box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--accent) 45%, transparent); outline: none; }
 ${SWITCH} { width: 38px; height: 22px; border: 0; background: color-mix(in srgb, var(--ink) 12%, transparent); }
 ${SWITCH}[data-checked] { background: var(--accent); }
 ${SWITCH} > * { width: 20px; height: 20px; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.1), 0 2px 4px rgba(0, 0, 0, 0.2); }
@@ -480,7 +482,7 @@ ${ITEM} { border-radius: 8px; }
 ${ITEM_ON} { background: var(--surface-2); color: var(--ink); }
 ${TOOLTIP} { border: 0; border-radius: 8px; background: var(--ink); color: var(--bg); }
 ${TEXT_INPUTS}, .search-box { border-radius: 12px; border: 0.5px solid var(--line-strong); background: var(--surface); }
-${TEXT_INPUTS}:focus { border-color: var(--ink-3); box-shadow: 0 0.25rem 1.25rem rgba(0, 0, 0, 0.035); outline: none; }
+${TEXT_INPUTS_FOCUS} { border-color: var(--ink-3); box-shadow: 0 0.25rem 1.25rem rgba(0, 0, 0, 0.035); outline: none; }
 ${SEGMENTS} { border: 0.5px solid var(--line); border-radius: 10px; padding: 3px; background: var(--surface-2); gap: 0; }
 ${SEGMENTS} :is(a, button) { border-radius: 7px; }
 ${SEGMENT_ON} { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06); }
