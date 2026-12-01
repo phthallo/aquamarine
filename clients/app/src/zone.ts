@@ -40,6 +40,18 @@ export function instant(day: string, hour: number, minute: number, tz?: string) 
   return new Date(guess - (seen - guess));
 }
 
+// Whether two zones show different wall clocks at `d`. Zones that differ in
+// name only, such as Sydney and Melbourne, agree.
+export function clocksDiffer(d: Date, a: string, b: string) {
+  const x = wallClock(d, a), y = wallClock(d, b);
+  return x.day !== y.day || x.hour !== y.hour || x.minute !== y.minute;
+}
+
+// "America/Los_Angeles" as "Los Angeles".
+export function zoneCity(tz: string) {
+  return (tz.split("/").pop() || tz).replace(/_/g, " ");
+}
+
 function two(n: number) {
   return String(n).padStart(2, "0");
 }

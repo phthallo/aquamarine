@@ -186,7 +186,7 @@ export class CaptureChat {
     const page = from && store.serverId(from.pageId);
     const journal = page && !isLocal(page) ? { journal_page_id: page, ...(from.anchor && { journal_anchor: from.anchor }) } : {};
     try {
-      let run = await store.api.aiRun(text, { capture: true, screen: "capture", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...journal }, this.conversation);
+      let run = await store.api.aiRun(text, { capture: true, screen: "capture", timezone: store.pref("timezone") || Intl.DateTimeFormat().resolvedOptions().timeZone, ...journal }, this.conversation);
       this.conversation = run.conversation_id;
       for (let delay = 300; ; delay = 1000) {
         if (store.stale(generation)) return;

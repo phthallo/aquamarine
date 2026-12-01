@@ -25,6 +25,7 @@ import { attempt, undoNote } from "../notify";
 import { confirm } from "./confirm";
 import { LoadState } from "./load_state";
 import { TimelineView } from "./today_timeline";
+import { ZoneNotice } from "./zone_notice";
 
 const VIEW_KEY = "today:view";
 
@@ -100,6 +101,7 @@ export function Today(props: { store: Store; nav: Nav }) {
             { label: "Cards", icon: LayoutGrid, title: "Show Today as cards", run: () => switchView("cards") }
           ]} />
         </header>
+        <ZoneNotice store={props.store} />
         <Show when={day()} fallback={<LoadState error={store().error} retry={() => props.store.refresh()} />}>
           {(d) => <TimelineView store={props.store} nav={props.nav} day={d()} />}
         </Show>
@@ -118,6 +120,7 @@ export function Today(props: { store: Store; nav: Nav }) {
           { label: "Timeline", icon: ListOrdered, title: "Show Today as one timeline", run: () => switchView("timeline") }
         ]} />
       </header>
+      <ZoneNotice store={props.store} />
       <Show when={adding()}>
         <div class="card-picker" role="group" aria-label="Add card">
           <For each={ADDABLE}>{(k) => <button class="btn small" onClick={() => add(k.kind, k.needs)}>{k.name}</button>}</For>
