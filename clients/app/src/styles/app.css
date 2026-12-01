@@ -620,6 +620,8 @@ button.event:not(.block):hover { background: var(--surface-2); }
 .tl-pick small { color: var(--ink-3); font-size: 12px; }
 .tl-pick:hover { background: var(--surface); }
 .tl-empty { color: var(--ink-2); padding: 12px 0; }
+.zone-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); font-size: 14px; color: var(--ink-2); }
+.zone-notice > span:first-child { flex: 1; min-width: 0; }
 .today-tray { position: sticky; bottom: 0; display: flex; flex-direction: column; gap: 8px; padding: 12px 0 4px; background: var(--bg); border-top: 1px solid var(--line); }
 .tray-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 0 2px; font-size: 14px; }
 .tray-row > span:first-child { flex: 1; min-width: 0; }
