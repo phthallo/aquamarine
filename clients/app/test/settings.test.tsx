@@ -84,7 +84,7 @@ describe("settings", () => {
     const paper = PRESETS.find((p) => p.id === "paper")!;
     button("Paper").click();
     expect(store.preferences.theme).toBe("light");
-    expect(store.preferences.accent).toBe("blue");
+    expect(store.preferences.accent).toBe("orange");
     expect(store.preferences.theme_tokens).toEqual({ light: paper.tokens });
     expect(button("Paper").getAttribute("aria-pressed")).toBe("true");
 
@@ -118,7 +118,7 @@ describe("settings", () => {
     type(el.querySelector<HTMLInputElement>('input[aria-label="Theme name"]')!, "Night");
     button("Save current").click();
     expect(Object.keys(store.preferences.themes as object)).toEqual(["Night"]);
-    expect(rowOf("Night").querySelector(".hint")!.textContent).toBe("dark · blue · mono · custom CSS");
+    expect(rowOf("Night").querySelector(".hint")!.textContent).toBe("dark · orange · mono · custom CSS");
 
     button("System").click();
     expect(store.preferences.theme).toBe("system");
@@ -130,7 +130,7 @@ describe("settings", () => {
     await tick();
     const [filename, bytes] = vi.mocked(saveFile).mock.calls.at(-1)!;
     expect(filename).toBe("Night.theme.json");
-    expect(JSON.parse(new TextDecoder().decode(bytes)).look).toEqual({ theme: "dark", accent: "blue", font: "mono", density: "comfortable", panels: "flush" });
+    expect(JSON.parse(new TextDecoder().decode(bytes)).look).toEqual({ theme: "dark", accent: "orange", font: "mono", density: "comfortable", panels: "flush" });
 
     const picker = el.querySelector<HTMLInputElement>('input[type="file"]')!;
     const pick = async (name: string, prefs: Record<string, unknown>) => {

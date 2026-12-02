@@ -48,7 +48,7 @@ const JOURNAL_SWEEP: &[&str] = &["off", "17:00", "18:00", "19:00", "20:00", "21:
 fn defaults() -> [(&'static str, Value); 38] {
     [
         ("theme", json!("system")),
-        ("accent", json!("blue")),
+        ("accent", json!("orange")),
         ("font", json!("sans")),
         ("density", json!("comfortable")),
         ("panels", json!("flush")),
@@ -192,7 +192,9 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
         ("theme", &["system", "light", "dark"]),
         (
             "accent",
-            &["blue", "teal", "green", "amber", "rose", "violet", "gray"],
+            &[
+                "orange", "blue", "teal", "green", "amber", "rose", "violet", "gray",
+            ],
         ),
         ("font", &["sans", "serif", "mono"]),
         ("density", &["comfortable", "compact"]),
@@ -369,7 +371,7 @@ mod tests {
         let prefs = all(&stored);
         assert_eq!(prefs.len(), 38);
         assert_eq!(prefs["theme"], "dark");
-        assert_eq!(prefs["accent"], "blue");
+        assert_eq!(prefs["accent"], "orange");
         assert_eq!(prefs["focus_minutes"], 40);
         assert_eq!(prefs["break_minutes"], 7);
         assert_eq!(prefs["weekly_report_email"], false);

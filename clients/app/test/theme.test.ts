@@ -18,7 +18,7 @@ describe("theme tokens", () => {
 
   it("writes one block per scheme, with the system theme following the OS", () => {
     const css = tokenCss({ light: { bg: "#fff", accent: "#123456", radius: "8px" }, dark: { bg: "#000" } });
-    expect(css).toContain(':root[data-theme="light"], :root[data-theme="system"] { --bg: #fff; --accent: #123456; --radius: 8px; --focus: #123456; --link: #123456; --accent-soft: color-mix(in srgb, #123456 18%, var(--bg)); --radius-lg: calc(8px + 4px); }');
+    expect(css).toContain(':root[data-theme="light"], :root[data-theme="system"] { --bg: #fff; --accent: #123456; --radius: 8px; --focus: #123456; --link: #123456; --accent-soft: color-mix(in srgb, #123456 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink); --radius-lg: calc(8px + 4px); }');
     expect(css).toContain(':root[data-theme="dark"] { --bg: #000; }');
     expect(css).toContain('@media (prefers-color-scheme: dark) { :root[data-theme="system"] { --bg: #000; } }');
     expect(tokenCss({})).toBe("");
@@ -64,7 +64,7 @@ describe("presets and theme files", () => {
 
   it("switches preset CSS with the preset and leaves custom CSS alone", () => {
     const spotify = PRESETS.find((p) => p.id === "spotify")!;
-    expect(presetPrefs(spotify)).toEqual({ theme: "dark", accent: "blue", theme_tokens: { dark: spotify.tokens }, theme_style: "spotify" });
+    expect(presetPrefs(spotify)).toEqual({ theme: "dark", accent: "orange", theme_tokens: { dark: spotify.tokens }, theme_style: "spotify" });
     expect(presetPrefs(paper).theme_style).toBe("");
     expect(presetPrefs(paper)).not.toHaveProperty("custom_css");
   });

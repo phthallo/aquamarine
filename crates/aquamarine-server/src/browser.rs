@@ -534,7 +534,7 @@ impl Browser {
             .collect();
         format!(
             r#"<!DOCTYPE html>
-<html lang="en" data-theme="system" data-accent="blue" data-font="sans">
+<html lang="en" data-theme="system" data-accent="orange" data-font="sans">
   <head>
     <title>{title}</title>
     <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -668,6 +668,33 @@ pub fn esc(text: &str) -> String {
 pub(crate) fn logo(size: u32) -> String {
     format!(
         r#"<svg class="logo" viewBox="0 0 512 512" width="{size}" height="{size}" aria-hidden="true"><rect class="logo-tile" width="512" height="512" rx="112"></rect><path class="logo-wave" d="M96 300c40 0 40-36 80-36s40 36 80 36 40-36 80-36 40 36 80 36"></path><path class="logo-wave back" d="M96 196c40 0 40-36 80-36s40 36 80 36 40-36 80-36 40 36 80 36"></path></svg>"#
+    )
+}
+
+/// The wave colour on the brand gradient tile.
+pub(crate) const BRAND_WAVE: &str = "#f4ede4";
+
+/// The app icon as a standalone SVG (`logoSvg` in logo.ts, assets/site/icon.svg):
+/// a tile in `fill`, or the brand gradient when there is none.
+pub(crate) fn icon_svg(fill: Option<&str>, ink: &str) -> String {
+    let (defs, fill) = match fill {
+        Some(fill) => (String::new(), fill.to_string()),
+        None => (
+            "<defs><linearGradient id=\"dusk\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\">\
+             <stop offset=\"0\" stop-color=\"#0a1633\"/><stop offset=\"0.45\" stop-color=\"#1e3d6e\"/>\
+             <stop offset=\"0.68\" stop-color=\"#8294a8\"/><stop offset=\"0.84\" stop-color=\"#ebae7e\"/>\
+             <stop offset=\"1\" stop-color=\"#e66c27\"/></linearGradient></defs>"
+                .to_string(),
+            "url(#dusk)".to_string(),
+        ),
+    };
+    let wave =
+        format!("fill=\"none\" stroke=\"{ink}\" stroke-width=\"40\" stroke-linecap=\"round\"");
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\">{defs}\
+         <rect width=\"512\" height=\"512\" rx=\"112\" fill=\"{fill}\"/>\
+         <path d=\"M96 300c40 0 40-36 80-36s40 36 80 36 40-36 80-36 40 36 80 36\" {wave}/>\
+         <path d=\"M96 196c40 0 40-36 80-36s40 36 80 36 40-36 80-36 40 36 80 36\" {wave} stroke-opacity=\"0.55\"/></svg>"
     )
 }
 

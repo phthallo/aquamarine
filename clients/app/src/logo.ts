@@ -13,10 +13,17 @@ export function logoMarkup(size = 20) {
     `<path class="logo-wave" d="${FRONT}"/><path class="logo-wave back" d="${BACK}"/></svg>`;
 }
 
-export function logoSvg(fill: string, ink: string) {
+// The brand gradient's stops (--dusk-* in application.css).
+export const DUSK: [offset: number, color: string][] = [[0, "#0a1633"], [0.45, "#1e3d6e"], [0.68, "#8294a8"], [0.84, "#ebae7e"], [1, "#e66c27"]];
+export const BRAND_WAVE = "#f4ede4";
+
+// A tile in `fill`, or the brand gradient when `fill` is null.
+export function logoSvg(fill: string | null, ink: string) {
   const wave = `fill="none" stroke="${ink}" stroke-width="40" stroke-linecap="round"`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">` +
-    `<rect width="512" height="512" rx="112" fill="${fill}"/>` +
+  const defs = fill ? "" : `<defs><linearGradient id="dusk" x1="0" y1="0" x2="0" y2="1">` +
+    DUSK.map(([offset, color]) => `<stop offset="${offset}" stop-color="${color}"/>`).join("") + `</linearGradient></defs>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">${defs}` +
+    `<rect width="512" height="512" rx="112" fill="${fill || "url(#dusk)"}"/>` +
     `<path d="${FRONT}" ${wave}/><path d="${BACK}" ${wave} stroke-opacity="0.55"/></svg>`;
 }
 
@@ -34,9 +41,11 @@ function resolved(doc: Document, variable: string) {
 const watched = new WeakSet<Document>();
 
 export function applyFavicon(doc: Document) {
-  const fill = resolved(doc, "--accent");
-  const ink = resolved(doc, "--accent-ink");
-  if (!fill || !ink) return;
+  // --logo-bg is set only when the tile is a plain colour (application.css).
+  const plain = !!doc.defaultView?.getComputedStyle(doc.documentElement).getPropertyValue("--logo-bg").trim();
+  const fill = plain ? resolved(doc, "--logo-bg") : null;
+  const ink = plain ? resolved(doc, "--logo-ink") : BRAND_WAVE;
+  if ((plain && !fill) || !ink) return;
   let link = doc.querySelector<HTMLLinkElement>('link[rel~="icon"]');
   if (!link) {
     link = doc.createElement("link");
