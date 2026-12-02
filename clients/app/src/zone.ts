@@ -47,9 +47,16 @@ export function clocksDiffer(d: Date, a: string, b: string) {
   return x.day !== y.day || x.hour !== y.hour || x.minute !== y.minute;
 }
 
+// POSIX flips the sign in Etc zones: "Etc/GMT+12" is twelve hours behind UTC.
+export function etcZoneLabel(tz: string): string | null {
+  const offset = /^Etc\/GMT([+-])(\d{1,2})$/.exec(tz);
+  if (offset) return offset[2] === "0" ? "UTC" : `UTC${offset[1] === "+" ? "-" : "+"}${offset[2]}`;
+  return /^(Etc\/)?(UTC|UCT|GMT|GMT0|Zulu|Universal|Greenwich)$/.test(tz) ? "UTC" : null;
+}
+
 // "America/Los_Angeles" as "Los Angeles".
 export function zoneCity(tz: string) {
-  return (tz.split("/").pop() || tz).replace(/_/g, " ");
+  return etcZoneLabel(tz) ?? (tz.split("/").pop() || tz).replace(/_/g, " ");
 }
 
 function two(n: number) {

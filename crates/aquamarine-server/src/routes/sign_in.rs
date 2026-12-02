@@ -822,7 +822,9 @@ async fn profile_new(
         let timezone = if !params::blank(&tz) && zones::known(&tz) {
             tz.as_str()
         } else {
-            "UTC"
+            // public.js swaps this for the browser's zone; it must be an
+            // option's value or the select falls back to its first option.
+            "Etc/UTC"
         };
         Ok(html(profile_page(&mut b, "", timezone, &[])))
     }

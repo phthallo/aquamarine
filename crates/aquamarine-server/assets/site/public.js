@@ -28,7 +28,7 @@ document.querySelectorAll("[data-passkey]").forEach((root) => {
 // Preselects the browser's timezone in a select that still shows UTC.
 document.querySelectorAll("select[data-timezone]").forEach((select) => {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
-  if (!tz || select.value !== "UTC") return
+  if (!tz || select.value !== "Etc/UTC") return
   if ([...select.options].some((o) => o.value === tz)) select.value = tz
 })
 

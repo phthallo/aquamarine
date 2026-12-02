@@ -319,7 +319,7 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go" | "page" |
     const remaining = r.steps.filter((s) => !s.outcome && s.id !== r.current_step_run_id).reduce((sum, s) => sum + (s.predicted_seconds || 0), 0);
     const leftTotal = Math.max(0, left) + remaining;
     const eta = new Date(at + leftTotal * 1000).toISOString();
-    const paceText = `Done around ${fmtTime(eta, store().timeFormat)} · ${fmtSecondsShort(leftTotal)} left`;
+    const paceText = `Done around ${fmtTime(eta, store().timeFormat, store().pref("timezone") || undefined)} · ${fmtSecondsShort(leftTotal)} left`;
     return { current, over, fill, paceText, clockText: predicted > 0 ? fmtClock(left) : fmtClock(elapsed) };
   });
 
