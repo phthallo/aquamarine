@@ -119,7 +119,7 @@ export const DISCORD_CSS = `
 .tab { border: 0; border-radius: 6px 6px 0 0; }
 .tab[aria-selected="true"] { background: var(--bg); font-weight: 600; }
 .leaf-head { background: var(--surface); border-bottom: 0; box-shadow: 0 1px 0 rgba(0, 0, 0, 0.2); height: 40px; font-size: 14px; font-weight: 700; color: var(--ink); position: relative; z-index: 1; }
-.leaf-body { background: var(--surface); }
+.leaf-body { --pane-bg: var(--surface); background: var(--pane-bg); }
 .doc .toolbar { order: -1; margin: -48px -48px 24px; padding: 0 48px; min-height: 48px; box-shadow: 0 1px 0 rgba(0, 0, 0, 0.2); }
 .doc .title-input { font-size: 32px; font-weight: 800; letter-spacing: 0; }
 ${HEADINGS} h2 { font-weight: 700; }
@@ -151,7 +151,7 @@ ${weekRows("1fr")}
 ${WEEK_TEXT_HEAD}
 ${WEEK} .wday { grid-template-columns: minmax(0, 1fr); gap: 6px; }
 ${WEEK} .wday-head { font-size: 12px; font-weight: 600; color: var(--ink-3); }
-${WEEK} .wday.today .wday-head { color: #23a55a; }
+${WEEK} .wday.today .wday-head { color: var(--ok); }
 ${WEEK} .witems { gap: 6px; padding: 0; }
 ${WEEK} :is(.witem, .witem.wtask > button) { flex-direction: column; gap: 1px; }
 ${WEEK} .witem.wevent, ${WEEK} .witem.wtask > button { padding: 8px 12px; border-radius: 8px; background: rgba(0, 0, 0, 0.28); font-size: 14px; font-weight: 600; color: var(--ink); }
@@ -396,7 +396,7 @@ export const RETRO_CSS = `
 :root { --font-sans: Tahoma, "MS Sans Serif", "Microsoft Sans Serif", Geneva, sans-serif; --shadow: ${RAISED}; }
 * { border-radius: 0 !important; }
 .app { background: #c0c0c0; }
-.workspace .tabs, .leaf-head { background: linear-gradient(90deg, #000080, #1084d0); border-bottom: 0; ${regionTokens("#000080", "#ffffff", "#dfdfdf")} }
+.workspace .tabs, .leaf-head { background: linear-gradient(90deg, #000080, #0864a6); border-bottom: 0; ${regionTokens("#000080", "#ffffff", "#dfdfdf")} }
 .leaf-head { font-size: 13px; font-weight: 700; color: #ffffff; }
 .leaf { border: 3px solid #c0c0c0; box-shadow: ${RAISED}; }
 .leaf-body { box-shadow: ${SUNKEN}; margin: 2px; }
@@ -417,7 +417,7 @@ ${PRIMARY} { outline: 1px solid #000000; outline-offset: -1px; font-weight: 700;
 ${QUIET} { box-shadow: none; background: none; }
 ${QUIET}:hover { box-shadow: ${RAISED}; }
 ${DIALOG} { border: 0; background: #c0c0c0; color: #000000; box-shadow: ${RAISED}, 0 0 0 1px #000000; }
-${DIALOG} h2 { margin: -24px -24px 8px; padding: 4px 8px; background: linear-gradient(90deg, #000080, #1084d0); color: #ffffff; font-size: 13px; font-weight: 700; text-align: left; }
+${DIALOG} h2 { margin: -24px -24px 8px; padding: 4px 8px; background: linear-gradient(90deg, #000080, #0864a6); color: #ffffff; font-size: 13px; font-weight: 700; text-align: left; }
 ${MENU} { border: 0; background: #c0c0c0; color: #000000; padding: 2px; box-shadow: ${RAISED}; }
 :root { --sg-surface: #c0c0c0; --sg-ink: #000000; --sg-line: transparent; --sg-radius: 0; --sg-chip-radius: 0; --sg-shadow: ${RAISED}; }
 ${ITEM} { padding-left: 20px; }
@@ -433,7 +433,7 @@ ${SEGMENT_ON} { background: #dfdfdf; color: #000000; box-shadow: ${SUNKEN}; }
 ${SECTION_HEADS} { font-weight: 700; letter-spacing: 0; }
 .kcard, .vcard { border: 0; background: #ffffff; box-shadow: ${SUNKEN}; }
 .card { border: 0; background: #c0c0c0; box-shadow: ${RAISED}; padding-top: 0; }
-.card > header { margin: 3px -13px 8px; padding: 0 8px; min-height: 22px; background: linear-gradient(90deg, #000080, #1084d0); }
+.card > header { margin: 3px -13px 8px; padding: 0 8px; min-height: 22px; background: linear-gradient(90deg, #000080, #0864a6); }
 .card > header h2 { color: #ffffff; font-weight: 700; }
 .check-btn { width: 13px; height: 13px; border: 0; background: #ffffff; box-shadow: ${SUNKEN}; }
 .check-btn.on { background: #ffffff; color: #000000; }
@@ -466,7 +466,7 @@ export const CLAUDE_CSS = `
 .tab { border: 0; border-radius: 8px; padding-top: 6px; padding-bottom: 6px; }
 .tab[aria-selected="true"] { background: var(--surface-2); }
 .leaf-head { background: var(--surface); border-bottom: 0.5px solid var(--line); font-family: var(--font-serif); font-size: 17px; font-weight: 400; color: var(--ink); }
-.leaf-body { background: var(--surface); }
+.leaf-body { --pane-bg: var(--surface); background: var(--pane-bg); }
 .doc .title-input, .page > header h1, ${HEADINGS} :is(h1, h2, h3), .card > header h2 { font-family: var(--font-serif); font-weight: 400; letter-spacing: -0.01em; }
 .doc .title-input { font-size: 32px; }
 .page > header h1 { font-size: 30px; }
