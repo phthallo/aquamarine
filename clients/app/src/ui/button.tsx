@@ -9,7 +9,7 @@ import { cva } from "class-variance-authority"
 import { cn } from "~/lib/utils"
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md border-0 text-sm font-medium ring-offset-background transition-[color,background-color,border-color,transform] duration-150 ease-out active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md border-0 font-(--btn-weight) ring-offset-background transition-[color,background-color,border-color,transform] duration-150 ease-out active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
@@ -22,10 +22,11 @@ const buttonVariants = cva(
         link: "bg-transparent text-primary underline-offset-4 hover:underline"
       },
       size: {
-        default: "h-10 px-4 py-2",
-        sm: "h-9 px-3 text-xs",
-        lg: "h-11 px-8",
-        icon: "size-10"
+        // Sizes come from the --btn-* tokens in application.css, shared with .btn.
+        default: "h-(--btn-h) px-(--btn-pad) text-(length:--btn-text)",
+        sm: "h-(--btn-h-sm) px-(--btn-pad-sm) text-(length:--btn-text-sm)",
+        lg: "h-(--btn-h-lg) px-(--btn-pad) text-(length:--btn-text)",
+        icon: "size-(--btn-h)"
       }
     },
     defaultVariants: {
