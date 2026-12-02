@@ -679,7 +679,9 @@ export type AiBlock =
   | { type: "question"; text: string; options: string[] }
   | { type: "actions"; items: { label: string; prompt: string }[] }
   // A capture run's note for under the user's entry in the daily note.
-  | { type: "journal"; text: string };
+  | { type: "journal"; text: string }
+  // A capture run's ask to take the user's message back out of the note.
+  | { type: "not_journal" };
 
 // A past conversation as its first run, with how many runs it holds.
 export type AiConversation = Omit<AiRun, "actions"> & { runs: number };

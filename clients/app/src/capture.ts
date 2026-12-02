@@ -26,6 +26,10 @@ export interface CaptureMessage {
   // undone. Null when the note could not be written.
   pageId: string | null;
   written: string | null;
+  // Taken out of the note because the AI read it as a request, not an
+  // entry, until the user keeps it.
+  leftOut: boolean;
+  sent: Date;
   run: AiRun | null;
   // Tasks added without the AI.
   tasks: number;
@@ -146,7 +150,7 @@ export class CaptureChat {
     text = text.trim();
     if (!text) return this.queue;
     const generation = this.store.generation;
-    const message: CaptureMessage = { id: `c${++count}`, text, chip, pageId: null, written: null, run: null, tasks: 0, error: null };
+    const message: CaptureMessage = { id: `c${++count}`, text, chip, pageId: null, written: null, leftOut: false, sent: new Date(), run: null, tasks: 0, error: null };
     this.live.set(message.id, message);
     this.messages = [...this.messages, { ...message }];
     this.store.changed();
@@ -227,12 +231,20 @@ export class CaptureChat {
     this.update(message);
   }
 
+  // Puts back a message the AI left out of the note.
+  async keep(id: string) {
+    const message = this.live.get(id);
+    if (!message?.leftOut) return;
+    message.leftOut = false;
+    await this.journal(message);
+  }
+
   private async journal(message: CaptureMessage) {
     try {
       const page = await this.store.dailyPage();
       const body = await this.body(page.id);
       if (body == null) throw new Error("Today's note couldn't be opened.");
-      const entry = journalEntry(new Date(), message.text, body);
+      const entry = journalEntry(message.sent, message.text, body);
       await this.store.updatePage(page.id, { body: withJournalEntry(body, entry) });
       message.pageId = page.id;
       message.written = entry;
@@ -261,8 +273,12 @@ export class CaptureChat {
 
     const addition = run.blocks?.find((b): b is JournalBlock => b.type === "journal");
     const onlyTasks = run.actions.length > 0 && run.actions.every((a) => a.tool === "tasks_create");
-    if (onlyTasks && !addition) {
+    const request = !!run.blocks?.some((b) => b.type === "not_journal");
+    if ((onlyTasks || request) && !addition) {
+      const held = !!message.written;
       await this.unjournal(message.id);
+      // An entry edited in the note stays there, so there's nothing to keep.
+      if (request && held && !message.written) message.leftOut = true;
     } else if (addition && message.pageId && message.written) {
       const body = await this.body(message.pageId);
       const added = aiNote(addition.text);

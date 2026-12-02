@@ -14,6 +14,7 @@ use crate::routes::tasks::Ws;
 pub(super) const SHOW_RECORDS: &str = "show_records";
 pub(super) const SUGGEST_ACTIONS: &str = "suggest_actions";
 pub(super) const JOURNAL_NOTE: &str = "journal_note";
+pub(super) const NOT_JOURNAL: &str = "not_journal";
 const JOURNAL_LIMIT: usize = 600;
 
 const RECORDS_LIMIT: usize = 20;
@@ -228,7 +229,17 @@ fn item(kind: &str, record: &Value) -> Value {
 
 /// The tools that only shape the answer and never touch the workspace.
 pub(super) fn is_display(name: &str) -> bool {
-    name == SHOW_RECORDS || name == SUGGEST_ACTIONS || name == JOURNAL_NOTE
+    name == SHOW_RECORDS || name == SUGGEST_ACTIONS || name == JOURNAL_NOTE || name == NOT_JOURNAL
+}
+
+/// Offered only in capture runs, beside `journal_note`. The app takes the
+/// message back out of the daily note when the run asks it to.
+pub(super) fn not_journal_definition() -> Value {
+    json!({
+        "name": NOT_JOURNAL,
+        "description": "Leave the user's message out of today's daily note. Call it only when the whole message is a request or question for you, such as asking for help, and says nothing about their day: what they did, felt, thought, planned or noticed. When unsure, don't call it.",
+        "input_schema": { "type": "object", "properties": {} },
+    })
 }
 
 /// Offered only in capture runs. The app writes the note into the daily
@@ -294,6 +305,7 @@ pub(super) fn answer(
     }
     out.extend(of("records"));
     out.extend(of("journal"));
+    out.extend(of(NOT_JOURNAL));
     if proposed {
         out.push(json!({ "type": "proposals" }));
     }
@@ -306,7 +318,7 @@ pub(super) fn answer(
 
 /// Keeps the newest `suggest_actions` and at most `LISTS_LIMIT` lists.
 pub(super) fn keep(stored: &mut Vec<Value>, block: Value) {
-    if block["type"] == json!("actions") || block["type"] == json!("journal") {
+    if block["type"] == json!("actions") || block["type"] == json!("journal") || block["type"] == json!(NOT_JOURNAL) {
         stored.retain(|b| b["type"] != block["type"]);
     } else if stored
         .iter()

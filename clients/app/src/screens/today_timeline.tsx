@@ -214,6 +214,10 @@ function Tray(props: { store: Store; nav: Nav; children: unknown }) {
                 </span>
               </span>
             </Show>
+            <Show when={m().leftOut}>
+              <span>Not in today's note</span>
+              <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.keep(m().id)}>Keep it there</Button>
+            </Show>
             <Show when={m().tasks}>{(n) => <span>{n() === 1 ? "Task added" : `${n()} tasks added`}</span>}</Show>
             <Show when={!m().run && !m().chip && !m().tasks && (!store().aiEnabled || store().offline)}>
               <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.toTask(m().id)}>Make it a task</Button>
