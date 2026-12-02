@@ -125,7 +125,7 @@ function PageEditor(props: PageViewProps) {
   const [pageId, setPageId] = createSignal(props.id);
   const serverId = () => { const id = pageId(); return id ? store().serverId(id) : null; };
   const page = () => { const id = serverId(); return id ? store().pages.get(id) : undefined; };
-  const [mode, setMode] = createSignal<Mode>(props.id ? "read" : "edit");
+  const [mode, setMode] = createSignal<Mode>("edit");
   const [title, setTitle] = createSignal(props.initialTitle || page()?.title || "");
   const [body, setBody] = createSignal(page()?.body || "");
   const [state, setState] = createSignal("");
