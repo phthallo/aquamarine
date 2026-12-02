@@ -1939,7 +1939,7 @@
     {
       "name": "notes_create",
       "scope": "write:notes",
-      "description": "Create a note.",
+      "description": "Create a note, or a folder or section to hold notes. A folder can sit only in another folder, a section or the top level; a section only at the top level.",
       "arguments": [
         {
           "name": "title",
@@ -1952,6 +1952,12 @@
           "type": "string",
           "required": false,
           "description": "Markdown; Obsidian frontmatter is kept"
+        },
+        {
+          "name": "kind",
+          "type": "one of page, folder, section",
+          "required": false,
+          "description": "page by default"
         },
         {
           "name": "parent_id",

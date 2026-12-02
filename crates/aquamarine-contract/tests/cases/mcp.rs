@@ -414,6 +414,14 @@ fn tool_calls(env: &Env) -> Outcome {
     if !found.to_string().contains(&id) {
         return Err(format!("search found {}", excerpt(&found)));
     }
+    let folder = structured(&call_tool(
+        &ws,
+        "notes_create",
+        json!({ "title": "Garden", "kind": "folder" }),
+    )?)?;
+    let folder_id = folder["id"].as_str().unwrap_or_default();
+    ws.get(&format!("/pages/{folder_id}"))?
+        .same("/kind", json!("folder"))?;
 
     tool_error(
         &call_tool(&ws, "tasks_get", json!({}))?,

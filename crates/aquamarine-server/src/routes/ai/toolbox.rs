@@ -614,7 +614,12 @@ pub(super) async fn summary(
             } else {
                 String::new()
             };
-            format!("Create page {}{parent}", quoted(&arg("title")))
+            let kind = match arg("kind").as_str() {
+                "folder" => "folder",
+                "section" => "section",
+                _ => "page",
+            };
+            format!("Create {kind} {}{parent}", quoted(&arg("title")))
         }
         "notes_update" => {
             let before = match Uuid::parse_str(&arg("id")) {
