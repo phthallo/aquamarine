@@ -138,10 +138,10 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
       </Show>
       <PendingTasks store={props.store} bulkKey="tasks" where={(t) => !t.parent_id && filterTasks([t], filter(), store().pref("timezone")).length > 0} />
       <Show when={filterActive(filter()) && tasks().length > 0 && shown().length === 0}>
-        <div class="empty no-match" role="status">
-          <span>No tasks match the filters.</span>
-          <Button size="sm" variant="outline" onClick={() => setFilter({ ...EMPTY_FILTER })}>Clear filters</Button>
-        </div>
+        <p class="empty no-match" role="status">
+          No tasks match the filters.
+          <Button variant="link" size="sm" class="h-auto p-0" onClick={() => setFilter({ ...EMPTY_FILTER })}>Clear filters</Button>
+        </p>
       </Show>
       <TaskView
         view={view()}

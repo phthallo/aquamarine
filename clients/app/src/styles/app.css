@@ -1173,7 +1173,8 @@ button.page-row:hover { background: var(--surface-2); }
 .ask-form .search-box { flex: 1; }
 .ask-answer { margin-top: 24px; font-size: 16px; line-height: 1.65; }
 .empty.error { color: var(--danger); }
-.empty.load-failed, .empty.no-match { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--ink-2); }
+.empty.load-failed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--ink-2); }
+.empty.no-match { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; padding: 4px 0; font-size: 13px; }
 
 /* Settings */
 .page.settings { display: block; max-width: 920px; }
