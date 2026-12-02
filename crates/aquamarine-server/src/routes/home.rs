@@ -177,8 +177,8 @@ async fn show(mut b: Browser) -> Response {
       <span>See [[Seed order]] #garden</span>
     </div>
     <div class="home-wrap home-title-text">
-      <h1 id="home-title-h">Your notes and plans, <mark>self-hosted</mark></h1>
-      <p class="home-lead">Notes, tasks, calendar and routines in one open source app, with every page saved as Markdown. Connect an AI model and it can help you plan, or use MCP servers like GitHub and Linear to do the work.</p>
+      <h1 id="home-title-h">Notes, tasks and calendar in one <mark>self-hosted</mark> app</h1>
+      <p class="home-lead">Free and open source, with every page saved as Markdown. Connect an AI model to plan your week or get work done in GitHub and Linear.</p>
       <div class="home-buttons">
         <a class="home-btn home-btn-primary" href="{main_path}">{main_label}{ARROW}</a>
         <a class="home-btn" href="/docs">Docs</a>
@@ -192,8 +192,8 @@ async fn show(mut b: Browser) -> Response {
   <section class="home-ch" id="write" aria-labelledby="write-h">
     <div class="home-wrap home-spread">
       <div class="home-spread-text" data-sc-in data-sc-stagger="60">
-        <h2 id="write-h">Write in Markdown, link with [[brackets]]</h2>
-        <p>Pages have backlinks, embeds and tables. You can publish any page to a public link.</p>
+        <h2 id="write-h">Notes that link to each other</h2>
+        <p>Link pages with [[brackets]] and publish any page to a public link.</p>
       </div>
       <div data-sc-in>{app_page}</div>
     </div>
@@ -203,7 +203,7 @@ async fn show(mut b: Browser) -> Response {
     <div class="home-wrap home-spread home-spread-flip">
       <div class="home-spread-text" data-sc-in data-sc-stagger="60">
         <h2 id="plan-h">Type a task the way you'd say it</h2>
-        <p>Quick add reads the date, time, duration, priority and tags from one line. Autoplan puts your tasks into the free gaps in your work hours.</p>
+        <p>Quick add fills in the date, duration, priority and tags. Autoplan fits your tasks into free time in your work hours.</p>
       </div>
       <div class="home-qa" data-sc-in data-capture>
         <label for="home-qa-input">Try a task</label>
@@ -230,8 +230,8 @@ async fn show(mut b: Browser) -> Response {
     <div data-sc-stage class="home-files-stage">
       <div class="home-wrap home-files-grid">
         <div class="home-files-text">
-          <h2 id="files-h">The same pages on desktop, browser and phone</h2>
-          <p>The desktop app works offline. Every page is also a .md file that Obsidian or any other editor can open.</p>
+          <h2 id="files-h">Use it on desktop, browser or phone</h2>
+          <p>The desktop app works offline. Every page is a .md file you can open in Obsidian.</p>
           <p class="home-files-hint" data-sc-cue="0.62 1 0.08 0">Tick a box on either side.</p>
         </div>
         <figure class="home-sheet" data-sheet>
@@ -271,26 +271,26 @@ async fn show(mut b: Browser) -> Response {
 
   <section class="home-ch" id="build" aria-labelledby="build-h">
     <div class="home-wrap">
-      <h2 id="build-h" data-sc-in>Extensions, MCP and a REST API</h2>
+      <h2 id="build-h" data-sc-in>Make it do what you need</h2>
       <div class="home-build">
         <div class="home-build-row" data-sc-in data-sc-stagger="60">
           <div class="home-build-text">
-            <h3>Write an extension in one JavaScript file</h3>
-            <p>A <code>manifest.json</code> and one script can add commands, sidebar tabs and widgets. Extensions run in a sandbox, and you see the scopes they ask for before you enable them.</p>
+            <h3>Add features with one JavaScript file</h3>
+            <p>Extensions add commands, sidebar tabs and widgets. They run in a sandbox with only the scopes you approve.</p>
           </div>
           {build_ext}
         </div>
         <div class="home-build-row" data-sc-in data-sc-stagger="60">
           <div class="home-build-text">
-            <h3>Connect Claude or any MCP client</h3>
-            <p>Point it at <code>/mcp</code> to read and write notes, tasks and routines. A token gets only the scopes you pick, and the data that extensions store is available as tools too. <a href="/docs/mcp">MCP docs</a></p>
+            <h3>Let Claude read and write your notes</h3>
+            <p>Point any MCP client at <code>/mcp</code>. Each token gets only the scopes you pick. <a href="/docs/mcp">MCP docs</a></p>
           </div>
           {build_mcp}
         </div>
         <div class="home-build-row" data-sc-in data-sc-stagger="60">
           <div class="home-build-text">
             <h3>Script it with the REST API</h3>
-            <p>Every feature in the app has an endpoint. Make a token in Settings to start scripting. <a href="/docs/api">API docs</a></p>
+            <p>Every feature in the app has an endpoint. <a href="/docs/api">API docs</a></p>
           </div>
           {build_api}
         </div>
@@ -301,9 +301,9 @@ async fn show(mut b: Browser) -> Response {
   <section class="home-ch home-ch-alt" id="ask" aria-labelledby="ask-h">
     <div class="home-wrap home-spread">
       <div class="home-spread-text" data-sc-in data-sc-stagger="60">
-        <h2 id="ask-h">Use your own AI model</h2>
-        <p>Connect Anthropic, or run an OpenAI-compatible model like Ollama on your own machine. You accept or skip each change it proposes.</p>
-        <p>It can also use MCP servers that you sign in to with OAuth. You choose which of their tools run without asking.</p>
+        <h2 id="ask-h">An AI that asks before it changes anything</h2>
+        <p>Use Anthropic, or a local model through Ollama or any OpenAI-compatible server. You accept or skip every change.</p>
+        <p>It can work in MCP servers like GitHub and Linear, and you choose which tools run without asking.</p>
       </div>
       <div class="home-ai-stack" data-sc-in data-sc-stagger="80">
       <figure class="home-ai" aria-label="The AI bar: it asks about an invalid date, then proposes adding a person, with Accept and Skip buttons">
@@ -340,7 +340,7 @@ async fn show(mut b: Browser) -> Response {
 
   <section class="home-ch" id="own" aria-labelledby="own-h">
     <div class="home-wrap home-spread">
-      <h2 id="own-h" data-sc-in>Self-hosting</h2>
+      <h2 id="own-h" data-sc-in>Host it yourself</h2>
       <dl class="home-facts" data-sc-in data-sc-stagger="50">
         <div><dt>License</dt><dd>GPL-3.0-or-later</dd></div>
         <div><dt>Runs on</dt><dd>{docker}Docker and {postgres}Postgres</dd></div>
@@ -389,7 +389,7 @@ async fn show(mut b: Browser) -> Response {
         &SitePage {
             title: None,
             description: Some(
-                "Free, GPL-licensed Markdown notes, tasks and calendar that you host yourself.",
+                "Free, open source notes, tasks and calendar that you host yourself, saved as Markdown.",
             ),
             head: &head,
             docs: false,
