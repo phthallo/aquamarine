@@ -5,7 +5,7 @@ import type { Store } from "../store";
 import type { Nav } from "./shell";
 import { attempt } from "../notify";
 import { desktopKeys } from "../platform";
-import { LayoutGrid, Plus, X } from "lucide-solid";
+import { LayoutGrid, Maximize2, Minimize2, Plus, X } from "lucide-solid";
 import { keyLabel } from "./palette";
 import { normalizeLayout, leaves, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
 import { WIDGETS, widgetByKind as builtinByKind, WidgetIcon, widgetTitle as builtinTitle, pickRecord, type View, type WidgetDef } from "./widgets";
@@ -116,6 +116,8 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   // The `widget_placement` preference: the same panes, drawn on the main
   // panel's background so the widgets read as part of it.
   const [inside, setInside] = createSignal(store.pref("widget_placement") === "inside");
+  // The pane shown full screen, if any. Not saved.
+  const [full, setFull] = createSignal<LayoutNode | null>(null);
 
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   function save() {
@@ -343,7 +345,17 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   }
   document.addEventListener("click", onDocumentClick);
 
-  function Tabs() {
+  function FullToggle(props: { node: LayoutNode }) {
+    const on = () => full() === props.node;
+    onCleanup(() => { if (full() === props.node) setFull(null); });
+    return (
+      <IconButton class="full-toggle" label="Full screen" pressed={on()} title={on() ? "Exit full screen (Esc)" : undefined} onClick={() => setFull(on() ? null : props.node)}>
+        {on() ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+      </IconButton>
+    );
+  }
+
+  function Tabs(props: { node: LayoutNode }) {
     const s = useStore(store);
     return (
       <div class="tabs" ref={(head) => listTarget(head, ".tab", acceptsTab, dropOnTabs)}>
@@ -369,6 +381,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         </div>
         <IconButton label="New tab" title={desktopKeys() ? `New tab (${keyLabel("Mod+T")})` : undefined} onClick={() => tools.openTab(store.pref("start_page") || "today")}><Plus size={14} /></IconButton>
         <span class="spacer" />
+        <FullToggle node={props.node} />
         <IconButton label="Widgets" aria-expanded={trayOpen() ? "true" : "false"} onClick={(e) => { e.stopPropagation(); setTrayOpen(!trayOpen()); }}><LayoutGrid size={14} /></IconButton>
         <div class="tray" hidden={!trayOpen()}>
           <Show when={trayOpen()}>
@@ -467,8 +480,8 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     const node = props.node;
     if (node.type === "main") {
       return (
-        <div class="leaf main-leaf" classList={{ "pane-on": shown(node) }}>
-          <Tabs />
+        <div class="leaf main-leaf" classList={{ "pane-on": shown(node), full: full() === node }}>
+          <Tabs node={node} />
           <div class="leaf-body" ref={(body) => { dropBody(node, body); onCleanup(observeTile(body)); }}>{main}</div>
         </div>
       );
@@ -508,7 +521,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     const [size, setSize] = createSignal<TileSize>("full");
     const [head, setHead] = createSignal<HTMLElement>();
     return (
-      <section class={`leaf${leaf.widgets.length > 1 ? " many" : ""}`} classList={{ "pane-on": shown(leaf) }} data-kind={widget().kind} data-route={widget().kind === SCREEN_WIDGET.kind ? widget().route || undefined : undefined}>
+      <section class={`leaf${leaf.widgets.length > 1 ? " many" : ""}`} classList={{ "pane-on": shown(leaf), full: full() === leaf }} data-kind={widget().kind} data-route={widget().kind === SCREEN_WIDGET.kind ? widget().route || undefined : undefined}>
         <header class="leaf-head" ref={(head) => listTarget(head, ".wtab", (p) => accepts(leaf, "center", p, true), (p, at) => drop(leaf, "center", p, at))}>
           <div class="wtabs" role="tablist">
             <For each={leaf.widgets}>{(w, index) => {
@@ -535,6 +548,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
             }}</For>
           </div>
           <div class="leaf-tools" ref={setHead} />
+          <FullToggle node={leaf} />
         </header>
         <div class="leaf-body" ref={(body) => { dropBody(leaf, body); onCleanup(observeTile(body, setSize)); }}>
           <Show when={widget()} keyed>{(w) => {
@@ -622,6 +636,8 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     const tree = createMemo(() => { structure(); return <Node node={layout.root} />; });
     createEffect(() => { structure(); el.classList.toggle("has-toc", leaves(layout).some((n) => n.type === "leaf" && n.widgets.some((w) => w.kind === "toc"))); });
     createEffect(() => el.classList.toggle("narrow", narrow()));
+    // A narrow screen already shows one pane at a time.
+    createEffect(() => { if (narrow()) setFull(null); });
     createEffect(() => el.classList.toggle("inside", inside()));
     return <>{tree()}</>;
   }, el);
@@ -722,6 +738,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       setTick((n) => n + 1);
     },
     shortcut(e) {
+      if (e.key === "Escape" && full()) { e.preventDefault(); setFull(null); return true; }
       if (!desktopKeys()) return false;
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key === "t") { e.preventDefault(); tools.openTab(store.pref("start_page") || "today"); return true; }

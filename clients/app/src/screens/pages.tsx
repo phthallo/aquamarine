@@ -1,5 +1,5 @@
 import { createSignal, createEffect, createMemo, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
-import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, Ellipsis, FileCode, FilePlus, FileText, Folder, FolderPlus, Globe, Link, Maximize2, Minimize2, Pencil, Plus, Rows3, Star, Tag, Underline } from "lucide-solid";
+import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, Ellipsis, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, Link, Minimize2, Pencil, Plus, Rows3, Star, Tag, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
 import { isNote, type Store } from "../store";
@@ -334,7 +334,7 @@ function PageEditor(props: PageViewProps) {
       { label: "Edit mode", glyph: Pencil, aliases: ["write"], run: () => switchTo("edit") },
       { label: "Markdown source", glyph: FileCode, aliases: ["source mode", "raw"], run: () => switchTo("source") }
     ].filter((_, i) => MODES[i] !== mode());
-    modes.push({ label: writing() ? "Leave writing mode" : "Writing mode", glyph: writing() ? Minimize2 : Maximize2, keys: "Mod+Shift+Enter", aliases: ["focus mode", "zen", "distraction free", "full screen"], run: toggleWriting });
+    modes.push({ label: writing() ? "Leave writing mode" : "Writing mode", glyph: writing() ? Minimize2 : Focus, keys: "Mod+Shift+Enter", aliases: ["focus mode", "zen", "distraction free"], run: toggleWriting });
     if (mode() !== "read") modes.push({ label: "Open suggestion at cursor", glyph: Underline, keys: "Alt+Enter", aliases: ["suggestion", "underline"], run: () => openSuggestion?.() });
     const p = serverId() ? page() : undefined;
     if (!p) return modes;
@@ -446,7 +446,7 @@ function PageEditor(props: PageViewProps) {
             </span>
           )}
         </Show>
-        <button type="button" class="writing-toggle" aria-label="Writing mode" title={`Writing mode (${keyLabel("Mod+Shift+Enter")})`} onClick={toggleWriting}><Maximize2 size={14} /></button>
+        <button type="button" class="writing-toggle" aria-label="Writing mode" title={`Writing mode (${keyLabel("Mod+Shift+Enter")})`} onClick={toggleWriting}><Focus size={14} /></button>
         <Segmented
           class="mode"
           label="Mode"
