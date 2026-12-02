@@ -6,7 +6,18 @@ import { attempt, note } from "../../notify";
 import { fmtRelative } from "../../format";
 import { openExternal } from "../../platform";
 import { confirm } from "../confirm";
-import { LoadState, Row, useLoad } from "./row";
+import { Row, SettingsList, useLoad } from "./row";
+
+// The server's connection statuses.
+const STATUS: Record<string, { label: string; tone: string }> = {
+  connected: { label: "Connected", tone: "ok" },
+  error: { label: "Sync failed", tone: "danger" },
+  expired: { label: "Sign-in expired", tone: "warn" }
+};
+
+function ConnectionChip(props: { status: string }) {
+  return <span class={`chip ${STATUS[props.status]?.tone ?? ""}`}>{STATUS[props.status]?.label ?? props.status}</span>;
+}
 
 function useProviders(store: Store) {
   const { value: providers, setValue: setProviders, error, load } = useLoad(() => store.api.connections());
@@ -41,17 +52,13 @@ export function CalendarSources(props: { store: Store; onSynced?: () => void; on
   }
   return (
     <div class="stack">
-      <Show when={providers()} fallback={<LoadState error={error()} retry={load} />}>
-        <Show when={calendars().length} fallback={<div class="muted">This server offers no calendars to connect.</div>}>
-          <For each={calendars()}>{(p) => (
-            <Row label={p.name} hint={p.connection ? status(p) : p.configured ? "Not connected" : "Not set up on this server"}>
-              <Show when={p.connection}>
-                <Button size="sm" variant="outline" onClick={() => sync(p)}>Sync now</Button>
-              </Show>
-            </Row>
-          )}</For>
-        </Show>
-      </Show>
+      <SettingsList items={providers() && calendars()} error={error()} retry={load} empty="This server offers no calendars to connect.">{(p) => (
+        <Row label={p.name} hint={p.connection ? status(p) : p.configured ? "Not connected" : "Not set up on this server"}>
+          <Show when={p.connection}>
+            <Button size="sm" variant="outline" onClick={() => sync(p)}>Sync now</Button>
+          </Show>
+        </Row>
+      )}</SettingsList>
       <div class="muted">Connect or disconnect a calendar under <a href="#/settings/integrations" onClick={() => props.onLeave?.()}>Settings, Integrations</a>.</div>
     </div>
   );
@@ -76,37 +83,41 @@ export function Connections(props: { store: Store }) {
   async function setSetting(p: Provider, key: string, value: string | boolean) {
     await attempt(async () => replace(await props.store.api.updateConnection(p.provider, { [key]: value })));
   }
+  async function sync(p: Provider) {
+    if (await syncNow(props.store, p)) await load();
+  }
   return (
-    <Show when={providers()} fallback={<LoadState error={error()} retry={load} />}>
-      <For each={providers()!}>{(p) => (
-        <>
-          <Row label={p.connection ? `${p.name} (${p.connection.status})` : p.name} hint={p.connection ? status(p) : p.summary}>
-            <div class="row">
-              <Switch fallback={<span class="muted" title="Set the provider credentials on the server">Not set up on this server</span>}>
-                <Match when={p.connection}>
-                  <Button size="sm" variant="outline" onClick={() => syncNow(props.store, p)}>Sync now</Button>
-                  <Button size="sm" variant="destructive" onClick={() => disconnect(p)}>Disconnect</Button>
-                </Match>
-                <Match when={p.configured}>
-                  <Button size="sm" onClick={() => connect(p)}>Connect</Button>
-                </Match>
-              </Switch>
-            </div>
-          </Row>
-          <Show when={p.connection}>
-            <For each={p.settings}>{(spec: ConnectionSetting) => (
-              <Row label={spec.label} for={`${p.provider}-${spec.key}`}>
-                <Show
-                  when={spec.type === "boolean"}
-                  fallback={<input type="text" id={`${p.provider}-${spec.key}`} value={String(p.connection!.settings[spec.key] ?? "")} onChange={(e) => setSetting(p, spec.key, e.currentTarget.value)} />}
-                >
-                  <input type="checkbox" id={`${p.provider}-${spec.key}`} checked={p.connection!.settings[spec.key] === true} onChange={(e) => setSetting(p, spec.key, e.currentTarget.checked)} />
-                </Show>
-              </Row>
-            )}</For>
-          </Show>
-        </>
-      )}</For>
-    </Show>
+    <SettingsList items={providers()} error={error()} retry={load} empty="This server offers no integrations.">{(p) => (
+      <>
+        <Row label={p.name} hint={p.connection ? status(p) : p.summary}>
+          <div class="row">
+            <Switch fallback={<span class="muted" title="Set the provider credentials on the server">Not set up on this server</span>}>
+              <Match when={p.connection}>{(c) => (
+                <>
+                  <ConnectionChip status={c().status} />
+                  <Button size="sm" variant="outline" onClick={() => sync(p)}>Sync now</Button>
+                  <Button size="sm" variant="outline" onClick={() => disconnect(p)}>Disconnect</Button>
+                </>
+              )}</Match>
+              <Match when={p.configured}>
+                <Button size="sm" onClick={() => connect(p)}>Connect</Button>
+              </Match>
+            </Switch>
+          </div>
+        </Row>
+        <Show when={p.connection}>
+          <For each={p.settings}>{(spec: ConnectionSetting) => (
+            <Row label={spec.label} for={`${p.provider}-${spec.key}`}>
+              <Show
+                when={spec.type === "boolean"}
+                fallback={<input type="text" id={`${p.provider}-${spec.key}`} value={String(p.connection!.settings[spec.key] ?? "")} onChange={(e) => setSetting(p, spec.key, e.currentTarget.value)} />}
+              >
+                <input type="checkbox" id={`${p.provider}-${spec.key}`} checked={p.connection!.settings[spec.key] === true} onChange={(e) => setSetting(p, spec.key, e.currentTarget.checked)} />
+              </Show>
+            </Row>
+          )}</For>
+        </Show>
+      </>
+    )}</SettingsList>
   );
 }

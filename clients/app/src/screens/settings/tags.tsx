@@ -1,16 +1,18 @@
-import { For, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { TagUse } from "../../types";
 import { Button } from "~/ui/button";
 import { attempt } from "../../notify";
 import { confirm } from "../confirm";
 import { ColorSwatches } from "../shared_fields";
-import { LoadState, useLoad } from "./row";
+import { removeItem, SettingsList, useLoad } from "./row";
 
 export const TAG_COLORS = ["gray", "blue", "teal", "green", "amber", "rose", "violet"];
 
+const deleteTagAsk = (tag: TagUse) => ({ title: `Delete #${tag.name} from ${tag.uses} ${tag.uses === 1 ? "item" : "items"}?`, action: "Delete" });
+
 export function confirmTagDelete(tag: TagUse) {
-  return confirm(`Delete #${tag.name} from ${tag.uses} ${tag.uses === 1 ? "item" : "items"}?`, { action: "Delete", danger: true });
+  const ask = deleteTagAsk(tag);
+  return confirm(ask.title, { action: ask.action, danger: true });
 }
 
 export function Tags(props: { store: Store }) {
@@ -35,26 +37,20 @@ export function Tags(props: { store: Store }) {
     });
   }
   async function remove(tag: TagUse) {
-    if (!(await confirmTagDelete(tag))) return;
-    if (await attempt(() => props.store.api.deleteTag(tag.id))) {
-      setTags((list) => (list || []).filter((t) => t.id !== tag.id));
-      props.store.setTagColor(tag.name, null);
-    }
+    if (await removeItem(tag, setTags, deleteTagAsk(tag), () => props.store.api.deleteTag(tag.id))) props.store.setTagColor(tag.name, null);
   }
   return (
-    <Show when={tags()} fallback={<LoadState error={error()} retry={load} />}>
-      <For each={tags()!} fallback={<div class="empty">No tags yet. Type #name in a task or page to add one.</div>}>{(tag) => (
-        <div class="row">
-          <div>
-            <input type="text" maxlength={40} value={tag.name} aria-label={`Rename #${tag.name}`} onChange={(e) => rename(tag, e.currentTarget.value)} />
-            <div class="hint">{tag.uses} {tag.uses === 1 ? "use" : "uses"}</div>
-          </div>
-          <div class="row">
-            <ColorSwatches colors={TAG_COLORS} value={tag.color} label={`Colour of #${tag.name}`} onChange={(c) => recolor(tag, c)} />
-            <Button size="sm" variant="destructive" onClick={() => remove(tag)}>Delete</Button>
-          </div>
+    <SettingsList items={tags()} error={error()} retry={load} empty="No tags yet. Type #name in a task or page to add one.">{(tag) => (
+      <div class="row">
+        <div>
+          <input type="text" maxlength={40} value={tag.name} aria-label={`Rename #${tag.name}`} onChange={(e) => rename(tag, e.currentTarget.value)} />
+          <div class="hint">{tag.uses} {tag.uses === 1 ? "use" : "uses"}</div>
         </div>
-      )}</For>
-    </Show>
+        <div class="row">
+          <ColorSwatches colors={TAG_COLORS} value={tag.color} label={`Colour of #${tag.name}`} onChange={(c) => recolor(tag, c)} />
+          <Button size="sm" variant="outline" onClick={() => remove(tag)}>Delete</Button>
+        </div>
+      </div>
+    )}</SettingsList>
   );
 }

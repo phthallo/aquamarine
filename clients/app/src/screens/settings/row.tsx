@@ -1,6 +1,7 @@
-import { createSignal, onMount, Show, type JSX } from "solid-js";
+import { createSignal, onMount, For, Show, type JSX } from "solid-js";
 import { Button } from "~/ui/button";
-import { note } from "../../notify";
+import { attempt, note } from "../../notify";
+import { confirm } from "../confirm";
 
 // A token or secret that is shown once, with a button that copies it.
 export function Secret(props: { value: string }) {
@@ -67,4 +68,28 @@ export function LoadState(props: { error: string | null; retry: () => void }) {
       </Row>
     </Show>
   );
+}
+
+// A section's list: the load state while `items` is null, the `empty` line
+// when it has none, otherwise one entry per item.
+export function SettingsList<T>(props: { items: T[] | null | undefined; error: string | null; retry: () => void; empty: string; children: (item: T) => JSX.Element }) {
+  return (
+    <Show when={props.items} fallback={<LoadState error={props.error} retry={props.retry} />}>
+      {(items) => <For each={items()} fallback={<div class="row empty">{props.empty}</div>}>{(item) => props.children(item)}</For>}
+    </Show>
+  );
+}
+
+// Asks before removing `item`, runs `remove`, and takes the item out of the
+// list once that worked. Resolves true when it was removed.
+export async function removeItem<T extends { id: string }>(
+  item: T,
+  setList: (update: (list: T[] | null) => T[]) => unknown,
+  ask: { title: string; body?: string; action: string },
+  remove: () => Promise<unknown>
+): Promise<boolean> {
+  if (!(await confirm(ask.title, { body: ask.body, action: ask.action, danger: true }))) return false;
+  if (!(await attempt(remove))) return false;
+  setList((list) => (list || []).filter((x) => x.id !== item.id));
+  return true;
 }

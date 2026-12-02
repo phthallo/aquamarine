@@ -4,11 +4,14 @@ import type { PublishingDomain } from "../../types";
 import { Button } from "~/ui/button";
 import { attempt, note } from "../../notify";
 import { fmtRelative } from "../../format";
-import { confirm } from "../confirm";
 import { shortList } from "../takedown";
-import { LoadState, Row, useLoad } from "./row";
+import { removeItem, Row, SettingsList, useLoad } from "./row";
 
-const STATUS = { pending: "Waiting for DNS", verified: "Verified", failed: "Failed" } as const;
+const STATUS = {
+  pending: { label: "Waiting for DNS", tone: "warn" },
+  verified: { label: "Verified", tone: "ok" },
+  failed: { label: "Failed", tone: "danger" }
+} as const;
 
 // Custom domains for published pages. A domain is usable once its TXT
 // record is found; the server keeps checking for a week.
@@ -41,11 +44,10 @@ export function Domains(props: { store: Store }) {
     const body = live.length
       ? `${shortList(live.map((p) => `https://${d.host}${p.path}`))} ${live.length === 1 ? "moves" : "move"} to the main address. Links shared with the old address stop working.`
       : "No published pages use it.";
-    if (!(await confirm(`Remove ${d.host}?`, { body, action: "Remove domain", danger: true }))) return;
-    if (await attempt(async () => {
+    await removeItem(d, setDomains, { title: `Remove ${d.host}?`, body, action: "Remove domain" }, async () => {
       const { moved } = await api().removePublishingDomain(d.id, live.length > 0);
       if (moved.length) await props.store.refresh();
-    })) setDomains(domains().filter((x) => x.id !== d.id));
+    });
   }
 
   const hint = (d: PublishingDomain) => {
@@ -57,16 +59,15 @@ export function Domains(props: { store: Store }) {
   return (
     <div class="group">
       <h2>Custom domains</h2>
-      <Show when={!loaded()}><LoadState error={error()} retry={load} /></Show>
-      <For each={domains()}>{(d) => (
+      <SettingsList items={loaded()} error={error()} retry={load} empty="No custom domains">{(d) => (
         <>
           <Row label={d.host} hint={hint(d)}>
             <div class="row">
-              <span class="domain-status" data-status={d.status}>{STATUS[d.status]}</span>
+              <span class={`chip ${STATUS[d.status].tone}`}>{STATUS[d.status].label}</span>
               <Show when={d.status !== "verified"}>
                 <Button size="sm" variant="outline" disabled={checking() === d.id} onClick={() => check(d)}>{checking() === d.id ? "Checking" : "Check now"}</Button>
               </Show>
-              <Button size="sm" variant="destructive" onClick={() => remove(d)}>Remove</Button>
+              <Button size="sm" variant="outline" onClick={() => remove(d)}>Remove</Button>
             </div>
           </Row>
           <Show when={d.status !== "verified"}>
@@ -82,8 +83,8 @@ export function Domains(props: { store: Store }) {
             </Row>
           </Show>
         </>
-      )}</For>
-      <Row label="Add a domain" for="domain-host" hint="Published pages can then be moved to it from their Publish panel.">
+      )}</SettingsList>
+      <Row label="Add a domain" for="domain-host">
         <form class="row" onSubmit={add}>
           <input type="text" id="domain-host" required value={host()} placeholder="notes.yourdomain.com" spellcheck={false} autocapitalize="off"
             onInput={(e) => setHost(e.currentTarget.value)} />

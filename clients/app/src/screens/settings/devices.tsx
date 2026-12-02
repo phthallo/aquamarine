@@ -6,7 +6,7 @@ import { attempt } from "../../notify";
 import { fmtDate, fmtRelative } from "../../format";
 import { CORE, keysFor } from "../../collection_keys";
 import { confirm } from "../confirm";
-import { LoadState, Row, Secret, useLoad } from "./row";
+import { removeItem, Row, Secret, SettingsList, useLoad } from "./row";
 
 const EXPIRY_DAYS = [7, 30, 90, 365];
 
@@ -79,8 +79,7 @@ export function Devices(props: { store: Store }) {
   async function signOut(d: Device) {
     const keyDevice = keys().identity?.devices.some((x) => x.id === d.id && x.approved);
     const body = keyDevice ? "This device was approved for the account key and may still hold it. To remove its access to encrypted data, revoke it under Account key instead." : undefined;
-    if (!(await confirm(`Sign out ${label(d)}?`, { body, action: "Sign out", danger: true }))) return;
-    if (await attempt(() => api().deleteDevice(d.id))) setDevices(devices().filter((x) => x.id !== d.id));
+    await removeItem(d, setDevices, { title: `Sign out ${label(d)}?`, body, action: "Sign out" }, () => api().deleteDevice(d.id));
   }
 
   // Signs a token that carries keys out and moves every collection it had a
@@ -108,29 +107,28 @@ export function Devices(props: { store: Store }) {
     <div class="group">
       <h2>Devices</h2>
       <Show when={token()}>
-        <Row label="New token" hint="Paste it into the app or MCP client. It is shown once." block>
+        <Row label="New token" hint="It is shown once." block>
           <Secret value={token()!} />
         </Row>
       </Show>
-      <Show when={!list()}><LoadState error={error()} retry={load} /></Show>
-      <For each={apps()}>{(d) => (
+      <SettingsList items={list() && apps()} error={error()} retry={load} empty="No device tokens">{(d) => (
         <Row label={label(d)} hint={meta(d)}>
           <div class="row">
             <Show when={!d.current && d.carries_keys && d.collection_keys?.length && keys().desktop}>
-              <Button size="sm" variant="destructive" onClick={() => revokeAndRekey(d)}>Revoke and re-key</Button>
+              <Button size="sm" variant="outline" onClick={() => revokeAndRekey(d)}>Revoke and re-key</Button>
             </Show>
             <Show when={!d.current}><Button size="sm" variant="outline" onClick={() => signOut(d)}>Sign out</Button></Show>
           </div>
         </Row>
-      )}</For>
-      <Row label="New device token" hint="For another desktop, a phone or the browser extension.">
+      )}</SettingsList>
+      <Row label="New device token">
         <form class="row" onSubmit={add}>
           <input type="text" value={name()} placeholder="Device name" aria-label="Device name" maxLength={60} onInput={(e) => setName(e.currentTarget.value)} />
           <Button size="sm" type="submit">Create</Button>
         </form>
       </Row>
       <Show when={encrypted().length && keys().desktop}>
-        <Row label="New MCP token with keys" hint="Reads only the end-to-end encrypted collections you choose. Sent only in the Authorization header." block>
+        <Row label="New MCP token with keys" hint="Sent only in the Authorization header." block>
           <form class="stack tight" onSubmit={addKeyToken}>
             <input type="text" value={keyName()} placeholder="Client name" aria-label="Client name" maxLength={60} onInput={(e) => setKeyName(e.currentTarget.value)} />
             <For each={encrypted()}>{([ext, c]) => (
