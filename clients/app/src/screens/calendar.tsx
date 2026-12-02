@@ -8,6 +8,8 @@ import { pendingEvent } from "../ai_session";
 import { Decide, ProposalBar, marks } from "./ai_inline";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
+import { Stepper } from "~/ui/stepper";
+import { Segmented } from "~/ui/segmented";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { blockMinutes } from "../store";
 import { attempt } from "../notify";
@@ -393,16 +395,12 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
         <div class="actions">
           <TimezonePicker class="vselect zone" label="Timezone" title="Timezone the calendar is shown in" value={zone()} onChange={pickZone} />
           <Show when={!compact() && fittingModes().length > 1}>
-            <div class="segment" role="group" aria-label="View">
-              <For each={fittingModes()}>{(m) => (
-                <button type="button" aria-pressed={mode() === m} onClick={() => switchMode(m)}>{MODE_LABEL[m]}</button>
-              )}</For>
-            </div>
+            <Segmented label="View" options={fittingModes().map((m) => [m, MODE_LABEL[m]] as const)} value={mode()} onChange={switchMode} />
           </Show>
           <Show when={!compact()}>
-            <Button size="sm" variant="ghost" aria-label={`Previous ${STEP_LABEL[mode()]}`} onClick={() => step(-1)}>‹</Button>
-            <Button size="sm" variant="ghost" onClick={() => setAnchor(today())}>Today</Button>
-            <Button size="sm" variant="ghost" aria-label={`Next ${STEP_LABEL[mode()]}`} onClick={() => step(1)}>›</Button>
+            <Stepper unit={STEP_LABEL[mode()]} onStep={step}>
+              <Button size="sm" variant="ghost" onClick={() => setAnchor(today())}>Today</Button>
+            </Stepper>
           </Show>
           <Show when={!compact()} fallback={
             <DropdownMenu>
@@ -772,10 +770,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
         <input ref={titleInput} id="event-title" type="text" value={title()} placeholder="Add title" onInput={(e) => onTitle(e.currentTarget.value)} autofocus maxlength="300" autocomplete="off" />
       </Field>
       <Show when={!existing}>
-        <div class="segment kind" role="group" aria-label="Kind">
-          <button type="button" aria-pressed="true">Event</button>
-          <button type="button" aria-pressed="false" onClick={asTask}>Task</button>
-        </div>
+        <Segmented class="kind" label="Kind" options={[["event", "Event"], ["task", "Task"]]} value="event" onChange={() => asTask()} />
       </Show>
       <EditorRow icon={<Clock />}>
         <span class="range">

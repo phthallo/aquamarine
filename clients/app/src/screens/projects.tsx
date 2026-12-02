@@ -5,6 +5,7 @@ import type { Store } from "../store";
 import type { Project } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
+import { IconButton } from "~/ui/icon-button";
 import { ColorSwatches, Field, PageLinkField, Picker, knownTags, linkedPage } from "./shared_fields";
 import { attempt } from "../notify";
 import { confirm, unsavedGuard } from "./confirm";
@@ -109,9 +110,9 @@ export function ProjectBar(props: { store: Store; filter: TaskFilter; onFilter: 
       <Show when={active()}>{(p) => (
         <span class="project-tools">
           <Show when={p().page_id}>{(pageId) => (
-            <button type="button" class="icon-btn" title="Open project page" aria-label="Open project page" onClick={() => props.openPage(pageId())}><FileText size={14} /></button>
+            <IconButton label="Open project page" onClick={() => props.openPage(pageId())}><FileText size={14} /></IconButton>
           )}</Show>
-          <button type="button" class="icon-btn" title="Edit project" aria-label="Edit project" onClick={() => projectEditor(props.store, p().id)}><Pencil size={14} /></button>
+          <IconButton label="Edit project" onClick={() => projectEditor(props.store, p().id)}><Pencil size={14} /></IconButton>
         </span>
       )}</Show>
     </div>

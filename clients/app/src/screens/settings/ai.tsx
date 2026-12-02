@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, on as whenChanged, Show, type JSX } from "solid-js";
+import { createEffect, createResource, createSignal, For, on as whenChanged, Show, type JSX } from "solid-js";
 import type { Store } from "../../store";
 import type { AiProvider, AiServer, AiSettings, AiWebSearch } from "../../types";
 import { Button } from "~/ui/button";
@@ -8,7 +8,7 @@ import { confirm } from "../confirm";
 import { keyLabel } from "../palette";
 import { LoadState, Row, useLoad } from "./row";
 import { AiHistory } from "./ai_history";
-import { aiEndpoints, aiEndpointsChanged, endpointsSentence, notesSealed, saveAiSuggestions, saveAutonomy, savedAiHosts, savedAiSuggestions, savedAutonomy, saveSuggestions, suggestionsOn, mistakeChecksOn, saveMistakeChecks } from "../../suggest_setting";
+import { aiEndpoints, aiEndpointsChanged, endpointsSentence, notesSealed, saveAiSuggestions, saveAutonomy, savedAiHosts, savedAiSuggestions, savedAutonomy, saveSuggestions, suggestionsOn, mistakeChecksOn, saveMistakeChecks, suggestionSaves, aiSuggestionsOn } from "../../suggest_setting";
 import { POLICY_KINDS, type Autonomy, type PolicyKind } from "../../suggest_policy";
 import { AI_LAYOUTS, saveAiLayout, savedAiLayout, type AiLayout } from "../../ai_layout";
 
@@ -53,7 +53,7 @@ export function AiSettingsPanel(props: { store: Store }) {
     <Show when={state()} fallback={<div class="group"><LoadState error={error()} retry={load} /></div>}>{(s) => (
       <>
         <div class="group">
-          <Row label="Use AI" hint={`${keyLabel("Mod+J")} opens the AI. ${keyLabel("Mod+Shift+J")} sends the selection with the question.`}>
+          <Row label="Use AI" hint={`${keyLabel("Mod+J")} opens the AI.`}>
             <input type="checkbox" role="switch" aria-label="Use AI" checked={s().ai_enabled} onChange={(e) => toggle(e.currentTarget)} />
           </Row>
           <Row label="Layout" hint={LAYOUT_HINT[savedAiLayout()]}>
@@ -142,9 +142,13 @@ function AiWritingSuggestions(props: { store: Store; enabled: boolean; settings:
 
 function MistakeChecks(props: { store: Store; enabled: boolean }) {
   const [on, setOn] = createSignal(mistakeChecksOn(props.store));
+  // Checks run only while "Check with AI" is on on this device. The source
+  // changes on every save so the resource refetches.
+  const [checking] = createResource(() => props.enabled && suggestionSaves() + 1, () => aiSuggestionsOn(props.store).then((r) => r.on));
+  const usable = () => props.enabled && checking() === true;
   return (
-    <Row label="Point out mistakes" hint={props.enabled ? null : NEEDS_AI}>
-      <input type="checkbox" role="switch" aria-label="Point out mistakes" disabled={!props.enabled} checked={props.enabled && on()} onChange={(e) => { saveMistakeChecks(props.store, e.currentTarget.checked); setOn(e.currentTarget.checked); }} />
+    <Row label="Point out mistakes" hint={!props.enabled ? NEEDS_AI : checking() === false ? "Turn on Check with AI first." : null}>
+      <input type="checkbox" role="switch" aria-label="Point out mistakes" disabled={!usable()} checked={usable() && on()} onChange={(e) => { saveMistakeChecks(props.store, e.currentTarget.checked); setOn(e.currentTarget.checked); }} />
     </Row>
   );
 }

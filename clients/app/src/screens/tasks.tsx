@@ -5,7 +5,8 @@ import type { Store } from "../store";
 import type { Parsed, Task } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
-import { fmtTime, fmtMinutes, fmtDay, isoDate, parseTime } from "../format";
+import { CheckButton } from "~/ui/check-button";
+import { fmtMinutes, fmtDay, isoDate, parseTime } from "../format";
 import { attempt, finishTask } from "../notify";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { PRIORITIES, REPEATS, taskEditor } from "./task_editor";
@@ -67,8 +68,8 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
   };
   return (
     <div class={done() ? "task done" : overdue() ? "task overdue" : "task"} tabIndex={-1} data-task-id={live().id} onClick={() => taskSheet(props.store, live().id)} {...draggable(() => ({ type: "task", task_id: live().id }), () => live().title)}>
-      <Show when={props.showTime}><span class="time">{fmtTime(live().scheduled_at, store().timeFormat)}</span></Show>
-      <button class={done() ? "check-btn on" : "check-btn"} aria-label={done() ? "Reopen" : "Done"} onClick={toggle}>{done() ? "✓" : ""}</button>
+      <Show when={props.showTime}><span class="time">{store().clock(live().scheduled_at)}</span></Show>
+      <CheckButton done={done()} onCheck={toggle} />
       <div class="body">
         <button type="button" class="title open-task">{live().title}</button>
         <Show when={meta().length}>
@@ -79,14 +80,16 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
                 {typeof m === "string" ? m
                   : "tag" in m ? <span class="tag-link" data-tag={m.tag}>#{m.tag}</span>
                   : "due" in m ? <span class="due">{m.due}</span>
-                  : <span class="project-link" data-project={m.id}><span class="dot" style={m.color ? { background: m.color } : undefined} /> {m.name}</span>}
+                  : <span class="project-link" data-project={m.id}><span class={m.color ? `dot c-${m.color}` : "dot"} /> {m.name}</span>}
               </>
             )}</For>
           </div>
         </Show>
         <TaskChanges store={props.store} task={live()} />
       </div>
-      <Show when={(live().priority || 0) >= 2}><span class="flag" role="img" aria-label="High priority" title="High priority">!</span></Show>
+      <Show when={(live().priority || 0) >= 2}>
+        <span class="flag" role="img" aria-label={live().priority === 3 ? "High priority" : "Medium priority"} title={live().priority === 3 ? "High priority" : "Medium priority"}>{"!".repeat(live().priority! - 1)}</span>
+      </Show>
     </div>
   );
 }
@@ -111,7 +114,7 @@ function describeCapture(store: Store, parsed: Parsed, line: string) {
   const today = todayDate(store);
   const parts: string[] = [];
   const at = parseTime(parsed.scheduled_at);
-  if (at) parts.push(`${fmtDay(isoDate(at), today)} ${fmtTime(parsed.scheduled_at, store.timeFormat)}`);
+  if (at) parts.push(`${fmtDay(isoDate(at), today)} ${store.clock(parsed.scheduled_at)}`);
   if (parsed.due_on) parts.push(`due ${fmtDay(parsed.due_on, today)}`);
   if (parsed.duration_minutes) parts.push(fmtMinutes(parsed.duration_minutes));
   if (parsed.recurrence) parts.push(REPEATS.find(([value]) => value === parsed.recurrence)?.[1] || parsed.recurrence);

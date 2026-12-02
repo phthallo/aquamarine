@@ -1,6 +1,9 @@
 import { For, Show, type JSX } from "solid-js";
 import type { Task, Project } from "../types";
 import { fmtTime } from "../format";
+import { Button } from "~/ui/button";
+import { Stepper } from "~/ui/stepper";
+import { CheckButton } from "~/ui/check-button";
 import { dayOf, instant, validTimezone, wallClock } from "../zone";
 
 // Task views. Every view turns the same task records (the API's JSON shape)
@@ -161,7 +164,7 @@ function planner(tasks: Task[], ctx: Ctx) {
   const range = `${dayLabel(days[0], ctx.today)} to ${dayLabel(days[6], ctx.today)}`;
   return (
     <>
-      {nav(ctx, range, addDays(ctx.anchor, -7), addDays(ctx.anchor, 7))}
+      {nav(ctx, "week", range, addDays(ctx.anchor, -7), addDays(ctx.anchor, 7))}
       {board(days.map((day) => {
         const cards = sortByDay(tasks.filter((t) => taskDay(t, ctx.tz) === day), ctx.tz);
         const head = <span class={day === ctx.today ? "today" : ""}>{DAYS[parseYmd(day).getDay()]} <b>{parseYmd(day).getDate()}</b></span>;
@@ -240,7 +243,7 @@ function calendar(tasks: Task[], ctx: Ctx) {
   }
   return (
     <>
-      {nav(ctx, `${MONTHS_LONG[d.getMonth()]} ${d.getFullYear()}`, prev, next)}
+      {nav(ctx, "month", `${MONTHS_LONG[d.getMonth()]} ${d.getFullYear()}`, prev, next)}
       <div class="vcal">
         {Array.from({ length: 7 }, (_, i) => <div class="vcal-head">{DAYS[(startDow + i) % 7]}</div>)}
         {cells.map((day) => (
@@ -301,13 +304,13 @@ function addOnEmptySpace(ctx: Ctx, add: () => Patch) {
   };
 }
 
-function nav(ctx: Ctx, label: string, back: string, forward: string) {
+function nav(ctx: Ctx, unit: string, label: string, back: string, forward: string) {
   const go = (to: string) => ctx.onNavigate?.(to);
   return (
     <div class="vnav">
-      <button class="btn-quiet" type="button" aria-label="Back" onClick={() => go(back)}>‹</button>
-      <button class="btn-quiet" type="button" onClick={() => go(ctx.today)}>Today</button>
-      <button class="btn-quiet" type="button" aria-label="Forward" onClick={() => go(forward)}>›</button>
+      <Stepper unit={unit} onStep={(d) => go(d < 0 ? back : forward)}>
+        <Button size="sm" variant="ghost" onClick={() => go(ctx.today)}>Today</Button>
+      </Stepper>
       <span class="range">{label}</span>
     </div>
   );
@@ -351,7 +354,7 @@ function card(task: Task, ctx: Ctx, { showDay = true, compact = false }: CardOpt
       } : undefined}
       onDragEnd={movable ? (e) => { dragged = null; e.currentTarget.classList.remove("dragging"); } : undefined}
     >
-      <button type="button" class={done ? "check-btn on" : "check-btn"} aria-label={done ? "Reopen" : "Done"} onClick={(e) => { e.stopPropagation(); ctx.onToggle?.(task); }}>{done ? "✓" : ""}</button>
+      <CheckButton done={done} onCheck={(e) => { e.stopPropagation(); ctx.onToggle?.(task); }} />
       <div class="vbody">
         <button type="button" class="vtitle open-task">
           {task.title}

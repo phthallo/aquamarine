@@ -305,7 +305,7 @@ export function Onboarding(props: { store: Store }) {
           </Match>
           <Match when={step() === "look"}>
             <div class="stack">
-              {field(MODE, () => store().preferences.theme, pickScheme)}
+              {field(MODE, scheme, pickScheme)}
               <For each={[{ label: "Colours", style: false }, { label: "Styles", style: true }]}>{(g) => (
                 <div class="field">
                   <span class="label">{g.label}</span>

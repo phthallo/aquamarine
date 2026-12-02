@@ -8,6 +8,7 @@ import type { Page, Routine } from "../types";
 import { TaskRow } from "./tasks";
 import { NoteProposal, PendingTasks } from "./ai_inline";
 import { Button } from "~/ui/button";
+import { Segmented } from "~/ui/segmented";
 import { attempt, note, undoNote } from "../notify";
 import { LoadState } from "./load_state";
 import { fmtDate, fmtFullDate, fmtRelative, isoDate } from "../format";
@@ -447,11 +448,14 @@ function PageEditor(props: PageViewProps) {
           )}
         </Show>
         <button type="button" class="writing-toggle" aria-label="Writing mode" title={`Writing mode (${keyLabel("Mod+Shift+Enter")})`} onClick={toggleWriting}><Maximize2 size={14} /></button>
-        <span class="mode">
-          <button aria-pressed={mode() === "read"} aria-label="Read" title={`Read (${keyLabel("Mod+E")} cycles)`} onClick={() => switchTo("read")}><BookOpen size={14} /></button>
-          <button aria-pressed={mode() === "edit"} aria-label="Edit" title="Edit" onClick={() => switchTo("edit")}><Pencil size={14} /></button>
-          <button aria-pressed={mode() === "source"} aria-label="Source" title="Markdown source" onClick={() => switchTo("source")}><FileCode size={14} /></button>
-        </span>
+        <Segmented
+          class="mode"
+          label="Mode"
+          title={`${keyLabel("Mod+E")} cycles`}
+          options={[["read", <BookOpen size={14} />, "Read"], ["edit", <Pencil size={14} />, "Edit"], ["source", <FileCode size={14} />, "Source"]]}
+          value={mode()}
+          onChange={switchTo}
+        />
       </div>
       <Show when={page()?.locked}>
         <div class="empty">This note is end-to-end encrypted and this device has no key for it. Approve this device under Settings, Account key.</div>
@@ -489,9 +493,9 @@ function PageEditor(props: PageViewProps) {
       </Show></Show>
       <Show when={page()}>{(p) => <LinkedRecords store={props.store} nav={props.nav} pageId={p().id} />}</Show>
       <footer class="doc-status">
-        <span>{wordCount(body())} words</span>
-        <span>{body().length} characters</span>
-        <span>{backlinks().length} backlinks</span>
+        <span>{wordCount(body())} {wordCount(body()) === 1 ? "word" : "words"}</span>
+        <span>{body().length} {body().length === 1 ? "character" : "characters"}</span>
+        <Show when={backlinks().length}>{(n) => <span>{n()} {n() === 1 ? "backlink" : "backlinks"}</span>}</Show>
       </footer>
     </Show>
   );
@@ -685,7 +689,7 @@ function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: 
           }}</For>
         </dl>
       </Show>
-      <Show when={props.body.trim()} fallback={<div class="empty-body" onClick={props.onEdit}>Empty page. Click to write.</div>}>
+      <Show when={props.body.trim()} fallback={<button type="button" class="empty-body" onClick={props.onEdit}>Empty note. Click to write.</button>}>
         <div class="prose" innerHTML={html()} onClick={click} ref={prose} />
       </Show>
       <Show when={heads().length > 1}>

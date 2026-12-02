@@ -12,6 +12,7 @@ import { ProposalBar } from "./ai_inline";
 import { effectiveAiLayout, savedAiLayout } from "../ai_layout";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
+import { IconButton } from "~/ui/icon-button";
 import { Logo } from "~/ui/logo";
 import { fmtRelative } from "../format";
 import { attempt, note } from "../notify";
@@ -498,10 +499,10 @@ export function Shell(props: { store: Store }) {
         <SidebarNav store={s} items={navItems()} route={route()} go={nav.go} openTab={openLink} />
         <div class="tree-head">
           Notes
-          <button class="icon-btn" onClick={() => nav.daily()} title="Daily note" aria-label="Daily note"><NotebookPen size={13} /></button>
-          <button class="icon-btn" onClick={() => tree?.create("section")} title="New section" aria-label="New section"><Rows3 size={13} /></button>
-          <button class="icon-btn" onClick={() => tree?.create("folder")} title="New folder" aria-label="New folder"><FolderPlus size={13} /></button>
-          <button class="icon-btn" onClick={() => nav.newPage()} title="New page" aria-label="New page"><Plus size={14} /></button>
+          <IconButton label="Daily note" onClick={() => nav.daily()}><NotebookPen size={13} /></IconButton>
+          <IconButton label="New section" onClick={() => tree?.create("section")}><Rows3 size={13} /></IconButton>
+          <IconButton label="New folder" onClick={() => tree?.create("folder")}><FolderPlus size={13} /></IconButton>
+          <IconButton label="New note" onClick={() => nav.newPage()}><Plus size={14} /></IconButton>
         </div>
         <div class="tree">
           <PageTree store={s} nav={nav} active={activePage()} register={(h) => (tree = h)} />

@@ -141,7 +141,7 @@ function TaskFields(props: { store: Store; action: AiAction; saving: Saving }) {
           />
         </Show>
       }>
-        {(at) => <span class="ai-due">{fmtDay(isoDate(parseTime(at())!), todayDate(store()))} {fmtTime(at(), store().timeFormat)}</span>}
+        {(at) => <span class="ai-due">{fmtDay(isoDate(parseTime(at())!), todayDate(store()))} {store().clock(at())}</span>}
       </Show>
     </>
   );
@@ -295,13 +295,13 @@ type QuestionBlock = Extract<AiBlock, { type: "question" }>;
 const RECORD_ICONS = { task: SquareCheckBig, event: CalendarDays, note: FileText };
 
 // When a record is: "tomorrow 09:00", or a due date's day.
-function whenOf(item: AiRecordItem, today: string, timeFormat?: string) {
+function whenOf(item: AiRecordItem, today: string, timeFormat?: string, tz?: string) {
   if (!item.when) return "";
   if (/^\d{4}-\d{2}-\d{2}$/.test(item.when)) return fmtDay(item.when, today);
   const at = parseTime(item.when);
   if (!at) return "";
   const day = fmtDay(isoDate(at), today);
-  return item.all_day ? day : `${day} ${fmtTime(item.when, timeFormat)}`;
+  return item.all_day ? day : `${day} ${fmtTime(item.when, timeFormat, tz)}`;
 }
 
 // Records the assistant looked up, under a heading such as "Next week".
@@ -331,7 +331,7 @@ function Records(props: { store: Store; nav: Navigate; block: RecordsBlock }) {
                 <button type="button" class="ai-ref" classList={{ done: done() }} data-ref={`${item.kind === "note" ? "page" : item.kind}:${item.id}`} onClick={() => open(item)}>
                   <Icon size={14} class="ref-icon" aria-hidden="true" />
                   <span class="t">{titleOf(item)}</span>
-                  <Show when={whenOf(item, todayDate(store()), store().timeFormat)}>{(when) => <span class="when">{when()}</span>}</Show>
+                  <Show when={whenOf(item, todayDate(store()), store().timeFormat, store().timezone)}>{(when) => <span class="when">{when()}</span>}</Show>
                 </button>
               </li>
             );

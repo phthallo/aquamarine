@@ -6,7 +6,7 @@ import { PUBLICATION_DISPLAY, type Page, type Publication, type PublicationCheck
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Button } from "~/ui/button";
 import { attempt, note } from "../notify";
-import { fmtFullDate, fmtRelative, fmtTime } from "../format";
+import { fmtFullDate, fmtRelative } from "../format";
 import { ApiError } from "../api";
 import { confirm } from "./confirm";
 import { LoadState } from "./load_state";
@@ -27,18 +27,19 @@ const REASONS: Record<string, string> = {
 
 const EXPIRY = [["", "Never"], ["1", "1 day"], ["7", "7 days"], ["30", "30 days"]] as const;
 
-type State = "none" | "live" | "stale" | "expired" | "down";
+type State = "none" | "live" | "stale" | "expired" | "down" | "loading";
 
-function stateOf(page: Page, full: Publication | undefined): State {
+function stateOf(page: Page, full: Publication | undefined, loading: boolean): State {
   const summary = page.publication;
   if (!summary) return "none";
   if (summary.live) return summary.stale ? "stale" : "live";
+  if (loading) return "loading";
   if (full?.taken_down_at) return full.takedown_reason === "unpublished" ? "none" : "down";
   return full?.expires_at ? "expired" : "down";
 }
 
 const STATE_LABELS: Record<State, string> = {
-  none: "Not published", live: "Published", stale: "Changes not published", expired: "Expired", down: "Taken down"
+  none: "Not published", live: "Published", stale: "Changes not published", expired: "Expired", down: "Taken down", loading: "Loading"
 };
 
 // Asks first when published pages link here, since those links go grey.
@@ -94,7 +95,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
     try { return (await props.store.publicationCheck(pageId)).items; } catch (e) { return failed(e); }
   });
   const reload = () => { setLoadError(null); refetch(); recheck(); };
-  const state = () => stateOf(props.page, full());
+  const state = () => stateOf(props.page, full(), full.loading);
   const published = () => state() === "live" || state() === "stale";
 
   // Before the first publish the settings wait here and go with it; once
@@ -194,7 +195,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
         )}
       </Show>
 
-      <Show when={state() !== "live" && (check() || []).length}>
+      <Show when={(check() || []).length}>
         <div class="publish-check" role="status">
           <p>Check before publishing:</p>
           <ul>
@@ -261,7 +262,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
         <label for="publish-expiry">Expires</label>
         <select id="publish-expiry" onChange={(e) => change({ expires_at: expiryFrom(e.currentTarget.value) })}>
           <Show when={expiresAt()}>
-            <option value="keep" selected disabled>{fmtFullDate(new Date(expiresAt()))}, {fmtTime(expiresAt(), props.store.timeFormat)}</option>
+            <option value="keep" selected disabled>{fmtFullDate(new Date(expiresAt()))}, {props.store.clock(expiresAt())}</option>
           </Show>
           <For each={EXPIRY}>{([days, label]) => <option value={days} selected={!expiresAt() && days === ""}>{label}</option>}</For>
         </select>
@@ -271,8 +272,8 @@ function PublishPanel(props: { store: Store; page: Page }) {
         <Show when={published()}>
           <Button size="sm" variant="ghost" disabled={busy()} onClick={unpublish}>Unpublish</Button>
         </Show>
-        <Button size="sm" variant={state() === "live" ? "outline" : "default"} disabled={busy() || check.loading} onClick={publish}>
-          {state() === "live" ? "Republish" : blocking().length ? "Publish anyway" : state() === "none" ? "Publish" : "Republish"}
+        <Button size="sm" variant={state() === "live" ? "outline" : "default"} disabled={busy() || check.loading || full.loading} onClick={publish}>
+          {blocking().length ? "Publish anyway" : state() === "none" ? "Publish" : "Republish"}
         </Button>
       </div>
      </Show>

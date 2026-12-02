@@ -1,9 +1,9 @@
 import { Api, ApiError, secureAddress, type SignInResult } from "./api";
 import type { Account, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, JournalSource, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
 import type { AutoplanPlacement, ImportResult, OnboardingStep, OnboardingUpdate, PagePublication, Publication, PublicationSettings } from "./types";
-import { isoDate, setDateFormat } from "./format";
+import { fmtTime, isoDate, setDateFormat } from "./format";
 import { addDays } from "./calendar";
-import { dayOf } from "./zone";
+import { dayOf, validTimezone } from "./zone";
 import { CORE, forgetKeys, keysFor, loadedKeys } from "./collection_keys";
 import { forgetLinkIndex } from "./link_index";
 import { EVENT_FIELDS, PAGE_FIELDS, Sealing } from "./sealing";
@@ -246,6 +246,8 @@ export class Store extends EventTarget {
   get preferences(): Record<string, unknown> { return { ...PREFS, ...(this.me?.account?.preferences || {}) }; }
   pref(key: string) { return String(this.preferences[key] ?? PREFS[key] ?? ""); }
   get timeFormat() { return this.pref("time_format"); }
+  get timezone() { return validTimezone(this.pref("timezone")); }
+  clock(at: string | null | undefined) { return fmtTime(at, this.timeFormat, this.timezone); }
   get workspaceName() { return this.me?.account?.name || ""; }
   get userName() { return this.me?.user?.name || ""; }
   // Writes not yet taken by the server.

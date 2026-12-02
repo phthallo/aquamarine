@@ -17,6 +17,7 @@ import { SCREEN_WIDGET } from "./screen_widget";
 import { ROUTE_NAMES } from "./routes";
 import { currentRoute } from "../merged_routes";
 import { observeTile, type TileSize } from "~/ui/responsive";
+import { IconButton } from "~/ui/icon-button";
 
 // Lucide "puzzle", for every extension widget in the tray.
 const PUZZLE = "M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z";
@@ -366,9 +367,9 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
             </ExtensionMenu>
           )}</For>
         </div>
-        <button class="icon-btn" aria-label="New tab" title={desktopKeys() ? `New tab (${keyLabel("Mod+T")})` : "New tab"} onClick={() => tools.openTab(store.pref("start_page") || "today")}><Plus size={14} /></button>
+        <IconButton label="New tab" title={desktopKeys() ? `New tab (${keyLabel("Mod+T")})` : undefined} onClick={() => tools.openTab(store.pref("start_page") || "today")}><Plus size={14} /></IconButton>
         <span class="spacer" />
-        <button class="icon-btn" aria-label="Widgets" title="Widgets" aria-expanded={trayOpen() ? "true" : "false"} onClick={(e) => { e.stopPropagation(); setTrayOpen(!trayOpen()); }}><LayoutGrid size={14} /></button>
+        <IconButton label="Widgets" aria-expanded={trayOpen() ? "true" : "false"} onClick={(e) => { e.stopPropagation(); setTrayOpen(!trayOpen()); }}><LayoutGrid size={14} /></IconButton>
         <div class="tray" hidden={!trayOpen()}>
           <Show when={trayOpen()}>
             <For each={[...WIDGETS, ...extensionDefs()]}>{(def) => (

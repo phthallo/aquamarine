@@ -95,7 +95,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
         <input
           type="search"
           class="search-box"
-          placeholder="Search, or ask a question"
+          placeholder="Search"
           aria-label="Search"
           autocomplete="off"
           maxlength="1000"

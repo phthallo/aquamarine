@@ -4,7 +4,7 @@ import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiAction, Task } from "../types";
 import { extensionOf, groupLabel, itemLabel, pendingTask, targetOf, type Verb } from "../ai_session";
-import { fmtDay, fmtMinutes, fmtTime, isoDate, parseTime } from "../format";
+import { fmtDay, fmtMinutes, isoDate, parseTime } from "../format";
 import { PRIORITIES } from "./task_editor";
 import { todayDate } from "./tasks";
 import { compose, diffText, hunks, type Part } from "../text_diff";
@@ -172,7 +172,7 @@ function taskMeta(store: Store, task: Task, showTime?: boolean) {
   const out: string[] = [];
   if (task.scheduled_at && !showTime) {
     const at = parseTime(task.scheduled_at);
-    if (at) out.push(`${fmtDay(isoDate(at), today)} ${fmtTime(task.scheduled_at, store.timeFormat)}`);
+    if (at) out.push(`${fmtDay(isoDate(at), today)} ${store.clock(task.scheduled_at)}`);
   }
   if (task.due_on) out.push(`due ${fmtDay(task.due_on, today)}`);
   if (task.duration_minutes) out.push(fmtMinutes(task.duration_minutes));
@@ -188,7 +188,7 @@ export function PendingTaskRow(props: { store: Store; action: AiAction; showTime
   const task = () => pendingTask(props.action);
   return (
     <div class="task ai-pending" {...marks(props.action)} aria-label={`Proposed task: ${task().title}`}>
-      <Show when={props.showTime}><span class="time">{fmtTime(task().scheduled_at, store().timeFormat)}</span></Show>
+      <Show when={props.showTime}><span class="time">{store().clock(task().scheduled_at)}</span></Show>
       <span class="check-btn ai-ghost" aria-hidden="true" />
       <div class="body">
         <span class="title">{task().title}</span>
@@ -232,7 +232,7 @@ function fieldChange(store: Store, task: Task, key: string, next: unknown): { la
     if (value == null || value === "" || (Array.isArray(value) && !value.length)) return "none";
     switch (key) {
       case "due_on": return fmtDay(String(value), today);
-      case "scheduled_at": { const at = parseTime(String(value)); return at ? `${fmtDay(isoDate(at), today)} ${fmtTime(String(value), store.timeFormat)}` : String(value); }
+      case "scheduled_at": { const at = parseTime(String(value)); return at ? `${fmtDay(isoDate(at), today)} ${store.clock(String(value))}` : String(value); }
       case "duration_minutes": return fmtMinutes(Number(value)) || "none";
       case "priority": return PRIORITIES[Number(value)]?.[1] || String(value);
       case "project_id": return store.projects.get(String(value))?.name || "a project";

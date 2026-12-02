@@ -6,6 +6,7 @@ import type { Nav, Screen } from "./shell";
 import type { Routine, RoutineAttrs, RoutineStep, RoutineStepAttrs } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
+import { Progress } from "~/ui/progress";
 import { FileText, Plus } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { ColorSwatches, Field, NEW_PAGE, PageLinkField, linkedPage } from "./shared_fields";
@@ -43,7 +44,7 @@ export function Routines(props: { store: Store; nav: Pick<Nav, "routine"> }) {
   const meta = (r: Routine) => [
     `${(r.steps || []).length} ${(r.steps || []).length === 1 ? "step" : "steps"}`,
     r.predicted_seconds ? fmtSecondsShort(r.predicted_seconds) : "",
-    r.predicted_seconds ? fmtDoneAround(r.predicted_seconds, now(), store().timeFormat) : ""
+    r.predicted_seconds ? fmtDoneAround(r.predicted_seconds, now(), store().timeFormat, store().timezone) : ""
   ].filter(Boolean).join(" · ");
   return (
     <>
@@ -341,7 +342,7 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go" | "page" |
               <div class="step-icon">{r().icon || "◷"}</div>
               <div class="step-name">{r().name}</div>
               <Show when={checked()}>
-                <Show when={r().predicted_seconds}><div class="pace">About {fmtSecondsShort(r().predicted_seconds!)} · {fmtDoneAround(r().predicted_seconds!, now(), store().timeFormat)}</div></Show>
+                <Show when={r().predicted_seconds}><div class="pace">About {fmtSecondsShort(r().predicted_seconds!)} · {fmtDoneAround(r().predicted_seconds!, now(), store().timeFormat, store().timezone)}</div></Show>
                 <div class="controls">
                   <Button size="lg" onClick={start} disabled={busy() || !(r().steps || []).length}>Start</Button>
                 </div>
@@ -376,7 +377,7 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go" | "page" |
                 )}</Show>
                 <div class={timing()!.over ? "clock over" : "clock"}>{timing()!.clockText}</div>
                 <div class="pace">{timing()!.paceText}</div>
-                <div class="bar-track"><div class={timing()!.over ? "bar-fill over" : "bar-fill"} style={{ width: `${timing()!.fill}%` }} /></div>
+                <Progress label="Step time used" value={Math.round(timing()!.fill)} max={100} over={timing()!.over} />
                 <div class="controls">
                   <Button size="lg" onClick={() => act(() => props.store.api.advanceRun(props.id, current().id, "done"))} disabled={busy()}>Done</Button>
                   <Button variant="outline" onClick={() => act(() => props.store.api.advanceRun(props.id, current().id, "skipped"))} disabled={busy()}>Skip</Button>

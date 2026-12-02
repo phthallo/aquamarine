@@ -10,6 +10,7 @@ import { useStore, mountScreen } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "../screens/shell";
 import { hostFor, type ViewToast } from "./host";
+import { extensionSettingsRoute } from "./menu";
 import { openExtensionUrl } from "./open_url";
 import { confirm } from "../screens/confirm";
 import { inAi } from "../keys";
@@ -166,7 +167,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   return (
     <div ref={body} class="ext-view-body" aria-busy={busy() ? "true" : undefined}>
       <Show when={error()}><div class="ext-error" role="alert">{error()}</div></Show>
-      <Show when={entry()} fallback={<p class="empty">This tab's extension is not running. Turn it on in Settings → Extensions.</p>}>
+      <Show when={entry()} fallback={<p class="empty">This tab's extension is off. <a href={`#/${extensionSettingsRoute(props.extensionId)}`}>Turn it on</a></p>}>
         <ExtensionProposals store={props.store} extensionId={props.extensionId} />
         <Show when={html() === null}><p class="empty">Loading</p></Show>
         <div ref={(el) => { slot = el; if (frame && frame.el.parentElement !== el) el.append(frame.el); }} class="ext-frame-slot" />

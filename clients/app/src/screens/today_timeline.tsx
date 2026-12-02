@@ -19,6 +19,8 @@ import { Button } from "../ui/button";
 import { Composer } from "../ui/composer";
 import { OverflowMenu, type Action } from "../ui/overflow-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
+import { Progress } from "../ui/progress";
+import { Stepper } from "../ui/stepper";
 import { journalEntries, journalEntry, entryAnchor, withJournalEntry } from "../journal";
 import { buildTimeline, endOfWeek, pastDay, questions, type Question, type Row } from "../today_timeline";
 
@@ -64,10 +66,7 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
   return (
     <>
       <header class="tl-head">
-        <span class="day-nav">
-          <button type="button" class="icon-btn" aria-label="Previous day" onClick={() => setOffset(offset() - 1)}><ChevronLeft size={18} /></button>
-          <button type="button" class="icon-btn" aria-label="Next day" onClick={() => setOffset(offset() + 1)}><ChevronRight size={18} /></button>
-        </span>
+        <Stepper class="day-nav" unit="day" onStep={(d) => setOffset(offset() + d)} />
         <h1>{title()}</h1><span class="sub">{fmtDate(noon(date()))}</span>
         <Show when={!isToday()}><Button variant="link" size="sm" class="h-auto p-0" onClick={() => setOffset(0)}>Back to today</Button></Show>
         <Show when={isToday() && store().today}>{(d) => <QuestionChip store={props.store} overdue={d().overdue || []} dismissed={dismissed()} dismiss={(id) => setDismissed(new Set([...dismissed(), id]))} />}</Show>
@@ -229,14 +228,13 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
     if (await attempt(() => props.store.startFocus(id))) props.nav.go("focus");
   }
   const tf = () => store().timeFormat;
-  const percent = () => (progress().total ? Math.round((progress().done / progress().total) * 100) : 0);
   const left = () => timeline().left;
 
   return (
     <>
       <Show when={progress().total}>
-        <div class="tl-progress" role="progressbar" aria-label="Tasks done today" aria-valuemin={0} aria-valuemax={progress().total} aria-valuenow={progress().done}>
-          <span class="track"><span style={{ width: `${percent()}%` }} /></span>
+        <div class="tl-progress">
+          <Progress label="Tasks done today" value={progress().done} max={progress().total} tone="ok" />
           {progress().done} of {progress().total} done
         </div>
       </Show>
@@ -432,8 +430,8 @@ function OtherDay(props: { store: Store; nav: Nav; date: string; past: boolean }
   return (
     <>
       <Show when={props.past && total()}>
-        <div class="tl-progress" role="progressbar" aria-label="Tasks done that day" aria-valuemin={0} aria-valuemax={total()} aria-valuenow={done()}>
-          <span class="track"><span style={{ width: `${Math.round((done() / total()) * 100)}%` }} /></span>
+        <div class="tl-progress">
+          <Progress label="Tasks done that day" value={done()} max={total()} tone="ok" />
           {done()} of {total()} done
         </div>
       </Show>
