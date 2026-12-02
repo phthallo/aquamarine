@@ -1,10 +1,10 @@
-import { For, Show, children, createMemo, createSignal, type JSX } from "solid-js";
-import { X } from "lucide-solid";
+import { For, Show, children, createMemo, type JSX } from "solid-js";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Page } from "../types";
 import { tagChipClass } from "../views/task_views";
-import { floatList } from "./float_list";
+import { Button } from "~/ui/button";
+import { ChipCombobox } from "~/ui/chip-combobox";
 
 // A labelled control. The id ties the label to the input. With an icon the
 // label shows the icon and keeps its text for screen readers.
@@ -55,7 +55,7 @@ export function TagsField(props: SharedFieldProps & { store: Store }) {
   const id = () => `${props.prefix}-tags`;
   return (
     <Field id={id()} label="Tags" icon={props.icon}>
-      <Picker id={id()} placeholder={props.placeholder} fit={compact(props)} multiple hash chipClass={(tag) => tagChipClass(store().tagColors[tag])} options={knownTags(store())} value={splitTags(props.value)} onChange={(tags) => props.onInput(tags.join(", "))} />
+      <ChipCombobox id={id()} placeholder={props.placeholder} fit={compact(props)} multiple hash chip={(tag) => ({ label: tag, class: tagChipClass(store().tagColors[tag]) })} options={knownTags(store())} value={splitTags(props.value)} onChange={(tags) => props.onInput(tags.join(", "))} />
     </Field>
   );
 }
@@ -65,7 +65,7 @@ export function CategoryField(props: SharedFieldProps & { store: Store }) {
   const id = () => `${props.prefix}-category`;
   return (
     <Field id={id()} label="Category" icon={props.icon}>
-      <Picker id={id()} placeholder={props.placeholder} fit={compact(props)} options={knownCategories(store())} value={props.value ? [props.value] : []} onChange={(values) => props.onInput(values[0] || "")} />
+      <ChipCombobox id={id()} placeholder={props.placeholder} fit={compact(props)} options={knownCategories(store())} value={props.value ? [props.value] : []} onChange={(values) => props.onInput(values[0] || "")} />
     </Field>
   );
 }
@@ -77,7 +77,7 @@ export function LocationField(props: SharedFieldProps & { store: Store; seen?: s
   const id = () => `${props.prefix}-location`;
   return (
     <Field id={id()} label="Location">
-      <Picker id={id()} placeholder={props.placeholder} options={knownLocations(store(), props.seen)} value={props.value ? [props.value] : []} onChange={(values) => props.onInput(values[0] || "")} />
+      <ChipCombobox id={id()} placeholder={props.placeholder} options={knownLocations(store(), props.seen)} value={props.value ? [props.value] : []} onChange={(values) => props.onInput(values[0] || "")} />
     </Field>
   );
 }
@@ -146,131 +146,7 @@ export function DateField(props: SharedFieldProps & { label?: string; shown?: st
   );
 }
 
-// A text input that lists the known values under it as the person types,
-// with the typed text offered as a new value when it matches none. With
-// `multiple` the chosen values become chips in front of the input and a
-// comma or Enter commits what was typed; without it the input holds the one
-// value and typing edits it directly. `hash` drops a leading # from what is
-// typed, for values that are tags. `fit` sizes the input to its text.
-export function Picker(props: { id: string; placeholder?: string; options: string[]; value: string[]; multiple?: boolean; hash?: boolean; fit?: boolean; chipClass?: (value: string) => string; onChange: (values: string[]) => void }) {
-  // What is typed in multiple mode; in single mode the value itself is the text.
-  const [text, setText] = createSignal("");
-  const [open, setOpen] = createSignal(false);
-  const [active, setActive] = createSignal(0);
-  let input!: HTMLInputElement;
-
-  const clean = (s: string) => (props.hash ? s.trim().replace(/^#/, "") : s.trim());
-  const chosen = () => (props.multiple ? props.value : []);
-  const shown = () => (props.multiple ? text() : props.value[0] || "");
-  const typed = () => clean(shown());
-  const matches = createMemo(() => {
-    const q = typed().toLowerCase();
-    return props.options.filter((o) => !chosen().includes(o) && (!q || o.toLowerCase().includes(q)));
-  });
-  const fresh = () => typed() !== "" && !props.options.some((o) => o.toLowerCase() === typed().toLowerCase()) && !chosen().includes(typed());
-  const items = createMemo(() => [...matches().map((value) => ({ value, add: false })), ...(fresh() ? [{ value: typed(), add: true }] : [])]);
-
-  function commit(values: string[]) {
-    props.onChange(values);
-    setActive(0);
-  }
-  function pick(value: string) {
-    const v = clean(value);
-    if (!v) return;
-    if (props.multiple) {
-      commit([...chosen().filter((c) => c !== v), v]);
-      setText("");
-    } else {
-      commit([v]);
-      setOpen(false);
-    }
-  }
-  function remove(value: string) {
-    commit(chosen().filter((c) => c !== value));
-  }
-  function onInput(value: string) {
-    setOpen(true);
-    setActive(0);
-    if (!props.multiple) {
-      commit(clean(value) ? [clean(value)] : []);
-      return;
-    }
-    // A comma commits what came before it, so a pasted list becomes chips.
-    const parts = value.split(",");
-    const rest = parts.pop()!;
-    if (parts.length) {
-      const next = [...chosen()];
-      for (const p of parts) { const v = clean(p); if (v && !next.includes(v)) next.push(v); }
-      commit(next);
-    }
-    setText(rest);
-  }
-  function keydown(e: KeyboardEvent) {
-    const list = items();
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      setOpen(true);
-      setActive((a) => Math.min(a + 1, list.length - 1));
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setActive((a) => Math.max(a - 1, 0));
-    } else if (e.key === "Enter") {
-      // With nothing typed and nothing listed, Enter still submits the form.
-      const item = open() ? list[active()] : undefined;
-      if (!item && !typed()) return;
-      e.preventDefault();
-      pick(item ? item.value : typed());
-    } else if (e.key === "Escape") {
-      if (!open()) return;
-      // The dialog's own Escape listener sits on document, so stopPropagation
-      // alone does not reach it; it skips events already default-prevented.
-      e.preventDefault();
-      e.stopPropagation();
-      setOpen(false);
-    } else if (e.key === "Backspace" && props.multiple && !text() && chosen().length) {
-      remove(chosen()[chosen().length - 1]);
-    }
-  }
-  return (
-    <div class="pick" id={`${props.id}-field`}>
-      <div class="box" onClick={() => input.focus()}>
-        <For each={chosen()}>{(value) => (
-          <span class={props.chipClass?.(value) || "chip"} data-tag-menu={props.hash ? value : undefined}>
-            <span>{value}</span>
-            <button type="button" aria-label={`Remove ${value}`} onClick={(e) => { e.stopPropagation(); remove(value); input.focus(); }}><X /></button>
-          </span>
-        )}</For>
-        <input
-          type="text"
-          id={props.id}
-          ref={input}
-          value={shown()}
-          placeholder={chosen().length ? undefined : props.placeholder}
-          style={props.fit ? { width: `${(shown() || (chosen().length ? "" : props.placeholder || "")).length + 1}ch` } : undefined}
-          autocomplete="off"
-          role="combobox"
-          aria-expanded={open() && items().length > 0}
-          aria-controls={`${props.id}-list`}
-          aria-autocomplete="list"
-          aria-activedescendant={open() && items().length > 0 ? `${props.id}-opt-${active()}` : undefined}
-          onInput={(e) => onInput(e.currentTarget.value)}
-          onFocus={() => setOpen(true)}
-          onBlur={() => setOpen(false)}
-          onKeyDown={keydown}
-        />
-      </div>
-      <Show when={open() && items().length > 0}>
-        <ul id={`${props.id}-list`} ref={floatList} role="listbox" onMouseDown={(e) => e.preventDefault()}>
-          <For each={items()}>{(item, i) => (
-            <li id={`${props.id}-opt-${i()}`} role="option" aria-selected={i() === active()} classList={{ add: item.add }} onMouseEnter={() => setActive(i())} onClick={() => pick(item.value)}>
-              <Show when={item.add} fallback={<span class={props.chipClass?.(item.value)}>{item.value}</span>}>Add “{item.value}”</Show>
-            </li>
-          )}</For>
-        </ul>
-      </Show>
-    </div>
-  );
-}
+export { ChipCombobox as Picker };
 
 export function splitTags(text: string): string[] {
   return [...new Set(text.split(",").map((t) => t.trim().replace(/^#/, "")).filter(Boolean))];
@@ -305,8 +181,8 @@ export function PageLinkField(props: { store: Store; id: string; value: string; 
         </Show>
         <For each={pages()}>{(p) => <option value={p.id} selected={p.id === props.value}>{p.title || "Untitled"}</option>}</For>
       </select>
-      <Show when={props.value} fallback={<button type="button" class="btn small" onClick={() => props.onChange(NEW_PAGE)}>New</button>}>
-        <Show when={props.onOpen}>{(open) => <button type="button" class="btn small" onClick={() => open()(props.value)}>Open</button>}</Show>
+      <Show when={props.value} fallback={<Button type="button" size="sm" variant="outline" onClick={() => props.onChange(NEW_PAGE)}>New</Button>}>
+        <Show when={props.onOpen}>{(open) => <Button type="button" size="sm" variant="outline" onClick={() => open()(props.value)}>Open</Button>}</Show>
       </Show>
     </div>
   );

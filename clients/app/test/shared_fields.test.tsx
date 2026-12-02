@@ -1,16 +1,17 @@
 // @vitest-environment jsdom
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { TagsField, CategoryField } from "../src/screens/shared_fields";
+import { RecordLinksField } from "../src/screens/record_links_field";
 
-async function mount(node: (store: Store, value: () => string, set: (v: string) => void) => any) {
-  const server = fakeServer({ tasks: [{ id: "t1", title: "Pay rent", tags: ["home", "money"], category: "Admin" }] });
+async function mount<T = string>(node: (store: Store, value: () => T, set: (v: T) => void) => any, initial: T = "" as T) {
+  const server = fakeServer({ tasks: [{ id: "t1", title: "Pay rent", tags: ["home", "money"], category: "Admin" }, { id: "t2", title: "Water plants" }] });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
-  const [value, set] = createSignal("");
+  const [value, set] = createSignal<T>(initial);
   const el = document.createElement("div");
   document.body.append(el);
   const dispose = render(() => node(store, value, set), el);
@@ -60,6 +61,39 @@ describe("category field", () => {
     el.querySelector<HTMLLIElement>("li")!.click();
     expect(value()).toBe("Admin");
     expect(field.value).toBe("Admin");
+    dispose();
+  });
+});
+
+describe("record links field", () => {
+  it("searches records, links the highlighted one with Enter, and opens or removes chips", async () => {
+    const opened: string[] = [];
+    const { el, value, dispose } = await mount<string[]>(
+      (store, value, set) => <RecordLinksField store={store} id="r" value={value()} onChange={set} onOpen={(ref) => opened.push(ref)} />,
+      ["aquamarine/task-t1"]
+    );
+    const labels = () => [...el.querySelectorAll(".chip-open")].map((c) => c.textContent);
+    expect(labels()).toEqual(["Loading"]);
+    await vi.waitFor(() => expect(labels()).toEqual(["Pay rent"]));
+
+    const field = input(el, "#r");
+    field.dispatchEvent(new Event("focus"));
+    type(field, "wat");
+    await vi.waitFor(() => expect(options(el)).toEqual(["Water plants"]));
+    // Screen readers follow the highlighted option through these ids.
+    expect(field.getAttribute("aria-controls")).toBe(el.querySelector("[role=listbox]")!.id);
+    expect(field.getAttribute("aria-activedescendant")).toBe(el.querySelector("li[aria-selected=true]")!.id);
+
+    key(field, "Enter");
+    expect(value()).toEqual(["aquamarine/task-t1", "aquamarine/task-t2"]);
+    expect(labels()).toEqual(["Pay rent", "Water plants"]);
+    expect(field.value).toBe("");
+
+    el.querySelector<HTMLButtonElement>(".chip-open")!.click();
+    expect(opened).toEqual(["aquamarine/task-t1"]);
+
+    key(field, "Backspace");
+    expect(value()).toEqual(["aquamarine/task-t1"]);
     dispose();
   });
 });
