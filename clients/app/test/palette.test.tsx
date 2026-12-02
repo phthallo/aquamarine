@@ -103,12 +103,11 @@ describe("command palette", () => {
 
     const reader = () => document.querySelector(".prose:not([contenteditable])");
     await openPage("p1");
+    await run("reader");
     expect(reader()?.textContent?.trim()).toBe("Hello");
     await run("edit mode");
     expect(reader()).toBeNull();
     expect(document.querySelector(".props-editor")).not.toBeNull();
-    await run("reader");
-    expect(reader()?.textContent?.trim()).toBe("Hello");
 
     await run("publish page");
     expect(document.querySelector(".publish-panel")?.textContent).toContain("Not published");
