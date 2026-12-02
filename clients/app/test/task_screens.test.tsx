@@ -115,7 +115,6 @@ describe("tag screen", () => {
     await wait();
 
     const name = el.querySelector<HTMLInputElement>(".tag-edit input")!;
-    expect(el.querySelector(".tag-edit .hint")!.textContent).toBe("2 uses");
     name.value = "house";
     name.dispatchEvent(new Event("change"));
     await wait();
@@ -144,6 +143,29 @@ describe("tag screen", () => {
     await wait();
     expect(sent(server, "DELETE").length).toBe(1);
     expect(nav.go).toHaveBeenCalledWith("today");
+  });
+
+  it("shows a failed tag load with a retry, not the hint for an unused tag", async () => {
+    let refuse = true;
+    const { store } = await storeWith({ tasks }, (server) => {
+      const answer = withTags(server);
+      return (async (url: string, init?: RequestInit) => {
+        if (refuse && new URL(url).pathname.endsWith("/settings/tags")) {
+          return new Response(JSON.stringify({ error: "Not allowed" }), { status: 403, headers: { "Content-Type": "application/json" } });
+        }
+        return answer(url, init);
+      }) as typeof server.fetch;
+    });
+    const el = show(tagScreen(store, {} as Nav, "home"));
+    await wait();
+
+    expect(el.querySelector(".load-failed")!.textContent).toContain("Not allowed");
+    expect(el.textContent).not.toContain("Save something with this tag");
+    refuse = false;
+    button(el, "Try again").click();
+    await wait();
+    expect(el.querySelector(".load-failed")).toBeNull();
+    expect(el.querySelector<HTMLInputElement>(".tag-edit input")!.value).toBe("home");
   });
 });
 

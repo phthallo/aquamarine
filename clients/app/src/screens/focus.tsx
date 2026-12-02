@@ -7,6 +7,8 @@ import { Button, buttonVariants } from "~/ui/button";
 import { Switch, SwitchControl, SwitchLabel, SwitchThumb } from "~/ui/switch";
 import { CheckButton } from "~/ui/check-button";
 import { Progress } from "~/ui/progress";
+import { RecordRow } from "~/ui/record-row";
+import { Check, Minus } from "lucide-solid";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut,
   DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger
@@ -260,11 +262,14 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string }
               <Show when={upNext().length}>
                 <Section title="Up next">
                   <For each={upNext()}>{(t, i) => (
-                    <button type="button" class="page-row" data-task-id={t.id} onClick={() => start(t.id)} disabled={busy()}>
-                      <kbd>{i() + 1}</kbd>
-                      <span class="title">{t.title}</span>
-                      <span class="when">{t.scheduled_at ? fmtTime(t.scheduled_at, store().timeFormat, tz()) : fmtMinutes(t.duration_minutes)}</span>
-                    </button>
+                    <RecordRow
+                      data-task-id={t.id}
+                      onClick={() => start(t.id)}
+                      disabled={busy()}
+                      glyph={<kbd>{i() + 1}</kbd>}
+                      title={t.title}
+                      when={t.scheduled_at ? fmtTime(t.scheduled_at, store().timeFormat, tz()) : fmtMinutes(t.duration_minutes)}
+                    />
                   )}</For>
                 </Section>
               </Show>
@@ -394,11 +399,12 @@ function History(props: { store: Store; nav: Pick<Nav, "go"> }) {
         <h2>Recent</h2>
         <div class="rows">
           <For each={store().focusHistory}>{(s) => (
-            <button type="button" class="page-row" onClick={() => props.nav.go(`focus/${s.id}`)}>
-              <span class="icon">{s.outcome === "finished" ? "✓" : "–"}</span>
-              <span class="title">{s.task_title || "No task"}</span>
-              <span class="when">{fmtClock(Math.round((new Date(s.ended_at!).getTime() - new Date(s.started_at).getTime()) / 1000))} · {fmtRelative(s.started_at)}</span>
-            </button>
+            <RecordRow
+              onClick={() => props.nav.go(`focus/${s.id}`)}
+              icon={s.outcome === "finished" ? Check : Minus}
+              title={s.task_title || "No task"}
+              when={`${fmtClock(Math.round((new Date(s.ended_at!).getTime() - new Date(s.started_at).getTime()) / 1000))} · ${fmtRelative(s.started_at)}`}
+            />
           )}</For>
         </div>
       </div>

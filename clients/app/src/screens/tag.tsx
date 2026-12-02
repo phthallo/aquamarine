@@ -4,7 +4,11 @@ import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { CalendarEvent, TagUse } from "../types";
 import { attempt } from "../notify";
+import { CalendarDays, FileText } from "lucide-solid";
+import { ApiError } from "../api";
 import { Button } from "~/ui/button";
+import { RecordRow } from "~/ui/record-row";
+import { LoadState } from "./load_state";
 import { ColorSwatches } from "./shared_fields";
 import { TAG_COLORS, confirmTagDelete } from "./settings/tags";
 import { TaskRow } from "./tasks";
@@ -36,7 +40,10 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
   const total = () => tasks().length + pages().length + (events()?.length || 0) + recordCount();
 
   // A tag only exists on the server once something carries it, so a fresh name has no swatches yet.
-  const [tag] = createResource(() => props.store.api.tagUses().then((all) => all.find((t) => t.name === props.name)).catch(() => undefined));
+  const [tag, { refetch: refetchTag }] = createResource(() => props.store.api.tagUses().then((all) => all.find((t) => t.name === props.name)));
+  // Reading an errored resource throws.
+  const found = () => (tag.error ? undefined : tag());
+  const unreachable = () => store().offline || (tag.error instanceof ApiError && tag.error.unreachable);
   const recolor = (t: TagUse, color: string) => attempt(async () => {
     const next = await props.store.api.updateTag(t.id, { color });
     props.store.setTagColor(next.name, next.color);
@@ -74,16 +81,25 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
     <>
       <header>
         <h1><span class={tagChipClass(store().tagColors[props.name])} data-tag-menu={props.name}>#{props.name}</span></h1>
-        <Show when={tag()}>{(t) => (
+        <Show when={found()}>{(t) => (
           <div class="actions">
             <ColorSwatches colors={TAG_COLORS} value={store().tagColors[props.name] || "gray"} label={`Colour of #${props.name}`} onChange={(c) => recolor(t(), c)} />
           </div>
         )}</Show>
       </header>
-      <Show when={tag()} fallback={<Show when={!tag.loading}><p class="hint">{store().offline ? "Renaming and colouring a tag need the server." : "Save something with this tag to rename or colour it."}</p></Show>}>{(t) => (
+      <Show when={found()} fallback={
+        <Show when={!tag.loading}>
+          <Show when={unreachable()} fallback={
+            <Show when={tag.error} fallback={<p class="hint">Save something with this tag to rename or colour it.</p>}>
+              <LoadState error={(tag.error as Error).message} retry={refetchTag} />
+            </Show>
+          }>
+            <p class="hint">Renaming and colouring a tag need the server.</p>
+          </Show>
+        </Show>
+      }>{(t) => (
         <div class="row tag-edit">
           <input type="text" maxlength={40} aria-label="Name" value={t().name} onChange={(e) => rename(t(), e.currentTarget)} />
-          <span class="hint">{t().uses} {t().uses === 1 ? "use" : "uses"}</span>
           <Button size="sm" variant="destructive" onClick={() => remove(t())}>Delete tag</Button>
         </div>
       )}</Show>
@@ -96,13 +112,9 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
       </Show>
       <Show when={pages().length}>
         <section class="section">
-          <h2>Pages <span class="count">{pages().length}</span></h2>
+          <h2>Notes <span class="count">{pages().length}</span></h2>
           <For each={pages()}>{(p) => (
-            <a class="page-row" href={`#/page/${p.id}`} {...draggable({ type: "page", page_id: p.id }, p.title)}>
-              <span class="icon">{p.icon || "▭"}</span>
-              <span class="title">{p.title}</span>
-              <span class="when">{fmtRelative(p.updated_at)}</span>
-            </a>
+            <RecordRow href={`#/page/${p.id}`} icon={FileText} glyph={p.icon || undefined} title={p.title} when={fmtRelative(p.updated_at)} {...draggable({ type: "page", page_id: p.id }, p.title)} />
           )}</For>
         </section>
       </Show>
@@ -110,11 +122,12 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
         <section class="section">
           <h2>Events <span class="count">{events()!.length}</span></h2>
           <For each={events()}>{(e) => (
-            <button type="button" class="page-row" onClick={() => openEvent(e)}>
-              <span class="icon">◷</span>
-              <span class="title">{e.title}</span>
-              <span class="when">{fmtFullDate(parseTime(e.starts_at)!)}{e.all_day ? "" : ` ${store().clock(e.starts_at)}`}</span>
-            </button>
+            <RecordRow
+              onClick={() => openEvent(e)}
+              icon={CalendarDays}
+              title={e.title}
+              when={`${fmtFullDate(parseTime(e.starts_at)!)}${e.all_day ? "" : ` ${store().clock(e.starts_at)}`}`}
+            />
           )}</For>
         </section>
       </Show>
@@ -122,10 +135,11 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
         <section class="section">
           <h2>{group.entry.extensionName} <span class="count">{group.records.length}</span></h2>
           <For each={group.records}>{(r) => (
-            <button type="button" class="page-row" onClick={() => openRecord(props.store, props.nav, group.entry.extensionId, r.id, group.entry.prefix)}>
-              <span class="icon">{iconElement(group.entry.icon, 14) ?? group.entry.prefix}</span>
-              <span class="title">{r.title}</span>
-            </button>
+            <RecordRow
+              onClick={() => openRecord(props.store, props.nav, group.entry.extensionId, r.id, group.entry.prefix)}
+              glyph={iconElement(group.entry.icon, 16) ?? group.entry.prefix}
+              title={r.title}
+            />
           )}</For>
         </section>
       )}</For>
