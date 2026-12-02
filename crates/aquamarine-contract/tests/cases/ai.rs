@@ -1100,7 +1100,9 @@ fn extension_record_undo(env: &Env) -> Outcome {
 fn project_undo(env: &Env) -> Outcome {
     let ws = enabled(env)?;
     let (_, run) = conversation(&ws)?;
-    let names = |ws: &Workspace| -> Result<Vec<Value>, String> { Ok(ws.get("/projects")?.pluck("", "name")) };
+    let names = |ws: &Workspace| -> Result<Vec<Value>, String> {
+        Ok(ws.get("/projects")?.pluck("", "name"))
+    };
 
     let garden = proposed(&ws, run, "projects_create", json!({ "name": "Garden" }))?;
     ws.post(&format!("/ai/actions/{garden}/apply"), json!({}))?
@@ -1117,14 +1119,23 @@ fn project_undo(env: &Env) -> Outcome {
     let shed = proposed(&ws, run, "projects_create", json!({ "name": "Shed" }))?;
     let made = ws.post(&format!("/ai/actions/{shed}/apply"), json!({}))?;
     let project = made.at("/result/id");
-    ws.create("/tasks", json!({ "title": "Fix roof", "project_id": project }))?;
-    ws.post(&format!("/ai/actions/{shed}/undo"), json!({}))?.refused(
-        409,
-        "Tasks were put in this project since, so undo would take them out of it.",
+    ws.create(
+        "/tasks",
+        json!({ "title": "Fix roof", "project_id": project }),
     )?;
+    ws.post(&format!("/ai/actions/{shed}/undo"), json!({}))?
+        .refused(
+            409,
+            "Tasks were put in this project since, so undo would take them out of it.",
+        )?;
 
     let id = project.as_str().unwrap_or_default().to_string();
-    let rename = proposed(&ws, run, "projects_update", json!({ "id": id, "name": "Workshop" }))?;
+    let rename = proposed(
+        &ws,
+        run,
+        "projects_update",
+        json!({ "id": id, "name": "Workshop" }),
+    )?;
     ws.post(&format!("/ai/actions/{rename}/apply"), json!({}))?
         .same("/status", json!("applied"))?;
     ws.get(&format!("/projects/{id}"))?
