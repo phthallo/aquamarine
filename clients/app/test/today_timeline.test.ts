@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildTimeline, endOfWeek, nextQuestion, type TimelineInput } from "../src/today_timeline";
+import { buildTimeline, endOfWeek, nextQuestion, pastDay, questions, type TimelineInput } from "../src/today_timeline";
 import type { CalendarEvent, Task } from "../src/types";
 
 const at = (h: number, m = 0) => new Date(2026, 10, 3, h, m).getTime();
@@ -56,14 +56,14 @@ describe("today timeline", () => {
     });
     // "due" takes the Now row and its 20 minutes; the rest go where they fit.
     expect(shape(t)).toEqual(["now due", "gap 9:20 40 [high,old]", "event call", "gap 11:00 360 [long,spare]"]);
-    expect(t.more).toBe(0);
+    expect(t.left).toEqual([]);
   });
 
-  it("counts tasks that fit no free time and lists three at most per gap", () => {
+  it("returns the tasks that fit no free time and lists three at most per gap", () => {
     const many = Array.from({ length: 6 }, (_, i) => task(`t${i}`, { duration_minutes: 10 }));
     const t = timeline({ workEnd: at(10), unscheduled: [...many, task("huge", { duration_minutes: 600 })] });
     expect(shape(t)).toEqual(["now t0", "gap 9:10 50 [t1,t2,t3]"]);
-    expect(t.more).toBe(3);
+    expect(t.left.map((x) => x.id)).toEqual(["t4", "t5", "huge"]);
   });
 
   it("puts a picked unscheduled task in the Now row, even over a running scheduled one", () => {
@@ -96,6 +96,24 @@ describe("today question", () => {
     const dated = task("dated", { created_at: "2026-01-01T00:00:00Z", due_on: "2026-12-20" });
     const touched = task("touched", { created_at: "2026-01-01T00:00:00Z", updated_at: "2026-11-01T00:00:00Z" });
     expect(nextQuestion([], [recent, dated, touched], now, new Set())).toBeNull();
+  });
+
+  it("pages every overdue task, then the stale one, leaving out answered ones", () => {
+    const stale = task("stale", { created_at: "2026-09-01T00:00:00Z" });
+    const ids = (dismissed: string[]) => questions([task("a"), task("b")], [stale], now, new Set(dismissed)).map((q) => q.task.id);
+    expect(ids([])).toEqual(["a", "b", "stale"]);
+    expect(ids(["a", "stale"])).toEqual(["b"]);
+  });
+});
+
+describe("past day", () => {
+  it("lists done tasks, events and undone scheduled tasks in time order", () => {
+    const rows = pastDay({
+      events: [event("standup", 9, 10)],
+      scheduled: [task("bank", { scheduled_at: iso(15) }), task("venue", { scheduled_at: iso(14), status: "done" })],
+      doneThatDay: [task("gym", { completed_at: iso(8) })]
+    });
+    expect(rows.map((r) => `${r.kind} ${r.kind === "event" ? r.event.id : r.task.id}`)).toEqual(["done gym", "event standup", "done venue", "missed bank"]);
   });
 });
 

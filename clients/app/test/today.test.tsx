@@ -148,15 +148,74 @@ describe("today timeline", () => {
 
     expect(screen.el.querySelector(".tl-now-title")?.textContent).toBe("Send invoice");
     expect([...screen.el.querySelectorAll(".tl-pick span")].map((s) => s.textContent)).toEqual(["Tidy desk"]);
-    expect(screen.el.querySelector(".tray-row.ask")?.textContent).toContain("Learn Spanish");
+    screen.el.querySelector<HTMLButtonElement>(".q-chip")!.click();
+    await vi.waitFor(() => expect(document.querySelector(".q-pop")?.textContent).toContain("Learn Spanish"));
 
-    button(screen.el, "Someday").click();
+    button(document.body, "Someday").click();
     await vi.waitFor(() => expect(server.state.tasks.find((t: { id: string }) => t.id === "t3").paused_at).toBeTruthy());
-    expect(screen.el.querySelector(".tray-row.ask")).toBeNull();
+    await vi.waitFor(() => expect(screen.el.querySelector(".q-chip")).toBeNull());
 
     button(screen.el, "Done").click();
     await vi.waitFor(() => expect(server.state.tasks.find((t: { id: string }) => t.id === "t1").status).toBe("done"));
+    // Done rows fold into one line before the rest of the day.
+    await vi.waitFor(() => expect(screen.el.querySelector(".tl-fold")?.textContent).toBe("Earlier · 1 done"));
+    screen.el.querySelector<HTMLButtonElement>(".tl-fold")!.click();
     await vi.waitFor(() => expect(screen.el.querySelector(".tl-row.done")?.textContent).toContain("Send invoice"));
+    screen.dispose!();
+  });
+
+  it("lists tasks that fit no free time and puts one on the timeline from its menu", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 3, 10, 0));
+    const { server, screen } = await mount({
+      preferences: { work_start: "09:00", work_end: "11:00" },
+      tasks: ["a", "b", "c", "d"].map((id) => ({ id, title: `Task ${id}`, status: "planned", duration_minutes: 30, tags: [] }))
+    }, "timeline");
+
+    // "a" is Now until 10:30, "b" fits the half hour after it; the rest have no room.
+    expect([...screen.el.querySelectorAll(".tl-left .tl-pick span")].map((s) => s.textContent)).toEqual(["Task c", "Task d"]);
+    screen.el.querySelector<HTMLElement>(".tl-left-row")!.querySelector<HTMLButtonElement>(".tl-add")!.click();
+    await vi.waitFor(() => expect(document.querySelector(".tl-slot")).not.toBeNull());
+    document.querySelector<HTMLButtonElement>(".tl-slot")!.click();
+    await vi.waitFor(() => expect(server.state.tasks.find((t: { id: string }) => t.id === "c").scheduled_at).toBe(new Date(2026, 10, 3, 10, 30).toISOString()));
+    screen.dispose!();
+  });
+
+  it("pages to yesterday with its note, and writes there", async () => {
+    const { server, screen } = await mount({
+      preferences: { timezone: "UTC" },
+      tasks: [{ id: "t1", title: "Groceries", status: "done", scheduled_at: "2026-11-02T09:00:00Z", completed_at: "2026-11-02T09:30:00Z", tags: [] }],
+      pages: [{ id: "y", title: "2026-11-02", body: "## Journal\n\n**21:00** quiet evening\n", updated_at: "2026-11-02T21:00:00Z" }]
+    }, "timeline");
+
+    button(screen.el, "Previous day").click();
+    await vi.waitFor(() => expect(screen.el.querySelector(".tray-entry")?.textContent).toContain("quiet evening"));
+    expect(screen.el.querySelector(".page > header h1, header h1")?.textContent).toBe("Yesterday");
+    expect(screen.el.querySelector(".tl-row.done")?.textContent).toContain("Groceries");
+
+    const box = screen.el.querySelector<HTMLTextAreaElement>(".today-tray textarea")!;
+    box.value = "forgot the charger";
+    box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await vi.waitFor(() => expect(server.state.pages.find((p: { id: string }) => p.id === "y").body).toMatch(/quiet evening\n\n\*\*\d\d:\d\d\*\* forgot the charger/));
+
+    button(screen.el, "Back to today").click();
+    await vi.waitFor(() => expect(screen.el.querySelector("header h1")?.textContent).toBe("Today"));
+    screen.dispose!();
+  });
+
+  it("makes the note for a later day when something is first written to it", async () => {
+    const { server, screen } = await mount({ preferences: { timezone: "UTC" } }, "timeline");
+    button(screen.el, "Next day").click();
+    await vi.waitFor(() => expect(screen.el.querySelector("header h1")?.textContent).toBe("Tomorrow"));
+    expect(server.state.pages.some((p: { title: string }) => p.title === "2026-11-04")).toBe(false);
+
+    const box = screen.el.querySelector<HTMLTextAreaElement>(".today-tray textarea")!;
+    box.value = "dentist at 9";
+    box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await vi.waitFor(() => expect(server.state.pages.find((p: { title: string }) => p.title === "2026-11-04")?.body).toMatch(/\*\*\d\d:\d\d\*\* dentist at 9/));
+    await vi.waitFor(() => expect(screen.el.querySelector(".tray-entry")?.textContent).toContain("dentist at 9"));
     screen.dispose!();
   });
 });

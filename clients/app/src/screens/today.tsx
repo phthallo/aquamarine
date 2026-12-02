@@ -24,7 +24,7 @@ import {
 import { attempt, undoNote } from "../notify";
 import { confirm } from "./confirm";
 import { LoadState } from "./load_state";
-import { TimelineView } from "./today_timeline";
+import { TimelineScreen } from "./today_timeline";
 import { ZoneNotice } from "./zone_notice";
 
 const VIEW_KEY = "today:view";
@@ -93,19 +93,11 @@ export function Today(props: { store: Store; nav: Nav }) {
 
   return (
     <Show when={view() === "cards"} fallback={
-      <>
-        <header>
-          <h1>Today</h1><span class="sub">{fmtDate(date())}</span>
-          <OverflowMenu actions={[
-            { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: plan },
-            { label: "Cards", icon: LayoutGrid, title: "Show Today as cards", run: () => switchView("cards") }
-          ]} />
-        </header>
-        <ZoneNotice store={props.store} />
-        <Show when={day()} fallback={<LoadState error={store().error} retry={() => props.store.refresh()} />}>
-          {(d) => <TimelineView store={props.store} nav={props.nav} day={d()} />}
-        </Show>
-      </>
+      <TimelineScreen store={props.store} nav={props.nav} actions={(_, isToday) => [
+        // Autoplan fills today's free time; other days have none to fill from here.
+        ...(isToday ? [{ label: "Autoplan", icon: CalendarClock, collapse: "medium" as const, title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: plan }] : []),
+        { label: "Cards", icon: LayoutGrid, title: "Show Today as cards", run: () => switchView("cards") }
+      ]} />
     }>
       <header>
         <h1>Today</h1><span class="sub">{fmtDate(date())}</span>
