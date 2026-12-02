@@ -318,7 +318,10 @@ pub(super) fn answer(
 
 /// Keeps the newest `suggest_actions` and at most `LISTS_LIMIT` lists.
 pub(super) fn keep(stored: &mut Vec<Value>, block: Value) {
-    if block["type"] == json!("actions") || block["type"] == json!("journal") || block["type"] == json!(NOT_JOURNAL) {
+    if block["type"] == json!("actions")
+        || block["type"] == json!("journal")
+        || block["type"] == json!(NOT_JOURNAL)
+    {
         stored.retain(|b| b["type"] != block["type"]);
     } else if stored
         .iter()
