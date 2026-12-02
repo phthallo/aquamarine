@@ -314,7 +314,7 @@ export function Onboarding(props: { store: Store }) {
                   <span class="label">{g.label}</span>
                   <div class="preset-grid" role="group" aria-label={g.label}>
                     <For each={schemePresets().filter((p) => isStyle(p) === g.style)}>{(p) => (
-                      <PresetButton preset={p} label={p.name} pressed={preset()?.id === p.id} onClick={() => saveLook(presetPrefs(p))} />
+                      <PresetButton preset={p} label={p.name} pressed={preset()?.id === p.id || (preset()?.base === "system" && preset()?.family === p.family)} onClick={() => saveLook(presetPrefs(p))} />
                     )}</For>
                   </div>
                 </div>

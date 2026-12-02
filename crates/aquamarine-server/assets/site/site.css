@@ -6,7 +6,7 @@
 
 .site-header { border-bottom: 1px solid var(--line); background: var(--bg); position: sticky; top: 0; z-index: 10; }
 .site-bar { max-width: 1120px; margin: 0 auto; padding: 10px 24px; display: flex; align-items: center; gap: 20px; }
-.site-wordmark { font-weight: 600; font-size: 16px; color: var(--ink); display: inline-flex; align-items: center; gap: 8px; }
+.site-wordmark { font-family: "Geist Mono", ui-monospace, monospace; font-weight: 600; font-size: 16px; letter-spacing: -0.02em; text-transform: lowercase; color: var(--ink); display: inline-flex; align-items: center; gap: 8px; }
 .site-wordmark:hover { text-decoration: none; }
 .site-nav { display: flex; gap: 16px; }
 .site-nav a { color: var(--ink-2); }

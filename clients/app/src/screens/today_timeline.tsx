@@ -17,6 +17,7 @@ import { LoadState } from "./load_state";
 import { ZoneNotice } from "./zone_notice";
 import { Button } from "../ui/button";
 import { Composer } from "../ui/composer";
+import { EmptyState } from "../ui/empty-state";
 import { OverflowMenu, type Action } from "../ui/overflow-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Progress } from "../ui/progress";
@@ -246,7 +247,11 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
             <button type="button" class="tl-fold" aria-expanded={earlierOpen()} onClick={() => setEarlierOpen(!earlierOpen())}>{earlierLabel(split().earlier)}</button></li>
           <Show when={earlierOpen()}><For each={split().earlier}>{(row) => <PlainRow store={props.store} nav={props.nav} row={row} />}</For></Show>
         </Show>
-        <For each={split().rest} fallback={<Show when={!split().earlier.length}><li class="tl-empty">Nothing planned today. Write something in today's note, or add tasks in Lists.</li></Show>}>{(row) => (
+        <For each={split().rest} fallback={<Show when={!split().earlier.length}><li class="tl-empty">
+          <EmptyState title="Nothing planned today" action={<Button size="sm" onClick={() => props.nav.newTask({ due_on: store().today?.date })}>Add a task</Button>}>
+            Write a plan in today's note, or add a task for today.
+          </EmptyState>
+        </li></Show>}>{(row) => (
           <Switch fallback={<PlainRow store={props.store} nav={props.nav} row={row} />}>
             <Match when={row.kind === "now" && row}>{(r) => (
               <li class="tl-row now" data-row data-task-id={r().task.id}><time>{clock(r().at, tf(), tz())}</time><i />

@@ -57,7 +57,7 @@ pub(super) fn site_response(b: &mut Browser, nonce: &str, page: &SitePage<'_>) -
         ""
     };
     let action = if b.signed_in.is_some() {
-        r#"<a class="btn-primary small" href="/accounts">Open app</a>"#
+        r#"<a class="btn small" href="/accounts">Open app</a>"#
     } else {
         r#"<a class="btn small" href="/session/new">Sign in</a>"#
     };
@@ -159,7 +159,8 @@ async fn show(mut b: Browser) -> Response {
     let head = format!(
         r#"<link rel="stylesheet" href="/assets/scrollcraft.css" />
   <script src="/assets/scrollcraft.js" defer="defer" nonce="{nonce}"></script>
-<script src="/assets/home.js" defer="defer" nonce="{nonce}"></script>"#
+<script src="/assets/home.js" defer="defer" nonce="{nonce}"></script>
+<script src="/assets/dusk.js" defer="defer" nonce="{nonce}"></script>"#
     );
     let body = format!(
         r##"<nav class="home-folio" aria-label="Chapters">
@@ -170,7 +171,7 @@ async fn show(mut b: Browser) -> Response {
 
 <main class="site-main home">
   <section class="home-title" aria-labelledby="home-title-h">
-    <canvas class="home-dusk" aria-hidden="true"></canvas>
+    <canvas class="home-dusk" data-dusk aria-hidden="true"></canvas>
     <div class="home-title-back" data-sc-parallax="-1.2" aria-hidden="true">
       <span># Garden plan</span>
       <span>- [ ] Order seeds 📅 2026-11-06</span>

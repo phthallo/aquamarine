@@ -39,6 +39,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ),
     ("/assets/scrollcraft.js", JS, site_file!("scrollcraft.js")),
     ("/assets/home.js", JS, site_file!("home.js")),
+    ("/assets/dusk.js", JS, site_file!("dusk.js")),
     ("/assets/public.js", JS, site_file!("public.js")),
     (
         "/assets/geist-latin.woff2",
