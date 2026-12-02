@@ -825,7 +825,6 @@ button.event:not(.block):hover { background: var(--surface-2); }
 .focus-screen > .section { flex: none; margin-top: 0; }
 .focus-screen > .history { flex: 1 1 0; min-height: 80px; display: flex; flex-direction: column; }
 .focus-screen > .history .rows { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px; margin: 0 -8px; }
-.focus-screen .page-row { width: calc(100% + 16px); border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
 .focus-screen .page-row:disabled { cursor: default; opacity: 0.5; }
 .focus-screen .page-row .title { font-size: 14px; }
 .focus-screen .page-row .when { font-variant-numeric: tabular-nums; }
@@ -1193,10 +1192,10 @@ button.sg-chip:hover { border-color: var(--sg-line); }
 
 .page-row { display: flex; align-items: center; gap: 10px; padding: 8px; margin: 0 -8px; border-radius: var(--radius); text-decoration: none; color: var(--ink); }
 .page-row:hover { background: var(--surface-2); }
-.page-row .icon { width: 22px; text-align: center; color: var(--ink-3); }
+.page-row .icon { display: inline-flex; justify-content: center; flex: none; width: 22px; color: var(--ink-3); }
 .page-row .title { flex: 1; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page-row .when { font-size: 12px; color: var(--ink-3); }
-.page-row .star { color: var(--warn); font-size: 13px; }
+button.page-row { width: calc(100% + 16px); border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
 .page-row.archived .title { color: var(--ink-3); }
 .doc .toolbar .page-actions { display: inline-flex; gap: 2px; }
 .doc .toolbar .page-actions button { border: 0; background: none; padding: 4px 6px; font-size: 12px; color: var(--ink-2); cursor: pointer; border-radius: var(--radius); display: inline-flex; align-items: center; }
@@ -1214,9 +1213,6 @@ button.sg-chip:hover { border-color: var(--sg-line); }
 :root[data-writing] .doc:has(.writing-exit) { padding-top: 12vh; }
 .doc .writing-exit { position: fixed; top: 12px; right: 12px; z-index: 36; display: inline-flex; align-items: center; padding: 6px; border: 0; border-radius: var(--radius); background: none; color: var(--ink-3); cursor: pointer; opacity: 0.4; transition: opacity 150ms ease; }
 .doc .writing-exit:is(:hover, :focus-visible) { opacity: 1; background: var(--surface-2); color: var(--ink); }
-/* Project rows in search results are buttons: a project opens as a filtered tasks tab. */
-button.page-row { width: calc(100% + 16px); border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
-button.page-row:hover { background: var(--surface-2); }
 
 /* Search and Ask */
 .search-box { width: 100%; font-size: 16px; padding: 10px 12px; }
@@ -1680,11 +1676,9 @@ span.ai-due { cursor: default; line-height: 22px; }
 
 /* Tags the workspace gave a colour, tinted like project chips */
 .chip.tinted { background: color-mix(in srgb, var(--c) 14%, var(--bg)); color: var(--c); }
-.page-row .tags { display: flex; gap: 4px; flex-shrink: 0; }
 [data-tag] { cursor: pointer; }
 .chip[data-tag]:hover { filter: brightness(0.94); }
 .tag-link:hover { color: var(--ink); text-decoration: underline; }
-:is([data-tile="compact"], [data-tile="medium"]) .page-row .tags { display: none; }
 
 /* Colour pickers for projects and tags */
 .field > span.label { font-size: 13px; font-weight: 500; color: var(--ink-2); }
