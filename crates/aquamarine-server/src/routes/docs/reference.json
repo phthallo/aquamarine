@@ -1907,11 +1907,17 @@
     {
       "name": "notes_list",
       "scope": "read:notes",
-      "description": "List active notes, newest first, without bodies. `query` searches titles and bodies.",
+      "description": "List active notes, newest first, without bodies. `query` searches titles and bodies; `archived: true` lists archived notes instead.",
       "arguments": [
         {
           "name": "query",
           "type": "string",
+          "required": false,
+          "description": null
+        },
+        {
+          "name": "archived",
+          "type": "boolean",
           "required": false,
           "description": null
         },
@@ -2156,7 +2162,7 @@
           "name": "due_on",
           "type": "string",
           "required": false,
-          "description": "YYYY-MM-DD"
+          "description": "YYYY-MM-DD. The day the task is for; set it whenever the user names one (\"tomorrow\", \"on Friday\"). A task without it shows on Today."
         },
         {
           "name": "scheduled_at",
@@ -2241,7 +2247,7 @@
           "name": "due_on",
           "type": "string",
           "required": false,
-          "description": "YYYY-MM-DD"
+          "description": "YYYY-MM-DD. The day the task is for; set it whenever the user names one (\"tomorrow\", \"on Friday\"). A task without it shows on Today."
         },
         {
           "name": "scheduled_at",
