@@ -275,7 +275,7 @@ export class AiSession {
   async bulk(key: string, actions: AiAction[], verb: Verb, retry = false) {
     const prior = this.bulks.get(key);
     if (prior?.running) return;
-    const past = verb === "apply" && actions[0] ? pastOfAll(actions) : verb === "reject" ? "skipped" : "undone";
+    const past = verb === "apply" && actions[0] ? pastOfAll(actions) : verb === "reject" ? "dismissed" : "undone";
     const done = retry && prior ? prior.done : 0;
     // Replaced, not changed in place, so what shows it sees each step.
     let state: Bulk = { verb, past, total: done + actions.length, done, failed: [], running: true };

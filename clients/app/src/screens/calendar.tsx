@@ -463,7 +463,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
       )}</Show>
       <Show when={data()} fallback={<LoadState error={error()} retry={reload} />}>
         <Show when={proposed().length > 1 || store().ai.bulks.get("calendar")}>
-          <ProposalBar store={props.store} bulkKey="calendar" actions={proposed()} label={`${proposed().length} proposed events`} />
+          <ProposalBar store={props.store} bulkKey="calendar" actions={proposed()} />
         </Show>
         <div class="week-wrap">
           <div
