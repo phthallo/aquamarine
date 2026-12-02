@@ -539,6 +539,10 @@ function Entry(props: { store: Store; anchor: string; text: string; message?: Ca
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.toTask(m()!.id)}>Make it a task</Button>
         </Show>
         <Show when={m()?.error}>{(error) => <span class="error">{error()}</span>}</Show>
+        <Show when={m()?.leftOut}>
+          <span>Not in today's note</span>
+          <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.keep(m()!.id)}>Keep it there</Button>
+        </Show>
         <Show when={m()?.written}>
           {/* The tip shows on hover and on focus-within, so Tab and a tap reach Undo too. */}
           <span class="tray-saved">

@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use super::blocks::{self, JOURNAL_NOTE, SHOW_RECORDS, SUGGEST_ACTIONS};
+use super::blocks::{self, JOURNAL_NOTE, NOT_JOURNAL, SHOW_RECORDS, SUGGEST_ACTIONS};
 use super::extension_tools::{self, Declared};
 use super::workspace::{self, Writes};
 use super::{internal, servers, web_search};
@@ -28,6 +28,7 @@ const RESERVED: &[&str] = &[
     SHOW_RECORDS,
     SUGGEST_ACTIONS,
     JOURNAL_NOTE,
+    NOT_JOURNAL,
 ];
 const NAME_LIMIT: usize = 64;
 pub(super) const RESULT_LIMIT: usize = 20_000;
@@ -378,6 +379,7 @@ impl Toolbox {
             out.extend(blocks::definitions());
             if self.journal {
                 out.push(blocks::journal_definition());
+                out.push(blocks::not_journal_definition());
             }
         }
         out.extend(self.tools.iter().map(definition));
@@ -614,7 +616,12 @@ pub(super) async fn summary(
             } else {
                 String::new()
             };
-            format!("Create page {}{parent}", quoted(&arg("title")))
+            let kind = match arg("kind").as_str() {
+                "folder" => "folder",
+                "section" => "section",
+                _ => "page",
+            };
+            format!("Create {kind} {}{parent}", quoted(&arg("title")))
         }
         "notes_update" => {
             let before = match Uuid::parse_str(&arg("id")) {

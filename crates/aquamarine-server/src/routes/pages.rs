@@ -1389,7 +1389,8 @@ pub(crate) async fn save_page(
         }
         None => Save::create(PageRow::new()),
     };
-    save.assign(conn, account, params, false).await?;
+    // Like the REST routes, only a new page takes a kind.
+    save.assign(conn, account, params, id.is_none()).await?;
     Ok(save.run(conn, account, changes, keys).await?.id)
 }
 

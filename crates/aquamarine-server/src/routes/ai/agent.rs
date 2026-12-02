@@ -13,7 +13,7 @@ use sqlx::{PgConnection, PgPool, Row};
 use tokio::sync::{oneshot, watch};
 use uuid::Uuid;
 
-use super::blocks::{self, JOURNAL_NOTE, SHOW_RECORDS, SUGGEST_ACTIONS};
+use super::blocks::{self, JOURNAL_NOTE, NOT_JOURNAL, SHOW_RECORDS, SUGGEST_ACTIONS};
 use super::providers::{
     self, Stored as Provider, anthropic_messages_streamed, openai_chat_streamed,
 };
@@ -375,6 +375,9 @@ async fn drive(
                     blocks::keep(shown, block);
                 }
                 results.push(result(&call.id, told, false));
+            } else if call.name == NOT_JOURNAL && capture {
+                blocks::keep(shown, json!({ "type": NOT_JOURNAL }));
+                results.push(result(&call.id, "The message will be left out of today's note.".to_string(), false));
             } else if call.name == SUGGEST_ACTIONS {
                 let (block, told) = blocks::actions(&call.input);
                 if let Some(block) = block {
@@ -1095,6 +1098,8 @@ publishing still wait for the user. Make only the changes their words support, o
 - The app writes each message into the Journal section of today's daily note, word for word. Never write it yourself.
   Call journal_note only for something worth adding under it, such as [[links]] to the people, events and notes it
   mentions.
+- A message that only asks you for something (\"help me plan my week\", \"what's on tomorrow?\") isn't about their day:
+  call not_journal so it leaves the note. Anything they did, felt, thought or planned stays, even beside a request.
 - Something they did or will do at a time: look for a matching event first and update it, or else create one.
 - People they saw or talked to: when people tools are loaded, find the person and log the interaction. Add a person only
   when the name matches nobody.

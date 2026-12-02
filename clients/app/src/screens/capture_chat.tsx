@@ -57,6 +57,10 @@ export function CaptureChat(props: { store: Store; nav: Pick<Nav, "go" | "task" 
                   <span>In today's note</span>
                   <button type="button" class="link" onClick={() => props.store.captureChat.unjournal(message.id)}>Undo</button>
                 </Show>
+                <Show when={message.leftOut}>
+                  <span>Not in today's note</span>
+                  <button type="button" class="link" onClick={() => props.store.captureChat.keep(message.id)}>Keep it there</button>
+                </Show>
                 <Show when={message.tasks}>{(n) => <span>{n() === 1 ? "Task added" : `${n()} tasks added`}</span>}</Show>
                 <Show when={!message.run && !message.chip && !message.tasks && (!store().aiEnabled || store().offline)}>
                   <button type="button" class="link" onClick={() => props.store.captureChat.toTask(message.id)}>Make it a task</button>

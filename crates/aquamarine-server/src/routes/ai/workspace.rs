@@ -162,8 +162,17 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_create",
             "write:notes",
-            "Create a note.",
-            page_fields.clone(),
+            "Create a note, or a folder or section to hold notes. A folder can sit only in another folder, a section or the top level; a section only at the top level.",
+            {
+                let mut fields = page_fields.clone();
+                if let Some(fields) = fields.as_object_mut() {
+                    fields.insert(
+                        "kind".into(),
+                        json!({ "type": "string", "enum": ["page", "folder", "section"], "description": "page by default" }),
+                    );
+                }
+                fields
+            },
             &["title"],
         ),
         tool(
@@ -742,7 +751,7 @@ async fn result(
         }
         "notes_create" | "notes_update" => {
             let mut attrs = Map::new();
-            for key in ["title", "body"] {
+            for key in ["title", "body", "kind"] {
                 if let Some(value) = args.get(key) {
                     attrs.insert(key.into(), value.clone());
                 }
