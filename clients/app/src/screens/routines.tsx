@@ -6,6 +6,7 @@ import type { Nav, Screen } from "./shell";
 import type { Routine, RoutineAttrs, RoutineStep, RoutineStepAttrs } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
+import { Progress } from "~/ui/progress";
 import { FileText, Plus } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { ColorSwatches, Field, NEW_PAGE, PageLinkField, linkedPage } from "./shared_fields";
@@ -376,7 +377,7 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go" | "page" |
                 )}</Show>
                 <div class={timing()!.over ? "clock over" : "clock"}>{timing()!.clockText}</div>
                 <div class="pace">{timing()!.paceText}</div>
-                <div class="bar-track"><div class={timing()!.over ? "bar-fill over" : "bar-fill"} style={{ width: `${timing()!.fill}%` }} /></div>
+                <Progress label="Step time used" value={Math.round(timing()!.fill)} max={100} over={timing()!.over} />
                 <div class="controls">
                   <Button size="lg" onClick={() => act(() => props.store.api.advanceRun(props.id, current().id, "done"))} disabled={busy()}>Done</Button>
                   <Button variant="outline" onClick={() => act(() => props.store.api.advanceRun(props.id, current().id, "skipped"))} disabled={busy()}>Skip</Button>

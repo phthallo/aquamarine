@@ -3,6 +3,7 @@ import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Report } from "../types";
 import { Button } from "~/ui/button";
+import { Stepper } from "~/ui/stepper";
 import { LoadState } from "./load_state";
 import { fmtDay, fmtDayMonth, fmtMinutes, fmtSecondsShort, fmtWeekday, isoDate } from "../format";
 
@@ -40,9 +41,9 @@ export function WeekCard(props: { store: Store }) {
     <>
       <div class="week-nav">
         <span class="muted">{data() ? `Week of ${fmtDayMonth(localDate(data()!.week.start))}` : ""}</span>
-        <Button size="sm" variant="ghost" aria-label="Previous week" disabled={!data()} onClick={() => setAnchor(data()!.week.previous)}>‹</Button>
-        <Button size="sm" variant="ghost" disabled={anchor() === undefined} onClick={() => setAnchor(undefined)}>This week</Button>
-        <Button size="sm" variant="ghost" aria-label="Next week" disabled={!data()} onClick={() => setAnchor(data()!.week.next)}>›</Button>
+        <Stepper unit="week" disabled={!data()} onStep={(d) => setAnchor(d < 0 ? data()!.week.previous : data()!.week.next)}>
+          <Button size="sm" variant="ghost" disabled={anchor() === undefined} onClick={() => setAnchor(undefined)}>This week</Button>
+        </Stepper>
       </div>
       <Show when={data()} fallback={<LoadState error={error()} retry={load} />}>{(r) => (
         <Show when={!r().empty} fallback={<p class="empty">Nothing recorded this week</p>}>

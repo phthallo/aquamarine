@@ -17,6 +17,8 @@ import { taskDay } from "../views/task_views";
 import { dayOf } from "../zone";
 import { observeTile, type TileSize } from "~/ui/responsive";
 import { OverflowMenu } from "~/ui/overflow-menu";
+import { Progress } from "~/ui/progress";
+import { IconButton } from "~/ui/icon-button";
 import {
   TODAY_CARDS, EXCLUDED_WIDGETS, addCard, defaultDashboard, moveCard, normalizeDashboard, removeCard, toggleWide, withWeekCard,
   type Card, type Dashboard
@@ -186,10 +188,10 @@ function DashboardCard(props: CardProps & {
         <div class="leaf-tools" ref={setHead} />
         <Show when={props.editing}>
           <div class="card-tools">
-            <button class="icon-btn" aria-label="Move earlier" disabled={props.index === 0} onClick={() => props.onMove(props.index, props.index - 1)}><ArrowLeft size={14} /></button>
-            <button class="icon-btn" aria-label="Move later" disabled={props.index === props.count - 1} onClick={() => props.onMove(props.index, props.index + 2)}><ArrowRight size={14} /></button>
-            <button class="icon-btn" aria-label={props.card.wide ? "Half width" : "Full width"} onClick={() => props.onWide()}>{props.card.wide ? <Minimize2 size={14} /> : <Maximize2 size={14} />}</button>
-            <button class="icon-btn" aria-label="Remove card" onClick={() => props.onRemove()}><X size={14} /></button>
+            <IconButton label="Move earlier" disabled={props.index === 0} onClick={() => props.onMove(props.index, props.index - 1)}><ArrowLeft size={14} /></IconButton>
+            <IconButton label="Move later" disabled={props.index === props.count - 1} onClick={() => props.onMove(props.index, props.index + 2)}><ArrowRight size={14} /></IconButton>
+            <IconButton label={props.card.wide ? "Half width" : "Full width"} onClick={() => props.onWide()}>{props.card.wide ? <Minimize2 size={14} /> : <Maximize2 size={14} />}</IconButton>
+            <IconButton label="Remove card" onClick={() => props.onRemove()}><X size={14} /></IconButton>
           </div>
         </Show>
       </header>
@@ -233,9 +235,7 @@ function SummaryCard(props: CardProps) {
         <span class="big">{stats().done}<span class="of"> of {total()} done</span></span>
         <span class="muted">{total() ? `${percent()}%` : "Nothing due today"}</span>
       </div>
-      <div class="progress" role="progressbar" aria-label="Tasks done today" aria-valuemin={0} aria-valuemax={total()} aria-valuenow={stats().done}>
-        <span style={{ width: `${percent()}%` }} />
-      </div>
+      <Progress label="Tasks done today" value={stats().done} max={total()} />
       <div class="counts">
         <Stat n={stats().left} label="Left today" onClick={() => props.nav.open("tasks/list", { filter: { from: props.day.date, to: props.day.date } })} />
         <Stat n={stats().overdue} label="Overdue" warn onClick={() => props.nav.open("tasks/list", { filter: { to: dayBefore(props.day.date) } })} />

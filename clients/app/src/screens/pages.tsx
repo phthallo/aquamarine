@@ -8,6 +8,7 @@ import type { Page, Routine } from "../types";
 import { TaskRow } from "./tasks";
 import { NoteProposal, PendingTasks } from "./ai_inline";
 import { Button } from "~/ui/button";
+import { Segmented } from "~/ui/segmented";
 import { attempt, note, undoNote } from "../notify";
 import { LoadState } from "./load_state";
 import { fmtDate, fmtFullDate, fmtRelative, isoDate } from "../format";
@@ -447,11 +448,14 @@ function PageEditor(props: PageViewProps) {
           )}
         </Show>
         <button type="button" class="writing-toggle" aria-label="Writing mode" title={`Writing mode (${keyLabel("Mod+Shift+Enter")})`} onClick={toggleWriting}><Maximize2 size={14} /></button>
-        <span class="mode">
-          <button aria-pressed={mode() === "read"} aria-label="Read" title={`Read (${keyLabel("Mod+E")} cycles)`} onClick={() => switchTo("read")}><BookOpen size={14} /></button>
-          <button aria-pressed={mode() === "edit"} aria-label="Edit" title="Edit" onClick={() => switchTo("edit")}><Pencil size={14} /></button>
-          <button aria-pressed={mode() === "source"} aria-label="Source" title="Markdown source" onClick={() => switchTo("source")}><FileCode size={14} /></button>
-        </span>
+        <Segmented
+          class="mode"
+          label="Mode"
+          title={`${keyLabel("Mod+E")} cycles`}
+          options={[["read", <BookOpen size={14} />, "Read"], ["edit", <Pencil size={14} />, "Edit"], ["source", <FileCode size={14} />, "Source"]]}
+          value={mode()}
+          onChange={switchTo}
+        />
       </div>
       <Show when={page()?.locked}>
         <div class="empty">This note is end-to-end encrypted and this device has no key for it. Approve this device under Settings, Account key.</div>

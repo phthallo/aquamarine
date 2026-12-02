@@ -190,8 +190,8 @@ describe("rendering", () => {
     expect(q(node, ".vnav .range").textContent).toBe("November 2026");
     expect(node.querySelectorAll(".vcal-day").length).toBe(42);
     expect(q(node, ".vcal-day.today .n").textContent).toBe("3");
-    q(node, ".vnav button[aria-label=Forward]").click();
-    q(node, ".vnav button[aria-label=Back]").click();
+    q(node, ".vnav button[aria-label='Next month']").click();
+    q(node, ".vnav button[aria-label='Previous month']").click();
     expect(seen).toEqual(["2026-12-01", "2026-10-01"]);
   });
 });

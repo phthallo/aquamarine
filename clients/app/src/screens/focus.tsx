@@ -5,6 +5,8 @@ import type { Nav, Screen } from "./shell";
 import type { FocusSession, FocusThen, Task } from "../types";
 import { Button, buttonVariants } from "~/ui/button";
 import { Switch, SwitchControl, SwitchLabel, SwitchThumb } from "~/ui/switch";
+import { CheckButton } from "~/ui/check-button";
+import { Progress } from "~/ui/progress";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut,
   DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger
@@ -299,13 +301,11 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string }
                 </div>
                 <div class="title-row">
                   <Show when={s().task_id}>
-                    <button type="button" class="check-btn" aria-label="Done" title="Done (E)" onClick={() => finish("done")} disabled={busy()} />
+                    <CheckButton done={false} title="Done (E)" onCheck={() => finish("done")} disabled={busy()} />
                   </Show>
                   <h2>{s().task_title || "Focus"}</h2>
                 </div>
-                <div class="bar-track" role="progressbar" aria-label="Time used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(timing()!.fill * 100)}>
-                  <div class={timing()!.over ? "bar-fill over" : "bar-fill"} style={{ transform: `scaleX(${timing()!.fill})` }} />
-                </div>
+                <Progress label="Time used" value={Math.round(timing()!.fill * 100)} max={100} over={timing()!.over} />
                 <div class="meta">
                   <span class={timing()!.over ? "left over" : "left"}><b>{leftLabel()[0]}</b> {leftLabel()[1]}</span>
                   <span class="range">{range()}</span>
@@ -314,7 +314,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string }
                   <div class="subtasks">
                     <For each={subtasks()}>{(sub) => (
                       <div class={sub.status === "done" ? "task done" : "task"} tabIndex={-1} data-row onClick={() => toggleSubtask(sub)}>
-                        <button type="button" class={sub.status === "done" ? "check-btn on" : "check-btn"} aria-label={sub.status === "done" ? `Reopen ${sub.title}` : `Complete ${sub.title}`} disabled={busy()} onClick={(e) => { e.stopPropagation(); toggleSubtask(sub); }}>{sub.status === "done" ? "✓" : ""}</button>
+                        <CheckButton done={sub.status === "done"} aria-label={sub.status === "done" ? `Reopen ${sub.title}` : `Complete ${sub.title}`} disabled={busy()} onCheck={(e) => { e.stopPropagation(); toggleSubtask(sub); }} />
                         <span class="body">{sub.title}</span>
                       </div>
                     )}</For>

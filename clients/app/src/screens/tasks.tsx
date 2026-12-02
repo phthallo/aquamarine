@@ -5,6 +5,7 @@ import type { Store } from "../store";
 import type { Parsed, Task } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
+import { CheckButton } from "~/ui/check-button";
 import { fmtMinutes, fmtDay, isoDate, parseTime } from "../format";
 import { attempt, finishTask } from "../notify";
 import { draggable, dropTarget, type Payload } from "../dnd";
@@ -68,7 +69,7 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
   return (
     <div class={done() ? "task done" : overdue() ? "task overdue" : "task"} tabIndex={-1} data-task-id={live().id} onClick={() => taskSheet(props.store, live().id)} {...draggable(() => ({ type: "task", task_id: live().id }), () => live().title)}>
       <Show when={props.showTime}><span class="time">{store().clock(live().scheduled_at)}</span></Show>
-      <button class={done() ? "check-btn on" : "check-btn"} aria-label={done() ? "Reopen" : "Done"} onClick={toggle}>{done() ? "✓" : ""}</button>
+      <CheckButton done={done()} onCheck={toggle} />
       <div class="body">
         <button type="button" class="title open-task">{live().title}</button>
         <Show when={meta().length}>

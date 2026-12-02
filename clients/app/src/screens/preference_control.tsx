@@ -1,5 +1,6 @@
 import { For, Switch, Match } from "solid-js";
 import { TimezonePicker } from "./timezone_picker";
+import { Segmented } from "~/ui/segmented";
 
 // The control for one workspace preference, as `preference_fields.js`
 // describes it. Settings and onboarding both build their forms from it.
@@ -41,11 +42,7 @@ export function PreferenceControl(props: { field: PreferenceField; value: unknow
   return (
     <Switch fallback={<input type="text" id={props.id} value={(current() as string) || ""} onChange={(e) => set(e.currentTarget.value)} />}>
       <Match when={props.field.type === "segment"}>
-        <span class="segment" role={role()} aria-labelledby={labelledBy()}>
-          <For each={props.field.options}>{([value, label]) => (
-            <button type="button" aria-pressed={current() === value} onClick={() => set(value)}>{label}</button>
-          )}</For>
-        </span>
+        <Segmented labelledBy={labelledBy()} options={options()} value={current() as string | undefined} onChange={set} />
       </Match>
       <Match when={props.field.type === "timezone"}>
         <TimezonePicker id={props.id} label={props.field.label} value={(current() as string) || Intl.DateTimeFormat().resolvedOptions().timeZone} onChange={set} />

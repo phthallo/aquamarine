@@ -22,6 +22,9 @@ import { tagRoute } from "./tag";
 import { taskDay, type ViewId } from "../views/task_views";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
+import { IconButton } from "~/ui/icon-button";
+import { Stepper } from "~/ui/stepper";
+import { CheckButton } from "~/ui/check-button";
 import type { TileSize } from "~/ui/responsive";
 
 // What the active tab shows, for widgets that follow the open note.
@@ -255,11 +258,9 @@ function CalendarWidget(props: WidgetProps) {
   const names = () => (weekStart() === 0 ? ["S", "M", "T", "W", "T", "F", "S"] : ["M", "T", "W", "T", "F", "S", "S"]);
   return (
     <div class="widget-body">
-      <div class="cal-head">
-        <button class="icon-btn" aria-label="Previous month" onClick={() => setMonth(shiftMonth(month(), -1))}>‹</button>
+      <Stepper class="cal-head" unit="month" onStep={(d) => setMonth(shiftMonth(month(), d))}>
         <span>{fmtMonth(first())} {first().getFullYear()}</span>
-        <button class="icon-btn" aria-label="Next month" onClick={() => setMonth(shiftMonth(month(), 1))}>›</button>
-      </div>
+      </Stepper>
       <div class="cal-grid">
         <For each={names()}>{(n) => <span class="dow">{n}</span>}</For>
         <For each={cells()}>{(ymd) => (
@@ -374,9 +375,9 @@ function TasksWidget(props: WidgetProps) {
     <div class="widget-body tasks">
       <Show when={props.head()}>{(el) => (
         <Portal mount={el()}>
-          <button type="button" class="icon-btn" title={detailed() ? "Simple view" : "Detailed view"} aria-label={detailed() ? "Simple view" : "Detailed view"} onClick={toggle}>
+          <IconButton label={detailed() ? "Simple view" : "Detailed view"} onClick={toggle}>
             {detailed() ? <ListIcon size={14} /> : <SlidersHorizontal size={14} />}
-          </button>
+          </IconButton>
         </Portal>
       )}</Show>
       <Show when={detailed()} fallback={<SimpleTasks store={props.store} nav={props.nav} filter={props.config.filter} />}>
@@ -411,7 +412,7 @@ function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown }) {
     <div class="simple-tasks">
       <For each={rows()} fallback={<Empty text="No open tasks" />}>{(r) => (
         <div class="task" tabIndex={-1} data-task-id={r.task.id} onClick={() => props.nav.task(r.task.id)} {...draggable({ type: "task", task_id: r.task.id }, r.task.title)}>
-          <button class="check-btn" aria-label="Done" onClick={(e) => toggle(e, r.task)} />
+          <CheckButton done={false} onCheck={(e) => toggle(e, r.task)} />
           <div class="body"><button type="button" class="title open-task">{r.task.title}</button></div>
           <span class="when" classList={{ overdue: !!r.day && r.day < today() }}>{label(r.day)}</span>
         </div>
