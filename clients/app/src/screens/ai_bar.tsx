@@ -182,7 +182,7 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
       <span class="ai-decide">
         <Show when={action().status === "proposed"} fallback={
           <Show when={action().status === "applied" && action().undoable}>
-            <button type="button" class="ai-act" disabled={busy()} onClick={() => decide("undo")}>Undo</button>
+            <button type="button" class="ai-link" disabled={busy()} onClick={() => decide("undo")}>Undo</button>
           </Show>
         }>
           <button type="button" class="ai-act primary" disabled={busy()} onClick={() => decide("apply")}>{acceptVerb(action())}</button>
@@ -249,7 +249,7 @@ function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () 
             <span class="ai-applied">
               · {applied().length} {pastOfAll(applied())}
               <Show when={!running() && undoable().length}>
-                <button type="button" class="ai-act" onClick={() => bulk(undoable, "undo")}>Undo all</button>
+                <button type="button" class="ai-link" onClick={() => bulk(undoable, "undo")}>Undo all</button>
               </Show>
             </span>
           </Show>
