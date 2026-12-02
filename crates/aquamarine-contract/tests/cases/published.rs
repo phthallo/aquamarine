@@ -398,7 +398,7 @@ fn password(env: &Env) -> Outcome {
     lacks(&locked, "secret body")?;
     has(
         &locked,
-        r#"<html lang="en" data-theme="system" data-accent="blue""#,
+        r#"<html lang="en" data-theme="system" data-accent="orange""#,
     )?;
 
     let wrong = visitor.unlock(&locked, &path, "weeds")?;

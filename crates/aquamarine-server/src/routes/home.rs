@@ -63,7 +63,7 @@ pub(super) fn site_response(b: &mut Browser, nonce: &str, page: &SitePage<'_>) -
     };
     let body = format!(
         r#"<!DOCTYPE html>
-<html lang="en" data-theme="system" data-accent="blue" data-font="sans" data-density="comfortable">
+<html lang="en" data-theme="system" data-accent="orange" data-font="sans" data-density="comfortable">
   <head>
     <title>{title}</title>
     <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -170,6 +170,7 @@ async fn show(mut b: Browser) -> Response {
 
 <main class="site-main home">
   <section class="home-title" aria-labelledby="home-title-h">
+    <canvas class="home-dusk" aria-hidden="true"></canvas>
     <div class="home-title-back" data-sc-parallax="-1.2" aria-hidden="true">
       <span># Garden plan</span>
       <span>- [ ] Order seeds 📅 2026-11-06</span>

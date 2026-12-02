@@ -8,7 +8,7 @@ const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "satur
   .map((day) => [day, day[0].toUpperCase() + day.slice(1, 3)]);
 
 export const ACCENTS = [
-  ["blue", "#2f6fed"], ["teal", "#0f8f8a"], ["green", "#2e9d4f"], ["amber", "#d08a00"],
+  ["orange", "#e66c27"], ["blue", "#2f6fed"], ["teal", "#0f8f8a"], ["green", "#2e9d4f"], ["amber", "#d08a00"],
   ["rose", "#d8456e"], ["violet", "#7a4de8"], ["gray", "#6b7280"]
 ];
 

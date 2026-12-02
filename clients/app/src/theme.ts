@@ -31,7 +31,7 @@ export const TOKENS: Token[] = [
 ];
 
 export const LOOK_KEYS = ["theme", "accent", "font", "density", "panels"] as const;
-export const LOOK_DEFAULTS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", panels: "flush" };
+export const LOOK_DEFAULTS: Record<string, string> = { theme: "system", accent: "orange", font: "sans", density: "comfortable", panels: "flush" };
 
 export interface Look { theme: string; accent: string; font: string; density: string; panels: string }
 
@@ -173,6 +173,8 @@ export function declarations(tokens: Tokens): string {
     lines.push(`--focus: ${link};`);
     lines.push(`--link: ${link};`);
     lines.push(`--accent-soft: color-mix(in srgb, ${tokens.accent} 18%, var(--bg));`);
+    lines.push(`--logo-bg: var(--accent);`);
+    lines.push(`--logo-ink: var(--accent-ink);`);
   }
   if (tokens.line) {
     const strong = hex("line", "ink", "bg") ? readable(mixHex(tokens.line, tokens.ink, 0.6), tokens.ink, [tokens.bg], 3) : `color-mix(in srgb, ${tokens.line} 60%, var(--ink))`;

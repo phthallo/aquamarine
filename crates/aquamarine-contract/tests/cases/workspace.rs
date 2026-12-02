@@ -315,7 +315,7 @@ fn onboarding_invalid(env: &Env) -> Outcome {
     .same("/preferences/theme", json!("dark"))?;
     // `accent` is not a look step preference.
     ws.get("/me")?
-        .same("/account/preferences/accent", json!("blue"))
+        .same("/account/preferences/accent", json!("orange"))
 }
 
 fn today_show(env: &Env) -> Outcome {

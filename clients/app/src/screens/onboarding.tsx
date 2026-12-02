@@ -4,6 +4,7 @@ import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { OnboardingStep } from "../types";
 import { Button } from "~/ui/button";
+import { DuskField } from "~/ui/dusk_field";
 import { attempt } from "../notify";
 import { confirmLeave } from "./confirm";
 import { PREFERENCE_GROUPS } from "../preference_fields.js";
@@ -45,7 +46,8 @@ export function WorkspaceFolder(props: { store: Store }) {
 
   return (
     <div class="gate">
-      <div class="card">
+      <DuskField class="gate-art" />
+      <div class="gate-main"><div class="card">
         <h1>Workspace folder</h1>
         <div class="brand">{name()}</div>
         <div class="stack">
@@ -56,7 +58,7 @@ export function WorkspaceFolder(props: { store: Store }) {
           </div>
           <div class="row"><Button variant="ghost" size="sm" onClick={async () => { if (await confirmLeave(props.store, "Sign out")) props.store.signOut(); }}>Sign out</Button></div>
         </div>
-      </div>
+      </div></div>
     </div>
   );
 }
@@ -252,7 +254,8 @@ export function Onboarding(props: { store: Store }) {
 
   return (
     <div class="gate onb-gate">
-      <div class="card wide onboarding">
+      <DuskField class="gate-art" />
+      <div class="gate-main"><div class="card wide onboarding">
         <div class="progress" aria-hidden="true">
           <For each={STEPS}>{(_, i) => <i classList={{ on: i() <= index() }} />}</For>
         </div>
@@ -384,7 +387,7 @@ export function Onboarding(props: { store: Store }) {
             </div>
           </Match>
         </Switch>
-      </div>
+      </div></div>
     </div>
   );
 }
