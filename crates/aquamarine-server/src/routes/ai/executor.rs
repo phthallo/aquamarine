@@ -17,7 +17,7 @@ use super::{internal, servers};
 use crate::auth::Session;
 use crate::changes::Changes;
 use crate::params::{self, Params};
-use crate::routes::calendar;
+use crate::routes::{calendar, projects};
 use crate::routes::pages::publications::Publisher;
 use crate::routes::pages::{announce, archive_page, restore_page, save_page};
 use crate::routes::sealed;
@@ -426,7 +426,22 @@ async fn snapshot(
             .await?;
             json!({ "kind": "unarchive", "id": page.to_string(), "children": texts(&children) })
         }
-        "tasks_update" | "tasks_complete" | "tasks_reopen" => {
+        "projects_update" | "projects_archive" => {
+            let project = projects::find(conn, account, id).await?;
+            json!({
+                "kind": "project",
+                "id": project.id.to_string(),
+                "attrs": {
+                    "name": project.name,
+                    "color": project.color,
+                    "keyword": project.keyword,
+                    "page_id": project.page_id.map(|p| p.to_string()),
+                    "archived_at": project.archived_at.map(at_text),
+                },
+            })
+        }
+        "tasks_update" | "tasks_complete" | "tasks_reopen" | "tasks_pause" | "tasks_resume"
+        | "tasks_unschedule" => {
             let task = tasks::find(conn, ws, id).await?;
             json!({ "kind": "task", "id": task.id.to_string(), "attrs": task_attrs(conn, &task).await? })
         }
@@ -579,7 +594,8 @@ fn created(name: &str, result: Option<&Value>) -> Option<Value> {
         .cloned()
         .unwrap_or(Value::Null);
     let kind = match name {
-        "notes_create" => "archive_page",
+        "notes_create" | "notes_restore" => "archive_page",
+        "projects_create" => "destroy_project",
         "tasks_create" => "destroy_task",
         "events_create" => "destroy_event",
         "create" => "destroy_extension_record",
@@ -609,6 +625,7 @@ async fn stamp(conn: &mut PgConnection, ws: &Ws, undo: &Value) -> Result<Option<
     let (table, record_type) = match undo.get("kind").and_then(Value::as_str) {
         Some("page" | "unarchive" | "archive_page") => ("pages", "Page"),
         Some("task" | "destroy_task") => ("tasks", "Task"),
+        Some("project" | "destroy_project") => ("projects", "Project"),
         Some("event" | "destroy_event") => ("calendar_events", "CalendarEvent"),
         Some("extension_record" | "destroy_extension_record") => {
             ("extension_records", "ExtensionRecord")
@@ -650,7 +667,7 @@ async fn stamped(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let parent = if table == "calendar_events" || table == "extension_records" {
+    let parent = if matches!(table, "calendar_events" | "extension_records" | "projects") {
         "NULL::uuid"
     } else {
         "parent_id"
@@ -818,6 +835,31 @@ async fn revert(
         Some("destroy_task") => {
             let task = tasks::find(conn, ws, &id).await?;
             tasks::destroy_task(conn, changes, task.id).await?;
+        }
+        Some("project") => {
+            let before = projects::find(conn, account, &id).await?;
+            let mut project = before.clone();
+            let text = |key: &str| attrs.get(key).and_then(Value::as_str).map(str::to_string);
+            project.name = text("name");
+            project.color = text("color");
+            project.keyword = text("keyword");
+            project.page_id = text("page_id").and_then(|p| Uuid::parse_str(&p).ok());
+            project.archived_at = attrs.get("archived_at").and_then(read_at);
+            projects::save(conn, changes, &before, project).await?;
+        }
+        Some("destroy_project") => {
+            let project = projects::find(conn, account, &id).await?;
+            let used: bool =
+                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM tasks WHERE project_id = $1)")
+                    .bind(project.id)
+                    .fetch_one(&mut *conn)
+                    .await?;
+            if used {
+                return Err(refused(
+                    "Tasks were put in this project since, so undo would take them out of it.",
+                ));
+            }
+            projects::delete(conn, changes, project.id).await?;
         }
         Some("event") => {
             calendar::update_event(conn, changes, account, ws.zone, &id, &event_params(&attrs))

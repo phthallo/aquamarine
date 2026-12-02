@@ -27,6 +27,7 @@ pub const CASES: &[Case] = &[
     case("ai/run-refusals", run_refusals),
     case("ai/action-refusals", action_refusals),
     case("ai/extension-record-undo", extension_record_undo),
+    case("ai/project-undo", project_undo),
     case("ai/orphan-action-refused", orphan_action_refused),
     case("ai/ask-refusals", ask_refusals),
     case("ai/proposed-actions-listed", proposed_listed),
@@ -1092,6 +1093,46 @@ fn extension_record_undo(env: &Env) -> Outcome {
         .same("/status", json!("undone"))?;
     ws.get(&path)?
         .same("/data", json!({ "name": "Mo", "nickname": "M" }))
+}
+
+/// Undoing a project the assistant made deletes it, unless tasks were put
+/// in it since; undoing a rename puts the old name back.
+fn project_undo(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let (_, run) = conversation(&ws)?;
+    let names = |ws: &Workspace| -> Result<Vec<Value>, String> { Ok(ws.get("/projects")?.pluck("", "name")) };
+
+    let garden = proposed(&ws, run, "projects_create", json!({ "name": "Garden" }))?;
+    ws.post(&format!("/ai/actions/{garden}/apply"), json!({}))?
+        .same("/status", json!("applied"))?;
+    if names(&ws)? != vec![json!("Garden")] {
+        return Err("applying projects_create made no project".into());
+    }
+    ws.post(&format!("/ai/actions/{garden}/undo"), json!({}))?
+        .same("/status", json!("undone"))?;
+    if !names(&ws)?.is_empty() {
+        return Err("undoing projects_create left the project".into());
+    }
+
+    let shed = proposed(&ws, run, "projects_create", json!({ "name": "Shed" }))?;
+    let made = ws.post(&format!("/ai/actions/{shed}/apply"), json!({}))?;
+    let project = made.at("/result/id");
+    ws.create("/tasks", json!({ "title": "Fix roof", "project_id": project }))?;
+    ws.post(&format!("/ai/actions/{shed}/undo"), json!({}))?.refused(
+        409,
+        "Tasks were put in this project since, so undo would take them out of it.",
+    )?;
+
+    let id = project.as_str().unwrap_or_default().to_string();
+    let rename = proposed(&ws, run, "projects_update", json!({ "id": id, "name": "Workshop" }))?;
+    ws.post(&format!("/ai/actions/{rename}/apply"), json!({}))?
+        .same("/status", json!("applied"))?;
+    ws.get(&format!("/projects/{id}"))?
+        .same("/name", json!("Workshop"))?;
+    ws.post(&format!("/ai/actions/{rename}/undo"), json!({}))?
+        .same("/status", json!("undone"))?;
+    ws.get(&format!("/projects/{id}"))?
+        .same("/name", json!("Shed"))
 }
 
 /// `status=proposed` lists this workspace's waiting proposals, newest first,

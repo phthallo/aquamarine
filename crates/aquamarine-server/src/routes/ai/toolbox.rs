@@ -664,6 +664,39 @@ pub(super) async fn summary(
             format!("Move {} {to}", page(conn, account, &arg("id")).await?)
         }
         "notes_archive" => format!("Archive {}", page(conn, account, &arg("id")).await?),
+        "notes_restore" => format!("Restore {}", page(conn, account, &arg("id")).await?),
+        "projects_create" => format!("Create project {}", quoted(&arg("name"))),
+        "projects_update" | "projects_archive" => {
+            let project =
+                named(conn, "projects", "name", account, &arg("id"), "unknown project").await?;
+            if tool.name == "projects_archive" {
+                format!("Archive project {project}")
+            } else if has("name") {
+                format!("Rename project {project} to {}", quoted(&arg("name")))
+            } else {
+                format!("Change project {project}: {}", fields(args))
+            }
+        }
+        "tasks_pause" | "tasks_resume" | "tasks_unschedule" => {
+            let verb = match tool.name.as_str() {
+                "tasks_pause" => "Pause",
+                "tasks_resume" => "Resume",
+                _ => "Unschedule",
+            };
+            let task = named(conn, "tasks", "title", account, &arg("id"), "unknown task").await?;
+            format!("{verb} task {task}")
+        }
+        "routines_advance" | "routines_defer" | "routines_abandon" => {
+            let routine = named(conn, "routines", "name", account, &arg("id"), "").await?;
+            match tool.name.as_str() {
+                "routines_advance" if arg("outcome") == "skipped" => {
+                    format!("Skip the current step of {routine}")
+                }
+                "routines_advance" => format!("Finish the current step of {routine}"),
+                "routines_defer" => format!("Move the current step of {routine} to the end"),
+                _ => format!("Stop routine {routine}"),
+            }
+        }
         "notes_publish" => format!(
             "Publish {} on the web",
             page(conn, account, &arg("id")).await?

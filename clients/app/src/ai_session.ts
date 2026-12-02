@@ -406,9 +406,13 @@ export function pendingEvent(action: AiAction): CalendarEvent {
 
 const CORE: Record<string, [string, string]> = {
   tasks_create: ["Add", "task"], tasks_update: ["Change", "task"], tasks_complete: ["Complete", "task"], tasks_reopen: ["Reopen", "task"],
+  tasks_pause: ["Pause", "task"], tasks_resume: ["Resume", "task"], tasks_unschedule: ["Unschedule", "task"],
   events_create: ["Add", "event"], events_update: ["Change", "event"], events_delete: ["Delete", "event"],
   notes_create: ["Add", "note"], notes_update: ["Edit", "note"], notes_move: ["Move", "note"], notes_archive: ["Archive", "note"],
-  notes_publish: ["Publish", "note"], notes_unpublish: ["Unpublish", "note"], routines_start: ["Start", "routine"]
+  notes_restore: ["Restore", "note"], notes_publish: ["Publish", "note"], notes_unpublish: ["Unpublish", "note"],
+  projects_create: ["Add", "project"], projects_update: ["Change", "project"], projects_archive: ["Archive", "project"],
+  routines_start: ["Start", "routine"], routines_advance: ["Advance", "routine"], routines_defer: ["Defer", "routine step"],
+  routines_abandon: ["Stop", "routine"]
 };
 const VERBS: Record<string, string> = { create: "Add", add: "Add", update: "Change", edit: "Change", delete: "Delete", remove: "Remove" };
 
@@ -453,7 +457,8 @@ export function groupLabel(actions: AiAction[]) {
 
 const PAST: Record<string, string> = {
   Add: "added", Change: "changed", Edit: "edited", Complete: "completed", Reopen: "reopened", Delete: "deleted", Remove: "removed",
-  Move: "moved", Archive: "archived", Publish: "published", Unpublish: "unpublished", Start: "started"
+  Move: "moved", Archive: "archived", Publish: "published", Unpublish: "unpublished", Start: "started",
+  Pause: "paused", Resume: "resumed", Unschedule: "unscheduled", Restore: "restored", Advance: "advanced", Defer: "deferred", Stop: "stopped"
 };
 
 // "added", for "6 added · Undo all".

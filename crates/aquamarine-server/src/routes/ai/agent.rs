@@ -49,7 +49,14 @@ fn saves_at_once(tool: &toolbox::Tool) -> bool {
         && !name.ends_with("_delete")
         && !matches!(
             name.as_str(),
-            "notes_archive" | "notes_move" | "notes_publish" | "notes_unpublish"
+            "notes_archive"
+                | "notes_move"
+                | "notes_publish"
+                | "notes_unpublish"
+                | "projects_archive"
+                | "routines_advance"
+                | "routines_defer"
+                | "routines_abandon"
         )
 }
 
@@ -979,6 +986,7 @@ async fn handle(
     // still waiting from earlier in the conversation is replaced by this one.
     let same = match tool.action_tool().as_str() {
         "notes_create" | "tasks_create" | "events_create" => Some(("title", args.get("title"))),
+        "projects_create" => Some(("name", args.get("name"))),
         name if name.ends_with("_update") => Some(("id", args.get("id"))),
         _ => None,
     };
