@@ -32,6 +32,15 @@
   --font: var(--font-sans);
   --space: 8px;
   --row: 40px;
+  /* One button scale for .btn* and the solid-ui Button (src/ui/button.tsx). */
+  --btn-h: 34px;
+  --btn-h-sm: 30px;
+  --btn-h-lg: 40px;
+  --btn-pad: 14px;
+  --btn-pad-sm: 10px;
+  --btn-text: 14px;
+  --btn-text-sm: 13px;
+  --btn-weight: 500;
   --sidebar: 220px;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 4px 16px rgba(0, 0, 0, 0.06);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -265,8 +274,10 @@ details[open] > summary::before { content: "▾ "; }
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 34px;
-  padding: 0 12px;
+  min-height: var(--btn-h);
+  padding: 0 var(--btn-pad);
+  font-size: var(--btn-text);
+  font-weight: var(--btn-weight);
   border-radius: var(--radius);
   border: 1px solid var(--line-strong);
   background: var(--bg);
@@ -281,11 +292,11 @@ details[open] > summary::before { content: "▾ "; }
 .btn:hover { background: var(--surface); text-decoration: none; }
 .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .btn-primary:hover { filter: brightness(1.08); text-decoration: none; }
-.btn-danger { color: var(--danger); border-color: var(--line); }
-.btn-danger:hover { background: var(--danger-bg); text-decoration: none; }
-.btn-quiet { border-color: transparent; background: transparent; color: var(--ink-2); }
+.btn-danger { background: var(--danger); border-color: var(--danger); color: var(--danger-ink); }
+.btn-danger:hover { filter: brightness(1.08); text-decoration: none; }
+.btn-quiet { border-color: transparent; background: transparent; color: var(--ink); }
 .btn-quiet:hover { background: var(--surface-2); color: var(--ink); text-decoration: none; }
-.btn.small, .btn-primary.small, .btn-danger.small, .btn-quiet.small { min-height: 28px; padding: 0 8px; font-size: 13px; }
+.btn.small, .btn-primary.small, .btn-danger.small, .btn-quiet.small { min-height: var(--btn-h-sm); padding: 0 var(--btn-pad-sm); font-size: var(--btn-text-sm); }
 .btn.big, .btn-primary.big, .btn-danger.big, .btn-quiet.big { min-height: 52px; padding: 0 22px; font-size: 17px; }
 .btn[disabled], .btn-primary[disabled] { opacity: 0.5; cursor: default; }
 button.link { background: none; border: 0; padding: 0; color: var(--link); cursor: pointer; }
