@@ -48,12 +48,12 @@ pub(crate) const COLUMNS: &str =
 #[derive(Clone)]
 pub(crate) struct Stored {
     pub(crate) id: Uuid,
-    name: Option<String>,
-    color: Option<String>,
-    keyword: Option<String>,
-    page_id: Option<Uuid>,
+    pub(crate) name: Option<String>,
+    pub(crate) color: Option<String>,
+    pub(crate) keyword: Option<String>,
+    pub(crate) page_id: Option<Uuid>,
     position: i32,
-    archived_at: Option<NaiveDateTime>,
+    pub(crate) archived_at: Option<NaiveDateTime>,
     updated_at: NaiveDateTime,
 }
 
@@ -131,7 +131,7 @@ impl Stored {
 
     /// `project_params`: name, color, keyword (stripped, lowercased, nil
     /// when blank) and a page of this workspace.
-    async fn assign(
+    pub(crate) async fn assign(
         &mut self,
         params: &Params,
         conn: &mut PgConnection,
@@ -175,7 +175,11 @@ pub(crate) async fn page_of(
 }
 
 /// `account.projects.find(id)`.
-async fn find(conn: &mut PgConnection, account_id: Uuid, id: &str) -> Result<Stored, ApiError> {
+pub(crate) async fn find(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    id: &str,
+) -> Result<Stored, ApiError> {
     let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
     let row = sqlx::query(&format!(
         "SELECT {COLUMNS} FROM projects WHERE account_id = $1 AND id = $2"
@@ -190,7 +194,7 @@ async fn find(conn: &mut PgConnection, account_id: Uuid, id: &str) -> Result<Sto
 
 /// Saves `project` over `before`, touching `updated_at` only when something
 /// changed, and logs the update either way, as `update!` does.
-async fn save(
+pub(crate) async fn save(
     conn: &mut PgConnection,
     changes: &mut Changes,
     before: &Stored,
@@ -261,11 +265,26 @@ async fn create(
     params: Params,
 ) -> Result<(StatusCode, Json<Project>), ApiError> {
     let mut tx = state.pool.begin().await?;
+    let mut changes = Changes::new(ctx.account.id);
+    let project = create_from(&mut tx, &mut changes, ctx.account.id, &params).await?;
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok((StatusCode::CREATED, Json(project.json(ctx.zone))))
+}
+
+/// A project made from `params`, placed after every other project,
+/// archived ones too.
+pub(crate) async fn create_from(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    account_id: Uuid,
+    params: &Params,
+) -> Result<Stored, ApiError> {
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM projects WHERE account_id = $1")
-        .bind(ctx.account.id)
-        .fetch_one(&mut *tx)
+        .bind(account_id)
+        .fetch_one(&mut *conn)
         .await?;
-    let now = time::now();
     let mut project = Stored {
         id: Uuid::nil(),
         name: None,
@@ -274,15 +293,10 @@ async fn create(
         page_id: None,
         position: i32::try_from(count).unwrap_or(i32::MAX),
         archived_at: None,
-        updated_at: now,
+        updated_at: time::now(),
     };
-    project.assign(&params, &mut tx, ctx.account.id).await?;
-    let mut changes = Changes::new(ctx.account.id);
-    let project = insert(&mut tx, &mut changes, ctx.account.id, &project).await?;
-    let events = changes.save(&mut tx).await?;
-    tx.commit().await?;
-    events.send(&state.pool);
-    Ok((StatusCode::CREATED, Json(project.json(ctx.zone))))
+    project.assign(params, conn, account_id).await?;
+    insert(conn, changes, account_id, &project).await
 }
 
 /// `create!`.
@@ -360,20 +374,30 @@ async fn destroy(
 ) -> Result<StatusCode, ApiError> {
     let mut tx = state.pool.begin().await?;
     let project = find(&mut tx, ctx.account.id, &id).await?;
-    sqlx::query("UPDATE tasks SET project_id = NULL WHERE project_id = $1")
-        .bind(project.id)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("DELETE FROM projects WHERE id = $1")
-        .bind(project.id)
-        .execute(&mut *tx)
-        .await?;
     let mut changes = Changes::new(ctx.account.id);
-    changes.deleted("Project", project.id);
+    delete(&mut tx, &mut changes, project.id).await?;
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
     events.send(&state.pool);
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Deletes a project; its tasks stay, without a project.
+pub(crate) async fn delete(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE tasks SET project_id = NULL WHERE project_id = $1")
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query("DELETE FROM projects WHERE id = $1")
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    changes.deleted("Project", id);
+    Ok(())
 }
 
 async fn archive(

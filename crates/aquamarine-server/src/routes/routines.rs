@@ -1448,10 +1448,40 @@ async fn show_run(
     Ok(Json(run_json(&mut conn, ctx.zone, run.id).await?))
 }
 
-enum Action {
+pub(crate) enum Action {
     Advance(&'static str),
     Defer,
     Abandon,
+}
+
+async fn apply(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    run: &Run,
+    action: Action,
+) -> Result<(), sqlx::Error> {
+    match action {
+        Action::Advance(outcome) => complete_current(conn, changes, run, outcome).await,
+        Action::Defer => defer_current(conn, run).await,
+        Action::Abandon => abandon_run(conn, changes, run).await,
+    }
+}
+
+/// `action` on the routine's running run, answered as the API answers it;
+/// `None` when no run is going.
+pub(crate) async fn change_running(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    zone: Tz,
+    routine_id: Uuid,
+    action: Action,
+) -> Result<Option<RunJson>, ApiError> {
+    let Some(run_id) = running_run(conn, routine_id).await? else {
+        return Ok(None);
+    };
+    let run = find_run(conn, routine_id, &run_id.to_string()).await?;
+    apply(conn, changes, &run, action).await?;
+    Ok(Some(run_json(conn, zone, run.id).await?))
 }
 
 /// Finds the run, applies `action` in one transaction and answers the run.
@@ -1466,11 +1496,7 @@ async fn act(
     let routine = find(&mut tx, ctx.account.id, &id).await?;
     let run = find_run(&mut tx, routine.id, &run_id).await?;
     let mut changes = Changes::new(ctx.account.id);
-    match action {
-        Action::Advance(outcome) => complete_current(&mut tx, &mut changes, &run, outcome).await?,
-        Action::Defer => defer_current(&mut tx, &run).await?,
-        Action::Abandon => abandon_run(&mut tx, &mut changes, &run).await?,
-    }
+    apply(&mut tx, &mut changes, &run, action).await?;
     let events = changes.save(&mut tx).await?;
     let json = run_json(&mut tx, ctx.zone, run.id).await?;
     tx.commit().await?;

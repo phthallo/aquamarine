@@ -236,6 +236,9 @@ const LABELS: Record<string, string> = {
 function changeLines(store: Store, task: Task, action: AiAction): JSX.Element {
   if (action.tool === "tasks_complete") return <span class="ai-field">Mark done</span>;
   if (action.tool === "tasks_reopen") return <span class="ai-field">Reopen</span>;
+  if (action.tool === "tasks_pause") return <span class="ai-field">Pause</span>;
+  if (action.tool === "tasks_resume") return <span class="ai-field">Resume</span>;
+  if (action.tool === "tasks_unschedule") return <span class="ai-field">Unschedule</span>;
   const changes = Object.entries(action.arguments)
     .filter(([key]) => key !== "id")
     .map(([key, value]) => fieldChange(store, task, key, value))

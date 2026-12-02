@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::changes::Changes;
 use crate::params::{self, Params};
 use crate::routes::pages::publications::{self, DISPLAY, Publisher};
-use crate::routes::pages::{archive_page, like_escape, save_page};
+use crate::routes::pages::{archive_page, like_escape, restore_page, save_page};
 use crate::routes::tasks::{self, Ws};
 use crate::routes::{calendar, projects, records, routines};
 use crate::webhooks::Events;
@@ -60,7 +60,22 @@ pub(super) struct Tool {
 /// `ApiScope::ANY_READ`: any read scope will do.
 pub(super) const ANY_READ: &str = "any read";
 /// `McpWorkspace::AI_TOOLS`, which MCP clients never see.
-pub(super) const AI_TOOLS: &[&str] = &["notes_move", "notes_archive"];
+pub(super) const AI_TOOLS: &[&str] = &[
+    "notes_move",
+    "notes_archive",
+    "notes_restore",
+    "projects_list",
+    "projects_create",
+    "projects_update",
+    "projects_archive",
+    "tags_list",
+    "tasks_pause",
+    "tasks_resume",
+    "tasks_unschedule",
+    "routines_advance",
+    "routines_defer",
+    "routines_abandon",
+];
 /// Run at once by `publication`, outside the change list.
 pub(super) const PUBLICATION_TOOLS: &[&str] =
     &["notes_publication_get", "notes_publish", "notes_unpublish"];
@@ -110,6 +125,11 @@ pub(super) fn tools() -> Vec<Tool> {
         "tags": tags,
         "record_refs": record_refs,
     });
+    let project_fields = json!({
+        "name": { "type": "string", "maxLength": 80 },
+        "color": { "type": "string", "enum": projects::COLORS },
+        "keyword": { "type": "string", "maxLength": 40, "description": "A word that files captured tasks into this project" },
+    });
     let with_id = |fields: &Value| {
         let mut properties = Map::new();
         properties.insert("id".into(), id.clone());
@@ -148,8 +168,12 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_list",
             "read:notes",
-            "List active notes, newest first, without bodies. `query` searches titles and bodies.",
-            json!({ "query": text, "limit": { "type": "integer", "minimum": 1, "maximum": 200 } }),
+            "List active notes, newest first, without bodies. `query` searches titles and bodies; `archived: true` lists archived notes instead.",
+            json!({
+                "query": text,
+                "archived": { "type": "boolean" },
+                "limit": { "type": "integer", "minimum": 1, "maximum": 200 },
+            }),
             &[],
         ),
         tool(
@@ -298,7 +322,7 @@ pub(super) fn tools() -> Vec<Tool> {
             "events_delete",
             "write:calendar",
             "Delete a calendar event.",
-            only_id,
+            only_id.clone(),
             &["id"],
         ),
         tool(
@@ -324,6 +348,90 @@ pub(super) fn tools() -> Vec<Tool> {
             "write:notes",
             "Archive a page or folder. A folder's pages move up to where the folder was.",
             json!({ "id": id }),
+            &["id"],
+        ),
+        tool(
+            "notes_restore",
+            "write:notes",
+            "Bring back an archived page or folder. Find archived notes with `notes_list` and `archived: true`.",
+            only_id.clone(),
+            &["id"],
+        ),
+        tool(
+            "projects_list",
+            "read:projects",
+            "List projects in order. `archived: true` includes archived ones. A task's `project_id` is one of these ids.",
+            json!({ "archived": { "type": "boolean" } }),
+            &[],
+        ),
+        tool(
+            "projects_create",
+            "write:projects",
+            "Create a project. Check `projects_list` first so you don't create one that already exists.",
+            project_fields.clone(),
+            &["name"],
+        ),
+        tool(
+            "projects_update",
+            "write:projects",
+            "Rename or recolour a project, or change its keyword.",
+            with_id(&project_fields),
+            &["id"],
+        ),
+        tool(
+            "projects_archive",
+            "write:projects",
+            "Archive a project. Its tasks keep it.",
+            only_id.clone(),
+            &["id"],
+        ),
+        tool(
+            "tags_list",
+            "read:tags",
+            "List the workspace's tags with how many records use each. Reuse these names instead of near-duplicates.",
+            json!({}),
+            &[],
+        ),
+        tool(
+            "tasks_pause",
+            "write:tasks",
+            "Pause a task until it is resumed.",
+            only_id.clone(),
+            &["id"],
+        ),
+        tool(
+            "tasks_resume",
+            "write:tasks",
+            "Resume a paused task.",
+            only_id.clone(),
+            &["id"],
+        ),
+        tool(
+            "tasks_unschedule",
+            "write:tasks",
+            "Take a task off its scheduled time and back to the inbox. Its due day stays.",
+            only_id.clone(),
+            &["id"],
+        ),
+        tool(
+            "routines_advance",
+            "write:routines",
+            "End the current step of a routine's running run, as done or skipped, and start the next. After the last step the run finishes.",
+            json!({ "id": id, "outcome": { "type": "string", "enum": ["done", "skipped"], "description": "done by default" } }),
+            &["id"],
+        ),
+        tool(
+            "routines_defer",
+            "write:routines",
+            "Move the current step of a routine's running run to the end and start the next one.",
+            only_id.clone(),
+            &["id"],
+        ),
+        tool(
+            "routines_abandon",
+            "write:routines",
+            "Stop a routine's running run: the current step is skipped and the run ends.",
+            only_id,
             &["id"],
         ),
     ]
@@ -730,15 +838,21 @@ async fn result(
     Ok(match name {
         "notes_list" => {
             let limit = arg(args, "limit").map_or(50, to_i).clamp(1, 200);
-            if present(args, "query") {
+            let archived = args.get("archived") == Some(&Value::Bool(true));
+            if present(args, "query") && !archived {
                 Value::Array(matching(conn, ws, &text(args, "query"), limit).await?)
             } else {
+                let pattern = present(args, "query")
+                    .then(|| format!("%{}%", like_escape(params::strip(&text(args, "query")))));
                 let ids: Vec<Uuid> = sqlx::query_scalar(
-                    "SELECT id FROM pages WHERE account_id = $1 AND archived_at IS NULL \
+                    "SELECT id FROM pages WHERE account_id = $1 AND (archived_at IS NOT NULL) = $3 \
+                     AND ($4::text IS NULL OR title ILIKE $4 OR body ILIKE $4) \
                      ORDER BY updated_at DESC LIMIT $2",
                 )
                 .bind(account)
                 .bind(limit)
+                .bind(archived)
+                .bind(pattern)
                 .fetch_all(&mut *conn)
                 .await?;
                 let pages = serialized(conn, ws, "Page", &ids).await?;
@@ -816,6 +930,78 @@ async fn result(
                 writes.announce.push(page);
             }
             without_body(one(conn, ws, "Page", page).await?)
+        }
+        "notes_restore" => {
+            let (page, back_online) =
+                restore_page(conn, account, &mut writes.changes, None, &id).await?;
+            if back_online {
+                writes.announce.push(page);
+            }
+            without_body(one(conn, ws, "Page", page).await?)
+        }
+        "projects_list" => {
+            let archived = args.get("archived") == Some(&Value::Bool(true));
+            let rows = sqlx::query(&format!(
+                "SELECT {} FROM projects WHERE account_id = $1 AND ($2 OR archived_at IS NULL) \
+                 ORDER BY position, created_at",
+                projects::COLUMNS
+            ))
+            .bind(account)
+            .bind(archived)
+            .fetch_all(&mut *conn)
+            .await?;
+            rows.iter()
+                .map(|row| Ok(json!(projects::Stored::from(row)?.json(ws.zone))))
+                .collect::<Result<Vec<_>, sqlx::Error>>()?
+                .into()
+        }
+        "projects_create" => {
+            let params = project_params(args);
+            let project =
+                projects::create_from(conn, &mut writes.changes, account, &params).await?;
+            json!(project.json(ws.zone))
+        }
+        "projects_update" | "projects_archive" => {
+            let before = projects::find(conn, account, &id).await?;
+            let mut project = before.clone();
+            if name == "projects_archive" {
+                project.archived_at = Some(time::now());
+            } else {
+                project.assign(&project_params(args), conn, account).await?;
+            }
+            let project = projects::save(conn, &mut writes.changes, &before, project).await?;
+            json!(project.json(ws.zone))
+        }
+        "tags_list" => {
+            let rows: Vec<(String, Option<String>, i64)> = sqlx::query_as(
+                "SELECT t.name, t.color, COUNT(g.id) FROM tags t \
+                 LEFT JOIN taggings g ON g.tag_id = t.id WHERE t.account_id = $1 \
+                 GROUP BY t.id ORDER BY t.name",
+            )
+            .bind(account)
+            .fetch_all(&mut *conn)
+            .await?;
+            rows.into_iter()
+                .map(|(name, color, uses)| json!({ "name": name, "color": color, "uses": uses }))
+                .collect::<Vec<_>>()
+                .into()
+        }
+        "routines_advance" | "routines_defer" | "routines_abandon" => {
+            let routine = find_id(conn, "routines", account, &id).await?;
+            let action = match name {
+                "routines_advance" if text(args, "outcome") == "skipped" => {
+                    routines::Action::Advance("skipped")
+                }
+                "routines_advance" => routines::Action::Advance("done"),
+                "routines_defer" => routines::Action::Defer,
+                _ => routines::Action::Abandon,
+            };
+            match routines::change_running(conn, &mut writes.changes, ws.zone, routine, action)
+                .await?
+            {
+                Some(run) => json!(run),
+                None => return Err(refused("This routine is not running.")),
+            }
         }
         "events_list" => {
             let day = |key: &str| -> Result<Option<chrono::NaiveDate>, ApiError> {
@@ -917,6 +1103,20 @@ async fn result(
             };
             one(conn, ws, "Task", task.id).await?
         }
+        "tasks_pause" | "tasks_resume" | "tasks_unschedule" => {
+            let before = tasks::find(conn, ws, &id).await?;
+            let mut task = before.clone();
+            match name {
+                "tasks_pause" => task.f.paused_at = Some(time::now()),
+                "tasks_resume" => task.f.paused_at = None,
+                _ => {
+                    task.f.scheduled_at = None;
+                    task.f.status = "inbox".into();
+                }
+            }
+            let task = tasks::save(conn, &mut writes.changes, ws, &before, task, None).await?;
+            one(conn, ws, "Task", task.id).await?
+        }
         "routines_list" => {
             let ids: Vec<Uuid> = sqlx::query_scalar(
                 "SELECT id FROM routines WHERE account_id = $1 AND archived_at IS NULL \
@@ -988,6 +1188,15 @@ fn task_params(args: &Map<String, Value>) -> Params {
     }
     tags_and_refs(args, &mut attrs);
     Params(attrs)
+}
+
+fn project_params(args: &Map<String, Value>) -> Params {
+    Params(
+        args.iter()
+            .filter(|(key, _)| ["name", "color", "keyword"].contains(&key.as_str()))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+    )
 }
 
 /// `search`: the families whose read scope `reads` allows; the in-app
