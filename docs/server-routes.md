@@ -982,12 +982,13 @@ it from the Rust route table and MCP tools, when either changes.
 
 Differences from Rails:
 
-- Asset links are the undigested `/assets/app.css`, `/assets/scrollcraft.css`,
-  `/assets/scrollcraft.js` and `/assets/home.js`, with no `Link` preload
-  header. `routes/site_assets.rs` serves them, with `/icon.svg`, `/icon.png`,
-  `/favicon.ico` and `/robots.txt`, from copies compiled into the binary.
-- `site_script_tags` is not ported. Rails reads `clients/app/dist/site.html`,
-  which no build writes, so it adds nothing there either.
+- Asset links are the undigested `/assets/app.css`, `/assets/home.js` and
+  `/assets/dusk.js`, with no `Link` preload header. `routes/site_assets.rs`
+  serves them, with `/icon.svg`, `/icon.png`, `/favicon.ico` and
+  `/robots.txt`, from copies compiled into the binary.
+- `site_script_tags` reads the client build's `site.html` on each request
+  and links its scripts under `/client/`, which run the theme picker. With
+  no build the picker stays empty.
 - `/session` and `/profile` with GET are this server's 404, not an account
   id that redirects to `/accounts`.
 - An account id with a format suffix, such as `/<id>.json`, is looked up as

@@ -108,10 +108,7 @@ fn home(env: &Env) -> Outcome {
         return Err("GET / should set no cookie".into());
     }
     contains(&resp, "<title>Aquamarine</title>")?;
-    contains(
-        &resp,
-        "Notes, tasks and calendar in one <mark>self-hosted</mark> app</h1>",
-    )?;
+    contains(&resp, "A second brain on your own server</h1>")?;
     contains(&resp, r#"href="/session/new">Sign in"#)?;
     linked_files(&mut visitor, &resp)?;
     let sign_in = visitor.get("/session/new")?;
