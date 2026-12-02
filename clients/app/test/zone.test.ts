@@ -1,5 +1,14 @@
 import { describe, it, expect } from "vitest";
-import { clocksDiffer } from "../src/zone";
+import { clocksDiffer, zoneCity } from "../src/zone";
+
+describe("zoneCity", () => {
+  it("names Etc offsets by their real direction from UTC", () => {
+    expect(zoneCity("Etc/GMT+12")).toBe("UTC-12");
+    expect(zoneCity("Etc/GMT-10")).toBe("UTC+10");
+    expect(zoneCity("Etc/UTC")).toBe("UTC");
+    expect(zoneCity("America/Los_Angeles")).toBe("Los Angeles");
+  });
+});
 
 describe("clocksDiffer", () => {
   const at = new Date("2026-12-01T04:10:00Z");

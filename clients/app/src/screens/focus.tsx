@@ -30,6 +30,7 @@ const MOD = isMac ? "⌘" : "Ctrl+";
 // session, or offers the task scheduled now; with an id, that session.
 export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string }) {
   const store = useStore(props.store);
+  const tz = () => store().pref("timezone") || undefined;
   const [now, setNow] = createSignal(Date.now());
   const [busy, setBusy] = createSignal(false);
   const [actionsOpen, setActionsOpen] = createSignal(false);
@@ -217,7 +218,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string }
   const range = () => {
     const t = timing()!;
     const fmt = store().timeFormat;
-    return `${fmtTime(new Date(t.from).toISOString(), fmt)} – ${fmtTime(new Date(t.end).toISOString(), fmt)}`;
+    return `${fmtTime(new Date(t.from).toISOString(), fmt, tz())} – ${fmtTime(new Date(t.end).toISOString(), fmt, tz())}`;
   };
   const leftLabel = () => {
     const t = timing()!;
@@ -232,7 +233,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string }
   const offerLength = () => {
     const t = nowTask();
     const block = t && taskBlock(t);
-    if (block) return `Until ${fmtTime(new Date(block.end).toISOString(), store().timeFormat)}`;
+    if (block) return `Until ${fmtTime(new Date(block.end).toISOString(), store().timeFormat, tz())}`;
     return fmtMinutes(FOCUS_MINUTES);
   };
 
@@ -260,7 +261,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string }
                     <button type="button" class="page-row" data-task-id={t.id} onClick={() => start(t.id)} disabled={busy()}>
                       <kbd>{i() + 1}</kbd>
                       <span class="title">{t.title}</span>
-                      <span class="when">{t.scheduled_at ? fmtTime(t.scheduled_at, store().timeFormat) : fmtMinutes(t.duration_minutes)}</span>
+                      <span class="when">{t.scheduled_at ? fmtTime(t.scheduled_at, store().timeFormat, tz()) : fmtMinutes(t.duration_minutes)}</span>
                     </button>
                   )}</For>
                 </Section>

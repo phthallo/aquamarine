@@ -1,6 +1,7 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
 import { timezoneOptions } from "../preference_fields.js";
+import { etcZoneLabel } from "../zone";
 
 // "GMT+10", "GMT-3:30" or "GMT" for a zone right now.
 function offsetOf(zone: string) {
@@ -34,9 +35,10 @@ export function TimezonePicker(props: { value: string; onChange: (zone: string) 
   const [open, setOpen] = createSignal(false);
   const [query, setQuery] = createSignal("");
   const [active, setActive] = createSignal(0);
-  const zones = createMemo(() => timezoneOptions(props.value).map(([value, label]: [string, string]) => {
+  const zones = createMemo(() => timezoneOptions(props.value).map(([value, name]: [string, string]) => {
     const offset = offsetOf(value);
-    return { value, label, offset, text: fold(`${label} ${RENAMED[value] || ""} ${offset}`) };
+    const label = etcZoneLabel(value) ?? name;
+    return { value, label, offset, text: fold(`${label} ${name} ${RENAMED[value] || ""} ${offset}`) };
   }));
   const shown = createMemo(() => {
     const words = fold(query()).split(" ").filter(Boolean);
@@ -83,7 +85,7 @@ export function TimezonePicker(props: { value: string; onChange: (zone: string) 
   return (
     <Popover open={open()} onOpenChange={show} placement="bottom-start">
       <PopoverTrigger as="button" type="button" id={props.id} class={`tz-trigger ${props.class || ""}`} aria-label={props.label} title={props.title || props.label}>
-        <span class="name">{current()?.label || props.value}</span>
+        <span class="name">{current()?.label || etcZoneLabel(props.value) || props.value}</span>
       </PopoverTrigger>
       <PopoverContent class="tz-picker">
         <input

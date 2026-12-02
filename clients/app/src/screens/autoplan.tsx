@@ -105,7 +105,8 @@ export async function autoplanSheet(store: Store, from?: string, to?: string) {
         setBusy(false);
         if (ok) close();
       };
-      const time = (p: AutoplanPlacement) => `${fmtTime(p.scheduled_at, store.timeFormat)} – ${fmtTime(placementEnd(p), store.timeFormat)}`;
+      const tz = store.pref("timezone") || undefined;
+      const time = (p: AutoplanPlacement) => `${fmtTime(p.scheduled_at, store.timeFormat, tz)} – ${fmtTime(placementEnd(p), store.timeFormat, tz)}`;
       return (
         <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
           <DialogContent class="autoplan-sheet">
