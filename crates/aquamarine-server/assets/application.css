@@ -267,7 +267,7 @@ details[open] > summary::before { content: "▾ "; }
   .public:has(> .public-dusk) { grid-template-columns: 1fr; grid-template-rows: 112px 1fr; }
   .public:has(> .public-dusk) > .card { align-self: start; justify-self: stretch; width: auto; }
 }
-.public .wordmark { font-weight: 600; font-size: 18px; margin-bottom: 20px; display: flex; align-items: center; gap: 8px; color: var(--ink); }
+.public .wordmark { font-family: "Geist Mono", ui-monospace, monospace; letter-spacing: -0.02em; text-transform: lowercase; font-weight: 600; font-size: 18px; margin-bottom: 20px; display: flex; align-items: center; gap: 8px; color: var(--ink); }
 .public h1 + p { margin-top: 8px; }
 .published-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .published-list li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
