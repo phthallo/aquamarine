@@ -245,20 +245,20 @@ function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () 
             <ChevronRight size={12} class="chev" /><span class="label" title={props.group.label}>{props.group.label}</span>
             <Show when={shownIn()}>{(where) => <span class="where">· shown in {where()}</span>}</Show>
           </button>
+          <Show when={applied().length}>
+            <span class="ai-applied">
+              · {applied().length} {pastOfAll(applied())}
+              <Show when={!running() && undoable().length}>
+                <button type="button" class="ai-act" onClick={() => bulk(undoable, "undo")}>Undo all</button>
+              </Show>
+            </span>
+          </Show>
           <BulkStatus store={props.store} bulkKey={props.group.key} />
           <Show when={!running() && proposed().length}>
             <span class="ai-decide">
               <button type="button" class="ai-act primary" onClick={() => bulk(proposed, "apply")}>{allVerb(proposed())}</button>
               <button type="button" class="ai-act" onClick={() => bulk(proposed, "reject")}>Skip all</button>
             </span>
-          </Show>
-        </div>
-      </Show>
-      <Show when={applied().length && props.group.actions.length > 1}>
-        <div class="ai-applied">
-          <span>{applied().length} {pastOfAll(applied())}</span>
-          <Show when={!running() && undoable().length}>
-            <button type="button" class="ai-act" onClick={() => bulk(undoable, "undo")}>Undo all</button>
           </Show>
         </div>
       </Show>

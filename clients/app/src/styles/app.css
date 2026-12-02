@@ -1300,15 +1300,15 @@ button.page-row:hover { background: var(--surface-2); }
 .ai-link:hover, .ai-link:focus-visible { color: var(--ink); }
 .ai-bar .ai-context .ai-link { padding: 0; text-decoration: none; }
 .ai-group { margin: 2px 0; min-width: 0; }
-.ai-group-head, .ai-applied { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; }
+.ai-group-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; min-height: 28px; }
 /* One clipped line: when the label and "· shown in" don't both fit, the
    "shown in" part wraps out of view before the label is ellipsized. */
-.ai-group-head .toggle { display: inline-flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 0 4px; height: 1.5em; line-height: 1.5em; overflow: hidden; flex: 1 1 auto; min-width: 0; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-weight: 500; cursor: pointer; text-align: left; }
+.ai-group-head .toggle { display: inline-flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 0 4px; height: 1.5em; line-height: 1.5em; overflow: hidden; flex: 0 1 auto; min-width: 0; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-weight: 500; cursor: pointer; text-align: left; }
 .ai-group-head .toggle .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-group-head .toggle .where { flex: none; font-weight: 400; color: var(--ink-3); white-space: nowrap; }
 .ai-group-head .chev { flex: none; color: var(--ink-3); transition: transform 120ms var(--ease-out); }
 .ai-group-head .toggle[aria-expanded="true"] .chev { transform: rotate(90deg); }
-.ai-applied { padding-left: 16px; color: var(--ink-3); }
+.ai-applied { display: inline-flex; align-items: center; gap: 8px; flex: none; color: var(--ink-3); white-space: nowrap; }
 .ai-items { list-style: none; margin: 0; padding: 0 0 0 16px; }
 .ai-group:not(:has(.ai-group-head)) .ai-items { padding-left: 0; }
 .ai-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; min-height: 28px; max-width: 100%; border-radius: 4px; }
@@ -1350,7 +1350,8 @@ button.page-row:hover { background: var(--surface-2); }
 :is(.ai-bar, .ai-convo) .ai-group { margin: 6px 0; padding: 2px 8px; border: 1px dashed var(--accent); border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 4%, transparent); }
 /* Dashed means waiting on a decision, so a group with none left goes solid. */
 :is(.ai-bar, .ai-convo) .ai-group[data-settled] { border: 1px solid var(--line); background: none; }
-:is(.ai-bar, .ai-convo) .ai-group-head .toggle { flex: 0 1 auto; }
+.ai-group-head > .ai-decide { margin-left: auto; }
+:is(.ai-bar, .ai-convo) .ai-group-head > .ai-decide { margin-left: 0; }
 :is(.ai-bar, .ai-convo) .ai-item { gap: 4px 8px; }
 :is(.ai-bar, .ai-convo) .ai-item:not([data-status="proposed"]):not(:has(> .ai-args)) { flex-wrap: nowrap; }
 :is(.ai-bar, .ai-convo) .ai-item .name { flex: 0 1 auto; }
