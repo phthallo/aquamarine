@@ -146,8 +146,6 @@ export function DateField(props: SharedFieldProps & { label?: string; shown?: st
   );
 }
 
-export { ChipCombobox as Picker };
-
 export function splitTags(text: string): string[] {
   return [...new Set(text.split(",").map((t) => t.trim().replace(/^#/, "")).filter(Boolean))];
 }

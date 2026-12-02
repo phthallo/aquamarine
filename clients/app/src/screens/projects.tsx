@@ -6,7 +6,8 @@ import type { Project } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
-import { ColorSwatches, Field, PageLinkField, Picker, knownTags, linkedPage } from "./shared_fields";
+import { ColorSwatches, Field, PageLinkField, knownTags, linkedPage } from "./shared_fields";
+import { ChipCombobox } from "~/ui/chip-combobox";
 import { attempt } from "../notify";
 import { confirm, unsavedGuard } from "./confirm";
 import { draggable, dropTarget, type Payload } from "../dnd";
@@ -189,7 +190,7 @@ function ProjectEditor(props: { store: Store; project?: Project; onClose: (saved
           <ColorSwatches colors={PROJECT_COLORS} value={color()} labelledBy="project-color" onChange={setColor} />
         </div>
         <Field id="project-keyword" label="Keyword" after={<span class="hint">Captured text with #keyword goes to this project.</span>}>
-          <Picker id="project-keyword" hash options={knownTags(props.store)} value={keyword() ? [keyword()] : []} onChange={(values) => setKeyword(values[0] || "")} />
+          <ChipCombobox id="project-keyword" hash options={knownTags(props.store)} value={keyword() ? [keyword()] : []} onChange={(values) => setKeyword(values[0] || "")} />
         </Field>
         <Field id="project-page_id" label="Page">
           <PageLinkField store={props.store} id="project-page_id" value={pageId()} newTitle={name} onChange={setPageId} onOpen={openPage} />
