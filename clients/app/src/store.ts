@@ -1492,6 +1492,12 @@ export class Store extends EventTarget {
     }
   }
 
+  // The daily note for any date, made on this device when there is none.
+  dailyPageFor(date: string) {
+    const known = this.pageByTitle(date);
+    return known && !known.template ? known : this.makeDailyPage(date);
+  }
+
   // A template whose body was never fetched to this device starts the note blank.
   private makeDailyPage(date: string) {
     const folder = [...this.pages.values()].find((p) => !p.archived_at && !p.parent_id && !p.template && p.kind !== "section" && p.title === DAILY_FOLDER)

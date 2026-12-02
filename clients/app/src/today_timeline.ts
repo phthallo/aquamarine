@@ -40,8 +40,8 @@ export interface TimelineInput {
 
 export interface Timeline {
   rows: Row[];
-  // Unscheduled tasks that fit no gap.
-  more: number;
+  // Unscheduled tasks that fit no gap, most urgent first.
+  left: Task[];
 }
 
 const minutesOf = (t: Task, fallback: number) => t.duration_minutes || fallback;
@@ -134,7 +134,32 @@ export function buildTimeline(input: TimelineInput): Timeline {
   // Ties sort done before now before gaps and planned items.
   const order = { done: 0, now: 1, gap: 2, event: 3, task: 3 } as const;
   rows.sort((a, b) => a.at - b.at || order[a.kind] - order[b.kind]);
-  return { rows, more: pool.filter((t) => !used.has(t.id)).length };
+  return { rows, left: pool.filter((t) => !used.has(t.id)) };
+}
+
+export type PastRow =
+  | { kind: "done"; at: number; task: Task }
+  | { kind: "missed"; at: number; task: Task }
+  | { kind: "event"; at: number; event: CalendarEvent };
+
+// A day that is over: what was done, the events, and the scheduled tasks
+// left undone, in time order.
+export function pastDay(input: { events: CalendarEvent[]; scheduled: Task[]; doneThatDay: Task[] }): PastRow[] {
+  const rows: PastRow[] = [
+    ...input.doneThatDay.map((t) => ({ kind: "done" as const, at: Date.parse(t.completed_at || t.scheduled_at || ""), task: t })),
+    ...input.scheduled.map((t) => ({ kind: t.status === "done" ? "done" as const : "missed" as const, at: startOf(t), task: t })),
+    ...input.events.filter((e) => !e.all_day && e.starts_at).map((e) => ({ kind: "event" as const, at: Date.parse(e.starts_at!), event: e }))
+  ];
+  return rows.sort((a, b) => a.at - b.at);
+}
+
+// The questions to page through: every overdue task, then the task with no
+// deadline that has waited longest past the stale limit.
+export function questions(overdue: Task[], unscheduled: Task[], now: number, dismissed: ReadonlySet<string>): Question[] {
+  const out: Question[] = overdue.filter((t) => !dismissed.has(t.id)).map((task) => ({ kind: "overdue", task }));
+  const stale = nextQuestion([], unscheduled, now, dismissed);
+  if (stale) out.push(stale);
+  return out;
 }
 
 export type Question =
