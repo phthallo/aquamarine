@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, Index, Match, on, onCleanup, Show, Switch } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Index, Match, on, onCleanup, Show, Switch } from "solid-js";
 import { CalendarDays, ChevronRight, FileText, SquareCheckBig } from "lucide-solid";
 import type { Store } from "../store";
 import type { AiAction, AiBlock, AiContext, AiRecordItem, AiRun } from "../types";
@@ -10,6 +10,7 @@ import { acceptVerb, groupActions, itemLabel, pastOf, pastOfAll, pendingTask, ty
 import { BulkStatus, marks, showChange } from "./ai_inline";
 import { todayDate } from "./tasks";
 import { calendarZone } from "../zone";
+import { followBottom } from "../follow_bottom";
 
 const SELECTION_LIMIT = 8000;
 const REFS_LIMIT = 20;
@@ -440,8 +441,12 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
   });
 
   const runs = () => ai().runs;
-  const reveal = () => queueMicrotask(() => { if (thread) thread.scrollTop = thread.scrollHeight; });
-  createEffect(on(() => runs().length + ai().queued.length, reveal));
+  const follow = followBottom(() => thread);
+  const asked = createMemo(() => runs().length + ai().queued.length);
+  createEffect(on(asked, () => follow.reveal(true)));
+  // The last run's reply grows while it streams.
+  const lastRun = createMemo(() => runs().at(-1));
+  createEffect(on(lastRun, () => follow.reveal(), { defer: true }));
 
   // A typed message clears the input once sent; a button's leaves what is
   // typed there.
@@ -469,7 +474,7 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
   return (
     <section class="ai-bar" data-ai-ui aria-label="Ask AI" ref={bar} onKeyDown={keydown}>
       <Show when={runs().length || ai().queued.length}>
-        <div class="ai-thread" ref={thread}>
+        <div class="ai-thread" ref={thread} onScroll={follow.onScroll}>
           <For each={runs()}>{(run) => (
             <div class="ai-run">
               <p class="ai-prompt" title={run.prompt}>{run.prompt}</p>

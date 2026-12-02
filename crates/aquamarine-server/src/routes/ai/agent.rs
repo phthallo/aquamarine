@@ -476,12 +476,13 @@ async fn turn(
         Ok(Err(message)) => Stop::Provider(message),
         Err(_) => Stop::Broken("the provider call panicked"),
     };
-    let mut conn = pool.acquire().await?;
-    sqlx::query("UPDATE ai_runs SET reply = $2 WHERE id = $1 AND status = 'running'")
+    // A failed reset is skipped so that the provider's error still reaches
+    // the run.
+    let _ = sqlx::query("UPDATE ai_runs SET reply = $2 WHERE id = $1 AND status = 'running'")
         .bind(run)
         .bind(before)
-        .execute(&mut *conn)
-        .await?;
+        .execute(pool)
+        .await;
     Err(answer)
 }
 
@@ -503,9 +504,17 @@ async fn write_partial(
             changed = receiver.changed() => if changed.is_err() { return },
         }
         let text = receiver.borrow_and_update().clone();
-        if !params::blank(&text)
-            && let Ok(mut conn) = pool.acquire().await
-        {
+        if params::blank(&text) {
+            continue;
+        }
+        // Waiting for a connection stops when the turn ends, since nothing
+        // has been sent yet; a write already sent is finished.
+        let conn = tokio::select! {
+            biased;
+            _ = &mut end => return,
+            conn = pool.acquire() => conn,
+        };
+        if let Ok(mut conn) = conn {
             let _ = sqlx::query(
                 "UPDATE ai_runs SET reply = $2, updated_at = $3 \
                  WHERE id = $1 AND status = 'running'",
