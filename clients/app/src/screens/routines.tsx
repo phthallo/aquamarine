@@ -43,7 +43,7 @@ export function Routines(props: { store: Store; nav: Pick<Nav, "routine"> }) {
   const meta = (r: Routine) => [
     `${(r.steps || []).length} ${(r.steps || []).length === 1 ? "step" : "steps"}`,
     r.predicted_seconds ? fmtSecondsShort(r.predicted_seconds) : "",
-    r.predicted_seconds ? fmtDoneAround(r.predicted_seconds, now(), store().timeFormat) : ""
+    r.predicted_seconds ? fmtDoneAround(r.predicted_seconds, now(), store().timeFormat, store().timezone) : ""
   ].filter(Boolean).join(" · ");
   return (
     <>
@@ -341,7 +341,7 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go" | "page" |
               <div class="step-icon">{r().icon || "◷"}</div>
               <div class="step-name">{r().name}</div>
               <Show when={checked()}>
-                <Show when={r().predicted_seconds}><div class="pace">About {fmtSecondsShort(r().predicted_seconds!)} · {fmtDoneAround(r().predicted_seconds!, now(), store().timeFormat)}</div></Show>
+                <Show when={r().predicted_seconds}><div class="pace">About {fmtSecondsShort(r().predicted_seconds!)} · {fmtDoneAround(r().predicted_seconds!, now(), store().timeFormat, store().timezone)}</div></Show>
                 <div class="controls">
                   <Button size="lg" onClick={start} disabled={busy() || !(r().steps || []).length}>Start</Button>
                 </div>

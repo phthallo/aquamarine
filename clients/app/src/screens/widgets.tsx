@@ -8,7 +8,7 @@ import { addDays } from "../calendar";
 import type { Widget } from "../layout";
 import { attempt, finishTask } from "../notify";
 import { draggable } from "../dnd";
-import { fmtDoneAround, fmtFullDate, fmtMonth, fmtRelative, fmtSecondsShort, fmtTime, fmtWeekday, isoDate } from "../format";
+import { fmtDoneAround, fmtFullDate, fmtMonth, fmtRelative, fmtSecondsShort, fmtWeekday, isoDate } from "../format";
 import { render, outline } from "../markdown";
 import { TaskRow, byDue } from "./tasks";
 import { filterTasks } from "../views/task_filters";
@@ -316,7 +316,7 @@ function WeekWidget(props: WidgetProps) {
     const [y, m, d] = ymd.split("-").map(Number);
     return { dow: fmtWeekday(new Date(y, m - 1, d)), date: d };
   };
-  const taskTime = (t: Task) => (t.scheduled_at && t.scheduled_at.length > 10 ? fmtTime(t.scheduled_at, store().timeFormat) : "");
+  const taskTime = (t: Task) => (t.scheduled_at && t.scheduled_at.length > 10 ? store().clock(t.scheduled_at) : "");
   return (
     <div class="widget-body week-widget">
     <div class="this-week" data-size={props.size()}>
@@ -336,7 +336,7 @@ function WeekWidget(props: WidgetProps) {
             <For each={events().get(ymd) || []}>{(e) => (
               <li class="witem wevent">
                 <button type="button" onClick={() => openEvent(e)}>
-                  <span class="time">{e.all_day ? "All day" : fmtTime(e.starts_at, store().timeFormat)}</span>
+                  <span class="time">{e.all_day ? "All day" : store().clock(e.starts_at)}</span>
                   <span class="title">{e.title || "Untitled"}</span>
                 </button>
               </li>
@@ -494,7 +494,7 @@ function RoutineWidget(props: WidgetProps) {
             )}</For>
           </ol>
           <Show when={r().predicted_seconds}>{(seconds) => (
-            <div class="muted">{fmtSecondsShort(seconds())} · {fmtDoneAround(seconds(), now(), store().timeFormat)}</div>
+            <div class="muted">{fmtSecondsShort(seconds())} · {fmtDoneAround(seconds(), now(), store().timeFormat, store().timezone)}</div>
           )}</Show>
           <Button size="sm" onClick={() => props.nav.routine(r().id, true)}>Start</Button>
         </>

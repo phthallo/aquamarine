@@ -489,9 +489,9 @@ function PageEditor(props: PageViewProps) {
       </Show></Show>
       <Show when={page()}>{(p) => <LinkedRecords store={props.store} nav={props.nav} pageId={p().id} />}</Show>
       <footer class="doc-status">
-        <span>{wordCount(body())} words</span>
-        <span>{body().length} characters</span>
-        <span>{backlinks().length} backlinks</span>
+        <span>{wordCount(body())} {wordCount(body()) === 1 ? "word" : "words"}</span>
+        <span>{body().length} {body().length === 1 ? "character" : "characters"}</span>
+        <Show when={backlinks().length}>{(n) => <span>{n()} {n() === 1 ? "backlink" : "backlinks"}</span>}</Show>
       </footer>
     </Show>
   );
@@ -685,7 +685,7 @@ function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: 
           }}</For>
         </dl>
       </Show>
-      <Show when={props.body.trim()} fallback={<div class="empty-body" onClick={props.onEdit}>Empty page. Click to write.</div>}>
+      <Show when={props.body.trim()} fallback={<button type="button" class="empty-body" onClick={props.onEdit}>Empty note. Click to write.</button>}>
         <div class="prose" innerHTML={html()} onClick={click} ref={prose} />
       </Show>
       <Show when={heads().length > 1}>

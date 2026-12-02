@@ -5,7 +5,7 @@ import { mountScreen, useNow, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { CalendarEvent, Task, Today as Day } from "../types";
-import { fmtDate, fmtDoneAround, fmtMinutes, fmtSecondsShort, fmtTime, isoDate, parseTime } from "../format";
+import { fmtDate, fmtDoneAround, fmtMinutes, fmtSecondsShort, isoDate, parseTime } from "../format";
 import { PendingTasks, pendingTasks } from "./ai_inline";
 import { TaskRow } from "./tasks";
 import { autoplanSheet } from "./autoplan";
@@ -267,7 +267,7 @@ function NextCard(props: CardProps) {
       {(next) => (
         <div class="next-up" tabIndex={-1} data-task-id={next().id} onClick={() => props.nav.task(next().id)} {...draggable(() => ({ type: "task", task_id: next().id }), () => next().title)}>
           <button type="button" class="title open-task">{next().title}</button>
-          <Show when={next().scheduled_at}><span class="muted" style={{ "margin-left": "auto" }}>{fmtTime(next().scheduled_at, store().timeFormat)}</span></Show>
+          <Show when={next().scheduled_at}><span class="muted" style={{ "margin-left": "auto" }}>{store().clock(next().scheduled_at)}</span></Show>
         </div>
       )}
     </Show>
@@ -285,7 +285,7 @@ function ScheduleCard(props: CardProps) {
   const timeline = () => {
     const d = props.day;
     const items: { at: string; row: JSX.Element }[] = [
-      ...(d.events || []).map((e) => ({ at: e.starts_at || "", row: <EventRow event={e} timeFormat={store().timeFormat} onOpen={() => openEvent(e)} /> })),
+      ...(d.events || []).map((e) => ({ at: e.starts_at || "", row: <EventRow event={e} clock={(at) => store().clock(at)} onOpen={() => openEvent(e)} /> })),
       ...(d.scheduled || []).map((t: Task) => ({ at: t.scheduled_at || "", row: <TaskRow store={props.store} task={t} showTime /> }))
     ];
     return items.sort((a, b) => a.at.localeCompare(b.at));
@@ -321,7 +321,7 @@ function RoutinesCard(props: CardProps) {
   const when = (seconds?: number) => {
     if (!seconds) return "";
     const length = fmtSecondsShort(seconds);
-    return props.day.date === isoDate(new Date(now())) ? `${length} · ${fmtDoneAround(seconds, now(), store().timeFormat)}` : length;
+    return props.day.date === isoDate(new Date(now())) ? `${length} · ${fmtDoneAround(seconds, now(), store().timeFormat, store().timezone)}` : length;
   };
   return (
     <For each={props.day.routines} fallback={<div class="empty">No routines today</div>}>{(r) => (
@@ -338,10 +338,10 @@ const OWN: Record<string, Component<CardProps>> = {
   summary: SummaryCard, next: NextCard, schedule: ScheduleCard, due: DueCard, overdue: OverdueCard, routines: RoutinesCard
 };
 
-function EventRow(props: { event: CalendarEvent; timeFormat: string; onOpen: () => void }) {
+function EventRow(props: { event: CalendarEvent; clock: (at: string) => string; onOpen: () => void }) {
   return (
     <button type="button" class="event" onClick={props.onOpen}>
-      <span class="time">{props.event.all_day ? "All day" : fmtTime(props.event.starts_at, props.timeFormat)}</span>
+      <span class="time">{props.event.all_day ? "All day" : props.clock(props.event.starts_at)}</span>
       <span class="bar" />
       <span>{props.event.title || "Untitled"}</span>
       <Show when={props.event.location}><span class="muted"> · {props.event.location}</span></Show>

@@ -10,7 +10,7 @@ import { TAG_COLORS, confirmTagDelete } from "./settings/tags";
 import { TaskRow } from "./tasks";
 import { eventEditor } from "./calendar";
 import { draggable } from "../dnd";
-import { fmtFullDate, fmtRelative, fmtTime, parseTime } from "../format";
+import { fmtFullDate, fmtRelative, parseTime } from "../format";
 import { tagChipClass } from "../views/task_views";
 import { hostFor } from "../extensions/host";
 import { iconElement } from "../extensions/icons";
@@ -113,7 +113,7 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
             <button type="button" class="page-row" onClick={() => openEvent(e)}>
               <span class="icon">◷</span>
               <span class="title">{e.title}</span>
-              <span class="when">{fmtFullDate(parseTime(e.starts_at)!)}{e.all_day ? "" : ` ${fmtTime(e.starts_at, store().timeFormat)}`}</span>
+              <span class="when">{fmtFullDate(parseTime(e.starts_at)!)}{e.all_day ? "" : ` ${store().clock(e.starts_at)}`}</span>
             </button>
           )}</For>
         </section>

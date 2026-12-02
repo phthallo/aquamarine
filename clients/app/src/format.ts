@@ -37,8 +37,8 @@ export function fmtSecondsShort(seconds: number) {
 }
 
 // When something that takes `seconds` finishes if it starts at `now`.
-export function fmtDoneAround(seconds: number, now: number, timeFormat?: string) {
-  return `done around ${fmtTime(new Date(now + seconds * 1000).toISOString(), timeFormat)}`;
+export function fmtDoneAround(seconds: number, now: number, timeFormat?: string, tz?: string) {
+  return `done around ${fmtTime(new Date(now + seconds * 1000).toISOString(), timeFormat, tz)}`;
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

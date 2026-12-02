@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, Show, Switch, Match, type JSX } from "solid-js";
+import { createEffect, createResource, createSignal, For, Show, Switch, Match, type JSX } from "solid-js";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Screen } from "./shell";
@@ -94,6 +94,8 @@ export function Settings(props: { store: Store; extension?: string }) {
     if (path) await attempt(() => vault().open(path));
   }
   const signOut = () => confirmSignOut(props.store);
+  const [members] = createResource(() => tab() === "Workspace" && !store().offline, () => props.store.api.members().catch(() => null));
+  const owner = () => members()?.members.some((m) => m.you && m.role === "owner") ?? false;
   async function deleteWorkspace() {
     const offline = (urls: string[]) =>
       `${urls.length === 1 ? "1 published page goes" : `${urls.length} published pages go`} offline permanently: ${shortList(urls)}.`;
@@ -202,12 +204,14 @@ export function Settings(props: { store: Store; extension?: string }) {
                   </div>
                 </Row>
               </div>
-              <div class="group">
-                <h2>Danger</h2>
-                <Row label="Delete this workspace" hint="Only the owner can delete it. Its tasks and pages are deleted and every member loses access.">
-                  <Button size="sm" variant="destructive" onClick={deleteWorkspace}>Delete workspace</Button>
-                </Row>
-              </div>
+              <Show when={owner()}>
+                <div class="group">
+                  <h2>Danger</h2>
+                  <Row label="Delete this workspace" hint="Its tasks and notes are deleted and every member loses access.">
+                    <Button size="sm" variant="destructive" onClick={deleteWorkspace}>Delete workspace</Button>
+                  </Row>
+                </div>
+              </Show>
             </Match>
             <Match when={tab() === "Account"}>
               <div class="group">
