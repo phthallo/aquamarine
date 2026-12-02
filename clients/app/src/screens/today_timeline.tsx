@@ -1,4 +1,5 @@
 import { createMemo, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js";
+import { Check } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -199,11 +200,19 @@ function Tray(props: { store: Store; nav: Nav; children: unknown }) {
       {props.children as never}
       <Show when={last()}>{(m) => (
         <div class="tray-row filed" aria-live="polite">
-          <span class="tray-said">“{m().text}”</span>
+          <span class="tray-said">{m().text}</span>
           <span class="tray-meta">
             <Show when={m().written}>
-              <span>In today's note</span>
-              <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.unjournal(m().id)}>Undo</Button>
+              {/* The tip shows on hover and on focus-within, so Tab and a tap reach Undo too. */}
+              <span class="tray-saved">
+                <button type="button" class="tray-check" aria-label="In today's note">
+                  <Check size={16} aria-hidden="true" />
+                </button>
+                <span class="tray-tip">
+                  In today's note
+                  <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.unjournal(m().id)}>Undo</Button>
+                </span>
+              </span>
             </Show>
             <Show when={m().tasks}>{(n) => <span>{n() === 1 ? "Task added" : `${n()} tasks added`}</span>}</Show>
             <Show when={!m().run && !m().chip && !m().tasks && (!store().aiEnabled || store().offline)}>

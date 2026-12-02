@@ -627,8 +627,17 @@ button.event:not(.block):hover { background: var(--surface-2); }
 .today-tray { position: sticky; bottom: 0; display: flex; flex-direction: column; gap: 8px; padding: 12px 0 4px; background: var(--pane-bg, var(--bg)); border-top: 1px solid var(--line); }
 .tray-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 0 2px; font-size: 14px; }
 .tray-row > span:first-child { flex: 1; min-width: 0; }
-.tray-said { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tray-meta { display: flex; align-items: center; gap: 10px; color: var(--ink-3); font-size: 13px; }
+.tray-row.filed { align-items: flex-start; }
+.tray-said { color: var(--ink); line-height: 1.5; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.tray-meta { display: flex; align-items: center; gap: 10px; min-height: 21px; color: var(--ink-3); font-size: 13px; }
+.tray-saved { position: relative; display: flex; }
+.tray-check { display: grid; place-items: center; width: 32px; height: 32px; margin: -6px -6px -6px 0; border: 0; border-radius: 50%; background: none; color: var(--ink-3); cursor: pointer; }
+.tray-saved:hover .tray-check, .tray-check:focus-visible { background: var(--surface-2); color: var(--ink); }
+.tray-tip { position: absolute; right: -6px; bottom: calc(100% + 10px); display: flex; align-items: center; gap: 10px; padding: 6px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink-2); box-shadow: var(--shadow); white-space: nowrap; visibility: hidden; opacity: 0; transform: translateY(2px); transition: opacity 120ms ease-out, transform 120ms ease-out, visibility 0s 120ms; }
+/* Covers the gap so the pointer can move from the check to Undo. */
+.tray-tip::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 12px; }
+.tray-saved:hover .tray-tip, .tray-saved:focus-within .tray-tip { visibility: visible; opacity: 1; transform: none; transition-delay: 0s; }
+@media (prefers-reduced-motion: reduce) { .tray-tip { transition: none; } }
 .tray-meta .error, .tray-reply .error { color: var(--danger); }
 .tray-reply { flex-basis: 100%; }
 /* ui/composer.tsx */
