@@ -126,7 +126,7 @@ describe("AI layouts", () => {
     expect(document.querySelector(".ai-card[aria-label='AI: Buy milk']")).toBeNull();
     expect(document.querySelector(".ai-bar")).toBeNull();
     expect(content().querySelector(".task.ai-pending")).not.toBeNull();
-    expect(document.querySelector(".status .ai-proposal-bar")!.textContent).toContain("1 proposed change");
+    expect(document.querySelector(".status .ai-proposal-bar")!.textContent).toContain("Proposed: Add task “Call the dentist”");
     store.stop();
   });
 
