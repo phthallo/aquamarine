@@ -872,7 +872,7 @@ button.event:not(.block):hover { background: var(--surface-2); }
 .doc { max-width: 720px; margin: 0 auto; padding: 48px 48px 0; display: flex; flex-direction: column; min-height: 100%; box-sizing: border-box; }
 .doc .doc-status { position: sticky; bottom: 0; margin-top: auto; display: flex; justify-content: flex-end; gap: 12px; padding: 8px 0 10px; margin-bottom: 0; font-size: 12px; color: var(--ink-3); background: var(--pane-bg, var(--bg)); border-top: 1px solid var(--line); }
 .doc > :nth-last-child(2) { margin-bottom: 48px; }
-.doc .title-input { font-size: 32px; font-weight: 700; border: 0; background: none; width: 100%; padding: 0; margin: 0 0 8px; color: var(--ink); letter-spacing: -0.02em; outline: none; }
+.doc .title-input { display: block; font-size: 32px; font-weight: 700; line-height: 1.2; border: 0; background: none; width: 100%; min-height: 0; padding: 0; margin: 0 0 8px; color: var(--ink); letter-spacing: -0.02em; outline: none; box-shadow: none; resize: none; overflow: hidden; overflow-wrap: anywhere; }
 .doc .title-input::placeholder { color: var(--ink-3); }
 .doc .conflict-notice { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 0 0 16px; padding: 10px 12px; border: 1px solid var(--warn); border-radius: var(--radius); background: var(--warn-bg); font-size: 14px; }
 .doc .conflict-notice p { margin: 0; color: var(--ink); }

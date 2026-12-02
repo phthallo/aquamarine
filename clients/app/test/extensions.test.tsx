@@ -558,7 +558,7 @@ describe("end-to-end encrypted collections", () => {
     document.body.append(screen.el);
     // Said before anything is typed.
     await vi.waitFor(() => expect(screen.el.querySelector("[role=alert]")?.textContent).toMatch(/doesn't have the key .* notes/));
-    const title = screen.el.querySelector<HTMLInputElement>("input[placeholder=Untitled]")!;
+    const title = screen.el.querySelector<HTMLTextAreaElement>("[placeholder=Untitled]")!;
     title.value = "Groceries";
     title.dispatchEvent(new InputEvent("input", { bubbles: true }));
     screen.shortcut!(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
@@ -1389,8 +1389,8 @@ async function sourceEditor(store: Store, nav: Nav, pageId: string) {
     await settle();
   };
   await settle();
-  await cycle();
-  await cycle();
+  screen.el.querySelector<HTMLButtonElement>("button[aria-label=Source]")!.click();
+  await settle();
   await vi.waitFor(() => expect(screen.el.querySelector(".source-host .cm-editor")).not.toBeNull(), { timeout: 10000 });
   const view = EditorView.findFromDOM(screen.el.querySelector<HTMLElement>(".source-host .cm-editor")!)!;
   // jsdom does no layout; the picker places itself under the cursor.

@@ -253,6 +253,24 @@ function PageEditor(props: PageViewProps) {
   }
   const edit = () => switchTo("edit");
 
+  // The title wraps instead of scrolling sideways, so its height follows
+  // the text and the pane width.
+  let titleField: HTMLTextAreaElement | undefined;
+  function fitTitle() {
+    if (!titleField) return;
+    titleField.style.height = "auto";
+    titleField.style.height = `${titleField.scrollHeight}px`;
+  }
+  createEffect(on(title, () => queueMicrotask(fitTitle)));
+  let titleWidth = 0;
+  const titleResize = new ResizeObserver(([entry]) => {
+    if (entry.contentRect.width === titleWidth) return;
+    titleWidth = entry.contentRect.width;
+    fitTitle();
+  });
+  createEffect(on(loading, (busy) => { if (!busy && titleField) { titleResize.disconnect(); titleResize.observe(titleField); fitTitle(); } }));
+  onCleanup(() => titleResize.disconnect());
+
   function openWiki(name: string) {
     const target = props.store.linkTarget(name);
     if (target) props.nav.page(target.id);
@@ -366,15 +384,24 @@ function PageEditor(props: PageViewProps) {
 
   return (
     <Show when={!loading()} fallback={<LoadState error={loadError()} retry={load} />}>
-      <input
+      <textarea
         class="title-input"
-        type="text"
+        rows={1}
         value={title()}
         placeholder="Untitled"
         spellcheck={true}
         readOnly={mode() === "read"}
-        ref={(el) => { if (!props.id) queueMicrotask(() => el.focus()); }}
-        onInput={(e) => { setTitle(e.currentTarget.value); changed(); }}
+        ref={(el) => {
+          titleField = el;
+          if (!props.id) queueMicrotask(() => el.focus());
+        }}
+        onInput={(e) => {
+          // A title is one line: pasted line breaks become spaces.
+          const flat = e.currentTarget.value.replace(/\s*[\r\n]+\s*/g, " ");
+          if (flat !== e.currentTarget.value) e.currentTarget.value = flat;
+          setTitle(flat);
+          changed();
+        }}
         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); edit(); } }}
       />
       <div class="toolbar">
