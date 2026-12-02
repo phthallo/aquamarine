@@ -4,7 +4,9 @@ import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { Answer, SearchResults } from "../types";
 import { ApiError } from "../api";
+import { FileText, Repeat } from "lucide-solid";
 import { Button } from "~/ui/button";
+import { RecordRow } from "~/ui/record-row";
 import { TaskRow } from "./tasks";
 import { draggable } from "../dnd";
 import { fmtRelative } from "../format";
@@ -119,10 +121,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
             <section class="section">
               <h2>Sources</h2>
               <For each={a().sources}>{(p) => (
-                <a class="page-row" href={`#/page/${p.id}`} {...draggable({ type: "page", page_id: p.id }, p.title)}>
-                  <span class="icon">{p.icon || "▭"}</span>
-                  <span class="title">{p.title}</span>
-                </a>
+                <RecordRow href={`#/page/${p.id}`} icon={FileText} glyph={p.icon || undefined} title={p.title} {...draggable({ type: "page", page_id: p.id }, p.title)} />
               )}</For>
             </section>
           </Show>
@@ -135,13 +134,9 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
             <Show when={total() === 0 && !searching()}><div class="empty">Nothing matches “{r().query}”</div></Show>
             <Show when={r().pages.length}>
               <section class="section">
-                <h2>Pages <span class="count">{r().pages.length}</span></h2>
+                <h2>Notes <span class="count">{r().pages.length}</span></h2>
                 <For each={r().pages}>{(p) => (
-                  <a class="page-row" href={`#/page/${p.id}`} {...draggable({ type: "page", page_id: p.id }, p.title)}>
-                    <span class="icon">{p.icon || "▭"}</span>
-                    <span class="title">{p.title}</span>
-                    <span class="when">{fmtRelative(p.updated_at)}</span>
-                  </a>
+                  <RecordRow href={`#/page/${p.id}`} icon={FileText} glyph={p.icon || undefined} title={p.title} when={fmtRelative(p.updated_at)} {...draggable({ type: "page", page_id: p.id }, p.title)} />
                 )}</For>
               </section>
             </Show>
@@ -155,10 +150,12 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
               <section class="section">
                 <h2>Projects <span class="count">{r().projects.length}</span></h2>
                 <For each={r().projects}>{(p) => (
-                  <button type="button" class="page-row" onClick={() => props.nav.open("tasks/list", { filter: { project_id: p.id } })} {...draggable({ type: "project", project_id: p.id }, p.name)}>
-                    <span class="icon"><span class="dot" style={p.color ? { background: p.color } : undefined} /></span>
-                    <span class="title">{p.name}</span>
-                  </button>
+                  <RecordRow
+                    onClick={() => props.nav.open("tasks/list", { filter: { project_id: p.id } })}
+                    glyph={<span class="dot" style={p.color ? { background: p.color } : undefined} />}
+                    title={p.name}
+                    {...draggable({ type: "project", project_id: p.id }, p.name)}
+                  />
                 )}</For>
               </section>
             </Show>
@@ -166,10 +163,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
               <section class="section">
                 <h2>Routines <span class="count">{r().routines.length}</span></h2>
                 <For each={r().routines}>{(routine) => (
-                  <a class="page-row" href={`#/routines/${routine.id}`} {...draggable({ type: "routine", routine_id: routine.id }, routine.name)}>
-                    <span class="icon">{routine.icon || "◷"}</span>
-                    <span class="title">{routine.name}</span>
-                  </a>
+                  <RecordRow href={`#/routines/${routine.id}`} icon={Repeat} glyph={routine.icon || undefined} title={routine.name} {...draggable({ type: "routine", routine_id: routine.id }, routine.name)} />
                 )}</For>
               </section>
             </Show>

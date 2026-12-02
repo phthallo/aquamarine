@@ -1,5 +1,5 @@
 import { createSignal, createEffect, createMemo, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
-import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, Ellipsis, FileCode, FilePlus, Folder, FolderPlus, Globe, Link, Maximize2, Minimize2, Pencil, Plus, Rows3, Star, Tag, Underline } from "lucide-solid";
+import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, Ellipsis, FileCode, FilePlus, FileText, Folder, FolderPlus, Globe, Link, Maximize2, Minimize2, Pencil, Plus, Rows3, Star, Tag, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
 import { isNote, type Store } from "../store";
@@ -8,6 +8,7 @@ import type { Page, Routine } from "../types";
 import { TaskRow } from "./tasks";
 import { NoteProposal, PendingTasks } from "./ai_inline";
 import { Button } from "~/ui/button";
+import { RecordRow } from "~/ui/record-row";
 import { Segmented } from "~/ui/segmented";
 import { attempt, note, undoNote } from "../notify";
 import { LoadState } from "./load_state";
@@ -66,11 +67,9 @@ export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" |
         <section class="section">
           <h2>Archived <span class="count">{store().archivedPages.length}</span></h2>
           <For each={store().archivedPages}>{(p) => (
-            <div class="page-row archived">
-              <span class="icon">{p.icon || "▭"}</span>
-              <span class="title">{p.title}</span>
+            <RecordRow class="archived" icon={FileText} glyph={p.icon || undefined} title={p.title}>
               <Button size="sm" variant="ghost" onClick={() => attempt(() => props.store.restorePage(p.id))}>Restore</Button>
-            </div>
+            </RecordRow>
           )}</For>
         </section>
       </Show>
