@@ -12,15 +12,15 @@
   --dusk-3: #ebae7e;
   --dusk-4: #e66c27;
   --dusk-gradient: linear-gradient(180deg, var(--dusk-0) 0%, var(--dusk-1) 45%, var(--dusk-2) 68%, var(--dusk-3) 84%, var(--dusk-4) 100%);
-  --bg: #fbf7f2;
-  --surface: #f4ede4;
-  --surface-2: #eee5da;
-  --line: #e0d3c3;
+  --bg: #faf7f2;
+  --surface: #f3efe8;
+  --surface-2: #ebe6de;
+  --line: #ddd5c9;
   /* Input and checkbox edges: at least 3:1 on every surface. */
-  --line-strong: #6f7a8c;
+  --line-strong: #737d8f;
   --ink: #0a1633;
-  --ink-2: #3a4b68;
-  --ink-3: #55647c;
+  --ink-2: #45536b;
+  --ink-3: #5a6578;
   --danger: #b4232c;
   --danger-ink: #ffffff;
   --danger-bg: #fbe6e4;
@@ -28,11 +28,19 @@
   --ok-bg: #e3f0e6;
   --warn: #8a5a00;
   --warn-bg: #f8ecd6;
-  --accent: #e66c27;
-  --accent-ink: #0a1633;
-  --accent-soft: #f8e1d2;
-  --link: #a8470f;
+  /* Fills that carry text. The brand orange (--dusk-4) is too light for
+     4.5:1 with white or navy text, so fills use a deeper orange. */
+  --accent: #c4520f;
+  --accent-ink: #ffffff;
+  /* Orange text: the "today" marks, the current item, small labels. */
+  --accent-text: #a8470f;
+  /* Selection and hover washes are navy, so orange stays for the one
+     thing on screen that needs attention. */
+  --accent-soft: #dfe5ef;
+  --select-tint: #4a78d0;
+  --link: var(--accent-text);
   --focus: #1e3d6e;
+  accent-color: var(--accent);
   --radius: 6px;
   --radius-lg: 10px;
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
@@ -59,20 +67,19 @@
 
 [data-theme="dark"] {
   --bg: #0a1633;
-  --surface: #0f1d3f;
-  --surface-2: #16274d;
-  --line: #25385f;
-  --line-strong: #6c7e98;
+  --surface: #101c38;
+  --surface-2: #172440;
+  --line: #26345a;
+  --line-strong: #5f7192;
   --ink: #f4ede4;
-  --ink-2: #b6c1cf;
-  --ink-3: #93a3b6;
+  --ink-2: #b3bdcb;
+  --ink-3: #97a4b8;
   --danger: #f08a90;
   --danger-bg: #3a1f2e;
   --ok: #7ccf9c;
   --ok-bg: #133433;
   --warn: #e8b85a;
   --warn-bg: #2e2a2a;
-  --accent-soft: #3a2930;
   --shadow: 0 1px 2px rgba(2, 6, 18, 0.45), 0 6px 20px rgba(2, 6, 18, 0.4);
   color-scheme: dark;
 }
@@ -80,28 +87,26 @@
 @media (prefers-color-scheme: dark) {
   [data-theme="system"] {
     --bg: #0a1633;
-    --surface: #0f1d3f;
-    --surface-2: #16274d;
-    --line: #25385f;
-    --line-strong: #6c7e98;
+    --surface: #101c38;
+    --surface-2: #172440;
+    --line: #26345a;
+    --line-strong: #5f7192;
     --ink: #f4ede4;
-    --ink-2: #b6c1cf;
-    --ink-3: #93a3b6;
+    --ink-2: #b3bdcb;
+    --ink-3: #97a4b8;
     --danger: #f08a90;
     --danger-bg: #3a1f2e;
     --ok: #7ccf9c;
     --ok-bg: #133433;
     --warn: #e8b85a;
     --warn-bg: #2e2a2a;
-    --accent-soft: #3a2930;
     --shadow: 0 1px 2px rgba(2, 6, 18, 0.45), 0 6px 20px rgba(2, 6, 18, 0.4);
     color-scheme: dark;
   }
 }
 
-/* Link text. The stock orange (the :root values) is too light for white
-   button text or for links on light backgrounds, so it takes navy text and
-   a darker link. The other accents are dark enough for both. On dark
+/* The other accents are dark enough for white button text and for links on
+   light backgrounds, and tint selection with their own hue. On dark
    backgrounds links use a lighter mix to keep 4.5:1. Theme tokens that set
    their own accent also set --link to it (theme.ts).
    The logo tile is the brand gradient for orange and the plain accent
@@ -116,12 +121,12 @@
 /* One attribute each, so the dark --link mix below still wins. */
 [data-accent="blue"], [data-accent="teal"], [data-accent="green"], [data-accent="amber"],
 [data-accent="rose"], [data-accent="violet"], [data-accent="gray"] {
-  --accent-ink: #ffffff; --link: var(--accent); --logo-bg: var(--accent); --logo-ink: var(--accent-ink);
+  --accent-ink: #ffffff; --accent-text: var(--accent); --select-tint: var(--accent); --logo-bg: var(--accent); --logo-ink: var(--accent-ink);
 }
 
-[data-theme="dark"] { --accent-soft: color-mix(in srgb, var(--accent) 22%, var(--bg)); --link: color-mix(in srgb, var(--accent) 50%, #fff); --focus: var(--link); }
+[data-theme="dark"] { --accent-soft: color-mix(in srgb, var(--select-tint) 22%, var(--bg)); --accent-text: color-mix(in srgb, var(--accent) 50%, #fff); --link: var(--accent-text); --focus: var(--link); }
 @media (prefers-color-scheme: dark) {
-  [data-theme="system"] { --accent-soft: color-mix(in srgb, var(--accent) 22%, var(--bg)); --link: color-mix(in srgb, var(--accent) 50%, #fff); --focus: var(--link); }
+  [data-theme="system"] { --accent-soft: color-mix(in srgb, var(--select-tint) 22%, var(--bg)); --accent-text: color-mix(in srgb, var(--accent) 50%, #fff); --link: var(--accent-text); --focus: var(--link); }
 }
 
 /* The app icon (logo_tag, ui/logo.tsx, logo.ts). The tile is the element's
@@ -237,7 +242,7 @@ details[open] > summary::before { content: "▾ "; }
   min-height: 32px;
 }
 .sidebar nav a:hover { background: var(--surface-2); text-decoration: none; }
-.sidebar nav a[aria-current="page"] { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+.sidebar nav a[aria-current="page"] { background: var(--accent-soft); color: var(--ink); font-weight: 500; }
 .sidebar nav .count { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .sidebar .foot { margin-top: auto; display: flex; flex-direction: column; gap: 4px; }
 .sidebar .foot a, .sidebar .foot button { color: var(--ink-2); font-size: 13px; padding: 4px 8px; display: flex; justify-content: space-between; gap: 8px; }
@@ -357,7 +362,7 @@ select { appearance: auto; }
 .choices { display: flex; gap: 6px; flex-wrap: wrap; }
 .choices label { border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 6px 10px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; min-height: 34px; }
 .choices input { position: absolute; opacity: 0; }
-.choices label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.choices label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
 .choices label:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 .swatches label { width: 34px; padding: 0; justify-content: center; }
 .swatches .dot { width: 16px; height: 16px; border-radius: 50%; background: var(--c); }
@@ -389,7 +394,7 @@ select { appearance: auto; }
   cursor: pointer; padding: 0; display: inline-flex; align-items: center; justify-content: center; color: transparent; flex: none;
   transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out), transform 150ms var(--ease-out);
 }
-.check-btn:hover { border-color: var(--accent); color: var(--accent); }
+.check-btn:hover { border-color: var(--accent); color: var(--accent-text); }
 .check-btn:active { transform: scale(0.9); }
 .check-btn.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 1px 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); line-height: 1.6; white-space: nowrap; }
@@ -411,12 +416,12 @@ button.chip:hover { color: var(--ink); }
 .timeline { display: flex; flex-direction: column; gap: 2px; }
 .timeline .item { display: grid; grid-template-columns: 56px 1fr auto; gap: 10px; align-items: center; padding: 6px 8px; border-radius: var(--radius); }
 .timeline .item.event { background: var(--surface); }
-.timeline .item.task .when { color: var(--accent); }
+.timeline .item.task .when { color: var(--accent-text); }
 .timeline .item.done { opacity: 0.55; }
 .timeline .item.now { background: var(--accent-soft); }
 .timeline .when { font-variant-numeric: tabular-nums; color: var(--ink-2); font-size: 13px; }
 .next-up { background: var(--accent-soft); border-radius: var(--radius-lg); padding: 16px; }
-.next-up h2 { color: var(--accent); font-size: 13px; font-weight: 500; margin-bottom: 4px; }
+.next-up h2 { color: var(--accent-text); font-size: 13px; font-weight: 500; margin-bottom: 4px; }
 .next-up .big { font-size: 20px; font-weight: 600; }
 .routine-pill { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); }
 .routine-pill > span > a { color: var(--c, var(--accent)); font-weight: 500; }
@@ -462,7 +467,7 @@ button.chip:hover { color: var(--ink); }
 .vcard.compact .vtitle { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
 .vlist .vgroup { margin-bottom: 20px; display: flex; flex-direction: column; gap: 6px; }
 .vlist .vgroup > h2, .vcol > h2 { font-size: 13px; color: var(--ink-2); font-weight: 500; display: flex; gap: 8px; align-items: baseline; justify-content: space-between; }
-.vcol > h2 .today { color: var(--accent); }
+.vcol > h2 .today { color: var(--accent-text); }
 .vcol > h2 small { color: var(--ink-3); font-weight: 400; margin-left: 6px; }
 .view .count { color: var(--ink-3); font-weight: 400; font-size: 12px; font-variant-numeric: tabular-nums; }
 .vboard { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(170px, 1fr)); gap: 10px; align-items: stretch; min-height: calc(100cqh - 230px); overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
@@ -474,7 +479,7 @@ button.chip:hover { color: var(--ink); }
 .vcol.over, .vcal-day.over { outline: 2px dashed var(--accent); outline-offset: -3px; }
 .vnone { min-height: 36px; border: 1px dashed var(--line); border-radius: var(--radius); }
 .vadd { margin-left: auto; border: 0; background: none; color: var(--ink-3); font-size: 16px; line-height: 1; padding: 0 4px; cursor: pointer; border-radius: var(--radius); }
-.vadd:hover, .vadd:focus-visible { color: var(--accent); background: var(--surface-2); }
+.vadd:hover, .vadd:focus-visible { color: var(--accent-text); background: var(--surface-2); }
 .vcol > h2, .vlist .vgroup > h2 { justify-content: flex-start; }
 .addable { cursor: copy; }
 .addable .vcard { cursor: pointer; }
@@ -490,7 +495,7 @@ button.chip:hover { color: var(--ink); }
 .vcal-day .n { font-size: 12px; color: var(--ink-2); padding: 0 2px; font-variant-numeric: tabular-nums; }
 .vcal-day.outside { background: var(--surface); }
 .vcal-day.outside .n { color: var(--ink-3); }
-.vcal-day.today .n { color: var(--accent); font-weight: 600; }
+.vcal-day.today .n { color: var(--accent-text); font-weight: 600; }
 @media (max-width: 760px) {
   .vmatrix { grid-template-columns: 1fr; }
   .vcal-day { min-height: 64px; }
@@ -501,7 +506,7 @@ button.chip:hover { color: var(--ink); }
 /* Calendar */
 .week { display: grid; grid-template-columns: 48px repeat(7, 1fr); border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; }
 .week .head { padding: 6px 4px; font-size: 13px; text-align: center; border-bottom: 1px solid var(--line); border-left: 1px solid var(--line); background: var(--surface); }
-.week .head.today { color: var(--accent); font-weight: 600; }
+.week .head.today { color: var(--accent-text); font-weight: 600; }
 .week .head small { display: block; color: var(--ink-3); font-weight: 400; }
 .week .gutter { font-size: 11px; color: var(--ink-3); text-align: right; padding: 0 4px; font-variant-numeric: tabular-nums; }
 .week .col { position: relative; border-left: 1px solid var(--line); }
@@ -509,7 +514,7 @@ button.chip:hover { color: var(--ink); }
 .week .hour { height: 48px; border-top: 1px solid var(--line); }
 .week .block {
   position: absolute; left: 3px; right: 3px; border-radius: 4px; padding: 2px 6px; font-size: 12px; overflow: hidden;
-  background: var(--accent-soft); color: var(--accent); cursor: grab; line-height: 1.3;
+  background: var(--accent-soft); color: var(--accent-text); cursor: grab; line-height: 1.3;
 }
 .week .block.event { background: var(--surface-2); color: var(--ink); }
 .week .block.done { opacity: 0.5; }
@@ -539,7 +544,7 @@ button.chip:hover { color: var(--ink); }
 .focus .done-by.ahead { color: var(--ok); }
 .steps { display: flex; flex-direction: column; gap: 2px; }
 .steps .step { display: grid; grid-template-columns: 24px 1fr auto; gap: 8px; padding: 4px 6px; border-radius: var(--radius); font-size: 14px; align-items: center; }
-.steps .step.current { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+.steps .step.current { background: var(--accent-soft); color: var(--ink); font-weight: 500; }
 .steps .step.done { color: var(--ink-3); }
 .steps .step .secs { font-variant-numeric: tabular-nums; color: var(--ink-2); font-size: 13px; }
 .dots { display: flex; gap: 4px; }
@@ -659,7 +664,7 @@ button.chip:hover { color: var(--ink); }
 .settings { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: calc(var(--space) * 4); }
 .settings nav { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 24px; align-self: start; }
 .settings nav a { padding: 6px 8px; border-radius: var(--radius); color: var(--ink); }
-.settings nav a[aria-current="page"] { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+.settings nav a[aria-current="page"] { background: var(--accent-soft); color: var(--ink); font-weight: 500; }
 .settings nav a:hover { background: var(--surface); text-decoration: none; }
 .settings nav .group { font-size: 12px; color: var(--ink-3); margin: 10px 8px 2px; }
 .settings .pane { max-width: 640px; min-width: 0; }

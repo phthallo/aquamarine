@@ -160,7 +160,7 @@ if (dusk) {
       const t = (row + 0.5) / rows
       const glyph = colorAt(t).map((v, k) => Math.round(v + (CREAM[k] - v) * 0.6))
       const edge = Math.min(1, (row + 1) / 6, (rows - row) / 6)
-      ctx.fillStyle = `rgba(${glyph.join(",")},${(0.3 + 0.45 * t) * edge})`
+      ctx.fillStyle = `rgba(${glyph.join(",")},${(0.18 + 0.3 * t) * edge})`
       for (let col = 0; col < cols; col++) {
         const band = BANDS[Math.min(BANDS.length - 1, Math.max(0, Math.floor(t * (BANDS.length - 1) + (noise(col, row) - 0.5) * 1.2)))]
         ctx.fillText(band[Math.floor(noise(row, col) * band.length)], col * CELL + CELL / 2, row * CELL + CELL / 2)

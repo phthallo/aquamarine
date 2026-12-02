@@ -403,6 +403,7 @@ fn declarations(tokens: &[(&str, String)]) -> String {
     if let Some(accent) = get("accent") {
         lines.push(format!("--focus: {accent};"));
         lines.push(format!("--link: {accent};"));
+        lines.push(format!("--accent-text: {accent};"));
         lines.push(format!(
             "--accent-soft: color-mix(in srgb, {accent} 18%, var(--bg));"
         ));
@@ -467,14 +468,8 @@ fn favicons(look: &Look) -> String {
                 .find(|(k, _)| *k == key)
                 .map(|(_, v)| v.clone())
         };
-        // application.css gives orange navy ink and the other accents white.
-        let stock_ink = if accent.is_some() {
-            "#ffffff"
-        } else {
-            "#0a1633"
-        };
         match get("accent").or(accent.map(str::to_string)) {
-            Some(fill) => (Some(fill), get("accent-ink").unwrap_or(stock_ink.into())),
+            Some(fill) => (Some(fill), get("accent-ink").unwrap_or("#ffffff".into())),
             None => (None, BRAND_WAVE.to_string()),
         }
     };
