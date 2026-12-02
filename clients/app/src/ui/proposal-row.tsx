@@ -1,0 +1,82 @@
+import { createSignal, Show, splitProps, type JSX } from "solid-js"
+import { Dynamic } from "solid-js/web"
+import { Check, X } from "lucide-solid"
+
+import type { Store } from "~/store"
+import type { AiAction } from "~/types"
+import { acceptVerb, type Verb } from "~/ai_session"
+import { Button } from "~/ui/button"
+import { IconButton } from "~/ui/icon-button"
+
+const OBJECTS: Record<string, string> = { tasks: "task", events: "event", notes: "note", routines: "routine" }
+
+// The accept button's words: "Add task", "Apply edit", "Add people".
+export function acceptLabel(action: AiAction) {
+  const verb = acceptVerb(action)
+  if (verb === "Accept") return verb
+  if (verb === "Apply") return "Apply edit"
+  const object = OBJECTS[action.tool.split("_")[0]] ?? action.summary.match(/^([^:]+):/)?.[1].toLowerCase()
+  return object ? `${verb} ${object}` : verb
+}
+
+type DecideProps = {
+  store: Store
+  action: AiAction
+  icons?: boolean
+  // Awaited before the decision is sent, such as edits still saving.
+  before?: () => Promise<unknown>
+}
+
+// Accept and Dismiss for a proposal, or Undo once accepted. Clicks stay off
+// the row they sit in, which opens its record.
+export function Decide(props: DecideProps) {
+  const [busy, setBusy] = createSignal(false)
+  const run = async (e: MouseEvent, verb: Verb) => {
+    e.stopPropagation()
+    if (busy()) return
+    setBusy(true)
+    await props.before?.()
+    await props.store.ai.decide(props.action, verb)
+    setBusy(false)
+  }
+  return (
+    <span class="ai-decide" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
+      <Show when={props.action.status === "proposed"} fallback={
+        <Show when={props.action.status === "applied" && props.action.undoable}>
+          <Button variant="ghost" size="sm" disabled={busy()} onClick={(e: MouseEvent) => run(e, "undo")}>Undo</Button>
+        </Show>
+      }>
+        <Show when={props.icons} fallback={
+          <>
+            <Button variant="outline" size="sm" class="accept" disabled={busy()} onClick={(e: MouseEvent) => run(e, "apply")}>{acceptLabel(props.action)}</Button>
+            <Button variant="ghost" size="sm" disabled={busy()} onClick={(e: MouseEvent) => run(e, "reject")}>Dismiss</Button>
+          </>
+        }>
+          <IconButton class="accept" label={acceptLabel(props.action)} disabled={busy()} onClick={(e) => run(e, "apply")}><Check size={14} /></IconButton>
+          <IconButton label="Dismiss" disabled={busy()} onClick={(e) => run(e, "reject")}><X size={14} /></IconButton>
+        </Show>
+      </Show>
+    </span>
+  )
+}
+
+type ProposalRowProps = Omit<JSX.HTMLAttributes<HTMLElement>, "children" | "ref"> & DecideProps & {
+  as?: "div" | "li"
+  name: JSX.Element
+  state?: JSX.Element
+  // Drawn after the buttons, such as the action's arguments.
+  children?: JSX.Element
+}
+
+// One proposed change: its name, its state, then Decide.
+export function ProposalRow(props: ProposalRowProps) {
+  const [local, others] = splitProps(props, ["as", "name", "state", "children", "store", "action", "icons", "before"])
+  return (
+    <Dynamic component={local.as ?? "div"} data-status={local.action.status} {...others}>
+      {local.name}
+      {local.state}
+      <Decide store={local.store} action={local.action} icons={local.icons} before={local.before} />
+      {local.children}
+    </Dynamic>
+  )
+}

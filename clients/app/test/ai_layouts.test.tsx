@@ -126,7 +126,7 @@ describe("AI layouts", () => {
     expect(document.querySelector(".ai-card[aria-label='AI: Buy milk']")).toBeNull();
     expect(document.querySelector(".ai-bar")).toBeNull();
     expect(content().querySelector(".task.ai-pending")).not.toBeNull();
-    expect(document.querySelector(".status .ai-proposal-bar")!.textContent).toContain("Proposed: Add task “Call the dentist”");
+    expect(document.querySelector(".status .ai-proposal-bar")!.textContent).toContain("Add task “Call the dentist”");
     store.stop();
   });
 
@@ -198,6 +198,41 @@ describe("AI layouts", () => {
     await wait(100);
     expect(content().querySelector(".task.ai-pending")).toBeNull();
     expect(content().querySelector('[data-ref="task:t-a1"]')!.textContent).toContain("Call the dentist");
+    store.stop();
+  });
+
+  it("command box: a failed run's notice sends the same message again on Try again", async () => {
+    localStorage.setItem("aquamarine.ai_layout", "command");
+    location.hash = "#/inbox";
+    const server = fakeServer();
+    const ai = fakeAi(server, [addTask]);
+    let failed = false;
+    const fetch = async (url: string, init?: RequestInit) => {
+      const res = await ai.fetch(url, init);
+      if (failed || !/\/ai\/runs\/r1$/.test(url)) return res;
+      failed = true;
+      return new Response(JSON.stringify({ ...(await res.json()), status: "failed", error: "The model timed out", actions: [] }), { headers: { "Content-Type": "application/json" } });
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: fetch as typeof globalThis.fetch });
+    render(() => <App store={store} />);
+    server.me.user.ai_enabled = true;
+    await store.refresh();
+    await wait();
+    fireEvent.keyDown(document, { key: "j", ctrlKey: true });
+    await wait();
+    const input = document.querySelector<HTMLTextAreaElement>(".ai-command textarea")!;
+    type(input, "remind me");
+    // A failed run keeps the box open, so the notice shows only once it is closed.
+    fireEvent.keyDown(input, { key: "Escape" });
+    await wait(400);
+
+    const receipt = document.querySelector<HTMLElement>(".ai-receipt")!;
+    expect(receipt.textContent).toContain("The model timed out");
+    fireEvent.click(button(receipt, "Try again"));
+    await wait(400);
+    const sent = ai.requests.filter((r) => r.path === "/ai/runs" && r.method === "POST");
+    expect(sent.map((r) => r.body.prompt)).toEqual(["remind me", "remind me"]);
+    expect(content().querySelector(".task.ai-pending")).not.toBeNull();
     store.stop();
   });
 
