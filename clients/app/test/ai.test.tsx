@@ -96,7 +96,7 @@ describe("AI", () => {
     expect(ai.at(-1)!.path).toBe("/ai/runs/r1");
     expect(bar.querySelector(".ai-reply")!.textContent!.trim()).toBe("Renamed it.");
 
-    fireEvent.click([...bar.querySelectorAll(".ai-item button")].find((b) => b.textContent === "Change")!);
+    fireEvent.click([...bar.querySelectorAll(".ai-item button")].find((b) => b.textContent === "Change task")!);
     // The bar lists the change again a frame after the card stops showing it as waiting.
     await vi.waitFor(() => expect(bar.querySelector(".ai-item .state")?.textContent).toBe("Changed"));
     expect(ai.at(-1)!.path).toBe("/ai/actions/x1/apply");

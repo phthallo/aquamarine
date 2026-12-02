@@ -1,5 +1,7 @@
 import { createEffect, createSignal, For, on, onCleanup, Show, type Accessor } from "solid-js";
-import { Maximize2, MessageSquare } from "lucide-solid";
+import { Maximize2, MessageSquare, Plus, X } from "lucide-solid";
+import { Button } from "~/ui/button";
+import { IconButton } from "~/ui/icon-button";
 import type { Store } from "../store";
 import type { AiContext, AiRun } from "../types";
 import type { Nav } from "./shell";
@@ -413,7 +415,7 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
           <AskField placeholder="Ask, or describe a change" busy={false} send={ask} onEscape={() => pill?.blur()} ref={(el) => (pill = el)} />
           <Show when={describe(context())}>{(what) => <span class="ai-with" title={`Sent with ${what()}`}>{what()}</span>}</Show>
           <button type="button" class="ai-knob" title="Drag onto anything to ask about it. Enter asks about what has focus." aria-label="Ask about something on the screen"
-            onPointerDown={(e) => startBranch(e)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); branchHere(); } }}>+</button>
+            onPointerDown={(e) => startBranch(e)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); branchHere(); } }}><Plus size={14} /></button>
         </div>
       </Show>
     </>
@@ -468,14 +470,14 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
         <Show when={(store(), t.runs.length)}>
           <button type="button" class="x" aria-label="Open in the chat" title="Open in the chat" onClick={props.expand}><Maximize2 size={12} /></button>
         </Show>
-        <button type="button" class="x" aria-label="Close" title="Close (Esc)" onClick={props.close}>×</button>
+        <IconButton class="x" label="Close" title="Close (Esc)" onClick={props.close}><X size={14} /></IconButton>
       </header>
       <div class="ai-card-body">
         <ThreadBody store={props.store} nav={props.nav} route={props.route} thread={t} send={(text) => void send(text)} other={() => input.focus()} history={[historyOpen, setHistoryOpen]} />
       </div>
       <AskField placeholder={(store(), t.runs.length) ? "Reply" : `Ask about ${title()}`} busy={(store(), t.busy)} send={send} onEscape={escape} ref={(el) => (input = el)} label="Reply" />
       <button type="button" class="ai-knob" title="Drag onto anything to ask about it in a new thread" aria-label="New thread about something on the screen"
-        onPointerDown={props.branch} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); props.branchHere(); } }}>+</button>
+        onPointerDown={props.branch} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); props.branchHere(); } }}><Plus size={14} /></button>
     </section>
   );
 }
@@ -540,7 +542,7 @@ export function CommandAi(props: Common & { open: boolean; onOpen: () => void; o
           </div>
         </section>
       </Show>
-      <Show when={!props.open && receipt()} keyed>{(run) => <Receipt store={props.store} run={run} show={() => { setReceipt(null); props.onOpen(); }} dismiss={() => setReceipt(null)} />}</Show>
+      <Show when={!props.open && receipt()} keyed>{(run) => <Receipt store={props.store} run={run} show={() => { setReceipt(null); props.onOpen(); }} dismiss={() => setReceipt(null)} retry={() => { setReceipt(null); void send(run.prompt); }} />}</Show>
     </>
   );
 }
@@ -549,7 +551,7 @@ export function CommandAi(props: Common & { open: boolean; onOpen: () => void; o
 // start of its reply. It goes after a while, but not while the pointer or
 // focus is on it, and the wait starts over after each use.
 const RECEIPT_MS = 12000;
-function Receipt(props: { store: Store; run: AiRun; show: () => void; dismiss: () => void }) {
+function Receipt(props: { store: Store; run: AiRun; show: () => void; dismiss: () => void; retry: () => void }) {
   const store = useStore(props.store);
   let timer = 0;
   let held = 0;
@@ -563,7 +565,7 @@ function Receipt(props: { store: Store; run: AiRun; show: () => void; dismiss: (
   const applied = () => actions().filter((a) => a.status === "applied");
   const key = () => `${props.run.id}:workspace`;
   const text = () => {
-    if (props.run.status === "failed") return props.run.error || "The AI didn't answer. Try again.";
+    if (props.run.status === "failed") return props.run.error || "The AI didn't answer.";
     if (proposed().length) return groupLabel(proposed());
     if (applied().length) return `${applied().length} ${pastOfAll(applied())}`;
     return (props.run.reply || "Answered").split("\n")[0].slice(0, 90);
@@ -572,6 +574,9 @@ function Receipt(props: { store: Store; run: AiRun; show: () => void; dismiss: (
     <div class="ai-receipt" data-ai-ui role="status" onPointerEnter={hold} onPointerLeave={release} onFocusIn={hold} onFocusOut={release} onClick={wait}>
       <span class="t">{text()}</span>
       <BulkStatus store={props.store} bulkKey={key()} />
+      <Show when={props.run.status === "failed"}>
+        <Button variant="ghost" size="sm" onClick={props.retry}>Try again</Button>
+      </Show>
       <Show when={proposed().length}>
         <button type="button" class="ai-link" onClick={() => props.store.ai.bulk(key(), proposed(), "apply")}>Accept all</button>
       </Show>
@@ -579,7 +584,7 @@ function Receipt(props: { store: Store; run: AiRun; show: () => void; dismiss: (
         <button type="button" class="ai-link" onClick={() => props.store.ai.bulk(key(), applied().filter((a) => a.undoable), "undo")}>Undo</button>
       </Show>
       <button type="button" class="ai-link" onClick={props.show}>Show</button>
-      <button type="button" class="ai-link" aria-label="Dismiss" onClick={props.dismiss}>×</button>
+      <IconButton label="Dismiss" onClick={props.dismiss}><X size={14} /></IconButton>
     </div>
   );
 }

@@ -8,6 +8,8 @@ import { render } from "../markdown";
 import { fmtDay, fmtTime, isoDate, parseTime } from "../format";
 import { acceptVerb, groupActions, itemLabel, pastOf, pastOfAll, pendingTask, type Group, type Thread, type Verb } from "../ai_session";
 import { BulkStatus, marks, showChange } from "./ai_inline";
+import { Button } from "~/ui/button";
+import { ProposalRow } from "~/ui/proposal-row";
 import { todayDate } from "./tasks";
 import { calendarZone } from "../zone";
 import { followBottom } from "../follow_bottom";
@@ -57,7 +59,7 @@ export function describe(context: AiContext) {
   ].filter(Boolean).join(", ");
 }
 
-const STATUS: Record<AiAction["status"], string> = { proposed: "", applied: "Done", rejected: "Skipped", failed: "Failed", undone: "Undone", replaced: "Replaced" };
+const STATUS: Record<AiAction["status"], string> = { proposed: "", applied: "Done", rejected: "Dismissed", failed: "Failed", undone: "Undone", replaced: "Replaced" };
 
 // One message of a past conversation: what the user asked, the reply, and
 // what became of the changes it proposed.
@@ -83,7 +85,7 @@ export function AiRunView(props: { run: AiRun }) {
                 </details>
               </Show>
               <Show when={action.error}><span class="hint">{action.error}</span></Show>
-              <span class="muted">{STATUS[action.status] || "Not accepted"}</span>
+              <span class="muted">{STATUS[action.status] || "Dismissed"}</span>
             </li>
           )}</For>
         </ul>
@@ -155,40 +157,30 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
   const store = useStore(props.store);
   const action = () => store().ai.latest(props.action);
   const [details, setDetails] = createSignal(false);
-  const [busy, setBusy] = createSignal(false);
   const editable = () => action().tool === "tasks_create" && action().status === "proposed";
   const show = () => {
     if (!showChange(props.store, props.nav, action())) setDetails(!details());
   };
-  const decide = async (verb: Verb) => {
-    if (busy()) return;
-    setBusy(true);
-    await Promise.all(props.saving);
-    await props.store.ai.decide(action(), verb);
-    setBusy(false);
-  };
   return (
-    <li class="ai-item" data-status={action().status} {...marks(action())}>
-      <Show when={editable()} fallback={
-        <button type="button" class="name" title={action().summary} onClick={show}>{props.alone ? action().summary : itemLabel(action())}</button>
-      }>
-        <TaskFields store={props.store} action={action()} saving={props.saving} />
-      </Show>
-      <Show when={action().error}><span class="err" title={action().error!}>{action().error}</span></Show>
-      <Show when={STATUS[action().status]}><span class="state">{action().status === "applied" ? capitalized(pastOf(action())) : STATUS[action().status]}</span></Show>
-      <Show when={!editable() && Object.keys(action().arguments || {}).length}>
-        <button type="button" class="ai-more" aria-expanded={details() || (action().remote && action().status === "proposed") ? "true" : "false"} aria-label="Details" title={action().remote ? `Sent to ${action().server}` : "Details"} onClick={() => setDetails(!details())}><ChevronRight size={14} class="chev" /></button>
-      </Show>
-      <span class="ai-decide">
-        <Show when={action().status === "proposed"} fallback={
-          <Show when={action().status === "applied" && action().undoable}>
-            <button type="button" class="ai-link" disabled={busy()} onClick={() => decide("undo")}>Undo</button>
+    <ProposalRow as="li" class="ai-item" store={props.store} action={action()} before={() => Promise.all(props.saving)} {...marks(action())}
+      name={
+        <>
+          <Show when={editable()} fallback={
+            <button type="button" class="name" title={action().summary} onClick={show}>{props.alone ? action().summary : itemLabel(action())}</button>
+          }>
+            <TaskFields store={props.store} action={action()} saving={props.saving} />
           </Show>
-        }>
-          <button type="button" class="ai-act primary" disabled={busy()} onClick={() => decide("apply")}>{acceptVerb(action())}</button>
-          <button type="button" class="ai-act" disabled={busy()} onClick={() => decide("reject")}>Skip</button>
-        </Show>
-      </span>
+          <Show when={action().error}><span class="err" title={action().error!}>{action().error}</span></Show>
+        </>
+      }
+      state={
+        <>
+          <Show when={STATUS[action().status]}><span class="state">{action().status === "applied" ? capitalized(pastOf(action())) : STATUS[action().status]}</span></Show>
+          <Show when={!editable() && Object.keys(action().arguments || {}).length}>
+            <button type="button" class="ai-more" aria-expanded={details() || (action().remote && action().status === "proposed") ? "true" : "false"} aria-label="Details" title={action().remote ? `Sent to ${action().server}` : "Details"} onClick={() => setDetails(!details())}><ChevronRight size={14} class="chev" /></button>
+          </Show>
+        </>
+      }>
       <Show when={details() || (action().remote && action().status === "proposed")}>
         <dl class="ai-args">
           <For each={Object.entries(action().arguments)}>{([key, value]) => (
@@ -196,7 +188,7 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
           )}</For>
         </dl>
       </Show>
-    </li>
+    </ProposalRow>
   );
 }
 
@@ -208,8 +200,8 @@ function allVerb(actions: AiAction[]) {
   return `${verbs.size === 1 ? [...verbs][0] : "Accept"} all`;
 }
 
-// A run's changes as one card: "Add 3 tasks" with Add all and Skip all,
-// then one line per change. Accepted ones fold into "6 added · Undo all".
+// A run's changes as one card: "Add 3 tasks" with Add all and Dismiss all,
+// then one line per change. Accepted ones fold into "6 added · Undo 6".
 function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () => string }) {
   const store = useStore(props.store);
   const actions = () => props.group.actions.map((a) => store().ai.latest(a));
@@ -249,15 +241,15 @@ function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () 
             <span class="ai-applied">
               · {applied().length} {pastOfAll(applied())}
               <Show when={!running() && undoable().length}>
-                <button type="button" class="ai-link" onClick={() => bulk(undoable, "undo")}>Undo all</button>
+                <Button variant="ghost" size="sm" onClick={() => bulk(undoable, "undo")}>Undo {undoable().length}</Button>
               </Show>
             </span>
           </Show>
           <BulkStatus store={props.store} bulkKey={props.group.key} />
           <Show when={!running() && proposed().length}>
             <span class="ai-decide">
-              <button type="button" class="ai-act primary" onClick={() => bulk(proposed, "apply")}>{allVerb(proposed())}</button>
-              <button type="button" class="ai-act" onClick={() => bulk(proposed, "reject")}>Skip all</button>
+              <Button variant="outline" size="sm" class="accept" onClick={() => bulk(proposed, "apply")}>{allVerb(proposed())}</Button>
+              <Button variant="ghost" size="sm" onClick={() => bulk(proposed, "reject")}>Dismiss all</Button>
             </span>
           </Show>
         </div>

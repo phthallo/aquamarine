@@ -1,5 +1,9 @@
 import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
+import { Check, X } from "lucide-solid";
 import { useStore } from "../solid";
+import { Button } from "~/ui/button";
+import { IconButton } from "~/ui/icon-button";
+import { Decide, ProposalRow } from "~/ui/proposal-row";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiAction, Task } from "../types";
@@ -70,32 +74,9 @@ export function showChange(store: Store, nav: Pick<Nav, "go" | "task" | "page">,
   return true;
 }
 
-// Accept and Skip for a proposal, or Undo once accepted. Clicks stay off
-// the row they sit in, which opens its record.
-export function Decide(props: { store: Store; action: AiAction; icons?: boolean }) {
-  const [busy, setBusy] = createSignal(false);
-  const run = async (e: MouseEvent, verb: Verb) => {
-    e.stopPropagation();
-    if (busy()) return;
-    setBusy(true);
-    await props.store.ai.decide(props.action, verb);
-    setBusy(false);
-  };
-  return (
-    <span class="ai-decide" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
-      <Show when={props.action.status === "proposed"} fallback={
-        <Show when={props.action.status === "applied" && props.action.undoable}>
-          <button type="button" class="ai-link" disabled={busy()} onClick={(e) => run(e, "undo")}>Undo</button>
-        </Show>
-      }>
-        <button type="button" class="ai-act accept" disabled={busy()} title={props.icons ? "Accept" : undefined} aria-label="Accept" onClick={(e) => run(e, "apply")}>{props.icons ? "✓" : "Accept"}</button>
-        <button type="button" class="ai-act" disabled={busy()} title={props.icons ? "Skip" : undefined} aria-label="Skip" onClick={(e) => run(e, "reject")}>{props.icons ? "✕" : "Skip"}</button>
-      </Show>
-    </span>
-  );
-}
+export { Decide };
 
-const DOING: Record<Verb, string> = { apply: "Accepting", reject: "Skipping", undo: "Undoing" };
+const DOING: Record<Verb, string> = { apply: "Accepting", reject: "Dismissing", undo: "Undoing" };
 
 // Progress of Accept all and the like, then what failed and why.
 export function BulkStatus(props: { store: Store; bulkKey: string }) {
@@ -111,7 +92,7 @@ export function BulkStatus(props: { store: Store; bulkKey: string }) {
         <Show when={b().failed.length}>
           <span class="ai-bulk" role="status" title={b().failed.map((f) => f.error).join("\n")}>
             {b().done} {b().past}, {b().failed.length} failed: {b().failed[0].error}
-            <button type="button" class="ai-act" onClick={retry}>Try again</button>
+            <Button variant="ghost" size="sm" onClick={retry}>Try again</Button>
           </span>
         </Show>
       }>
@@ -121,7 +102,7 @@ export function BulkStatus(props: { store: Store; bulkKey: string }) {
   );
 }
 
-// Accept all and Skip all over the proposals shown in one place. Given
+// Accept all and Dismiss all over the proposals shown in one place. Given
 // `nav`, the label goes to the changes, the next one on each click; a
 // change no screen shows opens the list of changes instead.
 export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiAction[]; label?: string; nav?: Pick<Nav, "go" | "task" | "page"> }) {
@@ -129,8 +110,7 @@ export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiA
   const running = () => !!store().ai.bulks.get(props.bulkKey)?.running;
   const failed = () => !!store().ai.bulks.get(props.bulkKey)?.failed.length;
   const [listed, setListed] = createSignal(false);
-  const text = () => props.label
-    || (props.actions.length === 1 ? `Proposed: ${props.actions[0].summary}` : `${props.actions.length} proposed changes`);
+  const text = () => props.label || groupLabel(props.actions);
   let next = 0;
   const showNext = () => {
     if (listed()) return setListed(false);
@@ -148,18 +128,15 @@ export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiA
         <Show when={listed() && props.actions.length}>
           <ul class="ai-proposal-list">
             <For each={props.actions}>{(action) => (
-              <li {...marks(action)}>
-                <span class="summary">{action.summary}</span>
-                <Decide store={props.store} action={action} icons />
-              </li>
+              <ProposalRow as="li" store={props.store} action={action} icons {...marks(action)} name={<span class="summary">{action.summary}</span>} />
             )}</For>
           </ul>
         </Show>
         <BulkStatus store={props.store} bulkKey={props.bulkKey} />
         <Show when={props.actions.length && !running() && !failed()}>
           <span class="ai-decide">
-            <button type="button" class="ai-act accept" onClick={() => props.store.ai.bulk(props.bulkKey, props.actions, "apply")}>Accept all</button>
-            <button type="button" class="ai-act" onClick={() => props.store.ai.bulk(props.bulkKey, props.actions, "reject")}>Skip all</button>
+            <Button variant="outline" size="sm" class="accept" onClick={() => props.store.ai.bulk(props.bulkKey, props.actions, "apply")}>Accept all</Button>
+            <Button variant="ghost" size="sm" onClick={() => props.store.ai.bulk(props.bulkKey, props.actions, "reject")}>Dismiss all</Button>
           </span>
         </Show>
       </div>
@@ -187,15 +164,16 @@ export function PendingTaskRow(props: { store: Store; action: AiAction; showTime
   const store = useStore(props.store);
   const task = () => pendingTask(props.action);
   return (
-    <div class="task ai-pending" {...marks(props.action)} aria-label={`Proposed task: ${task().title}`}>
-      <Show when={props.showTime}><span class="time">{store().clock(task().scheduled_at)}</span></Show>
-      <span class="check-btn ai-ghost" aria-hidden="true" />
-      <div class="body">
-        <span class="title">{task().title}</span>
-        <Show when={taskMeta(store(), task(), props.showTime)}>{(meta) => <div class="meta">{meta()}</div>}</Show>
-      </div>
-      <Decide store={props.store} action={props.action} icons />
-    </div>
+    <ProposalRow class="task ai-pending" store={props.store} action={props.action} icons {...marks(props.action)} aria-label={`Proposed task: ${task().title}`} name={
+      <>
+        <Show when={props.showTime}><span class="time">{store().clock(task().scheduled_at)}</span></Show>
+        <span class="check-btn ai-ghost" aria-hidden="true" />
+        <div class="body">
+          <span class="title">{task().title}</span>
+          <Show when={taskMeta(store(), task(), props.showTime)}>{(meta) => <div class="meta">{meta()}</div>}</Show>
+        </div>
+      </>
+    } />
   );
 }
 
@@ -217,7 +195,7 @@ export function PendingTasks(props: { store: Store; bulkKey: string; where: (tas
     <Show when={actions().length || bulk()}>
       <div class="ai-pending-group" role="group" aria-label="Proposed tasks">
         <Show when={actions().length > 1 || bulk()}>
-          <ProposalBar store={props.store} bulkKey={props.bulkKey} actions={actions()} label={`${actions().length} proposed ${actions().length === 1 ? "task" : "tasks"}`} />
+          <ProposalBar store={props.store} bulkKey={props.bulkKey} actions={actions()} />
         </Show>
         <For each={actions()}>{(a) => <PendingTaskRow store={props.store} action={a} showTime={props.showTime} />}</For>
       </div>
@@ -337,10 +315,10 @@ export function NoteProposal(props: { store: Store; pageId: string; body: string
       <Show when={latest()}>{(action) => (
         <>
           <div class="ai-proposal-bar" role="group" aria-label="Proposed changes" {...marks(action())}>
-            <span class="label">{count()} proposed {count() === 1 ? "change" : "changes"}</span>
+            <span class="label">{groupLabel([action()])}</span>
             <span class="ai-decide">
-              <button type="button" class="ai-act accept" disabled={busy()} onClick={() => finish(true)}>{choices().size ? "Accept rest" : "Accept all"}</button>
-              <button type="button" class="ai-act" disabled={busy()} onClick={() => finish(false)}>Skip all</button>
+              <Button variant="outline" size="sm" class="accept" disabled={busy()} onClick={() => finish(true)}>{choices().size ? "Accept rest" : "Accept all"}</Button>
+              <Button variant="ghost" size="sm" disabled={busy()} onClick={() => finish(false)}>Dismiss all</Button>
             </span>
           </div>
           <Show when={nextTitle()}>{(t) => <p class="ai-field">Title <del>{props.title}</del> → <ins>{t()}</ins></p>}</Show>
@@ -350,8 +328,8 @@ export function NoteProposal(props: { store: Store; pageId: string; body: string
                 <For each={split(s.parts).parts}>{(p) => p.op === "eq" ? p.text : p.op === "del" ? <del>{p.text}</del> : <ins>{p.text}</ins>}</For>
                 <Show when={total() > 1 && !choices().has(s.hunk)}>
                   <span class="ai-decide">
-                    <button type="button" class="ai-act accept" disabled={busy()} title="Keep this change" aria-label="Keep this change" onClick={() => choose(s.hunk!, true)}>✓</button>
-                    <button type="button" class="ai-act" disabled={busy()} title="Skip this change" aria-label="Skip this change" onClick={() => choose(s.hunk!, false)}>✕</button>
+                    <IconButton class="accept" label="Keep this change" disabled={busy()} onClick={() => choose(s.hunk!, true)}><Check size={14} /></IconButton>
+                    <IconButton label="Dismiss this change" disabled={busy()} onClick={() => choose(s.hunk!, false)}><X size={14} /></IconButton>
                   </span>
                 </Show>
                 {split(s.parts).br}
@@ -362,7 +340,7 @@ export function NoteProposal(props: { store: Store; pageId: string; body: string
       )}</Show>
       <Show when={!latest() && undoable()}>{(action) => (
         <div class="ai-proposal-bar applied" {...marks(action())}>
-          <span class="label">Edited by AI</span>
+          <span class="label">Edited</span>
           <Decide store={props.store} action={action()} />
         </div>
       )}</Show>
@@ -380,12 +358,9 @@ export function ExtensionProposals(props: { store: Store; extensionId: string })
   return (
     <Show when={actions().length || store().ai.bulks.get(key())}>
       <div class="ai-ext-proposals">
-        <ProposalBar store={props.store} bulkKey={key()} actions={actions()} label={groupLabel(actions())} />
+        <ProposalBar store={props.store} bulkKey={key()} actions={actions()} />
         <For each={actions()}>{(a) => (
-          <div class="ai-item ai-pending" {...marks(a)}>
-            <span class="name" title={a.summary}>{itemLabel(a)}</span>
-            <Decide store={props.store} action={a} icons />
-          </div>
+          <ProposalRow class="ai-item ai-pending" store={props.store} action={a} icons {...marks(a)} name={<span class="name" title={a.summary}>{itemLabel(a)}</span>} />
         )}</For>
       </div>
     </Show>
@@ -402,10 +377,8 @@ export function TaskChanges(props: { store: Store; task: Task }) {
   });
   return (
     <For each={mine()}>{(action) => (
-      <div class={action.status === "proposed" ? "ai-change" : "ai-change applied"} {...marks(action)}>
-        <Show when={action.status === "proposed"}>{changeLines(store(), props.task, action)}</Show>
-        <Decide store={props.store} action={action} />
-      </div>
+      <ProposalRow class={action.status === "proposed" ? "ai-change" : "ai-change applied"} store={props.store} action={action} {...marks(action)}
+        name={<Show when={action.status === "proposed"}>{changeLines(store(), props.task, action)}</Show>} />
     )}</For>
   );
 }
