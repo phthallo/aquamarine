@@ -16,8 +16,8 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::{
-    answer, base_url, base_url_problem, decrypt, http_config, internal, key_hint,
-    require_ai_enabled, text_param,
+    base_url, base_url_problem, decrypt, http_config, internal, key_hint, require_ai_enabled,
+    stream, text_param,
 };
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
@@ -487,25 +487,36 @@ fn anthropic(provider: &Stored) -> Result<String, String> {
 /// 409, 429 or 5xx, and no redirects. Answers the parsed message or an
 /// `Ai::ProviderError` message.
 pub(super) fn anthropic_messages(provider: &Stored, body: &Value) -> Result<Value, String> {
+    anthropic_messages_streamed(provider, body, &mut |_| {})
+}
+
+/// `anthropic_messages`, read as events when the body asks for a stream.
+/// `on_text` gets each new piece of reply text. The retry happens only
+/// before any of the answer is read.
+pub(super) fn anthropic_messages_streamed(
+    provider: &Stored,
+    body: &Value,
+    on_text: &mut dyn FnMut(&str),
+) -> Result<Value, String> {
     let name = provider.name();
     let model = provider.model();
     let url = format!("{}/v1/messages", provider.endpoint());
     let body = body.to_string();
     let mut attempt = 0;
-    let (status, text) = loop {
+    let reply = loop {
         let agent = outbound::agent(&url, http_config(TIMEOUT, OPEN_TIMEOUT))?;
         let mut request = agent
             .post(&url)
             .header("Content-Type", "application/json")
-            .header("Accept", "application/json")
+            .header("Accept", "application/json, text/event-stream")
             .header("anthropic-version", "2026-10-21");
         if let Some(key) = provider.api_key.as_deref().filter(|k| !k.is_empty()) {
             request = request.header("Authorization", &format!("Bearer {key}"));
         }
-        let got = answer(request.send(body.as_str()));
+        let got = stream::reply(request.send(body.as_str()));
         let retry = match &got {
             None => true,
-            Some((status, _)) => matches!(*status, 408 | 409 | 429 | 500..),
+            Some(reply) => matches!(reply.status(), 408 | 409 | 429 | 500..),
         };
         if retry && attempt == 0 {
             attempt += 1;
@@ -514,7 +525,7 @@ pub(super) fn anthropic_messages(provider: &Stored, body: &Value) -> Result<Valu
         }
         break got.ok_or_else(|| format!("Could not reach {name}."))?;
     };
-    match status {
+    match reply.status() {
         200..=299 => {}
         300..=399 => {
             return Err("The endpoint answered with a redirect, which is not followed.".into());
@@ -532,7 +543,7 @@ pub(super) fn anthropic_messages(provider: &Stored, body: &Value) -> Result<Valu
         }
         status => return Err(format!("{name} returned an error ({status}).")),
     }
-    serde_json::from_str(&text).map_err(|_| format!("{name} sent an answer that is not JSON."))
+    stream::read(reply, stream::Anthropic::new(name), name, on_text)
 }
 
 /// `Ai::OpenaiClient#turn` for the test.
@@ -559,6 +570,16 @@ fn openai(provider: &Stored) -> Result<String, String> {
 /// One chat completions request with the key as a bearer token when one
 /// is set. Answers the parsed answer or an `Ai::ProviderError` message.
 pub(super) fn openai_chat(provider: &Stored, body: &Value) -> Result<Value, String> {
+    openai_chat_streamed(provider, body, &mut |_| {})
+}
+
+/// `openai_chat`, read as events when the body asks for a stream and the
+/// endpoint sends one. `on_text` gets each new piece of reply text.
+pub(super) fn openai_chat_streamed(
+    provider: &Stored,
+    body: &Value,
+    on_text: &mut dyn FnMut(&str),
+) -> Result<Value, String> {
     let name = provider.name();
     let model = provider.model();
     let url = format!("{}/chat/completions", provider.endpoint());
@@ -568,9 +589,9 @@ pub(super) fn openai_chat(provider: &Stored, body: &Value) -> Result<Value, Stri
     if let Some(key) = provider.api_key.as_deref().filter(|k| !params::blank(k)) {
         request = request.header("Authorization", &format!("Bearer {key}"));
     }
-    let (status, text) =
-        answer(request.send(body.as_str())).ok_or_else(|| format!("Could not reach {name}."))?;
-    match status {
+    let reply = stream::reply(request.send(body.as_str()))
+        .ok_or_else(|| format!("Could not reach {name}."))?;
+    match reply.status() {
         200..=299 => {}
         401 | 403 => {
             return Err(format!(
@@ -589,5 +610,5 @@ pub(super) fn openai_chat(provider: &Stored, body: &Value) -> Result<Value, Stri
         }
         status => return Err(format!("{name} returned an error ({status}).")),
     }
-    serde_json::from_str(&text).map_err(|_| format!("{name} sent an answer that is not JSON."))
+    stream::read(reply, stream::OpenAi::new(name), name, on_text)
 }

@@ -43,6 +43,9 @@ let threadCount = 0;
 let queuedCount = 0;
 const newThread = (from: Partial<Thread> = {}): Thread => ({ id: `t${++threadCount}`, runs: [], busy: false, queued: [], error: null, ...from });
 
+// The server stores a run's reply text every 250 ms while it streams.
+export const RUN_POLL_MS = 300;
+
 // A thread worth keeping on screen: it has messages, is waiting, failed, or
 // was started about something.
 export const hasContent = (t: Thread) => !!(t.runs.length || t.busy || t.queued.length || t.error || t.label);
@@ -176,9 +179,8 @@ export class AiSession {
 
   private async poll(thread: Thread, run: AiRun, generation: number) {
     try {
-      // Checked quickly once, then every second.
-      for (let delay = 300; run.status === "running"; delay = 1000) {
-        await new Promise((r) => setTimeout(r, delay));
+      while (run.status === "running") {
+        await new Promise((r) => setTimeout(r, RUN_POLL_MS));
         if (this.store.stale(generation)) return;
         run = await this.store.api.aiRunStatus(run.id);
         if (this.store.stale(generation)) return;

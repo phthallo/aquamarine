@@ -6,6 +6,7 @@ import { useStore } from "../solid";
 import { Answer } from "./ai_bar";
 import { Composer } from "../ui/composer";
 import { attempt } from "../notify";
+import { followBottom } from "../follow_bottom";
 
 export function CaptureChat(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">; route: () => string; onClose: () => void }) {
   const store = useStore(props.store);
@@ -13,8 +14,8 @@ export function CaptureChat(props: { store: Store; nav: Pick<Nav, "go" | "task" 
   let input!: HTMLTextAreaElement;
   let list!: HTMLDivElement;
 
-  const reveal = () => queueMicrotask(() => { if (list) list.scrollTop = list.scrollHeight; });
-  createEffect(on(() => chat().messages, reveal));
+  const follow = followBottom(() => list);
+  createEffect(on(() => chat().messages, (messages, before) => follow.reveal(!before || messages.length > before.length)));
   onMount(() => {
     input.focus();
     void props.store.captureChat.sweep();
@@ -30,7 +31,7 @@ export function CaptureChat(props: { store: Store; nav: Pick<Nav, "go" | "task" 
           onClick={() => attempt(async () => props.nav.page((await props.store.dailyPage()).id))}><NotebookPen size={16} /></button>
         <button type="button" class="tool" title="Close (Esc)" aria-label="Close" onClick={props.onClose}><X size={16} /></button>
       </header>
-      <div class="capture-log" ref={list} aria-live="polite">
+      <div class="capture-log" ref={list} aria-live="polite" onScroll={follow.onScroll}>
         <Show when={chat().found.length}>
           <section class="capture-found" aria-label="Tasks from the journal">
             <p>Not tasks yet, from {foundWhen()} journal</p>

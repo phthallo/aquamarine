@@ -3,15 +3,20 @@
 //! every write becomes a proposed action and the model is told it waits for
 //! the user. A reply continues the conversation's last finished transcript.
 //! The prompt, the transcript and the provider key are never logged.
+use std::time::Duration;
+
 use chrono::{NaiveDateTime, TimeZone};
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
+use tokio::sync::{oneshot, watch};
 use uuid::Uuid;
 
 use super::blocks::{self, JOURNAL_NOTE, SHOW_RECORDS, SUGGEST_ACTIONS};
-use super::providers::{self, Stored as Provider, anthropic_messages, openai_chat};
+use super::providers::{
+    self, Stored as Provider, anthropic_messages_streamed, openai_chat_streamed,
+};
 use super::toolbox::{self, ASK, Author, FIND_TOOLS, Toolbox};
 use super::{actions, executor, workspace};
 use crate::auth::Account;
@@ -315,9 +320,19 @@ async fn drive(
     // A model often writes its reply beside its last lists and buttons, then
     // ends with an empty turn.
     let mut said = String::new();
+    let mut stored: Option<String> = None;
     for _ in 0..if light { LIGHT_TURNS } else { MAX_TURNS } {
         let definitions = tools.definitions();
-        let turn = turn(&provider, &system, transcript, &definitions).await?;
+        let turn = turn(
+            pool,
+            run.id,
+            stored.as_deref(),
+            &provider,
+            &system,
+            transcript,
+            &definitions,
+        )
+        .await?;
         if turn.calls.is_empty() {
             // Anthropic refuses an empty assistant message when the next
             // reply sends the transcript back, so an empty last turn is
@@ -387,6 +402,9 @@ async fn drive(
             return Ok((parts.join("\n\n"), Some(question)));
         }
         progress(&mut conn, run.id, &turn.text, shown).await?;
+        if !params::blank(&turn.text) {
+            stored = Some(turn.text.clone());
+        }
         transcript.extend(tool_result_messages(provider.kind(), &results));
     }
     let steps = if light { LIGHT_TURNS } else { MAX_TURNS };
@@ -419,26 +437,99 @@ async fn progress(
     Ok(())
 }
 
-/// One request to the provider, off the async workers.
+/// One streamed request to the provider, off the async workers. The reply
+/// text is stored on the run as it arrives. If the turn fails, the run's
+/// reply goes back to `before`, so a failed run never ends on half a
+/// sentence.
 async fn turn(
+    pool: &PgPool,
+    run: Uuid,
+    before: Option<&str>,
     provider: &Provider,
     system: &str,
     transcript: &[Value],
     tools: &[Value],
 ) -> Result<Turn, Stop> {
     let anthropic = provider.kind() == "anthropic";
-    let body = request_body(provider.kind(), provider.model(), system, transcript, tools);
+    let mut body = request_body(provider.kind(), provider.model(), system, transcript, tools);
+    body["stream"] = json!(true);
     let provider = provider.clone();
-    tokio::task::spawn_blocking(move || {
+    let (sender, receiver) = watch::channel(String::new());
+    let (ended, end) = oneshot::channel();
+    let writer = tokio::spawn(write_partial(pool.clone(), run, receiver, end));
+    let answer = tokio::task::spawn_blocking(move || {
+        let mut on_text = |piece: &str| sender.send_modify(|text| text.push_str(piece));
         if anthropic {
-            anthropic_messages(&provider, &body).map(anthropic_turn)?
+            anthropic_messages_streamed(&provider, &body, &mut on_text).and_then(anthropic_turn)
         } else {
-            openai_turn(provider.name(), &openai_chat(&provider, &body)?)
+            openai_chat_streamed(&provider, &body, &mut on_text)
+                .and_then(|answer| openai_turn(provider.name(), &answer))
         }
     })
-    .await
-    .map_err(|_| Stop::Broken("the provider call panicked"))?
-    .map_err(Stop::Provider)
+    .await;
+    // The writer is awaited, not aborted, so that none of its writes can
+    // land after the ones below.
+    let _ = ended.send(());
+    let _ = writer.await;
+    let answer = match answer {
+        Ok(Ok(turn)) => return Ok(turn),
+        Ok(Err(message)) => Stop::Provider(message),
+        Err(_) => Stop::Broken("the provider call panicked"),
+    };
+    // A failed reset is skipped so that the provider's error still reaches
+    // the run.
+    let _ = sqlx::query("UPDATE ai_runs SET reply = $2 WHERE id = $1 AND status = 'running'")
+        .bind(run)
+        .bind(before)
+        .execute(pool)
+        .await;
+    Err(answer)
+}
+
+/// How often the reply text of a streaming turn is stored.
+const PARTIAL_EVERY: Duration = Duration::from_millis(250);
+
+/// Stores the turn's reply text so far until `end` fires. A failed write is
+/// skipped: the next one, or the run's final update, replaces it.
+async fn write_partial(
+    pool: PgPool,
+    run: Uuid,
+    mut receiver: watch::Receiver<String>,
+    mut end: oneshot::Receiver<()>,
+) {
+    loop {
+        tokio::select! {
+            biased;
+            _ = &mut end => return,
+            changed = receiver.changed() => if changed.is_err() { return },
+        }
+        let text = receiver.borrow_and_update().clone();
+        if params::blank(&text) {
+            continue;
+        }
+        // Waiting for a connection stops when the turn ends, since nothing
+        // has been sent yet; a write already sent is finished.
+        let conn = tokio::select! {
+            biased;
+            _ = &mut end => return,
+            conn = pool.acquire() => conn,
+        };
+        if let Ok(mut conn) = conn {
+            let _ = sqlx::query(
+                "UPDATE ai_runs SET reply = $2, updated_at = $3 \
+                 WHERE id = $1 AND status = 'running'",
+            )
+            .bind(run)
+            .bind(&text)
+            .bind(time::now())
+            .execute(&mut *conn)
+            .await;
+        }
+        tokio::select! {
+            _ = &mut end => return,
+            () = tokio::time::sleep(PARTIAL_EVERY) => {}
+        }
+    }
 }
 
 /// The request for one turn. Anthropic caches the prefix up to each
