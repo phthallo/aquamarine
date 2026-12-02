@@ -667,8 +667,15 @@ pub(super) async fn summary(
         "notes_restore" => format!("Restore {}", page(conn, account, &arg("id")).await?),
         "projects_create" => format!("Create project {}", quoted(&arg("name"))),
         "projects_update" | "projects_archive" => {
-            let project =
-                named(conn, "projects", "name", account, &arg("id"), "unknown project").await?;
+            let project = named(
+                conn,
+                "projects",
+                "name",
+                account,
+                &arg("id"),
+                "unknown project",
+            )
+            .await?;
             if tool.name == "projects_archive" {
                 format!("Archive project {project}")
             } else if has("name") {

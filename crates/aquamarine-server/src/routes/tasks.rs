@@ -1706,8 +1706,14 @@ mod tests {
         let evening = || [day("2026-11-12 18:49", vec![])];
         assert_eq!(place(&mut evening(), thirty), Err(Unplaced::HoursOver));
         let full = vec![(work, end)];
-        assert_eq!(place(&mut [day("2026-11-12 10:00", full)], thirty), Err(Unplaced::NoRoom));
-        assert_eq!(place(&mut evening(), TimeDelta::hours(9)), Err(Unplaced::TooLong));
+        assert_eq!(
+            place(&mut [day("2026-11-12 10:00", full)], thirty),
+            Err(Unplaced::NoRoom)
+        );
+        assert_eq!(
+            place(&mut evening(), TimeDelta::hours(9)),
+            Err(Unplaced::TooLong)
+        );
     }
 
     #[test]

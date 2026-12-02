@@ -17,11 +17,11 @@ use super::{internal, servers};
 use crate::auth::Session;
 use crate::changes::Changes;
 use crate::params::{self, Params};
-use crate::routes::{calendar, projects};
 use crate::routes::pages::publications::Publisher;
 use crate::routes::pages::{announce, archive_page, restore_page, save_page};
 use crate::routes::sealed;
 use crate::routes::tasks::{self, Ws};
+use crate::routes::{calendar, projects};
 use crate::webhooks::Events;
 use crate::{ApiError, tags, time};
 

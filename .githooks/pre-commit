@@ -1,0 +1,24 @@
+#!/bin/sh
+# Runs the same format check as CI on commits that touch Rust.
+# Enable once per clone: git config core.hooksPath .githooks
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+
+if printf '%s\n' "$staged" | grep -q '\.rs$'; then
+  if ! cargo fmt --version >/dev/null 2>&1; then
+    echo "pre-commit: rustfmt is not installed (Fedora: sudo dnf install rustfmt)." >&2
+    exit 1
+  fi
+  if ! cargo fmt --all --check >/dev/null; then
+    echo "pre-commit: Rust code is not formatted. Run cargo fmt --all and stage the result." >&2
+    exit 1
+  fi
+fi
+
+# CI's the_docs_reference_matches_the_served_tools compares MCP tool
+# definitions with the docs reference, which is edited by hand.
+if printf '%s\n' "$staged" | grep -q '^crates/aquamarine-server/src/routes/ai/workspace\.rs$' &&
+  ! printf '%s\n' "$staged" | grep -q '^crates/aquamarine-server/src/routes/docs/reference\.json$'; then
+  echo "pre-commit: warning: routes/ai/workspace.rs changed without routes/docs/reference.json." >&2
+  echo "  If a tool's name, description or arguments changed, update mcp_tools there too." >&2
+fi
