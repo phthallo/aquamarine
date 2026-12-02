@@ -156,10 +156,37 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # Coolify's app runs this image and has no git source, so nothing deploys
-      # until this step pins the tag to the commit just pushed.
-      - name: Deploy to Coolify
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+  # Coolify's app runs this image and has no git source, so nothing deploys
+  # until this job pins the tag to the commit just pushed. The image builds
+  # alongside CI; the deploy waits for this commit's CI run to pass.
+  deploy:
+    name: Deploy to Coolify
+    needs: [ image ]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      actions: read
+    steps:
+      - name: Wait for CI to pass on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          for attempt in $(seq 1 340); do
+            run=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&branch=main&per_page=1" \
+              -q '.workflow_runs[0] | if . == null then "missing" else "\(.status) \(.conclusion)" end')
+            case "$run" in
+              "completed success") echo "CI passed"; exit 0 ;;
+              completed*) echo "::error::CI finished as '${run#completed }' on $SHA; not deploying"; exit 1 ;;
+              missing) [ "$attempt" -gt 30 ] && { echo "::error::no CI run found for $SHA"; exit 1; } ;;
+            esac
+            sleep 10
+          done
+          echo "::error::CI did not finish in time"; exit 1
+
+      - name: Deploy
         env:
           COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
           COOLIFY_API: https://coolify.phthallo.com/api/v1
