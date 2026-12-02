@@ -1540,6 +1540,9 @@ span.ai-due { cursor: default; line-height: 22px; }
 .allday .block.ai-pending { position: relative; flex-direction: row; align-items: center; gap: 4px; }
 .allday .block.ai-pending .ai-decide { position: static; margin-left: auto; }
 .ai-hot { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 1px; }
+/* A one-change group and its row are both marked: draw one ring. */
+.ai-hot .ai-hot { outline: none; }
+:is(.ai-bar, .ai-convo) .ai-group.ai-hot { outline: none; border-style: solid; border-color: var(--accent); }
 .ai-flash { animation: ai-flash 1.2s var(--ease-out); }
 @keyframes ai-flash { from { background-color: color-mix(in srgb, var(--accent) 22%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .ai-flash { animation: none; outline: 2px solid var(--accent); } }
