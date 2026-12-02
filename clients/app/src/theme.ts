@@ -172,6 +172,7 @@ export function declarations(tokens: Tokens): string {
     const link = hex("accent", "ink", "bg", "surface") ? readable(tokens.accent, tokens.ink, grounds, 4.5) : tokens.accent;
     lines.push(`--focus: ${link};`);
     lines.push(`--link: ${link};`);
+    lines.push(`--accent-text: ${link};`);
     lines.push(`--accent-soft: color-mix(in srgb, ${tokens.accent} 18%, var(--bg));`);
     lines.push(`--logo-bg: var(--accent);`);
     lines.push(`--logo-ink: var(--accent-ink);`);

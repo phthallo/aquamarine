@@ -61,7 +61,7 @@ function draw(canvas: HTMLCanvasElement) {
       // Jitter which band a cell reads from, so band edges blend.
       const band = BANDS[Math.min(BANDS.length - 1, Math.max(0, Math.floor(t * (BANDS.length - 1) + (n - 0.5) * 1.2)))];
       const digit = band[Math.floor(noise(row, col) * band.length)];
-      ctx.fillStyle = `rgba(${glyph.join(",")},${(0.3 + 0.45 * t) * edge})`;
+      ctx.fillStyle = `rgba(${glyph.join(",")},${(0.18 + 0.3 * t) * edge})`;
       ctx.fillText(digit, col * CELL + CELL / 2, row * CELL + CELL / 2);
     }
   }
