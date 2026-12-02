@@ -9,7 +9,14 @@ import { attempt, note } from "../notify";
 
 const REASONS: Record<string, string> = {
   too_long: "longer than work hours",
-  no_room: "no free gap that long"
+  no_room: "no free gap that long",
+  hours_over: "work hours are over"
+};
+
+const nextDay = (date: string) => {
+  const d = new Date(`${date}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
 };
 
 export const addLabel = (n: number) => (n ? `Add ${n} ${n === 1 ? "block" : "blocks"}` : "Add blocks");
@@ -99,6 +106,9 @@ export async function autoplanSheet(store: Store, from?: string, to?: string) {
         setDropped(next);
       };
       const close = () => { queueMicrotask(dispose); resolve(); };
+      // Nothing fits only because the work hours of the range are over.
+      const over = !plan.placements.length && plan.unplaced.length > 0 && plan.unplaced.every((u) => u.reason === "hours_over");
+      const planNext = () => { close(); void autoplanSheet(store, nextDay(plan.to), nextDay(plan.to)); };
       const add = async () => {
         setBusy(true);
         const ok = await applyPlan(store, plan.from, plan.to, kept());
@@ -111,7 +121,7 @@ export async function autoplanSheet(store: Store, from?: string, to?: string) {
         <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
           <DialogContent class="autoplan-sheet">
             <DialogTitle>Autoplan</DialogTitle>
-            <Show when={plan.placements.length} fallback={<p class="muted">{plan.past ? PAST : "No task fits the free time."}</p>}>
+            <Show when={plan.placements.length} fallback={<p class="muted">{plan.past ? PAST : over ? "Today's work hours are over." : "No task fits the free time."}</p>}>
               <ul class="plan-list">
                 <For each={plan.placements}>{(p) => (
                   <li>
@@ -124,11 +134,12 @@ export async function autoplanSheet(store: Store, from?: string, to?: string) {
                 )}</For>
               </ul>
             </Show>
-            <LeftForLater unplaced={plan.unplaced} />
+            <Show when={!over}><LeftForLater unplaced={plan.unplaced} /></Show>
             <div class="form-actions">
               <Show when={plan.placements.length || plan.past}>
                 <Button disabled={busy() || !kept().length} onClick={add}>{addLabel(kept().length)}</Button>
               </Show>
+              <Show when={over}><Button onClick={planNext}>Plan tomorrow</Button></Show>
               <Button variant="outline" onClick={close}>{plan.placements.length || plan.past ? "Cancel" : "Close"}</Button>
             </div>
           </DialogContent>
