@@ -544,9 +544,11 @@ impl Browser {
     <link rel="icon" href="/icon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/assets/app.css" />
     <script src="/assets/public.js" defer="defer"></script>
+    <script src="/assets/dusk.js" defer="defer"></script>
   </head>
   <body>
     <main class="public">
+      <canvas class="public-dusk" data-dusk aria-hidden="true"></canvas>
       <div class="card" style="max-width:{width}">
         <span class="wordmark">{logo}Aquamarine</span>
         {flashes}

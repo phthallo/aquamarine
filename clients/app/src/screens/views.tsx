@@ -13,6 +13,7 @@ import { VIEWS, SHOWS_DONE, isViewId, planMove, recentlyDone, TaskView, type Vie
 import { EMPTY_FILTER, normalizeFilter, filterActive, filterCount, filterTasks, tagNames, FilterBar, type TaskFilter } from "../views/task_filters";
 import { CalendarClock, ChevronDown, ListFilter, Plus, Repeat } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
+import { EmptyState } from "~/ui/empty-state";
 
 // Every task in one of the views. The chosen view is a workspace
 // preference, so the web app opens the same one.
@@ -143,6 +144,11 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => setFilter({ ...EMPTY_FILTER })}>Clear filters</Button>
         </p>
       </Show>
+      <Show when={tasks().length > 0} fallback={
+        <EmptyState title="No tasks yet" action={<Button size="sm" onClick={() => props.nav.newTask({})}>New task</Button>}>
+          Tasks you add here, or write as <code>- [ ]</code> in a note, show up in this list.
+        </EmptyState>
+      }>
       <TaskView
         view={view()}
         tasks={drawn()}
@@ -162,6 +168,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
         pageTitle={(id) => store().pages.get(id)?.title}
         onSource={(task) => openJournalEntry((route) => props.nav.go(route), task.page_id!, task.source_anchor)}
       />
+      </Show>
     </>
   );
 }

@@ -679,6 +679,11 @@ button.event:not(.block):hover { background: var(--surface-2); }
 .tl-pick small { color: var(--ink-3); font-size: 12px; }
 .tl-pick:hover { background: var(--surface); }
 .tl-empty { color: var(--ink-2); padding: 12px 0; }
+.empty-state { display: flex; align-items: center; gap: 16px; max-width: 52ch; padding: 20px 0; }
+.empty-state-art { display: block; flex: none; width: 56px; height: 56px; border-radius: 12px; }
+.empty-state-title { color: var(--ink); font-weight: 600; }
+.empty-state-text > p:not(.empty-state-title) { margin-top: 2px; color: var(--ink-2); font-size: 14px; }
+.empty-state-text > :last-child:not(p) { margin-top: 10px; }
 .zone-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); font-size: 14px; color: var(--ink-2); }
 .zone-notice > span:first-child { flex: 1; min-width: 0; }
 .today-tray { position: sticky; bottom: 0; display: flex; flex-direction: column; gap: 8px; padding: 12px 0 4px; background: var(--pane-bg, var(--bg)); border-top: 1px solid var(--line); }
@@ -1278,7 +1283,8 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .preset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px; }
 .preset-grid.variants { padding-top: 10px; border-top: 1px dashed var(--line); }
 .preset { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 8px; font-size: 13px; text-align: left; cursor: pointer; background: var(--p-bg, var(--bg)); color: var(--p-ink, var(--ink)); border: 1px solid var(--p-line, var(--line)); border-radius: var(--radius); }
-.preset[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }
+.preset[aria-pressed="true"] { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); font-weight: 600; }
+.preset[aria-pressed="true"]::after { content: "✓"; margin-left: auto; color: var(--p-ink, var(--ink)); }
 .preset:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .preset .swatches { display: inline-flex; flex: none; }
 .preset .swatches i { width: 10px; height: 16px; }
