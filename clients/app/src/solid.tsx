@@ -15,6 +15,15 @@ export function useStore<T extends EventTarget>(store: T): Accessor<T> {
   };
 }
 
+// The current time, updated every 30 seconds, for clock times shown at
+// minute precision.
+export function useNow(): Accessor<number> {
+  const [now, setNow] = createSignal(Date.now());
+  const timer = setInterval(() => setNow(Date.now()), 30_000);
+  onCleanup(() => clearInterval(timer));
+  return now;
+}
+
 // Mounts a Solid component under the contract the shell still expects of
 // a screen: an element, an update it may call, and a dispose.
 export function mountScreen(view: () => JSX.Element, className = "page"): { el: HTMLElement; update: () => void; dispose: () => void } {

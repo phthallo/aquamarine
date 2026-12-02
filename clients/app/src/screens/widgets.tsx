@@ -1,6 +1,6 @@
 import { createSignal, createEffect, createMemo, For, Show, on, onCleanup, type Component } from "solid-js";
 import { Portal, render as mount } from "solid-js/web";
-import { useStore } from "../solid";
+import { useNow, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { CalendarEvent, Page, Task } from "../types";
@@ -8,7 +8,7 @@ import { addDays } from "../calendar";
 import type { Widget } from "../layout";
 import { attempt, finishTask } from "../notify";
 import { draggable } from "../dnd";
-import { fmtFullDate, fmtMonth, fmtRelative, fmtTime, fmtWeekday, isoDate } from "../format";
+import { fmtDoneAround, fmtFullDate, fmtMonth, fmtRelative, fmtSecondsShort, fmtTime, fmtWeekday, isoDate } from "../format";
 import { render, outline } from "../markdown";
 import { TaskRow, byDue } from "./tasks";
 import { filterTasks } from "../views/task_filters";
@@ -480,6 +480,7 @@ function TaskWidget(props: WidgetProps) {
 function RoutineWidget(props: WidgetProps) {
   const store = useStore(props.store);
   const routine = () => store().routines.get(props.config.routine_id!) || null;
+  const now = useNow();
   return (
     <div class="widget-body">
       <Show when={routine()} fallback={<Empty text="This routine was deleted." />}>{(r) => (
@@ -492,6 +493,9 @@ function RoutineWidget(props: WidgetProps) {
               </li>
             )}</For>
           </ol>
+          <Show when={r().predicted_seconds}>{(seconds) => (
+            <div class="muted">{fmtSecondsShort(seconds())} · {fmtDoneAround(seconds(), now(), store().timeFormat)}</div>
+          )}</Show>
           <Button size="sm" onClick={() => props.nav.routine(r().id, true)}>Start</Button>
         </>
       )}</Show>

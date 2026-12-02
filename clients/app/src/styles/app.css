@@ -1405,13 +1405,16 @@ button.page-row:hover { background: var(--surface-2); }
 .ai-chip:hover { border-color: var(--accent); color: var(--accent); }
 .ai-chip:active { transform: scale(0.97); }
 :is(.ai-bar, .ai-convo) .ai-group { margin: 6px 0; padding: 2px 8px; border: 1px dashed var(--accent); border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 4%, transparent); }
-/* Dashed means waiting on a decision, so a group with none left goes solid. */
-:is(.ai-bar, .ai-convo) .ai-group[data-settled] { border: 1px solid var(--line); background: none; }
+/* Dashed means waiting on a decision, so a group with none left drops its box. */
+:is(.ai-bar, .ai-convo) .ai-group[data-settled] { border-color: transparent; background: none; }
 .ai-group-head > .ai-decide { margin-left: auto; }
 :is(.ai-bar, .ai-convo) .ai-group-head > .ai-decide { margin-left: 0; }
 :is(.ai-bar, .ai-convo) .ai-item { gap: 4px 8px; }
 :is(.ai-bar, .ai-convo) .ai-item:not([data-status="proposed"]):not(:has(> .ai-args)) { flex-wrap: nowrap; }
 :is(.ai-bar, .ai-convo) .ai-item .name { flex: 0 1 auto; }
+/* The card is narrow: each row stays one line, with its status and buttons lined up on the right. */
+.ai-card .ai-item:not(:has(> .ai-args)) { flex-wrap: nowrap; }
+.ai-card .ai-item .name { flex: 1 1 0; }
 :is(.ai-bar, .ai-convo) .ai-item .ai-act { width: auto; padding: 0 8px; }
 .ai-act.primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
 .ai-act.primary:hover { color: var(--accent-ink); filter: brightness(1.08); }
@@ -1435,7 +1438,6 @@ span.ai-due { cursor: default; line-height: 22px; }
 .ai-ask:focus { outline: none; border-color: var(--accent); }
 .ai-ask[aria-busy="true"] { color: var(--ink-3); }
 .ai-earlier { display: block; margin: 0 0 4px; padding: 0; border: 0; background: none; color: var(--ink-3); font: inherit; font-size: 12px; cursor: pointer; }
-.ai-earlier::before { content: ""; display: inline-block; width: 18px; height: 6px; margin-right: 6px; vertical-align: middle; border: 1px solid var(--line); border-bottom: 0; border-radius: 3px 3px 0 0; box-shadow: 0 -3px 0 -1px var(--surface), 0 -3px 0 0 var(--line); }
 .ai-earlier:hover { color: var(--ink); }
 .ai-history { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 .ai-history .ai-run { opacity: 0.75; }
@@ -1549,7 +1551,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 .ai-proposal-list { flex: 1 0 100%; margin: 0; padding: 4px 0; list-style: none; font-size: 13px; color: var(--ink-2); }
 .ai-proposal-list li { display: flex; align-items: center; gap: 8px; padding: 3px 8px; }
 .ai-proposal-list .summary { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.ai-proposal-bar.applied { border-style: solid; border-color: var(--line); color: var(--ink-3); }
+.ai-proposal-bar.applied { border-color: transparent; color: var(--ink-3); }
 .ai-bulk { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
 .ai-hunk .ai-decide { margin: 0 4px; vertical-align: 1px; opacity: 0; font-family: var(--font-sans, inherit); }
 .ai-hunk .ai-act { width: 22px; padding: 0; text-align: center; }

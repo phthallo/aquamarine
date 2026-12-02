@@ -85,7 +85,7 @@ export function Decide(props: { store: Store; action: AiAction; icons?: boolean 
     <span class="ai-decide" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
       <Show when={props.action.status === "proposed"} fallback={
         <Show when={props.action.status === "applied" && props.action.undoable}>
-          <button type="button" class="ai-act" disabled={busy()} onClick={(e) => run(e, "undo")}>Undo</button>
+          <button type="button" class="ai-link" disabled={busy()} onClick={(e) => run(e, "undo")}>Undo</button>
         </Show>
       }>
         <button type="button" class="ai-act accept" disabled={busy()} title={props.icons ? "Accept" : undefined} aria-label="Accept" onClick={(e) => run(e, "apply")}>{props.icons ? "✓" : "Accept"}</button>
