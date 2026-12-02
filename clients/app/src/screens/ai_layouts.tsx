@@ -252,7 +252,8 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
       // A card whose targets scrolled away or went stays where it was.
       let pos = pin || (rects.length ? place(rects, w, vw) : placed.get(t.id));
       if (!pos && bar) {
-        pos = { x: bar.left + bar.width / 2 - w / 2, y: stackTop - h };
+        // The pill sits in the corner, so the card is kept on screen.
+        pos = { x: Math.max(16, Math.min(bar.left + bar.width / 2 - w / 2, vw - w - 16)), y: stackTop - h };
         stackTop = pos.y - m.stack - CARD_GAP / 2;
       }
       if (!pos) { pos = { x: vw - w - 24 - free * 18, y: vh - h - 96 - free * 18 }; free++; }
@@ -407,7 +408,7 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
         expand={() => { props.store.ai.focus(t.id); props.onExpand(t.id); }} />}</For>
       {/* The chat opened in full has its own field where the pill would sit. */}
       <Show when={!props.chatOpen}>
-        <div class="ai-pill-ask ai-convo" data-ai-ui>
+        <div class="ai-pill-ask ai-convo" data-ai-ui onClick={(e) => { if (!(e.target as Element).closest(".ai-knob")) pill?.focus(); }}>
           <MessageSquare size={14} class="ai-mark" aria-hidden="true" />
           <AskField placeholder="Ask, or describe a change" busy={false} send={ask} onEscape={() => pill?.blur()} ref={(el) => (pill = el)} />
           <Show when={describe(context())}>{(what) => <span class="ai-with" title={`Sent with ${what()}`}>{what()}</span>}</Show>

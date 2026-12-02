@@ -1383,8 +1383,16 @@ span.ai-due { cursor: default; line-height: 22px; }
 .ai-wires .dot { fill: var(--accent); stroke: none; opacity: 0.8; }
 .ai-wires .ghost { stroke-dasharray: 5 4; stroke-width: 1.5; opacity: 0.9; }
 .ai-drop { outline: 2px dashed var(--accent) !important; outline-offset: 2px; border-radius: 4px; }
-.ai-pill-ask { --pill-inset: var(--sidebar, 0px); position: fixed; left: calc(50% + var(--pill-inset) / 2); bottom: 36px; z-index: 32; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; width: min(440px, calc(100vw - var(--pill-inset) - 32px)); padding: 4px 6px 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); box-shadow: var(--shadow, 0 6px 20px rgba(0, 0, 0, 0.14)); }
-@media (max-width: 767.98px) { .ai-pill-ask { --pill-inset: 0px; --pill-right: 0px; } }
+/* A round button in the bottom-right corner until it has focus or text,
+   then the full field. The textarea stays focusable while folded so
+   Mod+J and Tab still reach it. */
+.ai-pill-ask { --pill-inset: var(--sidebar, 0px); --pill-right: 16px; position: fixed; right: var(--pill-right); bottom: 36px; z-index: 32; display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: min(440px, calc(100vw - var(--pill-inset) - 32px)); min-height: 36px; padding: 4px 6px 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); box-shadow: var(--shadow, 0 6px 20px rgba(0, 0, 0, 0.14)); transition: width 160ms var(--ease-out); }
+@media (max-width: 767.98px) { .ai-pill-ask { --pill-inset: 0px; --pill-right: 84px; } }
+.ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))) { width: 36px; height: 36px; padding: 0; justify-content: center; cursor: pointer; }
+.ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))):hover { border-color: var(--line-strong); }
+.ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))) .ai-ask { position: absolute; width: 1px; height: 1px; padding: 0; opacity: 0; pointer-events: none; }
+.ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))) :is(.ai-with, .ai-knob) { display: none; }
+@media (prefers-reduced-motion: reduce) { .ai-pill-ask { transition: none; } }
 .ai-pill-ask:focus-within { border-color: var(--accent); }
 .ai-pill-ask .ai-mark { flex: none; color: var(--ink-3); }
 .ai-pill-ask .ai-ask { flex: 1; padding: 4px 0; border: 0; background: none; max-height: 4lh; }
