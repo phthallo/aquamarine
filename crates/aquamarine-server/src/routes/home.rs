@@ -40,6 +40,47 @@ pub(super) fn nonce() -> String {
     STANDARD.encode(browser::random(16))
 }
 
+/// The script tags of the client build's site.html (`site_script_tags`),
+/// pointed at `/client/`. They run the theme picker. Read on each request,
+/// as the web app reads its build; empty when there is no build.
+fn site_script_tags() -> String {
+    let Ok(page) = std::fs::read_to_string(super::web_app::dist().join("site.html")) else {
+        return String::new();
+    };
+    script_tags(&page)
+}
+
+/// The `<script>` and modulepreload `<link>` tags of a Vite page, with its
+/// `./` paths moved under `/client/`.
+fn script_tags(page: &str) -> String {
+    let mut tags = Vec::new();
+    let mut rest = page;
+    while let Some(start) = rest.find('<') {
+        rest = &rest[start..];
+        let tag = if rest.starts_with("<script") {
+            rest.find("</script>")
+                .map(|end| &rest[..end + "</script>".len()])
+        } else if rest.starts_with("<link") {
+            rest.find('>')
+                .map(|end| &rest[..=end])
+                .filter(|t| t.contains(r#"rel="modulepreload""#))
+        } else {
+            None
+        };
+        match tag {
+            Some(tag) => {
+                tags.push(
+                    tag.replace(r#"src="./"#, r#"src="/client/"#)
+                        .replace(r#"href="./"#, r#"href="/client/"#),
+                );
+                rest = &rest[tag.len()..];
+            }
+            None => rest = &rest[1..],
+        }
+    }
+    tags.join("\n    ")
+}
+
 /// layouts/site.html.erb around `page`, answered with `SiteController`'s
 /// content security policy.
 pub(super) fn site_response(b: &mut Browser, nonce: &str, page: &SitePage<'_>) -> Response {
@@ -87,6 +128,7 @@ try {{
 //]]>
 </script>
     <link rel="stylesheet" href="/assets/app.css" />
+    {scripts}
     {head}
   </head>
   <body class="site">
@@ -107,6 +149,7 @@ try {{
 </html>
 "#,
         logo = logo(20),
+        scripts = site_script_tags(),
         head = page.head,
         body = page.body,
     );
@@ -138,77 +181,47 @@ async fn show(mut b: Browser) -> Response {
     } else {
         ("Sign in", "/session/new")
     };
-    let chapters: String = [
-        ("write", "Write"),
-        ("plan", "Plan"),
-        ("files", "Sync"),
-        ("build", "Build"),
-        ("ask", "AI"),
-        ("own", "Self-host"),
-    ]
-    .iter()
-    .enumerate()
-    .map(|(i, (id, name))| {
-        format!(
-            r##"<li><a href="#{id}" data-folio="{id}"><span>{}</span>{name}</a></li>"##,
-            i + 1
-        )
-    })
-    .collect::<Vec<_>>()
-    .join("\n      ");
     let head = format!(
-        r#"<link rel="stylesheet" href="/assets/scrollcraft.css" />
-  <script src="/assets/scrollcraft.js" defer="defer" nonce="{nonce}"></script>
-<script src="/assets/home.js" defer="defer" nonce="{nonce}"></script>
+        r#"<script src="/assets/home.js" defer="defer" nonce="{nonce}"></script>
 <script src="/assets/dusk.js" defer="defer" nonce="{nonce}"></script>"#
     );
+    let bars = format!(
+        r#"<div class="home-bars">
+          <a class="home-bar home-bar-primary" href="{main_path}">{main_label}{ARROW}</a>
+          <a class="home-bar" href="/docs/self-hosting">Host your own{ARROW}</a>
+        </div>"#
+    );
     let body = format!(
-        r##"<nav class="home-folio" aria-label="Chapters">
-  <ol>
-      {chapters}
-  </ol>
-</nav>
-
-<main class="site-main home">
-  <section class="home-title" aria-labelledby="home-title-h">
-    <canvas class="home-dusk" data-dusk aria-hidden="true"></canvas>
-    <div class="home-title-back" data-sc-parallax="-1.2" aria-hidden="true">
-      <span># Garden plan</span>
-      <span>- [ ] Order seeds 📅 2026-11-06</span>
-      <span>See [[Seed order]] #garden</span>
-    </div>
-    <div class="home-wrap home-title-text">
-      <h1 id="home-title-h">Notes, tasks and calendar in one <mark>self-hosted</mark> app</h1>
-      <p class="home-lead">Free and open source, with every page saved as Markdown. Connect an AI model to plan your week or get work done in GitHub and Linear.</p>
-      <div class="home-buttons">
-        <a class="home-btn home-btn-primary" href="{main_path}">{main_label}{ARROW}</a>
-        <a class="home-btn" href="/docs">Docs</a>
+        r##"<main class="site-main home">
+  <section class="home-hero" aria-labelledby="home-h1">
+    <div class="home-wrap home-hero-top">
+      <h1 id="home-h1">A second brain on your own server</h1>
+      <div class="home-hero-side">
+        <p class="home-lead">Keep notes, tasks and plans in one place. Connect an AI model and it files what you write, plans your day and answers questions from your pages.</p>
+        {bars}
       </div>
     </div>
-    <div class="home-title-front" data-sc-parallax="1.1" aria-hidden="true">
-      <span class="home-chip"><i></i>Write the report <b>45 min</b><b>#work</b><b>Tomorrow</b></span>
+    <div class="home-wrap">
+      <div class="home-band home-band-hero">
+        <canvas class="home-dusk" data-dusk aria-hidden="true"></canvas>
+        {app_hero}
+      </div>
     </div>
   </section>
 
-  <section class="home-ch" id="write" aria-labelledby="write-h">
+  <section class="home-ch" id="plan" aria-labelledby="plan-h">
     <div class="home-wrap home-spread">
-      <div class="home-spread-text" data-sc-in data-sc-stagger="60">
-        <h2 id="write-h">Notes that link to each other</h2>
-        <p>Link pages with [[brackets]] and publish any page to a public link.</p>
-      </div>
-      <div data-sc-in>{app_page}</div>
-    </div>
-  </section>
-
-  <section class="home-ch home-ch-alt" id="plan" aria-labelledby="plan-h">
-    <div class="home-wrap home-spread home-spread-flip">
-      <div class="home-spread-text" data-sc-in data-sc-stagger="60">
-        <h2 id="plan-h">Type a task the way you'd say it</h2>
+      <div class="home-spread-text">
+        <h2 id="plan-h">Add a task in one line</h2>
         <p>Quick add fills in the date, duration, priority and tags. Autoplan fits your tasks into free time in your work hours.</p>
       </div>
-      <div class="home-qa" data-sc-in data-capture>
+      <div class="home-qa" data-capture>
         <label for="home-qa-input">Try a task</label>
         <input id="home-qa-input" type="text" value="Write the report 45m !! #work tomorrow" autocomplete="off" spellcheck="false" data-capture-input>
+        <p class="home-qa-try">
+          <button type="button" data-capture-example>Call Mum every sunday 7pm</button>
+          <button type="button" data-capture-example>Dentist friday 3pm @ High Street</button>
+        </p>
         <dl class="home-qa-out" aria-live="polite" data-capture-out>
           <div><dt>Title</dt><dd>Write the report</dd></div>
           <div><dt>Due</dt><dd>Tomorrow</dd></div>
@@ -216,25 +229,48 @@ async fn show(mut b: Browser) -> Response {
           <div><dt>Priority</dt><dd>Medium</dd></div>
           <div><dt>Tags</dt><dd>#work</dd></div>
         </dl>
-        <p class="home-qa-try">
-          <button type="button" data-capture-example>Call Mum every sunday 7pm</button>
-          <button type="button" data-capture-example>Dentist friday 3pm @ High Street</button>
-        </p>
       </div>
-    </div>
-    <div class="home-wrap home-pair" data-sc-in data-sc-stagger="80">
-      {app_plan}
     </div>
   </section>
 
-  <section class="home-files" id="files" aria-labelledby="files-h" data-sc-act="pin" data-sc-span="2.6">
-    <div data-sc-stage class="home-files-stage">
-      <div class="home-wrap home-files-grid">
-        <div class="home-files-text">
-          <h2 id="files-h">Use it on desktop, browser or phone</h2>
-          <p>The desktop app works offline. Every page is a .md file you can open in Obsidian.</p>
-          <p class="home-files-hint" data-sc-cue="0.62 1 0.08 0">Tick a box on either side.</p>
+  <section class="home-ch" id="ask" aria-labelledby="ask-h">
+    <div class="home-wrap home-spread">
+      <div class="home-spread-text">
+        <h2 id="ask-h">Ask your notes what you forgot</h2>
+        <div class="home-asks" role="group" aria-label="Example questions" data-asks>
+          <button type="button" aria-pressed="true">What did Priya say about the deck?</button>
+          <button type="button" aria-pressed="false">When did I last service the car?</button>
+          <button type="button" aria-pressed="false">What should I get Mum for her birthday?</button>
+          <button type="button" aria-pressed="false">What’s left before the trip to Lisbon?</button>
         </div>
+        <p>Works with Anthropic, or a local model through Ollama or any OpenAI-compatible server. Connect MCP servers like GitHub and Linear to ask about those too.</p>
+      </div>
+      <div class="home-band home-band-stage">
+        <canvas class="home-dusk" data-dusk aria-hidden="true"></canvas>
+        <figure class="home-ai" aria-label="The AI bar answering from your pages" aria-live="polite">
+          {answers}
+          <p class="home-ai-reply" aria-hidden="true">Reply</p>
+        </figure>
+        <figure class="home-ai home-mcp" aria-label="AI settings listing three connected MCP servers">
+          <p class="home-mcp-h">MCP servers</p>
+          <ul>
+            <li><span>GitHub<small>api.githubcopilot.com/mcp</small></span><b>Ready</b></li>
+            <li><span>Linear<small>mcp.linear.app/mcp</small></span><b>Ready</b></li>
+            <li><span>Home Assistant<small>home.sam.dev/mcp_server/sse</small></span><b class="is-warn">Needs sign-in</b></li>
+          </ul>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="home-ch" id="files" aria-labelledby="files-h">
+    <div class="home-wrap home-spread">
+      <div class="home-spread-text">
+        <h2 id="files-h">Notes that link to each other, saved as Markdown</h2>
+        <p>Link pages with [[brackets]] and publish any page to a public link. Every page is a .md file you can open in Obsidian, and the desktop app works offline.</p>
+      </div>
+      <div class="home-band home-band-stage">
+        <canvas class="home-dusk" data-dusk aria-hidden="true"></canvas>
         <figure class="home-sheet" data-sheet>
           <figcaption class="home-sheet-path">{small_logo}Garden/Garden plan.md</figcaption>
           <div class="home-sheet-body">
@@ -258,13 +294,7 @@ async fn show(mut b: Browser) -> Response {
               </ul>
               <p class="r-p"><b>#garden</b></p>
             </div>
-            <span class="home-sheet-seam" aria-hidden="true"></span>
           </div>
-          <ul class="home-sheet-sync" aria-label="Synced to">
-            <li>Desktop app</li>
-            <li>Browser</li>
-            <li>Phone</li>
-          </ul>
         </figure>
       </div>
     </div>
@@ -272,23 +302,23 @@ async fn show(mut b: Browser) -> Response {
 
   <section class="home-ch" id="build" aria-labelledby="build-h">
     <div class="home-wrap">
-      <h2 id="build-h" data-sc-in>Make it do what you need</h2>
+      <h2 id="build-h">Extensions, MCP and a REST API</h2>
       <div class="home-build">
-        <div class="home-build-row" data-sc-in data-sc-stagger="60">
+        <div class="home-build-row">
           <div class="home-build-text">
             <h3>Add features with one JavaScript file</h3>
             <p>Extensions add commands, sidebar tabs and widgets. They run in a sandbox with only the scopes you approve.</p>
           </div>
           {build_ext}
         </div>
-        <div class="home-build-row" data-sc-in data-sc-stagger="60">
+        <div class="home-build-row">
           <div class="home-build-text">
             <h3>Let Claude read and write your notes</h3>
-            <p>Point any MCP client at <code>/mcp</code>. Each token gets only the scopes you pick. <a href="/docs/mcp">MCP docs</a></p>
+            <p>Point any MCP client at <code>/mcp</code> with a token that has only the scopes you pick. <a href="/docs/mcp">MCP docs</a></p>
           </div>
           {build_mcp}
         </div>
-        <div class="home-build-row" data-sc-in data-sc-stagger="60">
+        <div class="home-build-row">
           <div class="home-build-text">
             <h3>Script it with the REST API</h3>
             <p>Every feature in the app has an endpoint. <a href="/docs/api">API docs</a></p>
@@ -299,80 +329,37 @@ async fn show(mut b: Browser) -> Response {
     </div>
   </section>
 
-  <section class="home-ch home-ch-alt" id="ask" aria-labelledby="ask-h">
-    <div class="home-wrap home-spread">
-      <div class="home-spread-text" data-sc-in data-sc-stagger="60">
-        <h2 id="ask-h">An AI that asks before it changes anything</h2>
-        <p>Use Anthropic, or a local model through Ollama or any OpenAI-compatible server. You accept or skip every change.</p>
-        <p>It can work in MCP servers like GitHub and Linear, and you choose which tools run without asking.</p>
-      </div>
-      <div class="home-ai-stack" data-sc-in data-sc-stagger="80">
-      <figure class="home-ai" aria-label="The AI bar: it asks about an invalid date, then proposes adding a person, with Accept and Skip buttons">
-        <div class="home-ai-log">
-          <p class="home-ai-me">add Priya Shah, birthday 31 April, priya.shah@fastmail.com</p>
-          <p>Before I add Priya: <b>31 April</b> isn't a real date.</p>
-          <hr>
-          <p class="home-ai-me">30 April</p>
-          <p>Proposed adding <b>Priya Shah</b> to People:</p>
-          <ul>
-            <li>birthday 04-30</li>
-            <li>email <span class="home-ai-link">priya.shah@fastmail.com</span></li>
-          </ul>
-          <div class="home-ai-card">
-            <p>People: add “Priya Shah”</p>
-            <small>▸ Details</small>
-            <span class="home-ai-actions" aria-hidden="true"><b>Accept</b><b>Skip</b></span>
-          </div>
-        </div>
-        <p class="home-ai-reply" aria-hidden="true">Reply</p>
-        <p class="home-ai-foot" aria-hidden="true"><span>No selection</span><span>New conversation</span></p>
-      </figure>
-      <figure class="home-ai home-mcp" aria-label="AI settings listing three connected MCP servers">
-        <p class="home-mcp-h">MCP servers</p>
-        <ul>
-          <li><span>GitHub<small>api.githubcopilot.com/mcp</small></span><b>Ready</b></li>
-          <li><span>Linear<small>mcp.linear.app/mcp</small></span><b>Ready</b></li>
-          <li><span>Home Assistant<small>home.sam.dev/mcp_server/sse</small></span><b class="is-warn">Needs sign-in</b></li>
-        </ul>
-      </figure>
-      </div>
-    </div>
-  </section>
-
   <section class="home-ch" id="own" aria-labelledby="own-h">
     <div class="home-wrap home-spread">
-      <h2 id="own-h" data-sc-in>Host it yourself</h2>
-      <dl class="home-facts" data-sc-in data-sc-stagger="50">
-        <div><dt>License</dt><dd>GPL-3.0-or-later</dd></div>
-        <div><dt>Runs on</dt><dd>{docker}Docker and {postgres}Postgres</dd></div>
-        <div><dt>Sign in</dt><dd>GitHub, email code or passkey</dd></div>
-        <div><dt>Apps</dt><dd>Web, offline desktop app, browser extension</dd></div>
-        <div><dt>Connects to</dt><dd>{slack}Slack, {google}Google Calendar and {todoist}Todoist</dd></div>
-      </dl>
+      <div class="home-spread-text">
+        <h2 id="own-h">Host it yourself</h2>
+        <dl class="home-facts">
+          <div><dt>License</dt><dd>GPL-3.0-or-later</dd></div>
+          <div><dt>Runs on</dt><dd>{docker}Docker and {postgres}Postgres</dd></div>
+          <div><dt>Sign in</dt><dd>GitHub, email code or passkey</dd></div>
+          <div><dt>Apps</dt><dd>Web, offline desktop app, browser extension</dd></div>
+          <div><dt>Connects to</dt><dd>{slack}Slack, {google}Google Calendar and {todoist}Todoist</dd></div>
+        </dl>
+      </div>
+      {bars}
     </div>
   </section>
 </main>
 
 <footer class="home-colophon">
-  <div class="home-wrap">
-    <div class="home-bars">
-      <a class="home-bar home-bar-primary" href="{main_path}">{main_label}{ARROW}</a>
-      <a class="home-bar" href="/docs/self-hosting">Host your own{ARROW}</a>
-    </div>
-    <div class="home-foot">
-      <a class="site-wordmark" href="/">{logo}Aquamarine</a>
-      <nav aria-label="Docs">
-        <a href="/docs">Docs</a>
-        <a href="/docs/api">API</a>
-        <a href="/docs/mcp">MCP</a>
-        <a href="/docs/publishing">Publishing</a>
-      </nav>
-      <p>Product names and logos are trademarks of their owners.</p>
-    </div>
+  <div class="home-wrap home-foot">
+    <a class="site-wordmark" href="/">{logo}Aquamarine</a>
+    <nav aria-label="Docs">
+      <a href="/docs">Docs</a>
+      <a href="/docs/api">API</a>
+      <a href="/docs/mcp">MCP</a>
+      <a href="/docs/publishing">Publishing</a>
+    </nav>
+    <p>Product names and logos are trademarks of their owners.</p>
   </div>
 </footer>"##,
-        app_page = include_str!("home/app_page.html"),
-        app_plan = include_str!("home/app_plan.html"),
+        app_hero = include_str!("home/app_hero.html"),
+        answers = include_str!("home/ask_answers.html"),
         build_ext = include_str!("home/build_ext.html"),
         build_mcp = include_str!("home/build_mcp.html"),
         build_api = include_str!("home/build_api.html"),
@@ -390,7 +377,7 @@ async fn show(mut b: Browser) -> Response {
         &SitePage {
             title: None,
             description: Some(
-                "Free, open source notes, tasks and calendar that you host yourself, saved as Markdown.",
+                "A free, open source second brain you host yourself: notes, tasks and calendar, saved as Markdown, with an optional AI model.",
             ),
             head: &head,
             docs: false,
@@ -431,4 +418,22 @@ async fn start(
     }
     .await;
     b.finish(r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::script_tags;
+
+    #[test]
+    fn script_tags_moves_vite_paths_under_client() {
+        let page = r#"<!doctype html><html><head><meta charset="utf-8">
+<script type="module" crossorigin src="./assets/site-abc.js"></script>
+<link rel="modulepreload" crossorigin href="./assets/theme-def.js">
+<link rel="stylesheet" href="./assets/site.css"></head><body></body></html>"#;
+        assert_eq!(
+            script_tags(page),
+            "<script type=\"module\" crossorigin src=\"/client/assets/site-abc.js\"></script>\n    \
+             <link rel=\"modulepreload\" crossorigin href=\"/client/assets/theme-def.js\">"
+        );
+    }
 }

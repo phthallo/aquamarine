@@ -32,12 +32,6 @@ macro_rules! site_file {
 /// Path, content type and body of every file.
 const FILES: &[(&str, &str, &[u8])] = &[
     ("/assets/app.css", CSS, APP_CSS.as_bytes()),
-    (
-        "/assets/scrollcraft.css",
-        CSS,
-        site_file!("scrollcraft.css"),
-    ),
-    ("/assets/scrollcraft.js", JS, site_file!("scrollcraft.js")),
     ("/assets/home.js", JS, site_file!("home.js")),
     ("/assets/dusk.js", JS, site_file!("dusk.js")),
     ("/assets/public.js", JS, site_file!("public.js")),

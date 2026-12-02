@@ -1,23 +1,118 @@
-// The home page: mounts the scroll engine, keeps the chapter folio current,
-// runs the quick-add demo and links the two sides of the Markdown sheet.
+// The home page demos: the app window's tabs and Today view, the AI bar's
+// example questions, quick add, and the two sides of the Markdown sheet.
+// Everything here is sample data; nothing is saved.
 
-ScrollCraft.mount(document.body)
+const toggle = (el) => el.setAttribute("aria-pressed", String(el.getAttribute("aria-pressed") !== "true"))
 
-// Folio
-const folio = new Map([...document.querySelectorAll("[data-folio]")].map((a) => [a.dataset.folio, a]))
-const title = document.querySelector(".home-title")
-if (folio.size && "IntersectionObserver" in window) {
-  const seen = new IntersectionObserver((entries) => {
-    for (const entry of entries) {
-      if (!entry.isIntersecting) continue
-      document.body.dataset.chapter = entry.target.id
-      for (const [id, link] of folio) link.setAttribute("aria-current", id === entry.target.id ? "true" : "false")
+// App window: the sidebar is a tab list, with arrow keys between tabs.
+const app = document.querySelector("[data-app]")
+if (app) {
+  const tabs = [...app.querySelectorAll("[role=tab]")]
+  const select = (tab) => {
+    for (const t of tabs) {
+      const on = t === tab
+      t.setAttribute("aria-selected", String(on))
+      t.tabIndex = on ? 0 : -1
+      document.getElementById(t.getAttribute("aria-controls")).hidden = !on
     }
-  }, { rootMargin: "-45% 0px -45% 0px" })
-  folio.forEach((_, id) => { const el = document.getElementById(id); if (el) seen.observe(el) })
-  new IntersectionObserver(([entry]) => {
-    document.body.classList.toggle("home-past-title", !entry.isIntersecting)
-  }).observe(title)
+  }
+  tabs.forEach((tab, i) => {
+    tab.addEventListener("click", () => select(tab))
+    tab.addEventListener("keydown", (e) => {
+      const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]
+      if (!step) return
+      e.preventDefault()
+      const next = tabs[(i + step + tabs.length) % tabs.length]
+      select(next)
+      next.focus()
+    })
+  })
+
+  // Today: Done moves the current task into Earlier and starts the next.
+  let done = 2
+  const queue = [["Return library books", "15 min", "14:05"], ["Call Mum back", "15 min", "14:20"]]
+  app.querySelector("[data-done]")?.addEventListener("click", () => {
+    done = Math.min(5, done + 1)
+    app.querySelector("[data-prog-bar]").style.width = `${(done / 5) * 100}%`
+    app.querySelector("[data-prog-text]").textContent = `${done} of 5 done`
+    app.querySelector("[data-earlier]").textContent = `Earlier · ${done} done`
+    const next = queue.shift()
+    if (!next) {
+      app.querySelector("[data-now-row]").remove()
+      return
+    }
+    app.querySelector("[data-now-title]").textContent = next[0]
+    app.querySelector("[data-now-meta]").textContent = `Now · ${next[1]} · done by ${next[2]}`
+    ;[...app.querySelectorAll("[data-gap-task]")].find((b) => b.textContent.includes(next[0]))?.remove()
+  })
+  app.querySelectorAll("[data-gap-task], .home-trow button").forEach((b) => b.addEventListener("click", () => toggle(b)))
+
+  const undo = app.querySelector("[data-undo-all]")
+  undo?.addEventListener("click", () => {
+    const undoing = undo.textContent === "Undo all"
+    app.querySelectorAll("[data-added-row]").forEach((e) => { e.textContent = undoing ? "Undone" : "Added ›" })
+    app.querySelector("[data-added]").textContent = undoing ? "· undone" : "· 2 added"
+    undo.textContent = undoing ? "Redo" : "Undo all"
+  })
+
+  // The composer adds the line to today's note, and a date or time to the calendar.
+  const composer = app.querySelector("[data-composer]")
+  composer?.addEventListener("submit", (e) => {
+    e.preventDefault()
+    const input = composer.querySelector("input")
+    const text = input.value.trim()
+    if (!text) return
+    const entry = document.createElement("p")
+    entry.className = "home-entry"
+    const time = document.createElement("time")
+    time.textContent = "13:12"
+    const span = document.createElement("span")
+    span.textContent = text
+    entry.append(time, span)
+    const result = document.createElement("p")
+    result.className = "home-prow"
+    result.textContent = /\d/.test(text) ? "Added to Calendar" : "Added to today’s note"
+    app.querySelector("[data-log]").append(entry, result)
+    input.value = ""
+  })
+
+  // People
+  const people = [...app.querySelectorAll("[data-person]")]
+  people.forEach((b) => b.addEventListener("click", () => {
+    for (const p of people) p.setAttribute("aria-pressed", String(p === b))
+    app.querySelectorAll("[data-person-card]").forEach((card) => { card.hidden = card.dataset.personCard !== b.dataset.person })
+  }))
+}
+
+// AI bar: each question shows its answer; Accept or Skip settles the proposal.
+const asks = document.querySelector("[data-asks]")
+if (asks) {
+  const buttons = [...asks.querySelectorAll("button")]
+  const answers = [...document.querySelectorAll("[data-answer]")]
+  buttons.forEach((b, i) => b.addEventListener("click", () => {
+    buttons.forEach((x) => x.setAttribute("aria-pressed", String(x === b)))
+    answers.forEach((a) => { a.hidden = a.dataset.answer !== String(i) })
+  }))
+  for (const card of document.querySelectorAll("[data-proposal]")) {
+    const actions = card.querySelector(".home-ai-actions")
+    const status = document.createElement("span")
+    status.className = "home-ai-status"
+    status.hidden = true
+    const undoBtn = document.createElement("button")
+    undoBtn.type = "button"
+    undoBtn.className = "home-sbtn"
+    undoBtn.textContent = "Undo"
+    undoBtn.hidden = true
+    card.append(status, undoBtn)
+    const settle = (label) => {
+      actions.hidden = Boolean(label)
+      status.hidden = undoBtn.hidden = !label
+      status.textContent = label || ""
+    }
+    card.querySelector("[data-accept]").addEventListener("click", () => settle("Added"))
+    card.querySelector("[data-skip]").addEventListener("click", () => settle("Skipped"))
+    undoBtn.addEventListener("click", () => settle(""))
+  }
 }
 
 // Quick add. A copy of CaptureParser (app/models/capture_parser.rb) without
@@ -121,16 +216,8 @@ const sheet = document.querySelector("[data-sheet]")
 if (sheet) {
   const boxes = sheet.querySelectorAll("input[data-task]")
   const marks = sheet.querySelectorAll("button[data-task]")
-  const devices = sheet.querySelectorAll(".home-sheet-sync li")
-  const flash = (el) => {
-    el.classList.remove("is-flash")
-    void el.offsetWidth
-    el.classList.add("is-flash")
-  }
   const sync = (i) => {
     marks[i].textContent = boxes[i].checked ? "- [x]" : "- [ ]"
-    flash(marks[i])
-    devices.forEach(flash)
   }
   boxes.forEach((box, i) => box.addEventListener("change", () => sync(i)))
   marks.forEach((mark, i) => mark.addEventListener("click", () => {
