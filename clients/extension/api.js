@@ -69,7 +69,7 @@ const AquamarineApi = {
   applyPreferences(root, preferences) {
     if (!preferences) return;
     root.dataset.theme = preferences.theme || "system";
-    root.dataset.accent = preferences.accent || "blue";
+    root.dataset.accent = preferences.accent || "orange";
     root.dataset.font = preferences.font || "sans";
     root.dataset.density = preferences.density || "comfortable";
   }

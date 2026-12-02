@@ -12,7 +12,7 @@ use regex::Regex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::browser::{esc, html, logo};
+use crate::browser::{BRAND_WAVE, esc, html, icon_svg, logo};
 
 /// application.css and published.css, served at [`STYLESHEET`].
 const CSS: &str = concat!(
@@ -316,7 +316,7 @@ struct SchemeTokens {
 
 const LOOK_DEFAULTS: [(&str, &str); 5] = [
     ("theme", "system"),
-    ("accent", "blue"),
+    ("accent", "orange"),
     ("font", "sans"),
     ("density", "comfortable"),
     ("panels", "flush"),
@@ -406,6 +406,8 @@ fn declarations(tokens: &[(&str, String)]) -> String {
         lines.push(format!(
             "--accent-soft: color-mix(in srgb, {accent} 18%, var(--bg));"
         ));
+        lines.push("--logo-bg: var(--accent);".to_string());
+        lines.push("--logo-ink: var(--accent-ink);".to_string());
     }
     if let Some(line) = get("line") {
         lines.push(format!(
@@ -446,33 +448,38 @@ fn token_css(tokens: &SchemeTokens) -> String {
 /// The app icon in the look's accent (`applyFavicon`): one per scheme the
 /// theme can show, the dark one for a dark OS when the theme follows it.
 fn favicons(look: &Look) -> String {
+    // The stock orange accent draws the brand gradient tile; any other
+    // accent, or an accent token, draws a plain tile in that colour.
     let accent = match look.attr("accent") {
-        "teal" => "#0f7f82",
-        "green" => "#2b7a45",
-        "amber" => "#a35f07",
-        "rose" => "#bf3a5a",
-        "violet" => "#6243c9",
-        "gray" => "#4e4e49",
-        _ => "#2f5fd0",
+        "blue" => Some("#2f5fd0"),
+        "teal" => Some("#0f7f82"),
+        "green" => Some("#2b7a45"),
+        "amber" => Some("#a35f07"),
+        "rose" => Some("#bf3a5a"),
+        "violet" => Some("#6243c9"),
+        "gray" => Some("#4e4e49"),
+        _ => None,
     };
     let colors = |tokens: &[(&str, String)]| {
-        let get = |key: &str, default: &str| {
+        let get = |key: &str| {
             tokens
                 .iter()
                 .find(|(k, _)| *k == key)
-                .map_or(default.to_string(), |(_, v)| v.clone())
+                .map(|(_, v)| v.clone())
         };
-        (get("accent", accent), get("accent-ink", "#ffffff"))
+        // application.css gives orange navy ink and the other accents white.
+        let stock_ink = if accent.is_some() {
+            "#ffffff"
+        } else {
+            "#0a1633"
+        };
+        match get("accent").or(accent.map(str::to_string)) {
+            Some(fill) => (Some(fill), get("accent-ink").unwrap_or(stock_ink.into())),
+            None => (None, BRAND_WAVE.to_string()),
+        }
     };
-    let link = |(fill, ink): (String, String), media: &str| {
-        let wave =
-            format!("fill=\"none\" stroke=\"{ink}\" stroke-width=\"40\" stroke-linecap=\"round\"");
-        let svg = format!(
-            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\">\
-             <rect width=\"512\" height=\"512\" rx=\"112\" fill=\"{fill}\"/>\
-             <path d=\"M96 300c40 0 40-36 80-36s40 36 80 36 40-36 80-36 40 36 80 36\" {wave}/>\
-             <path d=\"M96 196c40 0 40-36 80-36s40 36 80 36 40-36 80-36 40 36 80 36\" {wave} stroke-opacity=\"0.55\"/></svg>"
-        );
+    let link = |(fill, ink): (Option<String>, String), media: &str| {
+        let svg = icon_svg(fill.as_deref(), &ink);
         let encoded: String = svg
             .bytes()
             .map(|b| match b {
@@ -513,7 +520,7 @@ mod tests {
             "css": "a { color: red }</style><script>alert(1)</script>"
         }));
         assert_eq!(look.attr("theme"), "dark");
-        assert_eq!(look.attr("accent"), "blue");
+        assert_eq!(look.attr("accent"), "orange");
         let css = in_style(&token_css(&look.tokens));
         assert!(
             css.contains("--accent: #ff0000; --focus: #ff0000;"),

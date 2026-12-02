@@ -8,6 +8,7 @@ import { Button } from "~/ui/button";
 import { TextField, TextFieldInput, TextFieldLabel, TextFieldErrorMessage } from "~/ui/text-field";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Logo } from "~/ui/logo";
+import { DuskField } from "~/ui/dusk_field";
 import { attempt } from "../notify";
 import { confirmLeave } from "./confirm";
 import { openExternal } from "../platform";
@@ -30,7 +31,7 @@ function focusOnMount(el: HTMLElement) {
 const onEnter = (run: () => void) => (e: KeyboardEvent) => { if (e.key === "Enter") run(); };
 
 function Gate(props: { children: JSX.Element }) {
-  return <div class="gate"><div class="card">{props.children}</div></div>;
+  return <div class="gate"><DuskField class="gate-art" /><div class="gate-main"><div class="card">{props.children}</div></div></div>;
 }
 
 export function Setup(props: { store: Store }) {

@@ -69,7 +69,7 @@ async function sync() {
     const feed = await AquamarineApi.changes(cursor);
     const today = await AquamarineApi.today();
     await AquamarineApi.save({ cursor: feed.cursor, today, syncedAt: Date.now(), error: null });
-    await setBadge(today.inbox_count ? String(today.inbox_count) : "", "#2f5fd0");
+    await setBadge(today.inbox_count ? String(today.inbox_count) : "", "#e66c27");
   } catch (e) {
     await AquamarineApi.save({ error: e.message });
     if (e.message !== "not_connected") await setBadge("!", "#b4232c");
