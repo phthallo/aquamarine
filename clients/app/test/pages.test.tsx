@@ -28,9 +28,12 @@ const choose = (label: string) => {
   find()!.click();
 };
 // The editors load lazily, so a switch into edit or source mode waits for one.
-const cycleMode = async (screen: { el: Element; shortcut?: (e: KeyboardEvent) => boolean }) => {
-  screen.shortcut!(new KeyboardEvent("keydown", { key: "e", ctrlKey: true }));
-  await vi.waitFor(() => expect(screen.el.querySelector(".rich-host > *, .source-host .cm-editor")).not.toBeNull(), { timeout: 10000 });
+const showMode = async (screen: { el: Element }, mode: "Read" | "Edit" | "Source") => {
+  const button = await vi.waitFor(() => q<HTMLButtonElement>(screen.el, `.mode button[aria-label=${mode}]`) ?? Promise.reject(new Error("no mode buttons")));
+  button.click();
+  if (mode === "Read") return;
+  const host = mode === "Edit" ? ".rich-host > *" : ".source-host .cm-editor";
+  await vi.waitFor(() => expect(screen.el.querySelector(host)).not.toBeNull(), { timeout: 10000 });
 };
 // The source editor's text, and typing that replaces it.
 const source = (el: Element) => EditorView.findFromDOM(q(el, ".source-host .cm-editor"))!;
@@ -52,8 +55,7 @@ async function open(pages: Record<string, unknown>[], id: string | null, title?:
 describe("page", () => {
   it("writes tags, category and date into the frontmatter and reads them back from typed frontmatter", async () => {
     const { server, screen, el } = await open([{ id: "p1", title: "Trip", body: "# Trip\n", updated_at: "2026-11-01T10:00:00Z" }], "p1");
-    await cycleMode(screen);
-    await cycleMode(screen);
+    await showMode(screen, "Source");
     type(q(el, "#page-tags"), "travel, #2026,");
     type(q(el, "#page-category"), "Planning");
     type(q(el, "#page-date"), "2026-11-20");
@@ -72,10 +74,10 @@ describe("page", () => {
   it("passes a page through edit mode into source mode unchanged and unsaved", async () => {
     const body = "---\ntags: [x]\n---\n# Plan\nline one\nline two\n\n> [!note] Tip\n> body\n\n| a | b |\n|---|---|\n\n+ item\n\n[[Packing|packing list]] ==hl==\n";
     const { server, screen, el } = await open([{ id: "p1", title: "Trip", body, updated_at: "2026-11-01T10:00:00Z" }], "p1");
-    await cycleMode(screen);
+    await showMode(screen, "Edit");
     expect(el.querySelector(".rich h1")?.textContent).toBe("Plan");
     expect(el.querySelector(".rich .wikilink")?.textContent).toBe("packing list");
-    await cycleMode(screen);
+    await showMode(screen, "Source");
     expect(source(el).state.doc.toString()).toBe(body);
     screen.dispose!();
     await wait(20);
@@ -87,7 +89,8 @@ describe("page", () => {
       { id: "p1", title: "Trip", body: "# Plan\n\nSee [[Packing]] and [[Nowhere]]\n\n## Days", links: ["Packing", "Nowhere"], updated_at: "2026-11-01T00:00:00Z" },
       { id: "p2", title: "Packing", body: "Back to [[Trip]]", links: ["Trip"], updated_at: "2026-11-01T00:00:00Z" }
     ];
-    const { el } = await open(pages, "p1");
+    const { el, screen } = await open(pages, "p1");
+    await showMode(screen, "Read");
     expect([...el.querySelectorAll(".page-outline a")].map((a) => a.textContent)).toEqual(["Plan", "Days"]);
     expect([...el.querySelectorAll(".backlinks a")].map((a) => a.textContent)).toEqual(["Packing"]);
     q<HTMLAnchorElement>(el, 'a.wikilink[data-wiki="Packing"]').click();
@@ -99,7 +102,7 @@ describe("page", () => {
   it("creates a new page once and moves the route to it", async () => {
     const { server, store, screen, el } = await open([], null, "Notes");
     expect(q(el, ".title-input").value).toBe("Notes");
-    await cycleMode(screen);
+    await showMode(screen, "Source");
     typeSource(el, "first");
     await wait(900);
     typeSource(el, "first and second");
@@ -115,7 +118,6 @@ describe("page", () => {
 
   it("keeps an edit still on its timer when the window unloads", async () => {
     const { store, screen, el } = await open([{ id: "p1", title: "Home", body: "Hi", updated_at: "2026-11-01T10:00:00Z" }], "p1");
-    cycleMode(screen);
     type(q(el, ".title-input"), "Home base");
     window.dispatchEvent(new Event("pagehide"));
     // A reload never lets the request finish; the outbox is what survives it.
@@ -148,8 +150,7 @@ describe("page", () => {
 
   it("keeps a body that arrives from another device mid-edit as a conflict copy", async () => {
     const { server, store, screen, el } = await open([{ id: "p1", title: "Home", body: "Hi", updated_at: "2026-11-01T10:00:00Z" }], "p1");
-    await cycleMode(screen);
-    await cycleMode(screen);
+    await showMode(screen, "Source");
     typeSource(el, "Hi from here");
     const theirs = { ...server.state.pages.find((p: { id: string }) => p.id === "p1"), body: "Hi from there", updated_at: "2026-11-03T12:00:00Z" };
     server.state.pages = [theirs];
@@ -162,8 +163,7 @@ describe("page", () => {
 
   it("keeps typed text that could not be saved when the note changes on another device", async () => {
     const { server, store, screen, el } = await open([{ id: "p1", title: "Home", body: "Hi", updated_at: "2026-11-01T10:00:00Z" }], "p1");
-    await cycleMode(screen);
-    await cycleMode(screen);
+    await showMode(screen, "Source");
     vi.spyOn(store, "writeBlocked").mockResolvedValue("This device doesn't have the key.");
     typeSource(el, "Hi from here");
     screen.shortcut!(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
@@ -191,7 +191,7 @@ describe("page", () => {
       { id: "p1", title: "Trip", body: "Met Ada Lovelace.\n", updated_at: "2026-11-01T10:00:00Z" },
       { id: "p2", title: "Ada Lovelace", body: "", updated_at: "2026-11-01T10:00:00Z" }
     ], "p1");
-    await cycleMode(screen);
+    await showMode(screen, "Edit");
     await vi.waitFor(() => expect(el.querySelector(".rich-host .suggest")).not.toBeNull());
     q<HTMLElement>(el, ".rich-host .suggest").click();
     const card = () => document.querySelector(".suggest-menu");
@@ -220,7 +220,7 @@ describe("page", () => {
       choose("Link");
     };
 
-    await cycleMode(screen);
+    await showMode(screen, "Edit");
     await vi.waitFor(() => expect(marks(".rich-host")).toEqual(["Ada Lovelace"]));
     // The underline is the only mark on the words, not the spell checker's too.
     expect(q<HTMLElement>(el, ".rich-host .suggest").getAttribute("spellcheck")).toBe("false");
@@ -237,7 +237,7 @@ describe("page", () => {
     expect(document.querySelector(".suggest-menu")).toBeNull();
     pick(".rich-host");
 
-    await cycleMode(screen);
+    await showMode(screen, "Source");
     expect(source(el).state.doc.toString()).toBe("Met [[Ada Lovelace]]. See `Ada Lovelace` and [[Ada Lovelace]].\n\nThe party was on december 4th last year.\n");
     await vi.waitFor(() => expect(unchecked(".source-host")).toContain("december 4th"));
     typeSource(el, "See Ada Lovelace again.\n");
@@ -264,7 +264,7 @@ describe("page", () => {
       await store.refresh();
       const screen = pageScreen(store, nav, id);
       document.body.append(screen.el);
-      await cycleMode(screen);
+      await showMode(screen, "Edit");
       return Object.assign(screen, { store });
     };
     const marks = (el: Element) => [...el.querySelectorAll(".rich-host .suggest")].map((s) => s.textContent);
@@ -307,7 +307,7 @@ describe("page", () => {
     await store.refresh();
     const screen = pageScreen(store, nav, "p1");
     document.body.append(screen.el);
-    await cycleMode(screen);
+    await showMode(screen, "Edit");
 
     expect(await askAbout(store, "p1", "ferry to Hydra", "How long is the crossing?")).toBe(true);
     await vi.waitFor(() => expect(server.state.comments[0].data).toMatchObject({ quote: "ferry to Hydra", question: "How long is the crossing?", answer: "About two hours." }), { timeout: 3000 });
@@ -319,7 +319,7 @@ describe("page", () => {
     await again.refresh();
     const reopened = pageScreen(again, nav, "p1");
     document.body.append(reopened.el);
-    await cycleMode(reopened);
+    await showMode(reopened, "Edit");
     const row = await vi.waitFor(() => q<HTMLButtonElement>(reopened.el, ".sg-row[aria-label='How long is the crossing?']") ?? Promise.reject(new Error("no row")));
     row.click();
     expect(panel().textContent).toContain("About two hours.");
@@ -339,7 +339,7 @@ describe("page", () => {
     await store.loadPage(id);
     const screen = pageScreen(store, nav, id);
     document.body.append(screen.el);
-    await cycleMode(screen);
+    await showMode(screen, "Edit");
     await wait(100);
     expect(screen.el.querySelector(".suggest")).toBeNull();
     saveSuggestions(store, true);
@@ -426,8 +426,7 @@ describe("page", () => {
     const screen = pageScreen(store, nav, "p1");
     document.body.append(screen.el);
     await wait(20);
-    await cycleMode(screen);
-    await cycleMode(screen);
+    await showMode(screen, "Source");
     typeSource(screen.el, "Written before today.\nPrep slides for the weekly review.\n");
 
     const mark = await vi.waitFor(() => {
@@ -475,8 +474,7 @@ describe("page", () => {
     const screen = pageScreen(store, nav, "p1");
     document.body.append(screen.el);
     await wait(20);
-    await cycleMode(screen);
-    await cycleMode(screen);
+    await showMode(screen, "Source");
     typeSource(screen.el, "Call the landlord on friday\n");
     const mark = await vi.waitFor(() => {
       const m = [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest")].find((s) => s.textContent === "on friday");
@@ -512,8 +510,7 @@ describe("page", () => {
     const screen = pageScreen(store, nav, "p1");
     document.body.append(screen.el);
     await wait(20);
-    await cycleMode(screen);
-    await cycleMode(screen);
+    await showMode(screen, "Source");
     typeSource(screen.el, LEAD_IN_LIST);
     return { server, screen };
   }
@@ -591,8 +588,7 @@ describe("page", () => {
     const screen = pageScreen(store, nav, "p1");
     document.body.append(screen.el);
     await wait(20);
-    await cycleMode(screen);
-    await cycleMode(screen);
+    await showMode(screen, "Source");
     const view = source(screen.el);
     view.focus();
     const text = "Call Sam on friday. ";
@@ -608,8 +604,7 @@ describe("page", () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 10, 3, 12) });
     onTestFinished(() => { vi.useRealTimers(); });
     const { screen, el } = await open([{ id: "p1", title: "Week", body: "", updated_at: "2026-11-01T10:00:00Z" }], "p1");
-    await cycleMode(screen);
-    await cycleMode(screen);
+    await showMode(screen, "Source");
     const view = source(el);
     view.focus();
     const text = "Dinner with the landlord on friday. ";
@@ -651,8 +646,7 @@ describe("page", () => {
     const screen = pageScreen(store, nav, "p1");
     document.body.append(screen.el);
     await wait(20);
-    await cycleMode(screen);
-    await cycleMode(screen);
+    await showMode(screen, "Source");
     write(screen.el, "Call Sam about the lease.\n");
     const line = await vi.waitFor(() => {
       const l = screen.el.querySelector<HTMLElement>(".source-host .suggest-line");
@@ -693,8 +687,7 @@ describe("page", () => {
     const again = pageScreen(store, nav, "p1");
     document.body.append(again.el);
     await wait(20);
-    await cycleMode(again);
-    await cycleMode(again);
+    await showMode(again, "Source");
     await vi.waitFor(() => expect(again.el.querySelector(".source-host .suggest-plan")?.textContent).toBe("task · add due date"));
     await wait(100);
     expect(server.state.tasks).toHaveLength(0);
@@ -711,8 +704,7 @@ describe("page", () => {
     const screen = pageScreen(store, nav, "p1");
     document.body.append(screen.el);
     await wait(20);
-    await cycleMode(screen);
-    await cycleMode(screen);
+    await showMode(screen, "Source");
     write(screen.el, "call the landlord on friday\n");
     return { server, screen };
   }

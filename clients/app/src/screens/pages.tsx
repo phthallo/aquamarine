@@ -1,5 +1,5 @@
 import { createSignal, createEffect, createMemo, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
-import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, Ellipsis, FileCode, FilePlus, Folder, FolderPlus, Globe, Link, Pencil, Plus, Rows3, Star, Tag, Underline } from "lucide-solid";
+import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, Ellipsis, FileCode, FilePlus, Folder, FolderPlus, Globe, Link, Maximize2, Minimize2, Pencil, Plus, Rows3, Star, Tag, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
 import { isNote, type Store } from "../store";
@@ -125,7 +125,7 @@ function PageEditor(props: PageViewProps) {
   const [pageId, setPageId] = createSignal(props.id);
   const serverId = () => { const id = pageId(); return id ? store().serverId(id) : null; };
   const page = () => { const id = serverId(); return id ? store().pages.get(id) : undefined; };
-  const [mode, setMode] = createSignal<Mode>(props.id ? "read" : "edit");
+  const [mode, setMode] = createSignal<Mode>("edit");
   const [title, setTitle] = createSignal(props.initialTitle || page()?.title || "");
   const [body, setBody] = createSignal(page()?.body || "");
   const [state, setState] = createSignal("");
@@ -253,6 +253,36 @@ function PageEditor(props: PageViewProps) {
   }
   const edit = () => switchTo("edit");
 
+  // The title wraps instead of scrolling sideways, so its height follows
+  // the text and the pane width.
+  let titleField: HTMLTextAreaElement | undefined;
+  function fitTitle() {
+    if (!titleField) return;
+    titleField.style.height = "auto";
+    titleField.style.height = `${titleField.scrollHeight}px`;
+  }
+  createEffect(on(title, () => queueMicrotask(fitTitle)));
+  let titleWidth = 0;
+  const titleResize = new ResizeObserver(([entry]) => {
+    if (entry.contentRect.width === titleWidth) return;
+    titleWidth = entry.contentRect.width;
+    fitTitle();
+  });
+  createEffect(on(loading, (busy) => { if (!busy && titleField) { titleResize.disconnect(); titleResize.observe(titleField); fitTitle(); } }));
+  onCleanup(() => titleResize.disconnect());
+
+  // Writing mode: this note's pane fills the window and everything else,
+  // the toolbar included, is hidden until it is turned off.
+  const [writing, setWriting] = createSignal(false);
+  function toggleWriting() {
+    const next = !writing();
+    if (next && mode() === "read") switchTo("edit");
+    setWriting(next);
+    if (next) queueMicrotask(() => focusEditor?.());
+  }
+  createEffect(() => document.documentElement.toggleAttribute("data-writing", writing()));
+  onCleanup(() => document.documentElement.removeAttribute("data-writing"));
+
   function openWiki(name: string) {
     const target = props.store.linkTarget(name);
     if (target) props.nav.page(target.id);
@@ -304,6 +334,7 @@ function PageEditor(props: PageViewProps) {
       { label: "Edit mode", glyph: Pencil, aliases: ["write"], run: () => switchTo("edit") },
       { label: "Markdown source", glyph: FileCode, aliases: ["source mode", "raw"], run: () => switchTo("source") }
     ].filter((_, i) => MODES[i] !== mode());
+    modes.push({ label: writing() ? "Leave writing mode" : "Writing mode", glyph: writing() ? Minimize2 : Maximize2, keys: "Mod+Shift+Enter", aliases: ["focus mode", "zen", "distraction free", "full screen"], run: toggleWriting });
     if (mode() !== "read") modes.push({ label: "Open suggestion at cursor", glyph: Underline, keys: "Alt+Enter", aliases: ["suggestion", "underline"], run: () => openSuggestion?.() });
     const p = serverId() ? page() : undefined;
     if (!p) return modes;
@@ -328,6 +359,16 @@ function PageEditor(props: PageViewProps) {
     commands,
     shortcut(e) {
       const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.shiftKey && e.key === "Enter") {
+        e.preventDefault();
+        toggleWriting();
+        return true;
+      }
+      if (e.key === "Escape" && writing()) {
+        e.preventDefault();
+        setWriting(false);
+        return true;
+      }
       if (mod && e.key === "e") {
         e.preventDefault();
         switchTo(MODES[(MODES.indexOf(mode()) + 1) % MODES.length]);
@@ -366,15 +407,27 @@ function PageEditor(props: PageViewProps) {
 
   return (
     <Show when={!loading()} fallback={<LoadState error={loadError()} retry={load} />}>
-      <input
+      <Show when={writing()}>
+        <button type="button" class="writing-exit" aria-label="Leave writing mode" title="Leave writing mode (Esc)" onClick={() => setWriting(false)}><Minimize2 size={14} /></button>
+      </Show>
+      <textarea
         class="title-input"
-        type="text"
+        rows={1}
         value={title()}
         placeholder="Untitled"
         spellcheck={true}
         readOnly={mode() === "read"}
-        ref={(el) => { if (!props.id) queueMicrotask(() => el.focus()); }}
-        onInput={(e) => { setTitle(e.currentTarget.value); changed(); }}
+        ref={(el) => {
+          titleField = el;
+          if (!props.id) queueMicrotask(() => el.focus());
+        }}
+        onInput={(e) => {
+          // A title is one line: pasted line breaks become spaces.
+          const flat = e.currentTarget.value.replace(/\s*[\r\n]+\s*/g, " ");
+          if (flat !== e.currentTarget.value) e.currentTarget.value = flat;
+          setTitle(flat);
+          changed();
+        }}
         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); edit(); } }}
       />
       <div class="toolbar">
@@ -393,6 +446,7 @@ function PageEditor(props: PageViewProps) {
             </span>
           )}
         </Show>
+        <button type="button" class="writing-toggle" aria-label="Writing mode" title={`Writing mode (${keyLabel("Mod+Shift+Enter")})`} onClick={toggleWriting}><Maximize2 size={14} /></button>
         <span class="mode">
           <button aria-pressed={mode() === "read"} aria-label="Read" title={`Read (${keyLabel("Mod+E")} cycles)`} onClick={() => switchTo("read")}><BookOpen size={14} /></button>
           <button aria-pressed={mode() === "edit"} aria-label="Edit" title="Edit" onClick={() => switchTo("edit")}><Pencil size={14} /></button>

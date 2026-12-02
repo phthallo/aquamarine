@@ -8,7 +8,7 @@
 const regionTokens = (bg: string, ink: string, ink2: string) =>
   `--surface-2: ${bg}; --surface: color-mix(in srgb, ${ink} 10%, ${bg}); --line: color-mix(in srgb, ${ink} 14%, ${bg}); --ink: ${ink}; --ink-2: ${ink2}; --ink-3: ${ink2};`;
 
-const TEXT_INPUTS = `:is(input:is([type="text"], [type="email"], [type="password"], [type="number"], [type="time"], [type="date"], [type="datetime-local"], [type="url"], [type="search"]):not(.title-input), select, textarea)`;
+const TEXT_INPUTS = `:is(input:is([type="text"], [type="email"], [type="password"], [type="number"], [type="time"], [type="date"], [type="datetime-local"], [type="url"], [type="search"]):not(.title-input), select, textarea:not(.title-input))`;
 // Resting field looks go in the theme-fields layer (see application.css), so
 // any component rule, such as a borderless field inside a bordered box, wins
 // over them. Focus stays unlayered so fields with their own border still
