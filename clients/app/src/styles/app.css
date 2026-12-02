@@ -703,6 +703,10 @@ button.event:not(.block):hover { background: var(--surface-2); }
 .tray-saved:hover .tray-tip, .tray-saved:focus-within .tray-tip { visibility: visible; opacity: 1; transform: none; transition-delay: 0s; }
 @media (prefers-reduced-motion: reduce) { .tray-tip { transition: none; } }
 .tray-meta .error, .tray-reply .error { color: var(--danger); }
+/* The AI's answer sits under the entry it answers, indented past the time
+   and marked with a rule, so it reads apart from the user's own words. */
+.tray-entry > .tray-reply { grid-column: 2 / -1; margin: 4px 0 6px; padding: 2px 0 2px 12px; border-left: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); color: var(--ink-2); cursor: auto; }
+.tray-entry:has(> .tray-reply):hover { background: none; }
 /* ui/composer.tsx */
 .composer { display: flex; align-items: flex-end; gap: 8px; padding: 6px 6px 6px 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
 .composer:focus-within { border-color: var(--accent); }

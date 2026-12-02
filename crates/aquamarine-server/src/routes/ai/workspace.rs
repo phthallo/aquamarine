@@ -83,7 +83,7 @@ pub(super) fn tools() -> Vec<Tool> {
         "title": text,
         "notes": { "type": "string", "description": "Markdown" },
         "priority": { "type": "integer", "minimum": 0, "maximum": 3 },
-        "due_on": { "type": "string", "description": "YYYY-MM-DD" },
+        "due_on": { "type": "string", "description": "YYYY-MM-DD. The day the task is for; set it whenever the user names one (\"tomorrow\", \"on Friday\"). A task without it shows on Today." },
         "scheduled_at": { "type": "string", "description": "ISO 8601 time" },
         "duration_minutes": { "type": "integer" },
         "project_id": id,

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { Store } from "../src/store";
-import { fakeServer, memoryStorage } from "./fake_server.js";
+import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { todayScreen } from "../src/screens/today";
 import { normalizeDashboard } from "../src/today_dashboard";
 import type { Nav } from "../src/screens/shell";
@@ -217,5 +217,47 @@ describe("today timeline", () => {
     await vi.waitFor(() => expect(server.state.pages.find((p: { title: string }) => p.title === "2026-11-04")?.body).toMatch(/\*\*\d\d:\d\d\*\* dentist at 9/));
     await vi.waitFor(() => expect(screen.el.querySelector(".tray-entry")?.textContent).toContain("dentist at 9"));
     screen.dispose!();
+  });
+
+  it("shows a task due tomorrow on tomorrow, not today", async () => {
+    const { screen } = await mount({
+      preferences: { timezone: "UTC" },
+      tasks: [
+        { id: "a", title: "Pots and pans", status: "inbox", due_on: "2026-11-04", tags: [] },
+        { id: "b", title: "Water plants", status: "inbox", tags: [] }
+      ]
+    }, "timeline");
+    const timeline = () => screen.el.querySelector(".tl-main")!.textContent;
+    expect(timeline()).toContain("Water plants");
+    expect(timeline()).not.toContain("Pots and pans");
+
+    button(screen.el, "Next day").click();
+    await vi.waitFor(() => expect(timeline()).toContain("Pots and pans"));
+    expect(timeline()).not.toContain("Water plants");
+    screen.dispose!();
+  });
+
+  it("stamps a message left out of the note with its time and answers under it", async () => {
+    localStorage.setItem("today:view", "timeline");
+    const server = fakeServer({ preferences: { timezone: "UTC" } });
+    const ai = fakeAi(server, [], { blocks: [{ type: "not_journal" }, { type: "text", text: "Both are on tomorrow's list." }] });
+    server.me.user.ai_enabled = true;
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
+    await store.refresh();
+    const screen = todayScreen(store, { openTab: vi.fn(), go: vi.fn(), open: vi.fn() } as unknown as Nav);
+    document.body.append(screen.el);
+    await wait();
+
+    const box = screen.el.querySelector<HTMLTextAreaElement>(".today-tray textarea")!;
+    box.value = "plan tomorrow: pots and pans";
+    box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+
+    const entry = () => [...screen.el.querySelectorAll(".tray-entry")].find((e) => e.textContent?.includes("pots and pans"));
+    await vi.waitFor(() => expect(entry()?.querySelector(".tray-reply")?.textContent).toContain("Both are on tomorrow's list."));
+    expect(store.captureChat.messages[0].written).toBeNull();
+    expect(entry()!.querySelector("time")!.textContent).toMatch(/^\d\d:\d\d$/);
+    screen.dispose!();
+    store.stop();
   });
 });

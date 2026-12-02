@@ -1330,6 +1330,8 @@ enum Unplaced {
     TooLong,
     /// No day in the range has a free gap that long.
     NoRoom,
+    /// The work hours of every day in the range are already over.
+    HoursOver,
 }
 
 impl Unplaced {
@@ -1337,6 +1339,7 @@ impl Unplaced {
         match self {
             Unplaced::TooLong => "too_long",
             Unplaced::NoRoom => "no_room",
+            Unplaced::HoursOver => "hours_over",
         }
     }
 }
@@ -1440,10 +1443,12 @@ fn place(days: &mut [OpenDay], minutes: TimeDelta) -> Result<NaiveDateTime, Unpl
         .find_map(|d| free_slot(d.cursor, d.end, &d.busy, minutes).map(|slot| (d, slot)));
     let Some((day, slot)) = found else {
         let fits = days.iter().any(|d| d.window >= minutes);
-        return Err(if fits {
-            Unplaced::NoRoom
-        } else {
+        return Err(if !fits {
             Unplaced::TooLong
+        } else if days.iter().all(|d| d.open >= d.end) {
+            Unplaced::HoursOver
+        } else {
+            Unplaced::NoRoom
         });
     };
     day.busy.push((slot, slot + minutes));
@@ -1681,6 +1686,28 @@ mod tests {
         assert!(!pins(at("2026-11-12 10:20")), "overlaps the pin");
         assert!(!pins(at("2026-11-12 11:30")), "overlaps busy");
         assert!(!pins(at("2026-11-12 16:45")), "past work end");
+    }
+
+    #[test]
+    fn a_task_that_fits_no_day_says_whether_the_hours_are_over_or_full() {
+        let work = at("2026-11-12 09:00");
+        let end = at("2026-11-12 17:00");
+        let day = |now: &str, busy: Vec<(NaiveDateTime, NaiveDateTime)>| {
+            let (open, cursor) = todays_start(work, at(now));
+            OpenDay {
+                open,
+                cursor,
+                end,
+                window: TimeDelta::hours(8),
+                busy,
+            }
+        };
+        let thirty = TimeDelta::minutes(30);
+        let evening = || [day("2026-11-12 18:49", vec![])];
+        assert_eq!(place(&mut evening(), thirty), Err(Unplaced::HoursOver));
+        let full = vec![(work, end)];
+        assert_eq!(place(&mut [day("2026-11-12 10:00", full)], thirty), Err(Unplaced::NoRoom));
+        assert_eq!(place(&mut evening(), TimeDelta::hours(9)), Err(Unplaced::TooLong));
     }
 
     #[test]

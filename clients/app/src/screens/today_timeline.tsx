@@ -1,9 +1,9 @@
-import { createEffect, createMemo, createResource, createSignal, For, Index, Match, on, onCleanup, Show, Switch } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, Index, type JSX, Match, on, onCleanup, Show, Switch } from "solid-js";
 import { CalendarPlus, Check, ChevronLeft, ChevronRight } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import type { CalendarEvent, Task } from "../types";
+import type { AiBlock, AiRun, CalendarEvent, Task } from "../types";
 import type { CaptureMessage } from "../capture";
 import { fmtDate, fmtDay, fmtMinutes, fmtSecondsShort, fmtTime, isoDate } from "../format";
 import { dayOf, instant } from "../zone";
@@ -30,6 +30,7 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
 const SHOWN_LEFT = 5;
 
 const noon = (date: string) => new Date(`${date}T12:00:00`);
+const pad = (n: number) => String(n).padStart(2, "0");
 function addDays(date: string, n: number) {
   const d = noon(date);
   d.setDate(d.getDate() + n);
@@ -162,9 +163,10 @@ function QuestionChip(props: { store: Store; overdue: Task[]; dismissed: Readonl
   );
 }
 
-// Open top-level tasks with no time and no pause that aren't overdue.
-function unscheduledTasks(s: Store, today: string) {
-  return ([...s.tasks.values()] as Task[]).filter((t) => !t.parent_id && t.status !== "done" && !t.scheduled_at && !t.paused_at && !(t.due_on && t.due_on < today));
+// Open top-level tasks with no time and no pause, due on `date` or undated.
+// With `undated` false, only the ones due on `date`.
+function unscheduledTasks(s: Store, date: string, undated = true) {
+  return ([...s.tasks.values()] as Task[]).filter((t) => !t.parent_id && t.status !== "done" && !t.scheduled_at && !t.paused_at && (t.due_on ? t.due_on === date : undated));
 }
 
 function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<string> }) {
@@ -412,19 +414,26 @@ function OtherDay(props: { store: Store; nav: Nav; date: string; past: boolean }
       if (onDay(t.scheduled_at)) scheduled.push(t);
       else if (t.status === "done" && onDay(t.completed_at)) doneThatDay.push(t);
     }
-    return { scheduled, doneThatDay };
+    return { scheduled, doneThatDay, due: props.past ? [] : unscheduledTasks(store(), props.date, false) };
   });
-  const rows = createMemo(() => {
-    const { scheduled, doneThatDay } = tasks();
-    if (props.past) return pastDay({ events: events() || [], scheduled, doneThatDay });
+  const plan = createMemo(() => {
+    const { scheduled, doneThatDay, due } = tasks();
+    if (props.past) return { rows: pastDay({ events: events() || [], scheduled, doneThatDay }), left: [] as Task[] };
     const window = workWindow(store(), props.date, tz());
     // A task at midnight counts as running at the start of the day; it is
-    // only planned here.
-    return buildTimeline({
+    // only planned here. A task due that day with no time is only suggested.
+    const built = buildTimeline({
       now: instant(props.date, 0, 0, tz()).getTime(), workStart: window.start, workEnd: window.end,
-      events: events() || [], scheduled, doneToday: [], unscheduled: [], skipped: new Set(), defaultMinutes: defaultMinutes(store())
-    }).rows.map((r): Row => (r.kind === "now" ? { kind: "task", at: r.at, task: r.task, minutes: r.minutes } : r));
+      events: events() || [], scheduled, doneToday: [], unscheduled: due, skipped: new Set(), defaultMinutes: defaultMinutes(store())
+    });
+    return {
+      rows: built.rows.map((r): Row => r.kind !== "now" ? r
+        : r.task.scheduled_at ? { kind: "task", at: r.at, task: r.task, minutes: r.minutes }
+        : { kind: "gap", at: r.at, minutes: 0, tasks: [r.task], last: true }),
+      left: built.left
+    };
   });
+  const rows = () => plan().rows;
   const done = () => rows().filter((r) => r.kind === "done").length;
   const total = () => rows().filter((r) => r.kind === "done" || r.kind === "missed").length;
   return (
@@ -439,10 +448,25 @@ function OtherDay(props: { store: Store; nav: Nav; date: string; past: boolean }
         <For each={rows()} fallback={<li class="tl-empty">{events.loading ? "" : props.past ? "Nothing was planned this day." : "Nothing planned yet. Write a plan in the note, or add tasks in Lists."}</li>}>{(row) => (
           <Show when={row.kind === "gap" && row} fallback={<PlainRow store={props.store} nav={props.nav} row={row as Row} />}>{(r) => (
             <li class="tl-row gap"><time>{clock(r().at, store().timeFormat, tz())}</time><i />
-              <div class="tl-gap"><div class="tl-meta">{r().last ? `Free from ${clock(r().at, store().timeFormat, tz())} · ${fmtMinutes(r().minutes)}` : `${fmtMinutes(r().minutes)} free`}</div></div></li>
+              <div class="tl-gap">
+                <div class="tl-meta">{!r().minutes ? "No time set" : r().last ? `Free from ${clock(r().at, store().timeFormat, tz())} · ${fmtMinutes(r().minutes)}` : `${fmtMinutes(r().minutes)} free`}</div>
+                <For each={r().tasks}>{(t) => (
+                  <button type="button" class="tl-pick" onClick={() => props.nav.task(t.id)} {...draggable(() => ({ type: "task", task_id: t.id }), () => t.title)}>
+                    <span>{t.title}</span><small>{fmtMinutes(minutesOf(t, store()))}</small>
+                  </button>
+                )}</For>
+              </div></li>
           )}</Show>
         )}</For>
       </ol>
+      <Show when={plan().left.length}>
+        <div class="tl-extras">
+          <div class="tl-left">
+            <h3>Without a time<span class="count">{plan().left.length}</span></h3>
+            <For each={plan().left}>{(t) => <LeftTask store={props.store} nav={props.nav} task={t} date={props.date} gaps={[]} />}</For>
+          </div>
+        </div>
+      </Show>
     </>
   );
 }
@@ -465,10 +489,32 @@ function NoteColumn(props: { store: Store; nav: Nav; date: string; offset: numbe
   const chat = () => (store(), props.store.captureChat);
   const live = () => (isToday() ? chat().messages : []);
   const byAnchor = createMemo(() => new Map(live().filter((m) => m.written).map((m) => [entryAnchor(m.written!), m] as const)));
-  const entries = createMemo(() => journalEntries(page()?.body || "").map((e) => ({ ...e, message: byAnchor().get(e.anchor) })));
-  // Messages that never reached the note, such as a failed write.
+  // Messages that never reached the note or left it, such as a failed write
+  // or a message that was only tasks.
   const unwritten = () => live().filter((m) => !m.written && !m.chip);
+  // Note entries and unwritten messages in time order. Stamps are local
+  // HH:MM or HH:MM:SS, as journalEntry writes them.
+  const entries = createMemo(() => [
+    ...journalEntries(page()?.body || "").map((e) => ({ ...e, message: byAnchor().get(e.anchor) })),
+    ...unwritten().map((m) => ({ anchor: `${pad(m.sent.getHours())}:${pad(m.sent.getMinutes())}:${pad(m.sent.getSeconds())}`, text: m.text, message: m as CaptureMessage | undefined }))
+  ].sort((a, b) => a.anchor.localeCompare(b.anchor)));
   const last = () => live()[live().length - 1];
+  // The newest run answers its own message; one with nothing to show takes no room.
+  const reply = () => {
+    const run = last()?.run;
+    if (!run) return null;
+    const visible = (b: AiBlock) => b.type !== "not_journal" && !(b.type === "text" && !b.text.trim());
+    const shown = run.status !== "done" || !!run.reply?.trim() || !!run.blocks?.some(visible) || run.actions.length > 0 || !!run.question;
+    return shown ? run : null;
+  };
+  const replyFor = (run: () => AiRun) => (
+    <div class="tray-reply">
+      <Show when={run().status === "running"}><span aria-label="Working">…</span></Show>
+      <Show when={run().status === "failed"}><span class="error">{run().error || "The AI couldn't finish. Your words are in today's note."}</span></Show>
+      <Answer store={props.store} nav={props.nav} route={() => "today"} run={run()} latest={run().status !== "running"}
+        send={(value) => void props.store.captureChat.send(value, { chip: true })} other={() => input.focus()} brief />
+    </div>
+  );
   const heading = () => props.offset === 0 ? "Today's note" : props.offset === -1 ? "Yesterday's note" : props.offset === 1 ? "Tomorrow's note" : `${fmtDate(noon(props.date))} note`;
   const placeholder = () => props.offset === 0 ? "Write anything: tasks, plans, how the day went"
     : props.offset < 0 ? `Add to ${props.offset === -1 ? "yesterday's" : "this day's"} note`
@@ -476,7 +522,7 @@ function NoteColumn(props: { store: Store; nav: Nav; date: string; offset: numbe
   let input!: HTMLTextAreaElement;
   let log!: HTMLDivElement;
   // The newest entry is at the bottom.
-  createEffect(on(() => [props.date, entries().length, unwritten().length], () => queueMicrotask(() => { if (log) log.scrollTop = log.scrollHeight; })));
+  createEffect(on(() => [props.date, entries().length, reply()?.status, reply()?.reply?.length], () => queueMicrotask(() => { if (log) log.scrollTop = log.scrollHeight; })));
 
   async function writeTo(text: string) {
     const date = props.date;
@@ -503,19 +549,14 @@ function NoteColumn(props: { store: Store; nav: Nav; date: string; offset: numbe
       <h2 class="tray-head">{heading()}<Show when={page() || isToday()}><Button variant="link" size="sm" class="h-auto p-0" onClick={() => void openNote()}>Open</Button></Show></h2>
       <div class="tray-log" ref={log} aria-live="polite">
         {/* Index keeps an opened entry open while the note changes around it. */}
-        <Index each={entries()} fallback={<Show when={!unwritten().length}><p class="tray-empty">{isToday() ? "Nothing written yet today." : props.offset < 0 ? "Nothing was written this day." : "Nothing written yet."}</p></Show>}>{(e) => (
-          <Entry store={props.store} anchor={e().anchor} text={e().text} message={e().message} />
+        <Index each={entries()} fallback={<p class="tray-empty">{isToday() ? "Nothing written yet today." : props.offset < 0 ? "Nothing was written this day." : "Nothing written yet."}</p>}>{(e) => (
+          <Entry store={props.store} anchor={e().anchor} text={e().text} message={e().message}>
+            <Show when={e().message && e().message === last() && reply()}>{(run) => replyFor(run)}</Show>
+          </Entry>
         )}</Index>
-        <For each={unwritten()}>{(m) => <Entry store={props.store} anchor="" text={m.text} message={m} />}</For>
+        {/* A reply to a button press has no entry of its own. */}
+        <Show when={last()?.chip && reply()}>{(run) => replyFor(run)}</Show>
       </div>
-      <Show when={last()?.run}>{(run) => (
-        <div class="tray-reply">
-          <Show when={run().status === "running"}><span aria-label="Working">…</span></Show>
-          <Show when={run().status === "failed"}><span class="error">{run().error || "The AI couldn't finish. Your words are in today's note."}</span></Show>
-          <Answer store={props.store} nav={props.nav} route={() => "today"} run={run()} latest={run().status !== "running"}
-            send={(value) => void props.store.captureChat.send(value, { chip: true })} other={() => input.focus()} brief />
-        </div>
-      )}</Show>
       <Composer placeholder={placeholder()} label={isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`} ref={(el) => (input = el)} onSend={send} />
     </aside>
   );
@@ -523,7 +564,7 @@ function NoteColumn(props: { store: Store; nav: Nav; date: string; offset: numbe
 
 // One journal entry, on one line until opened. A message sent this session
 // also shows what became of it, with Undo.
-function Entry(props: { store: Store; anchor: string; text: string; message?: CaptureMessage }) {
+function Entry(props: { store: Store; anchor: string; text: string; message?: CaptureMessage; children?: JSX.Element }) {
   const store = useStore(props.store);
   const [open, setOpen] = createSignal(false);
   const m = () => props.message;
@@ -554,6 +595,7 @@ function Entry(props: { store: Store; anchor: string; text: string; message?: Ca
           </span>
         </Show>
       </span>
+      {props.children}
     </div>
   );
 }
