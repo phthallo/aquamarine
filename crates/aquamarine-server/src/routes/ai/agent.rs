@@ -377,7 +377,11 @@ async fn drive(
                 results.push(result(&call.id, told, false));
             } else if call.name == NOT_JOURNAL && capture {
                 blocks::keep(shown, json!({ "type": NOT_JOURNAL }));
-                results.push(result(&call.id, "The message will be left out of today's note.".to_string(), false));
+                results.push(result(
+                    &call.id,
+                    "The message will be left out of today's note.".to_string(),
+                    false,
+                ));
             } else if call.name == SUGGEST_ACTIONS {
                 let (block, told) = blocks::actions(&call.input);
                 if let Some(block) = block {
