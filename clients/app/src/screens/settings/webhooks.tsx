@@ -3,8 +3,7 @@ import type { Store } from "../../store";
 import type { Webhook } from "../../types";
 import { Button } from "~/ui/button";
 import { attempt } from "../../notify";
-import { confirm } from "../confirm";
-import { LoadState, Row, Secret, useLoad } from "./row";
+import { removeItem, Row, Secret, SettingsList, useLoad } from "./row";
 
 // The server's Webhook::EVENTS.
 export const WEBHOOK_EVENTS = ["task.created", "task.updated", "task.completed", "page.updated", "routine_run.finished", "focus_session.finished"];
@@ -20,7 +19,6 @@ export function Webhooks(props: { store: Store }) {
   const api = () => props.store.api;
 
   const replace = (w: Webhook) => setWebhooks(webhooks().map((x) => (x.id === w.id ? w : x)));
-  const hint = (w: Webhook) => [w.enabled ? null : "disabled", ...w.events].filter(Boolean).join(", ");
 
   async function add(e: SubmitEvent) {
     e.preventDefault();
@@ -32,34 +30,31 @@ export function Webhooks(props: { store: Store }) {
     if (ok) setUrl("");
   }
 
-  async function remove(w: Webhook) {
-    if (!(await confirm("Remove this webhook?", { body: w.url, action: "Remove", danger: true }))) return;
-    if (await attempt(() => api().deleteWebhook(w.id))) setWebhooks(webhooks().filter((x) => x.id !== w.id));
-  }
+  const remove = (w: Webhook) =>
+    removeItem(w, setWebhooks, { title: "Remove this webhook?", body: w.url, action: "Remove" }, () => api().deleteWebhook(w.id));
 
   return (
     <div class="group">
       <h2>Webhooks</h2>
       <Show when={secret()}>
-        <Row label="New secret" hint="Sign requests with it. It is shown once." block>
+        <Row label="New secret" hint="It is shown once." block>
           <Secret value={secret()!} />
         </Row>
       </Show>
-      <Show when={!loaded()}><LoadState error={error()} retry={load} /></Show>
-      <For each={webhooks()}>{(w) => (
-        <Row label={w.url} hint={hint(w)}>
+      <SettingsList items={loaded()} error={error()} retry={load} empty="No webhooks">{(w) => (
+        <Row label={w.url} hint={w.events.join(", ")}>
           <div class="row">
+            <Show when={!w.enabled}><span class="chip warn">Disabled</span></Show>
             <Button size="sm" variant="outline" onClick={() => attempt(async () => replace(await api().updateWebhook(w.id, { enabled: !w.enabled })))}>
               {w.enabled ? "Disable" : "Enable"}
             </Button>
-            <Button size="sm" variant="destructive" onClick={() => remove(w)}>Remove</Button>
+            <Button size="sm" variant="outline" onClick={() => remove(w)}>Remove</Button>
           </div>
         </Row>
-      )}</For>
+      )}</SettingsList>
       <form class="row block" onSubmit={add}>
         <div>
           <label for="webhook-url">New webhook</label>
-          <div class="hint">Each event is sent as a signed JSON POST.</div>
         </div>
         <input type="url" id="webhook-url" required value={url()} placeholder="https://hooks.yourserver.com/aquamarine" onInput={(e) => setUrl(e.currentTarget.value)} />
         <div class="choices" role="group" aria-label="Events">

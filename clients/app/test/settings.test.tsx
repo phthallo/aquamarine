@@ -7,7 +7,7 @@ import { PREFERENCE_GROUPS } from "../src/preference_fields.js";
 import { PRESETS, exportTheme, snapshot } from "../src/theme";
 import { saveFile } from "../src/platform.js";
 import { render } from "solid-js/web";
-import { CalendarSources } from "../src/screens/settings/connections";
+import { CalendarSources, Connections } from "../src/screens/settings/connections";
 
 vi.mock("../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, saveFile: vi.fn(async () => true) }));
 
@@ -165,14 +165,18 @@ describe("settings", () => {
   });
 });
 
-describe("calendar sources", () => {
+describe("connections", () => {
+  const connection = { status: "connected", connected: true, team_name: null, last_synced_at: null, last_error: null, settings: {} };
+  const connections = () => [
+    { provider: "google_calendar", name: "Google Calendar", summary: "", configured: true, settings: [], connection },
+    { provider: "outlook_calendar", name: "Outlook Calendar", summary: "", configured: false, settings: [], connection: null },
+    { provider: "github", name: "GitHub", summary: "", configured: true, settings: [], connection }
+  ];
+  const connectionRequests = (server: ReturnType<typeof fakeServer>) =>
+    server.state.requests.filter((r) => r.path.startsWith("/settings/connections")).map((r) => `${r.method} ${r.path}`);
+
   it("lists the calendar providers and syncs a connected one, then re-reads the list and the calendar", async () => {
-    const connection = { status: "connected", connected: true, team_name: null, last_synced_at: null, last_error: null, settings: {} };
-    const server = fakeServer({ connections: [
-      { provider: "google_calendar", name: "Google Calendar", summary: "", configured: true, settings: [], connection },
-      { provider: "outlook_calendar", name: "Outlook Calendar", summary: "", configured: false, settings: [], connection: null },
-      { provider: "github", name: "GitHub", summary: "", configured: true, settings: [], connection }
-    ] });
+    const server = fakeServer({ connections: connections() });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     const el = document.body.appendChild(document.createElement("div"));
     const onSynced = vi.fn();
@@ -186,9 +190,23 @@ describe("calendar sources", () => {
 
     sync[0].click();
     await tick(); await tick();
-    expect(server.state.requests.filter((r) => r.path.startsWith("/settings/connections")).map((r) => `${r.method} ${r.path}`))
+    expect(connectionRequests(server))
       .toEqual(["GET /settings/connections", "POST /settings/connections/google_calendar/sync", "GET /settings/connections"]);
     expect(onSynced).toHaveBeenCalledOnce();
+    dispose();
+    el.remove();
+  });
+
+  it("re-reads the integrations list after Sync now", async () => {
+    const server = fakeServer({ connections: connections() });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    const el = document.body.appendChild(document.createElement("div"));
+    const dispose = render(() => <Connections store={store} />, el);
+    await tick();
+    [...el.querySelectorAll("button")].find((b) => b.textContent === "Sync now")!.click();
+    await tick(); await tick();
+    expect(connectionRequests(server))
+      .toEqual(["GET /settings/connections", "POST /settings/connections/google_calendar/sync", "GET /settings/connections"]);
     dispose();
     el.remove();
   });

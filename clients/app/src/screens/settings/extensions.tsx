@@ -81,7 +81,7 @@ export function Extensions(props: { store: Store; focus?: string }) {
   return (
     <div class="group" id="extensions">
       <h2>Extensions</h2>
-      <For each={states()} fallback={<Row label="None installed"><span /></Row>}>{(state) => (
+      <For each={states()} fallback={<div class="row empty">No extensions installed</div>}>{(state) => (
         <Row
           ref={(el) => { if (!revealed && state.id === props.focus) { revealed = true; reveal(el); } }}
           label={<>{state.manifest.name} {state.manifest.version}<Show when={state.official}> <Verified /></Show></>}
@@ -97,7 +97,7 @@ export function Extensions(props: { store: Store; focus?: string }) {
           </div>
         </Row>
       )}</For>
-      <For each={host()?.folderErrors() || []}>{(message) => <Row label="Folder skipped" hint={message}><span /></Row>}</For>
+      <For each={host()?.folderErrors() || []}>{(message) => <Row label="Folder skipped" hint={message} />}</For>
       <Show when={props.store.signedIn}><CollectionEncryption store={props.store} states={states()} /></Show>
       <Row label="Community index" hint={index.loading ? "Loading" : `${available().length} available at ${host()?.indexUrl || ""}`} block>
         <Show when={indexUrl() == null} fallback={
@@ -122,7 +122,7 @@ export function Extensions(props: { store: Store; focus?: string }) {
           </div>
         </Show>
       </Row>
-      <Show when={host()?.folder}>{(folder) => <Row label="Extensions folder" hint="Unpacked extensions here load on start."><span class="muted">{folder()}</span></Row>}</Show>
+      <Show when={host()?.folder}>{(folder) => <Row label="Extensions folder"><span class="muted">{folder()}</span></Row>}</Show>
     </div>
   );
 }

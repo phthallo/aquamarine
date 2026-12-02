@@ -1630,9 +1630,6 @@ span.ai-due { cursor: default; line-height: 22px; }
 .publish-panel .publish-slug input { font-family: var(--font-mono); font-size: 12px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
 
 /* Custom domains (settings) */
-.domain-status { font-size: 12px; color: var(--ink-2); white-space: nowrap; }
-.domain-status[data-status="verified"] { color: var(--ok); }
-.domain-status[data-status="failed"] { color: var(--danger); }
 .dns-records { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
 .dns-records th { text-align: left; font-weight: 500; color: var(--ink-2); padding: 4px 8px 4px 0; }
 .dns-records th:first-child { width: 56px; }
