@@ -1,11 +1,11 @@
 import { createMemo, createSignal, For, Show, onCleanup, onMount, type Component, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { ArrowLeft, ArrowRight, CalendarClock, ChartColumn, Check, GripVertical, LayoutGrid, ListOrdered, Maximize2, Minimize2, Pencil, Plus, RotateCcw, X } from "lucide-solid";
-import { mountScreen, useStore } from "../solid";
+import { mountScreen, useNow, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { CalendarEvent, Task, Today as Day } from "../types";
-import { fmtDate, fmtMinutes, fmtSecondsShort, fmtTime, isoDate, parseTime } from "../format";
+import { fmtDate, fmtDoneAround, fmtMinutes, fmtSecondsShort, fmtTime, isoDate, parseTime } from "../format";
 import { PendingTasks, pendingTasks } from "./ai_inline";
 import { TaskRow } from "./tasks";
 import { autoplanSheet } from "./autoplan";
@@ -323,12 +323,20 @@ function OverdueCard(props: CardProps) {
 }
 
 function RoutinesCard(props: CardProps) {
+  const store = useStore(props.store);
+  const now = useNow();
+  // A finish time from now only makes sense on today's date.
+  const when = (seconds?: number) => {
+    if (!seconds) return "";
+    const length = fmtSecondsShort(seconds);
+    return props.day.date === isoDate(new Date(now())) ? `${length} · ${fmtDoneAround(seconds, now(), store().timeFormat)}` : length;
+  };
   return (
     <For each={props.day.routines} fallback={<div class="empty">No routines today</div>}>{(r) => (
       <button class="routine-pill" onClick={() => props.nav.routine(r.id)} {...draggable({ type: "routine", routine_id: r.id }, r.name)}>
         <span class="icon">{r.icon || "◷"}</span>
         <span>{r.name}</span>
-        <span class="when">{r.predicted_seconds ? fmtSecondsShort(r.predicted_seconds) : ""}</span>
+        <span class="when">{when(r.predicted_seconds)}</span>
       </button>
     )}</For>
   );

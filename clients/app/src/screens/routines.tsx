@@ -1,6 +1,6 @@
 import { createSignal, createMemo, createEffect, onCleanup, For, Show } from "solid-js";
 import { render } from "solid-js/web";
-import { mountScreen, useStore } from "../solid";
+import { mountScreen, useNow, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { Routine, RoutineAttrs, RoutineStep, RoutineStepAttrs } from "../types";
@@ -11,7 +11,7 @@ import { OverflowMenu } from "~/ui/overflow-menu";
 import { ColorSwatches, Field, NEW_PAGE, PageLinkField, linkedPage } from "./shared_fields";
 import { attempt } from "../notify";
 import { draggable } from "../dnd";
-import { fmtClock, fmtSecondsShort, fmtTime } from "../format";
+import { fmtClock, fmtDoneAround, fmtSecondsShort, fmtTime } from "../format";
 import { confirm, unsavedGuard } from "./confirm";
 import { PROJECT_COLORS } from "./projects";
 
@@ -39,9 +39,11 @@ interface Run {
 
 export function Routines(props: { store: Store; nav: Pick<Nav, "routine"> }) {
   const store = useStore(props.store);
+  const now = useNow();
   const meta = (r: Routine) => [
     `${(r.steps || []).length} ${(r.steps || []).length === 1 ? "step" : "steps"}`,
-    r.predicted_seconds ? fmtSecondsShort(r.predicted_seconds) : ""
+    r.predicted_seconds ? fmtSecondsShort(r.predicted_seconds) : "",
+    r.predicted_seconds ? fmtDoneAround(r.predicted_seconds, now(), store().timeFormat) : ""
   ].filter(Boolean).join(" · ");
   return (
     <>
@@ -249,7 +251,8 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go" | "page" |
   const [checked, setChecked] = createSignal(false);
   const [now, setNow] = createSignal(Date.now());
   const [busy, setBusy] = createSignal(false);
-  let tick: ReturnType<typeof setInterval> | undefined;
+  // Before a run, the estimated finish moves with the clock.
+  let tick: ReturnType<typeof setInterval> | undefined = setInterval(() => setNow(Date.now()), 30_000);
   let disposed = false;
   onCleanup(() => { disposed = true; clearInterval(tick); });
 
@@ -338,7 +341,7 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go" | "page" |
               <div class="step-icon">{r().icon || "◷"}</div>
               <div class="step-name">{r().name}</div>
               <Show when={checked()}>
-                <Show when={r().predicted_seconds}><div class="pace">About {fmtSecondsShort(r().predicted_seconds!)}</div></Show>
+                <Show when={r().predicted_seconds}><div class="pace">About {fmtSecondsShort(r().predicted_seconds!)} · {fmtDoneAround(r().predicted_seconds!, now(), store().timeFormat)}</div></Show>
                 <div class="controls">
                   <Button size="lg" onClick={start} disabled={busy() || !(r().steps || []).length}>Start</Button>
                 </div>

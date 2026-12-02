@@ -36,6 +36,11 @@ export function fmtSecondsShort(seconds: number) {
   return rest === 0 ? `${h} h` : `${h} h ${rest} min`;
 }
 
+// When something that takes `seconds` finishes if it starts at `now`.
+export function fmtDoneAround(seconds: number, now: number, timeFormat?: string) {
+  return `done around ${fmtTime(new Date(now + seconds * 1000).toISOString(), timeFormat)}`;
+}
+
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
