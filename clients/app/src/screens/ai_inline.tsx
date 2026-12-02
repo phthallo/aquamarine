@@ -122,27 +122,38 @@ export function BulkStatus(props: { store: Store; bulkKey: string }) {
 }
 
 // Accept all and Skip all over the proposals shown in one place. Given
-// `nav`, the label goes to the changes, the next one on each click.
+// `nav`, the label goes to the changes, the next one on each click; a
+// change no screen shows opens the list of changes instead.
 export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiAction[]; label?: string; nav?: Pick<Nav, "go" | "task" | "page"> }) {
   const store = useStore(props.store);
   const running = () => !!store().ai.bulks.get(props.bulkKey)?.running;
   const failed = () => !!store().ai.bulks.get(props.bulkKey)?.failed.length;
-  const text = () => props.label || `${props.actions.length} proposed ${props.actions.length === 1 ? "change" : "changes"}`;
+  const [listed, setListed] = createSignal(false);
+  const text = () => props.label
+    || (props.actions.length === 1 ? `Proposed: ${props.actions[0].summary}` : `${props.actions.length} proposed changes`);
   let next = 0;
   const showNext = () => {
+    if (listed()) return setListed(false);
     const list = props.actions;
-    for (let tried = 0; tried < list.length; tried++) {
-      const action = list[next++ % list.length];
-      if (showChange(props.store, props.nav!, action)) return;
-    }
+    if (!showChange(props.store, props.nav!, list[next++ % list.length])) setListed(true);
   };
   return (
     <Show when={props.actions.length || running() || failed()}>
       <div class="ai-proposal-bar" role="group" aria-label="Proposed changes">
         <Show when={props.actions.length}>
           <Show when={props.nav} fallback={<span class="label" title={props.label}>{text()}</span>}>
-            <button type="button" class="label ai-link" title={props.actions.map((a) => a.summary).join("\n")} onClick={showNext}>{text()}</button>
+            <button type="button" class="label ai-link" title={props.actions.map((a) => a.summary).join("\n")} aria-expanded={listed() ? "true" : "false"} onClick={showNext}>{text()}</button>
           </Show>
+        </Show>
+        <Show when={listed() && props.actions.length}>
+          <ul class="ai-proposal-list">
+            <For each={props.actions}>{(action) => (
+              <li {...marks(action)}>
+                <span class="summary">{action.summary}</span>
+                <Decide store={props.store} action={action} icons />
+              </li>
+            )}</For>
+          </ul>
         </Show>
         <BulkStatus store={props.store} bulkKey={props.bulkKey} />
         <Show when={props.actions.length && !running() && !failed()}>
