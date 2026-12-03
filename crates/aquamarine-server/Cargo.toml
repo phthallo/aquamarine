@@ -17,6 +17,7 @@ chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
 comrak = { version = "=0.59.0", default-features = false }
 flate2 = "1.1.11"
 form_urlencoded = "1"
+futures-util = { version = "0.3.34", default-features = false }
 getrandom = "0.2.17"
 hmac = "0.12.1"
 lettre = { version = "0.11.24", default-features = false, features = ["builder", "smtp-transport", "rustls-tls"] }
