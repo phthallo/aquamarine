@@ -644,7 +644,7 @@
           "scope": [
             "publish:notes"
           ],
-          "description": "Adds `host`. It is checked straight away, every 10 minutes for a day, then hourly for a week."
+          "description": "Adds `host`. It is checked straight away, every 10 minutes for a day, then hourly for a week. A workspace can have at most 5 domains waiting for their TXT record."
         },
         {
           "verbs": [
