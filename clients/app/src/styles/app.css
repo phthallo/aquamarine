@@ -31,7 +31,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .gate h1:has(+ .stack) { margin-bottom: 20px; }
 /* Beside the band the step bar stays at the top of the column and the
    step's content is centred below it. */
-@media (min-width: 721px) {
+@media (min-width: 768px) {
   .gate:has(> .gate-band) .gate-main { align-items: stretch; padding: 0; border-left: 1px solid var(--line-strong); }
   .gate:has(> .gate-band) .card { display: flex; flex-direction: column; padding: 32px; }
   .gate:has(> .gate-band) .card > .onboarding { display: contents; }
@@ -43,7 +43,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 /* Leaving or going back, apart from the step's own action. */
 .gate-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-top: 24px; }
 .gate-foot > .row { margin-left: auto; align-items: center; }
-@media (max-width: 720px) {
+@media (max-width: 767.98px) {
   .gate:has(> .gate-band) { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .gate-band { height: 112px; align-items: end; }
   .gate-band > .app-preview { display: none; }
@@ -1618,7 +1618,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 .task.ai-pending .title { color: var(--ink); }
 .task.ai-pending .ai-decide { opacity: 0; }
 .task.ai-pending:is(:hover, :focus-within) .ai-decide { opacity: 1; }
-@media (hover: none), (max-width: 640px) { .task.ai-pending .ai-decide { opacity: 1; } }
+@media (hover: none), (max-width: 767.98px) { .task.ai-pending .ai-decide { opacity: 1; } }
 .check-btn.ai-ghost { border-style: dashed; pointer-events: none; }
 .block.ai-pending .ai-decide { position: absolute; right: 2px; top: 2px; }
 .col .block.ai-pending .ai-decide { opacity: 0; }
@@ -1654,7 +1654,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 .ai-bulk { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; font-size: var(--text-xs); color: var(--ink-3); overflow-wrap: anywhere; }
 .ai-hunk .ai-decide { margin: 0 4px; vertical-align: 1px; opacity: 0; font-family: var(--font-sans, inherit); }
 .ai-hunk:is(:hover, :focus-within) .ai-decide { opacity: 1; }
-@media (hover: none), (max-width: 640px) { .ai-hunk .ai-decide { opacity: 1; } }
+@media (hover: none), (max-width: 767.98px) { .ai-hunk .ai-decide { opacity: 1; } }
 .ai-hunk[data-choice="kept"] del, .ai-hunk[data-choice="skipped"] ins { display: none; }
 .ai-hunk[data-choice="kept"] ins { background: none; }
 .ai-hunk[data-choice="skipped"] del { color: inherit; text-decoration: none; background: none; }
@@ -1887,13 +1887,13 @@ span.ai-due { cursor: default; line-height: 22px; }
 .task-editor .linked-from { margin: 8px 0 0 36px; }
 .task-editor .te-actions { display: flex; align-items: center; gap: 4px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .task-editor .te-actions .end { margin-left: auto; font-size: var(--text-sm); }
-@media (min-width: 760px) {
+@media (min-width: 768px) {
   .task-editor .te-body { grid-template-columns: minmax(0, 1fr) 376px; gap: 20px; }
   /* Starts below the dialog's close button. */
   .task-editor .te-props { padding: 32px 0 0 16px; border-left: 1px solid var(--line); }
 }
 /* Phones get the whole screen. */
-@media (max-width: 639px) {
+@media (max-width: 767.98px) {
   .task-editor.sheet { top: 0; translate: -50% 0; width: 100%; height: 100dvh; max-height: 100dvh; padding: 16px 16px 12px; border-width: 0; }
   .task-editor form.te { height: 100%; max-height: none; }
 }
@@ -2007,7 +2007,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 .ext-aside { margin-left: auto; flex: none; font-size: var(--text-sm); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ext-tags { display: flex; gap: 4px; flex: none; margin-left: auto; }
 .ext-tags + .ext-aside { margin-left: 8px; }
-@media (max-width: 480px) { .ext-tags > :nth-child(n + 2) { display: none; } }
+[data-tile="compact"] .ext-tags > :nth-child(n + 2) { display: none; }
 .ext-tag-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
 .ext-tag-chips > .chip { border: 0; font: inherit; font-size: var(--text-sm); }
 .ext-rows > li > button.ext-person, .ext-rows > li > button.ext-item { align-items: center; min-width: 0; }
@@ -2090,16 +2090,16 @@ span.ai-due { cursor: default; line-height: 22px; }
 .ext-table tbody tr:hover { background: var(--state-hover); }
 
 .ext-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin: 0 0 16px; }
-.ext-stat { border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.ext-stat dt { font-size: var(--text-xs); color: var(--ink-3); }
-.ext-stat dd { margin: 0; font-size: var(--text-3xl); font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ext-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ext-stat dd { margin: 0; overflow-wrap: anywhere; }
 .ext-stat small { font-size: var(--text-xs); color: var(--ink-2); }
 
-.ext-progress { display: flex; align-items: center; gap: 10px; font-size: var(--text-sm); color: var(--ink-2); margin: 0 0 12px; }
-.ext-progress progress { flex: 1; min-width: 60px; height: 6px; appearance: none; border: 0; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
-.ext-progress progress::-webkit-progress-bar { background: var(--surface-2); border-radius: 999px; }
-.ext-progress progress::-webkit-progress-value { background: var(--accent); border-radius: 999px; }
-.ext-progress progress::-moz-progress-bar { background: var(--accent); border-radius: 999px; }
+/* The native bar, drawn like the kit's .meter. */
+.ext-progress { --meter-h: 6px; display: flex; align-items: center; gap: 10px; font-size: var(--text-sm); color: var(--ink-2); margin: 0 0 12px; }
+.ext-progress progress { flex: 1; min-width: 60px; height: var(--meter-h); appearance: none; border: 0; border-radius: calc(var(--meter-h) / 2); background: var(--surface-2); overflow: hidden; }
+.ext-progress progress::-webkit-progress-bar { background: var(--surface-2); }
+.ext-progress progress::-webkit-progress-value { background: var(--accent); }
+.ext-progress progress::-moz-progress-bar { background: var(--accent); }
 .ext-progress-value { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 .ext-checklist { list-style: none; margin: 0 0 12px; padding: 0; }

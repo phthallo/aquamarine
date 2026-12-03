@@ -291,7 +291,7 @@ const withoutNulls = (data) => Object.fromEntries(Object.entries(data).filter(([
 
 export function stats(items) {
   return html`<dl class="ext-stats">${(items || []).map((s) =>
-    html`<div class="ext-stat"><dt>${s.label}</dt><dd>${s.value}</dd>${s.hint ? html`<small>${s.hint}</small>` : ""}</div>`)}</dl>`;
+    html`<div class="stat ext-stat"><dt class="l">${s.label}</dt><dd class="v">${s.value}</dd>${s.hint ? html`<small>${s.hint}</small>` : ""}</div>`)}</dl>`;
 }
 
 export function progress(value, max = 100, { label = "", text } = {}) {
