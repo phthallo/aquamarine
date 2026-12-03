@@ -788,7 +788,7 @@ describe("pages tree", () => {
     screen.dispose!();
   });
 
-  it("renames a page with F2, and with a double click only when double-click opens a tab is off", async () => {
+  it("renames a page with F2, and with a double click only when double-click opens a tab is off, but never a locked one", async () => {
     const server = fakeServer({ pages: tree });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
@@ -808,6 +808,15 @@ describe("pages tree", () => {
     await store.updatePreferences({ double_click_new_tab: false });
     row().dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
     expect(editing()).not.toBeNull();
+    editing()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+
+    // A locked note's title can't be sealed without its body.
+    store.pages.set("n2", { ...store.pages.get("n2")!, locked: true });
+    store.changed();
+    await wait(0);
+    row().dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true, cancelable: true }));
+    row().dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+    expect(editing()).toBeNull();
     screen.dispose!();
   });
 

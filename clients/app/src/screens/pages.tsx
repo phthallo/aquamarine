@@ -430,7 +430,7 @@ function PageEditor(props: PageViewProps) {
         value={title()}
         placeholder="Untitled"
         spellcheck={true}
-        readOnly={mode() === "read"}
+        readOnly={mode() === "read" || !!page()?.locked}
         ref={(el) => {
           titleField = el;
           if (!props.id) queueMicrotask(() => el.focus());
