@@ -11,12 +11,13 @@ const Switch = SwitchPrimitive.Root
 type SwitchControlProps = SwitchPrimitive.SwitchControlProps & {
   class?: string | undefined
   children?: JSX.Element
+  size?: "sm" | "md"
 }
 
 const SwitchControl = <T extends ValidComponent = "input">(
   props: PolymorphicProps<T, SwitchControlProps>
 ) => {
-  const [local, others] = splitProps(props as SwitchControlProps, ["class", "children"])
+  const [local, others] = splitProps(props as SwitchControlProps, ["class", "children", "size"])
   return (
     <>
       <SwitchPrimitive.Input
@@ -27,9 +28,10 @@ const SwitchControl = <T extends ValidComponent = "input">(
       />
       <SwitchPrimitive.Control
         class={cn(
-          "inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent bg-input transition-[color,background-color,box-shadow] data-[disabled]:cursor-not-allowed data-[checked]:bg-primary data-[disabled]:opacity-50",
+          "group inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent bg-input transition-[color,background-color,box-shadow] data-[size=sm]:h-5 data-[size=sm]:w-9 data-[disabled]:cursor-not-allowed data-[checked]:bg-primary data-[disabled]:opacity-50",
           local.class
         )}
+        data-size={local.size ?? "md"}
         {...others}
       >
         {local.children}
@@ -47,7 +49,7 @@ const SwitchThumb = <T extends ValidComponent = "div">(
   return (
     <SwitchPrimitive.Thumb
       class={cn(
-        "pointer-events-none block size-5 translate-x-0 rounded-full bg-background shadow-sm ring-0 transition-transform data-[checked]:translate-x-5",
+        "pointer-events-none block size-5 translate-x-0 rounded-full bg-background shadow-sm ring-0 transition-transform data-[checked]:translate-x-5 group-data-[size=sm]:size-4 group-data-[size=sm]:data-[checked]:translate-x-4",
         local.class
       )}
       {...others}
