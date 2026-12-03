@@ -85,41 +85,41 @@
 }
 
 [data-theme="dark"] {
-  --bg: #0a1633;
-  --surface: #101c38;
-  --surface-2: #172440;
-  --line: #26345a;
-  --line-strong: #5f7192;
+  --bg: #15181f;
+  --surface: #1b1f27;
+  --surface-2: #232833;
+  --line: #323846;
+  --line-strong: #6e778a;
   --ink: #f4ede4;
-  --ink-2: #b3bdcb;
-  --ink-3: #97a4b8;
+  --ink-2: #b8bdc7;
+  --ink-3: #9ba1ad;
   --danger: #f08a90;
-  --danger-bg: #3a1f2e;
+  --danger-bg: #382427;
   --ok: #7ccf9c;
-  --ok-bg: #133433;
+  --ok-bg: #1b2f28;
   --warn: #e8b85a;
-  --warn-bg: #2e2a2a;
-  --shadow: 0 1px 2px rgba(2, 6, 18, 0.45), 0 6px 20px rgba(2, 6, 18, 0.4);
+  --warn-bg: #322a1d;
+  --shadow: 0 1px 2px rgba(4, 6, 10, 0.45), 0 6px 20px rgba(4, 6, 10, 0.4);
   color-scheme: dark;
 }
 
 @media (prefers-color-scheme: dark) {
   [data-theme="system"] {
-    --bg: #0a1633;
-    --surface: #101c38;
-    --surface-2: #172440;
-    --line: #26345a;
-    --line-strong: #5f7192;
+    --bg: #15181f;
+    --surface: #1b1f27;
+    --surface-2: #232833;
+    --line: #323846;
+    --line-strong: #6e778a;
     --ink: #f4ede4;
-    --ink-2: #b3bdcb;
-    --ink-3: #97a4b8;
+    --ink-2: #b8bdc7;
+    --ink-3: #9ba1ad;
     --danger: #f08a90;
-    --danger-bg: #3a1f2e;
+    --danger-bg: #382427;
     --ok: #7ccf9c;
-    --ok-bg: #133433;
+    --ok-bg: #1b2f28;
     --warn: #e8b85a;
-    --warn-bg: #2e2a2a;
-    --shadow: 0 1px 2px rgba(2, 6, 18, 0.45), 0 6px 20px rgba(2, 6, 18, 0.4);
+    --warn-bg: #322a1d;
+    --shadow: 0 1px 2px rgba(4, 6, 10, 0.45), 0 6px 20px rgba(4, 6, 10, 0.4);
     color-scheme: dark;
   }
 }
@@ -695,8 +695,8 @@ button.chip:hover { color: var(--ink); }
 .theme-preview label { flex-direction: column; align-items: stretch; height: 72px; justify-content: flex-end; }
 .theme-preview .sample { border-radius: 4px; height: 36px; border: 1px solid var(--line); }
 .theme-preview .sample.light { background: #fbf7f2; }
-.theme-preview .sample.dark { background: #0a1633; }
-.theme-preview .sample.system { background: linear-gradient(90deg, #fbf7f2 50%, #0a1633 50%); }
+.theme-preview .sample.dark { background: #15181f; }
+.theme-preview .sample.system { background: linear-gradient(90deg, #fbf7f2 50%, #15181f 50%); }
 
 /* Dialogs and palette */
 dialog { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); color: var(--ink); padding: 20px; width: min(520px, 92vw); box-shadow: var(--shadow); }
