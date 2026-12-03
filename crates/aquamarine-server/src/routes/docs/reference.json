@@ -217,7 +217,7 @@
           "scope": [
             "read:workspace"
           ],
-          "description": "The signed-in user, the current workspace with every preference, the user's workspaces, pending invitations to other workspaces, the change feed cursor and tag colours."
+          "description": "The signed-in user, the current workspace with every preference (the workspace's, and the user's own look, layout and click preferences), the user's workspaces, pending invitations to other workspaces, the change feed cursor and tag colours."
         },
         {
           "verbs": [
@@ -227,7 +227,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Writes any of the workspace preferences under `preferences` and answers the same shape as `GET /me`."
+          "description": "Writes any of the preferences under `preferences`: look, layout and click ones for the signed-in member only, the rest for the workspace. Answers the same shape as `GET /me`."
         }
       ]
     },
@@ -743,7 +743,7 @@
           "scope": [
             "write:routines"
           ],
-          "description": "Creates a routine from `name`, `icon`, `color`, `finish_by`, `halfway_cue`, `sound`, `days` and `steps_attributes`."
+          "description": "Creates a routine from `name`, `icon`, `color`, `finish_by`, `days` and `steps_attributes`."
         },
         {
           "verbs": [
@@ -1716,6 +1716,16 @@
             "write:settings"
           ],
           "description": "Removes a member. Admins only. The owner cannot be removed."
+        },
+        {
+          "verbs": [
+            "PATCH"
+          ],
+          "path": "/settings/members/:id",
+          "scope": [
+            "write:settings"
+          ],
+          "description": "Sets a member's `role` to `admin` or `member` and answers the member list. The owner only; the owner's own role cannot be changed."
         }
       ]
     },

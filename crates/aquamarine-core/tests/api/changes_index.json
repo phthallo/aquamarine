@@ -1364,8 +1364,6 @@
             "thursday",
             "friday"
           ],
-          "halfway_cue": true,
-          "sound": false,
           "position": 0,
           "archived_at": null,
           "updated_at": "2026-11-12T00:00:00.000Z",
@@ -1457,8 +1455,6 @@
             "thursday",
             "friday"
           ],
-          "halfway_cue": true,
-          "sound": false,
           "position": 0,
           "archived_at": null,
           "updated_at": "2026-11-12T00:00:00.000Z",

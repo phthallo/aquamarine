@@ -43,7 +43,7 @@ export function fakeServer(options = {}) {
   };
   const me = {
     user: { id: "u1", name: "Ada", ai_enabled: false },
-    account: { id: options.accountId || "a1", name: "Personal", onboarded: options.onboarded ?? true, preferences: { theme: "system", time_format: "24h", ...(options.preferences || {}) } },
+    account: { id: options.accountId || "a1", name: "Personal", onboarded: options.onboarded ?? true, role: options.role || "owner", preferences: { theme: "system", time_format: "24h", ...(options.preferences || {}) } },
     accounts: [{ id: "a1", name: "Personal" }],
     tag_colors: options.tagColors || {},
     cursor: state.cursor
@@ -146,9 +146,25 @@ export function fakeServer(options = {}) {
       }
     }
     if (path === "/settings/members") return json({ members: state.members, invitations: state.invitations });
+    const membership = path.match(/^\/settings\/members\/([^/]+)$/);
+    if (membership && method === "PATCH") {
+      const record = state.members.find((m) => m.id === membership[1]);
+      if (!record) return json({ error: "not found" }, 404);
+      record.role = body.role;
+      return json({ members: state.members, invitations: state.invitations });
+    }
     if (path === "/settings/invitations" && method === "POST") {
       state.invitations.push({ id: `i${state.invitations.length + 1}`, email_address: body.email_address, created_at: new Date().toISOString() });
       return json({ members: state.members, invitations: state.invitations }, 201);
+    }
+    if (path === "/settings/passkeys/options" && method === "POST") {
+      return json({ challenge: "AQID", challenge_token: "signed", rp: { name: "Aquamarine", id: "s" }, user: { id: "ab12", name: "ada@example.com", displayName: "Ada" }, pubKeyCredParams: [{ type: "public-key", alg: -7 }], excludeCredentials: [{ type: "public-key", id: "BAUG" }] });
+    }
+    if (path === "/settings/passkeys" && method === "POST") {
+      if (body.challenge_token !== "signed") return json({ error: "The registration request expired. Start again." }, 422);
+      const passkey = { id: `pk${state.passkeys.length + 1}`, name: body.name || "Passkey", created_at: new Date().toISOString(), credential: body.credential };
+      state.passkeys.push(passkey);
+      return json(passkey, 201);
     }
     if (path === "/settings/passkeys") return json(state.passkeys);
     if (path === "/today") return json({ date: today, scheduled: [], due: [], overdue: [], events: [], routines: [], inbox_count: state.tasks.filter((t) => t.status === "inbox").length, next_task: null });

@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use super::require_manager;
+use super::{ADMIN, OWNER, ROLES, require_manager};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
 use crate::queue::{self, Job};
@@ -38,14 +38,13 @@ impl Controller for InvitationsController {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/settings/members", get(index))
-        .route("/settings/members/{id}", delete(destroy_member))
+        .route(
+            "/settings/members/{id}",
+            delete(destroy_member).patch(update_member),
+        )
         .route("/settings/invitations", post(invite))
         .route("/settings/invitations/{id}", delete(destroy_invitation))
 }
-
-/// `Membership` roles by their stored number.
-const ROLES: &[&str] = &["member", "admin", "owner"];
-const OWNER: i32 = 2;
 
 /// `URI::MailTo::EMAIL_REGEXP`.
 static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
@@ -193,6 +192,59 @@ async fn destroy_member(
         .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// `PATCH /settings/members/:id`: the owner makes a member an admin or an
+/// admin a member. Answers the member and invitation list.
+async fn update_member(
+    ctx: Ctx<MembersController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    let account = ctx.account.id;
+    let mut tx = state.pool.begin().await?;
+    if super::role(&mut tx, ctx.user.id, account).await? != Some(OWNER) {
+        return Err(ApiError::forbidden(
+            "Only the workspace owner can change roles.",
+        ));
+    }
+    let id = Uuid::parse_str(&id).map_err(|_| ApiError::not_found())?;
+    let current: i32 = sqlx::query_scalar(
+        "SELECT role FROM memberships WHERE account_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(account)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    if current == OWNER {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "The owner's role cannot be changed.",
+        ));
+    }
+    let role = match params.get("role").and_then(Value::as_str) {
+        Some("admin") => ADMIN,
+        Some("member") => 0,
+        _ => {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Role must be admin or member.",
+            ));
+        }
+    };
+    if role != current {
+        sqlx::query("UPDATE memberships SET role = $2, updated_at = $3 WHERE id = $1")
+            .bind(id)
+            .bind(role)
+            .bind(time::now())
+            .execute(&mut *tx)
+            .await?;
+    }
+    let out = payload(&mut tx, &ctx).await?;
+    tx.commit().await?;
+    Ok(Json(out))
 }
 
 /// `POST /settings/invitations`: every address that is not a member yet

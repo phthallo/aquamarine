@@ -15,10 +15,12 @@ pub const CASES: &[Case] = &[
     case("settings/members-and-invitations", members),
     case("settings/members-managed-by-admins-only", members_managers),
     case("settings/members-owner-stays", members_owner),
+    case("settings/members-roles-set-by-the-owner", members_roles),
     case(
         "settings/workspace-settings-managed-by-admins-only",
         settings_managers,
     ),
+    case("settings/preferences-per-member", preferences_per_member),
     case(
         "settings/scoped-tokens-cannot-manage-devices",
         settings_scoped_devices,
@@ -463,7 +465,7 @@ fn members_managers(env: &Env) -> Outcome {
 
 fn settings_managers(env: &Env) -> Outcome {
     let ws = env.workspace()?;
-    let (_, ana, _, ana_token) = env.identity("ana", Some("Ana"))?;
+    let (ana_identity, ana, _, ana_token) = env.identity("ana", Some("Ana"))?;
     env.member(ws.account_id, ana.expect("a user"), 0)?;
     let account = ws.account();
     let as_ana = |method: &str, path: &str, body: Value| {
@@ -476,7 +478,7 @@ fn settings_managers(env: &Env) -> Outcome {
         )
     };
     let hook = json!({ "url": "https://hooks.example.test/x", "events": ["task.created"] });
-    as_ana("POST", "/settings/webhooks", hook)?.refused(403, ADMINS_ONLY)?;
+    as_ana("POST", "/settings/webhooks", hook.clone())?.refused(403, ADMINS_ONLY)?;
     as_ana(
         "PATCH",
         "/settings/ask",
@@ -491,16 +493,114 @@ fn settings_managers(env: &Env) -> Outcome {
         json!({ "provider": "slack" }),
     )?
     .refused(403, ADMINS_ONLY)?;
-    let theme = json!({ "look": { "theme": "dark" }, "tokens": {}, "css": "body{}", "style": "" });
-    let prefs = json!({ "preferences": { "custom_css": "body{}", "theme": "dark", "themes": { "Mine": theme } } });
-    as_ana("PATCH", "/me", prefs)?.status(200)?;
+    let workday = json!({ "preferences": { "timezone": "Europe/London", "theme": "dark" } });
+    as_ana("PATCH", "/me", workday)?.refused(403, ADMINS_ONLY)?;
+    let step = json!({ "step": "workday", "preferences": { "work_start": "07:00" } });
+    as_ana("PATCH", "/onboarding", step)?.refused(403, ADMINS_ONLY)?;
+    // Sending a workspace preference unchanged is not a change.
+    as_ana(
+        "PATCH",
+        "/me",
+        json!({ "preferences": { "timezone": "UTC" } }),
+    )?
+    .status(200)?;
+    // A token acts as its user, so Ana's scoped token has her role.
+    let scoped = env.session(
+        ana_identity,
+        Some(&["write:settings", "read:settings"]),
+        Some(ws.account_id),
+    )?;
+    env.call(
+        "POST",
+        "/settings/webhooks",
+        Some(&scoped),
+        Some(&account),
+        Body::Json(&hook),
+    )?
+    .refused(403, ADMINS_ONLY)?;
     let me = ws.get("/me")?;
-    me.same("/account/preferences/custom_css", json!(""))?;
-    me.same("/account/preferences/theme", json!("dark"))?;
-    me.same("/account/preferences/themes/Mine/look/theme", json!("dark"))?;
-    me.same("/account/preferences/themes/Mine/css", json!(""))?;
+    me.same("/account/preferences/timezone", json!("UTC"))?;
+    me.same("/account/preferences/work_start", json!("09:00"))?;
     ws.get("/settings/webhooks")?.same("", json!([]))?;
     ws.get("/extensions")?.same("", json!([]))
+}
+
+/// Only the owner gives or takes the admin role.
+fn members_roles(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (_, ana, _, ana_token) = env.identity("ana", Some("Ana"))?;
+    let ana_membership = env.member(ws.account_id, ana.expect("a user"), 0)?;
+    let account = ws.account();
+    let as_ana = |method: &str, path: &str, body: Value| {
+        env.call(
+            method,
+            path,
+            Some(&ana_token),
+            Some(&account),
+            Body::Json(&body),
+        )
+    };
+    let path = format!("/settings/members/{ana_membership}");
+    let owners_only = "Only the workspace owner can change roles.";
+    as_ana("PATCH", &path, json!({ "role": "admin" }))?.refused(403, owners_only)?;
+    ws.patch(&path, json!({ "role": "owner" }))?
+        .refused(422, "Role must be admin or member.")?;
+    let made = ws.patch(&path, json!({ "role": "admin" }))?;
+    made.status(200)?;
+    let roles = made.pluck("/members", "role");
+    if roles != vec![json!("owner"), json!("admin")] {
+        return Err(format!("roles: {roles:?}"));
+    }
+    env.call("GET", "/me", Some(&ana_token), Some(&account), Body::None)?
+        .same("/account/role", json!("admin"))?;
+    let hook = json!({ "url": "https://hooks.example.com/aq", "events": ["task.created"] });
+    as_ana("POST", "/settings/webhooks", hook)?.status(201)?;
+    as_ana("PATCH", &path, json!({ "role": "member" }))?.refused(403, owners_only)?;
+    let owner = ws.get("/settings/members")?;
+    let owner_id = owner
+        .at("/members/0/id")
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    ws.patch(
+        &format!("/settings/members/{owner_id}"),
+        json!({ "role": "member" }),
+    )?
+    .refused(422, "The owner's role cannot be changed.")?;
+    ws.patch(&path, json!({ "role": "member" }))?.status(200)?;
+    env.call("GET", "/me", Some(&ana_token), Some(&account), Body::None)?
+        .same("/account/role", json!("member"))
+}
+
+/// Look, layout and click preferences are each member's own; workday ones
+/// are the workspace's.
+fn preferences_per_member(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (_, ana, _, ana_token) = env.identity("ana", Some("Ana"))?;
+    env.member(ws.account_id, ana.expect("a user"), 0)?;
+    let account = ws.account();
+    let as_ana = |body: Body| env.call("PATCH", "/me", Some(&ana_token), Some(&account), body);
+    let theme = json!({ "look": { "theme": "dark" }, "tokens": {}, "css": "body{}", "style": "" });
+    let prefs = json!({ "preferences": { "custom_css": "body{}", "theme": "dark",
+        "double_click_ms": 400, "layout": { "panes": [["tasks"]] }, "themes": { "Mine": theme } } });
+    let mine = as_ana(Body::Json(&prefs))?;
+    mine.same("/account/preferences/custom_css", json!("body{}"))?;
+    mine.same("/account/preferences/themes/Mine/css", json!("body{}"))?;
+    let owner = ws.get("/me")?;
+    owner.same("/account/preferences/custom_css", json!(""))?;
+    owner.same("/account/preferences/theme", json!("system"))?;
+    owner.same("/account/preferences/double_click_ms", json!(225))?;
+    owner.same("/account/preferences/layout", json!({}))?;
+    owner.same("/account/preferences/themes", json!({}))?;
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "work_start": "08:00", "font": "mono" } }),
+    )?
+    .status(200)?;
+    let ana_me = env.call("GET", "/me", Some(&ana_token), Some(&account), Body::None)?;
+    ana_me.same("/account/preferences/work_start", json!("08:00"))?;
+    ana_me.same("/account/preferences/font", json!("sans"))?;
+    ana_me.same("/account/preferences/theme", json!("dark"))
 }
 
 fn settings_scoped_devices(env: &Env) -> Outcome {

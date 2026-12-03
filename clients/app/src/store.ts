@@ -250,6 +250,9 @@ export class Store extends EventTarget {
   get focusMinutes() { return Number(this.pref("focus_minutes")) || FOCUS_MINUTES; }
   clock(at: string | null | undefined) { return fmtTime(at, this.timeFormat, this.timezone); }
   get workspaceName() { return this.me?.account?.name || ""; }
+  // The owner and admins manage workspace settings; the server refuses
+  // everyone else.
+  get manager() { return ["owner", "admin"].includes(this.me?.account?.role || ""); }
   get userName() { return this.me?.user?.name || ""; }
   // Writes not yet taken by the server.
   get pending() { return this.outbox.length; }
@@ -1666,7 +1669,7 @@ export class Store extends EventTarget {
 
   async createRoutine(attrs: RoutineAttrs) {
     const routine: Routine = {
-      color: "blue", days: [], halfway_cue: true, sound: true, archived_at: null, position: this.routines.size,
+      color: "blue", days: [], archived_at: null, position: this.routines.size,
       ...localRoutine(attrs, []), id: localId(), updated_at: new Date().toISOString()
     } as Routine;
     this.routines.set(routine.id, routine);

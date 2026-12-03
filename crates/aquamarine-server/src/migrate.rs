@@ -73,6 +73,14 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/20261127110000_add_created_by_to_tasks.sql"),
     ),
     (
+        "20261203100000",
+        include_str!("../migrations/20261203100000_drop_halfway_cue_and_sound_from_routines.sql"),
+    ),
+    (
+        "20261203110000",
+        include_str!("../migrations/20261203110000_add_preferences_to_memberships.sql"),
+    ),
+    (
         "20261203120000",
         include_str!("../migrations/20261203120000_add_repeat_from_completion_to_tasks.sql"),
     ),

@@ -245,8 +245,6 @@ export interface Routine {
   // "HH:MM" or null.
   finish_by?: string | null;
   days?: string[];
-  halfway_cue?: boolean;
-  sound?: boolean;
   position?: number;
   steps?: RoutineStep[];
   predicted_seconds?: number;
@@ -262,8 +260,6 @@ export interface RoutineAttrs {
   color?: string | null;
   finish_by?: string | null;
   days?: string[];
-  halfway_cue?: boolean;
-  sound?: boolean;
   steps_attributes?: RoutineStepAttrs[];
   [key: string]: unknown;
 }
@@ -337,6 +333,8 @@ export interface Account {
   name: string;
   // Only on the workspace `me` describes; false until onboarding finished.
   onboarded?: boolean;
+  // Only on the workspace `me` describes: the signed-in user's role there.
+  role?: Member["role"];
   preferences?: Record<string, unknown>;
 }
 

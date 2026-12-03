@@ -63,26 +63,40 @@ pub async fn not_found() -> ApiError {
     ApiError::not_found()
 }
 
-/// `Membership#manager?`: an admin or the owner.
-pub(crate) async fn is_manager<C>(conn: &mut PgConnection, ctx: &Ctx<C>) -> Result<bool, ApiError> {
-    let role: Option<i32> =
+/// `Membership` roles by their stored number.
+pub(crate) const ROLES: &[&str] = &["member", "admin", "owner"];
+pub(crate) const ADMIN: i32 = 1;
+pub(crate) const OWNER: i32 = 2;
+
+/// `user`'s stored role in `account`, if a member.
+pub(crate) async fn role(
+    conn: &mut PgConnection,
+    user: uuid::Uuid,
+    account: uuid::Uuid,
+) -> Result<Option<i32>, ApiError> {
+    Ok(
         sqlx::query_scalar("SELECT role FROM memberships WHERE user_id = $1 AND account_id = $2")
-            .bind(ctx.user.id)
-            .bind(ctx.account.id)
+            .bind(user)
+            .bind(account)
             .fetch_optional(&mut *conn)
-            .await?;
-    Ok(matches!(role, Some(1 | 2)))
+            .await?,
+    )
 }
 
-/// `BaseController#require_manager`, for workspace-wide settings.
+/// The refusal for a member who is neither an admin nor the owner.
+pub(crate) fn managers_only() -> ApiError {
+    ApiError::forbidden("Only workspace admins can do that.")
+}
+
+/// `BaseController#require_manager`, for workspace-wide settings. A token
+/// acts as its user, so the user's role decides.
 pub(crate) async fn require_manager<C>(
     conn: &mut PgConnection,
     ctx: &Ctx<C>,
 ) -> Result<(), ApiError> {
-    if is_manager(conn, ctx).await? {
-        Ok(())
-    } else {
-        Err(ApiError::forbidden("Only workspace admins can do that."))
+    match role(conn, ctx.user.id, ctx.account.id).await? {
+        Some(ADMIN | OWNER) => Ok(()),
+        _ => Err(managers_only()),
     }
 }
 
@@ -112,29 +126,9 @@ pub async fn update_me(
     params: Params,
 ) -> Result<Json<Me>, ApiError> {
     let account = ctx.account.id;
-    let mut raw = onboarding::preference_params(&params);
+    let raw = onboarding::preference_params(&params);
     let mut tx = state.pool.begin().await?;
-    // Custom CSS styles every member's app, so only an admin sets it.
-    let manager = is_manager(&mut tx, &ctx).await?;
-    if !manager {
-        raw.remove("custom_css");
-        raw.remove("custom_css_in_extensions");
-    }
-    let before = onboarding::load(&mut tx, account).await?;
-    // A saved theme carries custom CSS that applying it would set, so one a
-    // member saves keeps the CSS already stored under its name, or none.
-    if let (false, Some(Value::Object(themes))) = (manager, raw.get_mut("themes")) {
-        let kept = preferences::get(&before.preferences, "themes");
-        for (name, theme) in themes.iter_mut() {
-            if let Some(theme) = theme.as_object_mut() {
-                let css = kept.get(name).and_then(|t| t.get("css")).cloned();
-                theme.insert(
-                    "css".into(),
-                    css.unwrap_or_else(|| Value::String(String::new())),
-                );
-            }
-        }
-    }
+    let before = onboarding::load(&mut tx, account, ctx.user.id).await?;
     let mut after = before.clone();
     for (key, shape) in preferences::shapes() {
         let Some(value) = raw.get(key) else { continue };
@@ -214,6 +208,11 @@ async fn me_payload(
             tag_colors.insert(row.try_get("name")?, Value::String(row.try_get("color")?));
         }
     }
+    let role = role(conn, ctx.user.id, ctx.account.id)
+        .await?
+        .and_then(|r| usize::try_from(r).ok())
+        .and_then(|r| ROLES.get(r))
+        .unwrap_or(&"member");
     Ok(Me {
         user: User {
             id: ctx.user.id.to_string(),
@@ -225,6 +224,7 @@ async fn me_payload(
             id: ctx.account.id.to_string(),
             name: ctx.account.name,
             onboarded: ctx.account.onboarded_at.is_some(),
+            role: role.to_string(),
             preferences: preferences::all(prefs),
         },
         accounts,

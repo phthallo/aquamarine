@@ -8,7 +8,7 @@ import { removeItem, Row, SettingsList, useLoad } from "./row";
 const ROLES = { owner: "Owner", admin: "Admin", member: "Member" } as const;
 
 // Who is in the workspace and who is invited. Admins and the owner invite
-// and remove.
+// and remove; only the owner sets roles.
 export function Members(props: { store: Store }) {
   const { value: loaded, setValue: setList, error, load } = useLoad(() => props.store.api.members());
   const [email, setEmail] = createSignal("");
@@ -17,6 +17,12 @@ export function Members(props: { store: Store }) {
 
   const me = () => list().members.find((m) => m.you);
   const manager = () => ["admin", "owner"].includes(me()?.role || "");
+  const owner = () => me()?.role === "owner";
+
+  async function setRole(m: Member, select: HTMLSelectElement) {
+    const role = select.value as "admin" | "member";
+    if (!(await attempt(async () => setList(await api().setMemberRole(m.id, role))))) select.value = m.role;
+  }
 
   async function invite(e: SubmitEvent) {
     e.preventDefault();
@@ -36,7 +42,12 @@ export function Members(props: { store: Store }) {
       <SettingsList items={loaded()?.members} error={error()} retry={load} empty="No members">{(m) => (
         <Row label={m.you ? `${m.name} (you)` : m.name} hint={m.email_address}>
           <div class="row">
-            <span class="chip">{ROLES[m.role] || m.role}</span>
+            <Show when={owner() && m.role !== "owner"} fallback={<span class="chip">{ROLES[m.role] || m.role}</span>}>
+              <select aria-label={`Role of ${m.name}`} value={m.role} onChange={(e) => setRole(m, e.currentTarget)}>
+                <option value="member">{ROLES.member}</option>
+                <option value="admin">{ROLES.admin}</option>
+              </select>
+            </Show>
             <Show when={manager() && m.role !== "owner" && !m.you}>
               <Button size="sm" variant="outline" onClick={() => remove(m)}>Remove</Button>
             </Show>

@@ -40,7 +40,9 @@ export function ZoneNotice(props: { store: Store }) {
           This device is on {zoneCity(z().d)} time.
         </span>
         <span class="tl-actions">
-          <Button variant="outline" size="sm" onClick={() => void use(z().d)}>Use {zoneCity(z().d)}</Button>
+          <Show when={store().manager}>
+            <Button variant="outline" size="sm" onClick={() => void use(z().d)}>Use {zoneCity(z().d)}</Button>
+          </Show>
           <Button variant="ghost" size="sm" onClick={() => keep(z().w, z().d)}>Keep {zoneCity(z().w)}</Button>
         </span>
       </div>

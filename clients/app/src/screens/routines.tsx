@@ -138,8 +138,6 @@ function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => 
   const [icon, setIcon] = createSignal(r?.icon || "");
   const [color, setColor] = createSignal(r?.color || "blue");
   const [days, setDays] = createSignal<string[]>(r?.days || DAYS.slice(0, 5));
-  const [halfwayCue, setHalfwayCue] = createSignal(r?.halfway_cue ?? true);
-  const [sound, setSound] = createSignal(r?.sound ?? true);
   const [steps, setSteps] = createSignal<StepDraft[]>(r ? (r.steps || []).map(draftStep) : [draftStep(), draftStep(), draftStep()]);
   const removed: string[] = [];
 
@@ -163,8 +161,7 @@ function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => 
       id: s.id, name: s.name.trim(), icon: s.icon.trim() || null, estimated_seconds: Math.round((Number(s.minutes) || 5) * 60), optional: s.optional, position, page_id: s.pageId || null
     }));
     for (const id of removed) steps_attributes.push({ id, _destroy: true });
-    // finish_by is retired; saving clears any old value so its reminder stops.
-    return { name: name().trim(), icon: icon().trim() || null, color: color(), finish_by: null, days: days(), halfway_cue: halfwayCue(), sound: sound(), steps_attributes };
+    return { name: name().trim(), icon: icon().trim() || null, color: color(), days: days(), steps_attributes };
   }
 
   async function save(e: SubmitEvent) {
@@ -207,10 +204,6 @@ function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => 
               <label><input type="checkbox" checked={days().includes(day)} onChange={() => toggleDay(day)} />{day[0].toUpperCase() + day.slice(1, 3)}</label>
             )}</For>
           </div>
-        </div>
-        <div class="row">
-          <label class="check"><input type="checkbox" checked={halfwayCue()} onChange={(e) => setHalfwayCue(e.currentTarget.checked)} />Halfway cue</label>
-          <label class="check"><input type="checkbox" checked={sound()} onChange={(e) => setSound(e.currentTarget.checked)} />Sound</label>
         </div>
 
         <h2>Steps</h2>

@@ -4,7 +4,7 @@
 
 The "Theme" tab in Settings changes how the whole app looks: a preset (a colour palette or a full style), overrides for individual colours and the corner radius, custom CSS, and saved themes that can be applied, exported and imported. Every change is applied on this device as soon as it is made and saved to the workspace in the background, so the app itself is the preview. There is no Save button for the live theme.
 
-The theme is a workspace preference: every member sees the same one ([preferences](preferences.md)). Settings and its tabs are described in [preferences](preferences.md). Font, density and panels are on the "Appearance" tab and are not part of a preset.
+The theme, saved themes and custom CSS are each member's own preferences: a member's choice changes only their app ([preferences](preferences.md)). A page a member publishes takes that member's look and custom CSS. Settings and its tabs are described in [preferences](preferences.md). Font, density and panels are on the "Appearance" tab and are not part of a preset.
 
 The tab has four parts: "Preset", "Colours and shape", "Saved themes" (with a row for each saved theme), and a sample card ("Page title", "Muted text and a link", "Button", "Raised surface") that shows the colours.
 
@@ -106,13 +106,13 @@ After any of these the user is left on the Theme tab or the screen they chose, w
 
 ## Interactions with other systems
 
-**Permissions.** Every member can change the workspace's theme. Tokens need `write:settings`.
+**Permissions.** Every member can change their own theme. Tokens need `write:settings`.
 
 **Encryption.** No interaction. The theme is stored readable.
 
 **Offline and sync.** Theme changes apply on this device at once and are queued like any preference. A theme changed on another device is picked up at the next sync and applied without reloading.
 
-**Other devices and members.** All members see the same theme. The last write wins.
+**Other devices and members.** All of a member's devices show the same theme; other members keep their own. The last write wins.
 
 **History and undo.** No undo. A saved theme is the only way to return to an earlier look; "Apply" restores it.
 
@@ -138,7 +138,6 @@ After any of these the user is left on the Theme tab or the screen they chose, w
 - **Rejected values.** A value with characters outside the allowed set (anything that could escape the colour) is dropped, so the field goes back to empty after the next read.
 - **Import twice.** Importing a file whose name is already saved replaces the saved theme.
 - **Saved name collision.** "Save current" with an existing name overwrites it silently.
-- **Saved theme CSS and roles.** A member who is not a manager cannot save custom CSS inside a saved theme: the server keeps the CSS already stored under that theme name, or stores none.
 - **Big CSS.** The server limits the size of custom CSS and the number of saved themes; a write over the limit is refused and the theme goes back.
 - **Blank "Radius".** Clears the override and the theme's own radius applies.
 

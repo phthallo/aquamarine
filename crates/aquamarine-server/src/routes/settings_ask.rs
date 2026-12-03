@@ -80,7 +80,8 @@ async fn update(
     if params.get("clear_key").and_then(params::boolean) == Some(true) {
         key = None;
     }
-    let mut stored = match &ctx.account.preferences {
+    let (workspace, _) = preferences::split(&ctx.account.preferences);
+    let mut stored = match &workspace {
         Value::Object(map) => map.clone(),
         _ => Map::new(),
     };
@@ -110,7 +111,7 @@ async fn update(
         return Err(params::invalid(&errors));
     }
     let key_changed = key != before;
-    if stored != ctx.account.preferences || key_changed {
+    if stored != workspace || key_changed {
         let encrypted = match &key {
             Some(key) if key_changed => Some(encryption::encrypt(key)?),
             _ => None,

@@ -14,7 +14,6 @@
       "friday"
     ],
     "finish_by": "08:30",
-    "halfway_cue": true,
     "steps_attributes": [
       {
         "name": "Stretch",
@@ -40,8 +39,6 @@
       "thursday",
       "friday"
     ],
-    "halfway_cue": true,
-    "sound": true,
     "position": 0,
     "archived_at": null,
     "updated_at": "2026-11-12T00:00:00.000Z",

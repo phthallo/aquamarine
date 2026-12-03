@@ -85,7 +85,7 @@ const STEP_KEYS: &[&str] = &[
 ];
 
 pub(crate) const COLUMNS: &str =
-    "id, name, icon, color, finish_by, days, position, halfway_cue, sound, archived_at, updated_at";
+    "id, name, icon, color, finish_by, days, position, archived_at, updated_at";
 
 const STEP_COLUMNS: &str =
     "id, routine_id, name, icon, estimated_seconds, optional, position, page_id";
@@ -105,8 +105,6 @@ pub(crate) struct Routine {
     finish_by: Option<NaiveTime>,
     days: Vec<Option<String>>,
     position: i32,
-    halfway_cue: bool,
-    sound: bool,
     archived_at: Option<NaiveDateTime>,
     updated_at: NaiveDateTime,
 }
@@ -121,8 +119,6 @@ impl Routine {
             finish_by: row.try_get("finish_by")?,
             days: row.try_get("days")?,
             position: row.try_get("position")?,
-            halfway_cue: row.try_get("halfway_cue")?,
-            sound: row.try_get("sound")?,
             archived_at: row.try_get("archived_at")?,
             updated_at: row.try_get("updated_at")?,
         })
@@ -146,8 +142,6 @@ impl Routine {
                 .iter()
                 .map(|d| d.clone().unwrap_or_default())
                 .collect(),
-            halfway_cue: self.halfway_cue,
-            sound: self.sound,
             position: self.position.into(),
             archived_at: self.archived_at.map(|at| time::json(at, zone)),
             updated_at: time::json(self.updated_at, zone),
@@ -199,12 +193,6 @@ impl Routine {
         if let Some(value) = params.scalar("finish_by") {
             self.finish_by =
                 clock(value).map(|t| time::local(zone, finish_by_date().and_time(t)).time());
-        }
-        if let Some(value) = params.scalar("halfway_cue") {
-            self.halfway_cue = preferences::boolean(value);
-        }
-        if let Some(value) = params.scalar("sound") {
-            self.sound = preferences::boolean(value);
         }
         if let Some(days) = params.list("days") {
             self.days = days.iter().map(params::string).collect();
@@ -524,8 +512,8 @@ async fn save(
         None => {
             let id: Uuid = sqlx::query_scalar(
                 "INSERT INTO routines (account_id, name, icon, color, finish_by, days, position, \
-                 halfway_cue, sound, created_at, updated_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10) RETURNING id",
+                 created_at, updated_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8) RETURNING id",
             )
             .bind(account_id)
             .bind(&routine.name)
@@ -534,8 +522,6 @@ async fn save(
             .bind(routine.finish_by)
             .bind(&routine.days)
             .bind(routine.position)
-            .bind(routine.halfway_cue)
-            .bind(routine.sound)
             .bind(stamp)
             .fetch_one(&mut *conn)
             .await?;
@@ -547,7 +533,7 @@ async fn save(
             if !routine.same(before) {
                 sqlx::query(
                     "UPDATE routines SET name = $2, icon = $3, color = $4, finish_by = $5, days = $6, \
-                     position = $7, halfway_cue = $8, sound = $9, archived_at = $10, updated_at = $11 \
+                     position = $7, archived_at = $8, updated_at = $9 \
                      WHERE id = $1",
                 )
                 .bind(routine.id)
@@ -557,8 +543,6 @@ async fn save(
                 .bind(routine.finish_by)
                 .bind(&routine.days)
                 .bind(routine.position)
-                .bind(routine.halfway_cue)
-                .bind(routine.sound)
                 .bind(routine.archived_at)
                 .bind(stamp)
                 .execute(&mut *conn)
@@ -646,8 +630,6 @@ pub(crate) async fn create_routine(
         finish_by: None,
         days: days.iter().map(|d| Some(d.to_string())).collect(),
         position: 0,
-        halfway_cue: true,
-        sound: true,
         archived_at: None,
         updated_at: time::now(),
     };
@@ -788,91 +770,6 @@ async fn predicted_steps(
         .collect())
 }
 
-/// `RoutineReminderJob`: a routine with a finish-by time that is due today
-/// gets one notification in the ten minutes after its predicted start.
-pub(crate) async fn remind(pool: &sqlx::PgPool) -> Result<(), crate::queue::Failure> {
-    for (account, ws) in crate::reports::onboarded(pool).await? {
-        if !preferences::boolean(&preferences::get(&account.preferences, "routine_reminders")) {
-            continue;
-        }
-        let zone = ws.zone;
-        let now = time::now();
-        let today = time::today(zone);
-        let weekday = today.format("%A").to_string().to_lowercase();
-        let mut conn = pool.acquire().await?;
-        let routines = sqlx::query(&format!(
-            "SELECT {COLUMNS} FROM routines WHERE account_id = $1 AND archived_at IS NULL \
-             AND finish_by IS NOT NULL ORDER BY position, created_at"
-        ))
-        .bind(account.id)
-        .fetch_all(&mut *conn)
-        .await?
-        .iter()
-        .map(Routine::from)
-        .collect::<Result<Vec<_>, _>>()?;
-        let routines: Vec<Routine> = routines
-            .into_iter()
-            .filter(|r| r.days.iter().flatten().any(|d| *d == weekday))
-            .collect();
-        if routines.is_empty() {
-            continue;
-        }
-        let ids: Vec<Uuid> = routines.iter().map(|r| r.id).collect();
-        let mut required: HashMap<Uuid, i64> = HashMap::new();
-        for (routine_id, step, prediction) in predicted_steps(&mut conn, &ids).await? {
-            if !step.optional {
-                *required.entry(routine_id).or_default() += prediction;
-            }
-        }
-        let (day_start, day_end) = super::tasks::day_range(today, zone);
-        for routine in routines {
-            let Some(finish_by) = routine.finish_by else {
-                continue;
-            };
-            let clock = zone
-                .from_utc_datetime(&finish_by_date().and_time(finish_by))
-                .naive_local()
-                .time();
-            let finish = time::local(zone, today.and_time(clock));
-            let start_at =
-                finish - TimeDelta::seconds(required.get(&routine.id).copied().unwrap_or_default());
-            if !(start_at <= now && start_at > now - TimeDelta::minutes(10)) {
-                continue;
-            }
-            let name = routine.name.clone().unwrap_or_default();
-            let pattern = format!("{}:%", super::pages::like_escape(&name));
-            let sent: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM notifications WHERE account_id = $1 \
-                 AND kind = 'routine_due' AND created_at BETWEEN $2 AND $3 AND title LIKE $4)",
-            )
-            .bind(account.id)
-            .bind(day_start)
-            .bind(day_end)
-            .bind(&pattern)
-            .fetch_one(&mut *conn)
-            .await?;
-            if sent {
-                continue;
-            }
-            let stamp = time::now();
-            sqlx::query(
-                "INSERT INTO notifications (account_id, kind, title, path, created_at, updated_at) \
-                 VALUES ($1, 'routine_due', $2, $3, $4, $4)",
-            )
-            .bind(account.id)
-            .bind(format!(
-                "{name}: start now to finish by {}",
-                clock.format("%H:%M")
-            ))
-            .bind(format!("/{}/routines/{}/runs/new", account.id, routine.id))
-            .bind(stamp)
-            .execute(&mut *conn)
-            .await?;
-        }
-    }
-    Ok(())
-}
-
 /// The routines as the API answers them, with their steps' predictions
 /// (`Routine.with_predictions`).
 pub(crate) async fn serialize(
@@ -964,8 +861,6 @@ async fn create(
         finish_by: None,
         days: vec![],
         position: i32::try_from(count).unwrap_or(i32::MAX),
-        halfway_cue: true,
-        sound: true,
         archived_at: None,
         updated_at: time::now(),
     };

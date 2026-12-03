@@ -6,7 +6,7 @@ Preferences are the workspace's choices about how the app looks, how clicks beha
 
 This document also owns the Settings screen itself: its eleven tabs and how they are reached. The other settings documents link here for that. The "Theme" tab is in [theme](theme.md), "Tags" in [tags](tags.md), "AI" also holds the key row in [ask key](ask-key.md), "Account" in [passkeys and devices](passkeys-and-devices.md), "Integrations" in [connections](connections.md) and [webhooks](webhooks.md), and "Workspace" in [members](members.md) and the start documents ([workspaces](../start/workspaces.md), [sign out](../start/sign-out.md)).
 
-Preferences belong to the workspace, not to the person. Every member of a workspace reads and writes the same set, on every device. That includes the theme, the start page, the task view, the click settings, the pane layout and the Today dashboard. One member changing "Density" changes it for all of them within 30 seconds. Any member can change any preference.
+Preferences come in two kinds. The look, layout and click preferences are each member's own and follow them to every device: theme, accent, font, density, panels, widgets, start page, task view, custom CSS and its extension switch, the two double-click settings, the Tasks filter, the pane layout, the Today dashboard, the theme colours and saved themes. One member changing "Density" changes it only for them. The rest belong to the workspace and every member sees the same value: the workday fields (Start, End, Days, Timezone, Clock, Dates, Week starts, Focus length, Default task length, Tasks from the journal), the report emails, the integration sync interval and the "Search answers" settings.
 
 Settings is reached from the sidebar's gear, the palette ("Settings", and "Settings: Appearance" and so on for each tab), or the route `settings` and `settings/<tab>`. It works offline, because preferences are saved on this device first.
 
@@ -56,7 +56,7 @@ A text, number, time or CSS field commits when focus leaves it or, for a single-
 3. When the server accepts it, nothing visible changes.
 4. When the server refuses it, the control goes back to the server's value and an error note shows the reason for 6 seconds. A refusal drops the whole waiting write, so other changes folded into it are reverted too.
 
-The server refuses a write with a value outside the lists and ranges below. A number field cleared and left becomes 0, which the server refuses for every number setting except "Break length". The browser's min and max are not enforced on typing.
+The server refuses a write with a value outside the lists and ranges below. A number field cleared and left becomes 0, which the server refuses for every number setting. The browser's min and max are not enforced on typing.
 
 ### The fields
 
@@ -71,7 +71,7 @@ Defaults are the server's. A new workspace may differ where onboarding set a val
 | Panels | Segments | Flush, Rounded | Flush | Hint: "Rounded draws the sidebar and each pane as a separate panel with rounded corners." |
 | Widgets | Segments | Separate panes, Inside the main panel | Separate panes | Inside the main panel keeps the same panes, dividers and drag-to-tile, but draws them on the main panel's background with no borders, gaps or header fills between them, so the widgets read as part of the main panel. Below 768px the panes are shown one at a time either way. The saved layout is the same in both modes. |
 | Start page | Drop-down | Today, Tasks, Calendar, Pages, Routines | Today | The screen a new tab opens on (Ctrl+T, "+", the palette's "New tab") and the screen at launch when no layout is saved ([navigation](../foundations/navigation.md)). |
-| Task view | Drop-down | List, Kanban, Grid, Planner, Skyline, Stream, Workload, Matrix, Calendar | List | The view the main Tasks screen opens in. Choosing a different view on that screen also writes this setting, so the last view picked there becomes the new default for the workspace. |
+| Task view | Drop-down | List, Kanban, Grid, Planner, Skyline, Stream, Workload, Matrix, Calendar | List | The view the main Tasks screen opens in. Choosing a different view on that screen also writes this setting, so the last view picked there becomes the member's new default. |
 
 **General tab.** The workday fields come first, then the click fields.
 
@@ -85,9 +85,7 @@ Defaults are the server's. A new workspace may differ where onboarding set a val
 | Dates | Drop-down | 4 Nov 2026, Nov 4 2026, 04/11/2026, 11/04/2026, 2026-11-04 | 4 Nov 2026 | How dates are written. The choices are fixed examples, not today's date. |
 | Week starts | Segments | Monday, Sunday | Monday | The first day of calendar weeks and of the week report. |
 | Focus length | Number, "min" | 5 to 240 | 25 | The length of a focus session started without a length, when the task has none. |
-| Break length | Number, "min" | 0 to 60 | 5 | No reader found. See Open questions. |
 | Default task length | Number, "min" | 5 to 240 | 30 | The length counted for a task that has none, in the planner and in Today's planned time. |
-| Show the inbox count on Today until it is empty | Tick box | on or off | off | No reader found. See Open questions. |
 | Double-click opens in a new tab | Tick box | on or off | on | Hint: "A single click then waits a moment before it opens." The rules are in [actions and input](../foundations/actions-and-input.md#starting). |
 | Double-click speed | Number, "ms" | 150 to 800 | 225 | How long a single click waits for a second one. |
 
@@ -97,8 +95,6 @@ Defaults are the server's. A new workspace may differ where onboarding set a val
 |---|---|---|---|---|
 | Email tomorrow's plan at the end of the workday | Tick box | on or off | off | Sends the daily report email to every member, once, in the hour that "End" falls in. The email lists the day's finished tasks and focus minutes. See Open questions. |
 | Email the weekly report on Sunday | Tick box | on or off | on | Sends the weekly report email to every member on Sunday in the 18:00 hour, workspace time. |
-| Remind me when a routine has to start to finish on time | Tick box | on or off | on | A notification "<routine>: start now to finish by HH:MM" when a routine with a finish-by time is due today and its predicted start arrives. |
-| Halfway cue during routine steps | Tick box | on or off | on | No reader found. Each routine has its own "Halfway cue" box. See Open questions. |
 | Sync integrations every | Number, "min" | 5 to 120 | 15 | How long the server waits before polling a connected provider again ([connections](connections.md)). |
 
 **AI tab, "Search answers" section.** Below the AI settings: "Answer questions about this workspace with Claude" (tick box, default off), "Model" (text, default `claude-opus-5-5`; letters, digits, `.`, `_` and `-` only, at most 80 characters), then the key row in [ask key](ask-key.md). Ask works only when the box is ticked and a key is saved ([ask](../search/ask.md)).
@@ -113,7 +109,7 @@ Defaults are the server's. A new workspace may differ where onboarding set a val
 | Web app | Same. | No effect. |
 | Desktop app | Same. The "Workspace" tab shows the folder row; the other tabs do not differ. | No effect. |
 | Encrypted workspace | Same. Preferences are not encrypted. | No effect. |
-| Member, owner or admin | Same for all. No preference is limited to the owner. | No effect. |
+| Member, owner or admin | A plain member sees the workspace preferences greyed out under "Only the workspace owner and admins can change these." and can change only their own. | No effect. |
 | Token scope | A token needs `write:settings` to change preferences and `read:workspace` to read them. | No effect. |
 | A preference write still queued | The control shows the queued value, not the server's. | A server answer in between does not undo it. |
 
@@ -137,17 +133,17 @@ After any of these the user is left on the Settings screen, or the screen they w
 
 ## Interactions with other systems
 
-**Permissions.** There is no role check: every member can change every preference. The server checks that a token has `write:settings`.
+**Permissions.** Every member changes their own preferences. Only the owner and admins change workspace preferences; the server refuses a write that would change one from anyone else with "Only workspace admins can do that.", and refuses the whole write. A token acts as its user, so the user's role applies, and it needs `write:settings`.
 
 **Encryption.** No interaction. Preferences, including the theme and the custom CSS, are stored readable by the server.
 
 **Offline and sync.** Changes are saved on this device, queued and sent when the server is reachable. A preference changed on another device arrives through the change feed, which causes the settings to be read again. Queued preference changes are laid over the server's values until sent, so a control does not flicker back ([records and sync](../foundations/records-and-sync.md)).
 
-**Other devices and members.** All members and all of the person's devices share these values. The last write wins; there is no conflict check.
+**Other devices and members.** A member's own preferences are shared by all of that person's devices; workspace preferences are shared by every member. The last write wins; there is no conflict check.
 
 **History and undo.** No undo and no history. To go back, the user sets the old value again.
 
-**Containers.** Preferences belong to the workspace. A new workspace starts with the defaults above. Switching workspace shows the other workspace's values.
+**Containers.** Both kinds are kept per workspace: a member's own preferences in one workspace do not carry to another. A new workspace, or a new member, starts with the defaults above. Switching workspace shows the other workspace's values.
 
 **Archived and locked state.** No interaction.
 
@@ -159,7 +155,7 @@ After any of these the user is left on the Settings screen, or the screen they w
 
 **AI and MCP.** The "Model" and tick box under "Search answers" are what the Ask page uses. An MCP client with `write:settings` can change any preference.
 
-**Notifications and webhooks.** The three emails and the routine reminder are switched here. Changing a preference writes to the change feed so other devices read it; no webhook fires for it.
+**Notifications and webhooks.** The report emails are switched here. Changing a preference writes to the change feed so other devices read it; no webhook fires for it.
 
 **Preferences.** This document is the preferences.
 
@@ -167,19 +163,16 @@ After any of these the user is left on the Settings screen, or the screen they w
 
 - **Timezone not on the server's list.** The drop-down lists the browser's time zones. A zone the server does not know is refused, the drop-down goes back, and an error note shows. Not confirmed for any particular zone.
 - **Workday end with minutes.** The daily report goes out in the hour of "End": with "17:30" it is sent from 17:00, before the workday ends.
-- **Two members, two opinions.** Because the values are shared, the last member to change a setting decides it for the others, who see it change on their next sync.
+- **Two members, two opinions.** For a workspace preference, the last member to change it decides it for the others, who see it change on their next sync. Look, layout and click preferences are each member's own.
 - **Task view.** Switching view on the Tasks screen writes the "Task view" setting, so the Settings drop-down shows the last view used.
 - **Number fields.** The minimum and maximum are hints for the arrows only. Typing 3 into "Focus length" shows 3, then the server refuses it, the field returns to its old value and an error note shows.
 - **An empty time field.** Clearing "Start" sends an empty value; the server refuses it and the field returns to the old time.
 
 ## Open questions and verification
 
-- **Looks like a bug: three settings do nothing.** "Break length", "Show the inbox count on Today until it is empty" and "Halfway cue during routine steps" are saved but nothing in the client or the server reads them. Today always shows the inbox count; each routine's own "Halfway cue" box decides its cue; no break is timed. Expected: either they act or they are not shown.
 - **Looks like a bug: "Email tomorrow's plan" sends today's summary.** The daily email's subject and body list the day's finished tasks and focus minutes. The tomorrow's plan is only posted to Slack. Expected: the label matches the email.
 - **Looks like a bug: the report hour ignores minutes.** The daily email goes out at the hour of "End", so an End of 17:30 sends at 17:00.
 - **Looks like a bug: emails go to every member.** The two report emails are workspace settings and are sent to all members; a member cannot switch them off for themselves.
-- **Looks like a bug: no role check on preferences.** Any member can change the workspace's theme, layout and click settings for everyone. `app/controllers/api/v1/me_controller.rb` has no check. Product question: whether look and layout should be per person.
-- The code stores `layout` in the workspace's preferences (`app/models/account/preferences.rb`), so members share one layout. [Navigation](../foundations/navigation.md) now says so.
 - **Not confirmed:** whether a field being typed in is redrawn by a change arriving from the feed; the narrow-window arrangement of the tab list; what the user sees when the workspace is deleted while Settings is open.
 - Kept tests: `clients/app/test/settings.test.tsx` "shows every preference on its group's tab"; "opens on the tab named in the route"; "saves a change as soon as it is made". Server: `test/models/account_preferences_test.rb` "defaults apply until a value is written"; "values are cast and saved in the preferences column"; "unknown choices are rejected"; "work window uses the workspace time zone". `test/clients/preference_fields_test.rb` "the extension carries the same preference fields as the shared module"; "every preference has a field in the clients"; "the field options match the model's lists". The `api_test.rb` preference tests belong to the API documents; `store.test.js` "folds a burst of preference changes into one write without flickering back" belongs to [records and sync](../foundations/records-and-sync.md).
 

@@ -9,12 +9,12 @@ import { saveFile } from "../src/platform.js";
 import { render } from "solid-js/web";
 import { CalendarSources, Connections } from "../src/screens/settings/connections";
 
-vi.mock("../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, saveFile: vi.fn(async () => true) }));
+vi.mock("../src/platform.js", () => ({ inTauri: () => false, openExternal: vi.fn(), localFs: () => null, saveFile: vi.fn(async () => true) }));
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-async function open(preferences: Record<string, unknown>, tab?: string) {
-  const server = fakeServer({ preferences });
+async function open(preferences: Record<string, unknown>, tab?: string, options: Record<string, unknown> = {}) {
+  const server = fakeServer({ preferences, ...options });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
   const el = settingsScreen(store, tab).el;
@@ -22,7 +22,7 @@ async function open(preferences: Record<string, unknown>, tab?: string) {
   const show = (name: string) => [...el.querySelectorAll<HTMLElement>("[role=tab]")].find((t) => t.textContent === name)!.click();
   const button = (text: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
   const rowOf = (label: string) => [...el.querySelectorAll<HTMLElement>(".row")].find((r) => r.querySelector("label")?.textContent === label)!;
-  return { store, el, show, button, rowOf };
+  return { server, store, el, show, button, rowOf };
 }
 
 const change = (input: HTMLInputElement, patch: Partial<HTMLInputElement>) => {
@@ -59,7 +59,7 @@ describe("settings", () => {
   });
 
   it("saves a change as soon as it is made", async () => {
-    const { store, el, show } = await open({ work_days: ["monday"], focus_minutes: 25, routine_reminders: true }, "workday");
+    const { store, el, show } = await open({ work_days: ["monday"], focus_minutes: 25, weekly_report_email: true }, "workday");
     const focus = el.querySelector<HTMLInputElement>('input[type="number"]')!;
     change(focus, { value: "40" });
     expect(store.preferences.focus_minutes).toBe(40);
@@ -74,9 +74,53 @@ describe("settings", () => {
     expect(store.preferences.work_days).toEqual(["monday", "tuesday"]);
 
     show("Notifications");
-    const reminders = [...el.querySelectorAll(".row")].find((r) => r.textContent!.includes("Remind me"))!.querySelector("input")!;
-    change(reminders, { checked: false });
-    expect(store.preferences.routine_reminders).toBe(false);
+    const weekly = [...el.querySelectorAll(".row")].find((r) => r.textContent!.includes("weekly report"))!.querySelector("input")!;
+    change(weekly, { checked: false });
+    expect(store.preferences.weekly_report_email).toBe(false);
+  });
+
+  it("locks workspace settings for a plain member and lets the owner set roles", async () => {
+    const member = await open({}, "general", { role: "member" });
+    expect(member.el.querySelector<HTMLInputElement>("#pref-focus_minutes")!.closest("fieldset")!.disabled).toBe(true);
+    expect(member.el.querySelector("#pref-double_click_ms")!.closest("fieldset")).toBeNull();
+    member.el.remove();
+
+    const bo = { id: "m2", role: "member", user_id: "u2", name: "Bo", email_address: "bo@example.com", you: false, created_at: "2026-11-02T10:00:00Z" };
+    const ada = { id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-01T10:00:00Z" };
+    const { server, el } = await open({}, "workspace", { members: [ada, bo] });
+    await tick();
+    const role = el.querySelector<HTMLSelectElement>('select[aria-label="Role of Bo"]')!;
+    role.value = "admin";
+    role.dispatchEvent(new Event("change"));
+    await tick();
+    expect(server.state.members.find((m: { id: string }) => m.id === "m2").role).toBe("admin");
+    expect(el.querySelector('select[aria-label="Role of Ada"]')).toBeNull();
+  });
+
+  it("adds a passkey with the server's challenge and sends the credential base64url-encoded", async () => {
+    const bytes = (...b: number[]) => new Uint8Array(b).buffer;
+    const create = vi.fn(async () => ({
+      id: "_-8", rawId: bytes(255, 239), type: "public-key",
+      response: { clientDataJSON: bytes(1), attestationObject: bytes(251, 255) }
+    }));
+    vi.stubGlobal("PublicKeyCredential", class {});
+    Object.defineProperty(navigator, "credentials", { value: { create }, configurable: true });
+    try {
+      const { server, el, button } = await open({}, "account");
+      await tick();
+      button("Add").click();
+      await tick(); await tick(); await tick();
+      const sent = (create.mock.calls[0] as unknown as [{ publicKey: PublicKeyCredentialCreationOptions }])[0].publicKey;
+      expect([...new Uint8Array(sent.challenge as ArrayBuffer)]).toEqual([1, 2, 3]);
+      expect(new TextDecoder().decode(sent.user.id as Uint8Array)).toBe("ab12");
+      expect([...new Uint8Array(sent.excludeCredentials![0].id as ArrayBuffer)]).toEqual([4, 5, 6]);
+      expect(sent).not.toHaveProperty("challenge_token");
+      expect(server.state.passkeys[0].credential).toEqual({ id: "_-8", rawId: "_-8", type: "public-key", response: { clientDataJSON: "AQ", attestationObject: "-_8" } });
+      expect(el.querySelector<HTMLInputElement>('input[aria-label="Rename passkey Passkey"]')).not.toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+      delete (navigator as { credentials?: unknown }).credentials;
+    }
   });
 
   it("applies a preset, then overrides and resets one of its tokens", async () => {

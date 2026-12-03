@@ -1,21 +1,77 @@
-//! A workspace's preferences as `Account::Preferences#preference` reads
-//! them from the `accounts.preferences` column: the stored value or the
-//! default, cast by kind.
+//! Preferences as `Account::Preferences#preference` reads them: the stored
+//! value or the default, cast by kind. Look, layout and click keys are each
+//! member's own and live in `memberships.preferences`; the rest belong to
+//! the workspace and live in `accounts.preferences`.
 use serde_json::{Map, Value, json};
 
+/// The keys each member sets for themselves.
+const MEMBER_KEYS: &[&str] = &[
+    "theme",
+    "accent",
+    "font",
+    "density",
+    "panels",
+    "widget_placement",
+    "start_page",
+    "task_view",
+    "custom_css",
+    "custom_css_in_extensions",
+    "double_click_new_tab",
+    "double_click_ms",
+    "task_filter",
+    "layout",
+    "today_dashboard",
+    "theme_tokens",
+    "theme_style",
+    "themes",
+    "journal_swept_on",
+];
+
+pub(crate) fn member_key(key: &str) -> bool {
+    MEMBER_KEYS.contains(&key)
+}
+
+/// One stored hash: the workspace's keys from `workspace` and the member's
+/// keys from `member`.
+pub(crate) fn merge(workspace: &Value, member: &Value) -> Value {
+    let mut merged = Map::new();
+    for (source, take) in [(workspace, false), (member, true)] {
+        if let Value::Object(map) = source {
+            merged.extend(
+                map.iter()
+                    .filter(|(key, _)| member_key(key) == take)
+                    .map(|(key, value)| (key.clone(), value.clone())),
+            );
+        }
+    }
+    Value::Object(merged)
+}
+
+/// [`merge`] undone: the workspace's part, then the member's.
+pub(crate) fn split(merged: &Value) -> (Value, Value) {
+    let (mut workspace, mut member) = (Map::new(), Map::new());
+    if let Value::Object(map) = merged {
+        for (key, value) in map {
+            let part = if member_key(key) {
+                &mut member
+            } else {
+                &mut workspace
+            };
+            part.insert(key.clone(), value.clone());
+        }
+    }
+    (Value::Object(workspace), Value::Object(member))
+}
+
 const BOOLEANS: &[&str] = &[
-    "inbox_zero_required",
     "daily_report_email",
     "weekly_report_email",
-    "routine_reminders",
-    "routine_halfway_cue",
     "ai_enabled",
     "double_click_new_tab",
     "custom_css_in_extensions",
 ];
 const INTEGERS: &[&str] = &[
     "focus_minutes",
-    "break_minutes",
     "default_task_minutes",
     "sync_interval_minutes",
     "double_click_ms",
@@ -45,7 +101,7 @@ const HASHES: &[(&str, Option<&[&str]>)] = &[
 const JOURNAL_SWEEP: &[&str] = &["off", "17:00", "18:00", "19:00", "20:00", "21:00", "22:00"];
 
 /// `Account::Preferences::DEFAULTS`, in its order.
-fn defaults() -> [(&'static str, Value); 38] {
+fn defaults() -> [(&'static str, Value); 34] {
     [
         ("theme", json!("system")),
         ("accent", json!("orange")),
@@ -66,13 +122,9 @@ fn defaults() -> [(&'static str, Value); 38] {
             json!(["monday", "tuesday", "wednesday", "thursday", "friday"]),
         ),
         ("focus_minutes", json!(25)),
-        ("break_minutes", json!(5)),
         ("default_task_minutes", json!(30)),
-        ("inbox_zero_required", json!(false)),
         ("daily_report_email", json!(false)),
         ("weekly_report_email", json!(true)),
-        ("routine_reminders", json!(true)),
-        ("routine_halfway_cue", json!(true)),
         ("sync_interval_minutes", json!(15)),
         ("double_click_new_tab", json!(true)),
         ("double_click_ms", json!(225)),
@@ -252,7 +304,6 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
     for (key, min, max) in [
         ("focus_minutes", 5, 240),
         ("default_task_minutes", 5, 240),
-        ("break_minutes", 0, 60),
         ("sync_interval_minutes", 5, 120),
         ("double_click_ms", 150, 800),
     ] {
@@ -368,22 +419,22 @@ mod tests {
         let stored = json!({
             "theme": "dark",
             "focus_minutes": "40 minutes",
-            "break_minutes": 7.9,
+            "default_task_minutes": 7.9,
             "weekly_report_email": "0",
-            "routine_reminders": "yes",
+            "daily_report_email": "yes",
             "work_days": ["monday", "", null, 3],
             "task_filter": { "status": "open", "text": "x".repeat(250), "colour": "red" },
             "layout": { "panes": [["today"]] },
             "custom_css": null
         });
         let prefs = all(&stored);
-        assert_eq!(prefs.len(), 38);
+        assert_eq!(prefs.len(), 34);
         assert_eq!(prefs["theme"], "dark");
         assert_eq!(prefs["accent"], "orange");
         assert_eq!(prefs["focus_minutes"], 40);
-        assert_eq!(prefs["break_minutes"], 7);
+        assert_eq!(prefs["default_task_minutes"], 7);
         assert_eq!(prefs["weekly_report_email"], false);
-        assert_eq!(prefs["routine_reminders"], true);
+        assert_eq!(prefs["daily_report_email"], true);
         assert_eq!(prefs["work_days"], json!(["monday", "3"]));
         assert_eq!(prefs["task_filter"]["status"], "open");
         assert_eq!(prefs["task_filter"]["text"].as_str().unwrap().len(), 200);

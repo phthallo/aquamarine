@@ -53,7 +53,9 @@ The user can keep typing, and can use the rest of Settings. The list does not re
 
 **Remove.** Asks `Remove <name> from <workspace name>?` with "Remove" and "Cancel". On accepting, the row disappears when the server accepts. The owner cannot be removed (no button shows; the server also refuses with "The owner cannot be removed."). The user cannot remove themselves from here.
 
-There is no way to change a role, to make someone an admin, or to leave the workspace from this group.
+**Role.** The owner sees a drop-down with "Member" and "Admin" in place of the role chip on every other member's row. Choosing one sends it at once; the list is replaced by the server's list. If the server refuses, an error note shows and the drop-down goes back to the old role. The owner's own role cannot be changed, and no one else can change a role: the server answers "Only the workspace owner can change roles."
+
+There is no way to leave the workspace from this group.
 
 When a request is refused, an error note shows the server's message for 6 seconds and the list is unchanged. A removed member loses access to the workspace at once; what they had made stays in the workspace.
 
@@ -61,7 +63,8 @@ When a request is refused, an error note shows the server's message for 6 second
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Owner or admin | Sees "Remove", "Withdraw" and the "Invite" row. | A role changed elsewhere shows only after the tab is opened again. |
+| Owner | Sees "Remove", "Withdraw", the "Invite" row and a role drop-down on every other member. | No effect. |
+| Admin | Sees "Remove", "Withdraw" and the "Invite" row. | A role changed elsewhere shows only after the tab is opened again. |
 | Member | Sees the list only. | Same. |
 | Address already has a profile | Added at once, no email. | Not applicable. |
 | Address already invited | A second invitation is made; there is no duplicate check. | Not applicable. |
@@ -90,7 +93,7 @@ After any of these the user is left on the Workspace tab, with the list as the s
 
 ## Interactions with other systems
 
-**Permissions.** Reading the list needs no role. Inviting, withdrawing and removing need "admin" or "owner"; the server answers "Only workspace admins can do that." to anyone else. Nothing in the app assigns the "admin" role, so in practice only the owner manages members ([bug triage](../bug-triage.md)).
+**Permissions.** Reading the list needs no role. Inviting, withdrawing and removing need "admin" or "owner"; the server answers "Only workspace admins can do that." to anyone else. Only the owner gives or takes the "admin" role. The same rule covers the workspace's other settings: webhooks, connections, extensions, the Ask key and the workspace preferences ([preferences](preferences.md)).
 
 **Encryption.** A new member of an encrypted workspace cannot read sealed notes until a device gives them the key ([approve a device](../encryption/approve-a-device.md)).
 
@@ -126,7 +129,6 @@ After any of these the user is left on the Workspace tab, with the list as the s
 
 ## Open questions and verification
 
-- **Looks like a bug: the "admin" role cannot be given.** The list can show "admin", and admins can manage members, but no screen or API call sets a role. Product question: should roles be editable by the owner?
 - **Looks like a bug: duplicate invitations.** `app/models/invitation.rb` has no uniqueness check on the pending address.
 - **Not confirmed:** what a removed member sees if they have the workspace open; whether a pending invitation expires.
 - Kept tests: `test/integration/api_settings_test.rb` "members are listed, invited by email and removed by managers only". No kept client test covers this group.

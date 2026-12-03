@@ -118,7 +118,7 @@ The count updates as tasks arrive. Nothing marks which tasks are new.
 
 **Notifications and webhooks.** Each task made fires `task.created`. Slack messages with the capture emoji become inbox tasks ([integrations](../external/integrations.md)).
 
-**Preferences.** The Settings choice "Show the inbox count on Today until it is empty" (key `inbox_zero_required`) has no effect: the Inbox count on Today always shows. "Default task length" does not apply to inbox tasks until they are scheduled.
+**Preferences.** The Inbox count on Today always shows. "Default task length" does not apply to inbox tasks until they are scheduled.
 
 ## Edge cases
 
@@ -133,8 +133,7 @@ The count updates as tasks arrive. Nothing marks which tasks are new.
 ## Open questions and verification
 
 - **Looks like a bug (low): a heading line above a bulleted list is dropped** without notice.
-- **Looks like a bug (low): the preference "Show the inbox count on Today until it is empty" does nothing.** Product question: remove it or make it work?
 - **Looks like a bug (low): an offline capture of several lines shows as one task** with all the text as its title.
-- Kept tests: `test/models/capture_test.rb` "a bulleted paste becomes one task per bullet"; "a short plain paste becomes one task per line". `test/integration/api_test.rb` "captures create tasks". `clients/app/test/store.test.js` "capture adds the task and updates preferences". No kept test covers the inbox count display or Unschedule.
+- Kept tests: `test/models/capture_test.rb` "a bulleted paste becomes one task per bullet"; "a short plain paste becomes one task per line". `test/integration/api_test.rb` "captures create tasks". `clients/app/test/store.test.js` "capture adds the task and updates preferences". No kept test covers Unschedule.
 
 Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

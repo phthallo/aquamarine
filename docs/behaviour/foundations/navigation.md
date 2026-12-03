@@ -86,7 +86,7 @@ The tab shows the new screen. The screen it showed before is closed: anything th
 - Ctrl+Tab and Ctrl+Shift+Tab move to the next and previous tab, wrapping around.
 - Tabs can be dragged to reorder them and dropped into panes. See the tabs and panes documents.
 
-**Saved layout.** The tabs, the active tab and the panes are saved as the workspace's `layout` preference 400 ms after the last change, and sync like any preference. Preferences belong to the workspace, so the layout is shared by every member's devices, not only the user's own. On launch without a route, the saved active tab opens. A layout arriving from another device replaces this device's layout only when this device has no unsaved layout change and no divider is being dragged.
+**Saved layout.** The tabs, the active tab and the panes are saved as the member's own `layout` preference 400 ms after the last change, and sync like any preference, to the member's other devices only. On launch without a route, the saved active tab opens. A layout arriving from another device replaces this device's layout only when this device has no unsaved layout change and no divider is being dragged.
 
 ## Modifiers
 
@@ -125,7 +125,7 @@ The tab shows the new screen. The screen it showed before is closed: anything th
 
 **Offline and sync.** Every screen opens offline from this device's copy.
 
-**Other devices and members.** The layout is stored in the workspace's preferences, which every member shares: a layout change on one member's device reaches every other device signed in to the workspace, other members' included ([preferences](../settings/preferences.md)).
+**Other devices and members.** The layout is the member's own preference: a layout change reaches the member's other devices signed in to the workspace, not other members' ([preferences](../settings/preferences.md)).
 
 **History and undo.** In the web app, Back and Forward move through routes in the current tab. There is no other navigation history.
 
