@@ -17,6 +17,10 @@ const LABELS: Record<string, string> = {
   "write:workspace": "Change the workspace's name and preferences"
 };
 
+// The server lets only managers register (enable) or remove an extension,
+// so a member could install one and then neither enable nor remove it.
+const MANAGERS_ONLY = "Only the workspace owner and admins can change these.";
+
 // "read:notes" as a sentence fragment for the permission prompt.
 export function scopeLabel(scope: string) {
   const [verb, family] = scope.split(":");
@@ -75,6 +79,7 @@ export function Extensions(props: { store: Store; focus?: string }) {
     <>
       <div class="group" id="extensions">
         <h2>Installed</h2>
+        <Show when={!store().manager}><div class="muted">{MANAGERS_ONLY}</div></Show>
         <For each={states()} fallback={<div class="row empty">No extensions installed</div>}>{(state) => (
           <Row
             ref={(el) => { if (!revealed && state.id === props.focus) { revealed = true; reveal(el); } }}
@@ -83,11 +88,11 @@ export function Extensions(props: { store: Store; focus?: string }) {
           >
             <div class="row">
               <Show when={updateFor(state.id)}>{(entry) => <Button size="sm" onClick={() => update(entry())}>Update to {entry().version}</Button>}</Show>
-              <Show when={state.enabled && host()!.missingScopes(state.id).length}><Button size="sm" onClick={() => allowNewScopes(state.id, state.manifest.name)}>Allow access</Button></Show>
-              <input type="checkbox" role="switch" aria-label={`${state.manifest.name} enabled`} checked={state.enabled}
+              <Show when={state.enabled && host()!.missingScopes(state.id).length}><Button size="sm" disabled={!store().manager} onClick={() => allowNewScopes(state.id, state.manifest.name)}>Allow access</Button></Show>
+              <input type="checkbox" role="switch" aria-label={`${state.manifest.name} enabled`} checked={state.enabled} disabled={!state.enabled && !store().manager}
                 onChange={(e) => { const input = e.currentTarget; input.checked = state.enabled; if (state.enabled) attempt(() => host()!.disable(state.id)); else enable(state); }} />
               <Show when={state.source === "index"}>
-                <MoreMenu label={`${state.manifest.name} actions`} actions={[{ label: "Uninstall", run: () => uninstall(state) }]} />
+                <MoreMenu label={`${state.manifest.name} actions`} actions={[{ label: "Uninstall", run: () => uninstall(state), disabled: !store().manager, title: store().manager ? undefined : MANAGERS_ONLY }]} />
               </Show>
             </div>
           </Row>
@@ -99,7 +104,7 @@ export function Extensions(props: { store: Store; focus?: string }) {
         <Show when={!index.loading} fallback={<div class="row loading" role="status">Loading</div>}>
           <For each={available()} fallback={<div class="row empty">Nothing else to install</div>}>{(entry) => (
             <Row label={<>{entry.name}<Show when={host()?.indexIsOfficial}> <Verified /></Show></>} hint={[entry.description, entry.author && `by ${entry.author}`].filter(Boolean).join(" · ")}>
-              <Button size="sm" variant="outline" onClick={() => attempt(() => host()!.install(entry))}>Install</Button>
+              <Button size="sm" variant="outline" disabled={!store().manager} onClick={() => attempt(() => host()!.install(entry))}>Install</Button>
             </Row>
           )}</For>
         </Show>
