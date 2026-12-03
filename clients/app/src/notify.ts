@@ -27,9 +27,40 @@ export function note(text: string, kind = "", action?: { label: string; run: () 
   noteTimer = setTimeout(() => { shown.hidden = true; }, action ? 8000 : kind === "error" || kind === "warning" ? 6000 : 2500);
 }
 
-// A note with an Undo button; a failed undo shows as an error note.
-export function undoNote(text: string, undo: () => unknown) {
-  note(text, "", { label: "Undo", run: () => { void attempt(undo); } });
+// The changes made outside the editor, newest last, for Undo and Redo. The
+// note shows the newest; Ctrl+Z (⌘Z) outside a text field walks back through
+// the list however long ago a change was made. A change without `redo` can
+// be undone but not done again.
+interface Change { text: string; undo: () => unknown; redo?: () => unknown }
+const UNDO_KEPT = 100;
+const undos: Change[] = [];
+const redos: Change[] = [];
+
+// Records a change and shows it with an Undo button. A failed undo shows as
+// an error note and leaves the change on the list.
+export function undoNote(text: string, undo: () => unknown, redo?: () => unknown) {
+  undos.push({ text, undo, redo });
+  if (undos.length > UNDO_KEPT) undos.shift();
+  redos.length = 0;
+  note(text, "", { label: "Undo", run: () => { void undoLast(); } });
+}
+
+export async function undoLast() {
+  const change = undos.pop();
+  if (!change) { note("Nothing to undo"); return false; }
+  if (!(await attempt(change.undo))) { undos.push(change); return false; }
+  if (change.redo) redos.push(change);
+  note(`Undone: ${change.text}`, "", change.redo ? { label: "Redo", run: () => { void redoLast(); } } : undefined);
+  return true;
+}
+
+export async function redoLast() {
+  const change = redos.pop();
+  if (!change?.redo) { note("Nothing to redo"); return false; }
+  if (!(await attempt(change.redo))) { redos.push(change); return false; }
+  undos.push(change);
+  note(`Redone: ${change.text}`, "", { label: "Undo", run: () => { void undoLast(); } });
+  return true;
 }
 
 // Completes a task and offers to reopen it. Resolves true on success.
@@ -39,7 +70,7 @@ export function finishTask(store: Store, id: string) {
     const repeats = !!store.tasks.get(id)?.recurrence;
     await store.completeTask(id);
     if (repeats) note("Task done");
-    else undoNote("Task done", () => store.reopenTask(id));
+    else undoNote("Task done", () => store.reopenTask(id), () => store.completeTask(id));
   });
 }
 

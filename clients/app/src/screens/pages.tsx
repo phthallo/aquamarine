@@ -327,7 +327,7 @@ function PageEditor(props: PageViewProps) {
     if (!options) return;
     if (!(await attempt(() => props.store.archivePage(id, options)))) return;
     props.nav.go("pages");
-    if (page && isNote(page)) undoNote(`Archived ${page.title || "Untitled"}`, () => props.store.restorePage(id));
+    if (page && isNote(page)) undoNote(`Archived ${page.title || "Untitled"}`, () => props.store.restorePage(id), () => props.store.archivePage(id, options));
   }
 
   // Pages with a link to this one, by its title or an alias.
