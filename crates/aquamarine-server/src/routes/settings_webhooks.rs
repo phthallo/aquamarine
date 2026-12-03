@@ -12,7 +12,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use crate::auth::{Controller, Ctx, Rule};
-use crate::outbound::{self, Uri};
+use crate::outbound::{self, Refused, Uri};
 use crate::params::{self, Params};
 use crate::webhooks::EVENTS;
 use crate::{ApiError, AppState, encryption, time, token};
@@ -84,8 +84,10 @@ impl Stored {
         }
     }
 
-    /// `Webhook`'s validations, in the order Rails runs them.
-    fn validate(&self) -> Result<(), ApiError> {
+    /// `Webhook`'s validations, in the order Rails runs them, then the
+    /// private address check delivery also makes. `private` is whether the
+    /// URL's host resolves to a private or local address.
+    fn validate(&self, private: bool) -> Result<(), ApiError> {
         let url = self.url.as_deref().unwrap_or("");
         let mut errors = Vec::new();
         if params::blank(url) {
@@ -95,6 +97,9 @@ impl Stored {
             errors.push("Url is too long (maximum is 2000 characters)".to_string());
         }
         match outbound::parse(url) {
+            Uri::Http { .. } if private => {
+                errors.push(format!("Url {}", Refused::Private.problem()))
+            }
             Uri::Http { .. } => {}
             Uri::Other => errors.push("Url must start with http:// or https://".to_string()),
             Uri::Invalid => errors.push("Url is not a valid address".to_string()),
@@ -136,6 +141,32 @@ impl Stored {
             secret: None,
         }
     }
+}
+
+/// Whether `url`'s host resolves to a private or local address. A host that
+/// does not resolve passes: delivery retries it. Blocks on DNS.
+fn private_address(url: &str) -> bool {
+    match outbound::parse(url) {
+        Uri::Http { host, .. } => outbound::resolve(host) == Err(Refused::Private),
+        _ => false,
+    }
+}
+
+/// [`private_address`] off the async workers, skipped when private hosts
+/// are allowed.
+async fn private(url: Option<&str>) -> Result<bool, ApiError> {
+    let Some(url) = url.map(str::to_owned) else {
+        return Ok(false);
+    };
+    if outbound::private_hosts_allowed() {
+        return Ok(false);
+    }
+    tokio::task::spawn_blocking(move || private_address(&url))
+        .await
+        .map_err(|_| {
+            tracing::error!("webhook URL check panicked");
+            ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+        })
 }
 
 async fn find(conn: &mut PgConnection, account: Uuid, id: &str) -> Result<Stored, ApiError> {
@@ -185,7 +216,7 @@ async fn create(
         created_at: now,
     };
     hook.assign(&params);
-    hook.validate()?;
+    hook.validate(private(hook.url.as_deref()).await?)?;
     let (url, events, enabled) = hook.columns()?;
     let secret = token::secure_token(24)?;
     let row = sqlx::query(&format!(
@@ -217,7 +248,8 @@ async fn update(
     let before = find(&mut tx, ctx.account.id, &id).await?;
     let mut hook = before.clone();
     hook.assign(&params);
-    hook.validate()?;
+    let moved = hook.url != before.url;
+    hook.validate(moved && private(hook.url.as_deref()).await?)?;
     let (url, events, enabled) = hook.columns()?;
     let changed =
         hook.url != before.url || hook.events != before.events || hook.enabled != before.enabled;
@@ -251,4 +283,40 @@ async fn destroy(
         .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn saved(url: &str) -> Result<(), ApiError> {
+        let hook = Stored {
+            id: Uuid::nil(),
+            url: Some(url.to_string()),
+            events: Vec::new(),
+            enabled: Some(true),
+            last_delivered_at: None,
+            last_status: None,
+            created_at: time::now(),
+        };
+        hook.validate(private_address(url))
+    }
+
+    #[test]
+    fn private_and_loopback_urls_are_refused_at_save() {
+        for url in [
+            "http://127.0.0.1/hook",
+            "https://10.0.0.5/hook",
+            "https://[::1]:8080/hook",
+        ] {
+            let refused = saved(url).expect_err(url);
+            assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY, "{url}");
+            assert_eq!(
+                refused.body()["error"],
+                "Url points at a private or local address",
+                "{url}"
+            );
+        }
+        assert!(saved("https://93.184.216.34/hook").is_ok());
+    }
 }

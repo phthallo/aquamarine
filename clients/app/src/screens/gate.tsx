@@ -278,6 +278,9 @@ export function SignIn(props: { store: Store }) {
       <SetupSteps at={0} />
       <h1><Logo size={24} />Sign in</h1>
       <div class="brand">{host(store().server)}</div>
+      <Show when={store().heldWrites}>{(n) => (
+        <p role="status">{n() === 1 ? "1 change wasn't sent." : `${n()} changes weren't sent.`} Sign in as the same person to send {n() === 1 ? "it" : "them"}.</p>
+      )}</Show>
       <div class="stack">
         <Switch>
           <Match when={step() === "probe"}>

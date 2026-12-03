@@ -6,6 +6,7 @@ Every keyboard shortcut in today's client (`clients/app`) and the extension API,
 - **Scope** uses the registry's levels: global (any screen), screen (one screen is shown), component (a focused component), text (a focused text field or editor).
 - **Status**: `removed` marks a chord the owner removed (Shell question 2 in `docs/behaviour/owner-questions.md`). `C1` to `C8` refer to the conflicts below the table.
 - Paths are relative to `clients/app/src/` unless they start with `clients/`.
+- **Web app.** A browser keeps Mod+N, R, T, W, P, Tab and the digits for itself, so the app binds them only on the desktop (`platform.ts`, `desktopKeys`). In the web app, Capture is Alt+N (⌥N) and the four screens are Alt+1 to Alt+4 (⌥1 to ⌥4), matched by key position; on macOS these apply only outside text fields, where Option types a character. The palette and the `?` list show the key for the platform the app runs on. Mod+T, W, Tab and R have no web key.
 
 ## Shell and workspace
 
@@ -15,11 +16,13 @@ Every keyboard shortcut in today's client (`clients/app`) and the extension API,
 | ⌘K | Ctrl+K | Open palette (earlier chord) | global | `screens/shell.tsx:214` | removed, C1 |
 | ⌘P | Ctrl+P | Open palette (earlier chord) | global | `screens/shell.tsx:214` | removed |
 | ⇧⌘F | Ctrl+Shift+F | Open palette (earlier chord) | global | `screens/shell.tsx:214` | removed |
-| ⌘J | Ctrl+J | Ask AI | global | `screens/shell.tsx:210` | |
-| ⇧⌘J | Ctrl+Shift+J | Ask AI about the selection | global | `screens/shell.tsx:210` | |
-| ⌘N | Ctrl+N | Capture | global | `screens/shell.tsx:218` | |
-| ⌘R | Ctrl+R | Sync now | global | `screens/shell.tsx:221` | |
-| ⌘1 to ⌘5 | Ctrl+1 to Ctrl+5 | Go to Today, Tasks, Calendar, Routines, Pages | global | `screens/shell.tsx:224` | |
+| ⌘J | Ctrl+J | Ask AI; text selected on screen goes with the question | global | `screens/shell.tsx` (`keydown`) | Ctrl+Shift+J does the same |
+| ⌘N | Ctrl+N | Capture (desktop app) | global | `screens/shell.tsx` (`keydown`) | |
+| ⌥N | Alt+N | Capture (web app) | global | `screens/shell.tsx` (`webKey`) | |
+| ⌘R | Ctrl+R | Sync now (desktop app) | global | `screens/shell.tsx` (`keydown`) | |
+| ⌘1 to ⌘4 | Ctrl+1 to Ctrl+4 | Go to Today, Calendar, Lists, Notes (desktop app) | global | `screens/shell.tsx` (`keydown`) | |
+| ⌥1 to ⌥4 | Alt+1 to Alt+4 | Go to Today, Calendar, Lists, Notes (web app) | global | `screens/shell.tsx` (`webKey`) | |
+| ? | ? | Show the keyboard shortcuts, outside text fields | global | `screens/shell.tsx` (`keydown`) | |
 | ⌘T | Ctrl+T | New workspace tab | global | `screens/workspace.tsx:706` | |
 | ⌘W | Ctrl+W | Close workspace tab | global | `screens/workspace.tsx:707` | |
 | ⌘Tab | Ctrl+Tab | Next workspace tab | global | `screens/workspace.tsx:708` | C2 |
@@ -126,7 +129,7 @@ Community extensions in the repository bind no shortcuts.
 
 ## Counts
 
-- 88 rows: 20 shell and workspace, 28 screens, 18 lists, trees and pickers, 14 editor (one new in the rewrite), 8 extension API (one of them the browser extension, outside the app).
+- 90 rows: 22 shell and workspace, 28 screens, 18 lists, trees and pickers, 14 editor (one new in the rewrite), 8 extension API (one of them the browser extension, outside the app).
 - 3 removed: Ctrl/Cmd+K, Ctrl/Cmd+P and Ctrl/Cmd+Shift+F as palette chords. Alt+K, and Cmd+K on macOS, stays.
 - 8 conflicts today, C1 to C8.
 

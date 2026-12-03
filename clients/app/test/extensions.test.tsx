@@ -30,6 +30,9 @@ import { connectFrame, inlineFrame } from "../src/extensions/frame_host";
 import { drawIcons } from "../src/extensions/icons";
 import { linkedFrom } from "../src/links";
 import spec from "../src/extensions/spec.json";
+import { Extensions } from "../src/screens/settings/extensions";
+import { render } from "solid-js/web";
+import { fireEvent } from "@solidjs/testing-library";
 
 vi.mock("../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => !!window.__TAURI_INTERNALS__ }));
 
@@ -54,8 +57,8 @@ const MANIFEST = { id: "probe", name: "Probe", version: "1.0.0", minAppVersion: 
 
 // `ai` answers the requests under /ai/ in place of the fake server, with a
 // JSON body or a whole Response.
-async function workspace(ai?: (path: string, body: unknown) => unknown) {
-  const server = fakeServer();
+async function workspace(ai?: (path: string, body: unknown) => unknown, options: Record<string, unknown> = {}) {
+  const server = fakeServer(options);
   const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
   const fetch = (async (url: string, init: RequestInit = {}) => {
     const path = new URL(url).pathname.replace(/^\/api\/v1/, "");
@@ -156,6 +159,29 @@ describe("install, enable, disable, uninstall", () => {
     await host.uninstall("word-count");
     expect(host.states()).toEqual([]);
     expect(store.read("ext:word-count")).toBeNull();
+  });
+
+  it("lets a plain member neither install, enable nor uninstall an extension in Settings", async () => {
+    const { host, store } = await workspace(undefined, { role: "member" });
+    await host.install((await host.index())[0]);
+    const el = document.createElement("div");
+    document.body.append(el);
+    const dispose = render(() => <Extensions store={store} />, el);
+    try {
+      expect(el.textContent).toContain("Only the workspace owner and admins can change these.");
+      expect(el.querySelector<HTMLInputElement>('[aria-label="Word count enabled"]')!.disabled).toBe(true);
+      await vi.waitFor(() => expect([...el.querySelectorAll("button")].filter((b) => b.textContent === "Install").length).toBeGreaterThan(0));
+      expect([...el.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent === "Install").every((b) => b.disabled)).toBe(true);
+      const menu = el.querySelector<HTMLElement>('[aria-label="Word count actions"]')!;
+      menu.focus();
+      fireEvent.keyDown(menu, { key: "Enter" });
+      await new Promise((r) => setTimeout(r, 20));
+      const uninstall = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent === "Uninstall")!;
+      expect(uninstall.getAttribute("aria-disabled")).toBe("true");
+    } finally {
+      dispose();
+      el.remove();
+    }
   });
 
   it("starts enabled extensions again on the next launch", async () => {

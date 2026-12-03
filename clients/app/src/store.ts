@@ -63,6 +63,12 @@ export interface StoreOptions {
 interface SavedSeal { id: string; ciphertext: string; key_version: number; loaded?: boolean }
 type Sealable = "pages" | "calendar_events";
 
+// Writes a 401 left unsent, kept for `user` signing in to `account` again.
+interface HeldWrites { account: string; user: string; outbox: Entry[]; adopted: [string, string][] }
+const HELD = "held_writes";
+// How long a 401 waits for a sealed snapshot save before signing out.
+const HOLD_WAIT = 3000;
+
 // A write waiting for the server. Entries flush in order; an id that
 // starts with `local-` is a record made on this device and is replaced by
 // the server's id once its create flushes. `sealed`: the entry's text, as
@@ -205,6 +211,10 @@ export class Store extends EventTarget {
   // where localStorage holds it instead.
   private _keychainToken: string | null | undefined = undefined;
   private _tokenDropped: Promise<void> = Promise.resolve();
+  // A sign-out in progress, which ends the browser session last.
+  private _signingOut: Promise<void> | null = null;
+  // Set while a 401 keeps the unsent writes before dropping the session.
+  private _holding = false;
 
   constructor(storage: Storage, { fetch: fetchFn, deviceName = "Desktop app" }: StoreOptions = {}) {
     super();
@@ -293,8 +303,78 @@ export class Store extends EventTarget {
     if (this.signedIn && this.hasWorkspace) {
       if (this._snapshot) void this.openSaved();
       this.start();
+      this.adoptHeld();
     }
   }
+
+  // Writes still queued when a 401 ended the session -------------------------
+
+  // The web build's localStorage is cleared when the server's page hands it
+  // a new token after sign-in, so there they wait in the tab's sessionStorage.
+  private get heldStorage(): Storage {
+    return !inTauri() && typeof sessionStorage !== "undefined" ? sessionStorage : this.storage;
+  }
+
+  private held(): HeldWrites | null {
+    try {
+      return JSON.parse(this.heldStorage.getItem(HELD) || "null");
+    } catch {
+      return null;
+    }
+  }
+
+  // How many writes wait for the same person to sign in again.
+  get heldWrites() { return this.held()?.outbox.length ?? 0; }
+
+  dropHeld() { this.heldStorage.removeItem(HELD); }
+
+  // Keeps the queued writes as the stored snapshot has them, sealed where
+  // the workspace encrypts, once a sealed save in progress has finished. A
+  // snapshot behind the outbox is not kept: its writes could be in plain.
+  private async holdWrites() {
+    const user = this.me?.user?.id;
+    const account = this.accountId;
+    const seq = this._saveSeq;
+    await Promise.race([this._saving, new Promise((r) => setTimeout(r, HOLD_WAIT))]);
+    if (!user || !account || this._savedSeq !== seq) return;
+    try {
+      const data = JSON.parse(this._snapshot || "null");
+      if (!data?.outbox?.length) return;
+      this.heldStorage.setItem(HELD, JSON.stringify({ account, user, outbox: data.outbox, adopted: data.adopted || [] } satisfies HeldWrites));
+    } catch (e) {
+      console.warn("The unsent changes could not be kept", e);
+    }
+  }
+
+  // Puts held writes back in front of the outbox once the server says the
+  // same person is signed in to the same workspace; another person drops
+  // them. The workspace's records load first, as some writes read them.
+  private adoptHeld() {
+    const held = this.held();
+    if (!held) return;
+    const generation = this._generation;
+    void (async () => {
+      const me = await this.api.me();
+      if (this.stale(generation)) return;
+      if (me.user?.id !== held.user) {
+        this.dropHeld();
+        this.changed();
+        return;
+      }
+      if (held.account !== this.accountId) return;
+      await this.refresh();
+      if (this.stale(generation) || !this.held()) return;
+      this.dropHeld();
+      this.outbox = [...held.outbox, ...this.outbox];
+      for (const [local, id] of held.adopted) if (!this.adopted.has(local)) this.adopted.set(local, id);
+      void this.snapshot();
+      this.changed();
+      await this.flush();
+    })().catch(() => {});
+  }
+
+  // Resolves once a sign-out in progress, if any, has finished.
+  whenSignedOut() { return this._signingOut ?? Promise.resolve(); }
 
   // Reads the token from the keychain, moving one an earlier version kept
   // in localStorage there. A keychain that cannot be used leaves the token
@@ -444,21 +524,33 @@ export class Store extends EventTarget {
     this.syncedAt = null;
     this.clearRecords();
     this.start();
+    this.adoptHeld();
   }
 
-  async signOut() {
-    this.stop();
-    const api = this.api;
-    const server = this.server;
-    this.dropSession();
-    this.changed();
-    try {
-      await api.signOut();
-    } catch {
-      // The token is dropped locally either way.
-    }
-    await this._tokenDropped;
-    await this.endBrowserSession(server);
+  // `_signingOut` is set before the first change goes out, so the web
+  // app's redirect waits for the browser session to end.
+  signOut(): Promise<void> {
+    if (this._signingOut) return this._signingOut;
+    let finish!: () => void;
+    this._signingOut = new Promise((resolve) => { finish = resolve; });
+    const run = (async () => {
+      this.stop();
+      const api = this.api;
+      const server = this.server;
+      this.dropHeld();
+      this.dropSession();
+      this.changed();
+      try {
+        await api.signOut();
+      } catch {
+        // The token is dropped locally either way.
+      }
+      await this._tokenDropped;
+      await this.endBrowserSession(server);
+    })();
+    const end = () => { this._signingOut = null; finish(); };
+    run.then(end, end);
+    return run;
   }
 
   // The web build is opened from the server's own pages, inside a browser
@@ -686,10 +778,20 @@ export class Store extends EventTarget {
     if (!(e instanceof ApiError)) throw e;
     this.error = e.message;
     if (e.unreachable) this.offline = true;
-    if (e.unauthenticated && this.signedIn) {
+    if (e.unauthenticated && this.signedIn && !this._holding) {
       this.stop();
-      this.dropSession();
-      this.changed();
+      if (!this.outbox.length) {
+        this.dropSession();
+        this.changed();
+        return;
+      }
+      this._holding = true;
+      void this.holdWrites().finally(() => {
+        this._holding = false;
+        if (!this.signedIn) return;
+        this.dropSession();
+        this.changed();
+      });
     }
   }
 

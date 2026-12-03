@@ -164,6 +164,7 @@ export class Vault extends EventTarget {
   mirroredAt: Date | null = null;
   private queued = false;
   private unwatch: (() => void) | null = null;
+  private watchError: string | null = null;
   private cached: Index | null = null;
   // The folder changed since its notes were last read.
   private dirty = true;
@@ -241,7 +242,7 @@ export class Vault extends EventTarget {
     this.account = id;
     this.reset();
     if (this.enabled) this.watch();
-    else { this.unwatch?.(); this.unwatch = null; }
+    else { this.unwatch?.(); this.unwatch = null; this.watchError = null; }
   }
 
   // Called on every store change and folder event. A burst of them becomes
@@ -265,13 +266,13 @@ export class Vault extends EventTarget {
     if (!this.enabled) return;
     if (this.busy) { this.queued = true; return; }
     this.busy = true;
-    this.error = null;
+    this.error = this.watchError;
     this.root = this.path;
     const generation = this.store.generation;
     try {
       await this.adoptIds();
       // Without a watcher there is no telling when the folder changed.
-      if (this.dirty || !this.unwatch) {
+      if (this.dirty || !this.unwatch || this.watchError) {
         this.dirty = false;
         try {
           await this.pull();
@@ -294,7 +295,18 @@ export class Vault extends EventTarget {
 
   watch() {
     this.unwatch?.();
-    this.unwatch = this.fs?.watch?.(this.path!, () => { this.dirty = true; this.schedule(); }) || null;
+    this.watchError = null;
+    this.unwatch = this.fs?.watch?.(
+      this.path!,
+      () => { this.dirty = true; this.schedule(); },
+      (error) => {
+        const was = this.watchError;
+        this.watchError = error;
+        if (error) this.dirty = true;
+        if (!this.busy && this.error === was) this.error = error;
+        this.changed();
+      }
+    ) || null;
   }
 
   changed() {

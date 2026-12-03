@@ -25,6 +25,11 @@ export async function openExternal(url: string) {
   }
 }
 
+// Leaves the app for another page of the server.
+export function navigateTo(url: string) {
+  location.assign(url);
+}
+
 // Reloads the app's webview. Open pages save on the way out (pagehide).
 export function reloadApp() {
   location.reload();
@@ -63,8 +68,10 @@ export interface LocalFs {
   mkdir(path: string): Promise<void>;
   readDir(path: string): Promise<DirEntry[]>;
   remove(path: string): Promise<void>;
-  // Calls `fn` after the folder changes settle. Returns the unwatch.
-  watch?(path: string, fn: () => void): () => void;
+  // Calls `fn` after the folder changes settle. `status` gets the error when
+  // the watcher fails to start (it is retried) and null once it runs.
+  // Returns the unwatch.
+  watch?(path: string, fn: () => void, status?: (error: string | null) => void): () => void;
   pickFolder?(title?: string): Promise<string | null>;
   // Shows the folder in the system file manager.
   openFolder?(path: string): Promise<void>;
@@ -81,11 +88,22 @@ export function localFs(): LocalFs | null {
     mkdir: async (path) => { const m = await fs(); if (!(await m.exists(path))) await m.mkdir(path, { recursive: true }); },
     readDir: async (path) => (await fs()).readDir(path),
     remove: async (path) => { const m = await fs(); if (await m.exists(path)) await m.remove(path); },
-    watch: (path, fn) => {
+    watch: (path, fn, status) => {
       let stop: (() => void) | null = null;
       let gone = false;
-      fs().then((m) => m.watch(path, fn, { recursive: true, delayMs: 1500 })).then((un) => { if (gone) un(); else stop = un; }).catch(() => {});
-      return () => { gone = true; stop?.(); };
+      let retry: ReturnType<typeof setTimeout> | null = null;
+      const start = (attempt: number) => {
+        fs().then((m) => m.watch(path, fn, { recursive: true, delayMs: 1500 })).then(
+          (un) => { if (gone) un(); else { stop = un; status?.(null); } },
+          (e) => {
+            if (gone) return;
+            status?.(`Can't watch the folder for changes: ${(e as Error)?.message || String(e)}`);
+            retry = setTimeout(() => start(attempt + 1), Math.min(5000 * 2 ** attempt, 300_000));
+          }
+        );
+      };
+      start(0);
+      return () => { gone = true; if (retry) clearTimeout(retry); stop?.(); };
     },
     pickFolder: async (title = "Choose the workspace folder") => {
       const { open } = await import("@tauri-apps/plugin-dialog");

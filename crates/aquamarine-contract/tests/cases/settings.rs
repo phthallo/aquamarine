@@ -135,6 +135,20 @@ fn webhook_refusals(env: &Env) -> Outcome {
         422,
         "Url can't be blank and Url must start with http:// or https://",
     )?;
+    let loopback = ws.post(
+        "/settings/webhooks",
+        json!({ "url": "http://127.0.0.1/hook" }),
+    )?;
+    let allowed = std::env::var("AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS")
+        .is_ok_and(|v| matches!(v.as_str(), "1" | "true" | "t" | "yes" | "on"));
+    if allowed {
+        loopback.status(201)?;
+        let id = aquamarine_contract::id_of(&loopback.body)?;
+        ws.delete(&format!("/settings/webhooks/{id}"))?
+            .status(204)?;
+    } else {
+        loopback.refused(422, "Url points at a private or local address")?;
+    }
     let id = ws.create(
         "/settings/webhooks",
         json!({ "url": "https://hooks.example.com/aq" }),

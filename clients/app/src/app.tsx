@@ -3,16 +3,39 @@ import { useStore } from "./solid";
 import type { Store } from "./store";
 import { Setup, SignIn, Profile, Workspaces } from "./screens/gate";
 import { Onboarding, WorkspaceFolder } from "./screens/onboarding";
-import { Shell } from "./screens/shell";
+import { Shell, closedOnRoute } from "./screens/shell";
 import { applyTheme, LOOK_KEYS } from "./theme";
 import { setFrameLook } from "./extensions/frame_host";
+import { inTauri, navigateTo } from "./platform";
+
+const WEB_APP = /^(\/[^/]+\/app)(?:\/|$)/;
+const REDIRECTED = "signin_redirected_at";
+// A web app sent back here this soon after the last redirect shows its own
+// sign-in screen, so a token the server keeps refusing cannot loop.
+const REDIRECT_AGAIN = 30_000;
+
+// The web build, served by the server at /<workspace>/app. Signing in there
+// is the server's own page.
+function webApp(store: Store) {
+  if (inTauri() || store.server !== location.origin || !WEB_APP.test(location.pathname)) return false;
+  return Date.now() - Number(sessionStorage.getItem(REDIRECTED) || 0) > REDIRECT_AGAIN;
+}
+
+// The server's sign-in page, set to come back to `hash`'s screen. The
+// server takes a return path only of the characters in this pattern.
+export function signInPath(hash = location.hash) {
+  const base = WEB_APP.exec(location.pathname)?.[1] ?? "/";
+  const route = hash.replace(/^#\/?/, "").split("?")[0];
+  const plain = /^[A-Za-z0-9\-_.!~*'()%/]+$/.test(route) && !route.split("/").some((s) => s === "." || s === "..");
+  return `/session/new?return_to=${encodeURIComponent(plain ? `${base}/${route}` : base)}`;
+}
 
 // Which screen the app is on follows the store's state, in the order a new
 // install walks through it: server, sign-in, profile, workspace, its folder
 // on desktop, onboarding for a new workspace, then the app.
 export function screenFor(store: Store) {
   if (!store.connected) return "setup";
-  if (!store.signedIn) return "signin";
+  if (!store.signedIn) return webApp(store) ? "redirect" : "signin";
   if (store.needsProfile) return "profile";
   if (!store.hasWorkspace) return "workspaces";
   if (store.vault?.needsFolder) return "folder";
@@ -33,6 +56,17 @@ export function App(props: { store: Store }) {
   createEffect(on(look, () => {
     applyTheme(document, props.store.preferences);
     setFrameLook(props.store.preferences);
+  }));
+
+  // Waits for sign-out to end the browser session, or the sign-in page
+  // would send the browser straight back.
+  createEffect(on(screen, (now) => {
+    if (now !== "redirect") return;
+    const path = signInPath(location.hash || closedOnRoute() || "");
+    void props.store.whenSignedOut().then(() => {
+      sessionStorage.setItem(REDIRECTED, String(Date.now()));
+      navigateTo(path);
+    });
   }));
 
   // Dialogs the old screens open on the body outlive their screen.
