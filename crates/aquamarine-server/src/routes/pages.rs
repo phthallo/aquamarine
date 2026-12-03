@@ -669,12 +669,13 @@ async fn validate(conn: &mut PgConnection, page: &PageRow) -> Result<Vec<String>
     if parent_id == page.id {
         errors.push("Parent cannot be the page itself".to_string());
     }
-    // `parent.ancestors`: at most 50 pages up from the parent's parent.
+    // Every page above the parent's parent. CYCLE ends the walk on a loop
+    // already in the table.
     let descendant: bool = sqlx::query_scalar(
-        "WITH RECURSIVE up(id, parent_id, depth) AS ( \
-           SELECT id, parent_id, 1 FROM pages WHERE id = $1 \
-           UNION ALL SELECT p.id, p.parent_id, up.depth + 1 FROM pages p \
-           JOIN up ON p.id = up.parent_id WHERE up.depth < 50) \
+        "WITH RECURSIVE up(id, parent_id) AS ( \
+           SELECT id, parent_id FROM pages WHERE id = $1 \
+           UNION ALL SELECT p.id, p.parent_id FROM pages p JOIN up ON p.id = up.parent_id) \
+           CYCLE id SET is_cycle USING path \
          SELECT EXISTS (SELECT 1 FROM up WHERE id = $2)",
     )
     .bind(grandparent)
