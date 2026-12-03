@@ -3,7 +3,6 @@
   "path": "/routines/00000000-0000-4000-8000-000000000034",
   "status": 200,
   "request": {
-    "sound": false,
     "steps_attributes": [
       {
         "id": "00000000-0000-4000-8000-000000000035",
@@ -27,8 +26,6 @@
       "thursday",
       "friday"
     ],
-    "halfway_cue": true,
-    "sound": false,
     "position": 0,
     "archived_at": null,
     "updated_at": "2026-11-12T00:00:00.000Z",

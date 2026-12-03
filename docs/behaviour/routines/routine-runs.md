@@ -130,7 +130,7 @@ A step's predicted time is its estimate until the routine has two finished runs 
 
 **Notifications and webhooks.** A routine reminder's link opens this screen on the Start view, or on the run if one is in progress ([notifications](../shell/notifications.md)).
 
-**Preferences.** None apply to the run. The routine's "Halfway cue" and "Sound" do nothing (see Open questions).
+**Preferences.** None apply to the run.
 
 ## Edge cases
 
@@ -143,7 +143,6 @@ A step's predicted time is its estimate until the routine has two finished runs 
 ## Open questions and verification
 
 - **Looks like a bug (low): the pace line counts optional steps** that the server's own estimate leaves out (`clients/app/src/screens/routines.tsx:298` against `app/models/routine_run.rb`, `predicted_finish_at`), so the two disagree on the finish time.
-- **Looks like a bug (medium): "Halfway cue" and "Sound" are never used during a run** (no consumer in the client or server).
 - Kept tests: `clients/app/test/routines.test.tsx` "lists the steps and waits for Start, shows the estimated finish, then walks the steps to the end"; "starts at once when a Start button opened it, and resumes a run in progress without starting another". Server: `test/integration/api_test.rb` "routines run from the api with time prediction"; `test/models/routine_test.rb` "prediction uses the estimate until there are two runs", "prediction is the median of recent runs so one slow morning is ignored", "start now runs the first step immediately", "finish by scales the required steps into the time left", "behind seconds grows when a step overruns", "done, skip and later move through the steps", "abandon closes the run", "streak counts consecutive days".
 
 Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

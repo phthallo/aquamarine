@@ -56,7 +56,7 @@ A text, number, time or CSS field commits when focus leaves it or, for a single-
 3. When the server accepts it, nothing visible changes.
 4. When the server refuses it, the control goes back to the server's value and an error note shows the reason for 6 seconds. A refusal drops the whole waiting write, so other changes folded into it are reverted too.
 
-The server refuses a write with a value outside the lists and ranges below. A number field cleared and left becomes 0, which the server refuses for every number setting except "Break length". The browser's min and max are not enforced on typing.
+The server refuses a write with a value outside the lists and ranges below. A number field cleared and left becomes 0, which the server refuses for every number setting. The browser's min and max are not enforced on typing.
 
 ### The fields
 
@@ -85,9 +85,7 @@ Defaults are the server's. A new workspace may differ where onboarding set a val
 | Dates | Drop-down | 4 Nov 2026, Nov 4 2026, 04/11/2026, 11/04/2026, 2026-11-04 | 4 Nov 2026 | How dates are written. The choices are fixed examples, not today's date. |
 | Week starts | Segments | Monday, Sunday | Monday | The first day of calendar weeks and of the week report. |
 | Focus length | Number, "min" | 5 to 240 | 25 | The length of a focus session started without a length, when the task has none. |
-| Break length | Number, "min" | 0 to 60 | 5 | No reader found. See Open questions. |
 | Default task length | Number, "min" | 5 to 240 | 30 | The length counted for a task that has none, in the planner and in Today's planned time. |
-| Show the inbox count on Today until it is empty | Tick box | on or off | off | No reader found. See Open questions. |
 | Double-click opens in a new tab | Tick box | on or off | on | Hint: "A single click then waits a moment before it opens." The rules are in [actions and input](../foundations/actions-and-input.md#starting). |
 | Double-click speed | Number, "ms" | 150 to 800 | 225 | How long a single click waits for a second one. |
 
@@ -98,7 +96,6 @@ Defaults are the server's. A new workspace may differ where onboarding set a val
 | Email tomorrow's plan at the end of the workday | Tick box | on or off | off | Sends the daily report email to every member, once, in the hour that "End" falls in. The email lists the day's finished tasks and focus minutes. See Open questions. |
 | Email the weekly report on Sunday | Tick box | on or off | on | Sends the weekly report email to every member on Sunday in the 18:00 hour, workspace time. |
 | Remind me when a routine has to start to finish on time | Tick box | on or off | on | A notification "<routine>: start now to finish by HH:MM" when a routine with a finish-by time is due today and its predicted start arrives. |
-| Halfway cue during routine steps | Tick box | on or off | on | No reader found. Each routine has its own "Halfway cue" box. See Open questions. |
 | Sync integrations every | Number, "min" | 5 to 120 | 15 | How long the server waits before polling a connected provider again ([connections](connections.md)). |
 
 **AI tab, "Search answers" section.** Below the AI settings: "Answer questions about this workspace with Claude" (tick box, default off), "Model" (text, default `claude-opus-5-5`; letters, digits, `.`, `_` and `-` only, at most 80 characters), then the key row in [ask key](ask-key.md). Ask works only when the box is ticked and a key is saved ([ask](../search/ask.md)).
@@ -174,7 +171,6 @@ After any of these the user is left on the Settings screen, or the screen they w
 
 ## Open questions and verification
 
-- **Looks like a bug: three settings do nothing.** "Break length", "Show the inbox count on Today until it is empty" and "Halfway cue during routine steps" are saved but nothing in the client or the server reads them. Today always shows the inbox count; each routine's own "Halfway cue" box decides its cue; no break is timed. Expected: either they act or they are not shown.
 - **Looks like a bug: "Email tomorrow's plan" sends today's summary.** The daily email's subject and body list the day's finished tasks and focus minutes. The tomorrow's plan is only posted to Slack. Expected: the label matches the email.
 - **Looks like a bug: the report hour ignores minutes.** The daily email goes out at the hour of "End", so an End of 17:30 sends at 17:00.
 - **Looks like a bug: emails go to every member.** The two report emails are workspace settings and are sent to all members; a member cannot switch them off for themselves.

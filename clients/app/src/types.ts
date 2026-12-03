@@ -243,8 +243,6 @@ export interface Routine {
   // "HH:MM" or null.
   finish_by?: string | null;
   days?: string[];
-  halfway_cue?: boolean;
-  sound?: boolean;
   position?: number;
   steps?: RoutineStep[];
   predicted_seconds?: number;
@@ -260,8 +258,6 @@ export interface RoutineAttrs {
   color?: string | null;
   finish_by?: string | null;
   days?: string[];
-  halfway_cue?: boolean;
-  sound?: boolean;
   steps_attributes?: RoutineStepAttrs[];
   [key: string]: unknown;
 }

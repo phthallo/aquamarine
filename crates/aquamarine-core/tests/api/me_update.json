@@ -46,13 +46,10 @@
           "thursday"
         ],
         "focus_minutes": 25,
-        "break_minutes": 5,
         "default_task_minutes": 30,
-        "inbox_zero_required": false,
         "daily_report_email": false,
         "weekly_report_email": true,
         "routine_reminders": true,
-        "routine_halfway_cue": true,
         "sync_interval_minutes": 15,
         "double_click_new_tab": true,
         "double_click_ms": 225,

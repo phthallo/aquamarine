@@ -37,7 +37,7 @@ fn morning(ws: &Workspace) -> Result<Value, String> {
         "POST",
         "/routines",
         json!({ "name": "Morning", "icon": "☀", "color": "blue", "days": ["monday", "tuesday", "wednesday", "thursday", "friday"],
-            "finish_by": "08:30", "halfway_cue": true,
+            "finish_by": "08:30",
             "steps_attributes": [{ "name": "Stretch", "estimated_seconds": 300 },
                 { "name": "Journal", "estimated_minutes": 10, "page_id": diary, "optional": true }] }),
     )
@@ -49,7 +49,7 @@ fn create(env: &Env) -> Outcome {
     let resp = ws.post(
         "/routines",
         json!({ "name": "Morning", "icon": "☀", "color": "blue", "days": ["monday", "tuesday", "wednesday", "thursday", "friday"],
-            "finish_by": "08:30", "halfway_cue": true,
+            "finish_by": "08:30",
             "steps_attributes": [{ "name": "Stretch", "estimated_seconds": 300 },
                 { "name": "Journal", "estimated_minutes": 10, "page_id": diary, "optional": true }] }),
     )?;
@@ -104,11 +104,10 @@ fn update(env: &Env) -> Outcome {
     let id = routine["id"].as_str().unwrap_or_default();
     let resp = ws.patch(
         &format!("/routines/{id}"),
-        json!({ "sound": false, "steps_attributes": [{ "id": routine["steps"][0]["id"], "name": "Stretch well" },
+        json!({ "steps_attributes": [{ "id": routine["steps"][0]["id"], "name": "Stretch well" },
             { "name": "Tea", "estimated_seconds": 120 }] }),
     )?;
     env.expect(&resp, "routines_update")?;
-    resp.same("/sound", json!(false))?;
     let names = resp.pluck("/steps", "name");
     if !names.contains(&json!("Stretch well")) || !names.contains(&json!("Tea")) {
         return Err(format!("steps: {names:?}"));

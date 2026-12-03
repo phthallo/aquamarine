@@ -4,18 +4,15 @@
 use serde_json::{Map, Value, json};
 
 const BOOLEANS: &[&str] = &[
-    "inbox_zero_required",
     "daily_report_email",
     "weekly_report_email",
     "routine_reminders",
-    "routine_halfway_cue",
     "ai_enabled",
     "double_click_new_tab",
     "custom_css_in_extensions",
 ];
 const INTEGERS: &[&str] = &[
     "focus_minutes",
-    "break_minutes",
     "default_task_minutes",
     "sync_interval_minutes",
     "double_click_ms",
@@ -45,7 +42,7 @@ const HASHES: &[(&str, Option<&[&str]>)] = &[
 const JOURNAL_SWEEP: &[&str] = &["off", "17:00", "18:00", "19:00", "20:00", "21:00", "22:00"];
 
 /// `Account::Preferences::DEFAULTS`, in its order.
-fn defaults() -> [(&'static str, Value); 38] {
+fn defaults() -> [(&'static str, Value); 35] {
     [
         ("theme", json!("system")),
         ("accent", json!("orange")),
@@ -66,13 +63,10 @@ fn defaults() -> [(&'static str, Value); 38] {
             json!(["monday", "tuesday", "wednesday", "thursday", "friday"]),
         ),
         ("focus_minutes", json!(25)),
-        ("break_minutes", json!(5)),
         ("default_task_minutes", json!(30)),
-        ("inbox_zero_required", json!(false)),
         ("daily_report_email", json!(false)),
         ("weekly_report_email", json!(true)),
         ("routine_reminders", json!(true)),
-        ("routine_halfway_cue", json!(true)),
         ("sync_interval_minutes", json!(15)),
         ("double_click_new_tab", json!(true)),
         ("double_click_ms", json!(225)),
@@ -244,7 +238,6 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
     for (key, min, max) in [
         ("focus_minutes", 5, 240),
         ("default_task_minutes", 5, 240),
-        ("break_minutes", 0, 60),
         ("sync_interval_minutes", 5, 120),
         ("double_click_ms", 150, 800),
     ] {
@@ -360,7 +353,7 @@ mod tests {
         let stored = json!({
             "theme": "dark",
             "focus_minutes": "40 minutes",
-            "break_minutes": 7.9,
+            "default_task_minutes": 7.9,
             "weekly_report_email": "0",
             "routine_reminders": "yes",
             "work_days": ["monday", "", null, 3],
@@ -369,11 +362,11 @@ mod tests {
             "custom_css": null
         });
         let prefs = all(&stored);
-        assert_eq!(prefs.len(), 38);
+        assert_eq!(prefs.len(), 35);
         assert_eq!(prefs["theme"], "dark");
         assert_eq!(prefs["accent"], "orange");
         assert_eq!(prefs["focus_minutes"], 40);
-        assert_eq!(prefs["break_minutes"], 7);
+        assert_eq!(prefs["default_task_minutes"], 7);
         assert_eq!(prefs["weekly_report_email"], false);
         assert_eq!(prefs["routine_reminders"], true);
         assert_eq!(prefs["work_days"], json!(["monday", "3"]));

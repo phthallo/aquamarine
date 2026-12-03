@@ -9,8 +9,6 @@ pub struct Routine {
     pub color: String,
     /// Weekday names in full, such as "monday".
     pub days: Vec<String>,
-    pub halfway_cue: bool,
-    pub sound: bool,
     pub position: i64,
     pub archived_at: Option<String>,
     pub updated_at: String,

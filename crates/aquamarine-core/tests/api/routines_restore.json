@@ -9,8 +9,6 @@
     "icon": null,
     "color": "violet",
     "days": [],
-    "halfway_cue": true,
-    "sound": true,
     "position": 1,
     "archived_at": null,
     "updated_at": "2026-11-12T00:00:00.000Z",

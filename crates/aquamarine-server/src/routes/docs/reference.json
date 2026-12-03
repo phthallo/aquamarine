@@ -743,7 +743,7 @@
           "scope": [
             "write:routines"
           ],
-          "description": "Creates a routine from `name`, `icon`, `color`, `finish_by`, `halfway_cue`, `sound`, `days` and `steps_attributes`."
+          "description": "Creates a routine from `name`, `icon`, `color`, `finish_by`, `days` and `steps_attributes`."
         },
         {
           "verbs": [

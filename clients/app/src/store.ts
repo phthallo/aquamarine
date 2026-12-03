@@ -1665,7 +1665,7 @@ export class Store extends EventTarget {
 
   async createRoutine(attrs: RoutineAttrs) {
     const routine: Routine = {
-      color: "blue", days: [], halfway_cue: true, sound: true, archived_at: null, position: this.routines.size,
+      color: "blue", days: [], archived_at: null, position: this.routines.size,
       ...localRoutine(attrs, []), id: localId(), updated_at: new Date().toISOString()
     } as Routine;
     this.routines.set(routine.id, routine);
