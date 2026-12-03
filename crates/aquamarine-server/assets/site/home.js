@@ -133,16 +133,17 @@ if (app) {
     })
   })
 
-  // The notes tree opens a note in the Notes screen.
+  // The Notes screen lists the notes; the tree and the list open one.
   const openDoc = (id) => {
     app.querySelectorAll("[data-doc]").forEach((d) => { d.hidden = d.dataset.doc !== id })
-    app.querySelectorAll("[data-open-doc]").forEach((b) => b.setAttribute("aria-current", String(b.dataset.openDoc === id)))
-    $("[data-tab-name]").textContent = app.querySelector(`[data-open-doc="${id}"]`).textContent
+    app.querySelectorAll(".home-tree [data-open-doc]").forEach((b) => b.setAttribute("aria-current", String(b.dataset.openDoc === id)))
+    $("[data-tab-name]").textContent = id === "index" ? "Notes" : app.querySelector(`.home-tree [data-open-doc="${id}"]`).textContent
   }
   app.querySelectorAll("[data-open-doc]").forEach((b) => b.addEventListener("click", () => {
     showTab("home-t-notes")
     openDoc(b.dataset.openDoc)
   }))
+  $("#home-t-notes").addEventListener("click", () => openDoc("index"))
 
   // Today: Done moves the current task into Earlier and starts the next.
   let done = 2, total = 5
@@ -196,17 +197,24 @@ if (app) {
   addTask = ({ title, due, clock, minutes }) => {
     const undo = []
     const places = []
-    const when = [due && !sameDay(due, TODAY) && formatDay(due, TODAY), clock && formatClock(clock), minutes && formatMinutes(minutes)].filter(Boolean).join(" · ")
+    // Laid out as the app's task cards: the day and time, then the length.
+    const dayName = due && !sameDay(due, TODAY) ? formatDay(due, TODAY) : due || clock ? "Today" : ""
+    const meta = [[dayName, clock && formatClock(clock)].filter(Boolean).join(" "), minutes && formatMinutes(minutes)].filter(Boolean)
+    const when = meta.join(" · ")
 
     // Lists
     const groupName = !due || sameDay(due, TODAY) ? (due || clock ? "today" : "nodate") : "upcoming"
     const group = $(`[data-group="${groupName}"]`)
-    const row = el("p", "home-trow is-added")
+    const row = el("div", "home-trow is-added")
     const check = el("button")
     check.type = "button"
     check.setAttribute("aria-pressed", "false")
     check.setAttribute("aria-label", "Done")
-    row.append(check, el("span", "", title), el("small", "", when))
+    const small = el("small")
+    small.append(...meta.map((m) => el("em", "", m)))
+    const body = el("div")
+    body.append(el("span", "", title), small)
+    row.append(check, body)
     group.append(row)
     group.hidden = false
     const count = group.querySelector("[data-count]")
@@ -220,7 +228,7 @@ if (app) {
 
     // Calendar: at its time, or in the day's first free hour as Autoplan would.
     const day = due ? Math.round((due - WEEK_START) / 86400000) : clock ? 2 : -1
-    if (day >= 0 && day < 5) {
+    if (day >= 0 && day < 7) {
       const col = day + 2
       const span = Math.max(1, Math.ceil((minutes || 60) / 60))
       let start = clock ? clock[0] - 7 : 0

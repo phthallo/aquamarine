@@ -7,7 +7,8 @@ import { PRESETS, activeScheme, applyTheme, cleanSchemeTokens, familyVariant, to
 
 const KEY = "aquamarine.site-theme";
 
-const presets = PRESETS.filter((p) => p.id !== "default");
+// The Default family is built from BASES below.
+const presets = PRESETS.filter((p) => p.family !== "Default");
 const BASES: Preset[] = [
   { id: "system", name: "System", base: "system", tokens: {} },
   { id: "light", name: "Light", base: "light", tokens: {} },
@@ -37,6 +38,8 @@ function stored(): string {
 function apply(id: string, remember: boolean) {
   const prefs = prefsFor(id);
   applyTheme(document, prefs);
+  // site.css gives the docs the home page colours only for the Default theme.
+  document.documentElement.dataset.siteTheme = id;
   if (!remember) return;
   try {
     const css = tokenCss(cleanSchemeTokens(prefs.theme_tokens)) + "\n" + presetCss(prefs.theme_style);

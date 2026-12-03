@@ -34,6 +34,33 @@
 .site-main { max-width: 1120px; margin: 0 auto; padding: 0 24px 96px; }
 
 /* Docs */
+/* The home page's paper, Night text and deep blue links, for the Default
+   light theme only. data-site-theme is the picker's choice (site.ts); a
+   preset sets only some tokens, so these must not mix into one. */
+:root:has(.docs)[data-theme="light"]:is(:not([data-site-theme]), [data-site-theme="light"]) {
+  --bg: #f3eee6; --surface: #fffdf9; --surface-2: #ede6da;
+  --line: rgb(10 22 51 / 0.12); --line-strong: rgb(10 22 51 / 0.28);
+  --ink: #0a1633; --ink-2: #3a4a66; --ink-3: #5a6680;
+  --accent: #1e3d6e; --accent-ink: #fff; --accent-soft: rgb(30 61 110 / 0.1); --link: #1e3d6e;
+}
+@media (prefers-color-scheme: light) {
+  :root:has(.docs)[data-theme="system"]:is(:not([data-site-theme]), [data-site-theme="system"]) {
+    --bg: #f3eee6; --surface: #fffdf9; --surface-2: #ede6da;
+    --line: rgb(10 22 51 / 0.12); --line-strong: rgb(10 22 51 / 0.28);
+    --ink: #0a1633; --ink-2: #3a4a66; --ink-3: #5a6680;
+    --accent: #1e3d6e; --accent-ink: #fff; --accent-soft: rgb(30 61 110 / 0.1); --link: #1e3d6e;
+  }
+}
+body.site:has(.docs) { font-family: "Geist", var(--font-sans); background: var(--bg); }
+body.site:has(.docs) .site-header { border-bottom: 0; }
+/* The dusk gradient as a rule under the header. */
+body.site:has(.docs) .site-header::after { content: ""; display: block; height: 3px; background: linear-gradient(90deg, #0a1633, #1e3d6e 35%, #8294a8 60%, #ebae7e 82%, #e66c27); }
+.docs-body code, .docs-body pre { font-family: "Geist Mono", ui-monospace, monospace; }
+.docs-body pre { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+.docs-body h1 { font-weight: 600; letter-spacing: -0.035em; }
+.docs-body h2, .docs-body h3 { font-weight: 600; letter-spacing: -0.02em; }
+.docs-body a { color: var(--link); text-underline-offset: 3px; }
+.docs-index a { font-size: 17px; }
 .docs { max-width: 1120px; margin: 0 auto; padding: 40px 24px 96px; display: grid; grid-template-columns: 180px minmax(0, 1fr) 200px; gap: 48px; align-items: start; }
 .docs-nav, .docs-outline { position: sticky; top: 72px; display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
 .docs-outline { max-height: calc(100vh - 96px); overflow-y: auto; }

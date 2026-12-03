@@ -118,6 +118,7 @@ try {{
   var s = JSON.parse(localStorage.getItem("aquamarine.site-theme") || "null");
   if (s && s.theme) {{
     document.documentElement.dataset.theme = s.theme;
+    document.documentElement.dataset.siteTheme = s.id || "";
     var t = document.createElement("style");
     t.id = "theme-tokens";
     t.textContent = s.css || "";
@@ -194,6 +195,7 @@ async fn show(mut b: Browser) -> Response {
     let body = format!(
         r##"<main class="site-main home">
   <section class="home-hero" aria-labelledby="home-h1">
+    <canvas class="home-dusk" data-dusk="paper" aria-hidden="true"></canvas>
     <div class="home-wrap home-hero-top">
       <h1 id="home-h1">A second brain on your own server</h1>
       <div class="home-hero-side">
@@ -203,13 +205,14 @@ async fn show(mut b: Browser) -> Response {
     </div>
     <div class="home-wrap">
       <div class="home-band home-band-hero">
-        <canvas class="home-dusk" data-dusk="mid" aria-hidden="true"></canvas>
+        <canvas class="home-dusk" data-dusk="full" aria-hidden="true"></canvas>
         {app_hero}
       </div>
     </div>
   </section>
 
-  <section class="home-ch" id="plan" aria-labelledby="plan-h">
+  <section class="home-ch is-alt" id="plan" aria-labelledby="plan-h">
+    <canvas class="home-dusk" data-dusk="paper-2" aria-hidden="true"></canvas>
     <div class="home-wrap home-spread">
       <div class="home-spread-text">
         <h2 id="plan-h">Add a task in one line</h2>
@@ -235,6 +238,7 @@ async fn show(mut b: Browser) -> Response {
   </section>
 
   <section class="home-ch" id="ask" aria-labelledby="ask-h">
+    <canvas class="home-dusk" data-dusk="paper" aria-hidden="true"></canvas>
     <div class="home-wrap home-spread">
       <div class="home-spread-text">
         <h2 id="ask-h">Ask your notes what you forgot</h2>
@@ -247,7 +251,7 @@ async fn show(mut b: Browser) -> Response {
         <p>Works with Anthropic, or a local model through Ollama or any OpenAI-compatible server. Connect MCP servers like GitHub and Linear to ask about those too.</p>
       </div>
       <div class="home-band home-band-stage">
-        <canvas class="home-dusk" data-dusk="mid" aria-hidden="true"></canvas>
+        <canvas class="home-dusk" data-dusk="window" aria-hidden="true"></canvas>
         <figure class="home-ai" aria-label="The AI bar answering from your pages" aria-live="polite">
           {answers}
           <p class="home-ai-reply" aria-hidden="true">Reply</p>
@@ -264,14 +268,15 @@ async fn show(mut b: Browser) -> Response {
     </div>
   </section>
 
-  <section class="home-ch" id="files" aria-labelledby="files-h">
+  <section class="home-ch is-alt" id="files" aria-labelledby="files-h">
+    <canvas class="home-dusk" data-dusk="paper-2" aria-hidden="true"></canvas>
     <div class="home-wrap home-spread">
       <div class="home-spread-text">
         <h2 id="files-h">Notes that link to each other, saved as Markdown</h2>
         <p>Link pages with [[brackets]] and publish any page to a public link. Every page is a .md file you can open in Obsidian, and the desktop app works offline.</p>
       </div>
       <div class="home-band home-band-stage">
-        <canvas class="home-dusk" data-dusk="mid" aria-hidden="true"></canvas>
+        <canvas class="home-dusk" data-dusk="window-2" aria-hidden="true"></canvas>
         <figure class="home-sheet" data-sheet>
           <figcaption class="home-sheet-path">{small_logo}Garden/Garden plan.md</figcaption>
           <div class="home-sheet-body">
@@ -302,6 +307,7 @@ async fn show(mut b: Browser) -> Response {
   </section>
 
   <section class="home-ch" id="build" aria-labelledby="build-h">
+    <canvas class="home-dusk" data-dusk="paper" aria-hidden="true"></canvas>
     <div class="home-wrap">
       <h2 id="build-h">Extensions, MCP and a REST API</h2>
       <div class="home-build">
@@ -330,7 +336,8 @@ async fn show(mut b: Browser) -> Response {
     </div>
   </section>
 
-  <section class="home-ch" id="own" aria-labelledby="own-h">
+  <section class="home-ch is-close" id="own" aria-labelledby="own-h">
+    <canvas class="home-dusk" data-dusk="close" aria-hidden="true"></canvas>
     <div class="home-wrap home-spread">
       <div class="home-spread-text">
         <h2 id="own-h">Host it yourself</h2>
