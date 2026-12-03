@@ -390,9 +390,16 @@ struct SearchFilter {
 
 impl SearchFilter {
     fn read(params: &Params) -> Result<Self, ApiError> {
-        let given = |key: &str| Some(params.text(key)).filter(|v| !params::blank(v)).map(|v| params::strip(&v).to_string());
+        let given = |key: &str| {
+            Some(params.text(key))
+                .filter(|v| !params::blank(v))
+                .map(|v| params::strip(&v).to_string())
+        };
         let kind = given("kind");
-        if kind.as_deref().is_some_and(|k| !["pages", "tasks", "projects", "routines"].contains(&k)) {
+        if kind
+            .as_deref()
+            .is_some_and(|k| !["pages", "tasks", "projects", "routines"].contains(&k))
+        {
             return Err(params::bad_request());
         }
         let tag = match (given("tag"), given("not_tag")) {
@@ -414,7 +421,12 @@ impl SearchFilter {
             Some("open") => Some(false),
             Some(_) => return Err(params::bad_request()),
         };
-        Ok(Self { kind, tag, days, done })
+        Ok(Self {
+            kind,
+            tag,
+            days,
+            done,
+        })
     }
 
     fn any(&self) -> bool {
@@ -440,7 +452,9 @@ impl SearchFilter {
             ));
         }
         if let Some(days) = self.days {
-            sql.push_str(&format!(" AND {table}.updated_at >= (now() AT TIME ZONE 'UTC') - interval '{days} days'"));
+            sql.push_str(&format!(
+                " AND {table}.updated_at >= (now() AT TIME ZONE 'UTC') - interval '{days} days'"
+            ));
         }
         match self.done {
             Some(true) => sql.push_str(&format!(" AND {table}.status = 'done'")),
@@ -482,8 +496,8 @@ async fn search(
         );
         let mut select = sqlx::query(&sql)
             .bind(ws.account_id)
-        .bind(&pattern)
-        .bind(SEARCH_LIMIT);
+            .bind(&pattern)
+            .bind(SEARCH_LIMIT);
         if let Some(tag) = &tag {
             select = select.bind(tag);
         }
@@ -500,8 +514,8 @@ async fn search(
         );
         let mut select = sqlx::query(&sql)
             .bind(ws.account_id)
-        .bind(&pattern)
-        .bind(SEARCH_LIMIT);
+            .bind(&pattern)
+            .bind(SEARCH_LIMIT);
         if let Some(tag) = &tag {
             select = select.bind(tag);
         }
