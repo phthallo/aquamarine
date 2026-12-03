@@ -335,7 +335,7 @@
           "scope": [
             "write:tasks"
           ],
-          "description": "Creates a task. Fields include `title`, `notes`, `project_id`, `parent_id`, `page_id`, `priority`, `duration_minutes`, `due_on`, `scheduled_at`, `recurrence`, `board_column`, `location`, `tags` and `record_refs` (up to 20 `<extension>/<record id>` links)."
+          "description": "Creates a task. Fields include `title`, `notes`, `project_id`, `parent_id`, `page_id`, `priority`, `duration_minutes`, `due_on`, `scheduled_at`, `recurrence`, `repeat_from_completion` (the next occurrence counts from the day the task is completed instead of its due date), `board_column`, `location`, `tags` and `record_refs` (up to 20 `<extension>/<record id>` links)."
         },
         {
           "verbs": [

@@ -77,6 +77,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   const [projectId, setProjectId] = createSignal(task.project_id || "");
   const [pageId, setPageId] = createSignal(task.page_id || "");
   const [recurrence, setRecurrence] = createSignal(task.recurrence || "");
+  const [fromCompletion, setFromCompletion] = createSignal(!!task.repeat_from_completion);
   const [tags, setTags] = createSignal((task.tags || []).join(", "));
   const [category, setCategory] = createSignal(task.category || "");
   const [location, setLocation] = createSignal(task.location || "");
@@ -153,6 +154,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       project_id: projectId() || null,
       page_id: pageId() || null,
       recurrence: recurrence() || null,
+      repeat_from_completion: !!recurrence() && fromCompletion(),
       tags: splitTags(tags()),
       category: category().trim(),
       location: location().trim(),
@@ -379,6 +381,9 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
                   <For each={REPEATS}>{([value, name]) => <option value={value}>{name}</option>}</For>
                 </select>
               </Field>
+              <Show when={recurrence()}>
+                <label class="check"><input type="checkbox" checked={fromCompletion()} onChange={(e) => setFromCompletion(e.currentTarget.checked)} />Count from completion</label>
+              </Show>
             </Show>
           </EditorRow>
           <EditorRow icon={<CalendarDays />}>

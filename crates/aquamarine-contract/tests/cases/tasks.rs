@@ -11,6 +11,7 @@ pub const CASES: &[Case] = &[
     case("tasks/agent-creator", agent_creator),
     case("tasks/pause-and-resume", pause_resume),
     case("tasks/complete-and-reopen", complete_reopen),
+    case("tasks/repeat-from-completion", repeat_from_completion),
     case("tasks/unschedule", unschedule),
     case("tasks/reorder", reorder),
     case("tasks/autoplan", autoplan),
@@ -220,6 +221,26 @@ fn complete_reopen(env: &Env) -> Outcome {
         return Err("reopen left the task done".into());
     }
     Ok(())
+}
+
+/// A repeat set to count from completion is due one step after the day it
+/// was completed, however late, and the next one counts the same way.
+fn repeat_from_completion(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let late = (today() - chrono::Days::new(14)).to_string();
+    let id = ws.create(
+        "/tasks",
+        json!({ "title": "Water the fig", "recurrence": "weekly", "due_on": late,
+            "repeat_from_completion": true }),
+    )?;
+    ws.post(&format!("/tasks/{id}/complete"), json!({}))?
+        .status(200)?;
+    let next = ws.get("/tasks?status=inbox")?;
+    next.same(
+        "/0/due_on",
+        json!((today() + chrono::Days::new(7)).to_string()),
+    )?;
+    next.same("/0/repeat_from_completion", json!(true))
 }
 
 fn unschedule(env: &Env) -> Outcome {

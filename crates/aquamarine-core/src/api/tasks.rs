@@ -14,6 +14,9 @@ pub struct Task {
     pub due_on: Option<String>,
     pub scheduled_at: Option<String>,
     pub recurrence: Option<String>,
+    /// The next occurrence counts from the completion day, not the due date.
+    #[serde(default)]
+    pub repeat_from_completion: bool,
     pub board_column: i64,
     pub location: Option<String>,
     pub category: Option<String>,
