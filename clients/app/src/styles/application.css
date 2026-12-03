@@ -454,11 +454,20 @@ select { appearance: auto; }
 .chip { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-xs); padding: 1px 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); line-height: 1.6; white-space: nowrap; }
 .chip.proj { background: color-mix(in srgb, var(--c) 14%, var(--bg)); color: var(--c); }
 .chip.tag::before { content: "#"; opacity: 0.6; }
-.chip.danger { background: var(--danger-bg); color: var(--danger); }
-.chip.ok { background: var(--ok-bg); color: var(--ok); }
-.chip.warn { background: var(--warn-bg); color: var(--warn); }
-button.chip { border: 0; font-family: inherit; cursor: pointer; }
+/* Chip in src/ui/chip.tsx sets data-tone and data-size; the class names are
+   for markup outside Solid. */
+:is(.chip.danger, .chip[data-tone="danger"]) { background: var(--danger-bg); color: var(--danger); }
+:is(.chip.ok, .chip[data-tone="ok"]) { background: var(--ok-bg); color: var(--ok); }
+:is(.chip.warn, .chip[data-tone="warn"]) { background: var(--warn-bg); color: var(--warn); }
+.chip[data-tone="accent"] { background: color-mix(in srgb, var(--accent) 14%, var(--bg)); color: var(--accent-text); }
+.chip[data-size="md"] { min-height: 26px; padding: 2px 10px; font-size: var(--text-sm); }
+button.chip { border: 0; font-family: inherit; cursor: pointer; transition: background-color var(--t-state) var(--ease-out), color var(--t-state) var(--ease-out); }
 button.chip:hover { color: var(--ink); }
+button.chip[data-tone="neutral"]:not([aria-pressed="true"]):hover {background: color-mix(in srgb, var(--ink) 6%, var(--surface-2)); }
+.chip[aria-pressed="true"] { background: var(--accent-soft); color: var(--ink); }
+.chip:has(> .chip-remove) { gap: 2px; padding-right: 4px; }
+.chip-remove { display: inline-flex; padding: 1px; border: 0; border-radius: 50%; background: none; color: inherit; opacity: 0.6; cursor: pointer; transition: opacity var(--t-state) var(--ease-out), background-color var(--t-state) var(--ease-out); }
+.chip-remove:hover { opacity: 1; background: color-mix(in srgb, currentColor 15%, transparent); }
 .entry-flash { background: color-mix(in srgb, var(--accent) 16%, transparent); border-radius: var(--radius); }
 .prio { font-size: var(--text-xs); color: var(--warn); letter-spacing: -1px; }
 .prio.p3 { color: var(--danger); }

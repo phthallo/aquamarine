@@ -1293,11 +1293,8 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .ask-form { display: flex; gap: 8px; align-items: center; }
 .ask-form .search-box { flex: 1; }
 .search-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 4px; }
-.search-chip { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); font-size: var(--text-sm); }
-.search-chip button { border: 0; background: none; color: var(--ink); font: inherit; cursor: pointer; border-radius: 999px; transition: background-color var(--t-state) var(--ease-out); }
-.search-chip button:hover { background: var(--state-hover); }
-.search-chip-words { padding: 3px 4px 3px 10px; }
-.search-chip-remove { display: inline-flex; padding: 5px 7px 5px 4px; color: var(--ink-2) !important; }
+.search-chip-words { padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
+.search-chip-words:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
 .ask-answer { margin-top: 24px; font-size: var(--text-lg); line-height: 1.65; }
 .empty.error { color: var(--danger); }
 .empty.load-failed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--ink-2); }
@@ -1490,10 +1487,10 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .ai-more { display: inline-grid; place-items: center; }
 .ai-more .chev { transition: transform var(--t-state) var(--ease-out); }
 .ai-more[aria-expanded="true"] .chev { transform: rotate(90deg); }
-.ai-pill { color: var(--accent) !important; }
+.ai-pill { color: var(--accent-text) !important; }
 .ai-bar .ai-run { max-width: 680px; }
 .ai-question > p { margin: 6px 0 0; font-weight: 600; }
-.ai-chip.other { border-style: dashed; color: var(--ink-2); }
+.ai-chip.other { border: 1px dashed var(--line-strong); background: none; }
 .ai-records { margin: 6px 0; min-width: 0; }
 .ai-records-title { font-size: var(--text-xs); color: var(--ink-3); margin-bottom: 2px; }
 .ai-records-empty { margin: 0; color: var(--ink-3); }
@@ -1509,9 +1506,7 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .ai-records.chips .ai-ref { margin: 0; min-height: 22px; color: var(--link); background: var(--accent-soft); }
 .ai-records.chips .ai-ref .ref-icon { color: inherit; }
 .ai-next { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
-.ai-chip { min-height: 26px; padding: 2px 10px; border: 1px solid var(--line); border-radius: var(--radius-xl); background: var(--bg); color: var(--ink); font: inherit; cursor: pointer; text-align: left; transition: transform var(--t-state) var(--ease-out); }
-.ai-chip:hover { border-color: var(--accent); color: var(--accent-text); }
-.ai-chip:active { transform: scale(0.97); }
+.ai-chip { text-align: left; white-space: normal; }
 :is(.ai-bar, .ai-convo) .ai-group { margin: 6px 0; padding: 2px 8px; border: 1px dashed var(--accent); border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 4%, transparent); }
 /* Dashed means waiting on a decision, so a group with none left drops its box. */
 :is(.ai-bar, .ai-convo) .ai-group[data-settled] { border-color: transparent; background: none; }
@@ -1764,12 +1759,9 @@ span.ai-due { cursor: default; line-height: 22px; }
 .pick .box:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
 .pick .box input { flex: 1 1 48px; min-width: 48px; min-height: 26px; padding: 0 4px; border: 0; background: none; }
 .pick .box input:focus { outline: none; }
-.pick .chip { gap: 2px; padding-right: 4px; }
-.pick .chip button { display: inline-flex; padding: 1px; border: 0; border-radius: 50%; background: none; color: inherit; opacity: 0.6; cursor: pointer; transition: opacity var(--t-state) var(--ease-out), background-color var(--t-state) var(--ease-out); }
-.pick .chip button:hover { opacity: 1; background: color-mix(in srgb, currentColor 15%, transparent); }
-.pick .chip svg { width: 12px; height: 12px; }
-.pick .chip button.chip-open { padding: 0; border-radius: 0; font: inherit; opacity: 1; }
-.pick .chip button.chip-open:hover { background: none; text-decoration: underline; text-underline-offset: 2px; }
+.pick .chip .chip-open { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
+.pick .chip .chip-open:hover { text-decoration: underline; text-underline-offset: 2px; }
+.pick .chip .chip-open svg { width: 12px; height: 12px; }
 .pick .chip.unavailable { font-style: italic; color: var(--ink-3); }
 .linked-from { flex-basis: 100%; font-size: var(--text-sm); color: var(--ink-3); }
 .linked-from ul { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; }

@@ -13,6 +13,7 @@ import { ProposalRow } from "~/ui/proposal-row";
 import { todayDate } from "./tasks";
 import { calendarZone } from "../zone";
 import { followBottom } from "../follow_bottom";
+import { Chip } from "~/ui/chip";
 
 const SELECTION_LIMIT = 8000;
 const REFS_LIMIT = 20;
@@ -372,8 +373,8 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
             <p>{q().text}</p>
             <Show when={props.latest}>
               <div class="ai-next" role="group" aria-label={q().text}>
-                <For each={q().options}>{(option) => <button type="button" class="ai-chip" onClick={() => props.send(option)}>{option}</button>}</For>
-                <button type="button" class="ai-chip other" onClick={props.other}>Other</button>
+                <For each={q().options}>{(option) => <Chip size="md" class="ai-chip" onClick={() => props.send(option)}>{option}</Chip>}</For>
+                <Chip size="md" class="ai-chip other" onClick={props.other}>Other</Chip>
               </div>
             </Show>
           </div>
@@ -382,7 +383,7 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
           <Show when={props.latest}>
             <div class="ai-next" role="group" aria-label="Next steps">
               <For each={(block() as Extract<AiBlock, { type: "actions" }>).items}>{(item) => (
-                <button type="button" class="ai-chip" title={item.prompt !== item.label ? item.prompt : undefined} onClick={() => props.send(item.prompt)}>{item.label}</button>
+                <Chip size="md" class="ai-chip" title={item.prompt !== item.label ? item.prompt : undefined} onClick={() => props.send(item.prompt)}>{item.label}</Chip>
               )}</For>
             </div>
           </Show>
