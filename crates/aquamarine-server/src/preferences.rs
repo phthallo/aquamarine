@@ -1,7 +1,67 @@
-//! A workspace's preferences as `Account::Preferences#preference` reads
-//! them from the `accounts.preferences` column: the stored value or the
-//! default, cast by kind.
+//! Preferences as `Account::Preferences#preference` reads them: the stored
+//! value or the default, cast by kind. Look, layout and click keys are each
+//! member's own and live in `memberships.preferences`; the rest belong to
+//! the workspace and live in `accounts.preferences`.
 use serde_json::{Map, Value, json};
+
+/// The keys each member sets for themselves.
+const MEMBER_KEYS: &[&str] = &[
+    "theme",
+    "accent",
+    "font",
+    "density",
+    "panels",
+    "widget_placement",
+    "start_page",
+    "task_view",
+    "custom_css",
+    "custom_css_in_extensions",
+    "double_click_new_tab",
+    "double_click_ms",
+    "task_filter",
+    "layout",
+    "today_dashboard",
+    "theme_tokens",
+    "theme_style",
+    "themes",
+    "journal_swept_on",
+];
+
+pub(crate) fn member_key(key: &str) -> bool {
+    MEMBER_KEYS.contains(&key)
+}
+
+/// One stored hash: the workspace's keys from `workspace` and the member's
+/// keys from `member`.
+pub(crate) fn merge(workspace: &Value, member: &Value) -> Value {
+    let mut merged = Map::new();
+    for (source, take) in [(workspace, false), (member, true)] {
+        if let Value::Object(map) = source {
+            merged.extend(
+                map.iter()
+                    .filter(|(key, _)| member_key(key) == take)
+                    .map(|(key, value)| (key.clone(), value.clone())),
+            );
+        }
+    }
+    Value::Object(merged)
+}
+
+/// [`merge`] undone: the workspace's part, then the member's.
+pub(crate) fn split(merged: &Value) -> (Value, Value) {
+    let (mut workspace, mut member) = (Map::new(), Map::new());
+    if let Value::Object(map) = merged {
+        for (key, value) in map {
+            let part = if member_key(key) {
+                &mut member
+            } else {
+                &mut workspace
+            };
+            part.insert(key.clone(), value.clone());
+        }
+    }
+    (Value::Object(workspace), Value::Object(member))
+}
 
 const BOOLEANS: &[&str] = &[
     "daily_report_email",

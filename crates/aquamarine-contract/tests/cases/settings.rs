@@ -19,6 +19,7 @@ pub const CASES: &[Case] = &[
         "settings/workspace-settings-managed-by-admins-only",
         settings_managers,
     ),
+    case("settings/preferences-per-member", preferences_per_member),
     case(
         "settings/scoped-tokens-cannot-manage-devices",
         settings_scoped_devices,
@@ -491,16 +492,39 @@ fn settings_managers(env: &Env) -> Outcome {
         json!({ "provider": "slack" }),
     )?
     .refused(403, ADMINS_ONLY)?;
-    let theme = json!({ "look": { "theme": "dark" }, "tokens": {}, "css": "body{}", "style": "" });
-    let prefs = json!({ "preferences": { "custom_css": "body{}", "theme": "dark", "themes": { "Mine": theme } } });
-    as_ana("PATCH", "/me", prefs)?.status(200)?;
-    let me = ws.get("/me")?;
-    me.same("/account/preferences/custom_css", json!(""))?;
-    me.same("/account/preferences/theme", json!("dark"))?;
-    me.same("/account/preferences/themes/Mine/look/theme", json!("dark"))?;
-    me.same("/account/preferences/themes/Mine/css", json!(""))?;
     ws.get("/settings/webhooks")?.same("", json!([]))?;
     ws.get("/extensions")?.same("", json!([]))
+}
+
+/// Look, layout and click preferences are each member's own; workday ones
+/// are the workspace's.
+fn preferences_per_member(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (_, ana, _, ana_token) = env.identity("ana", Some("Ana"))?;
+    env.member(ws.account_id, ana.expect("a user"), 0)?;
+    let account = ws.account();
+    let as_ana = |body: Body| env.call("PATCH", "/me", Some(&ana_token), Some(&account), body);
+    let theme = json!({ "look": { "theme": "dark" }, "tokens": {}, "css": "body{}", "style": "" });
+    let prefs = json!({ "preferences": { "custom_css": "body{}", "theme": "dark",
+        "double_click_ms": 400, "layout": { "panes": [["tasks"]] }, "themes": { "Mine": theme } } });
+    let mine = as_ana(Body::Json(&prefs))?;
+    mine.same("/account/preferences/custom_css", json!("body{}"))?;
+    mine.same("/account/preferences/themes/Mine/css", json!("body{}"))?;
+    let owner = ws.get("/me")?;
+    owner.same("/account/preferences/custom_css", json!(""))?;
+    owner.same("/account/preferences/theme", json!("system"))?;
+    owner.same("/account/preferences/double_click_ms", json!(225))?;
+    owner.same("/account/preferences/layout", json!({}))?;
+    owner.same("/account/preferences/themes", json!({}))?;
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "work_start": "08:00", "font": "mono" } }),
+    )?
+    .status(200)?;
+    let ana_me = env.call("GET", "/me", Some(&ana_token), Some(&account), Body::None)?;
+    ana_me.same("/account/preferences/work_start", json!("08:00"))?;
+    ana_me.same("/account/preferences/font", json!("sans"))?;
+    ana_me.same("/account/preferences/theme", json!("dark"))
 }
 
 fn settings_scoped_devices(env: &Env) -> Outcome {

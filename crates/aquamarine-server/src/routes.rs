@@ -111,29 +111,9 @@ pub async fn update_me(
     params: Params,
 ) -> Result<Json<Me>, ApiError> {
     let account = ctx.account.id;
-    let mut raw = onboarding::preference_params(&params);
+    let raw = onboarding::preference_params(&params);
     let mut tx = state.pool.begin().await?;
-    // Custom CSS styles every member's app, so only an admin sets it.
-    let manager = is_manager(&mut tx, &ctx).await?;
-    if !manager {
-        raw.remove("custom_css");
-        raw.remove("custom_css_in_extensions");
-    }
-    let before = onboarding::load(&mut tx, account).await?;
-    // A saved theme carries custom CSS that applying it would set, so one a
-    // member saves keeps the CSS already stored under its name, or none.
-    if let (false, Some(Value::Object(themes))) = (manager, raw.get_mut("themes")) {
-        let kept = preferences::get(&before.preferences, "themes");
-        for (name, theme) in themes.iter_mut() {
-            if let Some(theme) = theme.as_object_mut() {
-                let css = kept.get(name).and_then(|t| t.get("css")).cloned();
-                theme.insert(
-                    "css".into(),
-                    css.unwrap_or_else(|| Value::String(String::new())),
-                );
-            }
-        }
-    }
+    let before = onboarding::load(&mut tx, account, ctx.user.id).await?;
     let mut after = before.clone();
     for (key, shape) in preferences::shapes() {
         let Some(value) = raw.get(key) else { continue };

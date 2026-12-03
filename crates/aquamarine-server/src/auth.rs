@@ -306,6 +306,8 @@ pub struct User {
 pub struct Account {
     pub id: Uuid,
     pub name: String,
+    /// For a request, the workspace's keys merged with the signed-in
+    /// member's own ([`preferences::merge`]); for a job, the workspace's.
     pub preferences: Value,
     pub onboarded_at: Option<NaiveDateTime>,
 }
@@ -731,7 +733,8 @@ pub(crate) async fn workspace_for(
         }
         (None, None) => None,
     };
-    let base = "SELECT a.id, a.name, a.preferences, a.onboarded_at FROM accounts a \
+    let base = "SELECT a.id, a.name, a.preferences, m.preferences AS member_preferences, \
+                a.onboarded_at FROM accounts a \
                 JOIN memberships m ON m.account_id = a.id WHERE m.user_id = $1";
     let row = match id {
         Some(id) => {
@@ -753,7 +756,10 @@ pub(crate) async fn workspace_for(
     Ok(Some(Account {
         id: row.try_get("id")?,
         name: row.try_get("name")?,
-        preferences: row.try_get("preferences")?,
+        preferences: preferences::merge(
+            &row.try_get("preferences")?,
+            &row.try_get("member_preferences")?,
+        ),
         onboarded_at: row.try_get("onboarded_at")?,
     }))
 }

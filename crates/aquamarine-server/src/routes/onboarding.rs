@@ -43,17 +43,24 @@ const STEPS: &[&str] = &["workday", "look", "first"];
 const USES: &[&str] = &["work", "study", "personal", "writing"];
 const HOURS: &[&str] = &["weekdays", "early", "evenings", "every_day"];
 
-/// The account columns onboarding and `PATCH /me` change.
+/// The account columns onboarding and `PATCH /me` change, and the
+/// preferences of `user`'s membership.
 #[derive(Clone, PartialEq)]
 pub(super) struct Stored {
+    user: Uuid,
     name: String,
+    /// The workspace's preferences merged with the member's.
     pub(super) preferences: Value,
     onboarded_at: Option<NaiveDateTime>,
     onboarding_step: Option<String>,
     onboarding_answers: Value,
 }
 
-pub(super) async fn load(conn: &mut PgConnection, account: Uuid) -> Result<Stored, ApiError> {
+pub(super) async fn load(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+) -> Result<Stored, ApiError> {
     let (name, preferences, onboarded_at, onboarding_step, onboarding_answers) = sqlx::query_as(
         "SELECT name, preferences, onboarded_at, onboarding_step, onboarding_answers \
          FROM accounts WHERE id = $1 FOR UPDATE",
@@ -61,9 +68,17 @@ pub(super) async fn load(conn: &mut PgConnection, account: Uuid) -> Result<Store
     .bind(account)
     .fetch_one(&mut *conn)
     .await?;
+    let member: Value = sqlx::query_scalar(
+        "SELECT preferences FROM memberships WHERE account_id = $1 AND user_id = $2 FOR UPDATE",
+    )
+    .bind(account)
+    .bind(user)
+    .fetch_one(&mut *conn)
+    .await?;
     Ok(Stored {
+        user,
         name,
-        preferences,
+        preferences: preferences::merge(&preferences, &member),
         onboarded_at,
         onboarding_step,
         onboarding_answers,
@@ -166,7 +181,7 @@ async fn show(
     State(app): State<AppState>,
 ) -> Result<Json<Onboarding>, ApiError> {
     let mut tx = app.pool.begin().await?;
-    let state = load(&mut tx, ctx.account.id).await?;
+    let state = load(&mut tx, ctx.account.id, ctx.user.id).await?;
     let body = payload(&mut tx, ctx.account.id, &state).await?;
     tx.commit().await?;
     Ok(Json(body))
@@ -182,7 +197,7 @@ async fn update(
     let account = ctx.account.id;
     let mut tx = app.pool.begin().await?;
     let mut changes = Changes::new(account);
-    let before = load(&mut tx, account).await?;
+    let before = load(&mut tx, account, ctx.user.id).await?;
     let mut state = before.clone();
     if params.has("at") {
         state.onboarding_step = params.get("at").and_then(params::string);
@@ -311,12 +326,25 @@ pub(super) async fn save(
     if !changed {
         return Ok(());
     }
+    let (workspace, member) = preferences::split(&state.preferences);
+    if member != preferences::split(&before.preferences).1 {
+        sqlx::query(
+            "UPDATE memberships SET preferences = $3, updated_at = $4 \
+             WHERE account_id = $1 AND user_id = $2",
+        )
+        .bind(account)
+        .bind(state.user)
+        .bind(&member)
+        .bind(time::now())
+        .execute(&mut *conn)
+        .await?;
+    }
     sqlx::query(
         "UPDATE accounts SET preferences = $2, onboarded_at = $3, onboarding_step = $4, \
          onboarding_answers = $5, updated_at = $6 WHERE id = $1",
     )
     .bind(account)
-    .bind(&state.preferences)
+    .bind(&workspace)
     .bind(state.onboarded_at)
     .bind(&state.onboarding_step)
     .bind(&state.onboarding_answers)

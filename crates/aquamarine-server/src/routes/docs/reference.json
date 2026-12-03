@@ -217,7 +217,7 @@
           "scope": [
             "read:workspace"
           ],
-          "description": "The signed-in user, the current workspace with every preference, the user's workspaces, pending invitations to other workspaces, the change feed cursor and tag colours."
+          "description": "The signed-in user, the current workspace with every preference (the workspace's, and the user's own look, layout and click preferences), the user's workspaces, pending invitations to other workspaces, the change feed cursor and tag colours."
         },
         {
           "verbs": [
@@ -227,7 +227,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Writes any of the workspace preferences under `preferences` and answers the same shape as `GET /me`."
+          "description": "Writes any of the preferences under `preferences`: look, layout and click ones for the signed-in member only, the rest for the workspace. Answers the same shape as `GET /me`."
         }
       ]
     },

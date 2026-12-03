@@ -6,7 +6,7 @@ Preferences are the workspace's choices about how the app looks, how clicks beha
 
 This document also owns the Settings screen itself: its eleven tabs and how they are reached. The other settings documents link here for that. The "Theme" tab is in [theme](theme.md), "Tags" in [tags](tags.md), "AI" also holds the key row in [ask key](ask-key.md), "Account" in [passkeys and devices](passkeys-and-devices.md), "Integrations" in [connections](connections.md) and [webhooks](webhooks.md), and "Workspace" in [members](members.md) and the start documents ([workspaces](../start/workspaces.md), [sign out](../start/sign-out.md)).
 
-Preferences belong to the workspace, not to the person. Every member of a workspace reads and writes the same set, on every device. That includes the theme, the start page, the task view, the click settings, the pane layout and the Today dashboard. One member changing "Density" changes it for all of them within 30 seconds. Any member can change any preference.
+Preferences come in two kinds. The look, layout and click preferences are each member's own and follow them to every device: theme, accent, font, density, panels, widgets, start page, task view, custom CSS and its extension switch, the two double-click settings, the Tasks filter, the pane layout, the Today dashboard, the theme colours and saved themes. One member changing "Density" changes it only for them. The rest belong to the workspace and every member sees the same value: the workday fields (Start, End, Days, Timezone, Clock, Dates, Week starts, Focus length, Default task length, Tasks from the journal), the report emails, the integration sync interval and the "Search answers" settings.
 
 Settings is reached from the sidebar's gear, the palette ("Settings", and "Settings: Appearance" and so on for each tab), or the route `settings` and `settings/<tab>`. It works offline, because preferences are saved on this device first.
 
@@ -71,7 +71,7 @@ Defaults are the server's. A new workspace may differ where onboarding set a val
 | Panels | Segments | Flush, Rounded | Flush | Hint: "Rounded draws the sidebar and each pane as a separate panel with rounded corners." |
 | Widgets | Segments | Separate panes, Inside the main panel | Separate panes | Inside the main panel keeps the same panes, dividers and drag-to-tile, but draws them on the main panel's background with no borders, gaps or header fills between them, so the widgets read as part of the main panel. Below 768px the panes are shown one at a time either way. The saved layout is the same in both modes. |
 | Start page | Drop-down | Today, Tasks, Calendar, Pages, Routines | Today | The screen a new tab opens on (Ctrl+T, "+", the palette's "New tab") and the screen at launch when no layout is saved ([navigation](../foundations/navigation.md)). |
-| Task view | Drop-down | List, Kanban, Grid, Planner, Skyline, Stream, Workload, Matrix, Calendar | List | The view the main Tasks screen opens in. Choosing a different view on that screen also writes this setting, so the last view picked there becomes the new default for the workspace. |
+| Task view | Drop-down | List, Kanban, Grid, Planner, Skyline, Stream, Workload, Matrix, Calendar | List | The view the main Tasks screen opens in. Choosing a different view on that screen also writes this setting, so the last view picked there becomes the member's new default. |
 
 **General tab.** The workday fields come first, then the click fields.
 
@@ -139,11 +139,11 @@ After any of these the user is left on the Settings screen, or the screen they w
 
 **Offline and sync.** Changes are saved on this device, queued and sent when the server is reachable. A preference changed on another device arrives through the change feed, which causes the settings to be read again. Queued preference changes are laid over the server's values until sent, so a control does not flicker back ([records and sync](../foundations/records-and-sync.md)).
 
-**Other devices and members.** All members and all of the person's devices share these values. The last write wins; there is no conflict check.
+**Other devices and members.** A member's own preferences are shared by all of that person's devices; workspace preferences are shared by every member. The last write wins; there is no conflict check.
 
 **History and undo.** No undo and no history. To go back, the user sets the old value again.
 
-**Containers.** Preferences belong to the workspace. A new workspace starts with the defaults above. Switching workspace shows the other workspace's values.
+**Containers.** Both kinds are kept per workspace: a member's own preferences in one workspace do not carry to another. A new workspace, or a new member, starts with the defaults above. Switching workspace shows the other workspace's values.
 
 **Archived and locked state.** No interaction.
 
@@ -163,7 +163,7 @@ After any of these the user is left on the Settings screen, or the screen they w
 
 - **Timezone not on the server's list.** The drop-down lists the browser's time zones. A zone the server does not know is refused, the drop-down goes back, and an error note shows. Not confirmed for any particular zone.
 - **Workday end with minutes.** The daily report goes out in the hour of "End": with "17:30" it is sent from 17:00, before the workday ends.
-- **Two members, two opinions.** Because the values are shared, the last member to change a setting decides it for the others, who see it change on their next sync.
+- **Two members, two opinions.** For a workspace preference, the last member to change it decides it for the others, who see it change on their next sync. Look, layout and click preferences are each member's own.
 - **Task view.** Switching view on the Tasks screen writes the "Task view" setting, so the Settings drop-down shows the last view used.
 - **Number fields.** The minimum and maximum are hints for the arrows only. Typing 3 into "Focus length" shows 3, then the server refuses it, the field returns to its old value and an error note shows.
 - **An empty time field.** Clearing "Start" sends an empty value; the server refuses it and the field returns to the old time.
@@ -174,7 +174,6 @@ After any of these the user is left on the Settings screen, or the screen they w
 - **Looks like a bug: the report hour ignores minutes.** The daily email goes out at the hour of "End", so an End of 17:30 sends at 17:00.
 - **Looks like a bug: emails go to every member.** The two report emails are workspace settings and are sent to all members; a member cannot switch them off for themselves.
 - **Looks like a bug: no role check on preferences.** Any member can change the workspace's theme, layout and click settings for everyone. `app/controllers/api/v1/me_controller.rb` has no check. Product question: whether look and layout should be per person.
-- The code stores `layout` in the workspace's preferences (`app/models/account/preferences.rb`), so members share one layout. [Navigation](../foundations/navigation.md) now says so.
 - **Not confirmed:** whether a field being typed in is redrawn by a change arriving from the feed; the narrow-window arrangement of the tab list; what the user sees when the workspace is deleted while Settings is open.
 - Kept tests: `clients/app/test/settings.test.tsx` "shows every preference on its group's tab"; "opens on the tab named in the route"; "saves a change as soon as it is made". Server: `test/models/account_preferences_test.rb` "defaults apply until a value is written"; "values are cast and saved in the preferences column"; "unknown choices are rejected"; "work window uses the workspace time zone". `test/clients/preference_fields_test.rb` "the extension carries the same preference fields as the shared module"; "every preference has a field in the clients"; "the field options match the model's lists". The `api_test.rb` preference tests belong to the API documents; `store.test.js` "folds a burst of preference changes into one write without flickering back" belongs to [records and sync](../foundations/records-and-sync.md).
 
