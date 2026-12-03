@@ -131,6 +131,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       attempt(() => store.updatePreferences({ layout: snapshot }));
     }, SAVE_DELAY);
   }
+  onCleanup(() => clearTimeout(saveTimer));
 
   // Each rendered leaf's active-widget setter, so switching widgets re-renders
   // that leaf alone instead of rebuilding the tree and every pane in it.
