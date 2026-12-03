@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
@@ -85,17 +85,31 @@ describe("sign-in", () => {
     expect(store.error).toBe("Sign in again");
   });
 
-  it("a 401 on a write signs out and forgets the workspace data", async () => {
+  it("a 401 on a write signs out, keeps the unsent write and sends it once the same person signs in again", async () => {
     const { store, server } = make({}, { server: "https://s", token: "old", account: "a1" });
-    await store.refresh();
-    expect(store.tasks.size).toBe(1);
-    server.state.unauthorized = true;
-    await store.capture("x");
-    await store.flush();
-    expect(store.signedIn).toBe(false);
-    expect(store.tasks.size).toBe(0);
-    expect(store.read("snapshot")).toBeNull();
-    store.stop();
+    try {
+      await store.refresh();
+      expect(store.tasks.size).toBe(1);
+      server.state.unauthorized = true;
+      await store.capture("x");
+      await store.updatePage("p1", { title: "Home, renamed" });
+      await store.flush();
+      await vi.waitFor(() => expect(store.signedIn).toBe(false));
+      expect(store.tasks.size).toBe(0);
+      expect(store.read("snapshot")).toBeNull();
+      expect(store.heldWrites).toBe(2);
+
+      server.state.unauthorized = false;
+      await store.redeemCode("ada@example.com", "123456");
+      const captures = () => server.state.requests.filter((r) => r.method === "POST" && r.body?.text === "x");
+      await vi.waitFor(() => expect(captures()).toHaveLength(2));
+      await vi.waitFor(() => expect(store.pending).toBe(0));
+      expect(server.state.pages.find((p) => p.id === "p1").title).toBe("Home, renamed");
+      expect(store.heldWrites).toBe(0);
+    } finally {
+      store.stop();
+      sessionStorage.clear();
+    }
   });
 
   it("a refresh started before a workspace switch does not land in the new one", async () => {

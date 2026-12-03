@@ -25,6 +25,11 @@ export async function openExternal(url: string) {
   }
 }
 
+// Leaves the app for another page of the server.
+export function navigateTo(url: string) {
+  location.assign(url);
+}
+
 // Reloads the app's webview. Open pages save on the way out (pagehide).
 export function reloadApp() {
   location.reload();

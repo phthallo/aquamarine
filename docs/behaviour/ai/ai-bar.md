@@ -2,18 +2,18 @@
 
 ## Summary
 
-The AI bar is a panel over the current screen where the user asks the assistant a question or describes a change. It opens with Ctrl/Cmd+J, or with Ctrl/Cmd+Shift+J to include the text selected on screen. The assistant reads the workspace on its own and proposes any change for the user to accept ([proposed actions](proposed-actions.md)). It uses the user's own model ([models and servers](models-and-servers.md)). Past conversations are in [AI history](ai-history.md). The bar exists only for a user who has turned AI on; the setting is the user's own, not the workspace's.
+The AI bar is a panel over the current screen where the user asks the assistant a question or describes a change. It opens with Ctrl/Cmd+J, and text selected on screen goes with the question. The assistant reads the workspace on its own and proposes any change for the user to accept ([proposed actions](proposed-actions.md)). It uses the user's own model ([models and servers](models-and-servers.md)). Past conversations are in [AI history](ai-history.md). The bar exists only for a user who has turned AI on; the setting is the user's own, not the workspace's.
 
 ## The simple case
 
-The user selects a sentence in a note, presses Ctrl+Shift+J, types "make this shorter" and presses Enter. The bar shows "Working…". A proposed rewrite appears with "Apply" and "Skip". The user clicks "Apply" and the note changes.
+The user selects a sentence in a note, presses Ctrl+J, types "make this shorter" and presses Enter. The bar shows "Working…". A proposed rewrite appears with "Apply" and "Skip". The user clicks "Apply" and the note changes.
 
 ## The interaction, event by event
 
 ```mermaid
 stateDiagram-v2
     [*] --> Closed
-    Closed --> Open: Ctrl/Cmd+J, Ctrl/Cmd+Shift+J, palette "Ask AI"
+    Closed --> Open: Ctrl/Cmd+J, palette "Ask AI"
     Open --> Closed: Escape or close
     Open --> Running: Enter with text
     Running --> Asking: assistant asks a question
@@ -26,9 +26,9 @@ stateDiagram-v2
 
 ### Starting
 
-The bar opens on Ctrl/Cmd+J, on Ctrl/Cmd+Shift+J (with the selection), or from the palette entry "Ask AI". For a user with AI off none of these open it. The input says "Ask, or describe a change".
+The bar opens on Ctrl/Cmd+J or from the palette entry "Ask AI". Ctrl/Cmd+Shift+J does the same as Ctrl/Cmd+J. For a user with AI off none of these open it. The input says "Ask, or describe a change".
 
-On open the screen is read for context: the screen's records marked on the page (their `data-ref`s) become the records the question is about. With Ctrl/Cmd+Shift+J the selected text is added; the bar shows "No selection" when none was selected.
+On open the screen is read for context: the screen's records marked on the page (their `data-ref`s) become the records the question is about, and the selected text is added. The bar shows "No selection" when there is neither.
 
 ### Ending at once
 
@@ -65,8 +65,7 @@ The input is free for a follow-up in the same conversation. "New conversation" s
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Ctrl/Cmd+J | Records only. | No effect. |
-| Ctrl/Cmd+Shift+J | Adds selected text. | No effect. |
+| Ctrl/Cmd+J | The screen's records and the selected text. | No effect. |
 | From an extension screen | The extension's records are context. | The assistant may ask with options. |
 | AI off | Bar does not open. | Turning off does not stop a running run. Not confirmed. |
 | No model | The run fails with the server's message. Not confirmed text. | No effect. |

@@ -3,7 +3,10 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import { App } from "../src/app";
+import { App, screenFor } from "../src/app";
+import { navigateTo } from "../src/platform";
+
+vi.mock("../src/platform", async (original) => ({ ...(await original<object>()), navigateTo: vi.fn() }));
 import { SidebarNav } from "../src/screens/sidebar";
 import { PRESETS } from "../src/theme";
 
@@ -352,6 +355,53 @@ describe("app", () => {
     expect(store.runningFocus?.task_id).toBe("t2");
     expect(location.hash).toBe("#/focus");
     store.stop();
+  });
+
+  it("binds Alt+1 to 4, Alt+N and ? in the web app, where the browser keeps Ctrl+digit", async () => {
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: fakeServer({}).fetch });
+    render(() => <App store={store} />);
+    await store.refresh();
+    await wait();
+    const press = (init: KeyboardEventInit) => document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+    press({ key: "2", code: "Digit2", ctrlKey: true });
+    await wait();
+    expect(location.hash).toBe("#/today");
+    press({ key: "2", code: "Digit2", altKey: true });
+    await wait();
+    expect(location.hash).toBe("#/calendar");
+    press({ key: "1", code: "Digit1", altKey: true });
+    await wait();
+    expect(location.hash).toBe("#/today");
+
+    press({ key: "?", code: "Slash", shiftKey: true });
+    await wait();
+    const list = document.querySelector("[role=dialog]")!;
+    expect(list.textContent).toContain("Keyboard shortcuts");
+    expect(list.textContent).toContain("Alt+1");
+    expect(list.textContent).toContain("Alt+N");
+    store.stop();
+  });
+
+  it("sends the web app to the server's sign-in page on sign-out, set to come back to the same screen", async () => {
+    history.replaceState(null, "", "/a1/app");
+    try {
+      expect(screenFor(new Store(memoryStorage({ server: location.origin, account: "a1" })))).toBe("redirect");
+      const store = new Store(memoryStorage({ server: location.origin, token: "tok", account: "a1", signin_github: "true" }), { fetch: fakeServer({}).fetch });
+      render(() => <App store={store} />);
+      await store.refresh();
+      await wait();
+      location.hash = "#/calendar";
+      await wait();
+      await store.signOut();
+      await wait();
+      expect(navigateTo).toHaveBeenCalledWith(`/session/new?return_to=${encodeURIComponent("/a1/app/calendar")}`);
+      // Served from elsewhere, as in development, the app signs in itself.
+      const elsewhere = new Store(memoryStorage({ server: "https://s", account: "a1" }), { fetch: fakeServer({}).fetch });
+      expect(screenFor(elsewhere)).toBe("signin");
+    } finally {
+      history.replaceState(null, "", "/");
+      sessionStorage.clear();
+    }
   });
 
   it("keeps the server's page address when it sets the route, so a reload finds the page", async () => {

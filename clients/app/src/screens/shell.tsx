@@ -20,10 +20,10 @@ import { pageScreen } from "./pages";
 import { PageTree } from "./page_tree";
 import { Notifications } from "./notifications";
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
-import { Palette, isPaletteKey, keyLabel, paletteKeys, type Command, type Icon, type PaletteItem } from "./palette";
+import { Palette, isMac, isPaletteKey, keyLabel, paletteKeys, type Command, type Icon, type PaletteItem } from "./palette";
 import { SETTINGS_TABS, confirmSignOut, settingsTabSlug } from "./settings";
 import { checkServerVersion, copyDiagnostics, updateAvailable, versionsTitle } from "./settings/about";
-import { Bug } from "lucide-solid";
+import { Bug, Keyboard } from "lucide-solid";
 import { confirmLeave } from "./confirm";
 import { desktopKeys, inTauri, openExternal, reloadApp } from "../platform";
 import { screenFor } from "./routes";
@@ -37,7 +37,7 @@ import { viewsScreen } from "./views";
 import { NewWorkspaceDialog } from "./gate";
 import { NARROW, workspace } from "./workspace";
 import { bridgeTaskDrag, draggable } from "../dnd";
-import { activePane, inAi, isTyping, listKey } from "../keys";
+import { activePane, inAi, isTyping, listKey, screenKey } from "../keys";
 import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
 import { SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
 
@@ -92,6 +92,25 @@ const MORE: [string, string, Icon][] = [
   ["focus", "Focus", Timer]
 ];
 
+// A browser keeps Mod+N and Mod+digit, so the web app takes Alt+N and
+// Alt+1 to 4. Matched by code: on a Mac, Option with a digit or N types a
+// character, so there they apply only outside text fields. AltGr arrives
+// as Ctrl+Alt and is left alone.
+function webKey(e: KeyboardEvent): string | null {
+  if (desktopKeys() || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return null;
+  if (isMac() && isTyping(e.target)) return null;
+  if (e.code === "KeyN") return "n";
+  return /^Digit([1-9])$/.exec(e.code)?.[1] ?? null;
+}
+
+// The hash route the shell showed when it last closed, which its cleanup
+// takes off the address.
+let lastRoute: string | null = null;
+export const closedOnRoute = () => lastRoute;
+
+const navKeys = (i: number) => (desktopKeys() ? `Mod+${i}` : `Alt+${i}`);
+const captureKeys = () => (desktopKeys() ? "Mod+N" : "Alt+N");
+
 // The signed-in app: sidebar on the left and the workspace (tabs, panes and
 // the active tab's screen) in the content column, routed by the URL hash so
 // back and forward work. The hash is always the active tab's route.
@@ -107,6 +126,7 @@ export function Shell(props: { store: Store }) {
   const [menuOpen, setMenuOpen] = createSignal(false);
   const [newWorkspaceOpen, setNewWorkspaceOpen] = createSignal(false);
   const [paletteOpen, setPaletteOpen] = createSignal(false);
+  const [keysOpen, setKeysOpen] = createSignal(false);
   // The docked bar and the command box open and close; the other layouts
   // are always there and only take focus.
   const [aiOpen, setAiOpen] = createSignal(false);
@@ -245,8 +265,10 @@ export function Shell(props: { store: Store }) {
     if (e.defaultPrevented) return;
     if (e.key === "Escape" && drawer()) { setDrawer(false); return; }
     const mod = e.ctrlKey || e.metaKey;
+    const web = webKey(e);
+    const captureKey = web === "n" || (desktopKeys() && mod && e.key === "n");
     // The capture chat is a dialog too; the key that opened it closes it.
-    if (desktopKeys() && mod && e.key === "n" && chatOpen() && !document.querySelector("dialog[open], [role=dialog]:not(.capture-chat)")) {
+    if (captureKey && chatOpen() && !document.querySelector("dialog[open], [role=dialog]:not(.capture-chat)")) {
       e.preventDefault();
       setChatOpen(false);
       return;
@@ -278,17 +300,21 @@ export function Shell(props: { store: Store }) {
       // The palette's earlier shortcuts, kept.
       e.preventDefault();
       setPaletteOpen(true);
-    } else if (!desktopKeys() || !mod) {
-      return;
-    } else if (e.key === "n") {
+    } else if (e.key === "?" && !mod && !e.altKey && screenKey(e)) {
+      e.preventDefault();
+      setKeysOpen(true);
+    } else if (captureKey) {
       e.preventDefault();
       setChatOpen((open) => !open);
-    } else if (e.key === "r") {
+    } else if (desktopKeys() && mod && e.key === "r") {
       e.preventDefault();
       s.refresh();
-    } else if (e.key >= "1" && e.key <= String(NAV.length)) {
-      e.preventDefault();
-      nav.go(NAV[Number(e.key) - 1][0]);
+    } else {
+      const digit = web ?? (desktopKeys() && mod ? e.key : null);
+      if (digit && digit >= "1" && digit <= String(NAV.length)) {
+        e.preventDefault();
+        nav.go(NAV[Number(digit) - 1][0]);
+      }
     }
   }
 
@@ -372,6 +398,7 @@ export function Shell(props: { store: Store }) {
     document.removeEventListener("keydown", keydown);
     document.removeEventListener("click", tagClick, true);
     document.removeEventListener("contextmenu", tagContextMenu, true);
+    lastRoute = location.hash;
     history.replaceState(null, "", location.pathname);
   });
 
@@ -425,13 +452,13 @@ export function Shell(props: { store: Store }) {
     const vault = st.vault;
     return [
       ...(screen?.commands?.() || []).map((c) => ({ ...c, kind: "This page" })),
-      ...[...NAV, ...MORE].map(([key, label, glyph], i) => go(label, glyph, key, i < NAV.length ? desktop(`Mod+${i + 1}`) : undefined)),
+      ...[...NAV, ...MORE].map(([key, label, glyph], i) => go(label, glyph, key, i < NAV.length ? navKeys(i + 1) : undefined)),
       go("Settings", Settings, "settings"),
       ...SETTINGS_TABS.map((tab) => go(`Settings: ${tab}`, Settings, `settings/${settingsTabSlug(tab)}`)),
       go("Search", Search, "search"),
       { label: "Inbox", kind: "Go", glyph: Inbox, aliases: ["unscheduled"], run: () => nav.open("tasks/list", { filter: { status: "inbox" } }) },
       { label: "Notifications", kind: "Go", glyph: Bell, run: () => setNotifOpen(true) },
-      { label: "Capture", kind: "Do", glyph: MessageCircle, keys: desktop("Mod+N"), aliases: ["journal", "log my day"], run: () => setChatOpen(true) },
+      { label: "Capture", kind: "Do", glyph: MessageCircle, keys: captureKeys(), aliases: ["journal", "log my day"], run: () => setChatOpen(true) },
       { label: "Quick add task", kind: "Do", glyph: Plus, aliases: ["quick add", "new task"], run: () => captureDialog(s) },
       { label: "New task", kind: "Do", glyph: SquareCheck, aliases: ["add task"], run: () => nav.newTask() },
       { label: "New page", kind: "Do", glyph: Plus, aliases: ["new note", "new file"], run: () => nav.newPage() },
@@ -449,6 +476,7 @@ export function Shell(props: { store: Store }) {
       })),
       { label: "Sync now", kind: "Do", glyph: RefreshCw, keys: desktop("Mod+R"), run: () => s.refresh() },
       { label: "Reload app", kind: "Do", glyph: RotateCw, aliases: ["reload client", "restart", "refresh window"], run: reloadApp },
+      { label: "Keyboard shortcuts", kind: "Go", glyph: Keyboard, keys: "?", aliases: ["keys", "hotkeys", "help"], run: () => setKeysOpen(true) },
       { label: "Copy diagnostics", kind: "Do", glyph: Bug, aliases: ["version", "bug report", "debug"], run: () => copyDiagnostics(s) },
       ...(vault?.enabled && vault.fs.openFolder ? [{ label: "Open workspace folder", kind: "Do", glyph: FolderOpen, aliases: ["files", "reveal"], run: () => attempt(() => vault.fs.openFolder!(vault.path)) }] : []),
       ...st.accounts.filter((a: { id: string }) => a.id !== s.accountId).map((a: { id: string; name: string }) => ({
@@ -464,6 +492,13 @@ export function Shell(props: { store: Store }) {
       ...(s.openTasks as Task[]).map((t) => ({ label: t.title, kind: "Task", glyph: "○", run: () => taskSheet(s, t.id) }))
     ];
   }
+  // The app-wide shortcuts, from the palette's own entries so the two agree.
+  const shortcuts = () => [
+    { label: "Search and commands", keys: paletteKeys() },
+    { label: "Undo", keys: "Mod+Z" },
+    { label: "Redo", keys: "Mod+Shift+Z" },
+    ...commands().flatMap((c) => (c.keys ? [{ label: c.label, keys: c.keys }] : []))
+  ];
   const current = (key: string) => (head() === key ? "page" : undefined);
   const syncLabel = () => {
     const st = store();
@@ -501,7 +536,7 @@ export function Shell(props: { store: Store }) {
               <Notifications store={s} nav={popNav} />
             </PopoverContent>
           </Popover>
-          <button class="tool" onClick={() => setChatOpen((open) => !open)} title={desktopKeys() ? `Capture (${keyLabel("Mod+N")})` : "Capture"} aria-label="Capture" aria-pressed={chatOpen() ? "true" : "false"}><MessageCircle size={16} /></button>
+          <button class="tool" onClick={() => setChatOpen((open) => !open)} title={`Capture (${keyLabel(captureKeys())})`} aria-label="Capture" aria-pressed={chatOpen() ? "true" : "false"}><MessageCircle size={16} /></button>
         </div>
         <SidebarNav store={s} items={navItems()} route={route()} go={nav.go} openTab={openLink} />
         <div class="tree-head">
@@ -591,6 +626,16 @@ export function Shell(props: { store: Store }) {
         </DialogContent>
       </Dialog>
       <NewWorkspaceDialog store={s} open={newWorkspaceOpen()} onOpenChange={setNewWorkspaceOpen} />
+      <Dialog open={keysOpen()} onOpenChange={setKeysOpen}>
+        <DialogContent class="shortcuts">
+          <DialogTitle>Keyboard shortcuts</DialogTitle>
+          <Show when={keysOpen()}>
+            <div class="stack tight">
+              <For each={shortcuts()}>{(k) => <div class="row" style={{ "justify-content": "space-between" }}><span>{k.label}</span><kbd>{keyLabel(k.keys)}</kbd></div>}</For>
+            </div>
+          </Show>
+        </DialogContent>
+      </Dialog>
       <Show when={paletteOpen()}>
         <Palette store={s} nav={nav} commands={commands} onClose={() => setPaletteOpen(false)} />
       </Show>
