@@ -54,8 +54,8 @@ const clock = (ms: number, format: string, tz: string | undefined) => fmtTime(ne
 
 // Today's timeline beside the day's note, with arrows to other days. A
 // past day shows what happened; a later day shows what is planned and the
-// free time left.
-export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: string, isToday: boolean) => Action[] }) {
+// free time left. `at` fixes the clock, for the app preview.
+export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: string, isToday: boolean) => Action[]; at?: number }) {
   const store = useStore(props.store);
   const [offset, setOffset] = createSignal(0);
   const today = () => store().today?.date;
@@ -79,7 +79,7 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
         <div class="today-timeline">
           <section class="tl-main">
             <Switch>
-              <Match when={isToday()}><TodayTimeline store={props.store} nav={props.nav} dismissed={dismissed()} /></Match>
+              <Match when={isToday()}><TodayTimeline store={props.store} nav={props.nav} dismissed={dismissed()} at={props.at} /></Match>
               <Match when={offset() < 0}><OtherDay store={props.store} nav={props.nav} date={date()} past /></Match>
               <Match when={offset() > 0}><OtherDay store={props.store} nav={props.nav} date={date()} past={false} /></Match>
             </Switch>
@@ -170,11 +170,13 @@ function unscheduledTasks(s: Store, date: string, undated = true) {
   return ([...s.tasks.values()] as Task[]).filter((t) => !t.parent_id && t.status !== "done" && !t.scheduled_at && !t.paused_at && (t.due_on ? t.due_on === date : undated));
 }
 
-function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<string> }) {
+function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<string>; at?: number }) {
   const store = useStore(props.store);
-  const [now, setNow] = createSignal(Date.now());
-  const timer = setInterval(() => setNow(Date.now()), 60_000);
-  onCleanup(() => clearInterval(timer));
+  const [now, setNow] = createSignal(props.at ?? Date.now());
+  if (props.at == null) {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    onCleanup(() => clearInterval(timer));
+  } else createEffect(() => setNow(props.at!));
   // Session only: "Later today", a task picked from the free time, and
   // whether the rows before Now are open.
   const [skipped, setSkipped] = createSignal<ReadonlySet<string>>(new Set());

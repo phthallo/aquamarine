@@ -4,27 +4,31 @@ import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { OnboardingStep } from "../types";
 import { Button } from "~/ui/button";
-import { DuskField } from "~/ui/dusk_field";
+import { IconButton } from "~/ui/icon-button";
+import { TextField, TextFieldInput } from "~/ui/text-field";
+import { Switch as Toggle, SwitchControl, SwitchLabel, SwitchThumb } from "~/ui/switch";
+import { AppPreview, SAMPLE_DAY, type PreviewDay } from "~/ui/app_preview";
 import { attempt } from "../notify";
 import { confirmLeave } from "./confirm";
+import { Gate, GateFoot, SetupSteps } from "./gate";
 import { PREFERENCE_GROUPS } from "../preference_fields.js";
 import { PreferenceControl, fieldsFor, type PreferenceField } from "./preference_control";
 import { fileName } from "../vault";
 import { PRESETS, activeScheme, isStyle, matchingPreset, presetPrefs, schemePreset, type Scheme } from "../theme";
 import { PresetButton } from "./settings/theme";
-import { CARD_CHOICES, HOURS, USES, clock, daysText, dashboardFor, hoursPreset, starterContent, suggestedCards, suggestedProjects, type Hours, type Use } from "../onboarding_plan";
+import { HOURS, USES, clock, hoursPreset, starterContent, suggestedProjects, type Hours, type Use } from "../onboarding_plan";
 
-const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+// First run of a new workspace: what it is for and the usual hours, the
+// look, then projects and sample content. Beside each step is the app as
+// the answers so far would make it. The first answers pre-fill the later
+// steps and are saved, so a resumed onboarding suggests the same. The hours
+// save in the background on Next, look changes as they are made, and
+// finishing creates the projects and marks the workspace onboarded.
 
-// First run of a new workspace: what it is for, workday, look, projects and
-// Today cards, then a summary. The first answers pre-fill the later steps and
-// are saved, so a resumed onboarding suggests the same. The workday saves in
-// the background on Next, look changes as they are made, and finishing
-// creates the projects and marks the workspace onboarded.
-
-type Step = "about" | OnboardingStep | "summary";
-const STEPS: Step[] = ["about", "workday", "look", "first", "summary"];
-const SERVER_STEPS: OnboardingStep[] = ["workday", "look", "first"];
+type Step = "about" | "look" | "first";
+const STEPS: Step[] = ["about", "look", "first"];
+// The server's name for each step; the first one saves the workday.
+const SERVER_STEP: Record<Step, OnboardingStep> = { about: "workday", look: "look", first: "first" };
 const MAX_PROJECTS = 5;
 
 // On desktop every workspace has its own folder of Markdown files, chosen
@@ -45,23 +49,22 @@ export function WorkspaceFolder(props: { store: Store }) {
   }
 
   return (
-    <div class="gate">
-      <DuskField class="gate-art" />
-      <div class="gate-main"><div class="card">
-        <h1>Workspace folder</h1>
-        <div class="brand">{name()}</div>
-        <div class="stack">
-          <span class="muted">Notes already in a folder are kept.</span>
-          <div class="row">
-            <Button onClick={() => choose(true)} disabled={busy() || !name()}>New folder</Button>
-            <Button variant="outline" onClick={() => choose(false)} disabled={busy()}>Use existing folder</Button>
-          </div>
-          <div class="row"><Button variant="ghost" size="sm" onClick={async () => { if (await confirmLeave(props.store, "Sign out")) props.store.signOut(); }}>Sign out</Button></div>
+    <Gate preview={<AppPreview day={{ ...SAMPLE_DAY, workspace: name() }} highlight="notes" />}>
+      <SetupSteps at={1} />
+      <h1>Workspace folder</h1>
+      <div class="brand">{name()}</div>
+      <div class="stack">
+        <span class="muted">Notes already in a folder are kept.</span>
+        <div class="row">
+          <Button size="lg" onClick={() => choose(true)} disabled={busy() || !name()}>New folder</Button>
+          <Button size="lg" variant="outline" onClick={() => choose(false)} disabled={busy()}>Use existing folder</Button>
         </div>
-      </div></div>
-    </div>
+      </div>
+      <GateFoot store={props.store} />
+    </Gate>
   );
 }
+
 const WORKDAY_FIELDS = fieldsFor(PREFERENCE_GROUPS as { fields: PreferenceField[] }[], ["work_start", "work_end", "work_days", "timezone", "time_format", "week_start"]);
 const LOOK_FIELDS = fieldsFor(PREFERENCE_GROUPS as { fields: PreferenceField[] }[], ["font"]);
 const MODE: PreferenceField = { key: "theme", label: "Mode", type: "segment", options: [["light", "Light"], ["dark", "Dark"]] };
@@ -75,11 +78,10 @@ export function Onboarding(props: { store: Store }) {
   const [workday, setWorkday] = createSignal<Record<string, unknown>>(
     Object.fromEntries(WORKDAY_FIELDS.map((f) => [f.key, props.store.preferences[f.key]]))
   );
+  const [moreHours, setMoreHours] = createSignal(false);
   const [projects, setProjects] = createSignal<string[]>([]);
-  const [cards, setCards] = createSignal<string[]>(suggestedCards([]));
   // Suggestions follow the first answers until the step they fill is edited.
   let projectsEdited = false;
-  let cardsEdited = false;
   const [starter, setStarter] = createSignal(true);
   const [saveError, setSaveError] = createSignal("");
   const [finishing, setFinishing] = createSignal(false);
@@ -111,16 +113,12 @@ export function Onboarding(props: { store: Store }) {
     if (await confirmLeave(props.store, "Sign out")) props.store.signOut();
   }
 
-  // The step, and on leaving the first step its answers, are recorded so
-  // another device opens onboarding where this one is; failing to record
-  // them only loses that, so it fails quietly.
+  // The step is recorded so another device opens onboarding where this one
+  // is; failing to record it only loses that, so it fails quietly.
   function go(next: Step) {
     answered = true;
-    const leaving = step();
     setStep(next);
-    if (!(SERVER_STEPS as Step[]).includes(next)) return;
-    const saved = leaving === "about" ? { answers: answers() } : {};
-    props.store.onboardingStep(null, { at: next as OnboardingStep, ...saved }).catch(() => {});
+    if (next !== "about") props.store.onboardingStep(null, { at: SERVER_STEP[next] }).catch(() => {});
   }
 
   const answers = () => ({ uses: uses(), hours: hours() });
@@ -128,11 +126,6 @@ export function Onboarding(props: { store: Store }) {
   function applyUses(next: Use[]) {
     setUses(USES.map((u) => u.id).filter((u) => next.includes(u)));
     if (!projectsEdited) setProjects(suggestedProjects(uses()));
-    suggestCards();
-  }
-
-  function suggestCards() {
-    if (!cardsEdited) setCards(suggestedCards(uses(), projectNames().length > 0));
   }
 
   function toggleUse(id: Use, on: boolean) {
@@ -147,15 +140,17 @@ export function Onboarding(props: { store: Store }) {
     setWorkday({ ...workday(), work_start: preset.work_start, work_end: preset.work_end, work_days: [...preset.work_days] });
   }
 
-  function saveWorkday() {
+  // The first step's answers and hours save together, in the background:
+  // the look step opens at once, and a failed save brings the person back.
+  function saveAbout() {
     setSaveError("");
     answered = true;
     setStep("look");
-    workdaySave = props.store.onboardingStep("workday", { preferences: workday(), at: "look" }).then(
+    workdaySave = props.store.onboardingStep("workday", { preferences: workday(), answers: answers(), at: "look" }).then(
       () => true,
       (e) => {
-        setSaveError((e as Error)?.message || "Couldn't save the workday. Try again.");
-        setStep("workday");
+        setSaveError((e as Error)?.message || "Couldn't save your hours. Try again.");
+        setStep("about");
         return false;
       }
     );
@@ -177,7 +172,6 @@ export function Onboarding(props: { store: Store }) {
   function editProjects(next: string[]) {
     projectsEdited = true;
     setProjects(next);
-    suggestCards();
   }
 
   let projectList: HTMLDivElement | undefined;
@@ -186,38 +180,47 @@ export function Onboarding(props: { store: Store }) {
     queueMicrotask(() => [...(projectList?.querySelectorAll<HTMLInputElement>(".onb-project input") || [])].at(-1)?.focus());
   }
 
-  function toggleCard(kind: string, on: boolean) {
-    cardsEdited = true;
-    setCards(on ? [...cards(), kind] : cards().filter((k) => k !== kind));
-  }
-
-  // Lands on Today. A failed finish leaves the person on the summary. The
+  // Lands on Today. A failed finish leaves the person on the last step. The
   // answers go again in case their background save failed, since the server
   // picks the sample content from them.
-  async function finish(names: string[], withStarter: boolean, dashboard: ReturnType<typeof dashboardFor>) {
+  async function finish(names: string[], withStarter: boolean) {
     setFinishing(true);
     if (workdaySave && !(await workdaySave)) {
       setFinishing(false);
       return;
     }
-    if (dashboard) void props.store.updatePreferences({ today_dashboard: dashboard });
     location.hash = "#/today";
     if (!(await attempt(() => props.store.onboardingStep("first", { projects: names, starter: withStarter, answers: answers() })))) setFinishing(false);
   }
 
-  const openToday = () => finish(projectNames(), starter(), dashboardFor(cards()));
-  const skip = () => finish([], false, null);
+  const openToday = () => finish(projectNames(), starter());
+  const skip = () => finish([], false);
 
   let heading: HTMLHeadingElement | undefined;
   createEffect(on(step, () => queueMicrotask(() => heading?.focus()), { defer: true }));
 
   const title = () => ({
     about: firstName() ? `Welcome, ${firstName()}` : "Welcome",
-    workday: "Your workday",
     look: "Look",
-    first: "Projects and Today",
-    summary: "Check your setup"
+    first: "Projects"
   })[step()];
+
+  const timeFormat = () => workday().time_format;
+
+  // The workspace as these answers make it: its hours, and the sample
+  // content the server will add, or none.
+  const previewDay = (): PreviewDay => {
+    const sample = starter() ? starterContent(uses()) : { notes: [], tasks: [], routines: [] };
+    return {
+      workspace: store().workspaceName,
+      notes: sample.notes,
+      tasks: sample.tasks,
+      routines: sample.routines,
+      work_start: String(workday().work_start || "09:00"),
+      work_end: String(workday().work_end || "17:00"),
+      time_format: String(timeFormat() || "24h")
+    };
+  };
 
   const field = (f: PreferenceField, value: () => unknown, onChange: (value: unknown) => void) => {
     const control = <PreferenceControl field={f} value={value()} onChange={onChange} />;
@@ -226,39 +229,15 @@ export function Onboarding(props: { store: Store }) {
     return <div class="field" role="group" aria-labelledby={id}><span class="label" id={id}>{f.label}</span>{control}</div>;
   };
 
-  const actions = (primary: JSX.Element, back?: Step, canSkip = true) => (
-    <>
-      <div class="row onb-actions">
-        {primary}
-        <Show when={back}><Button variant="ghost" size="sm" onClick={() => go(back!)} disabled={finishing()}>Back</Button></Show>
-        <Button variant="ghost" size="sm" onClick={signOut}>Sign out</Button>
-      </div>
-      <Show when={canSkip}>
-        <Button variant="link" size="sm" class="onb-skip" onClick={skip} disabled={finishing()}>Skip setup and go to Today</Button>
-      </Show>
-    </>
-  );
+  const actions = (primary: JSX.Element) => <div class="row gate-actions">{primary}</div>;
 
   const index = () => STEPS.indexOf(step());
-  const lookName = () => preset()?.name || "Custom";
-  const cardNames = () => CARD_CHOICES.filter((c) => cards().includes(c.kind)).map((c) => c.name);
-  const timeFormat = () => workday().time_format;
-
-  const summary = () => [
-    { label: "Workday", value: `${daysText(workday().work_days)}, ${clock(workday().work_start, timeFormat())}–${clock(workday().work_end, timeFormat())}`, step: "workday" as Step },
-    { label: "Look", value: lookName(), step: "look" as Step },
-    { label: "Projects", value: projectNames().join(", ") || "None", step: "first" as Step },
-    { label: "Today", value: cardNames().join(", ") || "No cards", step: "first" as Step },
-    { label: "Sample content", value: starter() ? capitalize(starterContent(uses())) : "None", step: "first" as Step }
-  ];
+  const back = () => STEPS[index() - 1];
 
   return (
-    <div class="gate onb-gate">
-      <DuskField class="gate-art" />
-      <div class="gate-main"><div class="card wide onboarding">
-        <div class="progress" aria-hidden="true">
-          <For each={STEPS}>{(_, i) => <i classList={{ on: i() <= index() }} />}</For>
-        </div>
+    <Gate wide phone={step() === "first"} preview={<AppPreview day={previewDay()} />}>
+      <div class="onboarding">
+        <SetupSteps at={2} />
         <p class="sr-only">Step {index() + 1} of {STEPS.length}</p>
         <h1 ref={heading} tabindex="-1">{title()}</h1>
         <div class="brand">{store().workspaceName}</div>
@@ -271,6 +250,7 @@ export function Onboarding(props: { store: Store }) {
         <Switch>
           <Match when={step() === "about"}>
             <div class="stack">
+              <Show when={saveError()}><div class="error" role="alert">{saveError()}</div></Show>
               <fieldset class="onb-question">
                 <legend class="label">What will you use Aquamarine for?</legend>
                 <div class="choices">
@@ -295,15 +275,15 @@ export function Onboarding(props: { store: Store }) {
                     </label>
                   )}</For>
                 </div>
+                <Show when={moreHours()} fallback={
+                  <div><Button variant="link" size="sm" class="h-auto p-0" aria-expanded="false" onClick={() => setMoreHours(true)}>Change days, time zone or week start</Button></div>
+                }>
+                  <div class="stack onb-workday">
+                    <For each={WORKDAY_FIELDS}>{(f) => field(f, () => workday()[f.key], (value) => { answered = true; setWorkday({ ...workday(), [f.key]: value }); })}</For>
+                  </div>
+                </Show>
               </fieldset>
-              {actions(<Button onClick={() => go("workday")}>Next</Button>)}
-            </div>
-          </Match>
-          <Match when={step() === "workday"}>
-            <div class="stack">
-              <Show when={saveError()}><div class="error" role="alert">{saveError()}</div></Show>
-              <For each={WORKDAY_FIELDS}>{(f) => field(f, () => workday()[f.key], (value) => setWorkday({ ...workday(), [f.key]: value }))}</For>
-              {actions(<Button onClick={saveWorkday}>Next</Button>, "about")}
+              {actions(<Button size="lg" onClick={saveAbout}>Next</Button>)}
             </div>
           </Match>
           <Match when={step() === "look"}>
@@ -320,26 +300,22 @@ export function Onboarding(props: { store: Store }) {
                 </div>
               )}</For>
               <For each={LOOK_FIELDS}>{(f) => field(f, () => store().preferences[f.key], (value) => saveLook({ [f.key]: value }))}</For>
-              {actions(<Button onClick={() => go("first")}>Next</Button>, "workday")}
+              {actions(<Button size="lg" onClick={() => go("first")}>Next</Button>)}
             </div>
           </Match>
           <Match when={step() === "first"}>
             <div class="stack">
               <fieldset class="onb-question">
-                <legend class="label">Projects</legend>
+                <legend class="sr-only">Projects</legend>
                 <div class="stack tight" ref={projectList}>
                   <Index each={projects()}>{(name, i) => (
                     <div class="onb-project">
-                      <input
-                        type="text"
-                        maxlength={80}
-                        aria-label={`Project ${i + 1}`}
-                        value={name()}
-                        onInput={(e) => editProjects(projects().map((p, j) => (j === i ? e.currentTarget.value : p)))}
-                      />
-                      <button type="button" class="icon-btn" aria-label={`Remove ${name().trim() || `project ${i + 1}`}`} onClick={() => editProjects(projects().filter((_, j) => j !== i))}>
+                      <TextField class="field" value={name()} onChange={(value) => editProjects(projects().map((p, j) => (j === i ? value : p)))}>
+                        <TextFieldInput type="text" maxlength={80} aria-label={`Project ${i + 1}`} />
+                      </TextField>
+                      <IconButton label={`Remove ${name().trim() || `project ${i + 1}`}`} onClick={() => editProjects(projects().filter((_, j) => j !== i))}>
                         <X size={16} aria-hidden="true" />
-                      </button>
+                      </IconButton>
                     </div>
                   )}</Index>
                   <Show when={projects().length < MAX_PROJECTS}>
@@ -347,47 +323,29 @@ export function Onboarding(props: { store: Store }) {
                   </Show>
                 </div>
               </fieldset>
-              <fieldset class="onb-question">
-                <legend class="label">On Today</legend>
-                <div class="onb-cards">
-                  <For each={CARD_CHOICES}>{(c) => (
-                    <label class="check">
-                      <input type="checkbox" checked={cards().includes(c.kind)} onChange={(e) => toggleCard(c.kind, e.currentTarget.checked)} />
-                      {c.name}
-                    </label>
-                  )}</For>
-                </div>
-              </fieldset>
-              <label class="check">
-                <input type="checkbox" checked={starter()} onChange={(e) => setStarter(e.currentTarget.checked)} />
-                Add {starterContent(uses())}
-              </label>
-              {actions(<Button onClick={() => go("summary")}>Next</Button>, "look")}
-            </div>
-          </Match>
-          <Match when={step() === "summary"}>
-            <div class="stack">
-              <dl class="onb-summary">
-                <For each={summary()}>{(row) => (
-                  <div>
-                    <dt>{row.label}</dt>
-                    <dd>{row.value}</dd>
-                    <dd><Button variant="link" size="sm" class="onb-change" onClick={() => go(row.step)} disabled={finishing()} aria-label={`Change ${row.label.toLowerCase()}`}>Change</Button></dd>
-                  </div>
-                )}</For>
-              </dl>
+              <Toggle class="onb-starter" checked={starter()} onChange={setStarter}>
+                <SwitchControl><SwitchThumb /></SwitchControl>
+                <SwitchLabel>Add sample tasks and notes</SwitchLabel>
+              </Toggle>
               {actions(
-                <Button onClick={openToday} disabled={finishing()}>
+                <Button size="lg" onClick={openToday} disabled={finishing()}>
                   <Show when={finishing()}><span class="spinner" aria-hidden="true" /></Show>
                   Open Today
-                </Button>,
-                "first",
-                false
+                </Button>
               )}
             </div>
           </Match>
         </Switch>
-      </div></div>
-    </div>
+        <div class="gate-foot">
+          <Show when={back()}><Button variant="ghost" size="sm" onClick={() => go(back()!)} disabled={finishing()}>Back</Button></Show>
+          <div class="row">
+            <Show when={step() !== "first"}>
+              <Button variant="link" size="sm" class="h-auto p-0" onClick={skip} disabled={finishing()}>Skip setup and go to Today</Button>
+            </Show>
+            <Button variant="ghost" size="sm" onClick={signOut}>Sign out</Button>
+          </div>
+        </div>
+      </div>
+    </Gate>
   );
 }

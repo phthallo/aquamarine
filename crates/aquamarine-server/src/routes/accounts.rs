@@ -138,6 +138,7 @@ async fn create_profile(
         &ctx.email_address,
         &name,
         &params.text("timezone"),
+        &params.text("workspace"),
     )
     .await?
     .map_err(|errors| params::invalid(&errors))?;
@@ -176,14 +177,16 @@ async fn create(
 
 /// `User.set_up!` inside the caller's transaction: the user, their
 /// personal workspace, and the workspaces of invitations waiting for the
-/// email address. A timezone ActiveSupport does not know becomes UTC. The
-/// inner error is the user's validation messages.
+/// email address. A timezone ActiveSupport does not know becomes UTC. A
+/// blank `workspace` names the workspace after the user. The inner error is
+/// the user's validation messages.
 pub(crate) async fn set_up(
     conn: &mut PgConnection,
     identity: Uuid,
     email_address: &str,
     name: &str,
     timezone: &str,
+    workspace: &str,
 ) -> Result<Result<Uuid, Vec<String>>, ApiError> {
     let timezone = if zones::known(timezone) {
         timezone
@@ -214,9 +217,12 @@ pub(crate) async fn set_up(
     .bind(now)
     .fetch_one(&mut *conn)
     .await?;
-    if let Err(errors) =
-        create_account(conn, &format!("{name}'s workspace"), timezone, user).await?
-    {
+    let workspace = if params::blank(workspace) {
+        format!("{name}'s workspace")
+    } else {
+        workspace.trim().to_string()
+    };
+    if let Err(errors) = create_account(conn, &workspace, timezone, user).await? {
         return Ok(Err(errors));
     }
     let invitations: Vec<(Uuid, Uuid)> = sqlx::query_as(

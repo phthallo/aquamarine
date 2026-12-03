@@ -682,13 +682,14 @@ fn session_destroy(env: &Env) -> Outcome {
 
 fn profile_create(env: &Env) -> Outcome {
     let (_, _, _, token) = env.identity("newcomer", None)?;
-    let body = json!({ "name": "Noor", "timezone": "Europe/London" });
+    let body = json!({ "name": "Noor", "timezone": "Europe/London", "workspace": " Studio " });
     let resp = env.call("POST", "/profile", Some(&token), None, Body::Json(&body))?;
     env.expect(&resp, "profile_create")?;
     resp.same("/user/name", json!("Noor"))?;
     let me = env.call("GET", "/me", Some(&token), None, Body::None)?;
     me.status(200)?;
     me.same("/account/preferences/timezone", json!("Europe/London"))?;
+    me.same("/account/name", json!("Studio"))?;
     env.call("POST", "/profile", Some(&token), None, Body::Json(&body))?
         .refused(409, "profile already set up")
 }

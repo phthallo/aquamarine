@@ -80,7 +80,7 @@ export interface Nav {
   ai?(): void;
 }
 
-const NAV: [string, string, Icon][] = [
+export const NAV: [string, string, Icon][] = [
   ["today", "Today", Sun],
   ["calendar", "Calendar", CalendarDays],
   ["tasks", "Lists", ListChecks],

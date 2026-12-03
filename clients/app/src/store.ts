@@ -383,10 +383,11 @@ export class Store extends EventTarget {
     this.takeAccounts(result);
   }
 
-  // First sign-in: name and timezone make the user and a personal workspace.
-  async createProfile(name: string) {
+  // First sign-in: name and timezone make the user and their first
+  // workspace, named `workspace` or after them.
+  async createProfile(name: string, workspace = "") {
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-    const result = await this.api.createProfile(name, timezone);
+    const result = await this.api.createProfile(name, timezone, workspace);
     this.write("needs_profile", false);
     this.takeAccounts(result);
   }

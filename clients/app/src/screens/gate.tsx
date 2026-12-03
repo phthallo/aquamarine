@@ -9,6 +9,8 @@ import { TextField, TextFieldInput, TextFieldLabel, TextFieldErrorMessage } from
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Logo } from "~/ui/logo";
 import { DuskField } from "~/ui/dusk_field";
+import { AppPreview, SAMPLE_DAY } from "~/ui/app_preview";
+import { Mail } from "lucide-solid";
 import { attempt } from "../notify";
 import { confirmLeave } from "./confirm";
 import { openExternal } from "../platform";
@@ -30,9 +32,57 @@ function focusOnMount(el: HTMLElement) {
 
 const onEnter = (run: () => void) => (e: KeyboardEvent) => { if (e.key === "Enter") run(); };
 
-function Gate(props: { children: JSX.Element }) {
-  return <div class="gate"><DuskField class="gate-art" /><div class="gate-main"><div class="card">{props.children}</div></div></div>;
+// The first-run frame: the dusk band with a preview of the app, and the form.
+// `phone` keeps the preview on narrow windows, where the band is short.
+export function Gate(props: { children: JSX.Element; preview?: JSX.Element; phone?: boolean; wide?: boolean }) {
+  return (
+    <div class="gate">
+      <div class="gate-band" classList={{ "with-phone": !!props.phone }}>
+        <DuskField class="gate-art" />
+        {props.preview ?? <AppPreview day={SAMPLE_DAY} />}
+      </div>
+      <div class="gate-main"><div class="card" classList={{ wide: !!props.wide }}>{props.children}</div></div>
+    </div>
+  );
 }
+
+// Sign out, at the foot of the column, once signed in.
+export function GateFoot(props: { store: Store }) {
+  return (
+    <div class="gate-foot">
+      <div class="row"><Button variant="ghost" size="sm" onClick={async () => { if (await confirmLeave(props.store, "Sign out")) props.store.signOut(); }}>Sign out</Button></div>
+    </div>
+  );
+}
+
+const STAGES = ["Sign in", "Workspace", "Set up"];
+
+// Where the person is in setting up: signing in, the workspace, then the
+// questions that set it up.
+export function SetupSteps(props: { at: number }) {
+  return (
+    <ol class="setup-steps" aria-label="Setup">
+      <For each={STAGES}>{(name, i) => (
+        <li classList={{ on: i() <= props.at }} aria-current={i() === props.at ? "step" : undefined}>{name}</li>
+      )}</For>
+    </ol>
+  );
+}
+
+const GithubMark = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65S8.93 17.38 9 18v4" />
+    <path d="M9 18c-4.51 2-5-2-7-2" />
+  </svg>
+);
+
+const host = (server: string | null) => {
+  try {
+    return new URL(server || "").host;
+  } catch {
+    return server || "";
+  }
+};
 
 export function Setup(props: { store: Store }) {
   const [url, setUrl] = createSignal("https://");
@@ -58,8 +108,9 @@ export function Setup(props: { store: Store }) {
 
   return (
     <Gate>
-      <h1><Logo size={24} />Aquamarine</h1>
-      <div class="brand">Connect to your server</div>
+      <SetupSteps at={0} />
+      <h1><Logo size={24} />Connect to your server</h1>
+      <div class="brand">Aquamarine</div>
       <TextField class="field" value={url()} onChange={setUrl} validationState={error() ? "invalid" : "valid"}>
         <TextFieldLabel>Server</TextFieldLabel>
         <TextFieldInput type="url" spellcheck={false} autocomplete="off" ref={focusOnMount} onKeyDown={onEnter(save)} />
@@ -217,15 +268,16 @@ export function SignIn(props: { store: Store }) {
 
   const webPending = () => { const p = pending(); return p?.kind === "web" ? p.start : null; };
   const devicePending = () => { const p = pending(); return p?.kind === "device" ? p.device : null; };
-  const changeServer = () => <Button variant="link" onClick={() => props.store.clearServer()}>Change server</Button>;
+  const changeServer = () => <Button variant="link" class="h-auto p-0" onClick={() => props.store.clearServer()}>Change server</Button>;
   const backButton = () => <Button variant="ghost" size="sm" onClick={back}>Back</Button>;
   const spinner = (text: string) => <div class="muted"><span class="spinner" />{text}</div>;
   const err = () => <Show when={error()}><div class="error">{error()}</div></Show>;
 
   return (
     <Gate>
-      <h1><Logo size={24} />Aquamarine</h1>
-      <div class="brand">{store().server}</div>
+      <SetupSteps at={0} />
+      <h1><Logo size={24} />Sign in</h1>
+      <div class="brand">{host(store().server)}</div>
       <div class="stack">
         <Switch>
           <Match when={step() === "probe"}>
@@ -238,10 +290,12 @@ export function SignIn(props: { store: Store }) {
             </Show>
           </Match>
           <Match when={step() === "start"}>
-            <Button onClick={() => startGithub()}>Sign in with GitHub</Button>
-            <Button variant="outline" onClick={() => set("email")}>Sign in with email</Button>
+            <div class="stack tight">
+              <Button size="lg" onClick={() => startGithub()}><GithubMark />Sign in with GitHub</Button>
+              <Button size="lg" variant="outline" onClick={() => set("email")}><Mail size={16} aria-hidden="true" />Sign in with email</Button>
+            </div>
+            <p class="muted">New here? Either one creates your account.</p>
             {err()}
-            {changeServer()}
           </Match>
           <Match when={step() === "github"}>
             <Switch
@@ -313,31 +367,50 @@ export function SignIn(props: { store: Store }) {
           </Match>
         </Switch>
       </div>
+      <Show when={step() === "start"}><div class="gate-foot">{changeServer()}</div></Show>
     </Gate>
   );
 }
 
+const WORKSPACE_NAMES = ["Personal", "Work", "School"];
+
+// First sign-in: the person's name and their first workspace's name, which
+// the preview shows in the workspace switcher as it is typed.
 export function Profile(props: { store: Store }) {
   const [name, setName] = createSignal("");
+  const [workspace, setWorkspace] = createSignal("Personal");
+  const [error, setError] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   async function save() {
     const value = name().trim();
-    if (!value) return;
+    if (!value) return setError("Enter your name.");
+    setError("");
     setBusy(true);
-    await attempt(() => props.store.createProfile(value));
+    await attempt(() => props.store.createProfile(value, workspace().trim()));
     setBusy(false);
   }
   return (
-    <Gate>
-      <h1>What should we call you?</h1>
-      <TextField class="field" value={name()} onChange={setName}>
-        <TextFieldLabel>Name</TextFieldLabel>
-        <TextFieldInput type="text" autocomplete="name" ref={focusOnMount} onKeyDown={onEnter(save)} />
-      </TextField>
-      <div class="row">
-        <Button onClick={save} disabled={busy()}>Continue</Button>
-        <Button variant="ghost" onClick={async () => { if (await confirmLeave(props.store, "Sign out")) props.store.signOut(); }}>Sign out</Button>
+    <Gate preview={<AppPreview day={{ ...SAMPLE_DAY, workspace: workspace().trim() || (name().trim() ? `${name().trim()}'s workspace` : "Your workspace") }} highlight="workspace" />}>
+      <SetupSteps at={1} />
+      <h1>Name your workspace</h1>
+      <div class="stack">
+        <TextField class="field" value={name()} onChange={setName} validationState={error() ? "invalid" : "valid"}>
+          <TextFieldLabel>Your name</TextFieldLabel>
+          <TextFieldInput type="text" autocomplete="name" maxlength={80} ref={focusOnMount} onKeyDown={onEnter(save)} />
+          <TextFieldErrorMessage>{error()}</TextFieldErrorMessage>
+        </TextField>
+        <div class="stack tight">
+          <TextField class="field" value={workspace()} onChange={setWorkspace}>
+            <TextFieldLabel>Workspace name</TextFieldLabel>
+            <TextFieldInput type="text" maxlength={100} onKeyDown={onEnter(save)} />
+          </TextField>
+          <div class="row" role="group" aria-label="Suggested names">
+            <For each={WORKSPACE_NAMES}>{(n) => <Button variant="outline" size="sm" onClick={() => setWorkspace(n)}>{n}</Button>}</For>
+          </div>
+        </div>
+        <div class="row gate-actions"><Button size="lg" onClick={save} disabled={busy()}>Create workspace</Button></div>
       </div>
+      <GateFoot store={props.store} />
     </Gate>
   );
 }
@@ -347,16 +420,19 @@ export function Workspaces(props: { store: Store }) {
   const store = useStore(props.store);
   const [creating, setCreating] = createSignal(false);
   return (
-    <Gate>
+    <Gate preview={<AppPreview day={SAMPLE_DAY} highlight="workspace" />}>
+      <SetupSteps at={1} />
       <h1>{store().accounts.length ? "Workspaces" : "Name your workspace"}</h1>
-      <Show when={store().accounts.length} fallback={<NewWorkspaceForm store={props.store} />}>
-        <div class="list">
-          <For each={store().accounts}>{(a) => <button onClick={() => props.store.chooseWorkspace(a.id)}>{a.name}</button>}</For>
-        </div>
-        <Button variant="outline" onClick={() => setCreating(true)}>New workspace</Button>
-        <NewWorkspaceDialog store={props.store} open={creating()} onOpenChange={setCreating} />
-      </Show>
-      <div class="row"><Button variant="ghost" size="sm" onClick={async () => { if (await confirmLeave(props.store, "Sign out")) props.store.signOut(); }}>Sign out</Button></div>
+      <div class="stack">
+        <Show when={store().accounts.length} fallback={<NewWorkspaceForm store={props.store} />}>
+          <div class="list">
+            <For each={store().accounts}>{(a) => <button onClick={() => props.store.chooseWorkspace(a.id)}>{a.name}</button>}</For>
+          </div>
+          <div><Button variant="outline" onClick={() => setCreating(true)}>New workspace</Button></div>
+          <NewWorkspaceDialog store={props.store} open={creating()} onOpenChange={setCreating} />
+        </Show>
+      </div>
+      <GateFoot store={props.store} />
     </Gate>
   );
 }
