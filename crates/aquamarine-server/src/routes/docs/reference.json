@@ -173,20 +173,16 @@
             "POST"
           ],
           "path": "/accounts",
-          "scope": [
-            "write:workspace"
-          ],
-          "description": "Creates a workspace named `name` with the caller as owner."
+          "scope": "full",
+          "description": "Creates a workspace named `name` with the caller as owner. A token bound to a workspace or made for an extension cannot."
         },
         {
           "verbs": [
             "DELETE"
           ],
           "path": "/accounts/:id",
-          "scope": [
-            "write:workspace"
-          ],
-          "description": "Deletes a workspace. Owner only. Answers 409 with its live publications unless `confirm_takedown` is true."
+          "scope": "full",
+          "description": "Deletes a workspace. Owner only, and a token bound to a workspace or made for an extension cannot. Answers 409 with its live publications unless `confirm_takedown` is true."
         },
         {
           "verbs": [

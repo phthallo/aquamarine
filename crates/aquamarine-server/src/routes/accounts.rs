@@ -160,6 +160,7 @@ async fn create(
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Response, ApiError> {
+    ctx.session.require_unrestricted()?;
     let user = ctx
         .user
         .ok_or_else(|| ApiError::forbidden("profile incomplete"))?;
@@ -320,6 +321,7 @@ async fn destroy(
     Path(id): Path<String>,
     params: Params,
 ) -> Result<StatusCode, ApiError> {
+    ctx.session.require_unrestricted()?;
     let user = ctx
         .user
         .ok_or_else(|| ApiError::forbidden("profile incomplete"))?;
