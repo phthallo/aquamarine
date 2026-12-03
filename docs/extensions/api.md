@@ -208,6 +208,18 @@ show only what the token can use.
   "headers": { "Authorization": "Bearer <token>", "X-Aquamarine-Account": "<workspace id>" } } } }
 ```
 
+A client that supports MCP OAuth, such as a claude.ai connector, needs only
+the URL. A 401 from `/mcp` names
+`/.well-known/oauth-protected-resource/mcp`, which points to the
+authorization server metadata at `/.well-known/oauth-authorization-server`.
+The client registers at `/oauth/register` as a public client, sends the user
+to `/oauth/authorize` with an S256 PKCE challenge, and exchanges the code at
+`/oauth/token`. The token is a device token bound to the workspace the user
+picked. It has the read and write scopes for notes, tasks, routines,
+calendar and extensions, plus `read:projects`, and `publish:notes` when the
+user ticks it. It does not expire, so no refresh token is issued. The user
+signs it out in Settings, Devices.
+
 ### Tools
 
 | Tool | Scope | Arguments | Description |

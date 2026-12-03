@@ -1124,6 +1124,21 @@ and push callbacks above run.
 - [x] GET /mcp (answers 405)
 - [x] DELETE /mcp (answers 405)
 
+OAuth sign-in for `/mcp` (Rust only, no Rails original), in
+`routes/mcp_oauth.rs`. A 401 from `/mcp` carries `WWW-Authenticate: Bearer
+resource_metadata=...`.
+
+- [x] GET /.well-known/oauth-protected-resource and
+  /.well-known/oauth-protected-resource/mcp
+- [x] GET /.well-known/oauth-authorization-server
+- [x] POST /oauth/register (RFC 7591; the client id is the signed
+  registration, nothing is stored)
+- [x] GET /oauth/authorize (consent page, after sign-in)
+- [x] POST /oauth/authorize (allow or cancel; codes live in memory for 10
+  minutes)
+- [x] POST /oauth/token (authorization_code with S256 PKCE; answers a
+  device token bound to the workspace, no refresh token)
+
 `routes/ai/endpoint.rs` is `McpController` and `McpWorkspace`. It mounts
 `rmcp`'s `StreamableHttpService` (features `server` and
 `transport-streamable-http-server`, stateless, JSON answers, no session

@@ -30,6 +30,8 @@ stateDiagram-v2
 
 A client connects by sending a request to `/mcp` with `Authorization: Bearer <token>`. One request carries one message; the server keeps no session. Only POST works: GET and DELETE are answered with a 405 "only POST is supported". Invalid JSON gets a 400 "invalid JSON". The browser's cookie never signs in here.
 
+**Signing in with OAuth.** A client that cannot send a token header, such as a claude.ai connector, is given only the address. Its first request gets a 401 whose `WWW-Authenticate` header names the server's OAuth metadata. The client registers itself and opens Aquamarine in the browser. A user who is not signed in signs in first and comes back to the same page. The page "Connect <client>?" says what the client can read and change and which site the browser returns to. It has a workspace picker when the user has more than one, a box "Also let it publish and unpublish notes" (unticked), and the buttons "Allow" and "Cancel". Allow returns the browser to the client, which exchanges the one-time code for a token bound to that workspace. The token appears in Settings, Devices under the client's name and is signed out there. Cancel returns the browser to the client with nothing granted. A code works once and for ten minutes, and a server restart drops codes not yet exchanged.
+
 With more than one workspace, the client names the workspace in the `X-Aquamarine-Account` header or an `account_id` parameter. Without one, and when the token has no workspace of its own, the server refuses with "no workspace" (403). A token made for one workspace cannot name another.
 
 ### Ending at once

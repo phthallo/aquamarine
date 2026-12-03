@@ -398,7 +398,8 @@ fn mcp(base_url: &str) -> Doc {
     doc.heading("Connecting");
     doc.raw(&format!(
         r#"<p><code>POST {url}</code> is a streamable HTTP MCP endpoint without a server-to-client stream: each request carries one JSON-RPC message and is answered in full. It accepts only bearer tokens, never the browser's session cookie.</p>
-<p>Make a token in the app under Settings → Devices. Give it only the scopes the client needs. Add the workspace id in <code>X-Aquamarine-Account</code>. You can leave it out when you have one workspace or the token is scoped.</p>
+<p>A client that signs in with OAuth, such as a claude.ai connector, needs only the URL <code>{url}</code>. It registers itself, sends you to Aquamarine to pick a workspace and allow it, and gets a token for that workspace. The token appears in Settings → Devices, where you can sign it out. It can read and write notes, tasks, routines, calendar events and extension records, and it can publish notes if you tick that box.</p>
+<p>For a client that sends its own header, make a token in the app under Settings → Devices. Give it only the scopes the client needs. Add the workspace id in <code>X-Aquamarine-Account</code>. You can leave it out when you have one workspace or the token is scoped.</p>
 <pre><code>{{
   "mcpServers": {{
     "aquamarine": {{
