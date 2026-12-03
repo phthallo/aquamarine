@@ -362,10 +362,37 @@ pub(crate) async fn weekly(pool: &PgPool) -> Result<(), Failure> {
         if !(now.weekday() == chrono::Weekday::Sun && now.hour() == 18) {
             continue;
         }
+        let date = ending_week_day(&account.preferences, now.date());
         for user in member_ids(pool, account.id).await? {
-            let args = json!({ "user_id": user, "account_id": account.id, "date": now.date().to_string() });
+            let args =
+                json!({ "user_id": user, "account_id": account.id, "date": date.to_string() });
             queue::enqueue_now(pool, Job::new(jobs::WEEKLY_REPORT_MAIL, args)).await?;
         }
     }
     Ok(())
+}
+
+/// A day in the week that is ending on `sunday`: a week that starts on
+/// Sunday began that day, so its report covers the week before.
+fn ending_week_day(prefs: &Value, sunday: NaiveDate) -> NaiveDate {
+    if preferences::get(prefs, "week_start").as_str() == Some("sunday") {
+        sunday - Days::new(1)
+    } else {
+        sunday
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_weekly_report_covers_the_week_ending_on_its_sunday() {
+        let sunday = NaiveDate::from_ymd_opt(2026, 11, 29).unwrap();
+        let saturday = NaiveDate::from_ymd_opt(2026, 11, 28).unwrap();
+        for (week_start, expected) in [("sunday", saturday), ("monday", sunday)] {
+            let prefs = json!({ "week_start": week_start });
+            assert_eq!(ending_week_day(&prefs, sunday), expected, "{week_start}");
+        }
+    }
 }

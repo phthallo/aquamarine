@@ -121,7 +121,19 @@ describe("page", () => {
     type(q(el, ".title-input"), "Home base");
     window.dispatchEvent(new Event("pagehide"));
     // A reload never lets the request finish; the outbox is what survives it.
-    expect(store.outbox.map((e) => ("attrs" in e ? e.attrs : e.kind))).toEqual([{ title: "Home base", body: "Hi" }]);
+    expect(store.outbox.map((e) => ("attrs" in e ? e.attrs : e.kind))).toEqual([{ title: "Home base" }]);
+    screen.dispose!();
+  });
+
+  it("keeps a rename made elsewhere while the body has an unsaved edit", async () => {
+    const { server, store, screen, el } = await open([{ id: "p1", title: "Home", body: "Hi", updated_at: "2026-11-01T10:00:00Z" }], "p1");
+    await showMode(screen, "Source");
+    typeSource(el, "Hi from here");
+    await store.updatePage("p1", { title: "Base" });
+    screen.shortcut!(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+    expect(server.state.pages.map((p: { title: string; body: string }) => [p.title, p.body])).toEqual([["Base", "Hi from here"]]);
+    expect(q(el, ".title-input").value).toBe("Base");
     screen.dispose!();
   });
 
@@ -776,7 +788,7 @@ describe("pages tree", () => {
     screen.dispose!();
   });
 
-  it("renames a page with F2, and with a double click only when double-click opens a tab is off", async () => {
+  it("renames a page with F2, and with a double click only when double-click opens a tab is off, but never a locked one", async () => {
     const server = fakeServer({ pages: tree });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
@@ -796,6 +808,15 @@ describe("pages tree", () => {
     await store.updatePreferences({ double_click_new_tab: false });
     row().dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
     expect(editing()).not.toBeNull();
+    editing()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+
+    // A locked note's title can't be sealed without its body.
+    store.pages.set("n2", { ...store.pages.get("n2")!, locked: true });
+    store.changed();
+    await wait(0);
+    row().dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true, cancelable: true }));
+    row().dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+    expect(editing()).toBeNull();
     screen.dispose!();
   });
 

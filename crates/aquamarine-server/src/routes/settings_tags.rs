@@ -8,6 +8,7 @@ use axum::{Json, Router};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
+use super::pages::{like_escape, text};
 use super::projects::COLORS;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
@@ -132,6 +133,16 @@ async fn update(
             .await?;
     }
     let mut changes = Changes::new(ctx.account.id);
+    if name != before.name {
+        retag(
+            &mut tx,
+            &mut changes,
+            ctx.account.id,
+            &before.name,
+            Some(&name),
+        )
+        .await?;
+    }
     changes.updated("Tag", tag_id);
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
@@ -150,7 +161,9 @@ async fn destroy(
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let mut tx = state.pool.begin().await?;
-    let (tag_id, _) = find(&mut tx, ctx.account.id, &id).await?;
+    let (tag_id, tag) = find(&mut tx, ctx.account.id, &id).await?;
+    let mut changes = Changes::new(ctx.account.id);
+    retag(&mut tx, &mut changes, ctx.account.id, &tag.name, None).await?;
     sqlx::query("DELETE FROM taggings WHERE tag_id = $1")
         .bind(tag_id)
         .execute(&mut *tx)
@@ -159,10 +172,65 @@ async fn destroy(
         .bind(tag_id)
         .execute(&mut *tx)
         .await?;
-    let mut changes = Changes::new(ctx.account.id);
     changes.deleted("Tag", tag_id);
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
     events.send(&state.pool);
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Renames `#old` to `#new` in note bodies and task titles, or drops its
+/// `#` when `new` is `None`, so the next save does not bring the old tag
+/// back. Sealed notes are skipped: the server cannot read them.
+async fn retag(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    account: Uuid,
+    old: &str,
+    new: Option<&str>,
+) -> Result<(), ApiError> {
+    let pattern = format!("%{}%", like_escape(old));
+    let now = time::now();
+    let pages = sqlx::query(
+        "SELECT id, body FROM pages WHERE account_id = $1 AND COALESCE(btrim(ciphertext), '') = '' \
+         AND body ILIKE $2",
+    )
+    .bind(account)
+    .bind(&pattern)
+    .fetch_all(&mut *conn)
+    .await?;
+    for row in pages {
+        let id: Uuid = row.try_get("id")?;
+        let body: Option<String> = row.try_get("body")?;
+        let Some(body) = text::retag_body(body.as_deref().unwrap_or_default(), old, new) else {
+            continue;
+        };
+        sqlx::query("UPDATE pages SET body = $2, updated_at = $3 WHERE id = $1")
+            .bind(id)
+            .bind(&body)
+            .bind(now)
+            .execute(&mut *conn)
+            .await?;
+        changes.updated("Page", id);
+    }
+    let tasks = sqlx::query("SELECT id, title FROM tasks WHERE account_id = $1 AND title ILIKE $2")
+        .bind(account)
+        .bind(format!("%#{}%", like_escape(old)))
+        .fetch_all(&mut *conn)
+        .await?;
+    for row in tasks {
+        let id: Uuid = row.try_get("id")?;
+        let title: String = row.try_get("title")?;
+        let Some(title) = text::retag_inline(&title, old, new) else {
+            continue;
+        };
+        sqlx::query("UPDATE tasks SET title = $2, updated_at = $3 WHERE id = $1")
+            .bind(id)
+            .bind(&title)
+            .bind(now)
+            .execute(&mut *conn)
+            .await?;
+        changes.updated("Task", id);
+    }
+    Ok(())
 }

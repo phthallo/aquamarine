@@ -144,6 +144,10 @@ function PageEditor(props: PageViewProps) {
   // Whether this editor made the page, so leaving it blank throws it away.
   let created = false;
   const blank = () => !body().trim() && ["", "untitled"].includes(title().trim().toLowerCase());
+  const titleText = (t: string | null | undefined) => t?.trim() || "Untitled";
+  const typedTitle = () => titleText(title());
+  // The title the server has, as far as this editor knows.
+  let savedTitle = titleText(page()?.title);
   // While the AI proposes an edit, its diff stands in for the text.
   const proposed = () => { const id = serverId(); return !!id && store().ai.proposals.some((a) => a.tool === "notes_update" && a.arguments.id === id); };
 
@@ -165,6 +169,7 @@ function PageEditor(props: PageViewProps) {
     try {
       const loaded = await props.store.loadPage(props.id!);
       setTitle(loaded.title);
+      savedTitle = titleText(loaded.title);
       setBody(loaded.body || "");
       setLoading(false);
     } catch (e) {
@@ -177,9 +182,12 @@ function PageEditor(props: PageViewProps) {
     if (props.initialTitle) changed();
   });
 
-  // A rename from the page tree shows here, so the next save keeps it.
+  // A rename from elsewhere shows here unless the title field has its own
+  // unsaved edit. Saves send the title only when it differs from this one.
   createEffect(on(() => page()?.title, (next) => {
-    if (next != null && state() !== "Editing" && !saving) setTitle(next);
+    if (next == null) return;
+    if (typedTitle() === savedTitle) setTitle(next);
+    savedTitle = titleText(next);
   }, { defer: true }));
 
   // One request at a time: typing during a save marks the draft dirty and
@@ -191,9 +199,14 @@ function PageEditor(props: PageViewProps) {
     clearTimeout(timer);
     if (saving) { dirty = true; return; }
     if (!serverId() && blank()) { setState(""); return; }
-    const attrs = { title: title().trim() || "Untitled", body: body() };
+    const attrs = { title: typedTitle(), body: body() };
     const started = base?.body;
     base = null;
+    const changes: Partial<Page> = {};
+    if (attrs.title !== savedTitle) changes.title = attrs.title;
+    // A locked note's body is unknown here, so it is never sent.
+    if (!page()?.locked && (started === undefined || attrs.body !== started)) changes.body = attrs.body;
+    if (serverId() && !Object.keys(changes).length) { setState("Saved"); return; }
     setState("Saving");
     saving = (async () => {
       // Refused later, the write would be undone and the typed text lost;
@@ -204,10 +217,11 @@ function PageEditor(props: PageViewProps) {
       return attempt(async () => {
         const id = serverId();
         if (id) {
-          // A note this device cannot decrypt can still be renamed.
-          await props.store.updatePage(id, page()?.locked ? { title: attrs.title } : attrs, { base: started });
+          await props.store.updatePage(id, changes, { base: started });
+          if (changes.title) savedTitle = changes.title;
         } else {
           const made = await props.store.createPage(attrs.title, attrs.body, props.parentId ?? null);
+          savedTitle = attrs.title;
           created = true;
           setPageId(made.id);
           if (!disposed) props.nav.replace(`page/${made.id}`);
@@ -416,7 +430,7 @@ function PageEditor(props: PageViewProps) {
         value={title()}
         placeholder="Untitled"
         spellcheck={true}
-        readOnly={mode() === "read"}
+        readOnly={mode() === "read" || !!page()?.locked}
         ref={(el) => {
           titleField = el;
           if (!props.id) queueMicrotask(() => el.focus());
