@@ -12,7 +12,7 @@ const ContextMenuTrigger = ContextMenuPrimitive.Trigger
 const ContextMenuSub = ContextMenuPrimitive.Sub
 
 const content =
-  "z-50 min-w-40 max-h-[70vh] overflow-y-auto origin-[var(--kb-menu-content-transform-origin)] rounded-md border bg-popover p-1 text-popover-foreground shadow-md duration-150 ease-out data-[expanded]:animate-in data-[closed]:animate-out data-[closed]:duration-100 data-[closed]:fade-out-0 data-[expanded]:fade-in-0 data-[closed]:zoom-out-[0.97] data-[expanded]:zoom-in-95"
+  "z-50 min-w-40 max-h-[70vh] overflow-y-auto origin-[var(--kb-menu-content-transform-origin)] rounded-md border bg-popover p-1 text-popover-foreground shadow-md duration-100 ease-out data-[expanded]:animate-in data-[closed]:animate-out data-[closed]:duration-150 data-[closed]:fade-out-0 data-[expanded]:fade-in-0 data-[closed]:zoom-out-[0.97] data-[expanded]:zoom-in-95"
 
 type ContentProps<T extends ValidComponent = "div"> = ContextMenuPrimitive.ContextMenuContentProps<T> & { class?: string | undefined }
 
