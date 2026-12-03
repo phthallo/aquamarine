@@ -96,7 +96,8 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
   const [planning, setPlanning] = createSignal(false);
   async function plan() {
     setPlanning(true);
-    try { await autoplanSheet(props.store); } finally { setPlanning(false); }
+    const only = filterActive(filter()) ? shown().map((t) => t.id) : undefined;
+    try { await autoplanSheet(props.store, undefined, undefined, only); } finally { setPlanning(false); }
   }
   const shown = createMemo(() => filterTasks(tasks(), filter(), store().pref("timezone")));
   // The Open filter hides finished tasks, but a view with a Done group or

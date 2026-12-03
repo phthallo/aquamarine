@@ -17,6 +17,7 @@ pub const CASES: &[Case] = &[
     case("tasks/autoplan", autoplan),
     case("tasks/autoplan-preview", autoplan_preview),
     case("tasks/autoplan-apply-times", autoplan_apply_times),
+    case("tasks/autoplan-limits", autoplan_limits),
     case("tasks/show-and-destroy", show_destroy),
     case("tasks/index", index),
     case("tasks/index-by-reference", index_reference),
@@ -274,8 +275,31 @@ fn reorder(env: &Env) -> Outcome {
     Ok(())
 }
 
+const WEEK: [&str; 7] = [
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+];
+
+/// Makes every day but `except` a work day, so a plan's days do not
+/// depend on the weekday the suite runs on.
+fn work_days(ws: &Workspace, except: Option<chrono::NaiveDate>) -> Outcome {
+    let off = except.map(|d| d.format("%A").to_string().to_lowercase());
+    let days: Vec<&str> = WEEK
+        .into_iter()
+        .filter(|d| off.as_deref() != Some(*d))
+        .collect();
+    ws.patch("/me", json!({ "preferences": { "work_days": days } }))?
+        .status(200)
+}
+
 fn autoplan(env: &Env) -> Outcome {
     let ws = env.workspace()?;
+    work_days(&ws, None)?;
     ws.create(
         "/tasks",
         json!({ "title": "Call the bank", "duration_minutes": 30 }),
@@ -292,6 +316,7 @@ fn autoplan(env: &Env) -> Outcome {
 /// those placements, at the times the preview showed.
 fn autoplan_preview(env: &Env) -> Outcome {
     let ws = env.workspace()?;
+    work_days(&ws, None)?;
     let first = ws.create(
         "/tasks",
         json!({ "title": "Call the bank", "duration_minutes": 30, "priority": 3 }),
@@ -358,6 +383,7 @@ fn autoplan_preview(env: &Env) -> Outcome {
 /// meanwhile is planned again and counted in `moved`.
 fn autoplan_apply_times(env: &Env) -> Outcome {
     let ws = env.workspace()?;
+    work_days(&ws, None)?;
     let first = ws.create(
         "/tasks",
         json!({ "title": "Call the bank", "duration_minutes": 30, "priority": 3 }),
@@ -408,6 +434,53 @@ fn autoplan_apply_times(env: &Env) -> Outcome {
         return Err(format!("first task saved at {moved:?}, its time was taken"));
     }
     Ok(())
+}
+
+/// Only work days are planned, a task due before the first work day is
+/// still planned and goes first, and `task_ids` narrows the tasks
+/// considered.
+fn autoplan_limits(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let off = today() + chrono::Days::new(2);
+    let on = off + chrono::Days::new(1);
+    work_days(&ws, Some(off))?;
+    let undated = ws.create(
+        "/tasks",
+        json!({ "title": "Call the bank", "duration_minutes": 30 }),
+    )?;
+    let due = ws.create(
+        "/tasks",
+        json!({ "title": "Pay the rent", "duration_minutes": 30, "due_on": off.to_string() }),
+    )?;
+    ws.create(
+        "/tasks",
+        json!({ "title": "Not asked for", "duration_minutes": 30 }),
+    )?;
+    let preview = ws.post(
+        "/tasks/autoplan",
+        json!({ "from": off.to_string(), "to": on.to_string(), "preview": true,
+            "task_ids": [undated, due] }),
+    )?;
+    if preview.pluck("/placements", "id") != vec![json!(due), json!(undated)] {
+        return Err(format!("placements: {}", preview.at("/placements")));
+    }
+    for i in 0..2 {
+        let placed =
+            time_of(preview.at(&format!("/placements/{i}/scheduled_at"))).ok_or("no time")?;
+        if placed.date_naive() != on {
+            return Err(format!("placed on {placed}, the first work day is {on}"));
+        }
+    }
+    preview.same("/unplaced", json!([]))?;
+
+    let closed = ws.post(
+        "/tasks/autoplan",
+        json!({ "from": off.to_string(), "to": off.to_string(), "preview": true,
+            "task_ids": [undated] }),
+    )?;
+    closed.same("/past", json!(false))?;
+    closed.same("/placements", json!([]))?;
+    closed.same("/unplaced/0/reason", json!("no_work_days"))
 }
 
 fn time_of(value: &Value) -> Option<chrono::DateTime<chrono::FixedOffset>> {

@@ -1206,8 +1206,9 @@ async fn reorder(
 }
 
 /// `POST /tasks/autoplan`: schedules unscheduled open tasks into the free
-/// time of the days from `from` to `to` (`date` is the older single-day
-/// form) and answers what it placed and what it could not. With `preview`
+/// time of the work days from `from` to `to` (`date` is the older
+/// single-day form) and answers what it placed and what it could not. With
+/// `task_ids` only those tasks are candidates. With `preview`
 /// nothing is written. With `ids` only those tasks' placements are kept;
 /// the rest of the plan is still worked out, so the kept ones land where a
 /// preview of the same state showed them. With `placements` (id and
@@ -1263,7 +1264,22 @@ async fn autoplan(
     let last = from + Days::new(MAX_DAYS - 1);
     let to = to.clamp(from, last);
     let mut tx = state.pool.begin().await?;
-    let mut proposal = plan(&mut tx, &ws, &ctx.account.preferences, from, to, &fixed).await?;
+    let only: Option<Vec<Uuid>> = params.has("task_ids").then(|| {
+        id_list(params.get("task_ids"))
+            .iter()
+            .filter_map(|id| Uuid::parse_str(id).ok())
+            .collect()
+    });
+    let mut proposal = plan(
+        &mut tx,
+        &ws,
+        &ctx.account.preferences,
+        from,
+        to,
+        only.as_deref(),
+        &fixed,
+    )
+    .await?;
     if let Some(keep) = &keep {
         proposal.placed.retain(|(task, _)| keep.contains(&task.id));
     }
@@ -1347,6 +1363,8 @@ enum Unplaced {
     NoRoom,
     /// The work hours of every day in the range are already over.
     HoursOver,
+    /// No day in the range is a work day.
+    NoWorkDays,
 }
 
 impl Unplaced {
@@ -1355,6 +1373,7 @@ impl Unplaced {
             Unplaced::TooLong => "too_long",
             Unplaced::NoRoom => "no_room",
             Unplaced::HoursOver => "hours_over",
+            Unplaced::NoWorkDays => "no_work_days",
         }
     }
 }
@@ -1370,8 +1389,9 @@ struct Proposal {
 }
 
 /// `Planner#plan!` without the writes: highest priority first, nearest due
-/// date first, undated last; each task takes the earliest day it fits,
-/// days already past skipped. With `fixed` times, only those tasks are
+/// date first, undated last; each task takes the earliest work day it fits,
+/// on or before its due date when there is room, days already past skipped. With `only`, the
+/// other tasks are left out. With `fixed` times, only those tasks are
 /// planned: each keeps its time while it is free, the rest are placed after.
 async fn plan(
     conn: &mut PgConnection,
@@ -1379,6 +1399,7 @@ async fn plan(
     preferences: &Value,
     from: NaiveDate,
     to: NaiveDate,
+    only: Option<&[Uuid]>,
     fixed: &[(Uuid, NaiveDateTime)],
 ) -> Result<Proposal, ApiError> {
     let today = time::today(ws.zone);
@@ -1388,12 +1409,14 @@ async fn plan(
         let busy = Busy::load(conn, ws, first, to).await?;
         let mut date = first;
         while date <= to {
-            days.push(open_day(ws, preferences, &busy, date, today));
+            if preferences::work_day(preferences, date) {
+                days.push(open_day(ws, preferences, &busy, date, today));
+            }
             date = date + Days::new(1);
         }
     }
     let mut proposal = Proposal {
-        past: days.is_empty(),
+        past: first > to,
         placed: vec![],
         unplaced: vec![],
         moved: vec![],
@@ -1411,6 +1434,9 @@ async fn plan(
     .fetch_all(&mut *conn)
     .await?;
     let mut tasks = rows(&candidates)?;
+    if let Some(only) = only {
+        tasks.retain(|task| only.contains(&task.id));
+    }
     if !fixed.is_empty() {
         let wanted = |task: &Stored| fixed.iter().find(|(id, _)| *id == task.id).map(|f| f.1);
         tasks.retain(|task| wanted(task).is_some());
@@ -1452,11 +1478,17 @@ fn pin(days: &mut [OpenDay], at: NaiveDateTime, minutes: TimeDelta) -> bool {
 }
 
 /// Takes the first free gap of `minutes` across `days` and marks it busy.
+/// Days run earliest first, so a task due in the range lands on or before
+/// its due date whenever there is room, and an overdue one comes first.
 fn place(days: &mut [OpenDay], minutes: TimeDelta) -> Result<NaiveDateTime, Unplaced> {
+    if days.is_empty() {
+        return Err(Unplaced::NoWorkDays);
+    }
     let found = days
-        .iter_mut()
-        .find_map(|d| free_slot(d.cursor, d.end, &d.busy, minutes).map(|slot| (d, slot)));
-    let Some((day, slot)) = found else {
+        .iter()
+        .enumerate()
+        .find_map(|(i, d)| free_slot(d.cursor, d.end, &d.busy, minutes).map(|slot| (i, slot)));
+    let Some((index, slot)) = found else {
         let fits = days.iter().any(|d| d.window >= minutes);
         return Err(if !fits {
             Unplaced::TooLong
@@ -1466,6 +1498,7 @@ fn place(days: &mut [OpenDay], minutes: TimeDelta) -> Result<NaiveDateTime, Unpl
             Unplaced::NoRoom
         });
     };
+    let day = &mut days[index];
     day.busy.push((slot, slot + minutes));
     day.cursor = slot + minutes + GAP;
     Ok(slot)
