@@ -593,7 +593,7 @@
           "scope": [
             "publish:notes"
           ],
-          "description": "Changes `display`, `password`, `expires_at`, `slug` or `domain_id` without taking a new snapshot. The old address redirects to the new one. 422 when the slug is taken."
+          "description": "Changes `display`, `password`, `expires_at`, `slug`, `domain_id` or `use_custom_css` without taking a new snapshot. Changing `use_custom_css` adds the caller's custom CSS as it is now, or removes it; the rest of the look stays. The old address redirects to the new one. 422 when the slug is taken."
         },
         {
           "verbs": [
@@ -603,7 +603,7 @@
           "scope": [
             "publish:notes"
           ],
-          "description": "Publishes or republishes the page as it is now. Takes `display` toggles, `password`, `expires_at`, `slug` and `domain_id`. Answers 409 with the check's items when links would go grey, unless `confirm` is true."
+          "description": "Publishes or republishes the page as it is now. Takes `display` toggles, `password`, `expires_at`, `slug`, `domain_id` and `use_custom_css`, which puts the caller's custom CSS on the page (off for a new publication; left out, the current setting stays). Answers 409 with the check's items when links would go grey, unless `confirm` is true."
         },
         {
           "verbs": [
@@ -2085,6 +2085,12 @@
           "type": "string",
           "required": false,
           "description": "A verified custom domain's id; an empty string is the main address"
+        },
+        {
+          "name": "use_custom_css",
+          "type": "boolean",
+          "required": false,
+          "description": "Whether the public page uses the publisher's custom CSS; off for a new publication"
         }
       ]
     },

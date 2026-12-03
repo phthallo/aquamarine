@@ -82,6 +82,7 @@ export function PublishButton(props: { store: Store; page: Page; register?: (ope
 }
 
 function PublishPanel(props: { store: Store; page: Page }) {
+  const store = useStore(props.store);
   const pageId = props.page.id;
   // A failed read is kept here: a resource that rejects would throw where
   // it is read and leave the panel blank.
@@ -109,6 +110,8 @@ function PublishPanel(props: { store: Store; page: Page }) {
   });
   const domainId = () => draft().domain_id ?? full()?.domain_id ?? "";
   const savedSlug = () => draft().slug ?? full()?.slug ?? "";
+  const hasCustomCss = () => String(store().preferences.custom_css ?? "").trim() !== "";
+  const useCustomCss = () => draft().use_custom_css ?? full()?.use_custom_css ?? false;
   const [busy, setBusy] = createSignal(false);
 
   async function saveSlug() {
@@ -220,6 +223,15 @@ function PublishPanel(props: { store: Store; page: Page }) {
             </button>
           )}</For>
         </div>
+        <Show when={hasCustomCss()}>
+          <label class="check publish-css">
+            <input type="checkbox" checked={useCustomCss()} onChange={async (e) => {
+              const box = e.currentTarget;
+              if (!(await change({ use_custom_css: box.checked }))) box.checked = useCustomCss();
+            }} />
+            Use my custom CSS
+          </label>
+        </Show>
       </fieldset>
 
       <fieldset class="publish-access">

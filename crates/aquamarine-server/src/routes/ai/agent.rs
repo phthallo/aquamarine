@@ -298,11 +298,18 @@ async fn drive(
         None => None,
     }
     .ok_or_else(|| Stop::Provider("The AI provider for this request was removed.".into()))?;
+    let member: Option<Value> = sqlx::query_scalar(
+        "SELECT preferences FROM memberships WHERE account_id = $1 AND user_id = $2",
+    )
+    .bind(run.account_id)
+    .bind(run.user_id)
+    .fetch_optional(&mut *conn)
+    .await?;
     let author = Author {
         pool: pool.clone(),
         id: run.user_id,
         name: user_name.clone(),
-        preferences: account.preferences.clone(),
+        preferences: preferences::merge(&account.preferences, &member.unwrap_or(Value::Null)),
     };
     let light = light(&run.context);
     let previous = previous_run(&mut conn, run).await?;

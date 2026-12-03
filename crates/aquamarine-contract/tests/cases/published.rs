@@ -246,11 +246,11 @@ fn shown(env: &Env) -> Outcome {
     } });
     ws.patch("/me", look)?.status(200)?;
     let display = json!({ "author": true, "edited": true, "published": true, "counts": true, "properties": true });
-    let (_, slug) = publish(
+    let (id, slug) = publish(
         &ws,
         "Beans <&> \"q\"",
         &body(),
-        json!({ "display": display, "confirm": true }),
+        json!({ "display": display, "confirm": true, "use_custom_css": true }),
     )?;
     let mut visitor = Visitor::new(env);
     let resp = visitor.get(&format!("/p/{slug}"))?;
@@ -313,6 +313,8 @@ fn shown(env: &Env) -> Outcome {
     let resp = visitor.get(&format!("/p/{plain}"))?;
     page(&resp)?;
     page_policy(&resp)?;
+    // Custom CSS goes only on pages published with `use_custom_css`.
+    lacks(&resp, "color: red")?;
     for absent in [
         "published-meta",
         "published-toc",
@@ -329,6 +331,25 @@ fn shown(env: &Env) -> Outcome {
     has(
         &resp,
         "<head><title>Untitled</title>\n<meta name=\"description\" content=\"Just this\">",
+    )?;
+
+    // Changing the option on a live page adds or removes the CSS without
+    // republishing.
+    let publication = format!("/pages/{id}/publication");
+    let off = ws.made("PATCH", &publication, json!({ "use_custom_css": false }))?;
+    if off["use_custom_css"] != json!(false) {
+        return Err(format!("use_custom_css after turning it off: {off}"));
+    }
+    let resp = visitor.get(&format!("/p/{slug}"))?;
+    lacks(&resp, "color: red")?;
+    has(&resp, r#"data-theme="dark" data-accent="rose""#)?;
+    let on = ws.made("PATCH", &publication, json!({ "use_custom_css": true }))?;
+    if on["use_custom_css"] != json!(true) {
+        return Err(format!("use_custom_css after turning it on: {on}"));
+    }
+    has(
+        &visitor.get(&format!("/p/{slug}"))?,
+        "p { color: red }<\\/style><b>x</style>",
     )
 }
 

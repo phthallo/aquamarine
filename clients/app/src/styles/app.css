@@ -1665,6 +1665,8 @@ span.ai-due { cursor: default; line-height: 22px; }
 .publish-pills button:hover { color: var(--ink); border-color: var(--line-strong); }
 .publish-pills button[aria-pressed="true"] { padding-left: 8px; color: var(--ink); background: var(--accent-soft); border-color: transparent; }
 .publish-pills button[aria-pressed="true"] svg { color: var(--accent-text); }
+.publish-css { margin-top: 8px; font-size: 12px; color: var(--ink-2); cursor: pointer; }
+.publish-css input { width: 14px; height: 14px; }
 
 .publish-access { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 8px 10px; }
 .publish-access > label { font-size: 12px; color: var(--ink-2); }

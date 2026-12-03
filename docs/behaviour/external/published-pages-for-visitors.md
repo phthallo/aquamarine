@@ -53,7 +53,7 @@ For a page without a password, the page is shown at once. For one with a passwor
 **What the page shows.**
 - The title; then, if the author left them on, who first published it, when it was last edited, and when it was published.
 - The properties (frontmatter), off unless the author turned them on. When shown, links in them are checked like links in the body, and aliased titles do not leak.
-- The body, in the author's theme tokens and custom CSS as they were at publish time.
+- The body, in the author's theme tokens as they were at publish time, and the author's custom CSS when they chose "Use my custom CSS".
 - "Contents", listing headings of levels 1 to 3, when the author left it on and there are headings.
 - The footer counts and the badge, if on.
 
@@ -126,7 +126,7 @@ A password page is not indexed; neither is a page with an expiry. Search and sha
 
 **Notifications and webhooks.** None for visits.
 
-**Preferences.** The author's theme, accent, font and custom CSS are copied into the page when published. The visitor's own theme choice does not apply, except the badge being hidden.
+**Preferences.** The author's theme, accent and font are copied into the page when published, and their custom CSS when they chose "Use my custom CSS". The visitor's own theme choice does not apply, except the badge being hidden.
 
 ## Edge cases
 

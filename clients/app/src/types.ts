@@ -169,6 +169,7 @@ export interface Publication extends PagePublication {
   expires_at: string | null;
   password: boolean;
   domain_id: string | null;
+  use_custom_css: boolean;
 }
 
 // One link the pre-publish check found. `blocking` ones go grey for
@@ -188,6 +189,7 @@ export interface PublicationSettings {
   expires_at?: string;
   slug?: string;
   domain_id?: string;
+  use_custom_css?: boolean;
 }
 
 export interface PublishingDomain {

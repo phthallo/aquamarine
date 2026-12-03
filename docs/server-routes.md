@@ -290,6 +290,10 @@ handles the sealed publish and check paths. It runs the domain check schedule
 as an in-process task, so a restart drops it until the next manual check.
 The suite cannot make DNS records, so it never sees a domain verify by
 lookup: `pages/publishing-domain-moves` marks one verified in the database.
+PUT and PATCH take `use_custom_css` (false for a new publication, kept when
+left out). The snapshot's `look.css` is the publishing member's custom CSS
+only while it is on, and a PATCH that changes it rewrites only `look.css`.
+`published/page` covers it.
 
 - [x] GET /api/v1/pages/:page_id/publication
 - [x] PUT /api/v1/pages/:page_id/publication
