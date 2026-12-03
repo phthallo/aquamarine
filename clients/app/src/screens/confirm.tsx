@@ -1,6 +1,5 @@
 import { Show } from "solid-js";
-import { render } from "solid-js/web";
-import { Dialog, DialogContent, DialogTitle, DialogDescription } from "~/ui/dialog";
+import { Dialog, DialogContent, DialogTitle, DialogDescription, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 
 export interface ConfirmOptions {
@@ -41,31 +40,25 @@ export function unsavedGuard(close: () => void) {
 // Asks before something that cannot be undone. Resolves true when the
 // action was chosen, false when the dialog was dismissed.
 export function confirm(title: string, options: ConfirmOptions = {}): Promise<boolean> {
-  return new Promise((resolve) => {
-    const dispose = render(() => {
-      const close = (answer: boolean) => {
-        queueMicrotask(dispose);
-        resolve(answer);
-      };
-      let action: HTMLButtonElement | undefined;
-      let cancel: HTMLButtonElement | undefined;
-      // Enter must not confirm something that cannot be undone.
-      const focus = (e: Event) => {
-        e.preventDefault();
-        (options.danger ? cancel : action)?.focus();
-      };
-      return (
-        <Dialog open onOpenChange={(next) => { if (!next) close(false); }}>
-          <DialogContent class="confirm" closeButton={false} onOpenAutoFocus={focus}>
-            <DialogTitle>{title}</DialogTitle>
-            <Show when={options.body}><DialogDescription>{options.body}</DialogDescription></Show>
-            <div class="form-actions">
-              <Button ref={action} variant={options.danger ? "destructive" : "default"} onClick={() => close(true)}>{options.action || "OK"}</Button>
-              <Button ref={cancel} variant="outline" onClick={() => close(false)}>Cancel</Button>
-            </div>
-          </DialogContent>
-        </Dialog>
-      );
-    }, document.createElement("div"));
+  return openDialog<boolean>((close) => {
+    let action: HTMLButtonElement | undefined;
+    let cancel: HTMLButtonElement | undefined;
+    // Enter must not confirm something that cannot be undone.
+    const focus = (e: Event) => {
+      e.preventDefault();
+      (options.danger ? cancel : action)?.focus();
+    };
+    return (
+      <Dialog open onOpenChange={(next) => { if (!next) close(false); }}>
+        <DialogContent class="confirm" closeButton={false} onOpenAutoFocus={focus}>
+          <DialogTitle>{title}</DialogTitle>
+          <Show when={options.body}><DialogDescription>{options.body}</DialogDescription></Show>
+          <div class="form-actions">
+            <Button ref={action} variant={options.danger ? "destructive" : "default"} onClick={() => close(true)}>{options.action || "OK"}</Button>
+            <Button ref={cancel} variant="outline" onClick={() => close(false)}>Cancel</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    );
   });
 }

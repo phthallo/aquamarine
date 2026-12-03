@@ -1,10 +1,9 @@
 import { createSignal, createMemo, createEffect, onCleanup, For, Show } from "solid-js";
-import { render } from "solid-js/web";
 import { mountScreen, useNow, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { Routine, RoutineAttrs, RoutineStep, RoutineStepAttrs } from "../types";
-import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
+import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { Progress } from "~/ui/progress";
 import { ChevronDown, ChevronUp, FileText, Plus, X } from "lucide-solid";
@@ -97,23 +96,17 @@ export function routinesScreen(store: Store, nav: Nav): Screen {
 // Makes a routine, or edits the one with `id`: name, icon, colour, days, cues
 // and the steps. Resolves once the dialog closes.
 export function routineEditor(store: Store, id: string | null = null): Promise<void> {
-  return new Promise((resolve) => {
-    const dispose = render(() => {
-      const close = () => {
-        queueMicrotask(dispose);
-        resolve();
-      };
-      const guard = unsavedGuard(close);
-      return (
-        <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
-          <DialogContent class="routine-editor max-w-2xl" onInput={guard.touched} onChange={guard.touched}>
-            <Show when={!id || store.routines.has(id)} fallback={<p class="muted">This routine was deleted.</p>}>
-              <RoutineEditor store={store} routine={id ? store.routines.get(id) : undefined} onClose={close} />
-            </Show>
-          </DialogContent>
-        </Dialog>
-      );
-    }, document.createElement("div"));
+  return openDialog((close) => {
+    const guard = unsavedGuard(close);
+    return (
+      <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
+        <DialogContent class="routine-editor max-w-2xl" onInput={guard.touched} onChange={guard.touched}>
+          <Show when={!id || store.routines.has(id)} fallback={<p class="muted">This routine was deleted.</p>}>
+            <RoutineEditor store={store} routine={id ? store.routines.get(id) : undefined} onClose={close} />
+          </Show>
+        </DialogContent>
+      </Dialog>
+    );
   });
 }
 

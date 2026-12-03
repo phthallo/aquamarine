@@ -1,5 +1,6 @@
 import type { Component, JSX, ValidComponent } from "solid-js"
 import { Show, splitProps } from "solid-js"
+import { render } from "solid-js/web"
 
 import * as DialogPrimitive from "@kobalte/core/dialog"
 import type { PolymorphicProps } from "@kobalte/core/polymorphic"
@@ -141,9 +142,24 @@ const DialogDescription = <T extends ValidComponent = "p">(
   )
 }
 
+// Mounts a dialog outside any screen and resolves with the value passed to
+// close, which also unmounts it. Only the first close counts.
+function openDialog<T = void>(view: (close: (value: T) => void) => JSX.Element): Promise<T> {
+  return new Promise((resolve) => {
+    let done = false
+    const dispose = render(() => view((value) => {
+      if (done) return
+      done = true
+      queueMicrotask(dispose)
+      resolve(value)
+    }), document.createElement("div"))
+  })
+}
+
 export {
   Dialog,
   DialogContent,
   DialogTitle,
-  DialogDescription
+  DialogDescription,
+  openDialog
 }

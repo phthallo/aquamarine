@@ -1,9 +1,9 @@
 import { createEffect, createSignal, onCleanup, For, Show } from "solid-js";
-import { Dynamic, render } from "solid-js/web";
+import { Dynamic } from "solid-js/web";
 import { useStore } from "../solid";
 import { isLocal, type Store } from "../store";
 import type { Parsed, Task } from "../types";
-import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
+import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button, buttonVariants } from "~/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { attempt, finishTask } from "../notify";
@@ -39,23 +39,17 @@ export interface TaskEditorOptions {
 // where the click was). Resolves true once the task was saved, completed or
 // deleted, null when the sheet was dismissed.
 export function taskEditor(store: Store, { id = null, patch = {}, parseTitle = true, onCreated }: TaskEditorOptions = {}): Promise<true | null> {
-  return new Promise((resolve) => {
-    const dispose = render(() => {
-      const close = (result: true | null) => {
-        queueMicrotask(dispose);
-        resolve(result);
-      };
-      const guard = unsavedGuard(() => close(null));
-      return (
-        <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
-          <DialogContent class="task-editor sheet overflow-visible" onInput={guard.touched} onChange={guard.touched}>
-            <Show when={!id || store.tasks.has(id)} fallback={<p class="muted">This task was deleted.</p>}>
-              <TaskEditor store={store} id={id} patch={patch} parseTitle={parseTitle} onCreated={onCreated} onClose={close} />
-            </Show>
-          </DialogContent>
-        </Dialog>
-      );
-    }, document.createElement("div"));
+  return openDialog<true | null>((close) => {
+    const guard = unsavedGuard(() => close(null));
+    return (
+      <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
+        <DialogContent class="task-editor sheet overflow-visible" onInput={guard.touched} onChange={guard.touched}>
+          <Show when={!id || store.tasks.has(id)} fallback={<p class="muted">This task was deleted.</p>}>
+            <TaskEditor store={store} id={id} patch={patch} parseTitle={parseTitle} onCreated={onCreated} onClose={close} />
+          </Show>
+        </DialogContent>
+      </Dialog>
+    );
   });
 }
 

@@ -1,8 +1,7 @@
 import { createSignal, For, Show } from "solid-js";
-import { render } from "solid-js/web";
 import type { Store } from "../store";
 import type { Autoplan, AutoplanPlacement, AutoplanUnplaced } from "../types";
-import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
+import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { fmtMinutes, fmtTime } from "../format";
 import { attempt, note } from "../notify";
@@ -96,56 +95,53 @@ export function LeftForLater(props: { unplaced: AutoplanUnplaced[] }) {
 export async function autoplanSheet(store: Store, from?: string, to?: string, taskIds?: string[]) {
   const plan = await previewPlan(store, from, to, taskIds);
   if (!plan) return;
-  await new Promise<void>((resolve) => {
-    const dispose = render(() => {
-      const [dropped, setDropped] = createSignal<ReadonlySet<string>>(new Set());
-      const [busy, setBusy] = createSignal(false);
-      const kept = () => plan.placements.filter((p) => !dropped().has(p.id));
-      const toggle = (id: string) => {
-        const next = new Set(dropped());
-        if (!next.delete(id)) next.add(id);
-        setDropped(next);
-      };
-      const close = () => { queueMicrotask(dispose); resolve(); };
-      // Nothing fits only because the work hours of the range are over.
-      const over = !plan.placements.length && plan.unplaced.length > 0 && plan.unplaced.every((u) => u.reason === "hours_over");
-      const planNext = () => { close(); void autoplanSheet(store, nextDay(plan.to), nextDay(plan.to), taskIds); };
-      const add = async () => {
-        setBusy(true);
-        const ok = await applyPlan(store, plan.from, plan.to, kept());
-        setBusy(false);
-        if (ok) close();
-      };
-      const tz = store.pref("timezone") || undefined;
-      const time = (p: AutoplanPlacement) => `${fmtTime(p.scheduled_at, store.timeFormat, tz)} – ${fmtTime(placementEnd(p), store.timeFormat, tz)}`;
-      return (
-        <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
-          <DialogContent class="autoplan-sheet">
-            <DialogTitle>Autoplan</DialogTitle>
-            <Show when={plan.placements.length} fallback={<p class="muted">{plan.past ? PAST : over ? "Today's work hours are over." : "No task fits the free time."}</p>}>
-              <ul class="plan-list">
-                <For each={plan.placements}>{(p) => (
-                  <li>
-                    <label classList={{ dropped: dropped().has(p.id) }}>
-                      <input type="checkbox" checked={!dropped().has(p.id)} onChange={() => toggle(p.id)} />
-                      <span class="t">{time(p)}</span>
-                      <span class="n">{p.title || "Untitled"}</span>
-                    </label>
-                  </li>
-                )}</For>
-              </ul>
+  await openDialog((close) => {
+    const [dropped, setDropped] = createSignal<ReadonlySet<string>>(new Set());
+    const [busy, setBusy] = createSignal(false);
+    const kept = () => plan.placements.filter((p) => !dropped().has(p.id));
+    const toggle = (id: string) => {
+      const next = new Set(dropped());
+      if (!next.delete(id)) next.add(id);
+      setDropped(next);
+    };
+    // Nothing fits only because the work hours of the range are over.
+    const over = !plan.placements.length && plan.unplaced.length > 0 && plan.unplaced.every((u) => u.reason === "hours_over");
+    const planNext = () => { close(); void autoplanSheet(store, nextDay(plan.to), nextDay(plan.to), taskIds); };
+    const add = async () => {
+      setBusy(true);
+      const ok = await applyPlan(store, plan.from, plan.to, kept());
+      setBusy(false);
+      if (ok) close();
+    };
+    const tz = store.pref("timezone") || undefined;
+    const time = (p: AutoplanPlacement) => `${fmtTime(p.scheduled_at, store.timeFormat, tz)} – ${fmtTime(placementEnd(p), store.timeFormat, tz)}`;
+    return (
+      <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
+        <DialogContent class="autoplan-sheet">
+          <DialogTitle>Autoplan</DialogTitle>
+          <Show when={plan.placements.length} fallback={<p class="muted">{plan.past ? PAST : over ? "Today's work hours are over." : "No task fits the free time."}</p>}>
+            <ul class="plan-list">
+              <For each={plan.placements}>{(p) => (
+                <li>
+                  <label classList={{ dropped: dropped().has(p.id) }}>
+                    <input type="checkbox" checked={!dropped().has(p.id)} onChange={() => toggle(p.id)} />
+                    <span class="t">{time(p)}</span>
+                    <span class="n">{p.title || "Untitled"}</span>
+                  </label>
+                </li>
+              )}</For>
+            </ul>
+          </Show>
+          <Show when={!over}><LeftForLater unplaced={plan.unplaced} /></Show>
+          <div class="form-actions">
+            <Show when={plan.placements.length || plan.past}>
+              <Button disabled={busy() || !kept().length} onClick={add}>{addLabel(kept().length)}</Button>
             </Show>
-            <Show when={!over}><LeftForLater unplaced={plan.unplaced} /></Show>
-            <div class="form-actions">
-              <Show when={plan.placements.length || plan.past}>
-                <Button disabled={busy() || !kept().length} onClick={add}>{addLabel(kept().length)}</Button>
-              </Show>
-              <Show when={over}><Button onClick={planNext}>Plan tomorrow</Button></Show>
-              <Button variant="outline" onClick={close}>{plan.placements.length || plan.past ? "Cancel" : "Close"}</Button>
-            </div>
-          </DialogContent>
-        </Dialog>
-      );
-    }, document.createElement("div"));
+            <Show when={over}><Button onClick={planNext}>Plan tomorrow</Button></Show>
+            <Button variant="outline" onClick={() => close()}>{plan.placements.length || plan.past ? "Cancel" : "Close"}</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    );
   });
 }

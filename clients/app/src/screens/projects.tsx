@@ -1,9 +1,8 @@
 import { createMemo, createSignal, onCleanup, For, Show } from "solid-js";
-import { render } from "solid-js/web";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Project } from "../types";
-import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
+import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { ColorSwatches, Field, PageLinkField, knownTags, linkedPage } from "./shared_fields";
@@ -129,23 +128,17 @@ export function ProjectBar(props: { store: Store; filter: TaskFilter; onFilter: 
 // or deletes it; without an id, makes a new one. Resolves with the project's
 // id once saved, or null.
 export function projectEditor(store: Store, id?: string): Promise<string | null> {
-  return new Promise((resolve) => {
-    const dispose = render(() => {
-      const close = (saved: string | null) => {
-        queueMicrotask(dispose);
-        resolve(saved);
-      };
-      const guard = unsavedGuard(() => close(null));
-      return (
-        <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
-          <DialogContent class="project-editor" onInput={guard.touched} onChange={guard.touched}>
-            <Show when={!id || store.projects.get(id)} fallback={<p class="muted">This project was deleted.</p>}>
-              <ProjectEditor store={store} project={id ? store.projects.get(id) : undefined} onClose={close} />
-            </Show>
-          </DialogContent>
-        </Dialog>
-      );
-    }, document.createElement("div"));
+  return openDialog<string | null>((close) => {
+    const guard = unsavedGuard(() => close(null));
+    return (
+      <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
+        <DialogContent class="project-editor" onInput={guard.touched} onChange={guard.touched}>
+          <Show when={!id || store.projects.get(id)} fallback={<p class="muted">This project was deleted.</p>}>
+            <ProjectEditor store={store} project={id ? store.projects.get(id) : undefined} onClose={close} />
+          </Show>
+        </DialogContent>
+      </Dialog>
+    );
   });
 }
 
@@ -229,15 +222,15 @@ function ArchivedRow(props: { store: Store; project: Project }) {
 }
 
 function archivedProjects(store: Store) {
-  const dispose = render(() => {
+  void openDialog((close) => {
     const live = useStore(store);
     return (
-      <Dialog open onOpenChange={(next) => { if (!next) queueMicrotask(dispose); }}>
+      <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
         <DialogContent class="project-editor">
           <DialogTitle>Archived projects</DialogTitle>
           <For each={live().archivedProjects} fallback={<p class="muted">Nothing archived.</p>}>{(p) => <ArchivedRow store={store} project={p} />}</For>
         </DialogContent>
       </Dialog>
     );
-  }, document.createElement("div"));
+  });
 }
