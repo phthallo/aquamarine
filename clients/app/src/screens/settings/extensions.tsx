@@ -3,11 +3,10 @@ import { BadgeCheck } from "lucide-solid";
 import { Button } from "~/ui/button";
 import { useStore } from "../../solid";
 import type { Store } from "../../store";
-import { Row } from "./row";
+import { MoreMenu, Row } from "./row";
 import { attempt, note } from "../../notify";
 import { confirm } from "../confirm";
 import { hostFor, type ExtensionState } from "../../extensions/host";
-import { CollectionEncryption } from "./collection_encryption";
 import type { IndexEntry } from "../../extensions/manifest";
 
 // Scopes that reach beyond the family name suggests.
@@ -48,7 +47,6 @@ export function Extensions(props: { store: Store; focus?: string }) {
   });
   const available = () => (index() || []).filter((entry) => !states().some((s) => s.id === entry.id));
   const updateFor = (id: string) => host()?.updates(index() || []).find((entry) => entry.id === id);
-  const [indexUrl, setIndexUrl] = createSignal<string | null>(null);
   let revealed = false;
 
   async function enable(state: ExtensionState) {
@@ -71,58 +69,75 @@ export function Extensions(props: { store: Store; focus?: string }) {
   async function uninstall(state: ExtensionState) {
     if (await confirm(`Uninstall ${state.manifest.name}?`, { body: "Its token is revoked and its settings on this device are removed.", action: "Uninstall", danger: true })) await attempt(() => host()!.uninstall(state.id));
   }
-  async function saveIndex(e: Event) {
-    e.preventDefault();
-    await attempt(() => host()!.setIndexUrl(indexUrl() ?? ""));
-    setIndexUrl(null);
-    refetch();
-  }
+  const hint = (state: ExtensionState) => [state.manifest.description, state.manifest.scopes.length ? state.manifest.scopes.map(scopeLabel).join(", ") : "No data access", state.source === "folder" ? "From the extensions folder" : null, state.error].filter(Boolean).join(" · ");
 
   return (
-    <div class="group" id="extensions">
-      <h2>Extensions</h2>
-      <For each={states()} fallback={<div class="row empty">No extensions installed</div>}>{(state) => (
-        <Row
-          ref={(el) => { if (!revealed && state.id === props.focus) { revealed = true; reveal(el); } }}
-          label={<>{state.manifest.name} {state.manifest.version}<Show when={state.official}> <Verified /></Show></>}
-          hint={[state.manifest.description, state.manifest.scopes.length ? state.manifest.scopes.map(scopeLabel).join(", ") : "No data access", state.source === "folder" ? "From the extensions folder" : null, state.error].filter(Boolean).join(" · ")}
-        >
-          <div class="row">
-            <Show when={updateFor(state.id)}>{(entry) => <Button size="sm" onClick={() => update(entry())}>Update to {entry().version}</Button>}</Show>
-            <Show when={state.enabled && host()!.missingScopes(state.id).length}><Button size="sm" onClick={() => allowNewScopes(state.id, state.manifest.name)}>Allow access</Button></Show>
-            <Show when={state.enabled} fallback={<Button size="sm" onClick={() => enable(state)}>Enable</Button>}>
-              <Button size="sm" variant="outline" onClick={() => attempt(() => host()!.disable(state.id))}>Disable</Button>
-            </Show>
-            <Show when={state.source === "index"}><Button size="sm" variant="outline" onClick={() => uninstall(state)}>Uninstall</Button></Show>
-          </div>
-        </Row>
-      )}</For>
-      <For each={host()?.folderErrors() || []}>{(message) => <Row label="Folder skipped" hint={message} />}</For>
-      <Show when={props.store.signedIn}><CollectionEncryption store={props.store} states={states()} /></Show>
-      <Row label="Community index" hint={index.loading ? "Loading" : `${available().length} available at ${host()?.indexUrl || ""}`} block>
-        <Show when={indexUrl() == null} fallback={
-          <form class="row" onSubmit={saveIndex}>
-            <input type="url" aria-label="Index URL, empty for the server's own" placeholder="https://…/index.json" value={indexUrl()!} onInput={(e) => setIndexUrl(e.currentTarget.value)} />
-            <Button size="sm" type="submit">Save</Button>
-            <Button size="sm" variant="outline" type="button" onClick={() => setIndexUrl(null)}>Cancel</Button>
-          </form>
-        }>
-          <div class="ext-index">
-            <For each={available()}>{(entry) => (
-              <div class="row ext-entry">
-                <div><strong>{entry.name}</strong><Show when={host()?.indexIsOfficial}> <Verified /></Show><div class="hint">{[entry.description, entry.author && `by ${entry.author}`].filter(Boolean).join(" · ")}</div></div>
-                <Button size="sm" variant="outline" onClick={() => attempt(() => host()!.install(entry))}>Install</Button>
-              </div>
-            )}</For>
+    <>
+      <div class="group" id="extensions">
+        <h2>Installed</h2>
+        <For each={states()} fallback={<div class="row empty">No extensions installed</div>}>{(state) => (
+          <Row
+            ref={(el) => { if (!revealed && state.id === props.focus) { revealed = true; reveal(el); } }}
+            label={<>{state.manifest.name} <span class="muted">{state.manifest.version}</span><Show when={state.official}> <Verified /></Show></>}
+            hint={hint(state)}
+          >
             <div class="row">
-              <Button size="sm" variant="outline" onClick={() => refetch()}>Refresh</Button>
-              <Button size="sm" variant="outline" onClick={() => setIndexUrl(props.store.read("ext_index_url") || "")}>Change index</Button>
-              <Show when={host()?.folder}><Button size="sm" variant="outline" onClick={() => attempt(() => host()!.rescan())}>Rescan folder</Button></Show>
+              <Show when={updateFor(state.id)}>{(entry) => <Button size="sm" onClick={() => update(entry())}>Update to {entry().version}</Button>}</Show>
+              <Show when={state.enabled && host()!.missingScopes(state.id).length}><Button size="sm" onClick={() => allowNewScopes(state.id, state.manifest.name)}>Allow access</Button></Show>
+              <input type="checkbox" role="switch" aria-label={`${state.manifest.name} enabled`} checked={state.enabled}
+                onChange={(e) => { const input = e.currentTarget; input.checked = state.enabled; if (state.enabled) attempt(() => host()!.disable(state.id)); else enable(state); }} />
+              <Show when={state.source === "index"}>
+                <MoreMenu label={`${state.manifest.name} actions`} actions={[{ label: "Uninstall", run: () => uninstall(state) }]} />
+              </Show>
             </div>
-          </div>
+          </Row>
+        )}</For>
+        <For each={host()?.folderErrors() || []}>{(message) => <Row label="Folder skipped" hint={message} />}</For>
+      </div>
+      <div class="group">
+        <h2>Available</h2>
+        <Show when={!index.loading} fallback={<div class="row loading" role="status">Loading</div>}>
+          <For each={available()} fallback={<div class="row empty">Nothing else to install</div>}>{(entry) => (
+            <Row label={<>{entry.name}<Show when={host()?.indexIsOfficial}> <Verified /></Show></>} hint={[entry.description, entry.author && `by ${entry.author}`].filter(Boolean).join(" · ")}>
+              <Button size="sm" variant="outline" onClick={() => attempt(() => host()!.install(entry))}>Install</Button>
+            </Row>
+          )}</For>
         </Show>
-      </Row>
-      <Show when={host()?.folder}>{(folder) => <Row label="Extensions folder"><span class="muted">{folder()}</span></Row>}</Show>
-    </div>
+        <div class="row add"><Button size="sm" variant="ghost" onClick={() => refetch()}>Refresh</Button></div>
+      </div>
+    </>
+  );
+}
+
+// Where extensions come from: the index URL and the local folder. On the
+// Developer tab.
+export function ExtensionSources(props: { store: Store }) {
+  const store = useStore(props.store);
+  const host = () => (store(), hostFor(props.store));
+  const [indexUrl, setIndexUrl] = createSignal<string | null>(null);
+  async function saveIndex(e: Event) {
+    e.preventDefault();
+    if (await attempt(() => host()!.setIndexUrl(indexUrl() ?? ""))) setIndexUrl(null);
+  }
+  return (
+    <Show when={host()}>
+      <div class="group">
+        <h2>Extension sources</h2>
+        <Row label="Index" hint={indexUrl() == null ? host()!.indexUrl : "Leave it empty for the server's own."}>
+          <Show when={indexUrl() != null} fallback={<Button size="sm" variant="outline" onClick={() => setIndexUrl(props.store.read("ext_index_url") || "")}>Change</Button>}>
+            <form class="row" onSubmit={saveIndex}>
+              <input type="url" aria-label="Index URL" placeholder="https://…/index.json" value={indexUrl()!} onInput={(e) => setIndexUrl(e.currentTarget.value)} />
+              <Button size="sm" type="submit">Save</Button>
+              <Button size="sm" variant="outline" type="button" onClick={() => setIndexUrl(null)}>Cancel</Button>
+            </form>
+          </Show>
+        </Row>
+        <Show when={host()!.folder}>{(folder) => (
+          <Row label="Folder" hint={folder()}>
+            <Button size="sm" variant="outline" onClick={() => attempt(() => host()!.rescan())}>Rescan</Button>
+          </Row>
+        )}</Show>
+      </div>
+    </Show>
   );
 }

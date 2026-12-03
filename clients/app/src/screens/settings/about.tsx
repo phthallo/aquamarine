@@ -69,12 +69,16 @@ function FailureLine(props: { failure: Failure }) {
   );
 }
 
+// Versions, and the state of sync with the server.
 export function About(props: { store: Store }) {
   const store = useStore(props.store);
   const server = serverVersion;
-  const [failures, setFailures] = createSignal(recentFailures());
   onMount(() => checkServerVersion(props.store, true));
-  onCleanup(onFailures(() => setFailures(recentFailures())));
+  const status = () => {
+    const s = store();
+    const state = s.offline ? "Offline" : s.syncing ? "Syncing" : `Synced ${s.syncedAt ? fmtRelative(s.syncedAt.toISOString()) : "never"}`;
+    return s.pending ? `${state}, ${s.pending} waiting to send` : state;
+  };
   return (
     <>
       <div class="group about">
@@ -91,25 +95,36 @@ export function About(props: { store: Store }) {
           <Row label="The server is newer than this app" />
         </Show>
       </div>
-      <div class="group about">
-        <h2>Diagnostics</h2>
-        <Row label="Connection"><span class="muted">{store().offline ? "Offline" : store().syncing ? "Online, syncing" : "Online"}</span></Row>
-        <Row label="Last sync"><span class="muted">{store().syncedAt ? fmtRelative(store().syncedAt!.toISOString()) : "never"}</span></Row>
-        <Row label="Waiting to send"><span class="muted">{store().pending}</span></Row>
-        <Row label="Copy diagnostics" hint="Versions, workspace id, connection and recent failures. No tokens, emails or note text.">
-          <Button size="sm" variant="outline" onClick={() => copyDiagnostics(props.store, server())}>Copy</Button>
+      <div class="group">
+        <h2>Sync</h2>
+        <Row label={store().server} hint={store().error || status()}>
+          <Button size="sm" variant="outline" onClick={() => props.store.refresh()} disabled={store().syncing}>{store().syncing ? "Syncing" : "Sync now"}</Button>
         </Row>
-        <Row label="Recent failures" hint={failures().length ? null : "None since this window opened"}>
-          <Show when={failures().length}>
-            <Button size="sm" variant="outline" onClick={clearFailures}>Clear</Button>
-          </Show>
-        </Row>
-        <Show when={failures().length}>
-          <ol class="failure-log">
-            <For each={[...failures()].reverse()}>{(f) => <FailureLine failure={f} />}</For>
-          </ol>
-        </Show>
       </div>
     </>
+  );
+}
+
+// What to send with a bug report, on the Developer tab.
+export function Diagnostics(props: { store: Store }) {
+  const [failures, setFailures] = createSignal(recentFailures());
+  onCleanup(onFailures(() => setFailures(recentFailures())));
+  return (
+    <div class="group about">
+      <h2>Diagnostics</h2>
+      <Row label="Copy diagnostics" hint="Versions, workspace id, connection and recent failures. No tokens, emails or note text.">
+        <Button size="sm" variant="outline" onClick={() => copyDiagnostics(props.store, serverVersion() ?? undefined)}>Copy</Button>
+      </Row>
+      <Row label="Recent failures" hint={failures().length ? null : "None since this window opened"}>
+        <Show when={failures().length}>
+          <Button size="sm" variant="outline" onClick={clearFailures}>Clear</Button>
+        </Show>
+      </Row>
+      <Show when={failures().length}>
+        <ol class="failure-log">
+          <For each={[...failures()].reverse()}>{(f) => <FailureLine failure={f} />}</For>
+        </ol>
+      </Show>
+    </div>
   );
 }

@@ -159,7 +159,7 @@ pub(crate) async fn callback(
 /// it, else the app.
 fn back_to_app(account: Uuid, web: bool) -> String {
     if web {
-        web_app_path(account, "settings/ai")
+        web_app_path(account, "settings/models-and-tools")
     } else {
         app_path(account)
     }

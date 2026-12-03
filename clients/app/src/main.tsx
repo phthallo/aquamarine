@@ -25,7 +25,7 @@ store.subscribe(() => store.vault.schedule());
 store.addEventListener("refused", (e) => note((e as CustomEvent<string>).detail, "error"));
 // Refused for want of an encryption key: point at where the device is approved.
 store.addEventListener("refused-locked", (e) =>
-  note((e as CustomEvent<string>).detail, "error", { label: "Open settings", run: () => { window.location.hash = "#/settings/account"; } }));
+  note((e as CustomEvent<string>).detail, "error", { label: "Open settings", run: () => { window.location.hash = "#/settings/encryption"; } }));
 // Extensions start once the store is signed in to a workspace.
 const extensions = new ExtensionHost(store, { fs: localFs() });
 if (store.signedIn && store.hasWorkspace) extensions.load();

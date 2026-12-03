@@ -1,6 +1,6 @@
 //! `POST /ask` (`Api::V1::AsksController` and `NoteQuery`): answers a
 //! question from the workspace's notes with the model and key chosen in
-//! Settings > Ask. Notes are picked by a plain full-text search.
+//! Settings > Models and tools. Notes are picked by a plain full-text search.
 use std::time::Duration;
 
 use axum::extract::State;
@@ -227,7 +227,11 @@ fn ask(key: &str, body: &Value) -> Result<String, String> {
     };
     match status {
         200..=299 => {}
-        401 => return Err("The model key was rejected. Check it in Settings > Ask.".into()),
+        401 => {
+            return Err(
+                "The model key was rejected. Check it in Settings > Models and tools.".into(),
+            );
+        }
         status => return Err(format!("The model returned an error ({status}).")),
     }
     let message: Value = serde_json::from_str(&text).map_err(|_| unreachable())?;
