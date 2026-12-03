@@ -41,6 +41,37 @@ fn capture(context: &Map<String, Value>) -> bool {
     context.get("capture").and_then(params::boolean) == Some(true)
 }
 
+/// A finished capture or "ask about this" run in a workspace whose notes are
+/// encrypted keeps no prompt or quote: that text is in a sealed note. It is
+/// cleared when the run ends, not when it is made, because the run reads
+/// both from its row. The transcript and reply stay, as the next message of
+/// the conversation and the client's polling read them.
+pub(crate) async fn forget_sealed_text(
+    conn: &mut PgConnection,
+    run: Uuid,
+) -> Result<(), sqlx::Error> {
+    let context: Option<Value> = sqlx::query_scalar("SELECT context FROM ai_runs WHERE id = $1")
+        .bind(run)
+        .fetch_optional(&mut *conn)
+        .await?;
+    let Some(Value::Object(context)) = context else {
+        return Ok(());
+    };
+    if !capture(&context) && !light(&context) {
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE ai_runs r SET prompt = '', context = r.context - 'selection' \
+         WHERE r.id = $1 AND r.status <> 'running' AND EXISTS (SELECT 1 FROM extension_installs i \
+         WHERE i.account_id = r.account_id AND i.extension_id = 'aquamarine' \
+         AND COALESCE(i.encrypted_collections -> 'pages', 'null'::jsonb) <> 'null'::jsonb)",
+    )
+    .bind(run)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
 /// Changes a capture run saves at once. The rest can't be undone, or lose
 /// something, so they wait for the user.
 fn saves_at_once(tool: &toolbox::Tool) -> bool {
@@ -173,14 +204,18 @@ pub(crate) async fn discarded(pool: &PgPool, args: &Value) {
     else {
         return;
     };
-    let failed = sqlx::query(
-        "UPDATE ai_runs SET status = 'failed', error = $2, updated_at = $3 \
-         WHERE id = $1 AND status = 'running'",
-    )
-    .bind(run)
-    .bind(BROKEN)
-    .bind(time::now())
-    .execute(pool)
+    let failed = async {
+        sqlx::query(
+            "UPDATE ai_runs SET status = 'failed', error = $2, updated_at = $3 \
+             WHERE id = $1 AND status = 'running'",
+        )
+        .bind(run)
+        .bind(BROKEN)
+        .bind(time::now())
+        .execute(pool)
+        .await?;
+        forget_sealed_text(&mut *pool.acquire().await?, run).await
+    }
     .await;
     if let Err(error) = failed {
         tracing::error!(%run, %error, "an interrupted AI run could not be failed");
@@ -249,7 +284,7 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     .bind(Value::Array(shown))
     .execute(&mut *conn)
     .await?;
-    Ok(())
+    forget_sealed_text(&mut conn, id).await
 }
 
 /// The turns of one run: its reply and the question it stopped on. The

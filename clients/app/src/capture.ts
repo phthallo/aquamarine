@@ -5,6 +5,7 @@ import { note } from "./notify";
 import { RUN_POLL_MS } from "./ai_session";
 import type { SweepItem } from "./sweep";
 import { recordDecision } from "./suggest_decisions";
+import { captureAiAgreed, notesSealed, providerEndpoint, saveCaptureAiHost, type AiEndpoint } from "./suggest_setting";
 
 // Loaded when the chat opens: it reaches the note editor's suggestion code,
 // which the store's other users don't need.
@@ -31,6 +32,9 @@ export interface CaptureMessage {
   leftOut: boolean;
   sent: Date;
   run: AiRun | null;
+  // Handled without the AI: it was off, offline, or not allowed to read
+  // an encrypted workspace's journal.
+  plain: boolean;
   // Tasks added without the AI.
   tasks: number;
   error: string | null;
@@ -53,7 +57,38 @@ export class CaptureChat {
   foundDay: string | null = null;
   private sweeping: string | null = null;
 
+  // The AI host to ask about, in a workspace whose notes are encrypted,
+  // before it reads what is written here. Null when there is nothing to ask.
+  consent: AiEndpoint | null = null;
+  private declined = false;
+
   constructor(private store: Store) {}
+
+  allowAi() {
+    if (this.consent) saveCaptureAiHost(this.store, this.consent);
+    this.consent = null;
+    this.store.changed();
+  }
+
+  // Asked again in the next session.
+  declineAi() {
+    this.consent = null;
+    this.declined = true;
+    this.store.changed();
+  }
+
+  private async mayRun() {
+    if (!(await notesSealed(this.store))) return true;
+    let endpoint: AiEndpoint | null;
+    try { endpoint = providerEndpoint(await this.store.api.aiSettings()); } catch { return false; }
+    if (!endpoint) return false;
+    if (captureAiAgreed(this.store, endpoint)) return true;
+    if (!this.declined) {
+      this.consent = endpoint;
+      this.store.changed();
+    }
+    return false;
+  }
 
   get busy() { return this.messages.some((m) => m.run?.status === "running"); }
 
@@ -65,6 +100,8 @@ export class CaptureChat {
     this.foundDay = null;
     this.sweeping = null;
     this.sweptTo = null;
+    this.consent = null;
+    this.declined = false;
   }
 
   // Run when the chat opens, from the hour the workspace chose, or the next
@@ -150,7 +187,7 @@ export class CaptureChat {
     text = text.trim();
     if (!text) return this.queue;
     const generation = this.store.generation;
-    const message: CaptureMessage = { id: `c${++count}`, text, chip, pageId: null, written: null, leftOut: false, sent: new Date(), run: null, tasks: 0, error: null };
+    const message: CaptureMessage = { id: `c${++count}`, text, chip, pageId: null, written: null, leftOut: false, sent: new Date(), run: null, plain: false, tasks: 0, error: null };
     this.live.set(message.id, message);
     this.messages = [...this.messages, { ...message }];
     this.store.changed();
@@ -176,7 +213,9 @@ export class CaptureChat {
     if (!message.chip) await this.journal(message);
     if (store.stale(generation)) return;
     const from = message.pageId && message.written ? { pageId: message.pageId, anchor: entryAnchor(message.written) } : undefined;
-    if (!store.aiEnabled || store.offline) {
+    if (!store.aiEnabled || store.offline || !(await this.mayRun())) {
+      if (store.stale(generation)) return;
+      message.plain = true;
       for (const line of message.text.split("\n")) {
         const task = line.match(TASK_LINE)?.[1];
         if (task) { await store.capture(task.trim(), from); message.tasks++; }

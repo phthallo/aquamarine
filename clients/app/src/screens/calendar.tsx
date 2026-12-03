@@ -679,6 +679,8 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   async function parseNow() {
     const raw = title().trim();
     if (external || !raw || parsed()?.raw === raw || unparsed(raw)) return;
+    // The parser reads the title in plain on the server.
+    if (await props.store.api.sealing?.encrypts("calendar_events").catch(() => true)) return;
     let p: Parsed;
     try { p = await props.store.api.parse(raw); } catch { return; }
     if (title().trim() !== raw) return;
