@@ -369,6 +369,22 @@ fn web_app(env: &Env) -> Outcome {
     if web_app_tokens(env, ws.identity_id)?.len() != 1 {
         return Err("a reload made a second Web app session".into());
     }
+    // A reload after the device token lapsed hands it back working.
+    env.exec(
+        sqlx::query(
+            "UPDATE sessions SET expires_at = now() - interval '1 minute' WHERE token = $1",
+        )
+        .bind(aquamarine_contract::token_digest(&token)),
+    )?;
+    page(&kim.get(&app)?)?;
+    env.call(
+        "GET",
+        "/tasks",
+        Some(&token),
+        Some(&account.to_string()),
+        aquamarine_contract::Body::None,
+    )?
+    .ok()?;
 
     // Another signed-in session of the same person gets a token of its own,
     // and signing that session out ends the token it was handed.
