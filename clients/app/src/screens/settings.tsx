@@ -63,15 +63,32 @@ function Control(props: { store: Store; field: PreferenceField }) {
 export const onThemeTab = (field: PreferenceField) => field.type === "css" || field.key === "custom_css_in_extensions";
 const setByTheme = (field: PreferenceField) => field.key === "theme" || field.key === "accent";
 
-function Fields(props: { store: Store; group: string; title?: string; only?: (field: PreferenceField) => boolean; hint?: string; children?: JSX.Element }) {
-  const fields = () => (groups.find((g) => g.name === props.group)?.fields || []).filter(props.only || (() => true));
+// Every member sees workspace settings; the server lets only the owner and
+// admins change them.
+function ManagersOnly(props: { store: Store; children: JSX.Element }) {
+  const store = useStore(props.store);
   return (
-    <div class="group">
-      <Show when={props.title}><h2>{props.title}</h2></Show>
+    <>
+      <Show when={!store().manager}><div class="muted">Only the workspace owner and admins can change these.</div></Show>
+      <fieldset class="plain" disabled={!store().manager}>{props.children}</fieldset>
+    </>
+  );
+}
+
+function Fields(props: { store: Store; group: string; title?: string; only?: (field: PreferenceField) => boolean; hint?: string; workspace?: boolean; children?: JSX.Element }) {
+  const fields = () => (groups.find((g) => g.name === props.group)?.fields || []).filter(props.only || (() => true));
+  const rows = () => (
+    <>
       <For each={fields()}>{(field) => (
         <Row label={field.label} for={`pref-${field.key}`} hint={field.type === "css" ? props.hint ?? field.hint : field.hint} block={field.type === "css"}><Control store={props.store} field={field} /></Row>
       )}</For>
       {props.children}
+    </>
+  );
+  return (
+    <div class="group">
+      <Show when={props.title}><h2>{props.title}</h2></Show>
+      <Show when={props.workspace} fallback={rows()}><ManagersOnly store={props.store}>{rows()}</ManagersOnly></Show>
     </div>
   );
 }
@@ -154,14 +171,14 @@ export function Settings(props: { store: Store; extension?: string }) {
               <Fields store={props.store} group="Appearance" only={onThemeTab} hint="Loads after the colours above. Hover a colour's name for its variable, such as --bg." />
             </Match>
             <Match when={tab() === "General"}>
-              <Fields store={props.store} group="Workday" />
+              <Fields store={props.store} group="Workday" workspace />
               <Fields store={props.store} group="Preferences" />
             </Match>
-            <Match when={tab() === "Notifications"}><Fields store={props.store} group="Notifications" /></Match>
+            <Match when={tab() === "Notifications"}><Fields store={props.store} group="Notifications" workspace /></Match>
             <Match when={tab() === "Tags"}><div class="group"><Tags store={props.store} /></div></Match>
             <Match when={tab() === "AI"}>
               <AiSettingsPanel store={props.store} />
-              <Fields store={props.store} group="Search answers" title="Search answers"><AskKey store={props.store} /></Fields>
+              <Fields store={props.store} group="Search answers" title="Search answers" workspace><AskKey store={props.store} /></Fields>
             </Match>
             <Match when={tab() === "Workspace"}>
               <div class="group">
@@ -224,11 +241,13 @@ export function Settings(props: { store: Store; extension?: string }) {
               <Passkeys store={props.store} />
             </Match>
             <Match when={tab() === "Integrations"}>
-              <div class="group">
-                <h2>Connections</h2>
-                <Connections store={props.store} />
-              </div>
-              <Webhooks store={props.store} />
+              <ManagersOnly store={props.store}>
+                <div class="group">
+                  <h2>Connections</h2>
+                  <Connections store={props.store} />
+                </div>
+                <Webhooks store={props.store} />
+              </ManagersOnly>
               <Extensions store={props.store} focus={props.extension} />
             </Match>
             <Match when={tab() === "Data"}>

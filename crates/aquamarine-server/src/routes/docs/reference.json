@@ -1716,6 +1716,16 @@
             "write:settings"
           ],
           "description": "Removes a member. Admins only. The owner cannot be removed."
+        },
+        {
+          "verbs": [
+            "PATCH"
+          ],
+          "path": "/settings/members/:id",
+          "scope": [
+            "write:settings"
+          ],
+          "description": "Sets a member's `role` to `admin` or `member` and answers the member list. The owner only; the owner's own role cannot be changed."
         }
       ]
     },

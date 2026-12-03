@@ -42,6 +42,8 @@ pub struct Account {
     pub id: String,
     pub name: String,
     pub onboarded: bool,
+    /// The signed-in user's role here: "owner", "admin" or "member".
+    pub role: String,
     /// Every preference with its value or default. Some (layouts, theme
     /// tokens) are the clients' own shapes, so they stay JSON.
     pub preferences: Map<String, Value>,

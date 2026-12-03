@@ -62,26 +62,40 @@ pub async fn not_found() -> ApiError {
     ApiError::not_found()
 }
 
-/// `Membership#manager?`: an admin or the owner.
-pub(crate) async fn is_manager<C>(conn: &mut PgConnection, ctx: &Ctx<C>) -> Result<bool, ApiError> {
-    let role: Option<i32> =
+/// `Membership` roles by their stored number.
+pub(crate) const ROLES: &[&str] = &["member", "admin", "owner"];
+pub(crate) const ADMIN: i32 = 1;
+pub(crate) const OWNER: i32 = 2;
+
+/// `user`'s stored role in `account`, if a member.
+pub(crate) async fn role(
+    conn: &mut PgConnection,
+    user: uuid::Uuid,
+    account: uuid::Uuid,
+) -> Result<Option<i32>, ApiError> {
+    Ok(
         sqlx::query_scalar("SELECT role FROM memberships WHERE user_id = $1 AND account_id = $2")
-            .bind(ctx.user.id)
-            .bind(ctx.account.id)
+            .bind(user)
+            .bind(account)
             .fetch_optional(&mut *conn)
-            .await?;
-    Ok(matches!(role, Some(1 | 2)))
+            .await?,
+    )
 }
 
-/// `BaseController#require_manager`, for workspace-wide settings.
+/// The refusal for a member who is neither an admin nor the owner.
+pub(crate) fn managers_only() -> ApiError {
+    ApiError::forbidden("Only workspace admins can do that.")
+}
+
+/// `BaseController#require_manager`, for workspace-wide settings. A token
+/// acts as its user, so the user's role decides.
 pub(crate) async fn require_manager<C>(
     conn: &mut PgConnection,
     ctx: &Ctx<C>,
 ) -> Result<(), ApiError> {
-    if is_manager(conn, ctx).await? {
-        Ok(())
-    } else {
-        Err(ApiError::forbidden("Only workspace admins can do that."))
+    match role(conn, ctx.user.id, ctx.account.id).await? {
+        Some(ADMIN | OWNER) => Ok(()),
+        _ => Err(managers_only()),
     }
 }
 
@@ -193,6 +207,11 @@ async fn me_payload(
             tag_colors.insert(row.try_get("name")?, Value::String(row.try_get("color")?));
         }
     }
+    let role = role(conn, ctx.user.id, ctx.account.id)
+        .await?
+        .and_then(|r| usize::try_from(r).ok())
+        .and_then(|r| ROLES.get(r))
+        .unwrap_or(&"member");
     Ok(Me {
         user: User {
             id: ctx.user.id.to_string(),
@@ -204,6 +223,7 @@ async fn me_payload(
             id: ctx.account.id.to_string(),
             name: ctx.account.name,
             onboarded: ctx.account.onboarded_at.is_some(),
+            role: role.to_string(),
             preferences: preferences::all(prefs),
         },
         accounts,

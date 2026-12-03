@@ -62,7 +62,7 @@ The rest of Settings works. The list does not refresh by itself.
 | Narrow window | Same. | No effect. |
 | Web app or desktop app | Same. | No effect. |
 | Encrypted workspace | Same. Records are sent readable to the address, including note text of a page that is not locked. Sealed fields are sent as the server holds them. Not confirmed. | No effect. |
-| Member, admin or owner | Same for all. | No effect. |
+| Member, admin or owner | A plain member sees the list greyed out under "Only the workspace owner and admins can change these." | No effect. |
 | Token scope | `read:settings` to list, `write:settings` to change. | No effect. |
 
 ## Cancel and interrupt
@@ -85,7 +85,7 @@ After any of these the user is left on the Integrations tab. A secret that was s
 
 ## Interactions with other systems
 
-**Permissions.** Any member can add, disable and remove webhooks and sees every address; there is no role check. A token needs `write:settings`.
+**Permissions.** Every member sees every address. Only the owner and admins add, change and remove webhooks; the server answers "Only workspace admins can do that." to anyone else. A token acts as its user and needs `write:settings`.
 
 **Encryption.** The address and secret are stored by the server. The records sent are not end-to-end protected by Aquamarine once they reach the address.
 
@@ -120,7 +120,6 @@ After any of these the user is left on the Integrations tab. A secret that was s
 ## Open questions and verification
 
 - **Looks like a bug: no check for private addresses.** `app/models/webhook.rb` accepts any http(s) address, so a webhook can point at an internal service. Severity low to medium.
-- **Looks like a bug: no role check.** Any member can add and remove webhooks.
 - **Looks like a bug: last delivery is never shown.** `last_status` and `last_delivered_at` are stored by `app/jobs/deliver_webhook_job.rb` and not shown in `clients/app/src/screens/settings/webhooks.tsx`.
 - **README says this document covers testing.** There is no test action; the README line should change.
 - **Not confirmed:** what encrypted fields are sent.

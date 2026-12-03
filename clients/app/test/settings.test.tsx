@@ -13,8 +13,8 @@ vi.mock("../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => nul
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-async function open(preferences: Record<string, unknown>, tab?: string) {
-  const server = fakeServer({ preferences });
+async function open(preferences: Record<string, unknown>, tab?: string, options: Record<string, unknown> = {}) {
+  const server = fakeServer({ preferences, ...options });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
   const el = settingsScreen(store, tab).el;
@@ -22,7 +22,7 @@ async function open(preferences: Record<string, unknown>, tab?: string) {
   const show = (name: string) => [...el.querySelectorAll<HTMLElement>("[role=tab]")].find((t) => t.textContent === name)!.click();
   const button = (text: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
   const rowOf = (label: string) => [...el.querySelectorAll<HTMLElement>(".row")].find((r) => r.querySelector("label")?.textContent === label)!;
-  return { store, el, show, button, rowOf };
+  return { server, store, el, show, button, rowOf };
 }
 
 const change = (input: HTMLInputElement, patch: Partial<HTMLInputElement>) => {
@@ -77,6 +77,24 @@ describe("settings", () => {
     const weekly = [...el.querySelectorAll(".row")].find((r) => r.textContent!.includes("weekly report"))!.querySelector("input")!;
     change(weekly, { checked: false });
     expect(store.preferences.weekly_report_email).toBe(false);
+  });
+
+  it("locks workspace settings for a plain member and lets the owner set roles", async () => {
+    const member = await open({}, "general", { role: "member" });
+    expect(member.el.querySelector<HTMLInputElement>("#pref-focus_minutes")!.closest("fieldset")!.disabled).toBe(true);
+    expect(member.el.querySelector("#pref-double_click_ms")!.closest("fieldset")).toBeNull();
+    member.el.remove();
+
+    const bo = { id: "m2", role: "member", user_id: "u2", name: "Bo", email_address: "bo@example.com", you: false, created_at: "2026-11-02T10:00:00Z" };
+    const ada = { id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-01T10:00:00Z" };
+    const { server, el } = await open({}, "workspace", { members: [ada, bo] });
+    await tick();
+    const role = el.querySelector<HTMLSelectElement>('select[aria-label="Role of Bo"]')!;
+    role.value = "admin";
+    role.dispatchEvent(new Event("change"));
+    await tick();
+    expect(server.state.members.find((m: { id: string }) => m.id === "m2").role).toBe("admin");
+    expect(el.querySelector('select[aria-label="Role of Ada"]')).toBeNull();
   });
 
   it("applies a preset, then overrides and resets one of its tokens", async () => {

@@ -418,6 +418,7 @@ ActiveRecord encryption (`encryption.rs`).
 
 Cases: `settings/members-and-invitations`,
 `settings/members-managed-by-admins-only`, `settings/members-owner-stays`,
+`settings/members-roles-set-by-the-owner`,
 `settings/invitations-check-the-address`, `settings/import`,
 `settings/import-vault-zip`, `settings/import-refuses-no-files-and-bad-zips`,
 `settings/export`, `settings/export-vault-zip`,
@@ -429,6 +430,7 @@ body of up to 256 MB (Rails sets no limit) and answers 413 above that.
 
 - [x] GET /api/v1/settings/members
 - [x] DELETE /api/v1/settings/members/:id
+- [x] PATCH /api/v1/settings/members/:id (owner only; sets `role` to `admin` or `member`)
 - [x] POST /api/v1/settings/invitations (sends `InvitationMailer.invite` with `deliver_later`)
 - [x] DELETE /api/v1/settings/invitations/:id
 - [x] GET /api/v1/settings/export (also `.json`, `.zip` and `?format=zip`)

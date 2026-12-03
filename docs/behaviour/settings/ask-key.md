@@ -56,7 +56,7 @@ The text shows as dots. The rest of Settings works. The key is held in the field
 | Narrow window | Same. | No effect. |
 | Web app or desktop app | Same. | No effect. |
 | Encrypted workspace | Same. The key is stored encrypted by the server; questions send note text to Anthropic, so an encrypted workspace cannot answer for sealed notes. Not confirmed. | No effect. |
-| Member, admin or owner | Same for all. | No effect. |
+| Member, admin or owner | A plain member sees the field greyed out under "Only the workspace owner and admins can change these." | No effect. |
 | Token scope | `write:settings` to save or remove. | No effect. |
 
 ## Cancel and interrupt
@@ -79,7 +79,7 @@ After any of these the user is left on the Ask tab, with the key either as it wa
 
 ## Interactions with other systems
 
-**Permissions.** Any member can save or remove the key; there is no role check. A token needs `write:settings`.
+**Permissions.** Only the owner and admins save or remove the key; the server answers "Only workspace admins can do that." to anyone else. A token acts as its user and needs `write:settings`.
 
 **Encryption.** The key is encrypted at rest on the server and never returned. It is not protected from the server itself, which uses it to call Anthropic.
 

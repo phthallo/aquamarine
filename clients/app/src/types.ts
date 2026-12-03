@@ -331,6 +331,8 @@ export interface Account {
   name: string;
   // Only on the workspace `me` describes; false until onboarding finished.
   onboarded?: boolean;
+  // Only on the workspace `me` describes: the signed-in user's role there.
+  role?: Member["role"];
   preferences?: Record<string, unknown>;
 }
 

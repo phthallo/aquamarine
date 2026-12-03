@@ -109,7 +109,7 @@ Defaults are the server's. A new workspace may differ where onboarding set a val
 | Web app | Same. | No effect. |
 | Desktop app | Same. The "Workspace" tab shows the folder row; the other tabs do not differ. | No effect. |
 | Encrypted workspace | Same. Preferences are not encrypted. | No effect. |
-| Member, owner or admin | Same for all. No preference is limited to the owner. | No effect. |
+| Member, owner or admin | A plain member sees the workspace preferences greyed out under "Only the workspace owner and admins can change these." and can change only their own. | No effect. |
 | Token scope | A token needs `write:settings` to change preferences and `read:workspace` to read them. | No effect. |
 | A preference write still queued | The control shows the queued value, not the server's. | A server answer in between does not undo it. |
 
@@ -133,7 +133,7 @@ After any of these the user is left on the Settings screen, or the screen they w
 
 ## Interactions with other systems
 
-**Permissions.** There is no role check: every member can change every preference. The server checks that a token has `write:settings`.
+**Permissions.** Every member changes their own preferences. Only the owner and admins change workspace preferences; the server refuses a write that would change one from anyone else with "Only workspace admins can do that.", and refuses the whole write. A token acts as its user, so the user's role applies, and it needs `write:settings`.
 
 **Encryption.** No interaction. Preferences, including the theme and the custom CSS, are stored readable by the server.
 
@@ -173,7 +173,6 @@ After any of these the user is left on the Settings screen, or the screen they w
 - **Looks like a bug: "Email tomorrow's plan" sends today's summary.** The daily email's subject and body list the day's finished tasks and focus minutes. The tomorrow's plan is only posted to Slack. Expected: the label matches the email.
 - **Looks like a bug: the report hour ignores minutes.** The daily email goes out at the hour of "End", so an End of 17:30 sends at 17:00.
 - **Looks like a bug: emails go to every member.** The two report emails are workspace settings and are sent to all members; a member cannot switch them off for themselves.
-- **Looks like a bug: no role check on preferences.** Any member can change the workspace's theme, layout and click settings for everyone. `app/controllers/api/v1/me_controller.rb` has no check. Product question: whether look and layout should be per person.
 - **Not confirmed:** whether a field being typed in is redrawn by a change arriving from the feed; the narrow-window arrangement of the tab list; what the user sees when the workspace is deleted while Settings is open.
 - Kept tests: `clients/app/test/settings.test.tsx` "shows every preference on its group's tab"; "opens on the tab named in the route"; "saves a change as soon as it is made". Server: `test/models/account_preferences_test.rb` "defaults apply until a value is written"; "values are cast and saved in the preferences column"; "unknown choices are rejected"; "work window uses the workspace time zone". `test/clients/preference_fields_test.rb` "the extension carries the same preference fields as the shared module"; "every preference has a field in the clients"; "the field options match the model's lists". The `api_test.rb` preference tests belong to the API documents; `store.test.js` "folds a burst of preference changes into one write without flickering back" belongs to [records and sync](../foundations/records-and-sync.md).
 

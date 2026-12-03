@@ -386,6 +386,8 @@ export class Api {
   deleteWebhook(id: string) { return this.delete(`/settings/webhooks/${id}`); }
   members() { return this.get<Members>("/settings/members"); }
   removeMember(id: string) { return this.delete(`/settings/members/${id}`); }
+  // The owner only. Answers the members list.
+  setMemberRole(id: string, role: "admin" | "member") { return this.patch<Members>(`/settings/members/${id}`, { role }); }
   // Answers the members list: an address with a profile joins at once, any
   // other gets an emailed invitation.
   invite(email: string) { return this.post<Members>("/settings/invitations", { email_address: email }); }

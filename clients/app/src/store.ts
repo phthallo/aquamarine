@@ -249,6 +249,9 @@ export class Store extends EventTarget {
   get timezone() { return validTimezone(this.pref("timezone")); }
   clock(at: string | null | undefined) { return fmtTime(at, this.timeFormat, this.timezone); }
   get workspaceName() { return this.me?.account?.name || ""; }
+  // The owner and admins manage workspace settings; the server refuses
+  // everyone else.
+  get manager() { return ["owner", "admin"].includes(this.me?.account?.role || ""); }
   get userName() { return this.me?.user?.name || ""; }
   // Writes not yet taken by the server.
   get pending() { return this.outbox.length; }

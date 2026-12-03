@@ -70,7 +70,7 @@ A refusal shows an error note with the server's message for 6 seconds.
 | Web app | "Connect" opens the address in the browser (a new tab). | Same. |
 | Narrow window | Same. | No effect. |
 | Encrypted workspace | Same. Synced items are stored as in an unencrypted workspace. Not confirmed for calendar text. | No effect. |
-| Member, admin or owner | Same for all. | No effect. |
+| Member, admin or owner | A plain member sees the list greyed out under "Only the workspace owner and admins can change these." | No effect. |
 
 ## Cancel and interrupt
 
@@ -92,7 +92,7 @@ After any of these the user is left on the Integrations tab. Whether a connectio
 
 ## Interactions with other systems
 
-**Permissions.** Any member can connect, sync and disconnect; there is no role check. A token needs `write:settings`.
+**Permissions.** Only the owner and admins connect, change, sync and disconnect; the server answers "Only workspace admins can do that." to anyone else. A token acts as its user and needs `write:settings`.
 
 **Encryption.** Provider credentials are stored by the server. Items synced from a provider arrive as plain records.
 
@@ -128,7 +128,6 @@ After any of these the user is left on the Integrations tab. Whether a connectio
 ## Open questions and verification
 
 - **Looks like a bug: the return is only detected once.** `clients/app/src/screens/settings/connections.tsx` adds a one-time focus listener, so a second trip through the browser is missed.
-- **Looks like a bug: no role check.** Any member can disconnect the workspace's integrations.
 - **Not confirmed:** what the browser shows at the end of a successful connection; whether synced calendar text is protected in an encrypted workspace.
 - Kept tests: `test/integration/api_settings_data_test.rb` "connections list every provider and connect answers a browser url that starts oauth"; "a start link for another user or a stale token is refused"; "connection settings save, sync enqueues and disconnect removes". No kept client test covers this group.
 

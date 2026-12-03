@@ -43,7 +43,7 @@ export function fakeServer(options = {}) {
   };
   const me = {
     user: { id: "u1", name: "Ada", ai_enabled: false },
-    account: { id: options.accountId || "a1", name: "Personal", onboarded: options.onboarded ?? true, preferences: { theme: "system", time_format: "24h", ...(options.preferences || {}) } },
+    account: { id: options.accountId || "a1", name: "Personal", onboarded: options.onboarded ?? true, role: options.role || "owner", preferences: { theme: "system", time_format: "24h", ...(options.preferences || {}) } },
     accounts: [{ id: "a1", name: "Personal" }],
     tag_colors: options.tagColors || {},
     cursor: state.cursor
@@ -146,6 +146,13 @@ export function fakeServer(options = {}) {
       }
     }
     if (path === "/settings/members") return json({ members: state.members, invitations: state.invitations });
+    const membership = path.match(/^\/settings\/members\/([^/]+)$/);
+    if (membership && method === "PATCH") {
+      const record = state.members.find((m) => m.id === membership[1]);
+      if (!record) return json({ error: "not found" }, 404);
+      record.role = body.role;
+      return json({ members: state.members, invitations: state.invitations });
+    }
     if (path === "/settings/invitations" && method === "POST") {
       state.invitations.push({ id: `i${state.invitations.length + 1}`, email_address: body.email_address, created_at: new Date().toISOString() });
       return json({ members: state.members, invitations: state.invitations }, 201);

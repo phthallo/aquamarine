@@ -311,6 +311,16 @@ pub(super) async fn save(
     if !validate && !changed {
         return Ok(());
     }
+    let (workspace, member) = preferences::split(&state.preferences);
+    let (workspace_before, member_before) = preferences::split(&before.preferences);
+    if preferences::all(&workspace) != preferences::all(&workspace_before)
+        && !matches!(
+            super::role(conn, state.user, account).await?,
+            Some(super::ADMIN | super::OWNER)
+        )
+    {
+        return Err(super::managers_only());
+    }
     let mut errors = preferences::errors(&state.preferences);
     errors.extend(account_errors(&state.name));
     if state
@@ -326,8 +336,7 @@ pub(super) async fn save(
     if !changed {
         return Ok(());
     }
-    let (workspace, member) = preferences::split(&state.preferences);
-    if member != preferences::split(&before.preferences).1 {
+    if member != member_before {
         sqlx::query(
             "UPDATE memberships SET preferences = $3, updated_at = $4 \
              WHERE account_id = $1 AND user_id = $2",
