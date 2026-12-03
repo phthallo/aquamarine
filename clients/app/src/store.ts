@@ -247,6 +247,7 @@ export class Store extends EventTarget {
   pref(key: string) { return String(this.preferences[key] ?? PREFS[key] ?? ""); }
   get timeFormat() { return this.pref("time_format"); }
   get timezone() { return validTimezone(this.pref("timezone")); }
+  get focusMinutes() { return Number(this.pref("focus_minutes")) || FOCUS_MINUTES; }
   clock(at: string | null | undefined) { return fmtTime(at, this.timeFormat, this.timezone); }
   get workspaceName() { return this.me?.account?.name || ""; }
   get userName() { return this.me?.user?.name || ""; }
@@ -1751,7 +1752,7 @@ export class Store extends EventTarget {
     const block = task && taskBlock(task);
     const now = Date.now();
     const left = block && block.start <= now && block.end > now ? Math.ceil((block.end - now) / 60000) : 0;
-    const minutes = Math.min(240, Math.max(1, plannedMinutes || left || task?.duration_minutes || FOCUS_MINUTES));
+    const minutes = Math.min(240, Math.max(1, plannedMinutes || left || task?.duration_minutes || this.focusMinutes));
     const session: FocusSession = {
       id: localId(), task_id: task?.id || null, task_title: task?.title || null, task_scheduled_at: task?.scheduled_at || null,
       started_at: new Date(now).toISOString(), ended_at: null, planned_minutes: minutes, outcome: null, auto_extend: false
