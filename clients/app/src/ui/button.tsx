@@ -17,7 +17,8 @@ const buttonVariants = cva(
         destructive: "bg-destructive text-destructive-foreground hover:bg-destructive/90",
         "danger-quiet": "bg-transparent text-[color:var(--danger)] hover:bg-accent",
         // Preflight is not loaded, so the backgrounds are explicit.
-        outline: "border border-input bg-background hover:bg-accent hover:text-accent-foreground aria-pressed:bg-selected aria-pressed:text-selected-foreground",
+        // The ink mixes into the opaque fill, like .btn:hover.
+        outline: "border border-input bg-background hover:bg-[color-mix(in_srgb,var(--ink)_6%,var(--bg))] hover:text-accent-foreground aria-pressed:bg-selected aria-pressed:text-selected-foreground",
         secondary: "bg-secondary text-secondary-foreground hover:bg-secondary/80",
         ghost: "bg-transparent hover:bg-accent hover:text-accent-foreground aria-pressed:bg-selected aria-pressed:text-selected-foreground",
         // Colours and hover come from .link in application.css, which

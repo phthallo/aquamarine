@@ -554,6 +554,8 @@ button.chip[data-tone="neutral"]:not([aria-pressed="true"]):hover {background: c
 :is([data-tile="compact"], [data-tile="medium"]) {
   .vmatrix { grid-template-columns: 1fr; }
   .vcal-day { min-height: 64px; }
+}
+@media (max-width: 767.98px) {
   .vboard { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: 78vw; min-height: 0; padding-bottom: 6px; }
   .vboard.days { grid-template-columns: none; grid-auto-columns: 44vw; }
 }
