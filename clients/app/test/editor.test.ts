@@ -1,8 +1,11 @@
-import { describe, it, expect } from "vitest";
-import { TextSelection, type EditorState } from "prosemirror-state";
+import { describe, it, expect, afterEach, vi } from "vitest";
+import { NodeSelection, TextSelection, type EditorState } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
+import { undo } from "prosemirror-history";
 import { fromMarkdown, toMarkdown, schema } from "../src/editor/markdown_doc";
 import { createState, command, setLink, type Format } from "../src/editor/rich";
+import { PULSE_MS } from "../src/editor/pulse";
+import { growSelection, shrinkSelection } from "../src/editor/scopes";
 import { apply, toggleInline, setHeading, toggleBlock, insertLink } from "../src/editor/format";
 
 const PAGE = [
@@ -170,6 +173,79 @@ describe("rich editor Markdown", () => {
     expect(ref.type.name).toBe("reference");
     expect(ref.attrs).toMatchObject({ href: "aquamarine:people/r1", label: "@Anna [A]" });
     expect(format(source, "today", "bold")).toBe("met [@Anna \\[A\\]](aquamarine:people/r1) **today**\n");
+  });
+});
+
+// Types into the view as the keyboard would, so input rules run.
+function type(view: EditorView, text: string) {
+  for (const ch of text) {
+    const { from, to } = view.state.selection;
+    const handled = view.someProp("handleTextInput", (f) => f(view, from, to, ch, () => view.state.tr.insertText(ch, from, to)));
+    if (!handled) view.dispatch(view.state.tr.insertText(ch, from, to));
+  }
+}
+
+function viewAt(source: string, caret: string) {
+  const parsed = fromMarkdown(source);
+  const view = new EditorView(document.createElement("div"), { state: createState(parsed.doc, { placeholder: "" }) });
+  const { from, to } = find(view.state, caret);
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, from, to)));
+  return { view, parsed };
+}
+
+describe("rich editor feedback", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("flashes what an input rule or undo changed, not plain typing, and lets it fade", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const { view } = viewAt("hello\n", "hello");
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.state.selection.to)));
+    type(view, " plain");
+    expect(view.dom.querySelector(".pulse")).toBeNull();
+    type(view, " **bold**");
+    expect(view.dom.querySelector(".pulse")?.textContent).toBe("bold");
+    vi.advanceTimersByTime(PULSE_MS + 10);
+    expect(view.dom.querySelector(".pulse")).toBeNull();
+    undo(view.state, view.dispatch);
+    expect(view.dom.querySelector(".pulse")).not.toBeNull();
+    view.destroy();
+  });
+
+  it("leaves Markdown typed inside inline code as written", () => {
+    const { view, parsed } = viewAt("`ab`\n", "a");
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.state.selection.to)));
+    type(view, "**x**");
+    expect(toMarkdown(view.state.doc, parsed)).toBe("`a**x**b`\n");
+    view.destroy();
+  });
+});
+
+describe("deleting a whole block", () => {
+  it("selects a table on the first Backspace and removes it on the second", () => {
+    const { view, parsed } = viewAt("| a |\n|---|\n| 1 |\n\nafter\n", "after");
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.state.selection.from)));
+    const backspace = () => view.someProp("handleKeyDown", (f) => f(view, new KeyboardEvent("keydown", { key: "Backspace" })));
+    backspace();
+    expect(view.state.selection).toBeInstanceOf(NodeSelection);
+    expect(toMarkdown(view.state.doc, parsed)).toContain("| a |");
+    backspace();
+    expect(toMarkdown(view.state.doc, parsed)).toBe("after\n");
+    view.destroy();
+  });
+});
+
+describe("structural selection", () => {
+  it("grows from the word to the line, the list and the page, and shrinks back", () => {
+    const { view } = viewAt("- one two\n- three\n", "w");
+    const selected = () => view.state.doc.textBetween(view.state.selection.from, view.state.selection.to, "\n");
+    const grown: string[] = [];
+    while (growSelection(view.state, view.dispatch)) grown.push(selected());
+    expect(grown).toEqual(["two", "one two", "one two\nthree"]);
+    shrinkSelection(view.state, view.dispatch);
+    expect(selected()).toBe("one two");
+    shrinkSelection(view.state, view.dispatch);
+    expect(selected()).toBe("two");
+    view.destroy();
   });
 });
 

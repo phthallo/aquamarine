@@ -978,7 +978,12 @@ button.event:not(.block):hover { background: var(--state-hover); }
    whitespace between table cells. */
 .doc .rich .raw-block { cursor: default; border-radius: var(--radius); margin: 0 0 12px; white-space: normal; }
 .doc .rich .raw-block > :last-child { margin-bottom: 0; }
-.doc .rich .ProseMirror-selectednode { outline: 2px solid var(--accent-soft); }
+.doc .rich .ProseMirror-selectednode { outline: 2px solid var(--select-tint); outline-offset: 2px; }
+/* Text the editor changed for the user (src/editor/pulse.ts); PULSE_MS
+   matches the animation. */
+.doc .rich .pulse { animation: pulse-fade 620ms var(--ease-out) both; border-radius: 2px; }
+@keyframes pulse-fade { from { background: color-mix(in srgb, var(--select-tint) 32%, transparent); } to { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .doc .rich .pulse { animation-name: none !important; background: color-mix(in srgb, var(--select-tint) 20%, transparent); } }
 .doc .source-host .cm-editor { flex: 1; background: none; color: var(--ink); font-family: var(--font); font-size: 15px; line-height: 1.6; }
 .doc .source-host .cm-editor.cm-focused { outline: none; }
 .doc .source-host .cm-scroller { font-family: inherit; line-height: inherit; }
@@ -998,6 +1003,9 @@ button.event:not(.block):hover { background: var(--state-hover); }
 .format-menu button:hover { background: var(--state-hover); color: var(--ink); }
 .format-menu button[aria-pressed="true"] { background: var(--surface-2); color: var(--accent-text); }
 .format-menu .sep { width: 1px; height: 18px; background: var(--line); margin: 0 2px; }
+.format-menu button { position: relative; }
+.format-menu kbd { position: absolute; top: calc(100% + 6px); left: 50%; translate: -50% 0; padding: 1px 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--ink-2); font: 11px/1.3 var(--font-mono); white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity var(--t-state) var(--ease-out); }
+.format-menu.show-keys kbd { opacity: 1; transition-duration: 70ms; }
 .format-menu .link-form { display: flex; align-items: center; gap: 4px; }
 .format-menu .link-form input { width: 260px; height: 28px; border: 0; background: none; color: var(--ink); font: inherit; font-size: 13px; outline: none; padding: 0 6px; }
 .doc .prose { font-size: 16px; line-height: 1.65; }
