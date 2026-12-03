@@ -302,10 +302,12 @@ fn ids_of(rows: &[PgRow]) -> Result<Vec<Uuid>, sqlx::Error> {
 
 /// The records of one type the change feed names, serialized and keyed by
 /// id; ids with no row are left out. `None` for a type Rails has no class
-/// for.
+/// for. `user`: the member asking, whose notifications and reads are shown;
+/// without one, only notifications for every member, unread.
 pub(crate) async fn by_ids(
     conn: &mut PgConnection,
     ws: &tasks::Ws,
+    user: Option<Uuid>,
     record_type: &str,
     ids: &[Uuid],
 ) -> Result<Option<HashMap<Uuid, Value>>, sqlx::Error> {
@@ -429,10 +431,13 @@ pub(crate) async fn by_ids(
             (ids_of(&rows)?, values)
         }
         "Notification" => {
-            let rows = fetch!(
-                "SELECT id, kind, title, body, path, read_at, created_at FROM notifications \
-                 WHERE id = ANY($1)"
-            )
+            let rows = sqlx::query(&format!(
+                "{} AND n.id = ANY($3)",
+                super::notifications::VISIBLE
+            ))
+            .bind(ws.account_id)
+            .bind(user)
+            .bind(ids)
             .fetch_all(&mut *conn)
             .await?;
             let values = rows

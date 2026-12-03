@@ -184,7 +184,7 @@ async fn changes(
     let mut found: HashMap<&str, HashMap<Uuid, Value>> = HashMap::new();
     for (record_type, list) in ids {
         // Rails' `constantize` raises for a type it has no class for.
-        let records = records::by_ids(&mut conn, &ws, record_type, &list)
+        let records = records::by_ids(&mut conn, &ws, Some(ctx.user.id), record_type, &list)
             .await?
             .ok_or_else(internal)?;
         found.insert(record_type, records);
