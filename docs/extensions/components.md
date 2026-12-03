@@ -221,13 +221,16 @@ again, because the app's stylesheet picks what shows.
 ## ui.overflowMenu
 
 A row of buttons that moves actions into a "More" menu as the pane
-narrows:
+narrows. It lays buttons out like the app's own screen headers:
+secondary actions as quiet buttons with no border, then the More menu,
+then the primary action as the one filled button at the end.
 
 ```js
 aquamarine.ui.overflowMenu([
-  { label: "New book", icon: "plus", go: "new", key: "n", primary: true },
   { label: "Export", icon: "download", action: "export", collapse: "medium" },
-  { label: "Delete all", icon: "trash", action: "wipe", confirm: "Delete every book?", danger: true }
+  { label: "Settings", icon: "settings", go: "settings", collapse: "always" },
+  { label: "Delete all", icon: "trash", action: "wipe", confirm: "Delete every book?", danger: true },
+  { label: "New book", icon: "plus", go: "new", key: "n", primary: true }
 ], { label: "More book actions" });
 ```
 
@@ -237,12 +240,22 @@ Views use `action` and `go`; widgets use `command`. The other fields are
 they do on [ui.confirm](#uiconfirm) and [keyboard shortcuts](#keyboard-shortcuts),
 and `title`, the tooltip (the label by default).
 
+Give at most one action `primary`: the one that creates something on this
+screen. It always comes last, never moves into the menu, and shows only
+its icon in a compact pane. Put actions that open another screen or a
+settings dialog in the menu with `collapse: "always"`.
+
 `collapse` is the largest size at which the action is in the menu:
-`"compact"` (the default), `"medium"` or `"never"`. At that size and
+`"compact"` (the default), `"medium"`, `"always"` or `"never"`. At that size and
 smaller the action leaves the row. An action with an icon and a `collapse`
 of `"compact"` or `"never"` shows only its icon at `medium` and smaller; its label is
 still the accessible name and tooltip. An action with no icon keeps its
-text until it moves. `"never"` keeps the action in the row at every size.
+text until it moves. `"never"` keeps the action in the row at every size,
+and `"always"` keeps it in the menu.
+
+In a view's header, put controls that change how the view shows its data
+(a view switch, filters) before the menu in the header's `.actions`; the
+app draws a divider between them and the actions.
 
 `key` shortcuts keep working when the button is in the menu. `label` names
 the More button (default "More actions").

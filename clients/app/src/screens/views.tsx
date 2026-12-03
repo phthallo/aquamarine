@@ -13,6 +13,7 @@ import { VIEWS, SHOWS_DONE, isViewId, planMove, recentlyDone, TaskView, type Vie
 import { EMPTY_FILTER, normalizeFilter, filterActive, filterCount, filterTasks, tagNames, FilterBar, type TaskFilter } from "../views/task_filters";
 import { CalendarClock, ChevronDown, ListFilter, Plus, Repeat } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
+import { ViewPicker } from "~/ui/view-picker";
 import { EmptyState } from "~/ui/empty-state";
 
 // Every task in one of the views. The chosen view is a workspace
@@ -122,16 +123,16 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
         <header>
           <h1>{props.title || "Lists"}</h1>
           <div class="actions">
-            <select class="vselect" aria-label="View" value={view()} onChange={(e) => pick(e.currentTarget.value as ViewId)}>
-              <For each={VIEWS}>{(v) => <option value={v.id} selected={v.id === view()}>{v.name}</option>}</For>
-            </select>
-            <button class={filterActive(filter()) ? "btn small icon on" : "btn small icon"} aria-expanded={showFilter() ? "true" : "false"} title="Filters" aria-label={filterCount(filter()) ? `Filters, ${filterCount(filter())} set` : "Filters"} onClick={() => setShowFilter(!showFilter())}>
-              <ListFilter size={15} />
-            </button>
+            <ViewPicker label="View" options={VIEWS} value={view()} onChange={pick} />
+            <Button size="sm" variant="outline" class={filterActive(filter()) ? "filter-btn on" : "filter-btn"} aria-expanded={showFilter() ? "true" : "false"} title="Filters" aria-label={filterCount(filter()) ? `Filters, ${filterCount(filter())} set` : "Filters"} onClick={() => setShowFilter(!showFilter())}>
+              <ListFilter size={14} aria-hidden="true" />
+              <span class="label">Filter</span>
+              <Show when={filterCount(filter())}><span class="badge" aria-hidden="true">{filterCount(filter())}</span></Show>
+            </Button>
             <OverflowMenu actions={[
-              { label: "New task", icon: Plus, run: () => props.nav.newTask({}) },
               { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: plan },
-              { label: "Routines", icon: Repeat, collapse: "medium", run: () => props.nav.open("routines") }
+              { label: "Routines", icon: Repeat, collapse: "full", run: () => props.nav.open("routines") },
+              { label: "New task", icon: Plus, primary: true, run: () => props.nav.newTask({}) }
             ]} />
           </div>
         </header>

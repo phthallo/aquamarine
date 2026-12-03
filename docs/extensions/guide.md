@@ -158,7 +158,7 @@ aquamarine.views.register({
       `<li>${escape(b.data.title)}${b.data.author ? ` <span class="muted">${escape(b.data.author)}</span>` : ""} ` +
       `<button class="btn small" data-action="toggle" data-value="${escape(b.id)}">${b.data.read ? "Mark unread" : "Mark read"}</button></li>`
     ).join("");
-    return `<header><h1>Reading list</h1><div class="actions"><button class="btn small" data-go="new">Add a book</button></div></header>` +
+    return `<header><h1>Reading list</h1><div class="actions"><button class="btn-primary small" data-go="new">Add a book</button></div></header>` +
       (rows ? `<ul class="ext-rows">${rows}</ul>` : `<p class="empty">No books yet.</p>`);
   },
   async action(name, data, { path }) {

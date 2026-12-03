@@ -650,8 +650,8 @@ button.event:not(.block):hover { background: var(--state-hover); }
    answer, green is done or filed. */
 .page:has(> .today-timeline) { max-width: 720px; }
 .page > header.tl-head { justify-content: flex-start; gap: 10px; }
-.tl-head .day-nav { display: flex; gap: 2px; align-self: center; margin-left: -6px; }
-.tl-head .day-nav .icon-btn { width: 28px; height: 28px; }
+.tl-head .day-nav { display: flex; gap: 2px; align-self: center; }
+:is(.tl-head .day-nav, .page > header .title-group .stepper) .icon-btn { width: 28px; height: 28px; }
 .tl-head .tl-head-menu { margin-left: auto; }
 .q-chip { align-self: center; padding: 2px 10px; border: 1px solid color-mix(in srgb, var(--warn) 55%, transparent); border-radius: 999px; background: none; color: var(--warn); font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
 .q-chip:hover, .q-chip[aria-expanded="true"] { background: color-mix(in srgb, var(--warn) 12%, transparent); }
@@ -2254,8 +2254,9 @@ span.ai-due { cursor: default; line-height: 22px; }
 .calendar-page > header { flex: none; }
 .calendar-page > header.compact { flex-wrap: nowrap; }
 .calendar-page > header.compact h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.calendar-page > header .zone { max-width: 11em; }
-.calendar-page > header.compact .zone { max-width: 7em; }
+.calendar-page > header .zone-chip { max-width: 16em; }
+.calendar-page > header.compact .zone-chip { max-width: 8em; }
+.zone-dialog .zone { width: 100%; }
 .form-error { color: var(--danger); font-size: 13px; margin: 0; }
 .form-error a { color: inherit; text-decoration: underline; }
 .event-editor .zone { min-height: 28px; padding: 0 6px; font-size: 13px; width: auto; max-width: 14em; }
@@ -2309,6 +2310,25 @@ span.ai-due { cursor: default; line-height: 22px; }
    data-tile-short on every pane and dashboard card. */
 .overflow-menu { display: flex; flex: none; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; }
 .adaptive-btn.icon-only { width: 2.25rem; padding-inline: 0; }
+
+/* Topbar layout, shared by every screen header: title and date controls on
+   the left; view controls (outlined) on the right, then a divider, quiet
+   secondary actions, the More menu and the one filled primary action. */
+:is(.page > header, .ext-html > header) .actions > :not(:first-child):is(.overflow-menu, .ext-overflow) { padding-left: 8px; margin-left: 2px; border-left: 1px solid var(--line); }
+.page > header .title-group { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.page > header .title-group .stepper { display: flex; align-items: center; gap: 2px; }
+.page > header .title-group .today-btn { margin-inline: 2px; }
+.zone-chip { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border: 0; border-radius: 12px; background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--ink); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; min-width: 0; }
+.zone-chip span { overflow: hidden; text-overflow: ellipsis; }
+.view-picker .chev { color: var(--ink-3); margin-left: -2px; }
+.filter-btn.on { border-color: var(--accent); color: var(--accent-text); }
+.filter-btn .badge { min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 700; line-height: 17px; text-align: center; }
+[data-tile="compact"] .filter-btn .label { display: none; }
+.split-btn { display: inline-flex; }
+.split-btn > :first-child { border-start-end-radius: 0; border-end-end-radius: 0; }
+.split-btn > .split-more { width: 1.75rem; padding-inline: 0; border-start-start-radius: 0; border-end-start-radius: 0; box-shadow: inset 1px 0 0 color-mix(in srgb, var(--primary-foreground) 35%, transparent); }
+.segment.icon-segment button { display: inline-flex; align-items: center; padding: 4px 8px; }
+.doc .toolbar .page-actions { padding-left: 6px; margin-left: 2px; border-left: 1px solid var(--line); }
 /* The same for extensions (ui.overflowMenu, ui.adaptiveButton). Their HTML
    carries every state; these rules pick what shows for the pane. */
 .ext-overflow { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; }
@@ -2327,6 +2347,9 @@ span.ai-due { cursor: default; line-height: 22px; }
 [data-tile="medium"] .ext-more-items > [data-collapse="medium"] { display: flex; }
 [data-tile="compact"] .ext-overflow > .ext-more,
 [data-tile="medium"] .ext-overflow:has(> [data-collapse="medium"]) > .ext-more { display: inline-block; }
+.ext-overflow > [data-collapse="always"] { display: none; }
+.ext-more-items > [data-collapse="always"] { display: flex; }
+.ext-overflow:has(> [data-collapse="always"]) > .ext-more { display: inline-block; }
 [data-tile="compact"] .ext-adaptive[data-icon-only] .ext-label,
 [data-tile="medium"] .ext-adaptive[data-icon-only="medium"] .ext-label { display: none; }
 

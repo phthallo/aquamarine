@@ -362,31 +362,34 @@ export function adaptiveButton(a) {
   return html`<button type="button" class="${buttonClass(a)} small ext-adaptive" aria-label="${a.label}" title="${a.title || a.label}"${raw(doing(a) + attr("data-icon-only", iconOnly === "never" ? null : iconOnly))}><span class="ext-icon" data-icon="${a.icon}"></span><span class="ext-label">${a.label}</span></button>`;
 }
 
-// A row of buttons that fits its pane: at its `collapse` size (compact by
-// default) and smaller an action moves into the "More" menu, and one with an
-// icon that collapses at compact or never shows only the icon at medium. The app's stylesheet
-// picks what shows from the pane's size, so the row adapts without the
-// extension rendering again.
+// A row of buttons that fits its pane, laid out like the app's topbars:
+// quiet secondary buttons, then the "More" menu, then the primary action.
+// At its `collapse` size (compact by default) and smaller an action moves
+// into the menu ("always" keeps it there), and one with an icon that
+// collapses at compact or never shows only the icon at medium. The app's
+// stylesheet picks what shows from the pane's size, so the row adapts
+// without the extension rendering again.
 export function overflowMenu(actions, { label = "More actions" } = {}) {
   const list = actions || [];
   const collapseOf = (a) => {
     const at = a.collapse ?? "compact";
-    if (at !== "never" && !SIZES.includes(at)) throw new Error("collapse is compact, medium or never");
-    return at;
+    if (at !== "never" && at !== "always" && !SIZES.includes(at)) throw new Error("collapse is compact, medium, always or never");
+    return a.primary ? "never" : at;
   };
-  const bar = list.map((a) => {
+  const barClass = (a) => (a.danger || a.primary ? buttonClass(a) : "btn-quiet");
+  const button = (a) => {
     const at = collapseOf(a);
     const collapse = attr("data-collapse", at === "never" ? null : at);
-    if (!a.icon) return html`<button type="button" class="${buttonClass(a)} small"${raw(doing(a) + collapse)}>${a.label}</button>`;
-    const iconOnly = at === "never" ? "medium" : at === "compact" ? "medium" : null;
-    return html`<button type="button" class="${buttonClass(a)} small ext-adaptive" aria-label="${a.label}" title="${a.title || a.label}"${raw(doing(a) + collapse + attr("data-icon-only", iconOnly))}><span class="ext-icon" data-icon="${a.icon}"></span><span class="ext-label">${a.label}</span></button>`;
-  });
+    if (!a.icon) return html`<button type="button" class="${barClass(a)} small"${raw(doing(a) + collapse)}>${a.label}</button>`;
+    const iconOnly = a.primary ? "compact" : at === "never" || at === "compact" ? "medium" : null;
+    return html`<button type="button" class="${barClass(a)} small ext-adaptive" aria-label="${a.label}" title="${a.title || a.label}"${raw(doing(a) + collapse + attr("data-icon-only", iconOnly))}><span class="ext-icon" data-icon="${a.icon}"></span><span class="ext-label">${a.label}</span></button>`;
+  };
   const folding = list.filter((a) => collapseOf(a) !== "never");
   const menu = folding.length
-    ? html`<details class="ext-more"><summary class="btn small" aria-label="${label}" title="${label}"><span class="ext-icon" data-icon="more"></span></summary><div class="ext-more-items" role="group" aria-label="${label}">${folding.map((a) =>
+    ? html`<details class="ext-more"><summary class="btn-quiet small" aria-label="${label}" title="${label}"><span class="ext-icon" data-icon="more"></span></summary><div class="ext-more-items" role="group" aria-label="${label}">${folding.map((a) =>
       html`<button type="button" data-collapse="${collapseOf(a)}"${raw(doing(a, { key: false }))}>${a.icon ? html`<span class="ext-icon" data-icon="${a.icon}"></span>` : ""}${a.label}</button>`)}</div></details>`
     : "";
-  return html`<div class="ext-overflow">${bar}${menu}</div>`;
+  return html`<div class="ext-overflow">${list.filter((a) => !a.primary).map(button)}${menu}${list.filter((a) => a.primary).map(button)}</div>`;
 }
 
 export function sortable(items, { action, value, label }) {
