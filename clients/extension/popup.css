@@ -19,12 +19,12 @@
 @media (prefers-color-scheme: dark) {
   [data-theme="system"], [data-theme="dark"] {
     --bg: #15181f; --surface: #1b1f27; --line: #323846; --ink: #f4ede4; --ink-2: #b8bdc7; --ink-3: #9ba1ad;
-    --danger: #f08a90; --ok: #7ccf9c; --accent-soft: #232a3a; --link: #f3b693; color-scheme: dark;
+    --danger: #f08a90; --ok: #7ccf9c; --accent-soft: #2f333d; --link: #f3b693; color-scheme: dark;
   }
 }
 [data-theme="dark"] {
   --bg: #15181f; --surface: #1b1f27; --line: #323846; --ink: #f4ede4; --ink-2: #b8bdc7; --ink-3: #9ba1ad;
-  --danger: #f08a90; --ok: #7ccf9c; --accent-soft: #232a3a; --link: #f3b693; color-scheme: dark;
+  --danger: #f08a90; --ok: #7ccf9c; --accent-soft: #2f333d; --link: #f3b693; color-scheme: dark;
 }
 [data-accent="blue"] { --accent: #2f5fd0; --accent-soft: #e6ecfb; }
 [data-accent="teal"] { --accent: #0f7f82; --accent-soft: #dff2f2; }
