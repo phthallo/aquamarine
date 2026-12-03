@@ -4,10 +4,18 @@
 // global scope that the page's other classic scripts share.
 {
 const FULL = [[0, "#0a1633"], [0.45, "#1e3d6e"], [0.68, "#8294a8"], [0.84, "#ebae7e"], [1, "#e66c27"]]
-// data-dusk="mid": only the middle stops, for large areas where navy against
-// orange is too strong a contrast.
-const MID = [[0, "#1e3d6e"], [0.55, "#8294a8"], [1, "#ebae7e"]]
+// Home page grounds and frames, by data-dusk value. `alpha` scales the digits;
+// on light grounds the digits are drawn darker than the ground.
+const MODES = {
+  paper: { stops: [[0, "#f3eee6"], [1, "#f3eee6"]], alpha: 0.35 },
+  "paper-2": { stops: [[0, "#ede6da"], [1, "#ede6da"]], alpha: 0.35 },
+  window: { stops: [[0, "#8294a8"], [1, "#ebae7e"]], alpha: 1 },
+  "window-2": { stops: [[0, "#5b6f93"], [1, "#c9a58f"]], alpha: 1 },
+  // Navy until most of the way down so text on it keeps its contrast.
+  close: { stops: [[0, "#0a1633"], [0.55, "#1e3d6e"], [0.82, "#5b6f93"], [1, "#e98a4f"]], alpha: 1 },
+}
 let STOPS = FULL
+let ALPHA = 1
 const BANDS = ["1347", "12347", "12345", "2569", "0689", "0689"]
 const CREAM = [244, 237, 228]
 const CELL = 16
@@ -26,7 +34,9 @@ const noise = (col, row) => {
   return (h >>> 0) / 4294967296
 }
 const draw = (canvas) => {
-  STOPS = canvas.dataset.dusk === "mid" ? MID : FULL
+  const mode = MODES[canvas.dataset.dusk]
+  STOPS = mode ? mode.stops : FULL
+  ALPHA = mode ? mode.alpha : 1
   const { width, height } = canvas.getBoundingClientRect()
   if (!width || !height) return
   const scale = window.devicePixelRatio || 1
@@ -46,9 +56,11 @@ const draw = (canvas) => {
   const rows = Math.ceil(height / CELL)
   for (let row = 0; row < rows; row++) {
     const t = (row + 0.5) / rows
-    const glyph = colorAt(t).map((v, k) => Math.round(v + (CREAM[k] - v) * 0.6))
+    const ground = colorAt(t)
+    const light = (ground[0] * 0.3 + ground[1] * 0.59 + ground[2] * 0.11) / 255 > 0.78
+    const glyph = ground.map((v, k) => Math.round(light ? v * 0.8 : v + (CREAM[k] - v) * 0.6))
     const edge = Math.min(1, (row + 1) / 6, (rows - row) / 6)
-    ctx.fillStyle = `rgba(${glyph.join(",")},${(0.18 + 0.3 * t) * edge})`
+    ctx.fillStyle = `rgba(${glyph.join(",")},${(0.18 + 0.3 * t) * edge * ALPHA})`
     for (let col = 0; col < cols; col++) {
       const band = BANDS[Math.min(BANDS.length - 1, Math.max(0, Math.floor(t * (BANDS.length - 1) + (noise(col, row) - 0.5) * 1.2)))]
       ctx.fillText(band[Math.floor(noise(row, col) * band.length)], col * CELL + CELL / 2, row * CELL + CELL / 2)

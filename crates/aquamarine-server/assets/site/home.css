@@ -59,8 +59,7 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 }
 
 /* The dusk band: dusk.js draws the gradient and digit field into its canvas. */
-/* Midtones only (dusk.js data-dusk="mid"); navy and orange stay for text and accents. */
-.home-band { position: relative; overflow: hidden; border-radius: 16px; background: linear-gradient(180deg, #1e3d6e 0%, #8294a8 55%, #ebae7e 100%); }
+.home-band { position: relative; overflow: hidden; border-radius: 16px; }
 .home-dusk { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .home-band > :not(.home-dusk) { position: relative; }
 .home-band-stage { padding: clamp(24px, 4vw, 48px); display: grid; gap: 14px; justify-items: center; align-content: center; }
@@ -215,6 +214,38 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 
 /* Chapters */
 .home-ch { padding: clamp(72px, 9vw, 112px) 0; border-top: 1px solid var(--line); }
+/* The page is warm paper in every theme, with Night text and Night primary
+   buttons; dusk.js draws a faint digit field on each section. Only the copies
+   of the app, inside the dusk windows, follow the theme picker, so they get
+   the theme's tokens back. */
+body.site:has(> .home) {
+  --t-bg: var(--bg); --t-surface: var(--surface); --t-surface-2: var(--surface-2); --t-line: var(--line); --t-line-strong: var(--line-strong);
+  --t-ink: var(--ink); --t-ink-2: var(--ink-2); --t-ink-3: var(--ink-3); --t-link: var(--link);
+  --t-accent: var(--accent); --t-accent-ink: var(--accent-ink); --t-accent-soft: var(--accent-soft);
+  background: #f3eee6;
+}
+.home, .home-colophon, body.site:has(> .home) .site-header {
+  --bg: #f3eee6; --surface: #fffdf9; --surface-2: #ede6da;
+  --ink: #0a1633; --ink-2: #3a4a66; --ink-3: #5a6680; --link: #1e3d6e;
+  --line: rgb(10 22 51 / 0.12); --line-strong: rgb(10 22 51 / 0.28);
+  --accent: #0a1633; --accent-ink: #fff; --accent-soft: rgb(230 108 39 / 0.14);
+  color: var(--ink);
+}
+.home-band, .home-build-row > :not(.home-build-text) {
+  --bg: var(--t-bg); --surface: var(--t-surface); --surface-2: var(--t-surface-2); --line: var(--t-line); --line-strong: var(--t-line-strong);
+  --ink: var(--t-ink); --ink-2: var(--t-ink-2); --ink-3: var(--t-ink-3); --link: var(--t-link);
+  --accent: var(--t-accent); --accent-ink: var(--t-accent-ink); --accent-soft: var(--t-accent-soft);
+  color: var(--ink);
+}
+.home-hero, .home-ch { position: relative; isolation: isolate; }
+.home-hero > .home-dusk, .home-ch > .home-dusk { z-index: -1; }
+.home-hero, .home-ch, .home-colophon, body.site:has(> .home) .site-header { background: #f3eee6; }
+.home-ch.is-alt { background: #ede6da; }
+/* The closing band: navy into the sunset, cream text and buttons. */
+.home-ch.is-close { background: #0a1633; border-top: 0; --ink: #f6efe6; --ink-2: #d9d5e0; --ink-3: #b9b7c8; --line: rgb(255 255 255 / 0.18); --accent: #f6efe6; --accent-ink: #0a1633; color: var(--ink); }
+.is-close .home-bar:not(.home-bar-primary) { background: transparent; border-color: rgb(255 255 255 / 0.4); }
+@media (hover: hover) { .is-close .home-bar:not(.home-bar-primary):hover { background: rgb(255 255 255 / 0.08); } }
+.home-band { background: #8294a8; }
 .home-spread { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(32px, 5vw, 72px); align-items: center; }
 .home-spread-text { display: grid; gap: 18px; align-content: start; }
 .home-spread-text > p { color: var(--ink-2); max-width: 34em; }
