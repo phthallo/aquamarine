@@ -2,12 +2,14 @@
 //! record references, frontmatter properties and inline tags. These follow
 //! the server's regular expressions, which differ from the client's Markdown
 //! parser: a wikilink or reference inside code still counts here.
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use regex::Regex;
 
 use super::yaml::{self, Yaml};
 use crate::params::{blank, strip as ruby_strip};
+use crate::tags;
 
 /// `Page::WIKILINK`.
 static WIKILINK: LazyLock<Regex> =
@@ -83,6 +85,15 @@ fn inline_tag_names(body: &str) -> Vec<String> {
 /// `(?<![\w/&#])#(?=[\w/-]*[^\d\W])([\p{L}\p{N}_][\p{L}\p{N}_/-]*)`, with
 /// Ruby's ASCII `\w`.
 fn tags_in(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for span in tag_spans(text) {
+        push_unique(&mut out, text[span].to_string());
+    }
+    out
+}
+
+/// Where each tag name in `text` is, without its `#`.
+fn tag_spans(text: &str) -> Vec<Range<usize>> {
     let ascii_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let tag_char = |c: char| c.is_alphabetic() || is_number(c) || c == '_';
     let chars: Vec<(usize, char)> = text.char_indices().collect();
@@ -114,10 +125,153 @@ fn tags_in(text: &str) -> Vec<String> {
         }
         let from = chars[i + 1].0;
         let to = chars.get(end).map_or(text.len(), |(at, _)| *at);
-        push_unique(&mut out, text[from..to].to_string());
+        out.push(from..to);
         i = end;
     }
     out
+}
+
+/// `text` with every inline `#old` outside code renamed to `#new`, or with
+/// its `#` dropped when `new` is `None`. `old` is a stored, normalised tag
+/// name. `None` when nothing matched.
+pub fn retag_inline(text: &str, old: &str, new: Option<&str>) -> Option<String> {
+    let mut plain = Vec::new();
+    let mut at = 0;
+    for code in CODE.find_iter(text) {
+        plain.push(at..code.start());
+        at = code.end();
+    }
+    plain.push(at..text.len());
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    for part in plain {
+        for span in tag_spans(&text[part.clone()]) {
+            let name = part.start + span.start..part.start + span.end;
+            if tags::normalize(&text[name.clone()]) != old {
+                continue;
+            }
+            out.push_str(&text[copied..name.start - 1]);
+            match new {
+                Some(new) => {
+                    out.push('#');
+                    out.push_str(new);
+                }
+                None => out.push_str(&text[name.clone()]),
+            }
+            copied = name.end;
+        }
+    }
+    if copied == 0 {
+        return None;
+    }
+    out.push_str(&text[copied..]);
+    Some(out)
+}
+
+/// A page body with tag `old` renamed to `new`, or removed when `new` is
+/// `None`, in the frontmatter's `tags`/`tag` list and inline after it.
+/// `None` when nothing matched.
+pub fn retag_body(body: &str, old: &str, new: Option<&str>) -> Option<String> {
+    let caps = FRONTMATTER.captures(body);
+    let end = caps
+        .as_ref()
+        .map_or(0, |c| c.get(0).expect("the whole match").end());
+    let head = caps.as_ref().and_then(|caps| {
+        let yaml = caps.get(1).expect("the frontmatter group");
+        let rewritten = retag_frontmatter(yaml.as_str(), old, new)?;
+        Some(format!(
+            "{}{rewritten}{}",
+            &body[..yaml.start()],
+            &body[yaml.end()..end]
+        ))
+    });
+    let inline = retag_inline(&body[end..], old, new);
+    if head.is_none() && inline.is_none() {
+        return None;
+    }
+    Some(format!(
+        "{}{}",
+        head.as_deref().unwrap_or(&body[..end]),
+        inline.as_deref().unwrap_or(&body[end..])
+    ))
+}
+
+/// The frontmatter's `tags:` or `tag:` entry rewritten, as a `[a, b]` list,
+/// a comma-separated value or a block of `- a` lines.
+fn retag_frontmatter(yaml: &str, old: &str, new: Option<&str>) -> Option<String> {
+    let matches = |item: &str| {
+        let name = item.trim().trim_matches(|c| c == '"' || c == '\'');
+        tags::normalize(name.strip_prefix('#').unwrap_or(name)) == old
+    };
+    let rename = |item: &str| {
+        let name = item.trim().trim_matches(|c| c == '"' || c == '\'');
+        let name = name.strip_prefix('#').unwrap_or(name);
+        item.replacen(name, new.unwrap_or_default(), 1)
+    };
+    let mut changed = false;
+    let mut in_block = false;
+    let mut lines = Vec::new();
+    for line in yaml.split('\n') {
+        let key = ["tags:", "tag:"].iter().find_map(|k| line.strip_prefix(k));
+        if let Some(value) = key {
+            let value = value.trim();
+            in_block = value.is_empty();
+            // A quoted value such as `"a, b"` is one comma-separated string.
+            let quote = ['"', '\'']
+                .into_iter()
+                .find(|q| value.len() >= 2 && value.starts_with(*q) && value.ends_with(*q))
+                .map_or("", |q| if q == '"' { "\"" } else { "'" });
+            let (items, list) = match value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+                Some(inner) => (inner, true),
+                None => (&value[quote.len()..value.len() - quote.len()], false),
+            };
+            if in_block || !items.split(',').any(matches) {
+                lines.push(line.to_string());
+                continue;
+            }
+            changed = true;
+            let kept: Vec<String> = items
+                .split(',')
+                .filter(|item| new.is_some() || !matches(item))
+                .map(|item| {
+                    if matches(item) {
+                        rename(item)
+                    } else {
+                        item.to_string()
+                    }
+                })
+                .map(|item| item.trim().to_string())
+                .filter(|item| !item.is_empty())
+                .collect();
+            let name = &line[..line.find(':').expect("a key") + 1];
+            lines.push(if list || kept.is_empty() {
+                format!("{name} [{}]", kept.join(", "))
+            } else {
+                format!("{name} {quote}{}{quote}", kept.join(", "))
+            });
+            continue;
+        }
+        if in_block {
+            if let Some(item) = line.trim_start().strip_prefix('-') {
+                if matches(item) {
+                    changed = true;
+                    if new.is_some() {
+                        lines.push(format!(
+                            "{}{}",
+                            &line[..line.len() - item.len()],
+                            rename(item)
+                        ));
+                    }
+                    continue;
+                }
+                lines.push(line.to_string());
+                continue;
+            }
+            in_block = line.starts_with(' ') || line.trim().is_empty();
+        }
+        lines.push(line.to_string());
+    }
+    changed.then(|| lines.join("\n"))
 }
 
 /// `\p{N}`: any numeric character.
@@ -229,5 +383,61 @@ mod tests {
             ),
             vec!["people/r1", "crm/x_2"]
         );
+    }
+
+    #[test]
+    fn retagging_rewrites_frontmatter_and_inline_tags_outside_code() {
+        let cases: &[(&str, Option<&str>, Option<&str>)] = &[
+            (
+                "#Old and #older, #old/sub",
+                Some("new"),
+                Some("#new and #older, #old/sub"),
+            ),
+            (
+                "#old `#old`\n```\n#old\n```\nend #old",
+                None,
+                Some("old `#old`\n```\n#old\n```\nend old"),
+            ),
+            ("x#old &#old", Some("new"), None),
+            (
+                "---\ntags: [a, \"#Old\", b]\n---\n#old",
+                Some("new"),
+                Some("---\ntags: [a, \"#new\", b]\n---\n#new"),
+            ),
+            (
+                "---\ntags: [a, old]\n---\nbody",
+                None,
+                Some("---\ntags: [a]\n---\nbody"),
+            ),
+            (
+                "---\ntag: old, a\n---\n",
+                Some("new"),
+                Some("---\ntag: new, a\n---\n"),
+            ),
+            ("---\ntags: old\n---\n", None, Some("---\ntags: []\n---\n")),
+            (
+                "---\ntags: \"a, old\"\n---\n",
+                None,
+                Some("---\ntags: \"a\"\n---\n"),
+            ),
+            (
+                "---\ntags:\n  - a\n  - '#old'\ntitle: old\n---\n",
+                Some("new"),
+                Some("---\ntags:\n  - a\n  - '#new'\ntitle: old\n---\n"),
+            ),
+            (
+                "---\ntags:\n  - old\n  - a\n---\n",
+                None,
+                Some("---\ntags:\n  - a\n---\n"),
+            ),
+            ("---\naliases: [old]\n---\nno tag", None, None),
+        ];
+        for (body, new, expected) in cases {
+            assert_eq!(
+                retag_body(body, "old", *new).as_deref(),
+                *expected,
+                "{body:?}"
+            );
+        }
     }
 }
