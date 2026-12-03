@@ -396,7 +396,7 @@ fn squeeze_spaces(text: &str) -> String {
 }
 
 /// `Capture#extract`: one line is one task; otherwise the bulleted lines,
-/// or every line of a paste of at most five.
+/// or every line when none is bulleted.
 fn candidates(text: &str) -> Vec<String> {
     let lines: Vec<&str> = text
         .split_inclusive('\n')
@@ -404,18 +404,12 @@ fn candidates(text: &str) -> Vec<String> {
         .filter(|line| !params::blank(line))
         .collect();
     let bullet = &PATTERNS.bullet;
-    let mut picked: Vec<&str> = if lines.len() == 1 {
-        lines.clone()
-    } else {
-        lines
-            .iter()
-            .copied()
-            .filter(|line| bullet.is_match(line))
-            .collect()
-    };
-    if picked.is_empty() && lines.len() <= 5 {
-        picked = lines;
-    }
+    let bulleted: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|line| bullet.is_match(line))
+        .collect();
+    let picked = if bulleted.is_empty() { lines } else { bulleted };
     picked
         .into_iter()
         .map(|line| bullet.replace(line, "").into_owned())
@@ -673,7 +667,7 @@ mod tests {
     }
 
     #[test]
-    fn a_paste_becomes_one_task_per_bullet_or_short_line() {
+    fn a_paste_becomes_one_task_per_bullet_or_else_per_line() {
         assert_eq!(
             candidates("Shopping\n- milk\n- eggs 10m\n* bread #home"),
             ["milk", "eggs 10m", "bread #home"]
@@ -683,6 +677,9 @@ mod tests {
             ["Call mum", "Book the car in"]
         );
         assert_eq!(candidates("  - one thing  "), ["one thing"]);
-        assert!(candidates("a\nb\nc\nd\ne\nf").is_empty());
+        assert_eq!(
+            candidates("a\nb\nc\nd\ne\nf"),
+            ["a", "b", "c", "d", "e", "f"]
+        );
     }
 }
