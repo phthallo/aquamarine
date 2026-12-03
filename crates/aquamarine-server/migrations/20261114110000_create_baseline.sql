@@ -693,6 +693,9 @@ CREATE TABLE tasks (
     due_on date,
     scheduled_at timestamp(6) without time zone,
     recurrence character varying,
+    -- The day of the month a monthly repeat falls on, kept so a repeat
+    -- that started on the 31st returns to it after a shorter month.
+    repeat_day smallint,
     "position" integer DEFAULT 0 NOT NULL,
     board_column integer DEFAULT 0 NOT NULL,
     completed_at timestamp(6) without time zone,

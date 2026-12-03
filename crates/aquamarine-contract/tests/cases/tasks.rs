@@ -249,7 +249,14 @@ fn unschedule(env: &Env) -> Outcome {
     let id = plant(&ws)?;
     let resp = ws.post(&format!("/tasks/{id}/unschedule"), json!({}))?;
     env.expect(&resp, "tasks_unschedule")?;
-    resp.same("/scheduled_at", Value::Null)
+    resp.same("/scheduled_at", Value::Null)?;
+    // A done task keeps its status and completion time.
+    let done = plant(&ws)?;
+    let completed = ws.post(&format!("/tasks/{done}/complete"), json!({}))?;
+    let resp = ws.post(&format!("/tasks/{done}/unschedule"), json!({}))?;
+    resp.same("/status", json!("done"))?;
+    resp.same("/scheduled_at", Value::Null)?;
+    resp.same("/completed_at", completed.at("/completed_at").clone())
 }
 
 fn reorder(env: &Env) -> Outcome {
