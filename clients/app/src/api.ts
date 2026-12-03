@@ -5,6 +5,7 @@ import type {
 import type { GithubWebStart, Onboarding, OnboardingStep, OnboardingUpdate, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
 import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision } from "./types";
 import type { Sealing } from "./sealing";
+import { filterParams, type SearchFilters } from "./search_filters";
 import { recordRequestFailure, type ServerVersion } from "./diagnostics";
 
 // Plain http only to this machine: anywhere else the token and note text
@@ -206,7 +207,7 @@ export class Api {
     return this.get<CalendarEvent[]>("/calendar_events", query);
   }
   changes(since: number) { return this.get<{ cursor: number; changes: Change[]; more?: boolean }>("/changes", { since: String(since) }); }
-  search(q: string) { return this.get<SearchResults>("/search", { q }); }
+  search(q: string, filters: SearchFilters = {}) { return this.get<SearchResults>("/search", { q, ...filterParams(filters) }); }
   // The week holding `date` (YYYY-MM-DD); this week without one.
   report(date?: string) { return this.get<Report>("/report", date ? { date } : undefined); }
   // 403 with "ask not set up" until the workspace adds a model key in Settings.

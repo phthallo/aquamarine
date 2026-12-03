@@ -1249,6 +1249,12 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .search-box { width: 100%; font-size: 16px; padding: 10px 12px; }
 .ask-form { display: flex; gap: 8px; align-items: center; }
 .ask-form .search-box { flex: 1; }
+.search-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 4px; }
+.search-chip { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); font-size: 13px; }
+.search-chip button { border: 0; background: none; color: var(--ink); font: inherit; cursor: pointer; border-radius: 999px; transition: background-color var(--t-state) var(--ease-out); }
+.search-chip button:hover { background: var(--state-hover); }
+.search-chip-words { padding: 3px 4px 3px 10px; }
+.search-chip-remove { display: inline-flex; padding: 5px 7px 5px 4px; color: var(--ink-2) !important; }
 .ask-answer { margin-top: 24px; font-size: 16px; line-height: 1.65; }
 .empty.error { color: var(--danger); }
 .empty.load-failed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--ink-2); }

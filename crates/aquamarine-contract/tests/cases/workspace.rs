@@ -21,6 +21,7 @@ pub const CASES: &[Case] = &[
     case("workspace/report-show", report_show),
     case("workspace/changes-index", changes_index),
     case("workspace/search-trims-to-scopes", search_scoped),
+    case("workspace/search-filters", search_filters),
     case("workspace/report-counts-week", report_counts),
     case("workspace/changes-scoped-and-deleted", changes_scoped),
 ];
@@ -374,6 +375,45 @@ fn report_show(env: &Env) -> Outcome {
         return Err(format!("by_day has {days:?} days"));
     }
     Ok(())
+}
+
+/// Filters narrow the text's matches, find everything they allow when the
+/// text is blank, and leave empty the families they cannot apply to.
+fn search_filters(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.create("/projects", json!({ "name": "Garden" }))?;
+    ws.create("/tasks", json!({ "title": "Water the garden", "tags": ["home"] }))?;
+    ws.create("/tasks", json!({ "title": "Weed the garden" }))?;
+    let done = ws.create("/tasks", json!({ "title": "Invoice the garden club", "tags": ["Work"] }))?;
+    ws.post(&format!("/tasks/{done}/complete"), json!({}))?;
+
+    let titles = |path: &str| -> Result<Vec<serde_json::Value>, String> {
+        let resp = ws.get(path)?;
+        resp.status(200)?;
+        resp.same("/projects", json!([]))?;
+        Ok(resp.pluck("/tasks", "title"))
+    };
+    let expect = |path: &str, want: &[&str]| -> Outcome {
+        let got = titles(path)?;
+        let mut got: Vec<String> = got.iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
+        got.sort();
+        let mut want: Vec<String> = want.iter().map(|s| s.to_string()).collect();
+        want.sort();
+        if got == want { Ok(()) } else { Err(format!("{path}: tasks {got:?}, expected {want:?}")) }
+    };
+    expect("/search?q=garden&tag=home", &["Water the garden"])?;
+    expect("/search?q=garden&not_tag=%23home", &["Weed the garden", "Invoice the garden club"])?;
+    expect("/search?q=&tag=work", &["Invoice the garden club"])?;
+    expect("/search?q=garden&status=open", &["Water the garden", "Weed the garden"])?;
+    expect("/search?q=garden&status=done&updated=day", &["Invoice the garden club"])?;
+
+    let projects = ws.get("/search?q=garden&kind=projects")?;
+    projects.same("/tasks", json!([]))?;
+    if projects.pluck("/projects", "name") != vec![json!("Garden")] {
+        return Err(format!("kind=projects found {:?}", projects.pluck("/projects", "name")));
+    }
+    ws.get("/search?q=garden&updated=year")?.status(400)?;
+    ws.get("/search?q=garden&tag=home&not_tag=work")?.status(400)
 }
 
 /// A blank query answers empty sections; a token that cannot read a family

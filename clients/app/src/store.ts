@@ -10,6 +10,7 @@ import { EVENT_FIELDS, PAGE_FIELDS, Sealing } from "./sealing";
 import { derivedFields, linkTargets } from "./markdown";
 import { readVault, type ImportPlanItem } from "./vault_import";
 import { inTauri } from "./platform";
+import { anyFilter, passes, type SearchFilters } from "./search_filters";
 import type { PublishedText } from "./api";
 import { AiSession } from "./ai_session";
 import { CaptureChat } from "./capture";
@@ -1860,11 +1861,11 @@ export class Store extends EventTarget {
 
   // The server's search, with the encrypted bodies it cannot read searched
   // here. The server still matches their titles.
-  async search(query: string): Promise<SearchResults> {
-    const results = await this.api.search(query);
+  async search(query: string, filters: SearchFilters = {}): Promise<SearchResults> {
+    const results = await this.api.search(query, filters);
     if (!(await this.encryptsPages())) return results;
     const found = new Set(results.pages.map((p) => p.id));
-    return { ...results, pages: [...results.pages, ...this.localSearch(query).pages.filter((p) => !found.has(p.id))] };
+    return { ...results, pages: [...results.pages, ...this.localSearch(query, filters).pages.filter((p) => !found.has(p.id))] };
   }
 
   // Every encrypted page body, decrypted onto this device so search and the
@@ -1887,15 +1888,16 @@ export class Store extends EventTarget {
   }
 
   // What the server's search answers, from the records on this device.
-  localSearch(query: string): SearchResults {
+  localSearch(query: string, filters: SearchFilters = {}): SearchResults {
     const q = query.trim().toLowerCase();
-    const hit = (...fields: (string | null | undefined)[]) => q !== "" && fields.some((f) => f?.toLowerCase().includes(q));
+    const open = q === "" && anyFilter(filters);
+    const hit = (...fields: (string | null | undefined)[]) => open || (q !== "" && fields.some((f) => f?.toLowerCase().includes(q)));
     return {
       query: query.trim(),
-      pages: this.pageList.filter((p) => hit(p.title, p.body)),
-      tasks: [...this.tasks.values()].filter((t) => hit(t.title, t.notes)),
-      projects: this.projectList.filter((p) => hit(p.name)),
-      routines: this.routineList.filter((r) => hit(r.name))
+      pages: this.pageList.filter((p) => hit(p.title, p.body) && passes(filters, "pages", p)),
+      tasks: [...this.tasks.values()].filter((t) => hit(t.title, t.notes) && passes(filters, "tasks", t)),
+      projects: this.projectList.filter((p) => hit(p.name) && passes(filters, "projects", p)),
+      routines: this.routineList.filter((r) => hit(r.name) && passes(filters, "routines", r))
     };
   }
 

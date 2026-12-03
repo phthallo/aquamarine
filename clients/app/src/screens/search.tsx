@@ -4,8 +4,10 @@ import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { Answer, SearchResults } from "../types";
 import { ApiError } from "../api";
-import { FileText, Repeat } from "lucide-solid";
-import { Button } from "~/ui/button";
+import { FileText, Plus, Repeat, X } from "lucide-solid";
+import { Button, buttonVariants } from "~/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "~/ui/dropdown-menu";
+import { FAMILIES, UPDATED, anyFilter, familyWords, filterWords, flipped, updatedWords, type FilterKey, type SearchFilters } from "../search_filters";
 import { RecordRow } from "~/ui/record-row";
 import { TaskRow } from "./tasks";
 import { draggable } from "../dnd";
@@ -26,28 +28,38 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
   const [answer, setAnswer] = createSignal<Answer | null>(null);
   const [asking, setAsking] = createSignal(false);
   const [notSetUp, setNotSetUp] = createSignal(false);
+  const [filters, setFilters] = createSignal<SearchFilters>({});
   const store = useStore(props.store);
+  const tags = () => {
+    const names = new Set<string>();
+    for (const t of store().tasks.values()) for (const name of t.tags || []) names.add(name);
+    for (const p of store().pageList) for (const name of p.tags || []) names.add(name);
+    return [...names].sort((a, b) => a.localeCompare(b));
+  };
+  const set = (patch: SearchFilters) => setFilters((f) => ({ ...f, ...patch }));
+  const drop = (key: FilterKey) => setFilters((f) => { const next = { ...f }; delete next[key]; return next; });
+  const active = () => (["kind", "tag", "updated", "status"] as FilterKey[]).filter((k) => filters()[k] != null);
 
   // Enter pressed while the results for the typed text are still on their
   // way: it is acted on when they arrive.
   let entered = false;
   let generation = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  createEffect(on(query, (q) => {
+  createEffect(on([query, filters], ([q, f]) => {
     clearTimeout(timer);
     const mine = ++generation;
     entered = false;
     setAnswer(null);
-    if (!q.trim()) { setResults(null); setError(""); setSearching(false); return; }
+    if (!q.trim() && !anyFilter(f)) { setResults(null); setError(""); setSearching(false); return; }
     setSearching(true);
     timer = setTimeout(async () => {
       try {
-        const next = await props.store.search(q.trim());
+        const next = await props.store.search(q.trim(), f);
         if (mine === generation) { setResults(next); setError(""); }
       } catch (e) {
         if (mine !== generation) return;
         // The records on this device answer while the server is unreachable.
-        if (e instanceof ApiError && e.unreachable) { setResults(props.store.localSearch(q)); setError(""); }
+        if (e instanceof ApiError && e.unreachable) { setResults(props.store.localSearch(q, f)); setError(""); }
         else { setResults(null); setError((e as Error).message); entered = false; }
       } finally {
         if (mine === generation) {
@@ -110,6 +122,51 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
           <Button type="submit" variant="outline" disabled={asking() || !query().trim() || store().offline} title={store().offline ? "Asking needs the server" : undefined}>{asking() ? "Asking" : "Ask"}</Button>
         </Show>
       </form>
+      <div class="search-filters" role="group" aria-label="Filters">
+        <For each={active()}>{(key) => (
+          <span class="search-chip">
+            <button
+              type="button"
+              class="search-chip-words"
+              title={flipped(filters(), key) ? "Alt-click for the opposite" : undefined}
+              onClick={(e) => { const opposite = e.altKey && flipped(filters(), key); if (opposite) setFilters(opposite); }}
+            >{filterWords(filters(), key)}</button>
+            <button type="button" class="search-chip-remove" aria-label={`Remove ${filterWords(filters(), key)}`} onClick={() => drop(key)}><X size={12} /></button>
+          </span>
+        )}</For>
+        <DropdownMenu>
+          <DropdownMenuTrigger as="button" type="button" class={buttonVariants({ variant: "ghost", size: "sm" })}><Plus size={14} />Filter</DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <DropdownMenuSub overlap gutter={4}>
+              <DropdownMenuSubTrigger>Type</DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                <For each={FAMILIES}>{(kind) => <DropdownMenuItem onSelect={() => set({ kind })}>{familyWords(kind)}</DropdownMenuItem>}</For>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            <Show when={tags().length}>
+              <DropdownMenuSub overlap gutter={4}>
+                <DropdownMenuSubTrigger>Tag</DropdownMenuSubTrigger>
+                <DropdownMenuSubContent class="max-h-[50vh] overflow-y-auto">
+                  <For each={tags()}>{(name) => <DropdownMenuItem onSelect={() => set({ tag: { name, not: false } })}>#{name}</DropdownMenuItem>}</For>
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+            </Show>
+            <DropdownMenuSub overlap gutter={4}>
+              <DropdownMenuSubTrigger>Changed</DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                <For each={UPDATED}>{(updated) => <DropdownMenuItem onSelect={() => set({ updated })}>{updatedWords(updated)}</DropdownMenuItem>}</For>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            <DropdownMenuSub overlap gutter={4}>
+              <DropdownMenuSubTrigger>Task status</DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                <DropdownMenuItem onSelect={() => set({ status: "open" })}>Open tasks</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => set({ status: "done" })}>Done tasks</DropdownMenuItem>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
       <Show when={notSetUp()}>
         <p class="empty">Answers in search need a key. Add one under <a href="#/settings/models-and-tools">Settings, Models and tools</a>.</p>
       </Show>
@@ -131,7 +188,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
         const r = () => results()!;
         return (
           <>
-            <Show when={total() === 0 && !searching()}><div class="empty">Nothing matches “{r().query}”</div></Show>
+            <Show when={total() === 0 && !searching()}><div class="empty">{r().query ? `Nothing matches “${r().query}”` : "Nothing matches these filters"}</div></Show>
             <Show when={r().pages.length}>
               <section class="section">
                 <h2>Notes <span class="count">{r().pages.length}</span></h2>

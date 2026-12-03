@@ -373,8 +373,88 @@ async fn today(
 
 const SEARCH_LIMIT: i64 = 20;
 
+/// The filters `GET /search` narrows by besides its text. Pages and tasks
+/// carry tags; only tasks carry a status, so a tag or status filter leaves
+/// the families without them empty.
+#[derive(Default)]
+struct SearchFilter {
+    /// Only this family: `pages`, `tasks`, `projects` or `routines`.
+    kind: Option<String>,
+    /// A tag the record has (`tag`) or has not (`not_tag`).
+    tag: Option<(String, bool)>,
+    /// Changed within this many days (`updated=day|week|month`).
+    days: Option<u32>,
+    /// Tasks done (`status=done`) or not (`status=open`).
+    done: Option<bool>,
+}
+
+impl SearchFilter {
+    fn read(params: &Params) -> Result<Self, ApiError> {
+        let given = |key: &str| Some(params.text(key)).filter(|v| !params::blank(v)).map(|v| params::strip(&v).to_string());
+        let kind = given("kind");
+        if kind.as_deref().is_some_and(|k| !["pages", "tasks", "projects", "routines"].contains(&k)) {
+            return Err(params::bad_request());
+        }
+        let tag = match (given("tag"), given("not_tag")) {
+            (Some(_), Some(_)) => return Err(params::bad_request()),
+            (Some(t), None) => Some((t.trim_start_matches('#').to_string(), false)),
+            (None, Some(t)) => Some((t.trim_start_matches('#').to_string(), true)),
+            (None, None) => None,
+        };
+        let days = match given("updated").as_deref() {
+            None => None,
+            Some("day") => Some(1),
+            Some("week") => Some(7),
+            Some("month") => Some(30),
+            Some(_) => return Err(params::bad_request()),
+        };
+        let done = match given("status").as_deref() {
+            None => None,
+            Some("done") => Some(true),
+            Some("open") => Some(false),
+            Some(_) => return Err(params::bad_request()),
+        };
+        Ok(Self { kind, tag, days, done })
+    }
+
+    fn any(&self) -> bool {
+        self.kind.is_some() || self.tag.is_some() || self.days.is_some() || self.done.is_some()
+    }
+
+    fn wants(&self, family: &str, tagged: bool, has_status: bool) -> bool {
+        self.kind.as_deref().is_none_or(|k| k == family)
+            && (tagged || self.tag.is_none())
+            && (has_status || self.done.is_none())
+    }
+
+    /// The SQL the filters add for a table, `taggable` naming its records in
+    /// `taggings`. The tag, when there is one, is bound as `$4`.
+    fn clauses(&self, table: &str, taggable: &str) -> String {
+        let mut sql = String::new();
+        if let Some((_, negated)) = &self.tag {
+            sql.push_str(&format!(
+                " AND {}EXISTS (SELECT 1 FROM taggings tg JOIN tags t ON t.id = tg.tag_id \
+                 WHERE tg.taggable_type = '{taggable}' AND tg.taggable_id = {table}.id \
+                 AND t.account_id = $1 AND lower(t.name) = lower($4))",
+                if *negated { "NOT " } else { "" }
+            ));
+        }
+        if let Some(days) = self.days {
+            sql.push_str(&format!(" AND {table}.updated_at >= (now() AT TIME ZONE 'UTC') - interval '{days} days'"));
+        }
+        match self.done {
+            Some(true) => sql.push_str(&format!(" AND {table}.status = 'done'")),
+            Some(false) => sql.push_str(&format!(" AND {table}.status <> 'done'")),
+            None => {}
+        }
+        sql
+    }
+}
+
 /// `GET /search?q=`: pages, tasks, projects and routines matching the
-/// text, each section empty for a family the token cannot read.
+/// text and the filters, each section empty for a family the token cannot
+/// read. Blank text finds everything the filters allow; blank text and no
+/// filter finds nothing.
 async fn search(
     ctx: Ctx<SearchesController>,
     State(state): State<AppState>,
@@ -382,40 +462,50 @@ async fn search(
 ) -> Result<Json<Value>, ApiError> {
     let text = params.text("q");
     let query = params::strip(&text);
-    if params::blank(query) {
+    let filter = SearchFilter::read(&params)?;
+    if params::blank(query) && !filter.any() {
         return Ok(Json(json!({
             "query": query, "pages": [], "tasks": [], "projects": [], "routines": [],
         })));
     }
     let ws = Ws::of(&ctx);
     let pattern = format!("%{}%", like_escape(query));
+    let tag = filter.tag.as_ref().map(|(name, _)| name.clone());
     let mut conn = state.pool.acquire().await?;
     let mut pages = Vec::new();
-    if can_read(&ctx, Some("notes")) {
-        let rows = sqlx::query(&format!(
+    if can_read(&ctx, Some("notes")) && filter.wants("pages", true, false) {
+        let sql = format!(
             "SELECT {} FROM pages WHERE account_id = $1 AND archived_at IS NULL AND kind = 'page' \
-             AND (title ILIKE $2 OR body ILIKE $2) ORDER BY updated_at DESC LIMIT $3",
-            records::PAGE_COLUMNS
-        ))
-        .bind(ws.account_id)
+             AND (title ILIKE $2 OR body ILIKE $2){} ORDER BY updated_at DESC LIMIT $3",
+            records::PAGE_COLUMNS,
+            filter.clauses("pages", "Page")
+        );
+        let mut select = sqlx::query(&sql)
+            .bind(ws.account_id)
         .bind(&pattern)
-        .bind(SEARCH_LIMIT)
-        .fetch_all(&mut *conn)
-        .await?;
+        .bind(SEARCH_LIMIT);
+        if let Some(tag) = &tag {
+            select = select.bind(tag);
+        }
+        let rows = select.fetch_all(&mut *conn).await?;
         pages = records::pages(&mut conn, ws.zone, &rows, false).await?;
     }
     let mut found_tasks = Vec::new();
-    if can_read(&ctx, Some("tasks")) {
-        let rows = sqlx::query(&format!(
-            "SELECT {} FROM tasks WHERE account_id = $1 AND (title ILIKE $2 OR notes ILIKE $2) \
+    if can_read(&ctx, Some("tasks")) && filter.wants("tasks", true, true) {
+        let sql = format!(
+            "SELECT {} FROM tasks WHERE account_id = $1 AND (title ILIKE $2 OR notes ILIKE $2){} \
              ORDER BY status ASC, updated_at DESC LIMIT $3",
-            tasks::COLUMNS
-        ))
-        .bind(ws.account_id)
+            tasks::COLUMNS,
+            filter.clauses("tasks", "Task")
+        );
+        let mut select = sqlx::query(&sql)
+            .bind(ws.account_id)
         .bind(&pattern)
-        .bind(SEARCH_LIMIT)
-        .fetch_all(&mut *conn)
-        .await?;
+        .bind(SEARCH_LIMIT);
+        if let Some(tag) = &tag {
+            select = select.bind(tag);
+        }
+        let rows = select.fetch_all(&mut *conn).await?;
         let stored = tasks::rows(&rows)?;
         found_tasks = tasks::serialize(&mut conn, &ws, &stored)
             .await?
@@ -424,10 +514,11 @@ async fn search(
             .collect();
     }
     let mut found_projects = Vec::new();
-    if can_read(&ctx, Some("projects")) {
+    if can_read(&ctx, Some("projects")) && filter.wants("projects", false, false) {
         let rows = sqlx::query(&format!(
-            "SELECT {} FROM projects WHERE account_id = $1 AND archived_at IS NULL AND name ILIKE $2",
-            projects::COLUMNS
+            "SELECT {} FROM projects WHERE account_id = $1 AND archived_at IS NULL AND name ILIKE $2{}",
+            projects::COLUMNS,
+            filter.clauses("projects", "Project")
         ))
         .bind(ws.account_id)
         .bind(&pattern)
@@ -438,10 +529,11 @@ async fn search(
         }
     }
     let mut found_routines = Vec::new();
-    if can_read(&ctx, Some("routines")) {
+    if can_read(&ctx, Some("routines")) && filter.wants("routines", false, false) {
         let rows = sqlx::query(&format!(
-            "SELECT {} FROM routines WHERE account_id = $1 AND archived_at IS NULL AND name ILIKE $2",
-            routines::COLUMNS
+            "SELECT {} FROM routines WHERE account_id = $1 AND archived_at IS NULL AND name ILIKE $2{}",
+            routines::COLUMNS,
+            filter.clauses("routines", "Routine")
         ))
         .bind(ws.account_id)
         .bind(&pattern)
