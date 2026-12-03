@@ -22,6 +22,7 @@ mod executor;
 mod extension_tools;
 mod mcp;
 pub(crate) mod oauth;
+pub mod personal_summary;
 pub mod providers;
 mod references;
 pub mod runs;
@@ -48,6 +49,7 @@ pub fn router() -> Router<AppState> {
         .merge(actions::router())
         .merge(ask::router())
         .merge(suggestions::router())
+        .merge(personal_summary::router())
 }
 
 /// `Api::V1::Ai::BaseController#require_ai_enabled`.

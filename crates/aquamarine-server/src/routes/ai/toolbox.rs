@@ -119,16 +119,19 @@ fn ask_definition() -> Value {
 
 /// `workspace_tool`: a workspace or extension tool by name, without loading
 /// remote servers. `key_ring`: whether the request's token carries keys.
+/// `app`: whether the Aquamarine app decides the change, which can seal a
+/// create in an end-to-end encrypted collection.
 pub(super) async fn workspace_tool(
     conn: &mut PgConnection,
     account: Uuid,
     name: &str,
     key_ring: bool,
+    app: bool,
 ) -> Result<Option<Tool>, ApiError> {
     if let Some(tool) = workspace::tools().into_iter().find(|t| t.name == name) {
         return Ok(Some(from_workspace(tool)));
     }
-    Ok(extension_tools(conn, account, key_ring)
+    Ok(extension_tools(conn, account, key_ring, app)
         .await?
         .into_iter()
         .find(|t| t.name == name))
@@ -146,11 +149,24 @@ fn from_workspace(tool: workspace::Tool) -> Tool {
     }
 }
 
+const SEALED_CREATE_NOTE: &str = "These records are end-to-end encrypted: you cannot read \
+    or change the ones already saved, and the person's app encrypts this one when they accept \
+    it. Add one only when the person asks for it or it is clearly new.";
+
+/// Whether an extension tool is offered. Without a key ring, reads of an
+/// end-to-end encrypted collection would put decrypted text in the run
+/// history and updates would keep the old text for undo; only the app can
+/// seal a new record.
+fn offered(encrypted: bool, sealed_create: bool, key_ring: bool, app: bool) -> bool {
+    !encrypted || key_ring || (app && sealed_create)
+}
+
 /// The extension tools of `workspace_tools`, after the workspace tools.
 async fn extension_tools(
     conn: &mut PgConnection,
     account: Uuid,
     key_ring: bool,
+    app: bool,
 ) -> Result<Vec<Tool>, ApiError> {
     let mut taken: HashSet<String> = workspace::tools()
         .iter()
@@ -159,15 +175,26 @@ async fn extension_tools(
     taken.extend(RESERVED.iter().map(|n| n.to_string()));
     let mut tools = Vec::new();
     for declared in extension_tools::declared(conn, account).await? {
-        // Without a key ring (the in-app assistant) a proposed write would
-        // store the record's text in plain form.
-        if declared.encrypted() && !key_ring {
+        if !offered(
+            declared.encrypted(),
+            declared.sealed_create(),
+            key_ring,
+            app,
+        ) {
             continue;
         }
         if !taken.insert(declared.name.clone()) {
             continue;
         }
-        tools.push(Tool::of_extension(declared));
+        let sealed = declared.encrypted() && !key_ring;
+        let mut tool = Tool::of_extension(declared);
+        if sealed {
+            tool.description = format!("{} {SEALED_CREATE_NOTE}", tool.description)
+                .chars()
+                .take(1_200)
+                .collect();
+        }
+        tools.push(tool);
     }
     Ok(tools)
 }
@@ -287,7 +314,7 @@ impl Toolbox {
             }
         }
         // The in-app assistant has no key ring.
-        let extension = extension_tools(conn, account, false).await?;
+        let extension = extension_tools(conn, account, false, true).await?;
         let mut taken: HashSet<String> = workspace::tools()
             .iter()
             .map(|t| t.name.to_string())
@@ -921,6 +948,28 @@ async fn named(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offers_encrypted_extension_tools_only_where_their_text_stays_sealed() {
+        // (encrypted, sealed_create, key_ring, app) => offered
+        let cases = [
+            ((false, false, false, false), true),
+            ((false, false, false, true), true),
+            ((true, false, true, false), true),
+            ((true, true, true, false), true),
+            ((true, true, false, true), true),
+            ((true, false, false, true), false),
+            ((true, true, false, false), false),
+            ((true, false, false, false), false),
+        ];
+        for ((encrypted, create, key_ring, app), want) in cases {
+            assert_eq!(
+                offered(encrypted, create, key_ring, app),
+                want,
+                "encrypted={encrypted} create={create} key_ring={key_ring} app={app}"
+            );
+        }
+    }
 
     #[test]
     fn quoted_squishes_and_truncates_as_rails_does() {

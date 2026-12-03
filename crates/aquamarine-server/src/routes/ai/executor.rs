@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use super::actions::{Action, VALID, forget_sealed_text, saved};
+use super::actions::{Action, VALID, forget_sealed_record, forget_sealed_text, saved};
 use super::extension_tools;
 use super::toolbox::{RESULT_LIMIT, Tool, workspace_tool};
 use super::workspace::{self, SealedEvent, Writes};
@@ -196,10 +196,27 @@ async fn apply_workspace(
     let account = ws.account_id;
     let name = action.tool.as_str();
     let key_ring = session.is_some_and(|s| s.token_secret().is_some());
-    let Some(tool) = workspace_tool(conn, account, name, key_ring).await? else {
+    let app = session.is_none();
+    let Some(tool) = workspace_tool(conn, account, name, key_ring, app).await? else {
         return Err(Failure::Refused(format!("Unknown tool {name}.")));
     };
     let args = tool.sent_args(&action.arguments);
+    let sealed_create = tool
+        .extension
+        .as_ref()
+        .filter(|declared| declared.sealed_create() && !key_ring);
+    if let Some(declared) = sealed_create {
+        let Some(sealed) = sealed else {
+            return Err(Failure::Refused(format!(
+                "{} is end-to-end encrypted. Accept this change in the Aquamarine app, which encrypts it.",
+                declared.install.name
+            )));
+        };
+        // Applied or failed, the change is decided, so its text goes.
+        let done = apply_logged(conn, action, ws, session, &tool, &args, Some(&sealed)).await?;
+        forget_sealed_record(conn, action, &declared.sealed_summary()).await?;
+        return Ok(done);
+    }
     let sealed = sealed.filter(|_| name == "events_create");
     // This server holds no key ring, so an encrypted calendar always needs
     // the app to encrypt the event.
@@ -299,9 +316,23 @@ async fn run_workspace(
         Err(error) => return Err(error),
     };
     let started = time::now();
-    let reply = match sealed {
-        Some(sealed) => workspace::create_sealed_event(conn, ws, writes, args, sealed).await?,
-        None => run(conn, ws, session, writes, tool, args).await?,
+    let reply = match (sealed, &tool.extension) {
+        (Some(sealed), Some(declared)) => {
+            extension_tools::create_sealed(
+                conn,
+                ws.account_id,
+                ws.zone,
+                &mut writes.changes,
+                declared,
+                args,
+                sealed,
+            )
+            .await?
+        }
+        (Some(sealed), None) => {
+            workspace::create_sealed_event(conn, ws, writes, args, sealed).await?
+        }
+        (None, _) => run(conn, ws, session, writes, tool, args).await?,
     };
     if reply.error {
         return Ok(Some((reply, None)));

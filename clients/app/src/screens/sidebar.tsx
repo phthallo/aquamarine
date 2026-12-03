@@ -74,6 +74,11 @@ export function SidebarNav(props: {
   const isHidden = (item: NavItem) => (item.optional ? !shown().includes(item.route) : hidden().includes(item.route));
   const visible = () => sorted().filter((item) => !isHidden(item));
   const hiddenItems = () => sorted().filter(isHidden);
+  // Extension tabs sit in their own section and only reorder among themselves.
+  const fromExtension = (item: NavItem) => !!item.extensionId;
+  const visibleBeside = (item: NavItem) => visible().filter((other) => fromExtension(other) === fromExtension(item));
+  const builtinVisible = () => visible().filter((item) => !fromExtension(item));
+  const extensionVisible = () => visible().filter(fromExtension);
 
   function saveOrder(routes: string[]) {
     setOrder(routes);
@@ -97,18 +102,20 @@ export function SidebarNav(props: {
     routes.splice(at < 0 ? routes.length : at, 0, route);
     saveOrder(routes);
   }
-  function shift(route: string, by: -1 | 1) {
-    const list = visible().map((item) => item.route);
-    const i = list.indexOf(route);
+  function shift(item: NavItem, by: -1 | 1) {
+    const list = visibleBeside(item).map((i) => i.route);
+    const i = list.indexOf(item.route);
     const j = i + by;
     if (i < 0 || j < 0 || j >= list.length) return;
     // Past the neighbour when moving down, before it when moving up.
-    move(route, by === 1 ? (list[j + 1] ?? null) : list[j]);
+    move(item.route, by === 1 ? (list[j + 1] ?? null) : list[j]);
   }
 
   const active = (route: string) => (props.route === route || props.route.startsWith(`${route}/`) ? "page" : undefined);
   const isItem = (payload: Payload): payload is Extract<Payload, { type: "route" }> =>
     payload.type === "route" && props.items.some((item) => item.route === payload.route);
+  const sameSection = (payload: Extract<Payload, { type: "route" }>, item: NavItem) =>
+    props.items.some((other) => other.route === payload.route && fromExtension(other) === fromExtension(item));
 
   function target(el: HTMLElement, item: NavItem) {
     const below = (e: MouseEvent) => {
@@ -119,7 +126,7 @@ export function SidebarNav(props: {
     // A task dropped on Inbox or Today moves there.
     const takesTask = (payload: Payload) => payload.type === "task" && routeDestination(item.route, props.store) !== null;
     const off = dropTarget(el, {
-      accepts: (payload) => takesTask(payload) || (isItem(payload) && payload.route !== item.route),
+      accepts: (payload) => takesTask(payload) || (isItem(payload) && payload.route !== item.route && sameSection(payload, item)),
       over: (payload, e) => {
         clear();
         el.classList.add(takesTask(payload) ? "drop-into" : below(e) ? "drop-after" : "drop-before");
@@ -131,8 +138,8 @@ export function SidebarNav(props: {
           if (payload.task_id && to) attempt(() => moveTask(props.store, payload.task_id!, to));
           return;
         }
-        if (!isItem(payload)) return;
-        const list = visible().map((i) => i.route);
+        if (!isItem(payload) || !sameSection(payload, item)) return;
+        const list = visibleBeside(item).map((i) => i.route);
         const at = list.indexOf(item.route);
         move(payload.route, below(e) ? (list[at + 1] ?? null) : item.route);
       }
@@ -140,45 +147,54 @@ export function SidebarNav(props: {
     onCleanup(off);
   }
 
+  const row = (item: NavItem) => {
+    const section = () => visibleBeside(item);
+    return (
+      <ContextMenu>
+        <ContextMenuTrigger
+          as="a"
+          href={`#/${item.route}`}
+          aria-current={active(item.route)}
+          ref={(el: HTMLElement) => target(el, item)}
+          {...draggable({ type: "route", route: item.route }, item.label)}
+        >
+          <Glyph of={item.icon} />{item.label}
+        </ContextMenuTrigger>
+        <ContextMenuContent>
+          <ContextMenuItem onSelect={() => props.openTab(item.route)}><PanelTop size={14} />Open in new tab</ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem disabled={section()[0] === item} onSelect={() => shift(item, -1)}><ArrowUp size={14} />Move up</ContextMenuItem>
+          <ContextMenuItem disabled={section()[section().length - 1] === item} onSelect={() => shift(item, 1)}><ArrowDown size={14} />Move down</ContextMenuItem>
+          <ContextMenuItem disabled={visible().length === 1} onSelect={() => setVisible(item, false)}><EyeOff size={14} />Hide</ContextMenuItem>
+          <Show when={hiddenItems().length}>
+            <ContextMenuSub overlap gutter={4}>
+              <ContextMenuSubTrigger><Eye size={14} />Show hidden</ContextMenuSubTrigger>
+              <ContextMenuSubContent>
+                <For each={hiddenItems()}>{(h) => (
+                  <ContextMenuItem onSelect={() => setVisible(h, true)}>{h.label}</ContextMenuItem>
+                )}</For>
+              </ContextMenuSubContent>
+            </ContextMenuSub>
+          </Show>
+          <Show when={item.extensionId}>{(id) => (
+            <>
+              <ContextMenuSeparator />
+              <ContextMenuItem onSelect={() => props.go(extensionSettingsRoute(id()))}><Puzzle size={14} />Extension settings</ContextMenuItem>
+            </>
+          )}</Show>
+        </ContextMenuContent>
+      </ContextMenu>
+    );
+  };
+
   return (
-    <nav>
-      <For each={visible()}>{(item) => (
-        <ContextMenu>
-          <ContextMenuTrigger
-            as="a"
-            href={`#/${item.route}`}
-            aria-current={active(item.route)}
-            ref={(el: HTMLElement) => target(el, item)}
-            {...draggable({ type: "route", route: item.route }, item.label)}
-          >
-            <Glyph of={item.icon} />{item.label}
-          </ContextMenuTrigger>
-          <ContextMenuContent>
-            <ContextMenuItem onSelect={() => props.openTab(item.route)}><PanelTop size={14} />Open in new tab</ContextMenuItem>
-            <ContextMenuSeparator />
-            <ContextMenuItem disabled={visible()[0] === item} onSelect={() => shift(item.route, -1)}><ArrowUp size={14} />Move up</ContextMenuItem>
-            <ContextMenuItem disabled={visible()[visible().length - 1] === item} onSelect={() => shift(item.route, 1)}><ArrowDown size={14} />Move down</ContextMenuItem>
-            <ContextMenuItem disabled={visible().length === 1} onSelect={() => setVisible(item, false)}><EyeOff size={14} />Hide</ContextMenuItem>
-            <Show when={hiddenItems().length}>
-              <ContextMenuSub overlap gutter={4}>
-                <ContextMenuSubTrigger><Eye size={14} />Show hidden</ContextMenuSubTrigger>
-                <ContextMenuSubContent>
-                  <For each={hiddenItems()}>{(h) => (
-                    <ContextMenuItem onSelect={() => setVisible(h, true)}>{h.label}</ContextMenuItem>
-                  )}</For>
-                </ContextMenuSubContent>
-              </ContextMenuSub>
-            </Show>
-            <Show when={item.extensionId}>{(id) => (
-              <>
-                <ContextMenuSeparator />
-                <ContextMenuItem onSelect={() => props.go(extensionSettingsRoute(id()))}><Puzzle size={14} />Extension settings</ContextMenuItem>
-              </>
-            )}</Show>
-          </ContextMenuContent>
-        </ContextMenu>
-      )}</For>
-    </nav>
+    <>
+      <nav><For each={builtinVisible()}>{row}</For></nav>
+      <Show when={extensionVisible().length}>
+        <div class="tree-head" id="side-extensions">Extensions</div>
+        <nav aria-labelledby="side-extensions"><For each={extensionVisible()}>{row}</For></nav>
+      </Show>
+    </>
   );
 }
 

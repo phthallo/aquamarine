@@ -15,7 +15,8 @@ import spec from "./spec.json";
 import { validateManifest, validateIndex, compareVersions, APP_VERSION, API_VERSION, type Manifest, type IndexEntry } from "./manifest";
 import { workerSandbox, type Sandbox, type SandboxFactory } from "./sandbox";
 import { sandboxedFrame, type FrameFactory } from "./frame_host";
-import { Api, ApiError, secureAddress } from "../api";
+import { Api, ApiError, secureAddress, type PersonalSummaryAnswer, type PersonalSummaryPlan } from "../api";
+import { applyEdits, headings } from "./sections";
 import type { Store } from "../store";
 import type { LocalFs } from "../platform";
 import type { CalendarEvent, Page, TagUse, Task } from "../types";
@@ -26,6 +27,7 @@ import { referenceLabel } from "../references";
 import { coreLabel, notesLinking, parseCoreRef, type Backlink } from "../links";
 import { linkIndexFor, refsIn } from "../link_index";
 import * as cc from "../collection_crypto";
+import { hostFor, registerHost } from "./hosts";
 
 const CODE_LIMIT = 512 * 1024;
 const RENDER_LIMIT = 200 * 1024;
@@ -43,6 +45,28 @@ const KIND = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const ROUTE = /^[\w-]+(\/[\w-]+)*$/;
 const REFERENCE_LIMIT = 8;
 const LINK_SCAN_LIMIT = 500;
+const PERSONAL = "personal";
+// The route refuses more notes, or more characters in all, and cuts each
+// note's body to SUMMARY_NOTE_CHARS.
+const SUMMARY_NOTES = 40;
+const SUMMARY_CHARS = 300_000;
+const SUMMARY_NOTE_CHARS = 20_000;
+// Pages, and relationships, the write step may open, and their text in all;
+// the route cuts each page body and relationship summary to these.
+const SUMMARY_OPEN = 8;
+const SUMMARY_OPEN_CHARS = 200_000;
+const SUMMARY_PAGE_CHARS = 100_000;
+const SUMMARY_RELATIONSHIP_CHARS = 20_000;
+
+// Cut by code point, as the route counts; cutting by UTF-16 unit could
+// leave half a surrogate pair, which the route cannot parse.
+const cutChars = (text: string, max: number) => Array.from(text).slice(0, max).join("");
+// How far back a note change is still sent.
+const SUMMARY_DAYS = 30;
+
+function localDay(d: Date) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
 
 export type Source = "index" | "folder";
 
@@ -136,10 +160,9 @@ const pick = (value: unknown, keys: string[], what: string) => {
 };
 const withoutBody = ({ body: _body, ...page }: Page) => page;
 
-const HOSTS = new WeakMap<object, ExtensionHost>();
-export function hostFor(store: object): ExtensionHost | null {
-  return HOSTS.get(store) || null;
-}
+export interface ProposedRecord { extension: string; collection: string; values: Record<string, unknown> }
+
+export { hostFor };
 
 export class ExtensionHost extends EventTarget {
   store: Store;
@@ -164,7 +187,7 @@ export class ExtensionHost extends EventTarget {
     this.fetchFn = fetchFn || store.fetchFn || globalThis.fetch.bind(globalThis);
     this.makeSandbox = sandbox;
     this.makeFrame = frame;
-    HOSTS.set(store, this);
+    registerHost(store, this);
     store.subscribe(() => this.storeChanged());
   }
 
@@ -185,6 +208,7 @@ export class ExtensionHost extends EventTarget {
     } else if (this.loaded && this.folder !== this.scanned) {
       this.rescan();
     }
+    void this.dailySummary();
     if (this.changeQueued) return;
     this.changeQueued = true;
     queueMicrotask(() => {
@@ -685,6 +709,181 @@ export class ExtensionHost extends EventTarget {
     return { id: row.id, title, subtitle: null };
   }
 
+  // Personal's daily update. Notes changed since the last run go to the
+  // user's model through /ai/personal_summary, which keeps none of the text;
+  // the answer is saved here as Personal's records, so an encrypted
+  // collection is sealed on this device. Only the official extension may
+  // ask for it: the records it reads back summarise every note, which a
+  // look-alike without read:notes must not get.
+  private summarising = false;
+
+  async dailySummary() {
+    const now = new Date();
+    const installed = this.installed.get(PERSONAL);
+    const ext = this.running.get(PERSONAL);
+    // Before the first sync the pages are this device's snapshot.
+    if (this.summarising || !ext || installed?.source !== "index" || !installed.official || !this.store.aiEnabled || !this.store.syncedAt) return;
+    const key = `ext_settings:${PERSONAL}`;
+    const settings = () => { try { return JSON.parse(this.store.read(key) || "{}") as Record<string, any>; } catch { return {}; } };
+    const today = localDay(now);
+    const start = settings();
+    if (!start.daily || (!start.requested && start.last?.day === today)) return;
+    this.summarising = true;
+    const account = this.store.accountId;
+    // Each note version already summarised, by id, kept out of the
+    // extension's settings. A version is marked only after a run succeeds,
+    // and a note that syncs in late with an older date is still unmarked.
+    const sentKey = `personal_summary_sent:${this.store.accountId}`;
+    const floor = now.getTime() - SUMMARY_DAYS * 86_400_000;
+    let sent: Record<string, string> = {};
+    try { sent = JSON.parse(this.store.read(sentKey) || "{}"); } catch { /* start over */ }
+    let outcome: { error?: string; changed: number; kept: number };
+    try {
+      const run = await this.summarise(ext, sent, floor);
+      sent = Object.fromEntries(Object.entries({ ...sent, ...run.sent }).filter(([, at]) => Date.parse(at) > floor));
+      this.store.write(sentKey, JSON.stringify(sent));
+      outcome = { changed: run.changed, kept: run.kept };
+    } catch (e) {
+      outcome = { error: (e as Error).message || "The update failed.", changed: 0, kept: 0 };
+    } finally {
+      this.summarising = false;
+    }
+    // The settings and sent notes are the workspace's, not the one opened since.
+    if (this.store.accountId !== account) return;
+    // Written on failure too, so a broken model is tried once a day, not on every change.
+    this.store.write(key, JSON.stringify({ ...settings(), requested: null, last: { day: today, at: now.toISOString(), ...outcome } }));
+    if (outcome.changed) this.store.extensionRecordsVersion++;
+    this.changed();
+  }
+
+  // Oldest changes first, so a backlog over SUMMARY_NOTES or SUMMARY_CHARS
+  // carries over to the next day instead of being skipped.
+  private async summarise(ext: Running, done: Record<string, string>, floor: number) {
+    const call = (method: string, args: unknown[]) => HANDLERS[method].call(this, ext, args) as Promise<any>;
+    const notes = [...this.store.pages.values()]
+      .filter((p) => (p.kind ?? "page") === "page" && !p.template && !p.archived_at && p.updated_at && Date.parse(p.updated_at) > floor && done[p.id] !== p.updated_at)
+      .sort((a, b) => Date.parse(a.updated_at!) - Date.parse(b.updated_at!))
+      .slice(0, SUMMARY_NOTES);
+    // A note deleted since the last sync is skipped; any other failure ends the run.
+    const pagesLoaded = await Promise.all(notes.map((p) => this.store.loadPage(p.id).catch((e) => {
+      if (e instanceof ApiError && e.status === 404) return null;
+      throw e;
+    })));
+    // `order` is every note looked at, `at[i]` where loaded note i sits in it.
+    const order: Page[] = [];
+    const at: number[] = [];
+    const loaded: { id: string; title: string; body: string; updated_at: string | null }[] = [];
+    let total = 0;
+    for (const [i, note] of notes.entries()) {
+      const page = pagesLoaded[i];
+      const body = typeof page?.body === "string" ? cutChars(page.body.trim(), SUMMARY_NOTE_CHARS) : "";
+      const title = (page?.title ?? "").trim();
+      const size = Array.from(title).length + Array.from(body).length;
+      if (body && total + size > SUMMARY_CHARS) break;
+      order.push(note);
+      if (!body) continue;
+      total += size;
+      at.push(order.length - 1);
+      loaded.push({ id: note.id, title, body, updated_at: note.updated_at ?? null });
+    }
+    // Marks the notes up to the first of `loaded` not sent, so the rest go next time.
+    const sentUpTo = (count: number) => Object.fromEntries(order.slice(0, count < loaded.length ? at[count] : order.length).map((n) => [n.id, n.updated_at!]));
+    if (!loaded.length) return { changed: 0, kept: 0, sent: sentUpTo(0) };
+
+    // The route takes at most 200 pages and 200 relationships.
+    const [pages, relationships, briefings] = await Promise.all(["pages", "relationships", "briefing"].map((c) => call("records.list", [c, { limit: 200 }]))) as StoredRecord[][];
+    const peopleExt = this.running.get("people");
+    const people = peopleExt
+      ? (await (HANDLERS["records.list"].call(this, peopleExt, ["people", { limit: 500 }]) as Promise<StoredRecord[]>).catch(() => []))
+      : [];
+    const brief = briefings[0] ?? null;
+    const s = (v: unknown) => (typeof v === "string" ? v : "");
+    const request = {
+      pages: pages.map((r) => ({ id: r.id, title: s(r.data?.title), section: s(r.data?.section), summary: s(r.data?.summary), headings: headings(s(r.data?.body)) })),
+      relationships: relationships.map((r) => ({ id: r.id, ref: s(r.data?.ref), kind: s(r.data?.kind), since: s(r.data?.since) || null })),
+      people: people.flatMap((r) => (s(r.data?.name) ? [{ ref: `people/${r.id}`, name: s(r.data?.name) }] : []))
+    };
+    // The plan step sees the index and names what to open; the write step
+    // gets that text and answers the changes.
+    const ask = async (batch: typeof loaded) => {
+      const plan = await this.store.api.personalSummary<PersonalSummaryPlan>({ step: "plan", notes: batch, ...request });
+      let budget = SUMMARY_OPEN_CHARS;
+      const open = (ids: string[], text: (id: string) => string, max: number) => {
+        const picked = new Map<string, string>();
+        for (const id of ids.slice(0, SUMMARY_OPEN)) {
+          const body = cutChars(text(id).trim(), max);
+          const size = Array.from(body).length;
+          if (size > budget) break;
+          budget -= size;
+          picked.set(id, body);
+        }
+        return picked;
+      };
+      const record = (rows: StoredRecord[], field: string) => (id: string) => s(rows.find((r) => r.id === id)?.data?.[field]);
+      const openPages = open(plan.pages ?? [], record(pages, "body"), SUMMARY_PAGE_CHARS);
+      const openRelationships = open(plan.relationships ?? [], record(relationships, "summary"), SUMMARY_RELATIONSHIP_CHARS);
+      return this.store.api.personalSummary<PersonalSummaryAnswer>({
+        step: "write",
+        notes: batch,
+        pages: request.pages.map((p) => (openPages.has(p.id) ? { ...p, body: openPages.get(p.id) } : p)),
+        relationships: request.relationships.map((r) => (openRelationships.has(r.id) ? { ...r, summary: openRelationships.get(r.id) } : r)),
+        people: request.people,
+        briefing: brief ? { id: brief.id, body: s(brief.data?.body) } : null
+      });
+    };
+    // An answer cut off at the model's output limit, or a request too big
+    // for the route, is tried once more with the first half of the notes.
+    let batch = loaded;
+    let answer: PersonalSummaryAnswer;
+    try {
+      answer = await ask(batch);
+    } catch (e) {
+      if (!(e instanceof ApiError) || ![413, 502].includes(e.status) || batch.length < 2) throw e;
+      batch = loaded.slice(0, Math.ceil(loaded.length / 2));
+      answer = await ask(batch);
+    }
+    const sent = sentUpTo(batch.length);
+
+    // Refs and sources add to what the record had; the model sees neither.
+    // Caps are the manifest's.
+    const union = (old: unknown, add: string[], cap: number) => [...new Set([...(Array.isArray(old) ? old : []), ...add])].slice(-cap);
+    const clean = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && v !== "" && !(Array.isArray(v) && !v.length)));
+    // A relationship summary less than half as long as a long one likely
+    // dropped part of it, so it keeps its old version. Pages change by
+    // section, so the sections the model left out stay as they were.
+    const shrunk = (old: unknown, next: string) => typeof old === "string" && old.length > 1000 && next.length < old.length / 2;
+    let changed = 0;
+    let kept = 0;
+    // A new page named like one already there is skipped: a run that failed
+    // part way through sends the same notes again the next day.
+    const titled = (t: unknown) => s(t).trim().toLowerCase();
+    const titles = new Set(pages.map((r) => titled(r.data?.title)));
+    for (const p of answer.pages ?? []) {
+      const old = p.id ? pages.find((r) => r.id === p.id) : null;
+      if (!old && titles.has(titled(p.title))) continue;
+      titles.add(titled(p.title));
+      const body = applyEdits(s(old?.data?.body), p.edits ?? []);
+      // Over the manifest's maxLength the save would fail every run.
+      if (body.length > SUMMARY_PAGE_CHARS) { kept++; continue; }
+      const data = clean({ title: p.title, section: p.section, summary: p.summary ?? s(old?.data?.summary), body, refs: union(old?.data?.refs, p.refs, 100), sources: union(old?.data?.sources, p.sources, 500) });
+      await (old ? call("records.update", ["pages", old.id, data]) : call("records.create", ["pages", data]));
+      changed++;
+    }
+    for (const r of answer.relationships ?? []) {
+      const old = r.id ? relationships.find((x) => x.id === r.id) : null;
+      if (!old && relationships.some((x) => x.data?.ref === r.ref)) continue;
+      if (old && shrunk(old.data?.summary, r.summary)) { kept++; continue; }
+      const data = clean({ ref: r.ref, kind: r.kind, since: r.since, summary: r.summary, sources: union(old?.data?.sources, r.sources, 500) });
+      await (old ? call("records.update", ["relationships", old.id, data]) : call("records.create", ["relationships", data]));
+      changed++;
+    }
+    if (answer.briefing?.trim()) {
+      await (brief ? call("records.update", ["briefing", brief.id, { body: answer.briefing }]) : call("records.create", ["briefing", { body: answer.briefing }]));
+      changed++;
+    }
+    return { changed, kept, sent };
+  }
+
   async deleteReference(entry: ReferenceEntry, recordId: string) {
     const ext = this.running.get(entry.extensionId);
     if (!ext) return;
@@ -844,6 +1043,45 @@ export class ExtensionHost extends EventTarget {
     return keys;
   }
 
+  // An assistant change that adds a record to an end-to-end encrypted
+  // collection, sealed here under an id this device picks; null for any other
+  // change. The keys are loaded again first, so a key another device moved to
+  // is used rather than failing the change on the server. Only the fields the
+  // collection declares are sealed: the server drops any others before it
+  // checks the proposal against the schema. `earlier`: records sealed for
+  // the same bulk accept, which are not stored yet.
+  async sealProposedRecord(tool: string, args: Record<string, unknown>, earlier: ProposedRecord[] = []) {
+    const found = [...this.installed.values()].flatMap(({ manifest }) =>
+      manifest.tools
+        .filter((t) => t.action === "create" && `${manifest.id.replace(/-/g, "_")}_${t.name}` === tool)
+        .map((t) => ({ manifest, collection: t.collection })))[0];
+    if (!found) return null;
+    const { manifest, collection } = found;
+    const keys = keysFor(this.store);
+    await keys.ready(true);
+    if (!keys.encrypted(manifest.id, collection)) return null;
+    const ext = this.running.get(manifest.id);
+    if (!ext) throw new Error(`Turn on ${manifest.name} to accept this. Its records are end-to-end encrypted, and the running extension encrypts them.`);
+    const declared = (manifest.collections[collection]?.schema as { properties?: Record<string, unknown> } | null)?.properties ?? {};
+    const values = Object.fromEntries(Object.entries(args).filter(([key]) => key !== "id" && key !== "tags" && Object.hasOwn(declared, key)));
+    const others = earlier.filter((r) => r.extension === manifest.id && r.collection === collection).map((r) => r.values);
+    if (manifest.id === PERSONAL) await this.refusePersonalDuplicate(ext, collection, values, others);
+    const record = await keys.seal(manifest.id, collection, crypto.randomUUID(), values);
+    earlier.push({ extension: manifest.id, collection, values });
+    return record;
+  }
+
+  // The assistant cannot read encrypted Personal records, so it may propose
+  // one that is already there.
+  private async refusePersonalDuplicate(ext: Running, collection: string, values: Record<string, unknown>, others: Record<string, unknown>[]) {
+    const rows = await (HANDLERS["records.list"].call(this, ext, [collection, { limit: 200 }]) as Promise<StoredRecord[]>);
+    const data = [...rows.map((row) => row.data || {}), ...others];
+    const same = (a: unknown, b: unknown) => typeof a === "string" && typeof b === "string" && a.trim().toLowerCase() === b.trim().toLowerCase();
+    if (collection === "briefing" && data.length) throw new Error("Personal already has a briefing. Skip this change and edit the briefing in Personal.");
+    if (collection === "relationships" && data.some((d) => d.ref === values.ref)) throw new Error("Personal already has a relationship with this person. Skip this change.");
+    if (collection === "pages" && data.some((d) => same(d.title, values.title))) throw new Error(`Personal already has a page called "${String(values.title).trim()}". Skip this change.`);
+  }
+
   // Storage helpers ----------------------------------------------------------
 
   private list(key: string): string[] {
@@ -951,6 +1189,7 @@ const HANDLERS: Record<string, Handler> = {
     const json = JSON.stringify(obj(values, "settings"));
     if (json.length > SETTINGS_LIMIT) throw new Error(`settings are larger than ${SETTINGS_LIMIT / 1024} KB`);
     this.store.write(`ext_settings:${ext.manifest.id}`, json);
+    if (ext.manifest.id === PERSONAL) queueMicrotask(() => void this.dailySummary());
     return JSON.parse(json);
   },
   // An end-to-end encrypted collection reaches the server as ciphertext:

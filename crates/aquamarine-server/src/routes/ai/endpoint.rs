@@ -775,7 +775,8 @@ async fn call_extension(
     }
     let mut tx = pool.begin().await?;
     let key_ring = caller.session.token_secret().is_some();
-    let tool = toolbox::workspace_tool(&mut tx, ws.account_id, &declared.name, key_ring).await?;
+    let tool =
+        toolbox::workspace_tool(&mut tx, ws.account_id, &declared.name, key_ring, false).await?;
     let (events, reply) = match tool {
         Some(tool) if !declared.encrypted() => {
             let args = tool.sent_args(&Value::Object(args));
@@ -879,7 +880,7 @@ async fn call(
             .await?
             .is_some();
     let key_ring = caller.session.token_secret().is_some();
-    let tool = toolbox::workspace_tool(&mut tx, ws.account_id, name, key_ring)
+    let tool = toolbox::workspace_tool(&mut tx, ws.account_id, name, key_ring, false)
         .await?
         .ok_or_else(ApiError::not_found)?;
     let (events, reply) = if sealed {

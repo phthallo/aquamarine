@@ -405,7 +405,7 @@ async fn edit(
     let tool = if action.remote() {
         None
     } else {
-        toolbox::workspace_tool(&mut tx, ctx.account.id, &action.tool, key_ring).await?
+        toolbox::workspace_tool(&mut tx, ctx.account.id, &action.tool, key_ring, true).await?
     };
     let Some(tool) = tool else {
         return Err(unprocessable("This change cannot be edited.".into()));
@@ -453,6 +453,14 @@ async fn reject_action(
         )));
     }
     set_status(conn, action.id, "rejected").await?;
+    if !action.remote()
+        && let Some(tool) =
+            toolbox::workspace_tool(conn, account, &action.tool, false, true).await?
+        && let Some(declared) = tool.extension.as_ref().filter(|d| d.sealed_create())
+    {
+        forget_sealed_record(conn, action, &declared.sealed_summary()).await?;
+        return Ok(());
+    }
     if action.tool == "events_create"
         && sealed::current_version(conn, account, "calendar_events")
             .await?
@@ -493,6 +501,26 @@ pub(super) fn saved(done: &PgQueryResult) -> Result<(), ApiError> {
         ));
     }
     Ok(())
+}
+
+/// A decided create in an end-to-end encrypted extension collection keeps
+/// only the record's id.
+pub(super) async fn forget_sealed_record(
+    conn: &mut PgConnection,
+    action: &Action,
+    summary: &str,
+) -> Result<(), ApiError> {
+    let done = sqlx::query(&format!(
+        "UPDATE ai_actions SET arguments = '{{}}'::jsonb, \
+         result = CASE WHEN result ? 'id' THEN jsonb_build_object('id', result -> 'id') END, \
+         summary = $2, updated_at = $3 WHERE id = $1 AND {VALID}"
+    ))
+    .bind(action.id)
+    .bind(summary)
+    .bind(time::now())
+    .execute(&mut *conn)
+    .await?;
+    saved(&done)
 }
 
 /// `forget_sealed_text!`.

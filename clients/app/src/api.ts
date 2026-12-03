@@ -6,6 +6,7 @@ import type { GithubWebStart, Onboarding, OnboardingStep, OnboardingUpdate, Publ
 import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision } from "./types";
 import type { Sealing } from "./sealing";
 import { filterParams, type SearchFilters } from "./search_filters";
+import type { SectionEdit } from "./extensions/sections";
 import { recordRequestFailure, type ServerVersion } from "./diagnostics";
 
 // Plain http only to this machine: anywhere else the token and note text
@@ -468,7 +469,9 @@ export class Api {
   aiConversation(id: string) { return this.get<AiRun[]>(`/ai/runs/${id}/conversation`); }
   deleteAiConversation(id: string) { return this.delete(`/ai/runs/${id}`); }
   // A proposed event on an encrypted calendar is encrypted here, under an id this device picks.
-  async applyAiAction(action: AiAction) {
+  // `record`: a proposed extension record the extension host sealed.
+  async applyAiAction(action: AiAction, record: SealedRecord | null = null) {
+    if (record) return this.post<AiAction>(`/ai/actions/${action.id}/apply`, { sealed: record });
     if (action.tool !== "events_create" || !(await this.sealing?.encrypts("calendar_events"))) {
       return this.post<AiAction>(`/ai/actions/${action.id}/apply`);
     }
@@ -477,8 +480,9 @@ export class Api {
     return this.post<AiAction>(`/ai/actions/${action.id}/apply`, { sealed: { id, ciphertext, key_version } });
   }
   // Decides each action in order on the server; one failing leaves the rest decided.
-  async decideAiActions(actions: AiAction[], decision: "accept" | "skip" | "undo") {
-    const sealed: Record<string, { id: string; ciphertext: string; key_version: number }> = {};
+  // `records`: by action id, proposed extension records the extension host sealed.
+  async decideAiActions(actions: AiAction[], decision: "accept" | "skip" | "undo", records: Record<string, SealedRecord> = {}) {
+    const sealed: Record<string, SealedRecord> = { ...records };
     if (decision === "accept" && actions.some((a) => a.tool === "events_create") && (await this.sealing?.encrypts("calendar_events"))) {
       for (const action of actions.filter((a) => a.tool === "events_create")) {
         const id = crypto.randomUUID();
@@ -498,4 +502,28 @@ export class Api {
   aiSuggestions(request: AiSuggestionRequest) {
     return this.post<AiSuggestionAnswer>("/ai/suggestions", request);
   }
+  personalSummary<T extends PersonalSummaryPlan | PersonalSummaryAnswer>(request: PersonalSummaryRequest) {
+    return this.post<T>("/ai/personal_summary", request);
+  }
+}
+
+export interface SealedRecord { id: string; ciphertext: string; key_version: number }
+
+// `plan` sends pages and relationships without body or summary and answers
+// the ids to open; `write` sends those with them and answers the changes.
+export interface PersonalSummaryRequest {
+  step: "plan" | "write";
+  notes: { id: string; title: string; body: string; updated_at: string | null }[];
+  pages: { id: string; title: string; section: string; summary: string; headings: string[]; body?: string }[];
+  relationships: { id: string; ref: string; kind: string; since: string | null; summary?: string }[];
+  people: { ref: string; name: string }[];
+  briefing?: { id: string; body: string } | null;
+}
+
+export interface PersonalSummaryPlan { pages: string[]; relationships: string[] }
+
+export interface PersonalSummaryAnswer {
+  pages: { id: string | null; title: string; section: string; summary: string | null; edits: SectionEdit[]; refs: string[]; sources: string[] }[];
+  relationships: { id: string | null; ref: string; kind: string; since: string | null; summary: string; sources: string[] }[];
+  briefing: string | null;
 }
