@@ -466,7 +466,7 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
       <header class="ai-card-head" onPointerDown={grab} onDblClick={props.unpin} title="Drag to move. Double-click to put it back beside what it is about.">
         {/* Only what the card is about; its prompts already show below and behind it. */}
         <span class="ctx">{(store(), t.label)}</span>
-        <Show when={t.route}>{(route) => <button type="button" class="ai-link away" onClick={() => props.nav.go(route())}>Show</button>}</Show>
+        <Show when={t.route}>{(route) => <button type="button" class="link ai-link away" data-tone="quiet" onClick={() => props.nav.go(route())}>Show</button>}</Show>
         <Show when={(store(), t.runs.length)}>
           <button type="button" class="x" aria-label="Open in the chat" title="Open in the chat" onClick={props.expand}><Maximize2 size={12} /></button>
         </Show>
@@ -538,7 +538,7 @@ export function CommandAi(props: Common & { open: boolean; onOpen: () => void; o
           </Show>
           <div class="ai-context">
             <span class="with">{describe(context()) ? `With ${describe(context())}` : ""}</span>
-            <Show when={ai().runs.length && !ai().busy}><button type="button" class="ai-link" onClick={() => { props.store.ai.restart(); input?.focus(); }}>New conversation</button></Show>
+            <Show when={ai().runs.length && !ai().busy}><button type="button" class="link ai-link" data-tone="quiet" onClick={() => { props.store.ai.restart(); input?.focus(); }}>New conversation</button></Show>
           </div>
         </section>
       </Show>
@@ -578,12 +578,12 @@ function Receipt(props: { store: Store; run: AiRun; show: () => void; dismiss: (
         <Button variant="ghost" size="sm" onClick={props.retry}>Try again</Button>
       </Show>
       <Show when={proposed().length}>
-        <button type="button" class="ai-link" onClick={() => props.store.ai.bulk(key(), proposed(), "apply")}>Accept all</button>
+        <button type="button" class="link ai-link" data-tone="quiet" onClick={() => props.store.ai.bulk(key(), proposed(), "apply")}>Accept all</button>
       </Show>
       <Show when={!proposed().length && applied().some((a) => a.undoable)}>
-        <button type="button" class="ai-link" onClick={() => props.store.ai.bulk(key(), applied().filter((a) => a.undoable), "undo")}>Undo</button>
+        <button type="button" class="link ai-link" data-tone="quiet" onClick={() => props.store.ai.bulk(key(), applied().filter((a) => a.undoable), "undo")}>Undo</button>
       </Show>
-      <button type="button" class="ai-link" onClick={props.show}>Show</button>
+      <button type="button" class="link ai-link" data-tone="quiet" onClick={props.show}>Show</button>
       <IconButton label="Dismiss" onClick={props.dismiss}><X size={14} /></IconButton>
     </div>
   );
@@ -622,7 +622,7 @@ export function InPlaceAi(props: Common) {
           <div class="ai-context">
             <span class="with" />
             <Show when={!ai().busy}>
-              <button type="button" class="ai-link" onClick={() => { props.store.ai.restart(); setOpen(false); input?.focus(); }}>New conversation</button>
+              <button type="button" class="link ai-link" data-tone="quiet" onClick={() => { props.store.ai.restart(); setOpen(false); input?.focus(); }}>New conversation</button>
             </Show>
           </div>
         </section>
@@ -630,7 +630,7 @@ export function InPlaceAi(props: Common) {
       <MessageSquare size={12} class="ai-mark" aria-hidden="true" />
       <AskField placeholder={ai().busy ? "Queue a message" : "Ask AI"} busy={ai().busy} send={send} onEscape={() => { setOpen(false); input?.blur(); }} ref={(el) => (input = el)} />
       <Show when={!open() && ai().runs.length && !ai().busy}>
-        <button type="button" class="ai-link" onClick={() => setOpen(true)}>Answer</button>
+        <button type="button" class="link ai-link" data-tone="quiet" onClick={() => setOpen(true)}>Answer</button>
       </Show>
       <ProposalBar store={props.store} bulkKey="status" actions={ai().proposals} nav={props.nav} />
     </div>

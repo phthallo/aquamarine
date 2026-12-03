@@ -7,7 +7,8 @@ import type { Routine, RoutineAttrs, RoutineStep, RoutineStepAttrs } from "../ty
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { Progress } from "~/ui/progress";
-import { FileText, Plus } from "lucide-solid";
+import { ChevronDown, ChevronUp, FileText, Plus, X } from "lucide-solid";
+import { IconButton } from "~/ui/icon-button";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { ColorSwatches, Field, NEW_PAGE, PageLinkField, linkedPage } from "./shared_fields";
 import { attempt } from "../notify";
@@ -214,9 +215,9 @@ function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => 
               <input type="text" maxlength={120} placeholder="Step" aria-label="Step name" value={s.name} onInput={(e) => patchStep(s.key, { name: e.currentTarget.value })} />
               <input type="number" min="0.5" max="480" step="0.5" aria-label="Minutes" value={s.minutes} onInput={(e) => patchStep(s.key, { minutes: e.currentTarget.value })} />
               <label class="check"><input type="checkbox" checked={s.optional} onChange={(e) => patchStep(s.key, { optional: e.currentTarget.checked })} />Optional</label>
-              <button type="button" class="btn-quiet small" aria-label="Move up" disabled={i() === 0} onClick={() => moveStep(i(), -1)}>↑</button>
-              <button type="button" class="btn-quiet small" aria-label="Move down" disabled={i() === steps().length - 1} onClick={() => moveStep(i(), 1)}>↓</button>
-              <button type="button" class="btn-quiet small" aria-label="Remove step" onClick={() => removeStep(s)}>×</button>
+              <IconButton label="Move up" disabled={i() === 0} onClick={() => moveStep(i(), -1)}><ChevronUp size={16} /></IconButton>
+              <IconButton label="Move down" disabled={i() === steps().length - 1} onClick={() => moveStep(i(), 1)}><ChevronDown size={16} /></IconButton>
+              <IconButton label="Remove step" onClick={() => removeStep(s)}><X size={16} /></IconButton>
               <PageLinkField store={props.store} id={`step-page-${s.key}`} value={s.pageId} newTitle={() => s.name} onChange={(pageId) => patchStep(s.key, { pageId })} />
             </div>
           )}</For>
@@ -225,7 +226,7 @@ function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => 
 
         <div class="form-actions">
           <Show when={r}>
-            <Button type="button" variant="ghost" class="danger" onClick={remove}>Delete</Button>
+            <Button type="button" variant="danger-quiet" onClick={remove}>Delete</Button>
             <Button type="button" variant="outline" onClick={archive}>Archive</Button>
           </Show>
           <Button type="submit" class="end" disabled={!name().trim()}>Save</Button>

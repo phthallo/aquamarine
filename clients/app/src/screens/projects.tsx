@@ -202,7 +202,7 @@ function ProjectEditor(props: { store: Store; project?: Project; onClose: (saved
         </Field>
         <div class="form-actions">
           <Show when={props.project}>
-            <Button type="button" variant="ghost" class="danger" onClick={remove}>Delete</Button>
+            <Button type="button" variant="danger-quiet" onClick={remove}>Delete</Button>
             <Button type="button" variant="outline" onClick={archive}>Archive</Button>
           </Show>
           <Button type="submit" class="end" disabled={!name().trim()}>Save</Button>

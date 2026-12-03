@@ -6,6 +6,7 @@ import type { PolymorphicProps } from "@kobalte/core/polymorphic"
 
 import { cn } from "~/lib/utils"
 import { MenuDeferProvider, createMenuDefer, useMenuDefer } from "~/ui/menu-defer"
+import { menuItem, menuSubTrigger, menuSurface } from "~/ui/menu-styles"
 
 const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger
 const DropdownMenuSub = DropdownMenuPrimitive.Sub
@@ -30,10 +31,7 @@ const DropdownMenuContent = <T extends ValidComponent = "div">(
     <MenuDeferProvider value={menu}>
       <DropdownMenuPrimitive.Portal>
         <DropdownMenuPrimitive.Content
-          class={cn(
-            "z-50 min-w-32 origin-[var(--kb-menu-content-transform-origin)] overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md duration-100 ease-out data-[expanded]:animate-in data-[closed]:animate-out data-[closed]:duration-150 data-[closed]:fade-out-0 data-[expanded]:fade-in-0 data-[closed]:zoom-out-[0.97] data-[expanded]:zoom-in-95",
-            local.class
-          )}
+          class={cn(menuSurface, local.class)}
           onCloseAutoFocus={(e: Event) => { local.onCloseAutoFocus?.(e); menu.closed() }}
           {...rest}
         />
@@ -45,19 +43,17 @@ const DropdownMenuContent = <T extends ValidComponent = "div">(
 type DropdownMenuItemProps<T extends ValidComponent = "div"> =
   DropdownMenuPrimitive.DropdownMenuItemProps<T> & {
     class?: string | undefined
+    danger?: boolean
   }
 
 const DropdownMenuItem = <T extends ValidComponent = "div">(
   props: PolymorphicProps<T, DropdownMenuItemProps<T>>
 ) => {
-  const [local, rest] = splitProps(props as DropdownMenuItemProps, ["class", "onSelect"])
+  const [local, rest] = splitProps(props as DropdownMenuItemProps, ["class", "danger", "onSelect"])
   const defer = useMenuDefer()
   return (
     <DropdownMenuPrimitive.Item
-      class={cn(
-        "relative flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
-        local.class
-      )}
+      class={menuItem(local.danger, local.class)}
       // An item that keeps the menu open gets no close to wait for.
       onSelect={() => { const run = local.onSelect; if (run) props.closeOnSelect === false ? run() : defer(run) }}
       {...rest}
@@ -99,10 +95,7 @@ const DropdownMenuSubTrigger = <T extends ValidComponent = "div">(
   const [, rest] = splitProps(props as DropdownMenuSubTriggerProps, ["class", "children"])
   return (
     <DropdownMenuPrimitive.SubTrigger
-      class={cn(
-        "flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none focus:bg-accent data-[state=open]:bg-accent",
-        props.class
-      )}
+      class={cn(menuSubTrigger, props.class)}
       {...rest}
     >
       {props.children}
@@ -133,10 +126,7 @@ const DropdownMenuSubContent = <T extends ValidComponent = "div">(
   const [, rest] = splitProps(props as DropdownMenuSubContentProps, ["class"])
   return (
     <DropdownMenuPrimitive.SubContent
-      class={cn(
-        "z-50 min-w-32 origin-[var(--kb-menu-content-transform-origin)] overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md duration-100 ease-out data-[expanded]:animate-in data-[closed]:animate-out data-[closed]:duration-150 data-[closed]:fade-out-0 data-[expanded]:fade-in-0 data-[closed]:zoom-out-[0.97] data-[expanded]:zoom-in-95",
-        props.class
-      )}
+      class={cn(menuSurface, props.class)}
       {...rest}
     />
   )

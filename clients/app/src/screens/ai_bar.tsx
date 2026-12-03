@@ -277,7 +277,7 @@ function Reply(props: { text: string; brief?: boolean }) {
   return (
     <div class="ai-reply" classList={{ brief: props.brief && long() && !all() }}>
       <Show when={props.brief} fallback={shown()}><span class="text">{shown()}</span></Show>
-      <Show when={long()}><button type="button" class="ai-link" onClick={() => setAll(!all())}>{all() ? "Less" : "More"}</button></Show>
+      <Show when={long()}><button type="button" class="link ai-link" data-tone="quiet" onClick={() => setAll(!all())}>{all() ? "Less" : "More"}</button></Show>
     </div>
   );
 }
@@ -400,7 +400,7 @@ export function QueuedList(props: { store: Store; thread: Thread }) {
       <div class="ai-queued">
         <p class="ai-prompt" title={q.prompt}>{q.prompt}</p>
         <span class="muted">Queued</span>
-        <button type="button" class="ai-link" aria-label={`Remove “${q.prompt}” from the queue`} onClick={() => props.store.ai.unqueue(props.thread.id, q.id)}>Remove</button>
+        <button type="button" class="link ai-link" data-tone="quiet" aria-label={`Remove “${q.prompt}” from the queue`} onClick={() => props.store.ai.unqueue(props.thread.id, q.id)}>Remove</button>
       </div>
     )}</For>
   );
@@ -489,9 +489,9 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
       <div class="ai-context">
         <span class="with" title={describe(context())}>{describe(context()) ? `With ${describe(context())}` : "No selection"}</span>
         <Show when={ai().busy}><span class="ai-busy">Working…</span></Show>
-        <Show when={runs().length && !ai().busy}><button type="button" class="ai-link" onClick={() => { props.store.ai.restart(ai().id); input.focus(); }}>New conversation</button></Show>
-        <button type="button" class="ai-link" onClick={() => props.nav.go("settings/assistant")}>History</button>
-        <button type="button" class="ai-link" title="Hide (Esc)" onClick={props.onClose}>Hide</button>
+        <Show when={runs().length && !ai().busy}><button type="button" class="link ai-link" data-tone="quiet" onClick={() => { props.store.ai.restart(ai().id); input.focus(); }}>New conversation</button></Show>
+        <button type="button" class="link ai-link" data-tone="quiet" onClick={() => props.nav.go("settings/assistant")}>History</button>
+        <button type="button" class="link ai-link" data-tone="quiet" title="Hide (Esc)" onClick={props.onClose}>Hide</button>
       </div>
       <Show when={ai().error}><p class="ai-error" role="alert">{ai().error}</p></Show>
     </section>

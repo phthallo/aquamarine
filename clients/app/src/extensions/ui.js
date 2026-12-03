@@ -534,7 +534,7 @@ function createTable(id) {
         const go = typeof row === "function" ? row(item) : null;
         const cells = columns.map((c, i) => {
           const content = typeof c.html === "function" ? c.html(item) : value(c, item);
-          const inner = i === 0 && go != null ? html`<button type="button" class="ext-link" data-go="${go}">${content}</button>` : content;
+          const inner = i === 0 && go != null ? html`<button type="button" class="link" data-go="${go}">${content}</button>` : content;
           return html`<td${raw(attr("class", c.align === "end" ? "end" : null))}>${inner}</td>`;
         });
         return html`<tr${raw(attr("data-go", go))}>${cells}</tr>`;

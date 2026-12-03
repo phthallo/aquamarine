@@ -21,7 +21,7 @@ const SwitchControl = <T extends ValidComponent = "input">(
     <>
       <SwitchPrimitive.Input
         class={cn(
-          "[&:focus-visible+div]:outline-none [&:focus-visible+div]:ring-2 [&:focus-visible+div]:ring-ring [&:focus-visible+div]:ring-offset-2 [&:focus-visible+div]:ring-offset-background",
+          "[&:focus-visible+div]:outline-2 [&:focus-visible+div]:outline-offset-2 [&:focus-visible+div]:outline-(--focus)",
           local.class
         )}
       />
@@ -47,7 +47,7 @@ const SwitchThumb = <T extends ValidComponent = "div">(
   return (
     <SwitchPrimitive.Thumb
       class={cn(
-        "pointer-events-none block size-5 translate-x-0 rounded-full bg-background shadow-lg ring-0 transition-transform data-[checked]:translate-x-5",
+        "pointer-events-none block size-5 translate-x-0 rounded-full bg-background shadow-sm ring-0 transition-transform data-[checked]:translate-x-5",
         local.class
       )}
       {...others}

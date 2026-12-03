@@ -6,13 +6,11 @@ import type { PolymorphicProps } from "@kobalte/core/polymorphic"
 
 import { cn } from "~/lib/utils"
 import { MenuDeferProvider, createMenuDefer, useMenuDefer } from "~/ui/menu-defer"
+import { menuItem, menuSubTrigger, menuSurface } from "~/ui/menu-styles"
 
 const ContextMenu = ContextMenuPrimitive.Root
 const ContextMenuTrigger = ContextMenuPrimitive.Trigger
 const ContextMenuSub = ContextMenuPrimitive.Sub
-
-const content =
-  "z-50 min-w-40 max-h-[70vh] overflow-y-auto origin-[var(--kb-menu-content-transform-origin)] rounded-md border bg-popover p-1 text-popover-foreground shadow-md duration-100 ease-out data-[expanded]:animate-in data-[closed]:animate-out data-[closed]:duration-150 data-[closed]:fade-out-0 data-[expanded]:fade-in-0 data-[closed]:zoom-out-[0.97] data-[expanded]:zoom-in-95"
 
 type ContentProps<T extends ValidComponent = "div"> = ContextMenuPrimitive.ContextMenuContentProps<T> & { class?: string | undefined }
 
@@ -23,7 +21,7 @@ const ContextMenuContent = <T extends ValidComponent = "div">(props: Polymorphic
     <MenuDeferProvider value={menu}>
       <ContextMenuPrimitive.Portal>
         <ContextMenuPrimitive.Content
-          class={cn(content, local.class)}
+          class={cn(menuSurface,local.class)}
           onCloseAutoFocus={(e: Event) => { local.onCloseAutoFocus?.(e); menu.closed() }}
           {...rest}
         />
@@ -32,17 +30,14 @@ const ContextMenuContent = <T extends ValidComponent = "div">(props: Polymorphic
   )
 }
 
-type ItemProps<T extends ValidComponent = "div"> = ContextMenuPrimitive.ContextMenuItemProps<T> & { class?: string | undefined }
+type ItemProps<T extends ValidComponent = "div"> = ContextMenuPrimitive.ContextMenuItemProps<T> & { class?: string | undefined; danger?: boolean }
 
 const ContextMenuItem = <T extends ValidComponent = "div">(props: PolymorphicProps<T, ItemProps<T>>) => {
-  const [local, rest] = splitProps(props as ItemProps, ["class", "onSelect"])
+  const [local, rest] = splitProps(props as ItemProps, ["class", "danger", "onSelect"])
   const defer = useMenuDefer()
   return (
     <ContextMenuPrimitive.Item
-      class={cn(
-        "relative flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
-        local.class
-      )}
+      class={menuItem(local.danger, local.class)}
       // An item that keeps the menu open gets no close to wait for.
       onSelect={() => { const run = local.onSelect; if (run) props.closeOnSelect === false ? run() : defer(run) }}
       {...rest}
@@ -66,10 +61,7 @@ const ContextMenuSubTrigger = <T extends ValidComponent = "div">(props: Polymorp
   const [, rest] = splitProps(props as SubTriggerProps, ["class", "children"])
   return (
     <ContextMenuPrimitive.SubTrigger
-      class={cn(
-        "flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none focus:bg-accent data-[expanded]:bg-accent",
-        props.class
-      )}
+      class={cn(menuSubTrigger, props.class)}
       {...rest}
     >
       {props.children}
@@ -84,7 +76,7 @@ const ContextMenuSubContent = <T extends ValidComponent = "div">(props: Polymorp
   const [, rest] = splitProps(props as ContentProps, ["class"])
   return (
     <ContextMenuPrimitive.Portal>
-      <ContextMenuPrimitive.SubContent class={cn(content, props.class)} {...rest} />
+      <ContextMenuPrimitive.SubContent class={cn(menuSurface,props.class)} {...rest} />
     </ContextMenuPrimitive.Portal>
   )
 }

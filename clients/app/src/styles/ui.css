@@ -35,8 +35,10 @@
   --secondary-foreground: var(--ink);
   --muted: var(--surface);
   --muted-foreground: var(--ink-2);
-  --accent-ui: var(--accent-soft);
+  --accent-ui: var(--state-hover);
   --accent-ui-foreground: var(--ink);
+  --selected: var(--accent-soft);
+  --selected-foreground: var(--ink);
   --destructive: var(--danger);
   --destructive-foreground: var(--danger-ink);
   --success: var(--ok-bg);
@@ -63,9 +65,13 @@
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
-  /* The design system's --accent is the brand colour; solid-ui's "accent" is a hover wash. */
+  /* The design system's --accent is the brand colour; solid-ui's "accent" is
+     the neutral hover wash, the same as the stylesheets' --state-hover.
+     "selected" is the accent tint for selected and pressed states only. */
   --color-accent: var(--accent-ui);
   --color-accent-foreground: var(--accent-ui-foreground);
+  --color-selected: var(--selected);
+  --color-selected-foreground: var(--selected-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-success: var(--success);
@@ -78,10 +84,13 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
 
-  --radius-sm: calc(var(--radius) - 2px);
+  --radius-sm: var(--radius-sm);
   --radius-md: var(--radius);
   --radius-lg: var(--radius-lg);
-  --radius-xl: calc(var(--radius-lg) + 4px);
+  --radius-xl: var(--radius-xl);
+
+  --shadow-md: var(--shadow);
+  --shadow-lg: var(--shadow);
 
   --font-*: initial;
   --font-sans: var(--font);
