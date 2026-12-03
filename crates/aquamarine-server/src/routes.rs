@@ -28,6 +28,7 @@ pub mod focus;
 pub mod home;
 pub mod integrations;
 pub mod keys;
+pub mod live_reload;
 pub mod mcp_oauth;
 pub mod members;
 pub mod notifications;

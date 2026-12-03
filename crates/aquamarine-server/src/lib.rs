@@ -16,6 +16,7 @@ mod browser;
 mod changes;
 mod cors;
 mod dns;
+mod embed;
 mod encryption;
 mod error;
 mod integrations;
@@ -98,6 +99,7 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key) -> Router {
         .route("/up", get(routes::health))
         .route("/version", get(version::show))
         .merge(routes::site_assets::router())
+        .merge(routes::live_reload::router())
         .merge(routes::integrations::router())
         .merge(routes::sign_in::router())
         .merge(routes::docs::router())
