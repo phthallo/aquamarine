@@ -5,6 +5,7 @@ import type { EditorView as RichView } from "prosemirror-view";
 import type { EditorView as SourceView } from "@codemirror/view";
 import { schema, fromMarkdown, toMarkdown, type Parsed } from "../editor/markdown_doc";
 import { active, createState, createView, markRange, runFormat, setLink, KEYS, type Format } from "../editor/rich";
+import { markPulse } from "../editor/pulse";
 import { createSource, syncSource } from "../editor/source";
 import { refreshRichSuggestions, refreshSourceSuggestions, richSuggestions, sourceSuggestions } from "../editor/suggest";
 import { noteSuggestions, type SuggestSource } from "./note_suggestions";
@@ -55,6 +56,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
   const [asking, setAsking] = createSignal<string | null>(null);
   let askInput: HTMLInputElement | undefined;
   const [tick, setTick] = createSignal(0);
+  const [showKeys, setShowKeys] = createSignal(false);
   let menuEl: HTMLDivElement | undefined;
   let linkInput: HTMLInputElement | undefined;
 
@@ -65,7 +67,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       if (link.kind === "wikilink") tr.replaceWith(from, to, schema.nodes.wikilink.create({ raw: link.markdown }));
       else if (link.kind === "reference") tr.replaceWith(from, to, schema.nodes.reference.create({ raw: link.markdown, href: link.href, label: link.label }));
       else tr.insertText(link.markdown, from, to);
-      view.dispatch(tr.scrollIntoView());
+      view.dispatch(markPulse(tr).scrollIntoView());
     },
     unlink(markdown, text) {
       if (!view) return;
@@ -77,7 +79,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
         if (node.isText && node.text!.includes(markdown)) { at = pos + node.text!.indexOf(markdown); size = markdown.length; }
         return true;
       });
-      if (at != null) view.dispatch(view.state.tr.insertText(text, at, at + size));
+      if (at != null) view.dispatch(markPulse(view.state.tr.insertText(text, at, at + size)));
     },
     text: (from, to) => {
       try { return view!.state.doc.textBetween(from, to, undefined, "￼"); } catch { return ""; }
@@ -120,7 +122,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     const label = referenceLabel(claim.prefix, match.saved ?? match.title);
     const raw = referenceMarkdown(claim.prefix, match.saved ?? match.title, claim.extensionId, match.id);
     const tr = view.state.tr.replaceWith(from, to, schema.nodes.reference.create({ raw, href: referenceHref(claim.extensionId, match.id), label }));
-    view.dispatch(tr.insertText(" ", tr.mapping.map(to)).scrollIntoView());
+    view.dispatch(markPulse(tr.insertText(" ", tr.mapping.map(to))).scrollIntoView());
     view.focus();
   });
 
@@ -221,7 +223,26 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     });
     const reposition = (e: Event) => { suggestions.scrolled(e.target); if (view && menu()) place(view); };
     document.addEventListener("scroll", reposition, true);
-    onCleanup(() => document.removeEventListener("scroll", reposition, true));
+    // Holding Ctrl (⌘ on a Mac) on its own shows each button's shortcut;
+    // any other key means a shortcut is being typed, so the hint stays away.
+    let hold: ReturnType<typeof setTimeout> | undefined;
+    const modifier = isMac ? "Meta" : "Control";
+    const down = (e: KeyboardEvent) => {
+      clearTimeout(hold);
+      if (e.key === modifier && !e.repeat) hold = setTimeout(() => setShowKeys(true), 400);
+      else setShowKeys(false);
+    };
+    const up = () => { clearTimeout(hold); setShowKeys(false); };
+    document.addEventListener("keydown", down, true);
+    document.addEventListener("keyup", up, true);
+    window.addEventListener("blur", up);
+    onCleanup(() => {
+      clearTimeout(hold);
+      document.removeEventListener("scroll", reposition, true);
+      document.removeEventListener("keydown", down, true);
+      document.removeEventListener("keyup", up, true);
+      window.removeEventListener("blur", up);
+    });
     props.ref?.(() => view?.focus());
   });
 
@@ -248,6 +269,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
           <Portal>
             <div
               class="format-menu"
+              classList={{ "show-keys": showKeys() }}
               role="toolbar"
               aria-label="Formatting"
               ref={menuEl}
@@ -298,6 +320,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
                           onClick={() => { if (!view) return; if (b.format === "link") openLink(view); else runFormat(view, b.format); }}
                         >
                           <b.icon size={15} />
+                          <Show when={shortcut}><kbd aria-hidden="true">{shortcut!.replace(/^(Ctrl|⌘)\+/, "")}</kbd></Show>
                         </button>
                       );
                     }}</For>

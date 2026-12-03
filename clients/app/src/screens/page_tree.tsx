@@ -64,6 +64,17 @@ function loadOpen(): Record<string, boolean> {
   try { return JSON.parse(localStorage.getItem(OPEN_KEY) || "{}"); } catch { return {}; }
 }
 
+// Moves a page and puts the move on the undo list. The store ignores a move
+// that would break the tree, which adds nothing to the list.
+function movePage(store: Store, id: string, parentId: string | null) {
+  const page = store.pages.get(id);
+  const before = page?.parent_id ?? null;
+  store.movePage(id, parentId);
+  const after = store.pages.get(id)?.parent_id ?? null;
+  if (!page || after === before) return;
+  undoNote(`Moved ${page.title || "Untitled"}`, () => store.movePage(id, before), () => store.movePage(id, after));
+}
+
 // Pages, folders and sections. Loose folders and pages come first, then
 // each section with what it holds. Pages and folders drag onto a folder or
 // section to move into it, or onto empty tree space to move to the top.
@@ -126,7 +137,7 @@ export function PageTree(props: TreeProps) {
       drop: (payload) => {
         if (!movable(payload)) return;
         const into = parent();
-        props.store.movePage(props.store.serverId(payload.page_id), into?.id ?? null);
+        movePage(props.store, props.store.serverId(payload.page_id), into?.id ?? null);
         if (into) toggle(into, true);
       }
     });
@@ -167,7 +178,7 @@ export function PageTree(props: TreeProps) {
     if (!options) return;
     attempt(async () => {
       await props.store.archivePage(p.id, options);
-      if (isNote(p)) undoNote(`Archived ${p.title || "Untitled"}`, () => props.store.restorePage(p.id));
+      if (isNote(p)) undoNote(`Archived ${p.title || "Untitled"}`, () => props.store.restorePage(p.id), () => props.store.archivePage(p.id, options));
       else note(`Deleted ${p.title}. Its contents moved up a level.`);
     });
   }
@@ -251,7 +262,7 @@ export function PageTree(props: TreeProps) {
             <ContextMenuSubTrigger><FolderInput size={14} />Move to</ContextMenuSubTrigger>
             <ContextMenuSubContent>
               <For each={destinations(p.page)}>{(d) => (
-                <ContextMenuItem onSelect={() => { props.store.movePage(p.page.id, d.id); const into = d.id && props.store.pages.get(d.id); if (into) toggle(into, true); }}>{d.label}</ContextMenuItem>
+                <ContextMenuItem onSelect={() => { movePage(props.store, p.page.id, d.id); const into = d.id && props.store.pages.get(d.id); if (into) toggle(into, true); }}>{d.label}</ContextMenuItem>
               )}</For>
             </ContextMenuSubContent>
           </ContextMenuSub>

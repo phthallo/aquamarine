@@ -36,6 +36,7 @@ import type { ReferenceSource } from "./reference_picker";
 import { CORE, CORE_CLAIMS, coreMatches, coreRef, referencePill, savedName, savedPill, type CoreKind } from "../links";
 import { LinkedFrom, refParts } from "./record_links_field";
 import { fillPill } from "../extensions/icons";
+import { glideTo } from "~/lib/glide";
 
 // Opens the record a reference link names in its extension's tab.
 function openReference(store: Store, nav: Pick<Nav, "go">, href: string, label: string) {
@@ -326,7 +327,7 @@ function PageEditor(props: PageViewProps) {
     if (!options) return;
     if (!(await attempt(() => props.store.archivePage(id, options)))) return;
     props.nav.go("pages");
-    if (page && isNote(page)) undoNote(`Archived ${page.title || "Untitled"}`, () => props.store.restorePage(id));
+    if (page && isNote(page)) undoNote(`Archived ${page.title || "Untitled"}`, () => props.store.restorePage(id), () => props.store.archivePage(id, options));
   }
 
   // Pages with a link to this one, by its title or an alias.
@@ -681,7 +682,8 @@ function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: 
     }
   }));
   function jump(index: number) {
-    prose?.querySelectorAll("h1,h2,h3")[index]?.scrollIntoView({ block: "start", behavior: "smooth" });
+    const heading = prose?.querySelectorAll("h1,h2,h3")[index];
+    if (heading) glideTo(heading);
   }
   return (
     <>

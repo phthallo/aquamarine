@@ -106,10 +106,10 @@ function QuestionChip(props: { store: Store; overdue: Task[]; dismissed: Readonl
   // Each answer changes one field, so Undo puts back that field.
   async function setDue(task: Task, due: string, label: string) {
     const before = task.due_on ?? null;
-    if (await attempt(() => props.store.updateTask(task.id, { due_on: due }))) undoNote(label, () => props.store.updateTask(task.id, { due_on: before }));
+    if (await attempt(() => props.store.updateTask(task.id, { due_on: due }))) undoNote(label, () => props.store.updateTask(task.id, { due_on: before }), () => props.store.updateTask(task.id, { due_on: due }));
   }
   async function someday(task: Task) {
-    if (await attempt(() => props.store.pauseTask(task.id))) undoNote("Moved to Someday", () => props.store.resumeTask(task.id));
+    if (await attempt(() => props.store.pauseTask(task.id))) undoNote("Moved to Someday", () => props.store.resumeTask(task.id), () => props.store.pauseTask(task.id));
   }
   // The answered question leaves the list, so the next one takes its place;
   // the last answer closes the chip.
@@ -375,7 +375,7 @@ function LeftTask(props: { store: Store; nav: Nav; task: Task; date: string; gap
   async function schedule(at: Date) {
     setOpen(false);
     const id = props.task.id;
-    if (await attempt(() => props.store.updateTask(id, { scheduled_at: at.toISOString() }))) undoNote("Added to the timeline", () => props.store.updateTask(id, { scheduled_at: null }));
+    if (await attempt(() => props.store.updateTask(id, { scheduled_at: at.toISOString() }))) undoNote("Added to the timeline", () => props.store.updateTask(id, { scheduled_at: null }), () => props.store.updateTask(id, { scheduled_at: at.toISOString() }));
   }
   function scheduleAt() {
     const [h, m] = time().split(":").map(Number);

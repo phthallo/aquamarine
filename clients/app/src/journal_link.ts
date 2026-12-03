@@ -1,5 +1,6 @@
 // Opens the daily note a task came from and scrolls to its journal entry.
 import { entryAnchor } from "./journal";
+import { glideTo } from "./lib/glide";
 
 let pending: { pageId: string; anchor: string } | null = null;
 
@@ -17,7 +18,7 @@ function reveal(target: { pageId: string; anchor: string }, tries = 30) {
     const line = entryLine(target.anchor);
     if (line) {
       pending = null;
-      line.scrollIntoView({ block: "center", behavior: "smooth" });
+      glideTo(line, "center");
       line.classList.add("entry-flash");
       setTimeout(() => line.classList.remove("entry-flash"), 1600);
     } else if (tries > 0) {

@@ -1,4 +1,4 @@
-import { EditorState, Plugin, TextSelection, type Command, type Transaction } from "prosemirror-state";
+import { EditorState, NodeSelection, Plugin, TextSelection, type Command, type Transaction } from "prosemirror-state";
 import { Decoration, DecorationSet, EditorView, type NodeView } from "prosemirror-view";
 import type { MarkType, Node, NodeType } from "prosemirror-model";
 import { baseKeymap, chainCommands, exitCode, lift, setBlockType, toggleMark, wrapIn } from "prosemirror-commands";
@@ -8,6 +8,8 @@ import { InputRule, inputRules, textblockTypeInputRule, wrappingInputRule, undoI
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
 import { schema } from "./markdown_doc";
 import { blockHandles, columnWidths } from "./blocks";
+import { pulses } from "./pulse";
+import { growSelection, scopes, shrinkSelection } from "./scopes";
 import { fillPill } from "../extensions/icons";
 import type { Pill } from "../links";
 import { isRawLabel, urlLabel } from "../link_label";
@@ -189,9 +191,10 @@ export const KEYS: Record<string, Format> = {
 };
 
 // Typing Markdown at the start of a line or around a word formats it, the
-// way the source would read.
+// way the source would read. Inside inline code what is typed stays as typed.
 function markRule(pattern: RegExp, type: MarkType) {
   return new InputRule(pattern, (state, match, start, end) => {
+    if (m.code.isInSet(state.storedMarks ?? state.selection.$from.marks())) return null;
     const text = match[2];
     const lead = match[1].length;
     const tr = state.tr.replaceWith(start + lead, end, schema.text(text, [type.create()]));
@@ -228,6 +231,29 @@ function rules() {
       markRule(/(^|[^`])`([^`]+)`$/, m.code)
     ]
   });
+}
+
+// A table, HTML block or set of columns next to the caret is selected by the
+// first Backspace or Delete and removed by the second, so one key press
+// never takes a whole block away unseen. An empty line is still removed
+// first, as ProseMirror does.
+function selectWhole(dir: -1 | 1): Command {
+  return (state, dispatch) => {
+    const { $cursor } = state.selection as TextSelection;
+    if (!$cursor || !$cursor.parent.content.size) return false;
+    if ($cursor.parentOffset !== (dir < 0 ? 0 : $cursor.parent.content.size)) return false;
+    for (let d = $cursor.depth - 1; d >= 0; d--) {
+      const index = $cursor.index(d);
+      if (dir < 0 ? index === 0 : index === $cursor.node(d).childCount - 1) continue;
+      const pos = dir < 0 ? $cursor.before(d + 1) : $cursor.after(d + 1);
+      const $pos = state.doc.resolve(pos);
+      const next = dir < 0 ? $pos.nodeBefore : $pos.nodeAfter;
+      if (!next || !((next.isBlock && next.isAtom) || next.type === n.columns)) return false;
+      if (dispatch) dispatch(state.tr.setSelection(NodeSelection.create(state.doc, dir < 0 ? pos - next.nodeSize : pos)).scrollIntoView());
+      return true;
+    }
+    return false;
+  };
 }
 
 export interface RichOptions {
@@ -423,19 +449,24 @@ export function createState(doc: Node, options: Pick<RichOptions, "placeholder">
       blockHandles(),
       rules(),
       history(),
+      pulses(),
+      scopes(),
       keymap({
         ...keys,
         "Mod-z": undo,
         "Mod-y": redo,
         "Mod-Shift-z": redo,
-        Backspace: undoInputRule,
+        Backspace: chainCommands(undoInputRule, selectWhole(-1)),
+        Delete: selectWhole(1),
         Enter: splitListItem(n.list_item),
         "Shift-Enter": chainCommands(exitCode, (state, dispatch) => {
           if (dispatch) dispatch(state.tr.replaceSelectionWith(n.hard_break.create()).scrollIntoView());
           return true;
         }),
         Tab: sinkListItem(n.list_item),
-        "Shift-Tab": liftListItem(n.list_item)
+        "Shift-Tab": liftListItem(n.list_item),
+        "Alt-ArrowUp": growSelection,
+        "Alt-ArrowDown": shrinkSelection
       }),
       keymap(baseKeymap),
       new Plugin({

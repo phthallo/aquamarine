@@ -15,7 +15,7 @@ import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { Logo } from "~/ui/logo";
 import { fmtRelative } from "../format";
-import { attempt, note } from "../notify";
+import { attempt, note, redoLast, undoLast } from "../notify";
 import { pageScreen } from "./pages";
 import { PageTree } from "./page_tree";
 import { Notifications } from "./notifications";
@@ -37,7 +37,7 @@ import { viewsScreen } from "./views";
 import { NewWorkspaceDialog } from "./gate";
 import { NARROW, workspace } from "./workspace";
 import { bridgeTaskDrag, draggable } from "../dnd";
-import { activePane, listKey } from "../keys";
+import { activePane, inAi, isTyping, listKey } from "../keys";
 import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
 import { SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
 
@@ -252,6 +252,13 @@ export function Shell(props: { store: Store }) {
       return;
     }
     if (document.querySelector("dialog[open], [role=dialog]")) return;
+    // Outside text fields, Undo and Redo walk the list of library changes.
+    if (mod && !e.altKey && (e.key.toLowerCase() === "z" || e.key.toLowerCase() === "y") && !isTyping(e.target) && !inAi(e.target)) {
+      e.preventDefault();
+      if (e.key.toLowerCase() === "y" || e.shiftKey) void redoLast();
+      else void undoLast();
+      return;
+    }
     if (mod && e.key.toLowerCase() === "j" && s.aiEnabled) {
       e.preventDefault();
       // From inside the bar it folds away; from the screen it opens or takes focus.

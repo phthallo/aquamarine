@@ -4,7 +4,7 @@ import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { Task } from "../types";
-import { attempt, finishTask } from "../notify";
+import { attempt, finishTask, undoNote } from "../notify";
 import { openJournalEntry } from "../journal_link";
 import { PendingTasks, TaskChanges } from "./ai_inline";
 import { autoplanSheet } from "./autoplan";
@@ -81,12 +81,21 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
     }
   }
 
-  async function move(task: Task, patch: Patch) {
+  async function apply(task: Task, patch: Patch) {
     for (const step of planMove(task, patch)) {
       if (step[0] === "complete") await props.store.completeTask(task.id);
       else if (step[0] === "reopen") await props.store.reopenTask(task.id);
       else await props.store.updateTask(task.id, step[1]);
     }
+  }
+
+  // A drag between columns goes on the undo list: undo puts back the fields
+  // the move changed, completing or reopening the task as its column says.
+  async function move(task: Task, patch: Patch) {
+    await apply(task, patch);
+    const before = Object.fromEntries(Object.keys(patch).map((k) => [k, task[k as keyof Task] ?? null])) as Patch;
+    const live = () => props.store.tasks.get(task.id) ?? task;
+    undoNote(`Moved ${task.title}`, () => apply(live(), before), () => apply(live(), patch));
   }
 
   props.ref?.({ get filter() { return filter(); }, get view() { return view(); } });
