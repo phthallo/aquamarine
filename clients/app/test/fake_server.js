@@ -157,6 +157,15 @@ export function fakeServer(options = {}) {
       state.invitations.push({ id: `i${state.invitations.length + 1}`, email_address: body.email_address, created_at: new Date().toISOString() });
       return json({ members: state.members, invitations: state.invitations }, 201);
     }
+    if (path === "/settings/passkeys/options" && method === "POST") {
+      return json({ challenge: "AQID", challenge_token: "signed", rp: { name: "Aquamarine", id: "s" }, user: { id: "ab12", name: "ada@example.com", displayName: "Ada" }, pubKeyCredParams: [{ type: "public-key", alg: -7 }], excludeCredentials: [{ type: "public-key", id: "BAUG" }] });
+    }
+    if (path === "/settings/passkeys" && method === "POST") {
+      if (body.challenge_token !== "signed") return json({ error: "The registration request expired. Start again." }, 422);
+      const passkey = { id: `pk${state.passkeys.length + 1}`, name: body.name || "Passkey", created_at: new Date().toISOString(), credential: body.credential };
+      state.passkeys.push(passkey);
+      return json(passkey, 201);
+    }
     if (path === "/settings/passkeys") return json(state.passkeys);
     if (path === "/today") return json({ date: today, scheduled: [], due: [], overdue: [], events: [], routines: [], inbox_count: state.tasks.filter((t) => t.status === "inbox").length, next_task: null });
     if (path === "/calendar") {

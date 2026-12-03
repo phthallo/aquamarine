@@ -9,7 +9,7 @@ import { saveFile } from "../src/platform.js";
 import { render } from "solid-js/web";
 import { CalendarSources, Connections } from "../src/screens/settings/connections";
 
-vi.mock("../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, saveFile: vi.fn(async () => true) }));
+vi.mock("../src/platform.js", () => ({ inTauri: () => false, openExternal: vi.fn(), localFs: () => null, saveFile: vi.fn(async () => true) }));
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -95,6 +95,32 @@ describe("settings", () => {
     await tick();
     expect(server.state.members.find((m: { id: string }) => m.id === "m2").role).toBe("admin");
     expect(el.querySelector('select[aria-label="Role of Ada"]')).toBeNull();
+  });
+
+  it("adds a passkey with the server's challenge and sends the credential base64url-encoded", async () => {
+    const bytes = (...b: number[]) => new Uint8Array(b).buffer;
+    const create = vi.fn(async () => ({
+      id: "_-8", rawId: bytes(255, 239), type: "public-key",
+      response: { clientDataJSON: bytes(1), attestationObject: bytes(251, 255) }
+    }));
+    vi.stubGlobal("PublicKeyCredential", class {});
+    Object.defineProperty(navigator, "credentials", { value: { create }, configurable: true });
+    try {
+      const { server, el, button } = await open({}, "account");
+      await tick();
+      button("Add").click();
+      await tick(); await tick(); await tick();
+      const sent = (create.mock.calls[0] as unknown as [{ publicKey: PublicKeyCredentialCreationOptions }])[0].publicKey;
+      expect([...new Uint8Array(sent.challenge as ArrayBuffer)]).toEqual([1, 2, 3]);
+      expect(new TextDecoder().decode(sent.user.id as Uint8Array)).toBe("ab12");
+      expect([...new Uint8Array(sent.excludeCredentials![0].id as ArrayBuffer)]).toEqual([4, 5, 6]);
+      expect(sent).not.toHaveProperty("challenge_token");
+      expect(server.state.passkeys[0].credential).toEqual({ id: "_-8", rawId: "_-8", type: "public-key", response: { clientDataJSON: "AQ", attestationObject: "-_8" } });
+      expect(el.querySelector<HTMLInputElement>('input[aria-label="Rename passkey Passkey"]')).not.toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+      delete (navigator as { credentials?: unknown }).credentials;
+    }
   });
 
   it("applies a preset, then overrides and resets one of its tokens", async () => {

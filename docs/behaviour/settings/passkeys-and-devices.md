@@ -2,7 +2,7 @@
 
 ## Summary
 
-The "Account" tab of Settings has two groups about how the user signs in: "Passkeys" and "Devices". Passkeys can be renamed and removed here, but not added. Devices lists the device tokens and browser sessions of the user's sign-in identity, creates new device tokens and signs sessions out. Settings and its tabs are described in [preferences](preferences.md); sign-in is in [sign in](../start/sign-in.md) and signing out the current device in [sign out](../start/sign-out.md).
+The "Account" tab of Settings has two groups about how the user signs in: "Passkeys" and "Devices". Passkeys can be added, renamed and removed here. Devices lists the device tokens and browser sessions of the user's sign-in identity, creates new device tokens and signs sessions out. Settings and its tabs are described in [preferences](preferences.md); sign-in is in [sign in](../start/sign-in.md) and signing out the current device in [sign out](../start/sign-out.md).
 
 Both groups belong to the person, not to the workspace: they show the same list in every workspace the person is in. Nothing here is queued. Each action goes to the server and waits for its answer.
 
@@ -24,14 +24,17 @@ stateDiagram-v2
     Listed --> Confirming: Remove or Sign out
     Confirming --> Waiting: confirm
     Confirming --> Listed: cancel
-    Listed --> Opened: Open in browser
+    Listed --> Registering: Add (web app)
+    Registering --> Waiting: browser makes the passkey
+    Registering --> Listed: dialog cancelled
+    Listed --> Opened: Open in browser (desktop app)
 ```
 
 ### Starting
 
 Opening the tab reads passkeys, devices and MCP changes. The groups fill in as the answers arrive.
 
-**Passkeys.** One row per passkey: the name as the row label, the hint "added <time ago>", a name field (at most 60 characters, label "Passkey name") and "Remove". With none: "No passkeys" with the hint "Sign-in uses email codes until you add one." The last row is "Add a passkey" with the hint "Passkeys are registered in the browser, on the web settings page." and the button "Open in browser".
+**Passkeys.** One row per passkey: the name as the row label, the hint "added <time ago>", a name field (at most 60 characters, label "Passkey name") and "Remove". With none: "No passkeys" with the hint "Sign-in uses email codes until you add one." The last row is "Add a passkey" with the button "Add" in the web app, or "Open in browser" in the desktop app and in a browser without passkey support.
 
 **Devices.** One row for each device token: its name (or "Device"), a hint listing "added <time>", "used <time> from <address>", "expires <date>", the collections it holds keys for, and "this one" for the session in use. Rows other than the current one have "Sign out". "New device token" has a name field (placeholder "Device name", at most 60 characters) and "Create"; its hint is "For another desktop, a phone or the browser extension." Browser sessions are in a second list headed "Browsers", with the address and browser name, and "Sign out" on those other than this one.
 
@@ -53,7 +56,7 @@ The rest of the screen works. The lists do not refresh by themselves.
 
 **Remove a passkey.** Asks `Remove <name>?` with the body "You can still sign in with an email code.", buttons "Remove" and "Cancel". The row disappears when the server accepts.
 
-**Add a passkey.** "Open in browser" opens `<server>/<workspace id>/settings/passkeys` in the system browser. That address has no page in the server (see Open questions), so a passkey cannot be added from here.
+**Add a passkey.** "Add" asks the server for a registration challenge and opens the browser's passkey dialog. When the browser makes the passkey, it is sent to the server and a row named "Passkey" appears; the user can rename it. Cancelling the dialog changes nothing and shows no note. The server accepts a passkey only from its own web address, so in the desktop app "Open in browser" opens the web app's Account tab (`<server>/<workspace id>/app/settings/account`) in the system browser, where "Add" works.
 
 **Create a device token.** The server answers with the token once. The row "New token" with the hint "Paste it into the app or MCP client. It is shown once." shows it and the new device is added at the top of the list. The token is not shown again after the tab closes. The name field clears.
 
@@ -67,8 +70,8 @@ A refusal shows an error note with the server's message for 6 seconds and leaves
 |---|---|---|
 | Current session | No "Sign out" button; marked "this one". | No effect. |
 | Token made by a limited token | A token cannot grant a scope it lacks; the server refuses with an error. | No effect. |
-| Desktop app | Also shows the controls that make tokens carrying keys, when the account key is held. | No effect. |
-| Web app | The key controls are not shown. | No effect. |
+| Desktop app | Also shows the controls that make tokens carrying keys, when the account key is held. "Add a passkey" opens the web app instead. | No effect. |
+| Web app | The key controls are not shown. "Add a passkey" registers in place. | No effect. |
 | Narrow window | Same. | No effect. |
 | Encrypted workspace | Same, plus key controls on the desktop. | No effect. |
 | Member, admin or owner | Same for all. | No effect. |
@@ -128,7 +131,7 @@ After any of these the user is left on the Account tab, with the lists as the se
 
 ## Open questions and verification
 
-- **Looks like a bug: a passkey cannot be added.** "Open in browser" goes to `/<workspace id>/settings/passkeys`, which has no route in `config/routes.rb`, and `registerPasskey` in `clients/app/src/api.ts` is never called. The server can register one (`test/integration/api_settings_test.rb`), but no screen does. Severity high: users only get email-code sign-in.
+- **Not confirmed:** a full registration with a real authenticator; the client test stubs the browser's dialog.
 - **Looks like a bug: extension tokens are not listed.** Sessions of kind "extension" do not show under Devices.
 - **Product question:** can a plain member really make tokens?
 - Kept tests: `clients/app/test/settings_sections.test.tsx` "shows a new device token once and offers no sign out for the current device". Server: `test/integration/api_settings_test.rb` "devices list every session, hand out a token once and refuse to drop the current one"; "passkeys register against a signed challenge, rename and delete".
