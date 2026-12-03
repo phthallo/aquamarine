@@ -555,7 +555,7 @@ fn consent_page(b: &mut Browser, request: &Request, workspaces: &[(Uuid, String)
         r#"<h1>Connect {name}?</h1>
 <p class="muted" style="margin-top:4px"><strong>{name}</strong> will be able to read and change your notes, tasks, routines, calendar events and extension records. Afterwards you go back to <strong>{host}</strong>.</p>
 <form class="stack tight" style="margin-top:16px" action="/oauth/authorize" accept-charset="UTF-8" method="post">{csrf}
-  {client_id}{redirect_uri}{state}{challenge}
+  {client_id}{redirect_uri}{state}{challenge}{method}{response_type}
   {workspace}
   <label><input type="checkbox" name="publish" value="1" /> Also let it publish and unpublish notes</label>
   <button name="decision" value="allow" type="submit" class="btn-primary">Allow</button>
@@ -572,12 +572,9 @@ fn consent_page(b: &mut Browser, request: &Request, workspaces: &[(Uuid, String)
             .as_deref()
             .map(|s| hidden("state", s))
             .unwrap_or_default(),
-        challenge = format!(
-            "{}{}{}",
-            hidden("code_challenge", &request.challenge),
-            hidden("code_challenge_method", "S256"),
-            hidden("response_type", "code"),
-        ),
+        challenge = hidden("code_challenge", &request.challenge),
+        method = hidden("code_challenge_method", "S256"),
+        response_type = hidden("response_type", "code"),
     );
     b.page("Connect", None, &body)
 }
