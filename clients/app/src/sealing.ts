@@ -20,10 +20,10 @@ export function keyProblem(collection: "pages" | "calendar_events", e: unknown):
   const detail = e instanceof Error ? e.message : String(e);
   const what = COLLECTION_NAMES[collection];
   if (/before account keys/.test(detail)) {
-    return `This workspace's ${what} still use an old encryption key, so this device can't save them. Move them to a new key in the desktop app (Settings → Account).`;
+    return `This workspace's ${what} still use an old encryption key, so this device can't save them. Move them to a new key in the desktop app (Settings → Encryption).`;
   }
   if (/no key/.test(detail)) {
-    return `This device doesn't have the key for this workspace's encrypted ${what}, so it can't save them. Approve it from the desktop app in Settings → Account.`;
+    return `This device doesn't have the key for this workspace's encrypted ${what}, so it can't save them. Approve it from the desktop app in Settings → Encryption.`;
   }
   return `This device could not encrypt these ${what} (${detail}).`;
 }

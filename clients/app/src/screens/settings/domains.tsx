@@ -5,7 +5,7 @@ import { Button } from "~/ui/button";
 import { attempt, note } from "../../notify";
 import { fmtRelative } from "../../format";
 import { shortList } from "../takedown";
-import { removeItem, Row, SettingsList, useLoad } from "./row";
+import { AddForm, MoreMenu, removeItem, Row, SettingsList, useLoad } from "./row";
 
 const STATUS = {
   pending: { label: "Waiting for DNS", tone: "warn" },
@@ -24,9 +24,10 @@ export function Domains(props: { store: Store }) {
 
   const replace = (d: PublishingDomain) => setDomains(domains().map((x) => (x.id === d.id ? d : x)));
 
+  const [adding, setAdding] = createSignal(false);
   async function add(e: SubmitEvent) {
     e.preventDefault();
-    if (await attempt(async () => setDomains([...domains(), await api().addPublishingDomain(host().trim())]))) setHost("");
+    if (await attempt(async () => setDomains([...domains(), await api().addPublishingDomain(host().trim())]))) { setHost(""); setAdding(false); }
   }
 
   async function check(d: PublishingDomain) {
@@ -67,7 +68,7 @@ export function Domains(props: { store: Store }) {
               <Show when={d.status !== "verified"}>
                 <Button size="sm" variant="outline" disabled={checking() === d.id} onClick={() => check(d)}>{checking() === d.id ? "Checking" : "Check now"}</Button>
               </Show>
-              <Button size="sm" variant="outline" onClick={() => remove(d)}>Remove</Button>
+              <MoreMenu label={`${d.host} actions`} actions={[{ label: "Remove", run: () => remove(d) }]} />
             </div>
           </Row>
           <Show when={d.status !== "verified"}>
@@ -84,13 +85,16 @@ export function Domains(props: { store: Store }) {
           </Show>
         </>
       )}</SettingsList>
-      <Row label="Add a domain" for="domain-host">
-        <form class="row" onSubmit={add}>
-          <input type="text" id="domain-host" required value={host()} placeholder="notes.yourdomain.com" spellcheck={false} autocapitalize="off"
-            onInput={(e) => setHost(e.currentTarget.value)} />
-          <Button size="sm" type="submit">Add domain</Button>
-        </form>
-      </Row>
+      <AddForm label="Add domain" open={adding()} onOpen={() => setAdding(true)}>
+        <Row label="Domain" for="domain-host" hint="Published pages move to it from their Publish panel.">
+          <form class="row" onSubmit={add}>
+            <input type="text" id="domain-host" required value={host()} placeholder="notes.yourdomain.com" spellcheck={false} autocapitalize="off"
+              onInput={(e) => setHost(e.currentTarget.value)} />
+            <Button size="sm" type="submit">Add</Button>
+            <Button size="sm" variant="outline" type="button" onClick={() => setAdding(false)}>Cancel</Button>
+          </form>
+        </Row>
+      </AddForm>
     </div>
   );
 }

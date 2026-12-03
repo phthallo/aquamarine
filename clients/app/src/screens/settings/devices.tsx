@@ -6,9 +6,21 @@ import { attempt } from "../../notify";
 import { fmtDate, fmtRelative } from "../../format";
 import { CORE, keysFor } from "../../collection_keys";
 import { confirm } from "../confirm";
-import { removeItem, Row, Secret, SettingsList, useLoad } from "./row";
+import { AddForm, removeItem, Row, Secret, SettingsList, useLoad } from "./row";
 
 const EXPIRY_DAYS = [7, 30, 90, 365];
+
+const label = (d: Device) => d.kind === "device" ? d.name || "Device" : (d.user_agent || "Browser").slice(0, 60);
+
+function meta(d: Device) {
+  const parts = [`added ${fmtRelative(d.created_at)}`];
+  if (d.last_used_at) parts.push(`used ${fmtRelative(d.last_used_at)}${d.last_used_ip ? ` from ${d.last_used_ip}` : ""}`);
+  if (d.expires_at) parts.push(`expires ${fmtDate(new Date(d.expires_at))}`);
+  if (d.collection_keys?.length) parts.push(`keys for ${d.collection_keys.map((k) => `${k.extension_id}/${k.collection}`).join(", ")}`);
+  if (d.kind === "browser" && d.ip_address) parts.unshift(d.ip_address);
+  if (d.current) parts.push("this one");
+  return parts.join(", ");
+}
 
 // Device tokens and browser sessions of the signed-in identity. A new
 // token is shown once, right after it is made.
@@ -16,41 +28,16 @@ export function Devices(props: { store: Store }) {
   const { value: list, setValue: setDevices, error, load } = useLoad(() => props.store.api.devices());
   const devices = (): Device[] => list() || [];
   const [name, setName] = createSignal("");
+  const [adding, setAdding] = createSignal(false);
   const [token, setToken] = createSignal<string | null>(null);
-  const [changes, setChanges] = createSignal<AiAction[]>([]);
-  const [encrypted, setEncrypted] = createSignal<[string, string][]>([]);
-  const [keyName, setKeyName] = createSignal("");
-  const [chosen, setChosen] = createSignal<string[]>([]);
-  const [writes, setWrites] = createSignal(false);
-  const [days, setDays] = createSignal(30);
   const api = () => props.store.api;
   const keys = () => keysFor(props.store);
-  const loadChanges = () => attempt(async () => setChanges(await api().mcpChanges()));
-  const loadKeys = async () => {
-    try { await keys().ready(true); setEncrypted(keys().encryptedCollections().filter(([e, c]) => keys().holds(e, c))); } catch { setEncrypted([]); }
-  };
-  onMount(() => { loadChanges(); loadKeys(); });
-
-  async function undo(change: AiAction) {
-    const ok = await attempt(async () => {
-      const undone = await api().undoAiAction(change.id);
-      setChanges(changes().map((c) => c.id === undone.id ? undone : c));
-    });
-    if (!ok) loadChanges();
-  }
+  // Signing out warns about a device approved for the account key, which
+  // needs the key list read.
+  onMount(() => { keys().ready(true).catch(() => {}); });
 
   const apps = () => devices().filter((d) => d.kind === "device");
   const browsers = () => devices().filter((d) => d.kind === "browser");
-  const label = (d: Device) => d.kind === "device" ? d.name || "Device" : (d.user_agent || "Browser").slice(0, 60);
-  const meta = (d: Device) => {
-    const parts = [`added ${fmtRelative(d.created_at)}`];
-    if (d.last_used_at) parts.push(`used ${fmtRelative(d.last_used_at)}${d.last_used_ip ? ` from ${d.last_used_ip}` : ""}`);
-    if (d.expires_at) parts.push(`expires ${fmtDate(new Date(d.expires_at))}`);
-    if (d.collection_keys?.length) parts.push(`keys for ${d.collection_keys.map((k) => `${k.extension_id}/${k.collection}`).join(", ")}`);
-    if (d.kind === "browser" && d.ip_address) parts.unshift(d.ip_address);
-    if (d.current) parts.push("this one");
-    return parts.join(", ");
-  };
   async function add(e: SubmitEvent) {
     e.preventDefault();
     const ok = await attempt(async () => {
@@ -58,33 +45,18 @@ export function Devices(props: { store: Store }) {
       setToken(device.token || null);
       setDevices([device, ...devices()]);
     });
-    if (ok) setName("");
-  }
-
-  async function addKeyToken(e: SubmitEvent) {
-    e.preventDefault();
-    const collections = encrypted().filter(([ext, c]) => chosen().includes(`${ext}/${c}`));
-    if (!collections.length) return attempt(() => { throw new Error("Choose at least one collection."); });
-    const ok = await attempt(async () => {
-      // Pages and calendar events are reached through the notes and calendar scopes.
-      const families = [...new Set(collections.map(([ext, c]) => ext !== CORE ? "extensions" : c === "pages" ? "notes" : "calendar"))];
-      const scopes = families.flatMap((f) => writes() ? [`read:${f}`, `write:${f}`] : [`read:${f}`]);
-      const made = await keys().createKeyToken(keyName().trim() || "MCP client", collections, scopes, new Date(Date.now() + days() * 86_400_000));
-      setToken(made.token);
-      setDevices([made.device, ...devices()]);
-    });
-    if (ok) { setKeyName(""); setChosen([]); }
+    if (ok) { setName(""); setAdding(false); }
   }
 
   async function signOut(d: Device) {
     const keyDevice = keys().identity?.devices.some((x) => x.id === d.id && x.approved);
-    const body = keyDevice ? "This device was approved for the account key and may still hold it. To remove its access to encrypted data, revoke it under Account key instead." : undefined;
+    const body = keyDevice ? "This device was approved for the account key and may still hold it. To remove its access to encrypted data, revoke it under Settings, Encryption instead." : undefined;
     await removeItem(d, setDevices, { title: `Sign out ${label(d)}?`, body, action: "Sign out" }, () => api().deleteDevice(d.id));
   }
 
   // Signs a token that carries keys out and moves every collection it had a
   // key for to a new key, so a copy of the old key opens nothing written
-  // later. Approved devices are revoked under Account key instead.
+  // later. Approved devices are revoked under Encryption instead.
   async function revokeAndRekey(d: Device) {
     const held = [...new Set((d.collection_keys || []).map((k) => `${k.extension_id}/${k.collection}`))];
     const ok = await confirm(`Revoke ${label(d)} and re-key?`, {
@@ -104,52 +76,124 @@ export function Devices(props: { store: Store }) {
   }
 
   return (
-    <div class="group">
-      <h2>Devices</h2>
-      <Show when={token()}>
-        <Row label="New token" hint="It is shown once." block>
-          <Secret value={token()!} />
-        </Row>
+    <>
+      <div class="group">
+        <h2>Apps and tokens</h2>
+        <Show when={token()}>
+          <Row label="New token" hint="It is shown once." block>
+            <Secret value={token()!} />
+          </Row>
+        </Show>
+        <SettingsList items={list() && apps()} error={error()} retry={load} empty="No device tokens">{(d) => (
+          <Row label={label(d)} hint={meta(d)}>
+            <div class="row">
+              <Show when={!d.current && d.carries_keys && d.collection_keys?.length && keys().desktop}>
+                <Button size="sm" variant="outline" onClick={() => revokeAndRekey(d)}>Revoke and re-key</Button>
+              </Show>
+              <Show when={!d.current}><Button size="sm" variant="outline" onClick={() => signOut(d)}>Sign out</Button></Show>
+            </div>
+          </Row>
+        )}</SettingsList>
+        <AddForm label="Add device token" open={adding()} onOpen={() => setAdding(true)}>
+          <Row label="New device token">
+            <form class="row" onSubmit={add}>
+              <input type="text" value={name()} placeholder="Device name" aria-label="Device name" maxLength={60} onInput={(e) => setName(e.currentTarget.value)} />
+              <Button size="sm" type="submit">Create</Button>
+              <Button size="sm" variant="outline" type="button" onClick={() => setAdding(false)}>Cancel</Button>
+            </form>
+          </Row>
+        </AddForm>
+      </div>
+      <Show when={browsers().length}>
+        <div class="group">
+          <h2>Browsers</h2>
+          <For each={browsers()}>{(d) => (
+            <Row label={label(d)} hint={meta(d)}>
+              <Show when={!d.current}><Button size="sm" variant="outline" onClick={() => signOut(d)}>Sign out</Button></Show>
+            </Row>
+          )}</For>
+        </div>
       </Show>
-      <SettingsList items={list() && apps()} error={error()} retry={load} empty="No device tokens">{(d) => (
-        <Row label={label(d)} hint={meta(d)}>
-          <div class="row">
-            <Show when={!d.current && d.carries_keys && d.collection_keys?.length && keys().desktop}>
-              <Button size="sm" variant="outline" onClick={() => revokeAndRekey(d)}>Revoke and re-key</Button>
-            </Show>
-            <Show when={!d.current}><Button size="sm" variant="outline" onClick={() => signOut(d)}>Sign out</Button></Show>
-          </div>
-        </Row>
-      )}</SettingsList>
-      <Row label="New device token">
-        <form class="row" onSubmit={add}>
-          <input type="text" value={name()} placeholder="Device name" aria-label="Device name" maxLength={60} onInput={(e) => setName(e.currentTarget.value)} />
-          <Button size="sm" type="submit">Create</Button>
-        </form>
-      </Row>
-      <Show when={encrypted().length && keys().desktop}>
-        <Row label="New MCP token with keys" hint="Sent only in the Authorization header." block>
-          <form class="stack tight" onSubmit={addKeyToken}>
-            <input type="text" value={keyName()} placeholder="Client name" aria-label="Client name" maxLength={60} onInput={(e) => setKeyName(e.currentTarget.value)} />
-            <For each={encrypted()}>{([ext, c]) => (
-              <label class="row">
-                <input type="checkbox" checked={chosen().includes(`${ext}/${c}`)}
-                  onChange={(e) => setChosen(e.currentTarget.checked ? [...chosen(), `${ext}/${c}`] : chosen().filter((x) => x !== `${ext}/${c}`))} />
-                {ext === CORE ? (c === "pages" ? "Notes" : "Calendar event text") : `${ext}/${c}`}
-              </label>
-            )}</For>
-            <label class="row"><input type="checkbox" checked={writes()} onChange={(e) => setWrites(e.currentTarget.checked)} /> Can change records</label>
-            <label class="row">Expires in
-              <select value={days()} onChange={(e) => setDays(Number(e.currentTarget.value))}>
-                <For each={EXPIRY_DAYS}>{(n) => <option value={n}>{n} days</option>}</For>
-              </select>
-            </label>
-            <Button size="sm" type="submit">Create</Button>
-          </form>
-        </Row>
-      </Show>
-      <Show when={changes().length}>
-        <h2 class="spaced">Changes from MCP clients</h2>
+    </>
+  );
+}
+
+// MCP tokens that carry keys to end-to-end encrypted collections, and the
+// changes MCP clients made, which can be undone here.
+export function McpAccess(props: { store: Store }) {
+  const api = () => props.store.api;
+  const keys = () => keysFor(props.store);
+  const [changes, setChanges] = createSignal<AiAction[]>([]);
+  const [encrypted, setEncrypted] = createSignal<[string, string][]>([]);
+  const [token, setToken] = createSignal<string | null>(null);
+  const [adding, setAdding] = createSignal(false);
+  const [keyName, setKeyName] = createSignal("");
+  const [chosen, setChosen] = createSignal<string[]>([]);
+  const [writes, setWrites] = createSignal(false);
+  const [days, setDays] = createSignal(30);
+  const loadChanges = () => attempt(async () => setChanges(await api().mcpChanges()));
+  const loadKeys = async () => {
+    try { await keys().ready(true); setEncrypted(keys().encryptedCollections().filter(([e, c]) => keys().holds(e, c))); } catch { setEncrypted([]); }
+  };
+  onMount(() => { loadChanges(); loadKeys(); });
+
+  async function undo(change: AiAction) {
+    const ok = await attempt(async () => {
+      const undone = await api().undoAiAction(change.id);
+      setChanges(changes().map((c) => c.id === undone.id ? undone : c));
+    });
+    if (!ok) loadChanges();
+  }
+
+  async function addKeyToken(e: SubmitEvent) {
+    e.preventDefault();
+    const collections = encrypted().filter(([ext, c]) => chosen().includes(`${ext}/${c}`));
+    if (!collections.length) return attempt(() => { throw new Error("Choose at least one collection."); });
+    const ok = await attempt(async () => {
+      // Pages and calendar events are reached through the notes and calendar scopes.
+      const families = [...new Set(collections.map(([ext, c]) => ext !== CORE ? "extensions" : c === "pages" ? "notes" : "calendar"))];
+      const scopes = families.flatMap((f) => writes() ? [`read:${f}`, `write:${f}`] : [`read:${f}`]);
+      const made = await keys().createKeyToken(keyName().trim() || "MCP client", collections, scopes, new Date(Date.now() + days() * 86_400_000));
+      setToken(made.token);
+    });
+    if (ok) { setKeyName(""); setChosen([]); setAdding(false); }
+  }
+
+  return (
+    <Show when={(encrypted().length && keys().desktop) || changes().length}>
+      <div class="group">
+        <h2>MCP clients</h2>
+        <Show when={token()}>
+          <Row label="New token" hint="It is shown once. It appears under Settings, Devices." block>
+            <Secret value={token()!} />
+          </Row>
+        </Show>
+        <Show when={encrypted().length && keys().desktop}>
+          <AddForm label="Add MCP token with keys" open={adding()} onOpen={() => setAdding(true)}>
+            <Row label="New MCP token with keys" hint="Sent only in the Authorization header." block>
+              <form class="stack tight" onSubmit={addKeyToken}>
+                <input type="text" value={keyName()} placeholder="Client name" aria-label="Client name" maxLength={60} onInput={(e) => setKeyName(e.currentTarget.value)} />
+                <For each={encrypted()}>{([ext, c]) => (
+                  <label class="row">
+                    <input type="checkbox" checked={chosen().includes(`${ext}/${c}`)}
+                      onChange={(e) => setChosen(e.currentTarget.checked ? [...chosen(), `${ext}/${c}`] : chosen().filter((x) => x !== `${ext}/${c}`))} />
+                    {ext === CORE ? (c === "pages" ? "Notes" : "Calendar event text") : `${ext}/${c}`}
+                  </label>
+                )}</For>
+                <label class="row"><input type="checkbox" checked={writes()} onChange={(e) => setWrites(e.currentTarget.checked)} /> Can change records</label>
+                <label class="row">Expires in
+                  <select value={days()} onChange={(e) => setDays(Number(e.currentTarget.value))}>
+                    <For each={EXPIRY_DAYS}>{(n) => <option value={n}>{n} days</option>}</For>
+                  </select>
+                </label>
+                <div class="form-actions">
+                  <Button size="sm" type="submit">Create</Button>
+                  <Button size="sm" variant="outline" type="button" onClick={() => setAdding(false)}>Cancel</Button>
+                </div>
+              </form>
+            </Row>
+          </AddForm>
+        </Show>
         <For each={changes()}>{(c) => (
           <Row label={c.summary} hint={`${c.client}, ${fmtRelative(c.created_at)}`}>
             <Show when={c.undoable} fallback={<span class="hint">{c.status === "undone" ? "Undone" : ""}</span>}>
@@ -157,15 +201,7 @@ export function Devices(props: { store: Store }) {
             </Show>
           </Row>
         )}</For>
-      </Show>
-      <Show when={browsers().length}>
-        <h2 class="spaced">Browsers</h2>
-        <For each={browsers()}>{(d) => (
-          <Row label={label(d)} hint={meta(d)}>
-            <Show when={!d.current}><Button size="sm" variant="outline" onClick={() => signOut(d)}>Sign out</Button></Show>
-          </Row>
-        )}</For>
-      </Show>
-    </div>
+      </div>
+    </Show>
   );
 }

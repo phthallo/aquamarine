@@ -268,7 +268,9 @@ async fn drive(
         .await?;
     let user_name: String = user.try_get("name")?;
     if !user.try_get::<bool, _>("ai_enabled")? {
-        return Err(Stop::Provider("AI is turned off in Settings > AI.".into()));
+        return Err(Stop::Provider(
+            "AI is turned off in Settings > Assistant.".into(),
+        ));
     }
     let account =
         sqlx::query("SELECT id, name, preferences, onboarded_at FROM accounts WHERE id = $1")

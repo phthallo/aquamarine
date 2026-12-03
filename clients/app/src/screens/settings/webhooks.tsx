@@ -3,7 +3,7 @@ import type { Store } from "../../store";
 import type { Webhook } from "../../types";
 import { Button } from "~/ui/button";
 import { attempt } from "../../notify";
-import { removeItem, Row, Secret, SettingsList, useLoad } from "./row";
+import { AddForm, MoreMenu, removeItem, Row, Secret, SettingsList, useLoad } from "./row";
 
 // The server's Webhook::EVENTS.
 export const WEBHOOK_EVENTS = ["task.created", "task.updated", "task.completed", "page.updated", "routine_run.finished", "focus_session.finished"];
@@ -20,6 +20,7 @@ export function Webhooks(props: { store: Store }) {
 
   const replace = (w: Webhook) => setWebhooks(webhooks().map((x) => (x.id === w.id ? w : x)));
 
+  const [adding, setAdding] = createSignal(false);
   async function add(e: SubmitEvent) {
     e.preventDefault();
     const ok = await attempt(async () => {
@@ -27,7 +28,7 @@ export function Webhooks(props: { store: Store }) {
       setSecret(webhook.secret || null);
       setWebhooks([...webhooks(), webhook]);
     });
-    if (ok) setUrl("");
+    if (ok) { setUrl(""); setAdding(false); }
   }
 
   const remove = (w: Webhook) =>
@@ -44,33 +45,39 @@ export function Webhooks(props: { store: Store }) {
       <SettingsList items={loaded()} error={error()} retry={load} empty="No webhooks">{(w) => (
         <Row label={w.url} hint={w.events.join(", ")}>
           <div class="row">
-            <Show when={!w.enabled}><span class="chip warn">Disabled</span></Show>
-            <Button size="sm" variant="outline" onClick={() => attempt(async () => replace(await api().updateWebhook(w.id, { enabled: !w.enabled })))}>
-              {w.enabled ? "Disable" : "Enable"}
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => remove(w)}>Remove</Button>
+            <input type="checkbox" role="switch" aria-label={`Send to ${w.url}`} checked={w.enabled}
+              onChange={async (e) => {
+                const input = e.currentTarget;
+                if (!(await attempt(async () => replace(await api().updateWebhook(w.id, { enabled: input.checked }))))) input.checked = w.enabled;
+              }} />
+            <MoreMenu label={`${w.url} actions`} actions={[{ label: "Remove", run: () => remove(w) }]} />
           </div>
         </Row>
       )}</SettingsList>
-      <form class="row block" onSubmit={add}>
-        <div>
-          <label for="webhook-url">New webhook</label>
-        </div>
-        <input type="url" id="webhook-url" required value={url()} placeholder="https://hooks.yourserver.com/aquamarine" onInput={(e) => setUrl(e.currentTarget.value)} />
-        <div class="choices" role="group" aria-label="Events">
-          <For each={WEBHOOK_EVENTS}>{(event) => (
-            <label>
-              <input
-                type="checkbox"
-                checked={events().includes(event)}
-                onChange={(e) => setEvents(e.currentTarget.checked ? [...events(), event] : events().filter((x) => x !== event))}
-              />
-              {event}
-            </label>
-          )}</For>
-        </div>
-        <div class="form-actions"><Button size="sm" type="submit">Add webhook</Button></div>
-      </form>
+      <AddForm label="Add webhook" open={adding()} onOpen={() => setAdding(true)}>
+        <form class="row block" onSubmit={add}>
+          <div>
+            <label for="webhook-url">New webhook</label>
+          </div>
+          <input type="url" id="webhook-url" required value={url()} placeholder="https://hooks.yourserver.com/aquamarine" onInput={(e) => setUrl(e.currentTarget.value)} />
+          <div class="choices" role="group" aria-label="Events">
+            <For each={WEBHOOK_EVENTS}>{(event) => (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={events().includes(event)}
+                  onChange={(e) => setEvents(e.currentTarget.checked ? [...events(), event] : events().filter((x) => x !== event))}
+                />
+                {event}
+              </label>
+            )}</For>
+          </div>
+          <div class="form-actions">
+            <Button size="sm" type="submit">Add webhook</Button>
+            <Button size="sm" variant="outline" type="button" onClick={() => setAdding(false)}>Cancel</Button>
+          </div>
+        </form>
+      </AddForm>
     </div>
   );
 }

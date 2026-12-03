@@ -1,21 +1,22 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
-import { fakeServer, memoryStorage } from "./fake_server.js";
-import { settingsScreen, SETTINGS_TABS, onThemeTab } from "../src/screens/settings";
+import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
+import { settingsScreen, SETTINGS_TABS } from "../src/screens/settings";
 import { PREFERENCE_GROUPS } from "../src/preference_fields.js";
 import { PRESETS, exportTheme, snapshot } from "../src/theme";
 import { saveFile } from "../src/platform.js";
 import { render } from "solid-js/web";
+import { fireEvent } from "@solidjs/testing-library";
 import { CalendarSources, Connections } from "../src/screens/settings/connections";
 
-vi.mock("../src/platform.js", () => ({ inTauri: () => false, openExternal: vi.fn(), localFs: () => null, saveFile: vi.fn(async () => true) }));
+vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), inTauri: () => false, openExternal: vi.fn(), localFs: () => null, saveFile: vi.fn(async () => true) }));
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 async function open(preferences: Record<string, unknown>, tab?: string, options: Record<string, unknown> = {}) {
   const server = fakeServer({ preferences, ...options });
-  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: fakeAi(server, []).fetch });
   await store.refresh();
   const el = settingsScreen(store, tab).el;
   document.body.append(el);
@@ -32,29 +33,25 @@ const change = (input: HTMLInputElement, patch: Partial<HTMLInputElement>) => {
 const type = (input: HTMLInputElement, value: string) => { input.value = value; input.dispatchEvent(new Event("input", { bubbles: true })); };
 
 describe("settings", () => {
-  it("shows every preference on its group's tab", async () => {
-    const { el, show } = await open({ font: "serif", work_days: ["monday"], focus_minutes: 25, ai_enabled: false, timezone: "Europe/London", custom_css: "" });
+  it("gives every preference a control on some tab", async () => {
+    const { el, show } = await open({ font: "serif", work_days: ["monday"], focus_minutes: 25, ai_enabled: false, timezone: "Europe/London", custom_css: "", double_click_new_tab: true });
     expect([...el.querySelectorAll("[role=tab]")].map((t) => t.textContent)).toEqual([...SETTINGS_TABS]);
-    // Groups shown on a tab with another name.
-    const tabOf: Record<string, string> = { Preferences: "General", Workday: "General", "Search answers": "AI" };
-    for (const group of PREFERENCE_GROUPS) {
-      for (const field of group.fields) {
-        // The presets and colour overrides on the Theme tab set these.
-        if (field.key === "theme" || field.key === "accent") continue;
-        show(onThemeTab(field) ? "Theme" : tabOf[group.name] ?? group.name);
-        const labels = [...el.querySelectorAll(".row > div > label")].map((n) => n.textContent);
-        expect(labels, field.key).toContain(field.label);
-      }
+    const shown = new Set<string>();
+    for (const tab of SETTINGS_TABS) {
+      show(tab);
+      await tick();
+      for (const n of el.querySelectorAll("[id^=pref-]")) shown.add(n.id.slice("pref-".length));
     }
+    // The presets and colour overrides on the Theme tab set these.
+    const missing = PREFERENCE_GROUPS.flatMap((g) => g.fields.map((f) => f.key)).filter((key) => key !== "theme" && key !== "accent" && !shown.has(key));
+    expect(missing, "preferences with no control").toEqual([]);
     show("Appearance");
     expect(el.querySelector('.segment button[aria-pressed="true"]')!.textContent).toBe("Serif");
-    show("General");
-    expect([...el.querySelectorAll<HTMLInputElement>(".checks input")].filter((i) => i.checked).length).toBe(1);
   });
 
   it("opens on the tab named in the route", async () => {
-    const { el } = await open({}, "integrations");
-    expect(el.querySelector('[role=tab][aria-selected="true"]')!.textContent).toBe("Integrations");
+    const { el } = await open({}, "developer");
+    expect(el.querySelector('[role=tab][aria-selected="true"]')!.textContent).toBe("Developer");
     expect(el.textContent).toContain("Webhooks");
   });
 
@@ -74,20 +71,22 @@ describe("settings", () => {
     expect(store.preferences.work_days).toEqual(["monday", "tuesday"]);
 
     show("Notifications");
-    const weekly = [...el.querySelectorAll(".row")].find((r) => r.textContent!.includes("weekly report"))!.querySelector("input")!;
+    const weekly = el.querySelector<HTMLInputElement>("#pref-weekly_report_email")!;
     change(weekly, { checked: false });
     expect(store.preferences.weekly_report_email).toBe(false);
   });
 
   it("locks workspace settings for a plain member and lets the owner set roles", async () => {
-    const member = await open({}, "general", { role: "member" });
-    expect(member.el.querySelector<HTMLInputElement>("#pref-focus_minutes")!.closest("fieldset")!.disabled).toBe(true);
+    const member = await open({ double_click_new_tab: true }, "general", { role: "member" });
+    expect(member.el.querySelector<HTMLInputElement>("#pref-week_start")!.closest("fieldset")!.disabled).toBe(true);
     expect(member.el.querySelector("#pref-double_click_ms")!.closest("fieldset")).toBeNull();
+    member.show("Workday");
+    expect(member.el.querySelector<HTMLInputElement>("#pref-focus_minutes")!.closest("fieldset")!.disabled).toBe(true);
     member.el.remove();
 
     const bo = { id: "m2", role: "member", user_id: "u2", name: "Bo", email_address: "bo@example.com", you: false, created_at: "2026-11-02T10:00:00Z" };
     const ada = { id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-01T10:00:00Z" };
-    const { server, el } = await open({}, "workspace", { members: [ada, bo] });
+    const { server, el } = await open({}, "members", { members: [ada, bo] });
     await tick();
     const role = el.querySelector<HTMLSelectElement>('select[aria-label="Role of Bo"]')!;
     role.value = "admin";
@@ -170,8 +169,15 @@ describe("settings", () => {
     expect(store.preferences.theme).toBe("dark");
     expect(store.preferences.font).toBe("mono");
 
-    [...rowOf("Night").querySelectorAll("button")].find((b) => b.textContent === "Export")!.click();
-    await tick();
+    const menu = rowOf("Night").querySelector<HTMLElement>('[aria-label="Night actions"]')!;
+    menu.focus();
+    fireEvent.keyDown(menu, { key: "Enter" });
+    await new Promise((r) => setTimeout(r, 20));
+    const item = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent === "Export…")!;
+    item.focus();
+    fireEvent.keyDown(item, { key: "Enter" });
+    // Menu items run once the menu has closed, after ui/menu-defer's fallback in jsdom.
+    await new Promise((r) => setTimeout(r, 450));
     const [filename, bytes] = vi.mocked(saveFile).mock.calls.at(-1)!;
     expect(filename).toBe("Night.theme.json");
     expect(JSON.parse(new TextDecoder().decode(bytes)).look).toEqual({ theme: "dark", accent: "orange", font: "mono", density: "comfortable", panels: "flush" });

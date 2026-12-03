@@ -563,7 +563,7 @@ encrypted in `oauth_pending`; the callback must come from the same browser
 with the same state, takes the pending entry under `SELECT ... FOR UPDATE`,
 saves the tokens and refreshes the tools. The code, verifier, state, client
 secret and tokens are never logged or put in an error. A sign-in started
-with the "Web app" device token returns to `/:account_id/app/settings/ai`,
+with the "Web app" device token returns to `/:account_id/app/settings/models-and-tools`,
 as in Rails after web unit W8; any other returns to `/:account_id/app`.
 
 When a server refuses the stored token, `oauth::Provider` does what the
@@ -958,7 +958,7 @@ that is a path inside some workspace's web app (checked with Rails' pattern
 and no `.` or `..` segment, escaped or not); a bearer token wins over the
 `session_token` cookie when a request has both, and a bad one falls back to
 the cookie; and an OAuth or MCP sign-in started with the "Web app" device
-token returns to `/:account_id/app/settings/integrations` or `/settings/ai`.
+token returns to `/:account_id/app/settings/integrations` or `/settings/models-and-tools`.
 
 `routes/web_app.rs` holds the page and the asset files. The page is read per
 request from `$AQUAMARINE_WEB_DIST/index.html` (default `clients/app/dist`,

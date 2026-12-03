@@ -6,7 +6,7 @@ import { attempt, note } from "../../notify";
 import { saveFile } from "../../platform";
 import { confirm } from "../confirm";
 import { previewFrameLook } from "../../extensions/frame_host";
-import { Row } from "./row";
+import { MoreMenu, Row } from "./row";
 import {
   TOKENS, activeScheme, applyTheme, cleanSaved, cleanSchemeTokens, exportTheme, familyVariant, importTheme, isStyle,
   matchingPreset, presetFamilies, presetPrefs, snapshot, snapshotPrefs,
@@ -212,17 +212,18 @@ export function ThemeEditor(props: { store: Store }) {
         <div class="row">
           <input type="text" placeholder="Name" aria-label="Theme name" maxlength={60} value={name()} onInput={(e) => setName(e.currentTarget.value)} onKeyDown={(e) => e.key === "Enter" && saveCurrent()} />
           <Button size="sm" variant="outline" onClick={saveCurrent} disabled={!name().trim()}>Save current</Button>
-          <Button size="sm" variant="outline" onClick={() => exportSnapshot(name().trim() || "Theme", snapshot(prefs()))}>Export</Button>
           <Button size="sm" variant="outline" onClick={() => picker.click()}>Import</Button>
+          <MoreMenu label="Theme files" actions={[
+            { label: "Export current theme…", run: () => exportSnapshot(name().trim() || "Theme", snapshot(prefs())) }
+          ]} />
           <input ref={picker} type="file" accept=".json,application/json" hidden aria-label="Theme file" onChange={(e) => importFile(e.currentTarget.files?.[0])} />
         </div>
       </Row>
-      <For each={Object.entries(saved())}>{([n, snap]) => (
-        <Row label={n} hint={describe(snap)}>
+      <For each={Object.keys(saved())}>{(n) => (
+        <Row label={n} hint={describe(saved()[n])}>
           <div class="row">
-            <Button size="sm" variant="outline" onClick={() => save(snapshotPrefs(snap))}>Apply</Button>
-            <Button size="sm" variant="ghost" onClick={() => exportSnapshot(n, snap)}>Export</Button>
-            <Button size="sm" variant="destructive" onClick={() => remove(n)}>Delete</Button>
+            <Button size="sm" variant="outline" onClick={() => save(snapshotPrefs(saved()[n]))}>Apply</Button>
+            <MoreMenu label={`${n} actions`} actions={[{ label: "Export…", run: () => exportSnapshot(n, saved()[n]) }, { label: "Delete", run: () => remove(n) }]} />
           </div>
         </Row>
       )}</For>

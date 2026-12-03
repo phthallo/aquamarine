@@ -24,15 +24,17 @@ async function open() {
 }
 
 const rowOf = (el: HTMLElement, text: string) => [...el.querySelectorAll<HTMLElement>(".row")].find((r) => r.querySelector("label")?.textContent === text)!;
+const button = (el: HTMLElement, text: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
 const submit = (form: HTMLFormElement) => form.dispatchEvent(new Event("submit", { cancelable: true }));
 const type = (input: HTMLInputElement, value: string) => { input.value = value; input.dispatchEvent(new Event("input", { bubbles: true })); };
 
 describe("settings sections", () => {
   it("shows a new device token once and offers no sign out for the current device", async () => {
     const { el, show } = await open();
-    await show("Account");
+    await show("Devices");
     expect(rowOf(el, "This desktop").querySelector("button")).toBeNull();
 
+    button(el, "Add device token").click();
     type(rowOf(el, "New device token").querySelector("input")!, "Phone");
     submit(rowOf(el, "New device token").querySelector("form")!);
     await tick();
@@ -47,7 +49,8 @@ describe("settings sections", () => {
 
   it("shows a new webhook's secret once", async () => {
     const { el, server, show } = await open();
-    await show("Integrations");
+    await show("Developer");
+    button(el, "Add webhook").click();
     const form = el.querySelector<HTMLFormElement>("form:has(#webhook-url)")!;
     type(form.querySelector("#webhook-url")!, "https://hooks.example.com/a");
     submit(form);

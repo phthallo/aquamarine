@@ -532,7 +532,7 @@ pub(super) fn anthropic_messages_streamed(
         }
         401 | 403 => {
             return Err(format!(
-                "{name} rejected the key. Check it in Settings > AI."
+                "{name} rejected the key. Check it in Settings > Models and tools."
             ));
         }
         404 => return Err(format!("{name} does not know the model {model}.")),
@@ -595,7 +595,7 @@ pub(super) fn openai_chat_streamed(
         200..=299 => {}
         401 | 403 => {
             return Err(format!(
-                "{name} rejected the key. Check it in Settings > AI."
+                "{name} rejected the key. Check it in Settings > Models and tools."
             ));
         }
         404 => {
