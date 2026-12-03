@@ -69,6 +69,9 @@
   color-scheme: light;
 }
 
+/* A theme change crossfades the whole window (applyTheme in theme.ts). */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 300ms; animation-timing-function: var(--ease-in-out); }
+
 /* Hover and focus states come on in 70ms and go off in 140ms, so feedback
    feels immediate and nothing snaps away. --t-state must not inherit:
    every ancestor of the pointer is :hover too. */

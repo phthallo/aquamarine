@@ -24,6 +24,7 @@ import {
   type Card, type Dashboard
 } from "../today_dashboard";
 import { attempt, undoNote } from "../notify";
+import { glideTo } from "~/lib/glide";
 import { confirm } from "./confirm";
 import { LoadState } from "./load_state";
 import { TimelineScreen } from "./today_timeline";
@@ -79,7 +80,7 @@ export function Today(props: { store: Store; nav: Nav }) {
   let board: HTMLDivElement | undefined;
   async function showWeek() {
     if (!dashboard().cards.some((c) => c.kind === "week")) await attempt(() => update(withWeekCard));
-    queueMicrotask(() => board?.querySelector(".card.kind-week")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    queueMicrotask(() => { const card = board?.querySelector(".card.kind-week"); if (card) glideTo(card); });
   }
 
   async function add(kind: string, needs?: "page" | "task" | "routine") {

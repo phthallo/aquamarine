@@ -23,6 +23,7 @@ import { taskDay, type ViewId } from "../views/task_views";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
+import { glideTo } from "~/lib/glide";
 import { Stepper } from "~/ui/stepper";
 import { CheckButton } from "~/ui/check-button";
 import type { TileSize } from "~/ui/responsive";
@@ -174,7 +175,8 @@ function TocWidget(props: WidgetProps) {
   const heads = () => { const p = page(); return p?.body == null ? [] : outline(p.body); };
   function jump(e: MouseEvent, index: number) {
     e.preventDefault();
-    document.querySelectorAll(".workspace .main .doc .prose h1, .workspace .main .doc .prose h2, .workspace .main .doc .prose h3")[index]?.scrollIntoView({ block: "start", behavior: "smooth" });
+    const heading = document.querySelectorAll(".workspace .main .doc .prose h1, .workspace .main .doc .prose h2, .workspace .main .doc .prose h3")[index];
+    if (heading) glideTo(heading);
   }
   return (
     <div class="widget-body">

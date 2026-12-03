@@ -249,11 +249,25 @@ export function themeLook(prefs: Record<string, unknown>, custom = true) {
   return { dataset, sheets };
 }
 
+const applied = new WeakMap<Document, string>();
+
+// A change of look after the first one crossfades the whole window at once,
+// so no part catches up after the rest.
 export function applyTheme(doc: Document, prefs: Record<string, unknown>) {
   const { dataset, sheets } = themeLook(prefs);
-  Object.assign(doc.documentElement.dataset, dataset);
-  setSheets(doc, sheets);
-  applyFavicon(doc);
+  const root = doc.documentElement;
+  const apply = () => {
+    Object.assign(root.dataset, dataset);
+    setSheets(doc, sheets);
+    applyFavicon(doc);
+  };
+  const look = JSON.stringify([dataset, sheets]);
+  const before = applied.get(doc);
+  applied.set(doc, look);
+  const changed = before != null && before !== look;
+  const still = doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  if (changed && !still && typeof doc.startViewTransition === "function") doc.startViewTransition(apply);
+  else apply();
 }
 
 // Which scheme the theme preference shows right now.
