@@ -24,13 +24,15 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .gate:has(> .gate-band) { grid-template-columns: minmax(0, 1fr) minmax(360px, 560px); place-items: stretch; padding: 0; }
 .gate-band { position: relative; display: grid; align-items: center; min-width: 0; min-height: 0; overflow: hidden; }
 .gate-band > .gate-art { position: absolute; inset: 0; }
-.gate-band > .app-preview { position: relative; margin-left: 56px; border-radius: 12px 0 0 12px; box-shadow: var(--shadow); }
+/* The border keeps the preview apart from the band in dark mode, where the
+   two share a colour. */
+.gate-band > .app-preview { position: relative; margin-left: 56px; border: 1px solid var(--line-strong); border-right: 0; border-radius: 12px 0 0 12px; box-shadow: var(--shadow); }
 .gate:has(> .gate-band) .card { border: 0; background: none; box-shadow: none; padding: 8px 32px; }
 .gate h1:has(+ .stack) { margin-bottom: 20px; }
 /* Beside the band the step bar stays at the top of the column and the
    step's content is centred below it. */
 @media (min-width: 721px) {
-  .gate:has(> .gate-band) .gate-main { align-items: stretch; padding: 0; }
+  .gate:has(> .gate-band) .gate-main { align-items: stretch; padding: 0; border-left: 1px solid var(--line-strong); }
   .gate:has(> .gate-band) .card { display: flex; flex-direction: column; padding: 32px; }
   .gate:has(> .gate-band) .card > .onboarding { display: contents; }
   .gate:has(> .gate-band) .card > button { align-self: flex-start; }
@@ -47,7 +49,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
   .gate-band > .app-preview { display: none; }
   .gate-band.with-phone { height: 300px; align-items: center; justify-items: center; }
   /* The whole phone, small: the preview scales to this width. */
-  .gate-band.with-phone > .app-preview { display: block; width: 140px; margin: 0; border-radius: 14px; }
+  .gate-band.with-phone > .app-preview { display: block; width: 140px; margin: 0; border-right: 1px solid var(--line-strong); border-radius: 14px; }
   .gate:has(> .gate-band) .card { padding: 4px 4px 16px; }
   /* The scroll padding keeps a focused field clear of the action bar. */
   .gate:has(> .gate-band) .gate-main { align-items: start; scroll-padding-bottom: 80px; }
