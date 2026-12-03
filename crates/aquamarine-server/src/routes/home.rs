@@ -118,6 +118,7 @@ try {{
   var s = JSON.parse(localStorage.getItem("aquamarine.site-theme") || "null");
   if (s && s.theme) {{
     document.documentElement.dataset.theme = s.theme;
+    document.documentElement.dataset.siteTheme = s.id || "";
     var t = document.createElement("style");
     t.id = "theme-tokens";
     t.textContent = s.css || "";

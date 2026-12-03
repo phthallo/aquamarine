@@ -37,6 +37,8 @@ function stored(): string {
 function apply(id: string, remember: boolean) {
   const prefs = prefsFor(id);
   applyTheme(document, prefs);
+  // site.css gives the docs the home page colours only for the Default theme.
+  document.documentElement.dataset.siteTheme = id;
   if (!remember) return;
   try {
     const css = tokenCss(cleanSchemeTokens(prefs.theme_tokens)) + "\n" + presetCss(prefs.theme_style);
