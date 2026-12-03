@@ -60,15 +60,15 @@ The server answers with the number of tasks it placed. The device then fetches a
 
 The rules, per request:
 
-1. The days are the range asked for, cut to 31 days. A day before today is skipped. If every day is in the past, nothing is planned and no task is listed as left over.
-2. The tasks are the open tasks with no scheduled time and no parent, in the order: highest priority, then earliest due date (tasks without one last), then list position. The filter on the Tasks screen, projects and tags do not narrow them. Paused tasks are included.
+1. The days are the range asked for, cut to 31 days. A day before today is skipped, and so is a day that is not one of the workspace's "Work days". If every day is in the past, nothing is planned and no task is listed as left over. If the range has days but none is a work day, every task is left out with "none of these days is a work day".
+2. The tasks are the open tasks with no scheduled time and no parent, in the order: highest priority, then earliest due date (tasks without one last), then list position. From the Tasks screen, only the tasks the active filter shows are planned; Today and Calendar plan every task. Projects and tags do not narrow them. Paused tasks are included.
 3. Each task takes its length from the task, or else from "Default task length" (30 minutes unless changed).
 4. For each task, in that order, the server tries the days from the first and takes the first day with a gap long enough. On a day, the gap is searched from a point that starts at the work start, or today at the current time rounded up to 5 minutes if that is later, and moves forward only. It skips over anything already on that day: scheduled tasks (done ones too) and calendar events that are not linked to a task. Routines do not block.
 5. After a task is placed, the point on that day moves to the end of the task plus 5 minutes. After a clash, it moves to the end of the clashing item plus 5 minutes.
 6. A task that fits on no day is left in the inbox, is not counted, and is listed under "Left for later". Tasks with the same priority, due date and position are taken in a fixed order, so the same data always gives the same plan.
-7. A placed task gets the scheduled time, becomes planned and keeps its due date. Its length is saved on it, so a task without a length now has the default length. The due date is not checked: a task may be planned after it is due.
+7. A placed task gets the scheduled time, becomes planned and keeps its due date. Its length is saved on it, so a task without a length now has the default length. The due date only sets the order: each task takes the earliest free gap, so an overdue task is planned in the first free gap.
 
-The work window is the "Work start" and "Work end" preferences in the workspace time zone (09:00 to 17:00 unless changed). The preference "Work days" is not used: a Saturday is planned like any other day if it is in the range.
+The work window is the "Work start" and "Work end" preferences in the workspace time zone (09:00 to 17:00 unless changed). Only the days in the preference "Work days" are planned: a Saturday is skipped unless it is a work day.
 
 Each placed task is a task change like any other. Connected calendars and task services are updated and any task webhooks fire ([integrations](../external/integrations.md)).
 
@@ -131,7 +131,7 @@ After any of these the user is on the same screen and no task is half-scheduled.
 
 **Notifications and webhooks.** Each placed task fires `task.updated`. Google Calendar and Todoist are updated for tasks they are connected to ([integrations](../external/integrations.md)).
 
-**Preferences.** "Work start", "Work end" and "Default task length" decide the windows and lengths. "Work days" does not.
+**Preferences.** "Work start", "Work end" and "Default task length" decide the windows and lengths. "Work days" decides which days are planned.
 
 ## Edge cases
 
@@ -146,10 +146,7 @@ After any of these the user is on the same screen and no task is half-scheduled.
 
 ## Open questions and verification
 
-- **Looks like a bug (medium): "Work days" is ignored.** A user who works Monday to Friday gets tasks planned on weekends when the Calendar range includes them.
 - **Looks like a bug (low): a failed run after some tasks were placed shows the error and not what was placed.** The tasks are placed one by one with no all-or-nothing step.
-- **Looks like a bug (low): the due date is ignored,** so a task can be planned after it is due.
-- **Product question:** should Autoplan respect "Work days", the Tasks filter and the due date?
 - Kept tests: `test/models/planner_test.rb` "fills the free time around events, priority then due date, undated last"; "moves to the next day of the range when a day is full". The API call is covered by the test named in [complete, pause and reopen](complete-pause-and-reopen.md#open-questions-and-verification). No kept test covers the client buttons, the offline state or the notes.
 
 Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

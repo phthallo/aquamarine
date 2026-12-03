@@ -55,7 +55,7 @@ When the server answers, the entry is replaced by the tasks it made. The text is
 
 - A text of one line makes one task. A leading bullet, number or check box mark is dropped.
 - A text of several lines makes one task per bullet line. Bullets are "-", "*", "•", "1." or "1)", and "[ ]" or "[x]". Lines without a bullet are dropped in that case, so a heading above a bullet list is not a task.
-- A text of several lines with no bullet makes one task per line, but only when there are five lines or fewer. Six or more plain lines make no task.
+- A text of several lines with no bullet makes one task per line, at any number of lines.
 - Blank lines are ignored.
 
 Each line is then read with the title rules. A line that gives a clock time is scheduled, so it does not stay in the inbox. The task count of each capture is kept with the capture. Text is limited to 20,000 characters.
@@ -68,7 +68,7 @@ The count updates as tasks arrive. Nothing marks which tasks are new.
 |---|---|---|
 | One line | One task. | No effect. |
 | Bulleted list | One task per bullet; unbulleted lines are dropped. | No effect. |
-| Up to five plain lines | One task per line. | No effect. |
+| Plain lines, no bullets | One task per line. | No effect. |
 | Six or more plain lines | No task. | No effect. |
 | Offline | One entry holding the whole text, until sent. | Same. |
 | Source | "web", "extension", "desktop", "android" or "api" is stored with the capture. | No effect. |
@@ -132,10 +132,9 @@ The count updates as tasks arrive. Nothing marks which tasks are new.
 
 ## Open questions and verification
 
-- **Looks like a bug (medium): six or more unbulleted lines create no task.** The capture is stored with a count of 0, the temporary entry disappears and no message tells the user.
 - **Looks like a bug (low): a heading line above a bulleted list is dropped** without notice.
 - **Looks like a bug (low): the preference "Show the inbox count on Today until it is empty" does nothing.** Product question: remove it or make it work?
 - **Looks like a bug (low): an offline capture of several lines shows as one task** with all the text as its title.
-- Kept tests: `test/models/capture_test.rb` "a bulleted paste becomes one task per bullet"; "a short plain paste becomes one task per line". `test/integration/api_test.rb` "captures create tasks". `clients/app/test/store.test.js` "capture adds the task and updates preferences". No kept test covers six plain lines, the inbox count display or Unschedule.
+- Kept tests: `test/models/capture_test.rb` "a bulleted paste becomes one task per bullet"; "a short plain paste becomes one task per line". `test/integration/api_test.rb` "captures create tasks". `clients/app/test/store.test.js` "capture adds the task and updates preferences". No kept test covers the inbox count display or Unschedule.
 
 Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
