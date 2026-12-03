@@ -3,7 +3,11 @@
 // draws the same field in the app. The block keeps these names out of the
 // global scope that the page's other classic scripts share.
 {
-const STOPS = [[0, "#0a1633"], [0.45, "#1e3d6e"], [0.68, "#8294a8"], [0.84, "#ebae7e"], [1, "#e66c27"]]
+const FULL = [[0, "#0a1633"], [0.45, "#1e3d6e"], [0.68, "#8294a8"], [0.84, "#ebae7e"], [1, "#e66c27"]]
+// data-dusk="mid": only the middle stops, for large areas where navy against
+// orange is too strong a contrast.
+const MID = [[0, "#1e3d6e"], [0.55, "#8294a8"], [1, "#ebae7e"]]
+let STOPS = FULL
 const BANDS = ["1347", "12347", "12345", "2569", "0689", "0689"]
 const CREAM = [244, 237, 228]
 const CELL = 16
@@ -22,6 +26,7 @@ const noise = (col, row) => {
   return (h >>> 0) / 4294967296
 }
 const draw = (canvas) => {
+  STOPS = canvas.dataset.dusk === "mid" ? MID : FULL
   const { width, height } = canvas.getBoundingClientRect()
   if (!width || !height) return
   const scale = window.devicePixelRatio || 1
