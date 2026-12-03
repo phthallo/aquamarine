@@ -439,7 +439,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
           )}</For>
         </div>
         <Show when={shownLeaf()}>{(leaf) => (
-          <button type="button" class="tool" aria-label={`Remove ${(tick(), s(), widgetTitle(store, leaf().widgets[leaf().active]))}`} title="Remove" onClick={() => remove(leaf())}><X size={18} /></button>
+          <IconButton label={`Remove ${(tick(), s(), widgetTitle(store, leaf().widgets[leaf().active]))}`} title="Remove" onClick={() => remove(leaf())}><X size={18} /></IconButton>
         )}</Show>
       </Show>
     );

@@ -68,7 +68,7 @@ export function LinkedFrom(props: { store: Store; self: string; onOpen: (ref: st
         <ul>
           <For each={links()}>{(link) => (
             <li>
-              <button type="button" class="link" onClick={() => props.onOpen(link.ref)}>{link.label}</button>
+              <button type="button" class="link" data-tone="quiet" onClick={() => props.onOpen(link.ref)}>{link.label}</button>
               <Show when={KIND_NAMES[link.kind]}><span class="kind">{KIND_NAMES[link.kind]}</span></Show>
             </li>
           )}</For>

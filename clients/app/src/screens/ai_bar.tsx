@@ -13,6 +13,7 @@ import { ProposalRow } from "~/ui/proposal-row";
 import { todayDate } from "./tasks";
 import { calendarZone } from "../zone";
 import { followBottom } from "../follow_bottom";
+import { Chip } from "~/ui/chip";
 
 const SELECTION_LIMIT = 8000;
 const REFS_LIMIT = 20;
@@ -277,7 +278,7 @@ function Reply(props: { text: string; brief?: boolean }) {
   return (
     <div class="ai-reply" classList={{ brief: props.brief && long() && !all() }}>
       <Show when={props.brief} fallback={shown()}><span class="text">{shown()}</span></Show>
-      <Show when={long()}><button type="button" class="ai-link" onClick={() => setAll(!all())}>{all() ? "Less" : "More"}</button></Show>
+      <Show when={long()}><button type="button" class="link ai-link" data-tone="quiet" onClick={() => setAll(!all())}>{all() ? "Less" : "More"}</button></Show>
     </div>
   );
 }
@@ -372,8 +373,8 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
             <p>{q().text}</p>
             <Show when={props.latest}>
               <div class="ai-next" role="group" aria-label={q().text}>
-                <For each={q().options}>{(option) => <button type="button" class="ai-chip" onClick={() => props.send(option)}>{option}</button>}</For>
-                <button type="button" class="ai-chip other" onClick={props.other}>Other</button>
+                <For each={q().options}>{(option) => <Chip size="md" class="ai-chip" onClick={() => props.send(option)}>{option}</Chip>}</For>
+                <Chip size="md" class="ai-chip other" onClick={props.other}>Other</Chip>
               </div>
             </Show>
           </div>
@@ -382,7 +383,7 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
           <Show when={props.latest}>
             <div class="ai-next" role="group" aria-label="Next steps">
               <For each={(block() as Extract<AiBlock, { type: "actions" }>).items}>{(item) => (
-                <button type="button" class="ai-chip" title={item.prompt !== item.label ? item.prompt : undefined} onClick={() => props.send(item.prompt)}>{item.label}</button>
+                <Chip size="md" class="ai-chip" title={item.prompt !== item.label ? item.prompt : undefined} onClick={() => props.send(item.prompt)}>{item.label}</Chip>
               )}</For>
             </div>
           </Show>
@@ -400,7 +401,7 @@ export function QueuedList(props: { store: Store; thread: Thread }) {
       <div class="ai-queued">
         <p class="ai-prompt" title={q.prompt}>{q.prompt}</p>
         <span class="muted">Queued</span>
-        <button type="button" class="ai-link" aria-label={`Remove “${q.prompt}” from the queue`} onClick={() => props.store.ai.unqueue(props.thread.id, q.id)}>Remove</button>
+        <button type="button" class="link ai-link" data-tone="quiet" aria-label={`Remove “${q.prompt}” from the queue`} onClick={() => props.store.ai.unqueue(props.thread.id, q.id)}>Remove</button>
       </div>
     )}</For>
   );
@@ -489,9 +490,9 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
       <div class="ai-context">
         <span class="with" title={describe(context())}>{describe(context()) ? `With ${describe(context())}` : "No selection"}</span>
         <Show when={ai().busy}><span class="ai-busy">Working…</span></Show>
-        <Show when={runs().length && !ai().busy}><button type="button" class="ai-link" onClick={() => { props.store.ai.restart(ai().id); input.focus(); }}>New conversation</button></Show>
-        <button type="button" class="ai-link" onClick={() => props.nav.go("settings/assistant")}>History</button>
-        <button type="button" class="ai-link" title="Hide (Esc)" onClick={props.onClose}>Hide</button>
+        <Show when={runs().length && !ai().busy}><button type="button" class="link ai-link" data-tone="quiet" onClick={() => { props.store.ai.restart(ai().id); input.focus(); }}>New conversation</button></Show>
+        <button type="button" class="link ai-link" data-tone="quiet" onClick={() => props.nav.go("settings/assistant")}>History</button>
+        <button type="button" class="link ai-link" data-tone="quiet" title="Hide (Esc)" onClick={props.onClose}>Hide</button>
       </div>
       <Show when={ai().error}><p class="ai-error" role="alert">{ai().error}</p></Show>
     </section>

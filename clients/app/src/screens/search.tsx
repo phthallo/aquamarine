@@ -4,8 +4,9 @@ import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { Answer, SearchResults } from "../types";
 import { ApiError } from "../api";
-import { FileText, Plus, Repeat, X } from "lucide-solid";
+import { FileText, Plus, Repeat } from "lucide-solid";
 import { Button, buttonVariants } from "~/ui/button";
+import { Chip } from "~/ui/chip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { FAMILIES, UPDATED, anyFilter, familyWords, filterWords, flipped, updatedWords, type FilterKey, type SearchFilters } from "../search_filters";
 import { RecordRow } from "~/ui/record-row";
@@ -124,15 +125,14 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
       </form>
       <div class="search-filters" role="group" aria-label="Filters">
         <For each={active()}>{(key) => (
-          <span class="search-chip">
+          <Chip size="md" removable removeLabel={`Remove ${filterWords(filters(), key)}`} onRemove={() => drop(key)}>
             <button
               type="button"
               class="search-chip-words"
               title={flipped(filters(), key) ? "Alt-click for the opposite" : undefined}
               onClick={(e) => { const opposite = e.altKey && flipped(filters(), key); if (opposite) setFilters(opposite); }}
             >{filterWords(filters(), key)}</button>
-            <button type="button" class="search-chip-remove" aria-label={`Remove ${filterWords(filters(), key)}`} onClick={() => drop(key)}><X size={12} /></button>
-          </span>
+          </Chip>
         )}</For>
         <DropdownMenu>
           <DropdownMenuTrigger as="button" type="button" class={buttonVariants({ variant: "ghost", size: "sm" })}><Plus size={14} />Filter</DropdownMenuTrigger>

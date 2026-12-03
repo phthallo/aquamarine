@@ -3,7 +3,7 @@ import { Portal } from "solid-js/web";
 import type { Store } from "../store";
 import { useStore } from "../solid";
 import { attempt } from "../notify";
-import { ColorSwatches } from "./shared_fields";
+import { ColorSwatches } from "~/ui/color-swatches";
 import { TAG_COLORS } from "./settings/tags";
 
 const WIDTH = 220;

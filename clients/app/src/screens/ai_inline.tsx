@@ -122,7 +122,7 @@ export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiA
       <div class="ai-proposal-bar" role="group" aria-label="Proposed changes">
         <Show when={props.actions.length}>
           <Show when={props.nav} fallback={<span class="label" title={props.label}>{text()}</span>}>
-            <button type="button" class="label ai-link" title={props.actions.map((a) => a.summary).join("\n")} aria-expanded={listed() ? "true" : "false"} onClick={showNext}>{text()}</button>
+            <button type="button" class="link label ai-link" data-tone="quiet" title={props.actions.map((a) => a.summary).join("\n")} aria-expanded={listed() ? "true" : "false"} onClick={showNext}>{text()}</button>
           </Show>
         </Show>
         <Show when={listed() && props.actions.length}>

@@ -1,9 +1,9 @@
 import { createEffect, createSignal, onCleanup, For, Show } from "solid-js";
-import { Dynamic, render } from "solid-js/web";
+import { Dynamic } from "solid-js/web";
 import { useStore } from "../solid";
 import { isLocal, type Store } from "../store";
 import type { Parsed, Task } from "../types";
-import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
+import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button, buttonVariants } from "~/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { attempt, finishTask } from "../notify";
@@ -11,6 +11,7 @@ import { fmtMinutes } from "../format";
 import { confirm, unsavedGuard } from "./confirm";
 import { EditorRow, Field, TagsField, CategoryField, LocationField, PageLinkField, linkedPage, splitTags } from "./shared_fields";
 import { CalendarDays, CalendarX2, Check, Clock, Ellipsis, FileText, Flag, Folder, Link2, ListChecks, MapPin, Pause, Play, Plus, Repeat, RotateCcw, Shapes, Tag, Timer, Trash2, X } from "lucide-solid";
+import { IconButton } from "~/ui/icon-button";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
 import { coreRef } from "../links";
 import { openRecord } from "./open_reference";
@@ -38,23 +39,17 @@ export interface TaskEditorOptions {
 // where the click was). Resolves true once the task was saved, completed or
 // deleted, null when the sheet was dismissed.
 export function taskEditor(store: Store, { id = null, patch = {}, parseTitle = true, onCreated }: TaskEditorOptions = {}): Promise<true | null> {
-  return new Promise((resolve) => {
-    const dispose = render(() => {
-      const close = (result: true | null) => {
-        queueMicrotask(dispose);
-        resolve(result);
-      };
-      const guard = unsavedGuard(() => close(null));
-      return (
-        <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
-          <DialogContent class="task-editor sheet overflow-visible" onInput={guard.touched} onChange={guard.touched}>
-            <Show when={!id || store.tasks.has(id)} fallback={<p class="muted">This task was deleted.</p>}>
-              <TaskEditor store={store} id={id} patch={patch} parseTitle={parseTitle} onCreated={onCreated} onClose={close} />
-            </Show>
-          </DialogContent>
-        </Dialog>
-      );
-    }, document.createElement("div"));
+  return openDialog<true | null>((close) => {
+    const guard = unsavedGuard(() => close(null));
+    return (
+      <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
+        <DialogContent class="task-editor sheet overflow-visible" onInput={guard.touched} onChange={guard.touched}>
+          <Show when={!id || store.tasks.has(id)} fallback={<p class="muted">This task was deleted.</p>}>
+            <TaskEditor store={store} id={id} patch={patch} parseTitle={parseTitle} onCreated={onCreated} onClose={close} />
+          </Show>
+        </DialogContent>
+      </Dialog>
+    );
   });
 }
 
@@ -338,14 +333,14 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
                       onChange={(e) => renameSubtask(s, e.currentTarget)}
                       onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
                     />
-                    <button type="button" class="btn-quiet small" aria-label={`Remove ${s.title}`} onClick={() => removeSubtask(s)}><X /></button>
+                    <IconButton size="sm" label={`Remove ${s.title}`} onClick={() => removeSubtask(s)}><X size={14} /></IconButton>
                   </li>
                 )}</For>
                 <For each={pending()}>{(line, i) => (
                   <li>
                     <input type="checkbox" disabled aria-label={line} />
                     <span>{line}</span>
-                    <button type="button" class="btn-quiet small" aria-label={`Remove ${line}`} onClick={() => setPending((list) => list.filter((_, n) => n !== i()))}><X /></button>
+                    <IconButton size="sm" label={`Remove ${line}`} onClick={() => setPending((list) => list.filter((_, n) => n !== i()))}><X size={14} /></IconButton>
                   </li>
                 )}</For>
               </ul>
@@ -457,7 +452,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               <Show when={!done}><DropdownMenuItem onSelect={pause}>{paused ? <><Play /> Resume</> : <><Pause /> Pause</>}</DropdownMenuItem></Show>
               <Show when={existing!.scheduled_at}><DropdownMenuItem onSelect={unschedule}><CalendarX2 /> Unschedule</DropdownMenuItem></Show>
               <Show when={!done || existing!.scheduled_at}><DropdownMenuSeparator /></Show>
-              <DropdownMenuItem class="text-[var(--danger)] focus:text-[var(--danger)]" onSelect={remove}><Trash2 /> Delete</DropdownMenuItem>
+              <DropdownMenuItem danger onSelect={remove}><Trash2 /> Delete</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </Show>

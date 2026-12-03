@@ -27,9 +27,9 @@ const HEADINGS = `:is(.prose, .doc .rich-host)`;
 // their :hover variants.
 const PRIMARY = `:root :is(.btn-primary, [data-variant="default"])`;
 const SECONDARY = `:root :is(.btn, [data-variant="outline"], [data-variant="secondary"])`;
-const QUIET = `:root :is(.btn-quiet, [data-variant="ghost"])`;
+const QUIET = `:root :is(.btn-quiet, [data-variant="ghost"], [data-variant="danger-quiet"])`;
 const DANGER = `:root :is(.btn-danger, [data-variant="destructive"])`;
-const BUTTONS = `:root :is(.btn, .btn-primary, .btn-danger, .btn-quiet, [data-variant="default"], [data-variant="outline"], [data-variant="secondary"], [data-variant="ghost"], [data-variant="destructive"])`;
+const BUTTONS = `:root :is(.btn, .btn-primary, .btn-danger, .btn-quiet, [data-variant="default"], [data-variant="outline"], [data-variant="secondary"], [data-variant="ghost"], [data-variant="danger-quiet"], [data-variant="destructive"])`;
 const DIALOG = `:root [role="dialog"]`;
 const MENU = `:root :is([role="menu"], [role="listbox"])`;
 const ITEM = `:root :is([role^="menuitem"], [role="option"])`;

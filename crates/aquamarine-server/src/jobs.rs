@@ -4,7 +4,7 @@ use serde_json::Value;
 use sqlx::PgPool;
 
 use crate::queue::Failure;
-use crate::routes::ai;
+use crate::routes::{self, ai};
 use crate::{integrations, mailer, reports, webhooks};
 
 pub(crate) const DELIVER_WEBHOOK: &str = "DeliverWebhookJob";
@@ -16,6 +16,7 @@ pub(crate) const AI_RUN: &str = "Ai::RunJob";
 pub(crate) const DAILY_REPORT: &str = "DailyReportJob";
 pub(crate) const WEEKLY_REPORT: &str = "WeeklyReportJob";
 pub(crate) const SESSION_CLEANUP: &str = "SessionCleanupJob";
+pub(crate) const CHECK_PUBLISHING_DOMAIN: &str = "CheckPublishingDomainJob";
 /// `deliver_later` of each mailer method.
 pub(crate) const MAGIC_LINK_MAIL: &str = "MagicLinkMailer#sign_in";
 pub(crate) const INVITATION_MAIL: &str = "InvitationMailer#invite";
@@ -34,6 +35,7 @@ pub(crate) async fn perform(pool: &PgPool, kind: &str, args: Value) -> Result<()
         DAILY_REPORT => reports::daily(pool).await,
         WEEKLY_REPORT => reports::weekly(pool).await,
         SESSION_CLEANUP => session_cleanup(pool).await,
+        CHECK_PUBLISHING_DOMAIN => routes::publishing_domains::perform_check(pool, &args).await,
         MAGIC_LINK_MAIL | INVITATION_MAIL | DAILY_REPORT_MAIL | WEEKLY_REPORT_MAIL => {
             mailer::deliver(pool, kind, &args).await
         }

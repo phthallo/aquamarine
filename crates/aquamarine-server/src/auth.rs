@@ -261,6 +261,11 @@ impl Session {
         self.extension_id.as_deref()
     }
 
+    /// The expiry stored on the row; a browser session's lifetime is not in it.
+    pub(crate) fn expires_at(&self) -> Option<NaiveDateTime> {
+        self.expires_at
+    }
+
     fn expired(&self, now: NaiveDateTime) -> bool {
         self.expires_at.is_some_and(|at| at <= now)
             || (self.kind == "browser" && self.created_at < now - BROWSER_LIFETIME)
@@ -294,6 +299,19 @@ impl Session {
         self.scopes
             .as_ref()
             .is_none_or(|scopes| scopes.iter().any(|s| s == scope))
+    }
+
+    /// For routes that act on whole workspaces (making or deleting one): a
+    /// token bound to a workspace, limited to scopes or made for an
+    /// extension is refused, whichever workspace it names.
+    pub(crate) fn require_unrestricted(&self) -> Result<(), ApiError> {
+        if self.unrestricted() {
+            Ok(())
+        } else {
+            Err(ApiError::forbidden(
+                "only the app's own sessions can create or delete a workspace",
+            ))
+        }
     }
 }
 
@@ -907,5 +925,46 @@ mod tests {
         assert_eq!(from("127.0.0.1", "198.51.100.1, 203.0.113.7"), Some(client));
         // Sent straight to the server, the header is the sender's own words.
         assert_eq!(from("203.0.113.7", "198.51.100.1"), Some(client));
+    }
+
+    fn session(
+        scopes: Option<&[&str]>,
+        account_id: Option<Uuid>,
+        extension_id: Option<&str>,
+    ) -> Session {
+        Session {
+            id: Uuid::new_v4(),
+            identity_id: Uuid::new_v4(),
+            kind: "device".into(),
+            name: None,
+            scopes: scopes.map(|s| s.iter().map(|s| s.to_string()).collect()),
+            account_id,
+            extension_id: extension_id.map(str::to_string),
+            secret_digest: None,
+            expires_at: None,
+            created_at: crate::time::now(),
+            last_used_at: None,
+            last_used_ip: None,
+            secret: None,
+            presented: None,
+            email_address: String::new(),
+            user: None,
+        }
+    }
+
+    #[test]
+    fn only_unrestricted_sessions_create_or_delete_workspaces() {
+        let workspace_a = Uuid::new_v4();
+        let refused = [
+            session(None, Some(workspace_a), None),
+            session(Some(&["write:workspace"]), Some(workspace_a), None),
+            session(Some(&["write:workspace"]), None, None),
+            session(None, None, Some("com.example.ext")),
+        ];
+        for s in refused {
+            let error = s.require_unrestricted().unwrap_err();
+            assert_eq!(error.status(), StatusCode::FORBIDDEN);
+        }
+        assert!(session(None, None, None).require_unrestricted().is_ok());
     }
 }

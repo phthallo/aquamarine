@@ -2,12 +2,11 @@
 //! `PublishingDomain`): hosts a workspace serves its published pages on,
 //! verified by a TXT record at `_aquamarine.<host>` holding the token.
 //!
-//! `CheckPublishingDomainJob` runs as a task in this process: every 10
-//! minutes for a day after the domain is added, then hourly up to a week,
-//! until it is verified. A restart drops the schedule; `POST .../check`
-//! still looks the record up.
+//! `CheckPublishingDomainJob` is a queue job that enqueues its next run:
+//! every 10 minutes for a day after the domain is added, then hourly up to
+//! a week, until it is verified. `POST .../check` looks the record up at
+//! once.
 use std::sync::LazyLock;
-use std::time::Duration;
 
 use axum::Router;
 use axum::extract::{Path, State};
@@ -26,7 +25,8 @@ use super::pages::publications::{self, Publication};
 use super::pages::{json_response, live};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params, boolean};
-use crate::{ApiError, AppState, dns, time};
+use crate::queue::{self, Failure, Job};
+use crate::{ApiError, AppState, dns, jobs, time};
 
 pub struct PublishingDomainsController;
 
@@ -52,6 +52,7 @@ static HOST: LazyLock<Regex> = LazyLock::new(|| {
 });
 const FAST_CHECKS_FOR: TimeDelta = TimeDelta::hours(24);
 const CHECKS_FOR: TimeDelta = TimeDelta::days(7);
+const MAX_PENDING: i64 = 5;
 const TAKEN: &str = "Another workspace already uses this domain.";
 
 const COLUMNS: &str = "id, host, token, status, failure, checked_at, verified_at, created_at";
@@ -195,7 +196,12 @@ async fn create(
     };
     let host = params::strip(&params::to_s(sent)).to_lowercase();
     let host = host.strip_suffix('.').unwrap_or(&host).to_string();
-    let mut conn = state.pool.acquire().await?;
+    let mut tx = state.pool.begin().await?;
+    // Serializes creates in one workspace, so two cannot both pass the cap.
+    sqlx::query("SELECT id FROM accounts WHERE id = $1 FOR UPDATE")
+        .bind(ctx.account.id)
+        .execute(&mut *tx)
+        .await?;
     let mut errors = Vec::new();
     if !valid_host(&host) {
         errors.push("Host is not a domain name".to_string());
@@ -205,10 +211,22 @@ async fn create(
     )
     .bind(ctx.account.id)
     .bind(&host)
-    .fetch_one(&mut *conn)
+    .fetch_one(&mut *tx)
     .await?;
     if added {
         errors.push("Host is already added".into());
+    }
+    let pending: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM publishing_domains WHERE account_id = $1 AND status = 'pending'",
+    )
+    .bind(ctx.account.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if pending >= MAX_PENDING {
+        errors.push(format!(
+            "This workspace already has {MAX_PENDING} domains waiting for their TXT record. \
+             Verify or remove one first."
+        ));
     }
     let app = app_host();
     if !params::blank(&host) && (host == app || host.ends_with(&format!(".{app}"))) {
@@ -227,44 +245,40 @@ async fn create(
     .bind(&host)
     .bind(&token)
     .bind(now)
-    .fetch_one(&mut *conn)
+    .fetch_one(&mut *tx)
     .await?;
     let domain = Domain::from_row(&row)?;
-    let body = domain.serialize(&mut conn, ctx.zone).await?;
-    drop(conn);
-    keep_checking(state.pool.clone(), domain.id);
+    let body = domain.serialize(&mut tx, ctx.zone).await?;
+    queue::enqueue(&mut tx, check_job(domain.id, now)).await?;
+    tx.commit().await?;
     Ok(json_response(StatusCode::CREATED, body))
 }
 
-/// `CheckPublishingDomainJob`: checks now and again until a check says to
-/// stop or the domain is gone.
-fn keep_checking(pool: PgPool, id: Uuid) {
-    tokio::spawn(async move {
-        loop {
-            let domain = match load(&pool, id).await {
-                Ok(Some(domain)) => domain,
-                Ok(None) => return,
-                Err(error) => {
-                    tracing::error!(%error, "a publishing domain check could not load it");
-                    return;
-                }
-            };
-            match check_now(&pool, &domain).await {
-                Ok(true) => {}
-                Ok(false) => return,
-                Err(error) => {
-                    tracing::error!(%error, "a publishing domain check failed");
-                    return;
-                }
-            }
-            let wait = if domain.created_at > time::now() - FAST_CHECKS_FOR {
-                Duration::from_secs(10 * 60)
-            } else {
-                Duration::from_secs(60 * 60)
-            };
-            tokio::time::sleep(wait).await;
-        }
-    });
+fn check_job(id: Uuid, at: NaiveDateTime) -> Job {
+    Job::new(jobs::CHECK_PUBLISHING_DOMAIN, json!({ "domain_id": id })).at(at)
+}
+
+/// `CheckPublishingDomainJob`: checks once, and enqueues the next check
+/// unless this one says to stop or the domain is gone.
+pub(crate) async fn perform_check(pool: &PgPool, args: &Value) -> Result<(), Failure> {
+    let id = args["domain_id"]
+        .as_str()
+        .and_then(|s| Uuid::parse_str(s).ok())
+        .ok_or_else(|| Failure::Fail("no domain_id".into()))?;
+    let Some(domain) = load(pool, id).await? else {
+        return Ok(());
+    };
+    if !check_now(pool, &domain).await? {
+        return Ok(());
+    }
+    let now = time::now();
+    let wait = if domain.created_at > now - FAST_CHECKS_FOR {
+        TimeDelta::minutes(10)
+    } else {
+        TimeDelta::hours(1)
+    };
+    queue::enqueue_now(pool, check_job(id, now + wait)).await?;
+    Ok(())
 }
 
 async fn load(pool: &PgPool, id: Uuid) -> Result<Option<Domain>, sqlx::Error> {

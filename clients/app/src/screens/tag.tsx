@@ -9,7 +9,7 @@ import { ApiError } from "../api";
 import { Button } from "~/ui/button";
 import { RecordRow } from "~/ui/record-row";
 import { LoadState } from "./load_state";
-import { ColorSwatches } from "./shared_fields";
+import { ColorSwatches } from "~/ui/color-swatches";
 import { TAG_COLORS, confirmTagDelete } from "./settings/tags";
 import { TaskRow } from "./tasks";
 import { eventEditor } from "./calendar";

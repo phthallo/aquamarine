@@ -1,6 +1,7 @@
 import { For, Switch, Match } from "solid-js";
 import { TimezonePicker } from "./timezone_picker";
 import { Segmented } from "~/ui/segmented";
+import { ColorSwatches } from "~/ui/color-swatches";
 
 // The control for one workspace preference, as `preference_fields.js`
 // describes it. Settings and onboarding both build their forms from it.
@@ -54,11 +55,15 @@ export function PreferenceControl(props: { field: PreferenceField; value: unknow
         </select>
       </Match>
       <Match when={props.field.type === "accent"}>
-        <div class="swatches" id={props.id} role={role()} aria-labelledby={labelledBy()}>
-          <For each={props.field.options}>{([name, color]) => (
-            <button type="button" class="swatch" style={{ background: color }} aria-pressed={current() === name} aria-label={name} title={name} onClick={() => set(name)} />
-          )}</For>
-        </div>
+        <ColorSwatches
+          id={props.id}
+          label={props.label}
+          labelledBy={labelledBy()}
+          colors={options().map(([name]) => name)}
+          fill={(name) => options().find(([n]) => n === name)?.[1] ?? ""}
+          value={(current() as string) || ""}
+          onChange={set}
+        />
       </Match>
       <Match when={props.field.type === "checks"}>
         <div class="checks" id={props.id} role={role()} aria-labelledby={labelledBy()}>

@@ -1,9 +1,8 @@
 import { createSignal, onCleanup, Show, For } from "solid-js";
-import { render } from "solid-js/web";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Parsed, Task } from "../types";
-import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
+import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { CheckButton } from "~/ui/check-button";
 import { fmtMinutes, fmtDay, isoDate, parseTime } from "../format";
@@ -180,8 +179,8 @@ export function CaptureDialog(props: { store: Store; open: boolean; onOpenChange
 
 // Opens the capture dialog on its own and unmounts it once closed.
 export function captureDialog(store: Store, initialText = "") {
-  const dispose = render(() => {
+  void openDialog((close) => {
     const [open, setOpen] = createSignal(true);
-    return <CaptureDialog store={store} open={open()} onOpenChange={(next) => { setOpen(next); if (!next) queueMicrotask(dispose); }} initialText={initialText} />;
-  }, document.createElement("div"));
+    return <CaptureDialog store={store} open={open()} onOpenChange={(next) => { setOpen(next); if (!next) close(); }} initialText={initialText} />;
+  });
 }

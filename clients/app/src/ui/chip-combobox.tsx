@@ -168,7 +168,7 @@ const ChipCombobox = (props: ChipComboboxProps) => {
                 {view(value).label}
               </button>
             )}</Show>
-            <button type="button" aria-label={`Remove ${view(value).label}`} onClick={(e) => { e.stopPropagation(); remove(value); input.focus() }}><X /></button>
+            <button type="button" class="chip-remove" aria-label={`Remove ${view(value).label}`} onClick={(e) => { e.stopPropagation(); remove(value); input.focus() }}><X size={12} /></button>
           </span>
         )}</For>
         <input

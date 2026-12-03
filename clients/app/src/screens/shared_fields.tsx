@@ -82,43 +82,8 @@ export function LocationField(props: SharedFieldProps & { store: Store; seen?: s
   );
 }
 
-// A row of colour dots that behaves as a radio group: arrow keys move the
-// choice and the focus together.
-export function ColorSwatches(props: { colors: readonly string[]; value: string; onChange: (color: string) => void; label?: string; labelledBy?: string }) {
-  const name = (c: string) => c[0].toUpperCase() + c.slice(1);
-  const current = () => Math.max(0, props.colors.indexOf(props.value));
-  // The buttons fire no change event of their own, and an editor's unsaved
-  // changes check listens for one.
-  const pick = (color: string, from: EventTarget | null) => {
-    props.onChange(color);
-    from?.dispatchEvent(new Event("change", { bubbles: true }));
-  };
-  function keydown(e: KeyboardEvent) {
-    const by = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
-    if (!by) return;
-    e.preventDefault();
-    const next = (current() + by + props.colors.length) % props.colors.length;
-    pick(props.colors[next], e.currentTarget);
-    ((e.currentTarget as HTMLElement).parentElement!.children[next] as HTMLElement).focus();
-  }
-  return (
-    <div class="color-pick" role="radiogroup" aria-label={props.label} aria-labelledby={props.labelledBy}>
-      <For each={props.colors}>{(c, i) => (
-        <button
-          type="button"
-          role="radio"
-          class={`c-${c}`}
-          aria-checked={props.value === c}
-          aria-label={name(c)}
-          title={name(c)}
-          tabIndex={i() === current() ? 0 : -1}
-          onClick={(e) => pick(c, e.currentTarget)}
-          onKeyDown={keydown}
-        />
-      )}</For>
-    </div>
-  );
-}
+// settings/tags.tsx still imports it from here.
+export { ColorSwatches } from "~/ui/color-swatches";
 
 // With `shown`, the field shows that text (or the placeholder) and the date
 // input sits over it, visible only while focused, so a formatted date reads

@@ -485,11 +485,11 @@ impl Browser {
         Ok(())
     }
 
-    /// `terminate_session`: the session row goes, whatever carried it, and
-    /// the cookie with it.
+    /// `terminate_session`: the session row goes, whatever carried it, with
+    /// the web app token derived from it and the cookie.
     pub async fn terminate(&mut self, pool: &sqlx::PgPool) -> Result<(), ApiError> {
         if let Some(session) = self.signed_in.take() {
-            sqlx::query("DELETE FROM sessions WHERE id = $1")
+            sqlx::query("DELETE FROM sessions WHERE id = $1 OR browser_session_id = $1")
                 .bind(session.id)
                 .execute(pool)
                 .await?;

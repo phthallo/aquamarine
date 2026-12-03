@@ -291,7 +291,7 @@ const withoutNulls = (data) => Object.fromEntries(Object.entries(data).filter(([
 
 export function stats(items) {
   return html`<dl class="ext-stats">${(items || []).map((s) =>
-    html`<div class="ext-stat"><dt>${s.label}</dt><dd>${s.value}</dd>${s.hint ? html`<small>${s.hint}</small>` : ""}</div>`)}</dl>`;
+    html`<div class="stat ext-stat"><dt class="l">${s.label}</dt><dd class="v">${s.value}</dd>${s.hint ? html`<small>${s.hint}</small>` : ""}</div>`)}</dl>`;
 }
 
 export function progress(value, max = 100, { label = "", text } = {}) {
@@ -534,7 +534,7 @@ function createTable(id) {
         const go = typeof row === "function" ? row(item) : null;
         const cells = columns.map((c, i) => {
           const content = typeof c.html === "function" ? c.html(item) : value(c, item);
-          const inner = i === 0 && go != null ? html`<button type="button" class="ext-link" data-go="${go}">${content}</button>` : content;
+          const inner = i === 0 && go != null ? html`<button type="button" class="link" data-go="${go}">${content}</button>` : content;
           return html`<td${raw(attr("class", c.align === "end" ? "end" : null))}>${inner}</td>`;
         });
         return html`<tr${raw(attr("data-go", go))}>${cells}</tr>`;
