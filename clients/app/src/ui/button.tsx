@@ -19,7 +19,8 @@ const buttonVariants = cva(
         outline: "border border-input bg-background hover:bg-accent hover:text-accent-foreground",
         secondary: "bg-secondary text-secondary-foreground hover:bg-secondary/80",
         ghost: "bg-transparent hover:bg-accent hover:text-accent-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground",
-        link: "bg-transparent text-primary underline-offset-4 hover:underline"
+        // Orange text is darker than orange fills, to keep its contrast.
+        link: "bg-transparent text-[color:var(--accent-text)] underline-offset-4 hover:underline"
       },
       size: {
         // Sizes come from the --btn-* tokens in application.css, shared with .btn.

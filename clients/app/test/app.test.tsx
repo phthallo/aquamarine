@@ -17,6 +17,9 @@ function button(root: HTMLElement, text: string) {
   return found;
 }
 
+// The step's own heading; the app preview beside it has headings of its own.
+const heading = (root: HTMLElement) => root.querySelector(".gate-main h1")?.textContent;
+
 function type(root: HTMLElement, label: string, value: string) {
   const input = [...root.querySelectorAll("label")].find((l) => l.textContent === label)?.control as HTMLInputElement;
   fireEvent.input(input, { target: { value } });
@@ -68,7 +71,7 @@ describe("app", () => {
     store.stop();
   });
 
-  it("signs a new user in through GitHub in the browser and asks for a name", async () => {
+  it("signs a new user in through GitHub in the browser and asks for their name and the workspace's", async () => {
     const server = fakeServer({ newUser: true, signIn: { email: false }, githubReady: 0 });
     const store = new Store(memoryStorage({ server: "https://s" }), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);
@@ -78,12 +81,18 @@ describe("app", () => {
     // The first poll comes after the poll interval.
     await wait(3100);
     expect(server.state.requests.filter((r) => r.path === "/session/github/web/token").map((r) => r.body)).toEqual([{ code: "web-code" }]);
-    expect(container.textContent).toContain("What should we call you?");
+    expect(heading(container)).toBe("Name your workspace");
 
-    type(container, "Name", "Sam");
-    fireEvent.click(button(container, "Continue"));
+    fireEvent.click(button(container, "Create workspace"));
+    expect(container.querySelector(".gate-main")?.textContent).toContain("Enter your name.");
+    expect(server.state.requests.some((r) => r.path === "/profile")).toBe(false);
+
+    type(container, "Your name", "Sam");
+    fireEvent.click(button(container, "Work"));
+    fireEvent.click(button(container, "Create workspace"));
     await wait(50);
-    expect(container.querySelector(".side .workspace .name")?.textContent).toBe("Personal");
+    expect(server.state.requests.find((r) => r.path === "/profile")?.body).toMatchObject({ name: "Sam", workspace: "Work" });
+    expect(container.querySelector(".side .workspace .name")?.textContent).toBe("Work");
     store.stop();
   }, 10000);
 
@@ -97,7 +106,7 @@ describe("app", () => {
     expect(container.querySelector(".code")?.textContent).toBe("ABCD-1234");
     // The device code's one second interval plus the second the client adds.
     await wait(2100);
-    expect(container.textContent).toContain("What should we call you?");
+    expect(heading(container)).toBe("Name your workspace");
     // The abandoned browser sign-in is never polled.
     expect(server.state.requests.some((r) => r.path === "/session/github/web/token")).toBe(false);
     store.stop();
@@ -111,15 +120,15 @@ describe("app", () => {
     const { container } = render(() => <App store={store} />);
     await store.refresh();
     await wait();
-    expect(container.querySelector("h1")?.textContent).toBe("Look");
+    expect(heading(container)).toBe("Look");
     fireEvent.click(button(container, "Next"));
     await wait();
-    expect(container.querySelector("h1")?.textContent).toBe("Projects and Today");
+    expect(heading(container)).toBe("Projects");
     expect([...container.querySelectorAll<HTMLInputElement>("input[aria-label^='Project']")].map((i) => i.value)).toEqual(["Study"]);
-    expect(container.textContent).toContain("Add a sample page and a task");
+    // The preview shows the sample content the server makes for study.
+    expect(container.querySelector(".app-preview")?.textContent).toContain("Plan a study session");
     expect(server.state.onboardingStep).toBe("first");
     expect(store.needsOnboarding).toBe(true);
-    fireEvent.click(button(container, "Back"));
     fireEvent.click(button(container, "Back"));
     fireEvent.click(button(container, "Back"));
     const checked = (text: string) => [...container.querySelectorAll("label")].find((l) => l.textContent?.trim().startsWith(text))!.querySelector("input")!.checked;
@@ -157,18 +166,20 @@ describe("app", () => {
     const { container } = render(() => <App store={store} />);
     await store.refresh();
     await wait();
-    expect(container.querySelector("h1")?.textContent).toBe("Welcome, Ada");
-    fireEvent.click(button(container, "Next"));
-    expect(container.querySelector("h1")?.textContent).toBe("Your workday");
+    expect(heading(container)).toBe("Welcome, Ada");
+    expect(container.querySelector("input[type=time]")).toBeNull();
+    fireEvent.click(button(container, "Change days, time zone or week start"));
     fireEvent.click(button(container, "12-hour"));
     expect(button(container, "12-hour").getAttribute("aria-pressed")).toBe("true");
+    // The hour choices switch to the new clock.
+    expect(container.textContent).toContain("Weekdays9:00 am–5:00 pm");
 
     fireEvent.click(button(container, "Next"));
     await wait();
     const workday = server.state.requests.find((r) => r.path === "/onboarding" && r.body.step === "workday")?.body;
     expect(workday.step).toBe("workday");
     expect(workday.preferences.time_format).toBe("12h");
-    expect(container.querySelector("h1")?.textContent).toBe("Look");
+    expect(heading(container)).toBe("Look");
 
     expect(container.querySelector(".swatch")).toBeNull();
     fireEvent.click(button(container, "Dark"));
@@ -188,8 +199,6 @@ describe("app", () => {
     fireEvent.click(button(container, "Add project"));
     const first = container.querySelector<HTMLInputElement>("input[aria-label='Project 1']")!;
     fireEvent.input(first, { target: { value: "Work" } });
-    fireEvent.click(button(container, "Next"));
-    expect(container.querySelector("h1")?.textContent).toBe("Check your setup");
     fireEvent.click(button(container, "Open Today"));
     await wait(50);
     const finish = server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").at(-1)!.body;
@@ -212,14 +221,10 @@ describe("app", () => {
     choose("Study");
     choose("Writing and notes");
     choose("Evenings");
-    fireEvent.click(button(container, "Next"));
+    fireEvent.click(button(container, "Change days, time zone or week start"));
     expect((container.querySelector("input[type=time]") as HTMLInputElement).value).toBe("18:00");
     expect(checked("Sun")).toBe(true);
-
-    // Going back and changing the answers changes the suggestions.
-    fireEvent.click(button(container, "Back"));
     choose("Personal life");
-    fireEvent.click(button(container, "Next"));
     fireEvent.click(button(container, "Next"));
     await wait();
     expect(server.state.onboardingAnswers).toEqual({ uses: ["study", "personal", "writing"], hours: "evenings" });
@@ -227,19 +232,14 @@ describe("app", () => {
       .toMatchObject({ work_start: "18:00", work_end: "22:00", work_days: ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] });
     fireEvent.click(button(container, "Next"));
     expect(projectNames()).toEqual(["Study", "Home", "Health", "Writing"]);
-    expect(checked("Due today")).toBe(true);
-    expect(checked("Recent pages")).toBe(true);
-    expect(checked("Routines")).toBe(true);
-    expect(checked("Projects")).toBe(true);
-    expect(checked("Add 2 sample pages, a task and a morning routine")).toBe(true);
+    expect(container.querySelector<HTMLInputElement>(".onb-starter input")!.checked).toBe(true);
 
     // Each suggestion can be edited or removed.
     fireEvent.input(container.querySelector("input[aria-label='Project 1']")!, { target: { value: "Thesis" } });
     fireEvent.click(container.querySelector("button[aria-label='Remove Health']")!);
-    choose("Routines");
-    choose("Add 2 sample pages");
-    fireEvent.click(button(container, "Next"));
-    expect(container.querySelector(".onb-summary")?.textContent).toContain("Thesis, Home, Writing");
+    fireEvent.click(container.querySelector(".onb-starter input")!);
+    // Without sample content the preview has no sample notes.
+    expect(container.querySelector(".app-preview .tree")?.textContent).not.toContain("Start here");
     fireEvent.click(button(container, "Open Today"));
     await wait(50);
 
@@ -247,7 +247,6 @@ describe("app", () => {
     expect(server.state.requests.filter((r) => r.path === "/onboarding").at(-1)!.body).toEqual({ step: "first", projects: ["Thesis", "Home", "Writing"], starter: false, answers });
     expect(location.hash).toBe("#/today");
     expect(container.querySelector(".today-timeline")).not.toBeNull();
-    expect(server.state.requests.some((r) => r.path === "/me" && r.method === "PATCH" && r.body.preferences.today_dashboard)).toBe(true);
     store.stop();
   });
 
@@ -268,7 +267,7 @@ describe("app", () => {
     store.stop();
   });
 
-  it("returns to the workday step when its background save is refused", async () => {
+  it("returns to the first step when its background save is refused", async () => {
     const server = fakeServer({ onboarded: false });
     const fetch = (url: RequestInfo | URL, init?: RequestInit) =>
       init?.method === "PATCH" && String(init.body).includes("\"step\":\"workday\"")
@@ -279,10 +278,9 @@ describe("app", () => {
     await store.refresh();
     await wait();
     fireEvent.click(button(container, "Next"));
-    fireEvent.click(button(container, "Next"));
-    expect(container.querySelector("h1")?.textContent).toBe("Look");
+    expect(heading(container)).toBe("Look");
     await wait();
-    expect(container.querySelector("h1")?.textContent).toBe("Your workday");
+    expect(heading(container)).toBe("Welcome, Ada");
     expect(container.querySelector(".onboarding [role=alert]")?.textContent).toBe("Work end must be after work start");
     store.stop();
   });

@@ -160,7 +160,7 @@ export class Api {
     return (await this.post<SignInResult | null>("/session/github/web/token", { code })) || { status: "pending" };
   }
   signOut() { return this.delete("/session"); }
-  createProfile(name: string, timezone: string) { return this.post<SignInResult>("/profile", { name, timezone }); }
+  createProfile(name: string, timezone: string, workspace = "") { return this.post<SignInResult>("/profile", { name, timezone, workspace }); }
   createWorkspace(name: string) { return this.post<Me["accounts"][number]>("/accounts", { name }); }
   acceptInvitation(id: string) { return this.post<Me["accounts"][number]>(`/invitations/${id}/accept`, {}); }
   declineInvitation(id: string) { return this.delete(`/invitations/${id}`); }

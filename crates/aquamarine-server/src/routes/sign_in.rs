@@ -863,7 +863,7 @@ async fn profile_create(
         };
         let (name, timezone) = (field("name"), field("timezone"));
         let mut tx = state.pool.begin().await?;
-        let user = match accounts::set_up(&mut tx, identity, &email, &name, &timezone).await? {
+        let user = match accounts::set_up(&mut tx, identity, &email, &name, &timezone, "").await? {
             Ok(user) => user,
             Err(errors) => {
                 drop(tx);

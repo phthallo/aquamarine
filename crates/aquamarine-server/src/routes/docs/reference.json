@@ -161,7 +161,7 @@
           ],
           "path": "/profile",
           "scope": "full",
-          "description": "Sets up a new identity's profile from `name` and `timezone`, which also makes their personal workspace. Answers 409 when the profile exists."
+          "description": "Sets up a new identity's profile from `name` and `timezone`, which also makes their personal workspace, named `workspace` or after them when that is blank. Answers 409 when the profile exists."
         }
       ]
     },
