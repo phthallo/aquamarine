@@ -106,6 +106,7 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key) -> Router {
         .merge(routes::community::router())
         .merge(routes::published::router())
         .merge(routes::ai::endpoint::router())
+        .merge(routes::mcp_oauth::router())
         .nest("/api/v1", api)
         .fallback(routes::not_found)
         .with_state(state.clone());

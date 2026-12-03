@@ -129,8 +129,7 @@ fn request_id(env: &Env) -> Outcome {
 /// the browser extension call the API from their own origins.
 fn cors(env: &Env) -> Outcome {
     const ORIGIN: (&str, &str) = ("Origin", "tauri://localhost");
-    const EXPOSE: &str =
-        "X-Aquamarine-Cursor, Content-Disposition, x-request-id, x-aquamarine-version";
+    const EXPOSE: &str = "X-Aquamarine-Cursor, Content-Disposition, x-request-id, x-aquamarine-version, WWW-Authenticate";
     let expect = |resp: &Resp, pairs: &[(&str, Option<&str>)]| -> Outcome {
         for (name, value) in pairs {
             if resp.header(name) != *value {

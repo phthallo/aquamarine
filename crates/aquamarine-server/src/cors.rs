@@ -8,7 +8,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
-const EXPOSE: &str = "X-Aquamarine-Cursor, Content-Disposition, x-request-id, x-aquamarine-version";
+const EXPOSE: &str = "X-Aquamarine-Cursor, Content-Disposition, x-request-id, x-aquamarine-version, WWW-Authenticate";
 
 /// The allowed methods for a path, or `None` when it is not shared.
 /// rack-cors compiles `/api/*` to `^/api/?(.*?)$`, a plain prefix.
@@ -19,6 +19,10 @@ fn methods(path: &str) -> Option<&'static str> {
         Some("GET, OPTIONS")
     } else if path == "/mcp" {
         Some("GET, POST, DELETE, OPTIONS")
+    } else if path.starts_with("/.well-known/oauth-") {
+        Some("GET, OPTIONS")
+    } else if path == "/oauth/token" || path == "/oauth/register" {
+        Some("POST, OPTIONS")
     } else if path == "/version" {
         Some("GET, OPTIONS")
     } else {

@@ -2,10 +2,12 @@
 //! answered as JSON. Tool text is pretty JSON whose key order differs
 //! between the servers, so results are compared by `structuredContent` and
 //! the parsed text.
-use aquamarine_contract::{Env, Outcome, Resp, Workspace, excerpt};
+use aquamarine_contract::{Body, Env, Outcome, Resp, Workspace, excerpt};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::integrations::{location, query_param, redirects_to_path};
+use super::signin::{Browser, encode, page};
 use super::{Case, case};
 
 pub const CASES: &[Case] = &[
@@ -19,6 +21,7 @@ pub const CASES: &[Case] = &[
     case("mcp/resources", resources),
     case("mcp/publication-tools", publication_tools),
     case("mcp/extension-tools", extension_tools),
+    case("mcp/oauth-sign-in", oauth_sign_in),
 ];
 
 /// The tools a full token lists, in order: `McpWorkspace::TOOLS` without
@@ -668,6 +671,164 @@ fn extension_tools(env: &Env) -> Outcome {
             "a refused people_add saved {:?}",
             listed.pluck("", "id")
         ));
+    }
+    Ok(())
+}
+
+/// The OAuth sign-in claude.ai's connectors use: the 401 names the
+/// resource metadata, the client registers, the user signs in and allows
+/// it, and the code becomes a device token bound to the workspace.
+fn oauth_sign_in(env: &Env) -> Outcome {
+    let ping = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+    let refused = post(env, None, None, ping)?;
+    let metadata_url = refused
+        .header("www-authenticate")
+        .and_then(|h| h.strip_prefix("Bearer resource_metadata=\""))
+        .and_then(|h| h.strip_suffix('"'))
+        .ok_or("the 401 names no resource_metadata")?;
+    let metadata_path = &metadata_url[metadata_url.find("/.well-known/").ok_or("a path")?..];
+    let resource = env.call_out("GET", metadata_path, &[], None)?;
+    resource.status(200)?;
+    let issuer = resource
+        .at("/authorization_servers/0")
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    if resource.at("/resource").as_str() != Some(&format!("{issuer}/mcp")) {
+        return Err(format!("resource is {}", resource.at("/resource")));
+    }
+    let server = env.call_out("GET", "/.well-known/oauth-authorization-server", &[], None)?;
+    server.same("/issuer", json!(issuer))?;
+    server.same("/code_challenge_methods_supported", json!(["S256"]))?;
+
+    let json_headers = [("Content-Type", "application/json")];
+    let register = |body: Value| {
+        env.call_out(
+            "POST",
+            "/oauth/register",
+            &json_headers,
+            Some(body.to_string().as_bytes()),
+        )
+    };
+    register(json!({ "redirect_uris": ["http://client.example/cb"] }))?
+        .same("/error", json!("invalid_redirect_uri"))?;
+    let redirect_uri = "https://client.example/cb";
+    let registered =
+        register(json!({ "client_name": "Contract client", "redirect_uris": [redirect_uri] }))?;
+    registered.status(201)?;
+    let client_id = registered
+        .at("/client_id")
+        .as_str()
+        .ok_or("a client_id")?
+        .to_string();
+
+    let verifier = "dBjftJeZ4CVP-mJ92K1RktYzWIxQ4ZsSyhTUu9nmBLc";
+    let challenge = {
+        use base64::Engine;
+        use sha2::Digest;
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(verifier))
+    };
+    let authorize = format!(
+        "/oauth/authorize?response_type=code&client_id={client_id}&redirect_uri={}&state=st4te&code_challenge={challenge}&code_challenge_method=S256",
+        encode(redirect_uri)
+    );
+
+    let (identity, user, email, device) = env.identity("oauth", Some("Ola"))?;
+    let account = env.account("Ola's workspace", user.ok_or("a user")?)?;
+    let mut browser = Browser::new(env);
+    redirects_to_path(&browser.get(&authorize)?, "/session/new")?;
+    page(&browser.get("/session/new")?)?;
+    let code = Uuid::new_v4().simple().to_string()[..8].to_uppercase();
+    env.exec(
+        sqlx::query(
+            "INSERT INTO magic_links (identity_id, code, purpose, expires_at, created_at, updated_at) \
+             VALUES ($1, $2, 'sign_in', now() + interval '10 minutes', now(), now())",
+        )
+        .bind(identity)
+        .bind(code.clone()),
+    )?;
+    let signed_in = browser.form(
+        "POST",
+        "/session/magic_link",
+        &format!("code={code}&email={}", encode(&email)),
+    )?;
+    redirects_to_path(&signed_in, &authorize)?;
+    let consent = browser.get(&authorize)?;
+    page(&consent)?;
+    if !String::from_utf8_lossy(&consent.bytes).contains("Connect Contract client?") {
+        return Err("the consent page does not name the client".into());
+    }
+
+    let allowed = browser.form(
+        "POST",
+        "/oauth/authorize",
+        &format!(
+            "decision=allow&account_id={account}&response_type=code&client_id={client_id}&redirect_uri={}&state=st4te&code_challenge={challenge}&code_challenge_method=S256",
+            encode(redirect_uri)
+        ),
+    )?;
+    let back = location(&allowed)?.to_string();
+    if !back.starts_with(&format!("{redirect_uri}?code="))
+        || query_param(&back, "state").as_deref() != Some("st4te")
+    {
+        return Err(format!("allowing redirected to {back}"));
+    }
+    let code = query_param(&back, "code").ok_or("a code")?;
+
+    let form_headers = [("Content-Type", "application/x-www-form-urlencoded")];
+    let exchange = || {
+        let body = format!(
+            "grant_type=authorization_code&code={code}&client_id={client_id}&redirect_uri={}&code_verifier={verifier}",
+            encode(redirect_uri)
+        );
+        env.call_out("POST", "/oauth/token", &form_headers, Some(body.as_bytes()))
+    };
+    let issued = exchange()?;
+    issued.status(200)?;
+    issued.same("/token_type", json!("Bearer"))?;
+    let token = issued
+        .at("/access_token")
+        .as_str()
+        .ok_or("an access_token")?
+        .to_string();
+    exchange()?.same("/error", json!("invalid_grant"))?;
+
+    // No workspace header: the token is bound to the one picked.
+    post(env, Some(&token), None, ping)?.status(200)?;
+    let digest = aquamarine_contract::token_digest(&token);
+    let bound: Option<Uuid> = env.scalar(
+        sqlx::query_scalar("SELECT account_id FROM sessions WHERE token = $1").bind(digest.clone()),
+    )?;
+    let publish: bool = env.scalar(
+        sqlx::query_scalar("SELECT 'publish:notes' = ANY(scopes) FROM sessions WHERE token = $1")
+            .bind(digest),
+    )?;
+    if bound != Some(account) || publish {
+        return Err(format!(
+            "the token is bound to {bound:?} with publish {publish}"
+        ));
+    }
+
+    // Settings, Devices lists the client, and signing it out ends its access.
+    let devices = env.call("GET", "/settings/devices", Some(&device), None, Body::None)?;
+    let listed = devices
+        .at("")
+        .as_array()
+        .and_then(|items| items.iter().find(|d| d["name"] == "Contract client"))
+        .ok_or("Settings, Devices does not list the client")?;
+    let id = listed["id"].as_str().ok_or("a device id")?;
+    env.call(
+        "DELETE",
+        &format!("/settings/devices/{id}"),
+        Some(&device),
+        None,
+        Body::None,
+    )?
+    .status(204)?;
+    let revoked = post(env, Some(&token), None, ping)?;
+    revoked.refused(401, "unauthenticated")?;
+    if revoked.header("www-authenticate").is_none() {
+        return Err("the 401 after sign-out has no WWW-Authenticate".into());
     }
     Ok(())
 }

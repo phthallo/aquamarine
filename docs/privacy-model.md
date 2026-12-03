@@ -224,10 +224,15 @@ message reaches the tool (`app/controllers/mcp_controller.rb:1-8`, `:21-30`,
 Extension tools use `read:extensions` or `write:extensions`
 (`app/models/mcp_workspace.rb:98-102`).
 
-There is no inbound OAuth server. `McpOauth` signs a token that starts OAuth
-from the app to one of the person's own remote MCP servers
-(`app/models/mcp_oauth.rb:1-21`, `config/routes.rb:38-41`); an inbound
-consent page does not exist (`docs/research/key-wrapped-tokens.md:152`).
+An OAuth client can also sign in to `/mcp` without a token header
+(`crates/aquamarine-server/src/routes/mcp_oauth.rs`). The person signs in
+with the browser cookie and allows the client on a consent page. The client
+then gets a plain device token bound to the chosen workspace, with the MCP
+read and write scopes and `publish:notes` only when the person ticks it. The
+token carries no collection keys.
+`McpOauth` is the other direction: it signs a token that starts OAuth from
+the app to one of the person's own remote MCP servers
+(`app/models/mcp_oauth.rb:1-21`, `config/routes.rb:38-41`).
 
 ## 5. Paths where plaintext reaches the server or a third party
 

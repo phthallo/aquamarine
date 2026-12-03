@@ -97,7 +97,7 @@ impl<'e> Browser<'e> {
         self.send("GET", path, "text/html", None)
     }
 
-    fn form(&mut self, method: &str, path: &str, form: &str) -> Result<Resp, String> {
+    pub(super) fn form(&mut self, method: &str, path: &str, form: &str) -> Result<Resp, String> {
         let body = (
             "application/x-www-form-urlencoded",
             form.as_bytes().to_vec(),
@@ -529,7 +529,7 @@ fn return_to_web_app(env: &Env) -> Outcome {
 }
 
 /// A query value, percent-encoded.
-fn encode(value: &str) -> String {
+pub(super) fn encode(value: &str) -> String {
     value
         .bytes()
         .map(|b| match b {

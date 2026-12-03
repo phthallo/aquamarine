@@ -40,6 +40,7 @@ use super::extension_tools::{self, Declared};
 use super::workspace::{self, AI_TOOLS, ANY_READ, Reply, Writes};
 use super::{actions, toolbox};
 use crate::auth::{self, Account, READ_SCOPES, Session, User};
+use crate::routes::mcp_oauth;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
 use crate::routes::tasks::Ws;
@@ -145,7 +146,9 @@ async fn unsupported(
 ) -> Result<Response, ApiError> {
     let (parts, _) = request.into_parts();
     auth::refuse_token_in_query(&parts)?;
-    auth::authenticate(&parts, &state, auth::remote_ip(&parts)).await?;
+    if let Err(error) = auth::authenticate(&parts, &state, auth::remote_ip(&parts)).await {
+        return Ok(mcp_oauth::challenge(&parts.headers, error));
+    }
     Err(ApiError::new(
         StatusCode::METHOD_NOT_ALLOWED,
         "only POST is supported",
@@ -160,7 +163,10 @@ async fn create(
     request: Request,
 ) -> Result<Response, ApiError> {
     let (mut parts, body) = request.into_parts();
-    let caller = sign_in(&parts, state).await?;
+    let caller = match sign_in(&parts, state).await {
+        Ok(caller) => caller,
+        Err(error) => return Ok(mcp_oauth::challenge(&parts.headers, error)),
+    };
     let bytes = to_bytes(body, BODY_LIMIT)
         .await
         .map_err(|_| ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "request too large"))?;
