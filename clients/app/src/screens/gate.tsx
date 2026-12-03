@@ -408,7 +408,7 @@ export function Profile(props: { store: Store }) {
             <For each={WORKSPACE_NAMES}>{(n) => <Button variant="outline" size="sm" onClick={() => setWorkspace(n)}>{n}</Button>}</For>
           </div>
         </div>
-        <div class="row"><Button size="lg" onClick={save} disabled={busy()}>Create workspace</Button></div>
+        <div class="row gate-actions"><Button size="lg" onClick={save} disabled={busy()}>Create workspace</Button></div>
       </div>
       <GateFoot store={props.store} />
     </Gate>

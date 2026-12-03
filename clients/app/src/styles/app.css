@@ -50,6 +50,11 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
   .gate-band.with-phone > .app-preview { display: block; width: 140px; margin: 0; border-radius: 14px; }
   .gate:has(> .gate-band) .card { padding: 4px 4px 16px; }
   .gate:has(> .gate-band) .gate-main { align-items: start; }
+  /* The primary action stays at the bottom of the screen while the
+     question above it scrolls. The margins reach the screen edges past the
+     page and card padding. */
+  .gate:has(> .gate-band) .gate-actions { position: sticky; bottom: -24px; z-index: 1; margin: 8px -28px 0; padding: 12px 28px calc(12px + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--line); }
+  .gate:has(> .gate-band) .gate-actions > button { flex: 1; }
 }
 .app-preview { position: relative; overflow: hidden; background: var(--bg); }
 .app-preview > .app-preview-frame { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
@@ -2323,7 +2328,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 .onb-project .field { flex: 1; min-width: 0; }
 .onb-starter { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; }
 .onb-starter label { font-size: 14px; cursor: pointer; }
-.onb-actions .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; margin: 0; animation: spin 0.8s linear infinite; }
+.gate-actions .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; margin: 0; animation: spin 0.8s linear infinite; }
 @media (max-width: 480px) {
   .onb-gate .card { padding: 20px 16px; }
 }

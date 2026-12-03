@@ -229,7 +229,7 @@ export function Onboarding(props: { store: Store }) {
     return <div class="field" role="group" aria-labelledby={id}><span class="label" id={id}>{f.label}</span>{control}</div>;
   };
 
-  const actions = (primary: JSX.Element) => <div class="row onb-actions">{primary}</div>;
+  const actions = (primary: JSX.Element) => <div class="row gate-actions">{primary}</div>;
 
   const index = () => STEPS.indexOf(step());
   const back = () => STEPS[index() - 1];
