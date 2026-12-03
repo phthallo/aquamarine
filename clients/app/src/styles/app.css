@@ -176,6 +176,12 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .wtab { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; padding: 0 26px 0 6px; border: 0; background: none; color: inherit; font: inherit; cursor: grab; white-space: nowrap; border-bottom: 2px solid transparent; }
 .wtab .title { overflow: hidden; text-overflow: ellipsis; }
 .wtab-item:hover .close, .leaf-head:focus-within .close { visibility: visible; }
+.leaf-head .full-toggle { flex: none; color: var(--ink-3); }
+.leaf-head .full-toggle:hover { color: var(--ink); }
+/* One pane over the whole window, until the toggle or Esc turns it off. */
+.workspace .leaf.full { position: fixed; inset: 0; z-index: 35; border: 0; border-radius: 0; }
+.workspace .leaf.full :is(.leaf-head, .tabs, .leaf-body) { border-radius: 0; }
+.workspace.narrow .full-toggle { display: none; }
 .leaf.many .wtab { color: var(--ink-3); }
 .leaf.many .wtab:hover, .leaf.many .wtab[aria-selected="true"] { color: var(--ink); }
 .leaf.many .wtab[aria-selected="true"] { border-bottom-color: var(--accent); }
