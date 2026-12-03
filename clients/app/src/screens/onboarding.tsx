@@ -235,7 +235,7 @@ export function Onboarding(props: { store: Store }) {
   const back = () => STEPS[index() - 1];
 
   return (
-    <Gate class="onb-gate" wide phone={step() === "first"} preview={<AppPreview day={previewDay()} />}>
+    <Gate wide phone={step() === "first"} preview={<AppPreview day={previewDay()} />}>
       <div class="onboarding">
         <SetupSteps at={2} />
         <p class="sr-only">Step {index() + 1} of {STEPS.length}</p>

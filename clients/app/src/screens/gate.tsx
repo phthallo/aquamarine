@@ -34,9 +34,9 @@ const onEnter = (run: () => void) => (e: KeyboardEvent) => { if (e.key === "Ente
 
 // The first-run frame: the dusk band with a preview of the app, and the form.
 // `phone` keeps the preview on narrow windows, where the band is short.
-export function Gate(props: { children: JSX.Element; preview?: JSX.Element; phone?: boolean; class?: string; wide?: boolean }) {
+export function Gate(props: { children: JSX.Element; preview?: JSX.Element; phone?: boolean; wide?: boolean }) {
   return (
-    <div class={`gate ${props.class ?? ""}`}>
+    <div class="gate">
       <div class="gate-band" classList={{ "with-phone": !!props.phone }}>
         <DuskField class="gate-art" />
         {props.preview ?? <AppPreview day={SAMPLE_DAY} />}
