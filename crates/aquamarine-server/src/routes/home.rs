@@ -203,7 +203,7 @@ async fn show(mut b: Browser) -> Response {
     </div>
     <div class="home-wrap">
       <div class="home-band home-band-hero">
-        <canvas class="home-dusk" data-dusk aria-hidden="true"></canvas>
+        <canvas class="home-dusk" data-dusk="mid" aria-hidden="true"></canvas>
         {app_hero}
       </div>
     </div>
@@ -229,6 +229,7 @@ async fn show(mut b: Browser) -> Response {
           <div><dt>Priority</dt><dd>Medium</dd></div>
           <div><dt>Tags</dt><dd>#work</dd></div>
         </dl>
+        <p class="home-qa-add"><button type="button" class="home-sbtn is-p" data-capture-add>Add task</button><span data-capture-status></span></p>
       </div>
     </div>
   </section>
@@ -246,7 +247,7 @@ async fn show(mut b: Browser) -> Response {
         <p>Works with Anthropic, or a local model through Ollama or any OpenAI-compatible server. Connect MCP servers like GitHub and Linear to ask about those too.</p>
       </div>
       <div class="home-band home-band-stage">
-        <canvas class="home-dusk" data-dusk aria-hidden="true"></canvas>
+        <canvas class="home-dusk" data-dusk="mid" aria-hidden="true"></canvas>
         <figure class="home-ai" aria-label="The AI bar answering from your pages" aria-live="polite">
           {answers}
           <p class="home-ai-reply" aria-hidden="true">Reply</p>
@@ -270,7 +271,7 @@ async fn show(mut b: Browser) -> Response {
         <p>Link pages with [[brackets]] and publish any page to a public link. Every page is a .md file you can open in Obsidian, and the desktop app works offline.</p>
       </div>
       <div class="home-band home-band-stage">
-        <canvas class="home-dusk" data-dusk aria-hidden="true"></canvas>
+        <canvas class="home-dusk" data-dusk="mid" aria-hidden="true"></canvas>
         <figure class="home-sheet" data-sheet>
           <figcaption class="home-sheet-path">{small_logo}Garden/Garden plan.md</figcaption>
           <div class="home-sheet-body">
@@ -358,7 +359,7 @@ async fn show(mut b: Browser) -> Response {
     <p>Product names and logos are trademarks of their owners.</p>
   </div>
 </footer>"##,
-        app_hero = include_str!("home/app_hero.html"),
+        app_hero = include_str!("home/app_hero.html").replace("<!--logo-->", &logo(16)),
         answers = include_str!("home/ask_answers.html"),
         build_ext = include_str!("home/build_ext.html"),
         build_mcp = include_str!("home/build_mcp.html"),
