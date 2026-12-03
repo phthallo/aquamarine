@@ -403,16 +403,12 @@ impl Stored {
         // A blank value clears the date; one that does not parse is refused,
         // so a mistyped date cannot remove the stored one.
         if let Some(v) = params.scalar("due_on") {
-            let due_on = match v.as_str().and_then(time::parse_date) {
+            f.due_on = match v.as_str().and_then(time::parse_date) {
                 None if params::present(v) => {
                     return Err(params::invalid(&["Due on is not a date".into()]));
                 }
                 date => date,
             };
-            if due_on != f.due_on {
-                f.repeat_day = None;
-            }
-            f.due_on = due_on;
         }
         if let Some(v) = params.scalar("scheduled_at") {
             f.scheduled_at = match v.as_str().and_then(|s| time::parse_time(s, ws.zone)) {
@@ -423,15 +419,11 @@ impl Stored {
             };
         }
         if let Some(v) = params.scalar("recurrence") {
-            let recurrence = if params::present(v) {
+            f.recurrence = if params::present(v) {
                 params::string(v)
             } else {
                 None
             };
-            if recurrence != f.recurrence {
-                f.repeat_day = None;
-            }
-            f.recurrence = recurrence;
         }
         if let Some(v) = params.scalar("repeat_from_completion") {
             f.repeat_from_completion = params::boolean(v).unwrap_or(false);
@@ -648,6 +640,10 @@ pub(crate) async fn save(
     }
     task.prepare();
     task.validate()?;
+    // A due date or repeat set by hand starts the monthly day over.
+    if task.f.due_on != before.f.due_on || task.f.recurrence != before.f.recurrence {
+        task.f.repeat_day = None;
+    }
     if task.f.parent_id != before.f.parent_id
         && let Some(parent) = task.f.parent_id
     {

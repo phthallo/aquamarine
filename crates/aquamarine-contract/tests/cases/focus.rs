@@ -1,6 +1,6 @@
 //! /focus_sessions and /notifications.
 use aquamarine_contract::{Env, Outcome, Workspace};
-use serde_json::json;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{Case, case, today};
@@ -342,6 +342,22 @@ fn notifications_per_member(env: &Env) -> Outcome {
     if unread(&kim)? != 0 || unread(&lee)? != 2 {
         return Err("Kim's read changed Lee's unread count".into());
     }
+    // The change feed shows each member their own read state.
+    let feed_record = |ws: &Workspace, id: Uuid| -> Result<Value, String> {
+        let feed = ws.get("/changes?since=0")?;
+        feed.at("/changes")
+            .as_array()
+            .and_then(|all| {
+                all.iter()
+                    .rev()
+                    .find(|c| c["record_id"] == json!(id.to_string()))
+            })
+            .map(|c| c["record"].clone())
+            .ok_or_else(|| format!("no change for notification {id}"))
+    };
+    if !feed_record(&lee, shared)?["read_at"].is_null() {
+        return Err("Lee's change feed shows Kim's read".into());
+    }
     kim.patch(
         &format!("/notifications/{only_lee}"),
         json!({ "read": true }),
@@ -350,6 +366,9 @@ fn notifications_per_member(env: &Env) -> Outcome {
     lee.post("/notifications/read_all", json!({}))?.ok()?;
     if unread(&lee)? != 0 {
         return Err("read_all left one of Lee's unread".into());
+    }
+    if !feed_record(&kim, only_lee)?.is_null() {
+        return Err("Kim's change feed shows Lee's own notification".into());
     }
     kim.put(
         &format!("/notifications/{shared}"),
