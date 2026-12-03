@@ -35,6 +35,16 @@ The web app at `/:account/app` is read from `clients/app/dist`
 (`AQUAMARINE_WEB_DIST`), so run `pnpm build` again after changing the client.
 With `pnpm dev` in `clients/app`, Vite serves the client on its own.
 
+For work on the server, `script/dev-server` runs it under `cargo watch` (install
+it with `cargo install cargo-watch`) and restarts it when Rust code changes. It
+reads `.env`, defaults to the `aquamarine_development` database and links with
+mold when mold is installed. Debug builds read the site assets
+(`crates/aquamarine-server/assets/`) and the home page HTML
+(`crates/aquamarine-server/src/routes/home/`) from disk on each request, and
+open site pages reload when those files change or the server restarts, so CSS
+and copy edits show without a rebuild. Release builds compile the files in and
+serve no reload script.
+
 Outside production the encryption keys and `SECRET_KEY_BASE` fall back to
 fixed development values. Production refuses to start without them.
 

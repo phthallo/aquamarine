@@ -247,6 +247,7 @@ export class Store extends EventTarget {
   pref(key: string) { return String(this.preferences[key] ?? PREFS[key] ?? ""); }
   get timeFormat() { return this.pref("time_format"); }
   get timezone() { return validTimezone(this.pref("timezone")); }
+  get focusMinutes() { return Number(this.pref("focus_minutes")) || FOCUS_MINUTES; }
   clock(at: string | null | undefined) { return fmtTime(at, this.timeFormat, this.timezone); }
   get workspaceName() { return this.me?.account?.name || ""; }
   // The owner and admins manage workspace settings; the server refuses
@@ -1272,9 +1273,9 @@ export class Store extends EventTarget {
   }
 
   // What Autoplan would place in the days from `from` to `to`, saving
-  // nothing.
-  autoplanPreview(from?: string, to?: string) {
-    return this.api.autoplan(from, to, { preview: true });
+  // nothing. With `taskIds`, only those tasks are considered.
+  autoplanPreview(from?: string, to?: string, taskIds?: string[]) {
+    return this.api.autoplan(from, to, { preview: true, ...(taskIds && { task_ids: taskIds }) });
   }
 
   // Schedules unscheduled open tasks into the free time of the days from
@@ -1754,7 +1755,7 @@ export class Store extends EventTarget {
     const block = task && taskBlock(task);
     const now = Date.now();
     const left = block && block.start <= now && block.end > now ? Math.ceil((block.end - now) / 60000) : 0;
-    const minutes = Math.min(240, Math.max(1, plannedMinutes || left || task?.duration_minutes || FOCUS_MINUTES));
+    const minutes = Math.min(240, Math.max(1, plannedMinutes || left || task?.duration_minutes || this.focusMinutes));
     const session: FocusSession = {
       id: localId(), task_id: task?.id || null, task_title: task?.title || null, task_scheduled_at: task?.scheduled_at || null,
       started_at: new Date(now).toISOString(), ended_at: null, planned_minutes: minutes, outcome: null, auto_extend: false

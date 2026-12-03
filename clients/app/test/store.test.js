@@ -442,6 +442,12 @@ describe("outbox", () => {
     expect(store.archivedRoutines.map((r) => r.id)).toEqual(["r2"]);
   });
 
+  it("plans a focus session with no task length for the Focus length preference", async () => {
+    const { store } = make({ preferences: { focus_minutes: 40 } }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    expect((await store.startFocus(null)).planned_minutes).toBe(40);
+  });
+
   it("runs a focus session and marks notifications offline, sending the session with its own times once back", async () => {
     const { store, server } = make({ notifications: [{ id: "n1", kind: "due", title: "Milk", body: null, path: null, read_at: null, created_at: "2026-11-03T09:00:00Z" }] }, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();

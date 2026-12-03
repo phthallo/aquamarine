@@ -1,6 +1,6 @@
 import { createSignal, createMemo, createEffect, on, onCleanup, onMount, For, Show } from "solid-js";
 import { mountScreen, useStore } from "../solid";
-import { FOCUS_MINUTES, taskBlock, type Store } from "../store";
+import { taskBlock, type Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { FocusSession, FocusThen, Task } from "../types";
 import { Button, buttonVariants } from "~/ui/button";
@@ -238,7 +238,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string }
     const t = nowTask();
     const block = t && taskBlock(t);
     if (block) return `Until ${fmtTime(new Date(block.end).toISOString(), store().timeFormat, tz())}`;
-    return fmtMinutes(FOCUS_MINUTES);
+    return fmtMinutes(store().focusMinutes);
   };
 
   const finishedLabel = (s: FocusSession) => (s.outcome === "finished" ? "Done" : task()?.paused_at ? "Paused" : "Stopped");

@@ -129,6 +129,16 @@ describe("task editor", () => {
     expect(request(server, "PATCH", "/tasks/t1").body).toEqual({ notes: "Light and warm" });
   });
 
+  it("sets a repeat to count from completion", async () => {
+    const tasks = [{ id: "t1", title: "Water the fig", status: "inbox", position: 1, tags: [], recurrence: "weekly" }];
+    const { server, dialog } = await open({ id: "t1" }, { tasks });
+    const box = [...dialog.querySelectorAll<HTMLLabelElement>("label.check")].find((l) => l.textContent === "Count from completion")!.querySelector("input")!;
+    box.click();
+    submit(dialog);
+    await wait(10);
+    expect(request(server, "PATCH", "/tasks/t1").body).toEqual({ repeat_from_completion: true });
+  });
+
   it("shows the subtasks last loaded while the server is unreachable, and says so when there are none on this device", async () => {
     const tasks = [
       { id: "t1", title: "Pack", status: "inbox", position: 1, tags: [] },

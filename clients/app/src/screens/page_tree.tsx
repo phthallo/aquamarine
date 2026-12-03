@@ -96,6 +96,12 @@ export function PageTree(props: TreeProps) {
     props.nav.newPage(undefined, parent.id);
   }
 
+  // A locked page's title and body are sealed together, and a new title
+  // can't be sealed without the body, which this device can't read.
+  function startRename(p: Page) {
+    if (!p.locked) setRenaming(p.id);
+  }
+
   function rename(p: Page, title: string) {
     // Removing the input fires blur, which calls this a second time.
     if (renaming() !== p.id) return;
@@ -225,7 +231,12 @@ export function PageTree(props: TreeProps) {
           </Show>
         </Show>
         <ContextMenuSeparator />
-        <ContextMenuItem onSelect={() => setRenaming(p.page.id)}><Pencil size={14} />Rename<kbd class="ml-auto text-xs opacity-60">F2</kbd></ContextMenuItem>
+        <ContextMenuItem disabled={p.page.locked} onSelect={() => startRename(p.page)}>
+          <Pencil size={14} />Rename
+          <Show when={p.page.locked} fallback={<kbd class="ml-auto text-xs opacity-60">F2</kbd>}>
+            <span class="ml-auto text-xs opacity-60">No key on this device</span>
+          </Show>
+        </ContextMenuItem>
         <Show when={p.page.kind !== "section"}>
           <ContextMenuItem onSelect={() => changeIcon(p.page)}><Smile size={14} />{p.page.icon ? "Change icon" : "Add icon"}</ContextMenuItem>
         </Show>
@@ -261,8 +272,8 @@ export function PageTree(props: TreeProps) {
           style={{ "--depth": p.depth }}
           href={`#/page/${p.page.id}`}
           aria-current={props.active === p.page.id ? "page" : undefined}
-          onDblClick={(e: MouseEvent) => { e.preventDefault(); if (!doubleClickOpensTab(props.store.preferences)) setRenaming(p.page.id); }}
-          onKeyDown={(e: KeyboardEvent) => { if (e.key === "F2" && e.target === e.currentTarget) { e.preventDefault(); setRenaming(p.page.id); } }}
+          onDblClick={(e: MouseEvent) => { e.preventDefault(); if (!doubleClickOpensTab(props.store.preferences)) startRename(p.page); }}
+          onKeyDown={(e: KeyboardEvent) => { if (e.key === "F2" && e.target === e.currentTarget) { e.preventDefault(); startRename(p.page); } }}
           {...draggable({ type: "page", page_id: p.page.id }, p.page.title)}
         >
         <span class="glyph">{p.page.icon || <FileText size={14} />}</span>
@@ -297,8 +308,8 @@ export function PageTree(props: TreeProps) {
           aria-expanded={isOpen(p.page)}
           ref={(el) => target(el, () => p.page)}
           onClick={() => renaming() !== p.page.id && toggle(p.page)}
-          onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === "Enter") toggle(p.page); else if (e.key === "F2") { e.preventDefault(); setRenaming(p.page.id); } }}
-          onDblClick={() => setRenaming(p.page.id)}
+          onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === "Enter") toggle(p.page); else if (e.key === "F2") { e.preventDefault(); startRename(p.page); } }}
+          onDblClick={() => startRename(p.page)}
           {...draggable({ type: "folder", page_id: p.page.id }, p.page.title)}
         >
           <ChevronRight size={12} class="chevron" />
@@ -344,8 +355,8 @@ export function PageTree(props: TreeProps) {
             aria-expanded={isOpen(section)}
             ref={(el) => target(el, () => section)}
             onClick={() => renaming() !== section.id && toggle(section)}
-            onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === "Enter") toggle(section); else if (e.key === "F2") { e.preventDefault(); setRenaming(section.id); } }}
-            onDblClick={() => setRenaming(section.id)}
+            onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === "Enter") toggle(section); else if (e.key === "F2") { e.preventDefault(); startRename(section); } }}
+            onDblClick={() => startRename(section)}
           >
             <ChevronRight size={12} class="chevron" />
             <Title page={section} />

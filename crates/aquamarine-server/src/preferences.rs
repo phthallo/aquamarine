@@ -184,6 +184,14 @@ pub fn get(stored: &Value, key: &str) -> Value {
     all(stored).remove(key).unwrap_or(Value::Null)
 }
 
+/// Whether `date` falls on one of the "Work days".
+pub fn work_day(stored: &Value, date: chrono::NaiveDate) -> bool {
+    let name = date.format("%A").to_string().to_lowercase();
+    get(stored, "work_days")
+        .as_array()
+        .is_some_and(|days| days.iter().any(|d| d.as_str() == Some(name.as_str())))
+}
+
 fn cast(key: &str, value: Value) -> Value {
     if BOOLEANS.contains(&key) {
         Value::Bool(boolean(&value))

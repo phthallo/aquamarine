@@ -336,7 +336,7 @@ export function Profile(props: { store: Store }) {
       </TextField>
       <div class="row">
         <Button onClick={save} disabled={busy()}>Continue</Button>
-        <Button variant="ghost" onClick={() => props.store.signOut()}>Sign out</Button>
+        <Button variant="ghost" onClick={async () => { if (await confirmLeave(props.store, "Sign out")) props.store.signOut(); }}>Sign out</Button>
       </div>
     </Gate>
   );
@@ -356,7 +356,7 @@ export function Workspaces(props: { store: Store }) {
         <Button variant="outline" onClick={() => setCreating(true)}>New workspace</Button>
         <NewWorkspaceDialog store={props.store} open={creating()} onOpenChange={setCreating} />
       </Show>
-      <div class="row"><Button variant="ghost" size="sm" onClick={() => props.store.signOut()}>Sign out</Button></div>
+      <div class="row"><Button variant="ghost" size="sm" onClick={async () => { if (await confirmLeave(props.store, "Sign out")) props.store.signOut(); }}>Sign out</Button></div>
     </Gate>
   );
 }

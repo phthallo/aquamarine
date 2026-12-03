@@ -30,7 +30,7 @@ use crate::webhooks::Events;
 use crate::{ApiError, AppState, site, tags, time};
 
 pub(crate) mod publications;
-mod text;
+pub(crate) mod text;
 pub mod vault;
 mod yaml;
 

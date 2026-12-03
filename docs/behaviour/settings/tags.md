@@ -50,9 +50,9 @@ Typing edits the field. Single-letter shortcuts do not act. Colour swatches move
 
 **Recolour.** Each click on a swatch is sent. When the server accepts, chips change colour.
 
-**Delete.** Asks `Delete #<name> from <N> items?` (or "1 item") with "Delete" and "Cancel". On accepting, the row disappears when the server accepts. Deleting removes the tag and its links to tasks and notes. The `#name` text already written in note bodies and task titles stays.
+**Delete.** Asks `Delete #<name> from <N> items?` (or "1 item") with "Delete" and "Cancel". On accepting, the row disappears when the server accepts. Deleting removes the tag and its links to tasks and notes.
 
-Renaming or deleting does not rewrite note bodies or task titles. A note that still contains `#books` after a rename to `books` from `reading` still says `#reading`, and saving that note makes the old tag again.
+Renaming or deleting also rewrites note bodies and task titles (`crates/aquamarine-server/src/routes/settings_tags.rs`, `retag`). A rename from `reading` to `books` turns `#reading` into `#books`; a delete drops the `#` and leaves the word. In a note this covers inline tags and the frontmatter `tags:` list, where a delete removes the item. Tags inside code spans and code blocks are left alone. Encrypted notes are skipped because the server can't read them: they keep the old `#name`, and the next save of such a note from a device with the key makes the old tag again.
 
 ## Modifiers
 
@@ -116,12 +116,11 @@ After any of these the user is left on the Tags tab, with the list as the last a
 
 - **Rename to an existing name.** Refused with the server's message; no merge.
 - **Names.** The field accepts 40 characters. Whether other characters are limited is not confirmed.
-- **Tag still in text.** After rename or delete the old `#name` text stays in titles and note bodies; it makes the tag again the next time the note is saved, and in tasks it shows as plain text.
+- **Tag still in text.** Only encrypted notes keep the old `#name` after a rename or delete; see above.
 - **Zero uses.** A tag with no uses stays in the list until deleted.
 
 ## Open questions and verification
 
-- **Looks like a bug: rename and delete leave the old tag in text.** `app/controllers/api/v1/settings/tags_controller.rb` renames the record only; `app/models/page.rb` adds back tags written in the body on every save, so a deleted or renamed tag returns. Product question: should rename and delete rewrite note bodies and task titles?
 - **Looks like a bug: a refused rename leaves the typed text.** The field keeps the refused name while the list holds the old one.
 - Kept tests: `test/integration/api_settings_data_test.rb` "tags list with use counts, rename and delete". No kept client test covers this tab.
 

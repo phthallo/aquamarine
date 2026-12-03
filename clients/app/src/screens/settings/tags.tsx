@@ -27,6 +27,9 @@ export function Tags(props: { store: Store }) {
       replace(next);
       props.store.setTagColor(tag.name, null);
       props.store.setTagColor(next.name, next.color);
+      // The server rewrote `#old` in notes and tasks; a stale copy saved
+      // from here would bring the old tag back.
+      void props.store.sync();
     });
   }
   async function recolor(tag: TagUse, color: string) {
@@ -37,7 +40,9 @@ export function Tags(props: { store: Store }) {
     });
   }
   async function remove(tag: TagUse) {
-    if (await removeItem(tag, setTags, deleteTagAsk(tag), () => props.store.api.deleteTag(tag.id))) props.store.setTagColor(tag.name, null);
+    if (!(await removeItem(tag, setTags, deleteTagAsk(tag), () => props.store.api.deleteTag(tag.id)))) return;
+    props.store.setTagColor(tag.name, null);
+    void props.store.sync();
   }
   return (
     <SettingsList items={tags()} error={error()} retry={load} empty="No tags yet. Type #name in a task or page to add one.">{(tag) => (

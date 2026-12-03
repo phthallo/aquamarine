@@ -55,7 +55,7 @@ There is no extended state for the menu item and the shortcut. For the popup, th
 
 ### Finishing
 
-**Add** sends the text to the server's capture endpoint with the source "extension". The server reads it the same way the app's quick capture does ([title parsing](../tasks/title-parsing.md)): a single line becomes one task; with several lines, the lines that start with a bullet become tasks, and if there are no bullets and at most five lines, each line becomes a task. Text over 20,000 characters is refused. On success the status reads "Added", or "Added 3" when more than one task was made, and the box is cleared. On failure the box keeps its text and the status shows the error.
+**Add** sends the text to the server's capture endpoint with the source "extension". The server reads it the same way the app's quick capture does ([title parsing](../tasks/title-parsing.md)): a single line becomes one task; with several lines, the lines that start with a bullet become tasks, and if there are no bullets, each line becomes a task. Text over 20,000 characters is refused. On success the status reads "Added", or "Added 3" when more than one task was made, and the box is cleared. On failure the box keeps its text and the status shows the error.
 
 **Save this page** creates one task directly, without the parser: the title is the tab's title (or its address when it has none), cut to 300 characters; the notes are the address. The status reads "Saving", then "Saved".
 

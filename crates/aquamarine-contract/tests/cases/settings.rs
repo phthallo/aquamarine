@@ -1059,13 +1059,22 @@ fn tags(env: &Env) -> Outcome {
         .and_then(|t| t["id"].as_str())
         .ok_or("no outside tag")?
         .to_string();
+    let task = ws.create("/tasks", json!({ "title": "Weed #outside beds" }))?;
+    let page = ws.create(
+        "/pages",
+        json!({ "title": "Beds", "body": "#outside work" }),
+    )?;
     ws.delete(&format!("/settings/tags/{outside}"))?
         .status(204)?;
     let names = ws.get("/settings/tags")?.pluck("", "name");
     if names != vec![json!("garden")] {
         return Err(format!("tags: {names:?}"));
     }
-    Ok(())
+    // Left as `#outside`, the next save would make the tag again.
+    ws.get(&format!("/tasks/{task}"))?
+        .same("/title", json!("Weed outside beds"))?;
+    ws.get(&format!("/pages/{page}"))?
+        .same("/body", json!("outside work"))
 }
 
 fn tag_rename(env: &Env) -> Outcome {
@@ -1085,13 +1094,24 @@ fn tag_rename(env: &Env) -> Outcome {
             .ok_or(format!("no {name} tag"))
     };
     let (garden, beans) = (id("garden")?, id("beans")?);
+    let task = ws.create("/tasks", json!({ "title": "Water #garden" }))?;
+    let page = ws.create(
+        "/pages",
+        json!({ "title": "Plot", "body": "---\ntags: [garden]\n---\nSee #Garden, not `#garden`" }),
+    )?;
     let renamed = ws.put(
         &format!("/settings/tags/{garden}"),
         json!({ "name": "  Herb Garden " }),
     )?;
     renamed.status(200)?;
     renamed.same("/name", json!("herb-garden"))?;
-    renamed.same("/uses", json!(1))?;
+    renamed.same("/uses", json!(2))?;
+    ws.get(&format!("/tasks/{task}"))?
+        .same("/title", json!("Water #herb-garden"))?;
+    ws.get(&format!("/pages/{page}"))?.same(
+        "/body",
+        json!("---\ntags: [herb-garden]\n---\nSee #herb-garden, not `#garden`"),
+    )?;
     let beans_path = format!("/settings/tags/{beans}");
     ws.patch(&beans_path, json!({ "name": "HERB garden" }))?
         .refused(422, "Name has already been taken")?;

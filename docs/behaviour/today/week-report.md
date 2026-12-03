@@ -64,7 +64,7 @@ A failed request shows the server's message in place of "Loading" until the next
 
 On Sundays, for each workspace that has "Email the weekly report on Sunday" on and has finished onboarding, the server sends each member an email once, in the hour starting at 18:00 in the workspace's timezone. The job runs every hour at minute 10. The subject is "Your week: <n> flow sessions, <n> tasks done". The body gives the week's first day, the flow session, focused minute and task counts, a line per project, and a link that opens Today.
 
-The email is made from the report for the week that contains the sending date. With "Week starts" on Sunday, that is the week that begins on the day it is sent, so the email covers a week that has just started. Looks like a bug; see Open questions.
+The email covers the week that ends on the sending Sunday. With "Week starts" on Monday, that is the week containing the sending date; with Sunday, it is the week that ended the day before (`crates/aquamarine-server/src/reports.rs`, `ending_week_day`).
 
 ## Modifiers
 
@@ -131,7 +131,6 @@ The email is made from the report for the week that contains the sending date. W
 
 ## Open questions and verification
 
-- **Looks like a bug (medium, not confirmed):** the weekly email for an account whose week starts on Sunday is built on a Sunday for the week starting that Sunday, so it holds almost no data (`app/jobs/weekly_report_job.rb:7`, `app/models/week.rb`).
 - The weekly email is on by default; the daily email is off by default (`app/models/account/preferences.rb:35-36`).
 - **Not confirmed:** whether sessions and tasks of all members or only the signed-in user's are counted.
 - Kept tests: server `test/integration/api_test.rb` "report sums the week's focus, tasks and routines". No kept client test covers the week card, the emails or the two report jobs.

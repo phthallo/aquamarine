@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Runs the server for local work and restarts it when Rust code changes.
+# Site assets and home page fragments are read from disk in debug builds and
+# open site pages reload themselves, so edits to those need no restart.
+#
+#   script/dev-server              listen on 127.0.0.1:3000
+#   AQUAMARINE_BIND=127.0.0.1:3200 script/dev-server
+#
+# Reads .env if present. The database defaults to aquamarine_development on
+# 127.0.0.1:54329 unless DATABASE_URL or AQUAMARINE_DATABASE_* are set.
+# Needs cargo-watch (cargo install cargo-watch). Links with mold when it is
+# installed.
+
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if [[ -f .env ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  . ./.env
+  set +a
+fi
+
+export AQUAMARINE_ENV="${AQUAMARINE_ENV:-development}"
+export AQUAMARINE_BIND="${AQUAMARINE_BIND:-127.0.0.1:3000}"
+if [[ -z ${DATABASE_URL:-} ]]; then
+  export AQUAMARINE_DATABASE_HOST="${AQUAMARINE_DATABASE_HOST:-127.0.0.1}"
+  export AQUAMARINE_DATABASE_PORT="${AQUAMARINE_DATABASE_PORT:-54329}"
+  export AQUAMARINE_DATABASE_USER="${AQUAMARINE_DATABASE_USER:-aquamarine}"
+  export AQUAMARINE_DATABASE_PASSWORD="${AQUAMARINE_DATABASE_PASSWORD:-aquamarine}"
+  export AQUAMARINE_DATABASE_NAME="${AQUAMARINE_DATABASE_NAME:-aquamarine_development}"
+fi
+
+if ! cargo watch --version >/dev/null 2>&1; then
+  echo "dev-server: needs cargo-watch: cargo install cargo-watch" >&2
+  exit 1
+fi
+
+# `mold -run` swaps the linker without touching RUSTFLAGS, which would
+# change every crate's build hash and rebuild them outside this script.
+run=()
+if command -v mold >/dev/null; then
+  run=(mold -run)
+fi
+
+# The ignored folders are read at request time in debug builds.
+# --no-vcs-ignores: the main checkout's .gitignore lists .claude/worktrees, and
+# cargo-watch would apply it to a worktree and see no changes at all.
+exec "${run[@]}" cargo watch --no-vcs-ignores \
+  -w crates -w docs/extensions -w community -w clients/app/src/extensions/relay.js \
+  -w Cargo.toml -w Cargo.lock \
+  -i 'crates/aquamarine-server/assets/site/**' \
+  -i 'crates/aquamarine-server/src/routes/home/**' \
+  -x 'run -p aquamarine-server'
