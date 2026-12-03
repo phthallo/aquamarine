@@ -124,12 +124,29 @@ function previewStore(day: PreviewDay) {
   return { store, fill };
 }
 
-// `highlight` rings the part of the app the current answer changes.
-export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "notes"; class?: string }) {
+const timelineActions = () => [
+  { label: "Autoplan", icon: CalendarClock, collapse: "medium" as const, run: () => {} },
+  { label: "Cards", icon: LayoutGrid, run: () => {} }
+];
+
+// `highlight` rings the part of the app the current answer changes. `bare`
+// draws only the Today page, unscaled, for a frame that has its own sidebar
+// (the home page's app window).
+export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "notes"; class?: string; bare?: boolean }) {
   const { store, fill } = previewStore(props.day);
   const [now, setNow] = createSignal(fill(props.day));
   // Reading the answers inside the effect makes it rerun when any changes.
   createEffect(() => setNow(fill(JSON.parse(JSON.stringify(props.day)) as PreviewDay)));
+
+  if (props.bare) {
+    return (
+      <div class={`app-preview is-bare ${props.class ?? ""}`} aria-hidden="true" inert>
+        <div class="workspace"><div class="leaf main-leaf"><div class="leaf-body"><div class="main"><div class="page">
+          <TimelineScreen store={store} nav={NOOP_NAV} at={now()} actions={timelineActions} />
+        </div></div></div></div></div>
+      </div>
+    );
+  }
 
   const narrowQuery = window.matchMedia?.(NARROW);
   const [narrow, setNarrow] = createSignal(!!narrowQuery?.matches);
@@ -190,10 +207,7 @@ export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "
               <div class="leaf-body">
                 <div class="main">
                   <div class="page">
-                    <TimelineScreen store={store} nav={NOOP_NAV} at={now()} actions={() => [
-                      { label: "Autoplan", icon: CalendarClock, collapse: "medium" as const, run: () => {} },
-                      { label: "Cards", icon: LayoutGrid, run: () => {} }
-                    ]} />
+                    <TimelineScreen store={store} nav={NOOP_NAV} at={now()} actions={timelineActions} />
                   </div>
                 </div>
               </div>

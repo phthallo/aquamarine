@@ -54,6 +54,10 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .app-preview { position: relative; overflow: hidden; background: var(--bg); }
 .app-preview > .app-preview-frame { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
 .app-preview .main { overflow: hidden; }
+.app-preview.is-bare { height: 100%; }
+.app-preview.is-bare > .workspace { display: flex; height: 100%; }
+.app-preview.is-bare > .workspace > * { flex: 1; min-width: 0; min-height: 0; }
+.app-preview.is-bare .main { overflow: hidden; }
 .app-preview .hl { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius); }
 /* Where setup is: sign-in, the workspace, then setting it up. */
 .setup-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; list-style: none; margin: 0 0 28px; padding: 0; }

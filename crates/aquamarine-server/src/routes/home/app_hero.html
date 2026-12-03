@@ -25,42 +25,8 @@
   <div class="home-main">
     <p class="home-tabs" aria-hidden="true"><span><b data-tab-name>Today</b><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></span><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg><span class="home-icons"><svg viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg></span></p>
 
-    <div class="home-view" role="tabpanel" id="home-v-today" aria-labelledby="home-t-today">
-      <div class="home-pane">
-        <p class="home-pane-h"><span class="home-icons" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></span><b>Today</b><span>Wed 2 Dec</span><span class="home-abtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5M16 2v4M8 2v4M3 10h5"/><circle cx="16" cy="16" r="6"/><path d="M16 14v2.2l1.6 1"/></svg>Autoplan</span><span class="home-abtn is-tight"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>Cards</span></p>
-        <p class="home-prog"><i><span data-prog-bar style="width: 40%"></span></i><span data-prog-text>2 of 5 done</span></p>
-        <div class="home-tl-list" data-timeline>
-          <div class="home-tl"><time>09:00</time><span class="home-dot is-ok"></span><span class="home-earlier" data-earlier>Earlier · 2 done</span></div>
-          <div class="home-tl" data-now-row><time>13:05</time><span class="home-dot is-cur"></span>
-            <div class="home-now"><small data-now-meta>Now · 45 min · done by 13:50</small><b data-now-title>Write the report</b>
-              <span class="home-acts"><span class="home-sbtn is-p">Start focus</span><button type="button" class="home-sbtn" data-done>Done</button><span class="home-sbtn is-ghost">Later today</span></span></div></div>
-          <div class="home-tl"><time>13:50</time><span></span>
-            <div class="home-gap" data-gap><small>40 min free</small>
-              <button type="button" class="home-chk" aria-pressed="false" data-gap-task><i></i><span>Return library books</span><em>15 min</em></button>
-              <button type="button" class="home-chk" aria-pressed="false" data-gap-task><i></i><span>Call Mum back</span><em>15 min</em></button></div></div>
-          <div class="home-tl"><time>15:00</time><span class="home-dot"></span><span>Dentist</span><small>event</small></div>
-        </div>
-        <div class="home-routines">
-          <p class="home-app-label">Routines</p>
-          <span class="home-pill">☀️ Morning <small>31 min</small></span>
-        </div>
-      </div>
-      <div class="home-note">
-        <p class="home-note-h">Today’s note <span>Open</span></p>
-        <div class="home-note-body" data-note-body>
-          <p class="home-entry"><time>08:12</time><span>slept badly, coffee first then emails</span></p>
-          <p class="home-entry"><time>12:40</time><span>plan tomorrow: pots and pans from Billabong, then groceries</span></p>
-          <p>Both are on tomorrow’s list.</p>
-          <p class="home-props-h"><b>Add 2 tasks</b><span data-added>· 2 added</span><button type="button" data-undo-all>Undo all</button></p>
-          <p class="home-prow">Pots and pans from Billabong<em data-added-row>Added ›</em></p>
-          <p class="home-prow">Grocery shopping<em data-added-row>Added ›</em></p>
-        </div>
-        <form class="home-composer" data-composer>
-          <input aria-label="Write in today’s note" placeholder="Write anything" value="lunch with Priya friday 1pm" autocomplete="off">
-          <button class="home-send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
-        </form>
-      </div>
-    </div>
+    <!-- The app's own Today screen, drawn by the client's site script (src/home_preview.tsx). -->
+    <div class="home-view" role="tabpanel" id="home-v-today" aria-labelledby="home-t-today" data-app-preview></div>
 
     <div class="home-view" role="tabpanel" id="home-v-cal" aria-labelledby="home-t-cal" hidden>
       <div class="home-pane is-flush">

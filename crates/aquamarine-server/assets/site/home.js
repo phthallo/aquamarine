@@ -145,37 +145,11 @@ if (app) {
   }))
   $("#home-t-notes").addEventListener("click", () => openDoc("index"))
 
-  // Today: Done moves the current task into Earlier and starts the next.
-  let done = 2, total = 5
-  const progress = () => {
-    $("[data-prog-bar]").style.width = `${(done / total) * 100}%`
-    $("[data-prog-text]").textContent = `${done} of ${total} done`
-    $("[data-earlier]").textContent = `Earlier · ${done} done`
-  }
-  const queue = [["Return library books", "15 min", "14:05"], ["Call Mum back", "15 min", "14:20"]]
-  $("[data-done]").addEventListener("click", () => {
-    done = Math.min(total, done + 1)
-    progress()
-    const next = queue.shift()
-    if (!next) {
-      $("[data-now-row]").remove()
-      return
-    }
-    $("[data-now-title]").textContent = next[0]
-    $("[data-now-meta]").textContent = `Now · ${next[1]} · done by ${next[2]}`
-    ;[...app.querySelectorAll("[data-gap-task]")].find((b) => b.textContent.includes(next[0]))?.remove()
-  })
+  // Today is the app's own screen (src/home_preview.tsx in the client), so
+  // only the other screens take clicks.
   app.addEventListener("click", (e) => {
-    const b = e.target.closest("[data-gap-task], .home-trow > button")
+    const b = e.target.closest(".home-trow > button")
     if (b) toggle(b)
-  })
-
-  const undoAll = $("[data-undo-all]")
-  undoAll.addEventListener("click", () => {
-    const undoing = undoAll.textContent === "Undo all"
-    app.querySelectorAll("[data-added-row]").forEach((e) => { e.textContent = undoing ? "Undone" : "Added ›" })
-    $("[data-added]").textContent = undoing ? "· undone" : "· 2 added"
-    undoAll.textContent = undoing ? "Redo" : "Undo all"
   })
 
   // People
@@ -242,30 +216,6 @@ if (app) {
       }
     }
 
-    // Today
-    if (due ? sameDay(due, TODAY) : clock) {
-      total++
-      progress()
-      undo.push(() => { total--; progress() })
-      if (clock) {
-        const time = formatClock(clock)
-        const line = el("div", "home-tl is-added")
-        line.append(el("time", "", time), el("span", "home-dot"), el("span", "", title), el("small", "", "task"))
-        const later = [...$("[data-timeline]").children].find((r) => r.querySelector("time")?.textContent > time)
-        $("[data-timeline]").insertBefore(line, later || null)
-        undo.push(() => line.remove())
-      } else {
-        const item = el("button", "home-chk is-added")
-        item.type = "button"
-        item.setAttribute("aria-pressed", "false")
-        item.setAttribute("data-gap-task", "")
-        item.append(el("i"), el("span", "", title), el("em", "", minutes ? formatMinutes(minutes) : ""))
-        $("[data-gap]").append(item)
-        undo.push(() => item.remove())
-      }
-      places.push(["Today", () => showTab("home-t-today")])
-    }
-
     // People named in the title
     app.querySelectorAll("[data-person-card]").forEach((card) => {
       if (!new RegExp(`\\b${card.dataset.name}\\b`, "i").test(title)) return
@@ -279,45 +229,6 @@ if (app) {
 
     return { places, remove: () => undo.forEach((f) => f()) }
   }
-
-  // Links to each screen a task went to, with an Undo.
-  const result = (added) => {
-    const p = el("p", "home-result")
-    p.append("Added to ")
-    added.places.forEach(([label, go], i) => {
-      const b = el("button", "home-result-link", label)
-      b.type = "button"
-      b.addEventListener("click", go)
-      p.append(b)
-      if (i < added.places.length - 1) p.append(" ")
-    })
-    const undo = el("button", "home-result-undo", "Undo")
-    undo.type = "button"
-    undo.addEventListener("click", () => { added.remove(); p.textContent = "Undone" })
-    p.append(undo)
-    return p
-  }
-
-  // The composer: the line goes into today's note, and a line with a date,
-  // time or duration becomes a task.
-  const composer = $("[data-composer]")
-  const body = $("[data-note-body]")
-  let minute = 12
-  composer.addEventListener("submit", (e) => {
-    e.preventDefault()
-    const input = composer.querySelector("input")
-    const text = input.value.trim()
-    if (!text) return
-    spend(composer, () => {
-      const entry = el("p", "home-entry")
-      entry.append(el("time", "", `13:${String(minute++).padStart(2, "0")}`), el("span", "", text))
-      body.append(entry)
-      const r = parse(text, TODAY)
-      if (r.due || r.clock || r.minutes) body.append(result(addTask(r)))
-      input.value = ""
-      body.scrollTop = body.scrollHeight
-    })
-  })
 }
 
 // AI bar: each question shows its answer; Accept adds the proposed task to
