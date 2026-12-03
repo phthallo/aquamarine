@@ -70,7 +70,6 @@ describe("settings", () => {
     change(tuesday, { checked: true });
     expect(store.preferences.work_days).toEqual(["monday", "tuesday"]);
 
-    show("Notifications");
     const weekly = el.querySelector<HTMLInputElement>("#pref-weekly_report_email")!;
     change(weekly, { checked: false });
     expect(store.preferences.weekly_report_email).toBe(false);
@@ -86,7 +85,7 @@ describe("settings", () => {
 
     const bo = { id: "m2", role: "member", user_id: "u2", name: "Bo", email_address: "bo@example.com", you: false, created_at: "2026-11-02T10:00:00Z" };
     const ada = { id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-01T10:00:00Z" };
-    const { server, el } = await open({}, "members", { members: [ada, bo] });
+    const { server, el } = await open({}, "workspace", { members: [ada, bo] });
     await tick();
     const role = el.querySelector<HTMLSelectElement>('select[aria-label="Role of Bo"]')!;
     role.value = "admin";
@@ -123,7 +122,7 @@ describe("settings", () => {
   });
 
   it("applies a preset, then overrides and resets one of its tokens", async () => {
-    const { store, el, button } = await open({ theme: "system", accent: "teal" }, "theme");
+    const { store, el, button } = await open({ theme: "system", accent: "teal" }, "appearance");
     const paper = PRESETS.find((p) => p.id === "paper")!;
     button("Paper").click();
     expect(store.preferences.theme).toBe("light");
@@ -140,7 +139,7 @@ describe("settings", () => {
   });
 
   it("picks a preset family in the current scheme, then switches its variant", async () => {
-    const { store, button } = await open({ theme: "dark" }, "theme");
+    const { store, button } = await open({ theme: "dark" }, "appearance");
     const tokens = (id: string) => PRESETS.find((p) => p.id === id)!.tokens;
     expect(button("Default").getAttribute("aria-pressed")).toBe("true");
     expect(button("Dark").getAttribute("aria-pressed")).toBe("true");
@@ -157,7 +156,7 @@ describe("settings", () => {
   });
 
   it("saves the look under a name, brings it back, exports it and imports a file", async () => {
-    const { store, el, button, rowOf } = await open({ theme: "dark", font: "mono", custom_css: ".a { }" }, "theme");
+    const { store, el, button, rowOf } = await open({ theme: "dark", font: "mono", custom_css: ".a { }" }, "appearance");
     type(el.querySelector<HTMLInputElement>('input[aria-label="Theme name"]')!, "Night");
     button("Save current").click();
     expect(Object.keys(store.preferences.themes as object)).toEqual(["Night"]);

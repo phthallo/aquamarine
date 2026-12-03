@@ -30,10 +30,10 @@ import { Domains } from "./settings/domains";
 import { About, Diagnostics } from "./settings/about";
 
 export const SETTINGS_GROUPS = [
-  { name: "You", tabs: ["General", "Appearance", "Theme", "Workday", "Notifications"] },
+  { name: "You", tabs: ["General", "Appearance", "Workday"] },
   { name: "AI", tabs: ["Assistant", "Models and tools"] },
-  { name: "Workspace", tabs: ["Workspace", "Members", "Tags", "Integrations", "Extensions", "Data"] },
-  { name: "Account", tabs: ["Account", "Devices", "Encryption", "Developer", "About"] }
+  { name: "Workspace", tabs: ["Workspace", "Tags", "Integrations", "Extensions", "Data"] },
+  { name: "Account", tabs: ["Account", "Encryption", "Developer", "About"] }
 ] as const;
 export type SettingsTab = (typeof SETTINGS_GROUPS)[number]["tabs"][number];
 export const SETTINGS_TABS: readonly SettingsTab[] = SETTINGS_GROUPS.flatMap((g) => g.tabs);
@@ -102,15 +102,6 @@ function Workday(props: { store: Store }) {
         <PrefRow store={props.store} name="work_days" />
         <PrefRow store={props.store} name="focus_minutes" label="Focus length" />
         <PrefRow store={props.store} name="default_task_minutes" />
-      </ManagersOnly>
-    </div>
-  );
-}
-
-function Notifications(props: { store: Store }) {
-  return (
-    <div class="group">
-      <ManagersOnly store={props.store}>
         <Row label="Email">
           <div class="check-list">
             <PrefCheck store={props.store} name="daily_report_email" label="Tomorrow's plan, at the end of the workday" />
@@ -200,6 +191,7 @@ function Workspace(props: { store: Store }) {
           </Row>
         </Show>
       </div>
+      <Members store={props.store} />
       <Domains store={props.store} />
       <Show when={owner()}>
         <div class="group">
@@ -267,22 +259,18 @@ export function Settings(props: { store: Store; extension?: string }) {
                 <PrefRow store={props.store} name="panels" />
                 <PrefRow store={props.store} name="widget_placement" />
               </div>
-            </Match>
-            <Match when={tab() === "Theme"}>
-              <div class="group"><ThemeEditor store={props.store} /></div>
+              <div class="group"><h2>Theme</h2><ThemeEditor store={props.store} /></div>
               <div class="group">
                 <PrefRow store={props.store} name="custom_css" block hint="Loads after the colours above. Hover a colour's name for its variable, such as --bg." />
                 <PrefRow store={props.store} name="custom_css_in_extensions" label="Apply it to extension views and widgets" hint={null} />
               </div>
             </Match>
             <Match when={tab() === "Workday"}><Workday store={props.store} /></Match>
-            <Match when={tab() === "Notifications"}><Notifications store={props.store} /></Match>
             <Match when={tab() === "Assistant"}><AiSettingsPanel store={props.store} /></Match>
             <Match when={tab() === "Models and tools"}>
               <ModelsPanel store={props.store}><SearchAnswers store={props.store} /></ModelsPanel>
             </Match>
             <Match when={tab() === "Workspace"}><Workspace store={props.store} /></Match>
-            <Match when={tab() === "Members"}><Members store={props.store} /></Match>
             <Match when={tab() === "Tags"}><div class="group"><Tags store={props.store} /></div></Match>
             <Match when={tab() === "Integrations"}>
               <div class="group">
@@ -306,8 +294,8 @@ export function Settings(props: { store: Store; extension?: string }) {
                 </Row>
               </div>
               <Passkeys store={props.store} />
+              <Devices store={props.store} />
             </Match>
-            <Match when={tab() === "Devices"}><Devices store={props.store} /></Match>
             <Match when={tab() === "Encryption"}><Encryption store={props.store} /></Match>
             <Match when={tab() === "Developer"}>
               <ManagersOnly store={props.store}><Webhooks store={props.store} /></ManagersOnly>

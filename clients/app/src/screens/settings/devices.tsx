@@ -164,7 +164,7 @@ export function McpAccess(props: { store: Store }) {
       <div class="group">
         <h2>MCP clients</h2>
         <Show when={token()}>
-          <Row label="New token" hint="It is shown once. It appears under Settings, Devices." block>
+          <Row label="New token" hint="It is shown once. It appears under Settings, Account." block>
             <Secret value={token()!} />
           </Row>
         </Show>

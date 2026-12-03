@@ -1263,12 +1263,12 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 /* Settings */
 .page.settings { display: block; max-width: 920px; }
 .settings-body { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 32px; align-items: start; }
-.settings-tabs { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 0; }
-.settings-tabs button { text-align: left; border: 0; background: none; padding: 6px 10px; border-radius: var(--radius); font-size: 14px; color: var(--ink-2); cursor: pointer; }
+.settings-tabs { display: flex; flex-direction: column; gap: 0; position: sticky; top: 0; }
+.settings-tabs button { text-align: left; border: 0; background: none; padding: 5px 10px; border-radius: var(--radius); font-size: 14px; color: var(--ink-2); cursor: pointer; }
 .settings-tabs button:hover { background: var(--state-hover); color: var(--ink); }
 .settings-tabs button[aria-selected="true"] { background: var(--surface); color: var(--ink); font-weight: 500; }
-.settings-tab-group { display: flex; flex-direction: column; gap: 2px; }
-.settings-tab-group + .settings-tab-group { margin-top: 12px; }
+.settings-tab-group { display: flex; flex-direction: column; gap: 0; }
+.settings-tab-group + .settings-tab-group { margin-top: 10px; }
 .settings-tab-heading { padding: 4px 10px 2px; font-size: 12px; font-weight: 600; color: var(--ink-3); }
 .settings-panel > .group:first-child { margin-top: 0; }
 :is([data-tile="compact"], [data-tile="medium"]) .settings-body { grid-template-columns: 1fr; gap: 16px; }
