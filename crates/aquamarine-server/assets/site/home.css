@@ -156,6 +156,18 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-pane-h span { color: var(--ink-3); font-size: 13.5px; }
 .home-pane-h .home-abtn { margin-left: auto; }
 .home-pane-h .home-abtn.is-tight { margin-left: 0; }
+.home-pane-h .is-push { margin-left: auto; }
+.home-pane-h .home-gbtn { color: var(--ink); }
+.home-gbtn { display: inline-flex; align-items: center; }
+.home-gbtn svg { width: 14px; height: 14px; margin-right: 7px; }
+.home-icons.is-more { padding: 0 6px; color: var(--ink); }
+.home-icons.is-more svg { stroke-width: 3; }
+.home-abtn.is-p { background: var(--accent); border-color: var(--accent); color: var(--accent-ink) !important; }
+.home-abtn.is-select svg:first-child { margin: 0 7px 0 0; }
+.home-app .home-vsep { flex: none; width: 1px; height: 22px; background: var(--line-strong); margin: 0 4px; }
+.home-split { display: inline-flex; gap: 1px; }
+.home-split .home-abtn:first-child { border-radius: var(--radius) 0 0 var(--radius); }
+.home-split .home-abtn:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
 .home-abtn { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius); font-size: 13.5px; font-weight: 500; background: var(--bg); color: var(--ink) !important; white-space: nowrap; }
 .home-ai-actions { display: flex; gap: 6px; }
 .home-sbtn { height: 30px; display: inline-flex; align-items: center; padding: 0 11px; border-radius: var(--radius); font-size: 13px; font-weight: 500; border: 1px solid var(--line-strong); background: var(--bg); color: var(--ink); }
@@ -399,7 +411,8 @@ body.site:has(> .home) {
   .home-app { grid-template-columns: minmax(0, 1fr); }
   .home-app-ext .home-app-side { display: none; }
   .home-cal { grid-template-columns: 40px repeat(3, minmax(0, 1fr)); }
-  .home-cal .is-wide, .home-pane-h .is-wide, .home-bar-row .home-gbtn { display: none; }
+  .home-cal .is-wide, .home-pane-h .is-wide, .home-bar-row .home-gbtn, .home-bar-row .home-vsep { display: none; }
+  .home-pane-h .home-split { margin-left: auto; }
 }
 @media (max-width: 560px) {
   .home-sheet-body, .home-app-ext .recipe-body { grid-template-columns: minmax(0, 1fr); }
