@@ -6,6 +6,7 @@ import { cn } from "~/lib/utils"
 type SegmentOption<T extends string> = readonly [T, JSX.Element, string?]
 
 type SegmentedProps<T extends string> = {
+  id?: string
   label?: string
   labelledBy?: string
   title?: string
@@ -17,7 +18,7 @@ type SegmentedProps<T extends string> = {
 }
 
 const Segmented = <T extends string>(props: SegmentedProps<T>) => (
-  <div class={cn("segment", props.class)} role="group" aria-label={props.label} aria-labelledby={props.labelledBy} title={props.title}>
+  <div id={props.id} class={cn("segment", props.class)} role="group" aria-label={props.label} aria-labelledby={props.labelledBy} title={props.title}>
     <For each={props.options}>{([value, content, name]) => (
       <button
         type="button"

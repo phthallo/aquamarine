@@ -342,7 +342,10 @@ pub(super) fn run(search: &Stored, query: &str, count: usize) -> Result<Vec<Hit>
         answer(result).ok_or_else(|| "Could not reach the web search API.".to_string())?;
     if !(200..300).contains(&status) {
         return Err(match status {
-            401 | 403 => "The web search API rejected the key. Check it in Settings > AI.".into(),
+            401 | 403 => {
+                "The web search API rejected the key. Check it in Settings > Models and tools."
+                    .into()
+            }
             404 => format!("The web search API was not found at {endpoint}. Check the base URL."),
             429 => "The web search API is rate limiting requests. Try again in a minute.".into(),
             status => format!("The web search API returned an error ({status})."),

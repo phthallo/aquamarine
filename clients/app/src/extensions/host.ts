@@ -458,7 +458,7 @@ export class ExtensionHost extends EventTarget {
     if (!keys.encrypted(CORE, "pages")) return;
     const plain = Object.keys(manifest.collections).filter((name) => !keys.encrypted(manifest.id, name));
     if (!plain.length) return;
-    this.errors.set(manifest.id, `Notes are end-to-end encrypted, so it cannot save ${plain.join(", ")} until you encrypt them under Settings, Integrations.`);
+    this.errors.set(manifest.id, `Notes are end-to-end encrypted, so it cannot save ${plain.join(", ")} until you encrypt them under Settings, Encryption.`);
     this.changed();
   }
 

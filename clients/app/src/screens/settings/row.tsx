@@ -1,7 +1,38 @@
 import { createSignal, onMount, For, Show, type JSX } from "solid-js";
+import { Ellipsis } from "lucide-solid";
 import { Button } from "~/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { attempt, note } from "../../notify";
 import { confirm } from "../confirm";
+
+export type MenuAction = { label: string; run: () => void; disabled?: boolean; title?: string };
+
+// The less used actions of a list entry, behind one button.
+export function MoreMenu(props: { label: string; actions: (MenuAction | false | null | undefined)[] }) {
+  const actions = () => props.actions.filter((a): a is MenuAction => !!a);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger as={Button} size="sm" variant="ghost" class="more" aria-label={props.label} title={props.label}>
+        <Ellipsis size={16} aria-hidden="true" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent>
+        <For each={actions()}>{(a) => (
+          <DropdownMenuItem disabled={a.disabled} title={a.title} onSelect={() => a.run()}>{a.label}</DropdownMenuItem>
+        )}</For>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+// An add form that stays closed until its button is pressed. `open` is
+// owned by the caller, which also opens it to edit an entry.
+export function AddForm(props: { label: string; open: boolean; onOpen: () => void; children: JSX.Element }) {
+  return (
+    <Show when={props.open} fallback={
+      <div class="row add"><Button size="sm" variant="outline" onClick={() => props.onOpen()}>{props.label}</Button></div>
+    }>{props.children}</Show>
+  );
+}
 
 // A token or secret that is shown once, with a button that copies it.
 export function Secret(props: { value: string }) {

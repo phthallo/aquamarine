@@ -6,7 +6,7 @@ import { attempt } from "../../notify";
 import { fmtDate, fmtTime } from "../../format";
 import { confirm } from "../confirm";
 import { AiRunView } from "../ai_bar";
-import { LoadState, Row, useLoad } from "./row";
+import { LoadState, MoreMenu, Row, useLoad } from "./row";
 
 // The user's past AI conversations, newest first; one opens to show every
 // message and what became of its changes.
@@ -37,7 +37,7 @@ export function AiHistory(props: { store: Store }) {
             <Row label={c.prompt} hint={`${when(c.created_at)}${c.runs > 1 ? ` · ${c.runs} messages` : ""}`}>
               <div class="row">
                 <Button size="sm" variant="outline" aria-expanded={open() === c.id} onClick={() => toggle(c)}>{open() === c.id ? "Hide" : "Show"}</Button>
-                <Button size="sm" variant="destructive" onClick={() => remove(c)}>Delete</Button>
+                <MoreMenu label="Conversation actions" actions={[{ label: "Delete", run: () => remove(c) }]} />
               </div>
             </Row>
             <Show when={open() === c.id}>

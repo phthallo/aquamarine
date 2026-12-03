@@ -822,7 +822,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       <Show when={blocked()}>
         <p class="form-error" role="alert">
           {blocked()}{" "}
-          <a href="#/settings/account" onClick={() => props.onClose(false)}>Open settings</a>
+          <a href="#/settings/encryption" onClick={() => props.onClose(false)}>Open settings</a>
         </p>
       </Show>
       <div class="form-actions">

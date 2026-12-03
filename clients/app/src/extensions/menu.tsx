@@ -9,7 +9,7 @@ export function extensionOf(kindOrRoute: string | null | undefined) {
 }
 
 export function extensionSettingsRoute(extensionId: string) {
-  return `settings/integrations/${encodeURIComponent(extensionId)}`;
+  return `settings/extensions/${encodeURIComponent(extensionId)}`;
 }
 
 // A right-click menu leading to the extension's settings, around something

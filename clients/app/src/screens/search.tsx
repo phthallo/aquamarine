@@ -111,7 +111,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
         </Show>
       </form>
       <Show when={notSetUp()}>
-        <p class="empty">Answers in search need a key. Add one under <a href="#/settings/ai">Settings, AI</a>.</p>
+        <p class="empty">Answers in search need a key. Add one under <a href="#/settings/models-and-tools">Settings, Models and tools</a>.</p>
       </Show>
       <Show when={error()}><div class="empty">{error()}</div></Show>
       <Show when={answer()}>{(a) => (

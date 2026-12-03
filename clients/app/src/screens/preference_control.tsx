@@ -18,10 +18,11 @@ export interface PreferenceField {
   unit?: string;
 }
 
-// `id` goes on a single input; a group of buttons or checkboxes is labelled
-// by the element with id `<id>-label` instead.
-export function PreferenceControl(props: { field: PreferenceField; value: unknown; id?: string; onChange: (value: unknown) => void }) {
-  const labelledBy = () => (props.id ? `${props.id}-label` : undefined);
+// `id` goes on the control; a group of buttons or checkboxes is also
+// labelled by the element with id `<id>-label`. `label` names a control that
+// shares a line with others and has no label of its own.
+export function PreferenceControl(props: { field: PreferenceField; value: unknown; id?: string; label?: string; onChange: (value: unknown) => void }) {
+  const labelledBy = () => (props.id && !props.label ? `${props.id}-label` : undefined);
   const role = () => (props.id ? "group" : undefined);
   const current = () => props.value;
   const set = (value: unknown) => { if (JSON.stringify(value) !== JSON.stringify(current())) props.onChange(value); };
@@ -42,25 +43,25 @@ export function PreferenceControl(props: { field: PreferenceField; value: unknow
   return (
     <Switch fallback={<input type="text" id={props.id} value={(current() as string) || ""} onChange={(e) => set(e.currentTarget.value)} />}>
       <Match when={props.field.type === "segment"}>
-        <Segmented labelledBy={labelledBy()} options={options()} value={current() as string | undefined} onChange={set} />
+        <Segmented id={props.id} label={props.label} labelledBy={labelledBy()} options={options()} value={current() as string | undefined} onChange={set} />
       </Match>
       <Match when={props.field.type === "timezone"}>
         <TimezonePicker id={props.id} label={props.field.label} value={(current() as string) || Intl.DateTimeFormat().resolvedOptions().timeZone} onChange={set} />
       </Match>
       <Match when={props.field.type === "select"}>
-        <select id={props.id} onChange={(e) => set(e.currentTarget.value)}>
+        <select id={props.id} aria-label={props.label} onChange={(e) => set(e.currentTarget.value)}>
           <For each={options()}>{([value, label]) => <option value={value} selected={value === current()}>{label}</option>}</For>
         </select>
       </Match>
       <Match when={props.field.type === "accent"}>
-        <div class="swatches" role={role()} aria-labelledby={labelledBy()}>
+        <div class="swatches" id={props.id} role={role()} aria-labelledby={labelledBy()}>
           <For each={props.field.options}>{([name, color]) => (
             <button type="button" class="swatch" style={{ background: color }} aria-pressed={current() === name} aria-label={name} title={name} onClick={() => set(name)} />
           )}</For>
         </div>
       </Match>
       <Match when={props.field.type === "checks"}>
-        <div class="checks" role={role()} aria-labelledby={labelledBy()}>
+        <div class="checks" id={props.id} role={role()} aria-labelledby={labelledBy()}>
           <For each={props.field.options}>{([value, label]) => (
             <label>
               <input
@@ -74,16 +75,16 @@ export function PreferenceControl(props: { field: PreferenceField; value: unknow
         </div>
       </Match>
       <Match when={props.field.type === "time"}>
-        <input type="time" id={props.id} value={(current() as string) || ""} onChange={(e) => set(e.currentTarget.value)} />
+        <input type="time" id={props.id} aria-label={props.label} value={(current() as string) || ""} onChange={(e) => set(e.currentTarget.value)} />
       </Match>
       <Match when={props.field.type === "number"}>
         <span class="unit">
-          <input type="number" id={props.id} min={props.field.min} max={props.field.max} value={(current() as number) ?? ""} onChange={(e) => setNumber(e.currentTarget)} />
+          <input type="number" id={props.id} aria-label={props.label} min={props.field.min} max={props.field.max} value={(current() as number) ?? ""} onChange={(e) => setNumber(e.currentTarget)} />
           {props.field.unit}
         </span>
       </Match>
       <Match when={props.field.type === "check"}>
-        <input type="checkbox" id={props.id} checked={current() === true} onChange={(e) => set(e.currentTarget.checked)} />
+        <input type="checkbox" role="switch" id={props.id} aria-label={props.label} checked={current() === true} onChange={(e) => set(e.currentTarget.checked)} />
       </Match>
       <Match when={props.field.type === "css"}>
         <textarea id={props.id} rows={4} spellcheck={false} value={(current() as string) || ""} onChange={(e) => set(e.currentTarget.value)} />

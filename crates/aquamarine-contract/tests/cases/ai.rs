@@ -95,10 +95,10 @@ fn needs_ai_on(env: &Env) -> Outcome {
         json!({ "name": "Local tools", "url": "http://127.0.0.1:9/mcp" }),
     )?;
     ws.post(&format!("/ai/servers/{server}/refresh"), json!({}))?
-        .refused(403, "Turn on AI in Settings > AI first.")?;
+        .refused(403, "Turn on AI in Settings > Assistant first.")?;
     let (_, second) = conversation(&ws)?;
     ws.get(&format!("/ai/runs/{second}"))?
-        .refused(403, "Turn on AI in Settings > AI first.")?;
+        .refused(403, "Turn on AI in Settings > Assistant first.")?;
     ws.get("/ai/runs")?.status(200)?;
     ws.get("/ai/actions")?.status(200)
 }
@@ -200,9 +200,9 @@ fn provider_and_search_tests(env: &Env) -> Outcome {
         )?
         .ok()?;
         ws.post(&format!("/ai/providers/{openai}/test"), json!({}))?
-            .refused(403, "Turn on AI in Settings > AI first.")?;
+            .refused(403, "Turn on AI in Settings > Assistant first.")?;
         ws.post("/ai/web_search/test", json!({}))?
-            .refused(403, "Turn on AI in Settings > AI first.")?;
+            .refused(403, "Turn on AI in Settings > Assistant first.")?;
         ws.patch("/ai/settings", json!({ "ai_enabled": true }))?
             .ok()?;
         let tested = ws.post(&format!("/ai/providers/{openai}/test"), json!({}))?;
@@ -316,7 +316,7 @@ fn provider_refusals(env: &Env) -> Outcome {
 fn web_search_keys(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     ws.post("/ai/web_search/test", json!({}))?
-        .refused(403, "Turn on AI in Settings > AI first.")?;
+        .refused(403, "Turn on AI in Settings > Assistant first.")?;
     ws.patch("/ai/settings", json!({ "ai_enabled": true }))?
         .ok()?;
     ws.post("/ai/web_search/test", json!({}))?.status(404)?;
@@ -636,7 +636,10 @@ fn server_oauth_sign_in(env: &Env) -> Outcome {
             &mut web_jar,
             &format!("/integrations/mcp/callback?error=access_denied&state={state}"),
         )?;
-        redirects_to_path(&declined, &format!("/{}/app/settings/ai", ws.account_id))?;
+        redirects_to_path(
+            &declined,
+            &format!("/{}/app/settings/models-and-tools", ws.account_id),
+        )?;
 
         let requests = requests.lock().unwrap();
         let sent = |method_path: &str| {
@@ -953,7 +956,10 @@ fn scoped(env: &Env) -> Outcome {
 fn run_refusals(env: &Env) -> Outcome {
     let ws = enabled(env)?;
     ws.post("/ai/runs", json!({ "prompt": "Plan my week" }))?
-        .refused(422, "Add an AI provider in Settings > AI first.")?;
+        .refused(
+            422,
+            "Add an AI provider in Settings > Models and tools first.",
+        )?;
     ws.create(
         "/ai/providers",
         json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3" }),
@@ -2378,10 +2384,12 @@ fn suggestion_refusals(env: &Env) -> Outcome {
     let one = json!({ "paragraphs": [{ "id": "p1", "text": "Call Sam", "hash": "a" }] });
     let off = env.workspace()?;
     off.post("/ai/suggestions", one.clone())?
-        .refused(403, "Turn on AI in Settings > AI first.")?;
+        .refused(403, "Turn on AI in Settings > Assistant first.")?;
     let ws = enabled(env)?;
-    ws.post("/ai/suggestions", one.clone())?
-        .refused(422, "Add an AI provider in Settings > AI first.")?;
+    ws.post("/ai/suggestions", one.clone())?.refused(
+        422,
+        "Add an AI provider in Settings > Models and tools first.",
+    )?;
     let token = ws.scoped(&["read:notes", "write:notes"])?;
     env.call(
         "POST",
@@ -2729,7 +2737,7 @@ fn decision_model_test(env: &Env) -> Outcome {
 
     let ws = env.workspace()?;
     ws.post("/ai/decision/test", json!({}))?
-        .refused(403, "Turn on AI in Settings > AI first.")?;
+        .refused(403, "Turn on AI in Settings > Assistant first.")?;
     ws.patch("/ai/settings", json!({ "ai_enabled": true }))?
         .ok()?;
     ws.post("/ai/decision/test", json!({}))?.status(404)?;

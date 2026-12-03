@@ -350,7 +350,7 @@ async fn create(
     let Some(provider) = providers::chosen(&mut tx, ctx.user.id).await? else {
         return Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "Add an AI provider in Settings > AI first.",
+            "Add an AI provider in Settings > Models and tools first.",
         ));
     };
     let prompt =

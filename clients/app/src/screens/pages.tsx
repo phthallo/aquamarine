@@ -457,10 +457,10 @@ function PageEditor(props: PageViewProps) {
         />
       </div>
       <Show when={page()?.locked}>
-        <div class="empty">This note is end-to-end encrypted and this device has no key for it. Approve this device under Settings, Account key.</div>
+        <div class="empty">This note is end-to-end encrypted and this device has no key for it. Approve this device under Settings, Encryption.</div>
       </Show>
       <Show when={blocked() && !page()?.locked}>
-        <p class="form-error" role="alert">{blocked()} <a href="#/settings/account">Open settings</a></p>
+        <p class="form-error" role="alert">{blocked()} <a href="#/settings/encryption">Open settings</a></p>
       </Show>
       <Show when={page() && store().conflictCopiesOf(page()!)[0]}>
         {(copy) => (
