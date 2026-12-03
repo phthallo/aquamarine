@@ -89,7 +89,7 @@ Callbacks that fire when a record is written, whichever route writes it:
   `Changes::save` events carry the pushes (unit 25).
 
 Jobs outside any route (recurring `Integrations::SyncAllJob`,
-`RoutineReminderJob`, `DailyReportJob`, `WeeklyReportJob` and
+`DailyReportJob`, `WeeklyReportJob` and
 `SessionCleanupJob`) run on the Rust queue; see unit 25.
 
 ## Checklist
@@ -1196,7 +1196,7 @@ Cases: `auth/session-code-mails-the-code`,
 - [x] `Integrations::PushJob`, `SyncJob`, `SyncAllJob` and
       `ProcessInboundEventJob`, with token refresh
 - [x] `Ai::RunJob`
-- [x] `RoutineReminderJob`, `DailyReportJob`, `WeeklyReportJob` and
+- [x] `DailyReportJob`, `WeeklyReportJob` and
       `SessionCleanupJob`, scheduled as `config/recurring.yml` says
 
 Files: `queue.rs` (worker and scheduler), `jobs.rs` (job names and
@@ -1229,9 +1229,8 @@ The queue:
   `Ai::RunJob`, which it fails along with its run.
 - Recurring slots are checked every 10 seconds. Each slot runs once across
   processes (`queue_recurring_runs`), and a slot missed while the server was
-  down is not run later. Production runs all five tasks; development runs
-  `SyncAllJob` and `RoutineReminderJob` every 5 minutes, as
-  `config/recurring.yml` does; other environments run none.
+  down is not run later. Production runs all four tasks; development runs
+  `SyncAllJob` every 5 minutes; other environments run none.
 
 Mail:
 
@@ -1278,8 +1277,7 @@ Differences from Rails:
 - Provider errors stored in `last_error` name the provider ("Todoist could
   not be reached."), not the HTTP client's message.
 
-Not covered by a case: the report mails, routine reminders, session
-cleanup, and each provider job, since they wait on the clock or call a
+Not covered by a case: the report mails, session cleanup, and each provider job, since they wait on the clock or call a
 provider. A unit test checks the recurring schedule. The domain check
 `publishing_domains.rs` starts after creating a domain is still a spawned
 task, not a queued job.

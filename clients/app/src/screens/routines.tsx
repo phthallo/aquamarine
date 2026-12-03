@@ -161,8 +161,7 @@ function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => 
       id: s.id, name: s.name.trim(), icon: s.icon.trim() || null, estimated_seconds: Math.round((Number(s.minutes) || 5) * 60), optional: s.optional, position, page_id: s.pageId || null
     }));
     for (const id of removed) steps_attributes.push({ id, _destroy: true });
-    // finish_by is retired; saving clears any old value so its reminder stops.
-    return { name: name().trim(), icon: icon().trim() || null, color: color(), finish_by: null, days: days(), steps_attributes };
+    return { name: name().trim(), icon: icon().trim() || null, color: color(), days: days(), steps_attributes };
   }
 
   async function save(e: SubmitEvent) {

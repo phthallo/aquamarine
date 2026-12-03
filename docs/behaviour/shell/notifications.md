@@ -120,9 +120,9 @@ Timings are owned by [actions and input](../foundations/actions-and-input.md).
 
 **AI and MCP.** No interaction.
 
-**Notifications and webhooks.** The server creates notifications of two kinds: a routine reminder (checked every 5 minutes; see Open questions for why none arrive) and an integration sync error. The server also accepts the kinds "task_due", "daily_report" and "weekly_report", but no code creates them. The daily and weekly reports go by email ([week report](../today/week-report.md)).
+**Notifications and webhooks.** The server creates notifications of one kind: an integration sync error. The server also accepts the kinds "routine_due", "task_due", "daily_report" and "weekly_report", but no code creates them. The daily and weekly reports go by email ([week report](../today/week-report.md)).
 
-**Preferences.** "Remind me when a routine has to start to finish on time" controls the routine reminders that make notifications (see Open questions).
+**Preferences.** None.
 
 ## Edge cases
 
@@ -132,8 +132,7 @@ Timings are owned by [actions and input](../foundations/actions-and-input.md).
 
 ## Open questions and verification
 
-- **Looks like a bug (low):** the kinds "task_due", "daily_report" and "weekly_report" are accepted but never created (`app/models/notification.rb:5`).
-- **Looks like a bug (medium):** routine reminders can never fire for a routine saved by the app. The editor clears "finish by" on every save ("finish_by is retired", `clients/app/src/screens/routines.tsx:158`) and the reminder job only looks at routines with one (`app/jobs/routine_reminder_job.rb:9`). The setting "Remind me when a routine has to start to finish on time" is still shown and on by default. See [routines](../routines/routines.md#open-questions-and-verification).
+- **Looks like a bug (low):** the kinds "routine_due", "task_due", "daily_report" and "weekly_report" are accepted but never created (`crates/aquamarine-server/src/routes/notifications.rs`, `KINDS`).
 - **Not confirmed:** whether the popover closes after a row is followed, and whether the palette entry works while the drawer is closed.
 - Kept tests: `clients/app/test/notifications.test.tsx` "maps the Rails paths notifications carry to client routes"; "lists unread first, marks one read on click and follows its path". Server: `test/integration/api_test.rb` "notifications list unread first, mark read and read all". The offline read test, "runs a focus session and marks notifications offline, sending the session with its own times once back" (`clients/app/test/store.test.js`), is listed by [records and sync](../foundations/records-and-sync.md#open-questions-and-verification).
 

@@ -463,23 +463,18 @@ struct Recurring {
     every: Every,
 }
 
-/// config/recurring.yml: production runs every task, development the two
-/// five-minute ones, test none.
+/// config/recurring.yml: production runs every task, development the
+/// five-minute one, test none.
 fn recurring(environment: &str) -> Vec<Recurring> {
     let all = [
         ("sync_connections", jobs::SYNC_ALL, Every::Minutes(5)),
-        (
-            "routine_reminders",
-            jobs::ROUTINE_REMINDER,
-            Every::Minutes(5),
-        ),
         ("daily_reports", jobs::DAILY_REPORT, Every::HourAt(5)),
         ("weekly_reports", jobs::WEEKLY_REPORT, Every::HourAt(10)),
         ("cleanup", jobs::SESSION_CLEANUP, Every::DayAt(3)),
     ];
     let count = match environment {
         "production" => all.len(),
-        "development" => 2,
+        "development" => 1,
         _ => 0,
     };
     all.into_iter()

@@ -109,7 +109,7 @@ The recipient has the email. A code is valid for 15 minutes and works once. The 
 
 **AI and MCP.** None.
 
-**Notifications and webhooks.** Routine reminders are in-app notifications, not email. No webhook fires for emails.
+**Notifications and webhooks.** No webhook fires for emails.
 
 **Preferences.** Three settings: "Email tomorrow's plan at the end of the workday", "Email the weekly report on Sunday", and the workday's end and time zone.
 

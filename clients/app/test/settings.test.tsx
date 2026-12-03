@@ -59,7 +59,7 @@ describe("settings", () => {
   });
 
   it("saves a change as soon as it is made", async () => {
-    const { store, el, show } = await open({ work_days: ["monday"], focus_minutes: 25, routine_reminders: true }, "workday");
+    const { store, el, show } = await open({ work_days: ["monday"], focus_minutes: 25, weekly_report_email: true }, "workday");
     const focus = el.querySelector<HTMLInputElement>('input[type="number"]')!;
     change(focus, { value: "40" });
     expect(store.preferences.focus_minutes).toBe(40);
@@ -74,9 +74,9 @@ describe("settings", () => {
     expect(store.preferences.work_days).toEqual(["monday", "tuesday"]);
 
     show("Notifications");
-    const reminders = [...el.querySelectorAll(".row")].find((r) => r.textContent!.includes("Remind me"))!.querySelector("input")!;
-    change(reminders, { checked: false });
-    expect(store.preferences.routine_reminders).toBe(false);
+    const weekly = [...el.querySelectorAll(".row")].find((r) => r.textContent!.includes("weekly report"))!.querySelector("input")!;
+    change(weekly, { checked: false });
+    expect(store.preferences.weekly_report_email).toBe(false);
   });
 
   it("applies a preset, then overrides and resets one of its tokens", async () => {

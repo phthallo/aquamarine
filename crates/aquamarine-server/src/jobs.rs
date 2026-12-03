@@ -5,7 +5,7 @@ use sqlx::PgPool;
 
 use crate::queue::Failure;
 use crate::routes::ai;
-use crate::{integrations, mailer, reports, routes, webhooks};
+use crate::{integrations, mailer, reports, webhooks};
 
 pub(crate) const DELIVER_WEBHOOK: &str = "DeliverWebhookJob";
 pub(crate) const PUSH: &str = "Integrations::PushJob";
@@ -13,7 +13,6 @@ pub(crate) const SYNC: &str = "Integrations::SyncJob";
 pub(crate) const SYNC_ALL: &str = "Integrations::SyncAllJob";
 pub(crate) const PROCESS_INBOUND: &str = "Integrations::ProcessInboundEventJob";
 pub(crate) const AI_RUN: &str = "Ai::RunJob";
-pub(crate) const ROUTINE_REMINDER: &str = "RoutineReminderJob";
 pub(crate) const DAILY_REPORT: &str = "DailyReportJob";
 pub(crate) const WEEKLY_REPORT: &str = "WeeklyReportJob";
 pub(crate) const SESSION_CLEANUP: &str = "SessionCleanupJob";
@@ -32,7 +31,6 @@ pub(crate) async fn perform(pool: &PgPool, kind: &str, args: Value) -> Result<()
         SYNC_ALL => integrations::sync_all(pool).await,
         PROCESS_INBOUND => integrations::process_inbound(pool, &args).await,
         AI_RUN => ai::agent::perform_job(pool, &args).await,
-        ROUTINE_REMINDER => routes::routines::remind(pool).await,
         DAILY_REPORT => reports::daily(pool).await,
         WEEKLY_REPORT => reports::weekly(pool).await,
         SESSION_CLEANUP => session_cleanup(pool).await,

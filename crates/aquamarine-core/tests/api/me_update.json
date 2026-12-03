@@ -49,7 +49,6 @@
         "default_task_minutes": 30,
         "daily_report_email": false,
         "weekly_report_email": true,
-        "routine_reminders": true,
         "sync_interval_minutes": 15,
         "double_click_new_tab": true,
         "double_click_ms": 225,

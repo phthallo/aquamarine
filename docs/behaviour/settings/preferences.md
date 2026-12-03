@@ -95,7 +95,6 @@ Defaults are the server's. A new workspace may differ where onboarding set a val
 |---|---|---|---|---|
 | Email tomorrow's plan at the end of the workday | Tick box | on or off | off | Sends the daily report email to every member, once, in the hour that "End" falls in. The email lists the day's finished tasks and focus minutes. See Open questions. |
 | Email the weekly report on Sunday | Tick box | on or off | on | Sends the weekly report email to every member on Sunday in the 18:00 hour, workspace time. |
-| Remind me when a routine has to start to finish on time | Tick box | on or off | on | A notification "<routine>: start now to finish by HH:MM" when a routine with a finish-by time is due today and its predicted start arrives. |
 | Sync integrations every | Number, "min" | 5 to 120 | 15 | How long the server waits before polling a connected provider again ([connections](connections.md)). |
 
 **AI tab, "Search answers" section.** Below the AI settings: "Answer questions about this workspace with Claude" (tick box, default off), "Model" (text, default `claude-opus-5-5`; letters, digits, `.`, `_` and `-` only, at most 80 characters), then the key row in [ask key](ask-key.md). Ask works only when the box is ticked and a key is saved ([ask](../search/ask.md)).
@@ -156,7 +155,7 @@ After any of these the user is left on the Settings screen, or the screen they w
 
 **AI and MCP.** The "Model" and tick box under "Search answers" are what the Ask page uses. An MCP client with `write:settings` can change any preference.
 
-**Notifications and webhooks.** The three emails and the routine reminder are switched here. Changing a preference writes to the change feed so other devices read it; no webhook fires for it.
+**Notifications and webhooks.** The report emails are switched here. Changing a preference writes to the change feed so other devices read it; no webhook fires for it.
 
 **Preferences.** This document is the preferences.
 

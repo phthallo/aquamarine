@@ -118,9 +118,9 @@ If the routine is deleted elsewhere while the editor is open, the editor shows "
 
 **AI and MCP.** The API exposes routines and runs to tokens with the scope.
 
-**Notifications and webhooks.** Routine reminders are described in [notifications](../shell/notifications.md) and do not fire for routines saved by the app (see Open questions).
+**Notifications and webhooks.** No notification is sent for a routine.
 
-**Preferences.** "Remind me when a routine has to start to finish on time" is a workspace preference.
+**Preferences.** None.
 
 ## Edge cases
 
@@ -132,7 +132,6 @@ If the routine is deleted elsewhere while the editor is open, the editor shows "
 
 ## Open questions and verification
 
-- **Looks like a bug (medium): reminders can never fire.** Every save clears "finish by" (`clients/app/src/screens/routines.tsx:158`) and the reminder job only handles routines with one (`app/jobs/routine_reminder_job.rb:9`). The preference "Remind me when a routine has to start to finish on time" is on by default and still shown.
 - **Looks like a bug (low): Archive closes the dialog even when the archive is refused** (`routines.tsx:170-173`). The routine stays in the list with no sign why.
 - **Not confirmed:** whether the Routines screen shows a streak; the server computes one (`app/models/routine.rb`) but no client code reads it.
 - Kept tests: `clients/app/test/routines.test.tsx` "lists the steps and waits for Start, shows the estimated finish, then walks the steps to the end" and "starts at once when a Start button opened it, and resumes a run in progress without starting another" are owned by [routine runs](routine-runs.md#open-questions-and-verification). Server: `test/integration/api_test.rb` "routines are created with steps, edited, archived, restored and deleted"; `test/models/routine_test.rb` "due today follows the chosen days". The offline routine queue test, "queues routine, page and task actions offline and sends them in order, with a new task's server id in the reorder" (`clients/app/test/store.test.js`), is listed by [records and sync](../foundations/records-and-sync.md#open-questions-and-verification).

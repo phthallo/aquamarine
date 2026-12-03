@@ -128,7 +128,7 @@ A step's predicted time is its estimate until the routine has two finished runs 
 
 **AI and MCP.** The API starts and advances runs, with the same predictions.
 
-**Notifications and webhooks.** A routine reminder's link opens this screen on the Start view, or on the run if one is in progress ([notifications](../shell/notifications.md)).
+**Notifications and webhooks.** No notification is sent for a run.
 
 **Preferences.** None apply to the run.
 
