@@ -303,21 +303,27 @@ describe("the aquamarine object", () => {
   it("gives widgets their pane's size and an overflow menu that survives cleaning", async () => {
     const { host } = await running(`
       aquamarine.widgets.register({ kind: "w", name: "W", render: ({ size }) => aquamarine.ui.html\`<p>\${size}</p>\${aquamarine.ui.overflowMenu([
-        { label: "Add", icon: "plus", command: "add", collapse: "never" },
+        { label: "Add", icon: "plus", command: "add", primary: true },
         { label: "Sync", icon: "refresh", command: "sync", key: "s" },
-        { label: "Clear", command: "clear", collapse: "medium" }
+        { label: "Clear", command: "clear", collapse: "medium" },
+        { label: "Help", command: "help", collapse: "always" }
       ])}\` });
     `);
     const root = document.createElement("div");
     root.innerHTML = sanitizeWidget(await host.render("probe", "w", { route: "", pageId: null }, "compact"));
     drawIcons(root);
     expect(root.querySelector("p")!.textContent).toBe("compact");
+    // Secondary actions are quiet and come first; the primary is filled, last
+    // after the menu, and never folds.
     const bar = [...root.querySelectorAll<HTMLElement>(".ext-overflow > button")];
-    expect(bar.map((b) => [b.dataset.command, b.dataset.collapse ?? null, b.dataset.iconOnly ?? null])).toEqual([["add", null, "medium"], ["sync", "compact", "medium"], ["clear", "medium", null]]);
-    expect(bar[0].querySelector("[data-icon=plus] svg")).not.toBeNull();
+    expect(bar.map((b) => [b.dataset.command, b.dataset.collapse ?? null, b.dataset.iconOnly ?? null, b.classList.contains("btn-primary")])).toEqual([
+      ["sync", "compact", "medium", false], ["clear", "medium", null, false], ["help", "always", null, false], ["add", null, "compact", true]
+    ]);
+    expect(root.querySelector(".ext-overflow")!.lastElementChild).toBe(bar[3]);
+    expect(bar[3].querySelector("[data-icon=plus] svg")).not.toBeNull();
     // The menu holds what can fold, without the shortcut, so a key press clicks one button.
     const items = [...root.querySelectorAll<HTMLElement>("details.ext-more .ext-more-items > button")];
-    expect(items.map((b) => [b.dataset.command, b.dataset.collapse, b.dataset.key ?? null])).toEqual([["sync", "compact", null], ["clear", "medium", null]]);
+    expect(items.map((b) => [b.dataset.command, b.dataset.collapse, b.dataset.key ?? null])).toEqual([["sync", "compact", null], ["clear", "medium", null], ["help", "always", null]]);
     expect(await host.render("probe", "w", { route: "", pageId: null })).toContain("<p>full</p>");
   });
 

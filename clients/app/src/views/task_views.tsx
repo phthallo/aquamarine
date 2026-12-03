@@ -4,6 +4,8 @@ import { fmtTime } from "../format";
 import { Button } from "~/ui/button";
 import { Stepper } from "~/ui/stepper";
 import { CheckButton } from "~/ui/check-button";
+import type { ViewOption } from "~/ui/view-picker";
+import { Calendar, CalendarRange, ChartColumnBig, Columns3, Gauge, Grid2x2, List, Table2, Waves } from "lucide-solid";
 import { dayOf, instant, validTimezone, wallClock } from "../zone";
 
 // Task views. Every view turns the same task records (the API's JSON shape)
@@ -15,10 +17,10 @@ import { dayOf, instant, validTimezone, wallClock } from "../zone";
 
 export type ViewId = "list" | "kanban" | "grid" | "planner" | "skyline" | "stream" | "workload" | "matrix" | "calendar";
 
-export const VIEWS: { id: ViewId; name: string }[] = [
-  { id: "list", name: "List" }, { id: "kanban", name: "Kanban" }, { id: "grid", name: "Grid" }, { id: "planner", name: "Planner" },
-  { id: "skyline", name: "Skyline" }, { id: "stream", name: "Stream" }, { id: "workload", name: "Workload" }, { id: "matrix", name: "Matrix" },
-  { id: "calendar", name: "Calendar" }
+export const VIEWS: ViewOption<ViewId>[] = [
+  { id: "list", name: "List", icon: List }, { id: "kanban", name: "Kanban", icon: Columns3 }, { id: "grid", name: "Grid", icon: Table2 },
+  { id: "planner", name: "Planner", icon: CalendarRange }, { id: "skyline", name: "Skyline", icon: ChartColumnBig }, { id: "stream", name: "Stream", icon: Waves },
+  { id: "workload", name: "Workload", icon: Gauge }, { id: "matrix", name: "Matrix", icon: Grid2x2 }, { id: "calendar", name: "Calendar", icon: Calendar }
 ];
 
 export const VIEW_IDS: string[] = VIEWS.map((v) => v.id);

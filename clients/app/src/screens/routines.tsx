@@ -50,7 +50,7 @@ export function Routines(props: { store: Store; nav: Pick<Nav, "routine"> }) {
     <>
       <header>
         <h1>Routines</h1>
-        <OverflowMenu actions={[{ label: "New routine", icon: Plus, collapse: "never", run: () => routineEditor(props.store) }]} />
+        <OverflowMenu actions={[{ label: "New routine", icon: Plus, primary: true, run: () => routineEditor(props.store) }]} />
       </header>
       <For each={store().routineList} fallback={<div class="empty">No routines yet</div>}>{(r) => (
         <div

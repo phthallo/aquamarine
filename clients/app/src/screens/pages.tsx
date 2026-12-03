@@ -1,5 +1,5 @@
 import { createSignal, createEffect, createMemo, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
-import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, Ellipsis, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, Link, Minimize2, Pencil, Plus, Rows3, Star, Tag, Underline } from "lucide-solid";
+import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, Ellipsis, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, Link, Minimize2, Pencil, Plus, Rows3, Star, Tag, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
 import { isNote, type Store } from "../store";
@@ -57,10 +57,12 @@ export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" |
       <header>
         <h1>Notes</h1>
         <OverflowMenu actions={[
-          { label: "Daily note", icon: CalendarDays, run: () => props.nav.daily() },
-          { label: "New section", icon: Rows3, collapse: "medium", run: () => tree?.create("section") },
-          { label: "New folder", icon: FolderPlus, collapse: "medium", run: () => tree?.create("folder") },
-          { label: "New page", icon: FilePlus, collapse: "never", run: () => props.nav.newPage() }
+          { label: "Today's note", icon: NotebookPen, title: "Open today's daily note", run: () => props.nav.daily() },
+          { label: "New page", icon: Plus, primary: true, run: () => props.nav.newPage(), options: [
+            { label: "New page", icon: FilePlus, run: () => props.nav.newPage() },
+            { label: "New folder", icon: FolderPlus, run: () => tree?.create("folder") },
+            { label: "New section", icon: Rows3, run: () => tree?.create("section") }
+          ] }
         ]} />
       </header>
       <PageTree store={props.store} nav={props.nav} detail register={(h) => (tree = h)} />
@@ -449,6 +451,15 @@ function PageEditor(props: PageViewProps) {
         <span class="save-state">{state()}</span>
         <Show when={page()?.updated_at}>{(at) => <span>Edited {fmtRelative(at())}</span>}</Show>
         <span class="spacer" />
+        <Segmented
+          class="mode"
+          label="Mode"
+          title={`${keyLabel("Mod+E")} cycles`}
+          options={[["read", <BookOpen size={14} />, "Read"], ["edit", <Pencil size={14} />, "Edit"], ["source", <FileCode size={14} />, "Source"]]}
+          value={mode()}
+          onChange={switchTo}
+        />
+        <button type="button" class="writing-toggle" aria-label="Writing mode" title={`Writing mode (${keyLabel("Mod+Shift+Enter")})`} onClick={toggleWriting}><Focus size={14} /></button>
         <Show when={serverId() ? page() : undefined}>
           {(p) => (
             <span class="page-actions">
@@ -461,15 +472,6 @@ function PageEditor(props: PageViewProps) {
             </span>
           )}
         </Show>
-        <button type="button" class="writing-toggle" aria-label="Writing mode" title={`Writing mode (${keyLabel("Mod+Shift+Enter")})`} onClick={toggleWriting}><Focus size={14} /></button>
-        <Segmented
-          class="mode"
-          label="Mode"
-          title={`${keyLabel("Mod+E")} cycles`}
-          options={[["read", <BookOpen size={14} />, "Read"], ["edit", <Pencil size={14} />, "Edit"], ["source", <FileCode size={14} />, "Source"]]}
-          value={mode()}
-          onChange={switchTo}
-        />
       </div>
       <Show when={page()?.locked}>
         <div class="empty">This note is end-to-end encrypted and this device has no key for it. Approve this device under Settings, Encryption.</div>

@@ -84,6 +84,23 @@ describe("tile sizes", () => {
     expect(bar(tile)).toEqual(["[New]", "[More actions]"]);
   });
 
+  it.each([
+    [1000, ["Edit", "[More actions]", "Add"]],
+    [300, ["[More actions]", "[Add]"]]
+  ])("at %ipx puts the primary action last and never in the menu, and keeps a full-collapse action in the menu", async (width, shown) => {
+    const tile = document.createElement("div");
+    document.body.append(tile);
+    sized(tile, width, 600);
+    observeTile(tile);
+    render(() => <OverflowMenu actions={[
+      { label: "Add", icon: Plus, run: noop, primary: true },
+      { label: "Edit", icon: Pencil, run: noop },
+      { label: "Settings", run: noop, collapse: "full" }
+    ]} />, { container: tile });
+    await settle();
+    expect(bar(tile)).toEqual(shown);
+  });
+
   it("keeps everything on the bar outside a tile", async () => {
     const { container } = render(() => <OverflowMenu actions={actions} />);
     await settle();

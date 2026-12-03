@@ -55,7 +55,7 @@ const clock = (ms: number, format: string, tz: string | undefined) => fmtTime(ne
 // Today's timeline beside the day's note, with arrows to other days. A
 // past day shows what happened; a later day shows what is planned and the
 // free time left. `at` fixes the clock, for the app preview.
-export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: string, isToday: boolean) => Action[]; at?: number }) {
+export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: string, isToday: boolean) => Action[]; view?: JSX.Element; at?: number }) {
   const store = useStore(props.store);
   const [offset, setOffset] = createSignal(0);
   const today = () => store().today?.date;
@@ -68,11 +68,14 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
   return (
     <>
       <header class="tl-head">
-        <Stepper class="day-nav" unit="day" onStep={(d) => setOffset(offset() + d)} />
         <h1>{title()}</h1><span class="sub">{fmtDate(noon(date()))}</span>
+        <Stepper class="day-nav" unit="day" onStep={(d) => setOffset(offset() + d)} />
         <Show when={!isToday()}><Button variant="link" size="sm" class="h-auto p-0" onClick={() => setOffset(0)}>Back to today</Button></Show>
         <Show when={isToday() && store().today}>{(d) => <QuestionChip store={props.store} overdue={d().overdue || []} dismissed={dismissed()} dismiss={(id) => setDismissed(new Set([...dismissed(), id]))} />}</Show>
-        <OverflowMenu class="tl-head-menu" actions={props.actions(date(), isToday())} />
+        <div class="actions tl-head-menu">
+          {props.view}
+          <OverflowMenu actions={props.actions(date(), isToday())} />
+        </div>
       </header>
       <ZoneNotice store={props.store} />
       <Show when={store().today} fallback={<LoadState error={store().error} retry={() => props.store.refresh()} />}>

@@ -21,7 +21,8 @@ import { openRecord } from "./open_reference";
 import { LoadState } from "./load_state";
 import { PAST, UnplacedList, addLabel, applyPlan, placementEnd, previewPlan } from "./autoplan";
 import { CalendarSources } from "./settings/connections";
-import { Clock, Ellipsis, Link2, MapPin, Tag, TextAlignStart, Trash2, Video } from "lucide-solid";
+import { CalendarClock, CalendarCog, Clock, Globe, Link2, MapPin, Plus, SlidersHorizontal, Tag, TextAlignStart, Timer, Trash2, Video } from "lucide-solid";
+import { OverflowMenu } from "~/ui/overflow-menu";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
 import { coreRef } from "../links";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
@@ -90,8 +91,8 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
   const [width, setWidth] = createSignal(0);
   const mode = () => fittingMode(picked(), width());
   const fittingModes = () => (["day", "three", "week"] as Mode[]).filter((m) => fittingMode(m, width()) === m);
-  // In a compact or medium pane the view, Focus and New event controls share
-  // one menu so the actions stay on one row.
+  // In a compact or medium pane the view modes and Today move into the View
+  // menu so the header stays on one row.
   let head: HTMLElement | undefined;
   const size = useTileSize(() => head);
   const compact = () => atMost(size(), "medium");
@@ -113,6 +114,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
   const [error, setError] = createSignal("");
   const [version, setVersion] = createSignal(0);
   const [sourcesOpen, setSourcesOpen] = createSignal(false);
+  const [zoneOpen, setZoneOpen] = createSignal(false);
   const measure = (el: HTMLElement) => {
     head = el;
     const observer = new ResizeObserver(() => setWidth(el.clientWidth));
@@ -391,25 +393,31 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
   return (
     <>
       <header ref={measure} classList={{ compact: compact() }}>
-        <h1>{title()}</h1>
+        <div class="title-group">
+          <h1>{title()}</h1>
+          <Stepper unit={STEP_LABEL[mode()]} onStep={step}>
+            <Show when={!compact()}>
+              <Button size="sm" variant="outline" class="today-btn" onClick={() => setAnchor(today())}>Today</Button>
+            </Show>
+          </Stepper>
+          <Show when={pickedZone()}>{(z) => (
+            <button type="button" class="zone-chip" title="Change the timezone the calendar is shown in" onClick={() => setZoneOpen(true)}>
+              <Globe size={12} aria-hidden="true" /><span>Shown in {z()}</span>
+            </button>
+          )}</Show>
+        </div>
         <div class="actions">
-          <TimezonePicker class="vselect zone" label="Timezone" title="Timezone the calendar is shown in" value={zone()} onChange={pickZone} />
           <Show when={!compact() && fittingModes().length > 1}>
             <Segmented label="View" options={fittingModes().map((m) => [m, MODE_LABEL[m]] as const)} value={mode()} onChange={switchMode} />
           </Show>
-          <Show when={!compact()}>
-            <Stepper unit={STEP_LABEL[mode()]} onStep={step}>
-              <Button size="sm" variant="ghost" onClick={() => setAnchor(today())}>Today</Button>
-            </Stepper>
-          </Show>
-          <Show when={!compact()} fallback={
-            <DropdownMenu>
-              <DropdownMenuTrigger as={Button} size="sm" variant="outline" aria-label="Calendar actions"><Ellipsis size={16} /></DropdownMenuTrigger>
-              <DropdownMenuContent>
-                {/* Kept open so the title can be read while stepping. */}
-                <DropdownMenuItem closeOnSelect={false} onSelect={() => step(-1)}>Previous {STEP_LABEL[mode()]}</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setAnchor(today())}>Today</DropdownMenuItem>
-                <DropdownMenuItem closeOnSelect={false} onSelect={() => step(1)}>Next {STEP_LABEL[mode()]}</DropdownMenuItem>
+          <DropdownMenu>
+            <DropdownMenuTrigger as={Button} size="sm" variant="outline" class="view-picker" title="View options">
+              <SlidersHorizontal size={14} aria-hidden="true" />
+              <span>{compact() ? MODE_LABEL[mode()] : "View"}</span>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent>
+              <Show when={compact()}>
+                <DropdownMenuItem onSelect={() => setAnchor(today())}>Go to today</DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <Show when={fittingModes().length > 1}>
                   <DropdownMenuRadioGroup value={mode()} onChange={(m: string) => switchMode(m as Mode)}>
@@ -417,22 +425,30 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
                   </DropdownMenuRadioGroup>
                   <DropdownMenuSeparator />
                 </Show>
-                <DropdownMenuCheckboxItem checked={fit()} onChange={toggleFit}>Fit day</DropdownMenuCheckboxItem>
-                <DropdownMenuItem disabled={store().offline || planning()} onSelect={planRange}>Autoplan</DropdownMenuItem>
-                <DropdownMenuItem onSelect={focusNow}>Focus</DropdownMenuItem>
-                <DropdownMenuItem onSelect={newEvent}>New event</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setSourcesOpen(true)}>Calendars</DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          }>
-            <Button size="sm" variant="ghost" aria-pressed={fit()} title="Fit the whole day in the pane" onClick={toggleFit}>Fit day</Button>
-            <Button size="sm" variant="ghost" title={store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into the free time of the days shown"} disabled={store().offline || planning()} onClick={planRange}>Autoplan</Button>
-            <Button size="sm" variant="ghost" title="Focus on the task scheduled now" onClick={focusNow}>Focus</Button>
-            <Button size="sm" variant="outline" onClick={newEvent}>New event</Button>
-            <Button size="sm" variant="ghost" onClick={() => setSourcesOpen(true)}>Calendars</Button>
-          </Show>
+              </Show>
+              <DropdownMenuCheckboxItem checked={fit()} onChange={toggleFit}>Fit day in pane</DropdownMenuCheckboxItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => setZoneOpen(true)}><Globe size={14} aria-hidden="true" />Timezone: {zone()}</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <OverflowMenu actions={[
+            { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into the free time of the days shown", disabled: store().offline || planning(), run: planRange },
+            { label: "Focus", icon: Timer, collapse: "medium", title: "Focus on the task scheduled now", run: focusNow },
+            { label: "Calendars", icon: CalendarCog, collapse: "full", title: "Connected calendars", run: () => setSourcesOpen(true) },
+            { label: "New event", icon: Plus, primary: true, run: newEvent }
+          ]} />
         </div>
       </header>
+      <Dialog open={zoneOpen()} onOpenChange={setZoneOpen}>
+        <DialogContent class="zone-dialog">
+          <DialogTitle>Timezone</DialogTitle>
+          <p class="hint">The timezone this calendar is shown in, on this device.</p>
+          <TimezonePicker class="vselect zone" label="Timezone" value={zone()} onChange={pickZone} />
+          <Show when={pickedZone()}>
+            <Button variant="link" size="sm" class="h-auto self-start p-0" onClick={() => pickZone(workspaceZone())}>Use the workspace timezone ({workspaceZone()})</Button>
+          </Show>
+        </DialogContent>
+      </Dialog>
       <Dialog open={sourcesOpen()} onOpenChange={setSourcesOpen}>
         <DialogContent>
           <DialogTitle>Calendars</DialogTitle>
