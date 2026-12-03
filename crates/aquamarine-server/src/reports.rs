@@ -163,16 +163,11 @@ pub(crate) async fn week(
     by_project.sort_by_key(|p| -p.1);
 
     let flow_seconds: f64 = sessions.iter().filter(|s| Week::flow(s)).map(|s| s.1).sum();
-    let work_days = preferences::get(prefs, "work_days");
-    let work_days: Vec<&str> = work_days
-        .as_array()
-        .map(|days| days.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
     let hours = preferences::integer(&preferences::get(prefs, "work_end"))
         - preferences::integer(&preferences::get(prefs, "work_start"));
     let working = dates
         .iter()
-        .filter(|d| work_days.contains(&d.format("%A").to_string().to_lowercase().as_str()))
+        .filter(|d| preferences::work_day(prefs, **d))
         .count() as i64;
     let work_minutes = working * hours * 60;
     let flow_efficiency = if work_minutes == 0 {

@@ -85,6 +85,11 @@ export function ProjectBar(props: { store: Store; filter: TaskFilter; onFilter: 
     if (made) pick({ project_id: made });
   }
 
+  async function edit(id: string) {
+    await projectEditor(props.store, id);
+    if (f().project_id === id && !props.store.projects.has(id)) props.onFilter({ ...f(), project_id: "" });
+  }
+
   return (
     <div class="project-bar" role="toolbar" aria-label="Projects" ref={reorderTarget}>
       <button type="button" class="chip" aria-pressed={isAll()} onClick={() => pick({})}>All</button>
@@ -98,7 +103,7 @@ export function ProjectBar(props: { store: Store; filter: TaskFilter; onFilter: 
           aria-pressed={f().project_id === p.id}
           ref={(el) => taskTarget(el, { kind: "project", project_id: p.id })}
           onClick={() => pick({ project_id: p.id })}
-          onDblClick={() => projectEditor(props.store, p.id)}
+          onDblClick={() => edit(p.id)}
           {...draggable({ type: "project", project_id: p.id }, p.name)}
         >
           <span class="dot" />{p.name}<Show when={openCount(p)}><span class="count">{openCount(p)}</span></Show>
@@ -113,7 +118,7 @@ export function ProjectBar(props: { store: Store; filter: TaskFilter; onFilter: 
           <Show when={p().page_id}>{(pageId) => (
             <IconButton label="Open project page" onClick={() => props.openPage(pageId())}><FileText size={14} /></IconButton>
           )}</Show>
-          <IconButton label="Edit project" onClick={() => projectEditor(props.store, p().id)}><Pencil size={14} /></IconButton>
+          <IconButton label="Edit project" onClick={() => edit(p().id)}><Pencil size={14} /></IconButton>
         </span>
       )}</Show>
     </div>

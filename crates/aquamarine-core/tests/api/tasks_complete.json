@@ -22,6 +22,7 @@
     "page_id": null,
     "source_anchor": null,
     "created_by": null,
+    "repeat_from_completion": false,
     "completed_at": "2026-11-12T00:00:00.000Z",
     "paused_at": null,
     "position": 0,

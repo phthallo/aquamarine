@@ -1270,9 +1270,9 @@ export class Store extends EventTarget {
   }
 
   // What Autoplan would place in the days from `from` to `to`, saving
-  // nothing.
-  autoplanPreview(from?: string, to?: string) {
-    return this.api.autoplan(from, to, { preview: true });
+  // nothing. With `taskIds`, only those tasks are considered.
+  autoplanPreview(from?: string, to?: string, taskIds?: string[]) {
+    return this.api.autoplan(from, to, { preview: true, ...(taskIds && { task_ids: taskIds }) });
   }
 
   // Schedules unscheduled open tasks into the free time of the days from

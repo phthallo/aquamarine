@@ -58,6 +58,44 @@ describe("the Inbox and project addresses", () => {
     expect(project.querySelector('.project-bar .chip[aria-pressed="true"]')!.textContent).toContain("Work");
   });
 
+  it("shows every open task after the project it was filtered to is deleted", async () => {
+    const { store } = await storeWith({
+      projects: [{ id: "pr1", name: "Work", color: "blue", position: 0, archived_at: null }],
+      tasks: [
+        { id: "a", title: "Undated", status: "inbox", position: 1, tags: [] },
+        { id: "c", title: "Write report", status: "inbox", position: 2, project_id: "pr1", tags: [] }
+      ]
+    });
+    const el = show(screenFor(store, nav, "project/pr1"));
+    await wait();
+    el.querySelector<HTMLButtonElement>('[aria-label="Edit project"]')!.click();
+    await wait();
+    button(document.querySelector(".project-editor")!, "Delete").click();
+    await wait();
+    const dialogs = [...document.querySelectorAll('[role="alertdialog"], [role="dialog"]')];
+    button(dialogs[dialogs.length - 1], "Delete").click();
+    await wait(30);
+    expect(el.querySelector('.project-bar .chip[aria-pressed="true"]')!.textContent).toBe("All");
+    expect(cards(el)).toEqual(["Undated", "Write report"]);
+  });
+
+  it("plans only the tasks the filter shows", async () => {
+    const { store, server } = await storeWith({
+      projects: [{ id: "pr1", name: "Work", color: "blue", position: 0, archived_at: null }],
+      tasks: [
+        { id: "a", title: "Undated", status: "inbox", position: 1, tags: [] },
+        { id: "c", title: "Write report", status: "inbox", position: 2, project_id: "pr1", tags: [] }
+      ]
+    });
+    const el = show(screenFor(store, nav, "project/pr1"));
+    await wait();
+    button(el, "Autoplan").click();
+    await wait(30);
+    const sent = server.state.requests.find((r: { path: string }) => r.path === "/tasks/autoplan")!;
+    expect(sent.body).toMatchObject({ preview: true, task_ids: ["c"] });
+    button(document.querySelector(".autoplan-sheet")!, "Cancel").click();
+  });
+
   it("offers Undo after a task is checked off, which reopens it", async () => {
     const { store } = await storeWith({ tasks: [{ id: "a", title: "Undated", status: "inbox", position: 1, tags: [] }] });
     const el = show(screenFor(store, nav, "inbox"));

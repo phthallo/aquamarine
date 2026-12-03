@@ -22,6 +22,7 @@ stateDiagram-v2
 ### Starting
 
 - **The "Repeat" field** in the task editor has "Does not repeat", "Every day", "Every weekday", "Every week" and "Every month". It saves with the task like any field.
+- **"Count from completion".** A checkbox under "Repeat", shown once a rule is chosen. With it on, the next occurrence counts from the day the task was completed. A fixed schedule, the default, counts from the due date as below. The next occurrence keeps the setting.
 - **The title.** A phrase such as "every monday" or "daily" in a typed title sets the field ([title parsing](title-parsing.md)).
 - **Capture.** A captured line is read the same way ([inbox](inbox.md)).
 - **The API.** `recurrence` takes "daily", "weekdays", "weekly" or "monthly"; an empty value clears it. The AI and MCP clients cannot set it. Not confirmed for MCP.
@@ -44,7 +45,7 @@ Completing the task by any route (check button, task editor, Kanban "Done", Focu
 
 - takes the title, notes, project, priority, tags and repeat rule of the completed one;
 - takes the length the task had before a focus session resized it, or the length set by hand since ([focus sessions](../focus/focus-sessions.md));
-- is due on the next date, counted from the completed task's due date; if it has none, from the day it was scheduled; if neither, from today;
+- is due on the next date, counted from the day of completion when "Count from completion" is on, and otherwise from the completed task's due date; if it has none, from the day it was scheduled; if neither, from today;
 - keeps the clock time of the scheduled time, moved to the new date, if it was scheduled; otherwise stays unscheduled and goes to the inbox ([inbox](inbox.md));
 - does not take the location, category, page, linked records, subtasks, paused state or board column.
 
@@ -59,7 +60,7 @@ The new task reaches the device with the next sync ([records and sync](../founda
 | Task has a due date | Next date counts from it. | No effect. |
 | Task only scheduled | Next date counts from the scheduled day, and the new task gets that due date too. | No effect. |
 | Task has neither | Next date counts from today, and the new task gets a due date. | No effect. |
-| Completed late | The next date is still counted from the old due date, so it can be in the past. | No effect. |
+| Completed late | The next date is counted from the old due date, so it can be in the past. With "Count from completion" on, it is counted from the completion day. | No effect. |
 | Offline | The rule saves locally; the next occurrence appears after sync. | Same. |
 | Encrypted workspace | Same; tasks are not encrypted. | No effect. |
 | Member (not owner) | Same as owner. | No effect. |
@@ -120,7 +121,7 @@ The new task reaches the device with the next sync ([records and sync](../founda
 
 ## Open questions and verification
 
-- **Looks like a bug (medium): a late completion makes an occurrence that is already overdue.** The next date counts from the old due date, not from today, so a weekly task completed two weeks late is due a week ago. Product question: should it count from the completion day?
+- **Looks like a bug (low): a late completion makes an occurrence that is already overdue** unless "Count from completion" is on. The next date counts from the old due date, so a weekly task completed two weeks late is due a week ago.
 - **Looks like a bug (low): a monthly rule drifts to the 28th** after one short month.
 - **Looks like a bug (low): the second completion of a done repeating task makes a second occurrence.**
 - **Product question:** should a repeating task be marked in lists?

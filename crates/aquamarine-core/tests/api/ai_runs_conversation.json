@@ -68,6 +68,7 @@
             "page_id": null,
             "source_anchor": null,
             "created_by": null,
+            "repeat_from_completion": false,
             "category": null,
             "location": null,
             "position": 0,

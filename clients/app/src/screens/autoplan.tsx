@@ -10,7 +10,8 @@ import { attempt, note } from "../notify";
 const REASONS: Record<string, string> = {
   too_long: "longer than work hours",
   no_room: "no free gap that long",
-  hours_over: "work hours are over"
+  hours_over: "work hours are over",
+  no_work_days: "none of these days is a work day"
 };
 
 const nextDay = (date: string) => {
@@ -27,12 +28,12 @@ export function placementEnd(p: AutoplanPlacement) {
 }
 
 // Asks the server what Autoplan would place in the days from `from` to
-// `to`. Resolves null, after a note, when it failed or there is nothing to
-// show.
-export async function previewPlan(store: Store, from?: string, to?: string): Promise<Autoplan | null> {
+// `to`, of only `taskIds` when given. Resolves null, after a note, when it
+// failed or there is nothing to show.
+export async function previewPlan(store: Store, from?: string, to?: string, taskIds?: string[]): Promise<Autoplan | null> {
   let plan: Autoplan;
   try {
-    plan = await store.autoplanPreview(from, to);
+    plan = await store.autoplanPreview(from, to, taskIds);
   } catch (e) {
     note((e as Error)?.message || "Couldn't plan the day. Try again.", "error");
     return null;
@@ -91,9 +92,9 @@ export function LeftForLater(props: { unplaced: AutoplanUnplaced[] }) {
 
 // Autoplan from a screen without a calendar grid: previews the plan for
 // `from`..`to` (today when unset) as a list where each block can be
-// dropped, then saves the ones kept.
-export async function autoplanSheet(store: Store, from?: string, to?: string) {
-  const plan = await previewPlan(store, from, to);
+// dropped, then saves the ones kept. With `taskIds`, only those tasks.
+export async function autoplanSheet(store: Store, from?: string, to?: string, taskIds?: string[]) {
+  const plan = await previewPlan(store, from, to, taskIds);
   if (!plan) return;
   await new Promise<void>((resolve) => {
     const dispose = render(() => {
@@ -108,7 +109,7 @@ export async function autoplanSheet(store: Store, from?: string, to?: string) {
       const close = () => { queueMicrotask(dispose); resolve(); };
       // Nothing fits only because the work hours of the range are over.
       const over = !plan.placements.length && plan.unplaced.length > 0 && plan.unplaced.every((u) => u.reason === "hours_over");
-      const planNext = () => { close(); void autoplanSheet(store, nextDay(plan.to), nextDay(plan.to)); };
+      const planNext = () => { close(); void autoplanSheet(store, nextDay(plan.to), nextDay(plan.to), taskIds); };
       const add = async () => {
         setBusy(true);
         const ok = await applyPlan(store, plan.from, plan.to, kept());

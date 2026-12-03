@@ -315,7 +315,7 @@
           "scope": [
             "write:tasks"
           ],
-          "description": "Schedules unscheduled open tasks into the free time of the days `from` to `to` (default today; at most 31 days, past days skipped), each into the earliest day it fits. Answers `placements` (`id`, `title`, `scheduled_at`, `duration_minutes`), `planned` (their count) and `unplaced` (`id`, `title`, `duration_minutes`, `reason`: `too_long` when longer than the work hours, `no_room` when no free gap is long enough). With `preview: true` nothing is saved. With `ids`, only those tasks' placements are saved and returned. The whole plan is still worked out, which puts them where a preview of the same state showed them. With `placements` (`id` and `scheduled_at` pairs from a preview), only those tasks are planned. Each keeps its time while that time is still free (on today, up to one 5-minute step before the current start) and is planned again otherwise. `moved` counts the ones planned again. `past` is true when every day asked for is before today, and nothing is planned or listed. Today's plan starts at the current time rounded up to 5 minutes. `date` is accepted in place of `from`."
+          "description": "Schedules unscheduled open tasks into the free time of the work days `from` to `to` (default today; at most 31 days, past days and days outside the workspace's work days skipped), each into the earliest day it fits, on or before its due date when there is room there (an overdue task takes the first free time). Answers `placements` (`id`, `title`, `scheduled_at`, `duration_minutes`), `planned` (their count) and `unplaced` (`id`, `title`, `duration_minutes`, `reason`: `too_long` when longer than the work hours, `no_room` when no free gap is long enough, `hours_over` when the work hours of every day are over, `no_work_days` when no day asked for is a work day). With `task_ids`, only those tasks are considered. With `preview: true` nothing is saved. With `ids`, only those tasks' placements are saved and returned. The whole plan is still worked out, which puts them where a preview of the same state showed them. With `placements` (`id` and `scheduled_at` pairs from a preview), only those tasks are planned. Each keeps its time while that time is still free (on today, up to one 5-minute step before the current start) and is planned again otherwise. `moved` counts the ones planned again. `past` is true when every day asked for is before today, and nothing is planned or listed. Today's plan starts at the current time rounded up to 5 minutes. `date` is accepted in place of `from`."
         },
         {
           "verbs": [
@@ -335,7 +335,7 @@
           "scope": [
             "write:tasks"
           ],
-          "description": "Creates a task. Fields include `title`, `notes`, `project_id`, `parent_id`, `page_id`, `priority`, `duration_minutes`, `due_on`, `scheduled_at`, `recurrence`, `board_column`, `location`, `tags` and `record_refs` (up to 20 `<extension>/<record id>` links)."
+          "description": "Creates a task. Fields include `title`, `notes`, `project_id`, `parent_id`, `page_id`, `priority`, `duration_minutes`, `due_on`, `scheduled_at`, `recurrence`, `repeat_from_completion` (the next occurrence counts from the day the task is completed instead of its due date), `board_column`, `location`, `tags` and `record_refs` (up to 20 `<extension>/<record id>` links)."
         },
         {
           "verbs": [

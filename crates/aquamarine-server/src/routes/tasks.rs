@@ -58,7 +58,7 @@ pub(crate) const REF_LIMIT: usize = 20;
 pub(crate) const COLUMNS: &str = "id, project_id, parent_id, page_id, title, notes, status, priority, \
     duration_minutes, due_on, scheduled_at, recurrence, position, board_column, completed_at, \
     paused_at, created_at, updated_at, location, category, duration_before_focus, record_refs, \
-    source_anchor, created_by";
+    source_anchor, created_by, repeat_from_completion";
 
 /// The workspace a request writes in, with what the task model reads from it.
 pub(crate) struct Ws {
@@ -98,6 +98,9 @@ pub(crate) struct Fields {
     pub(crate) due_on: Option<NaiveDate>,
     pub(crate) scheduled_at: Option<NaiveDateTime>,
     pub(crate) recurrence: Option<String>,
+    /// The next occurrence counts from the day the task was completed
+    /// rather than from its due date.
+    pub(crate) repeat_from_completion: bool,
     pub(crate) position: i64,
     pub(crate) board_column: Option<i64>,
     pub(crate) completed_at: Option<NaiveDateTime>,
@@ -128,6 +131,7 @@ impl Default for Fields {
             due_on: None,
             scheduled_at: None,
             recurrence: None,
+            repeat_from_completion: false,
             position: 0,
             board_column: Some(0),
             completed_at: None,
@@ -175,6 +179,7 @@ impl Stored {
                 due_on: row.try_get("due_on")?,
                 scheduled_at: row.try_get("scheduled_at")?,
                 recurrence: row.try_get("recurrence")?,
+                repeat_from_completion: row.try_get("repeat_from_completion")?,
                 position: row.try_get::<i32, _>("position")?.into(),
                 board_column: int("board_column")?,
                 completed_at: row.try_get("completed_at")?,
@@ -230,6 +235,7 @@ impl Stored {
             due_on: f.due_on.map(|d| d.to_string()),
             scheduled_at: at(f.scheduled_at),
             recurrence: f.recurrence.clone(),
+            repeat_from_completion: f.repeat_from_completion,
             board_column: f.board_column.unwrap_or(0),
             location: f.location.clone(),
             category: f.category.clone(),
@@ -414,6 +420,9 @@ impl Stored {
                 None
             };
         }
+        if let Some(v) = params.scalar("repeat_from_completion") {
+            f.repeat_from_completion = params::boolean(v).unwrap_or(false);
+        }
         if let Some(v) = params.scalar("board_column") {
             f.board_column = params::integer(v);
         }
@@ -542,8 +551,8 @@ pub(crate) async fn insert(
         "INSERT INTO tasks (account_id, project_id, parent_id, page_id, title, notes, status, priority, \
          duration_minutes, due_on, scheduled_at, recurrence, position, board_column, completed_at, \
          paused_at, location, category, duration_before_focus, record_refs, source_anchor, \
-         created_by, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $23) \
+         created_by, repeat_from_completion, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $24) \
          RETURNING {COLUMNS}"
     ))
     .bind(ws.account_id)
@@ -568,6 +577,7 @@ pub(crate) async fn insert(
     .bind(&f.record_refs)
     .bind(&f.source_anchor)
     .bind(&f.created_by)
+    .bind(f.repeat_from_completion)
     .bind(now)
     .fetch_one(&mut *conn)
     .await?;
@@ -664,7 +674,7 @@ pub(crate) async fn save(
          status = $7, priority = $8, duration_minutes = $9, due_on = $10, scheduled_at = $11, \
          recurrence = $12, position = $13, board_column = $14, completed_at = $15, paused_at = $16, \
          location = $17, category = $18, duration_before_focus = $19, record_refs = $20, \
-         source_anchor = $21, updated_at = $22 \
+         source_anchor = $21, updated_at = $22, repeat_from_completion = $23 \
          WHERE id = $1 RETURNING {COLUMNS}"
     ))
     .bind(task.id)
@@ -689,6 +699,7 @@ pub(crate) async fn save(
     .bind(&f.record_refs)
     .bind(&f.source_anchor)
     .bind(time::now())
+    .bind(f.repeat_from_completion)
     .fetch_one(&mut *conn)
     .await?;
     Ok(Stored::from(&row)?)
@@ -749,10 +760,13 @@ async fn spawn_next_occurrence(
     task: &Stored,
 ) -> Result<(), ApiError> {
     let f = &task.f;
-    let base = f
-        .due_on
-        .or(f.scheduled_at.map(|at| time::date_in(at, ws.zone)))
-        .unwrap_or_else(|| time::today(ws.zone));
+    let base = if f.repeat_from_completion {
+        time::today(ws.zone)
+    } else {
+        f.due_on
+            .or(f.scheduled_at.map(|at| time::date_in(at, ws.zone)))
+            .unwrap_or_else(|| time::today(ws.zone))
+    };
     let Some(next) = next_occurrence_date(f.recurrence.as_deref(), base) else {
         return Ok(());
     };
@@ -777,6 +791,7 @@ async fn spawn_next_occurrence(
         priority: f.priority,
         duration_minutes: planned,
         recurrence: f.recurrence.clone(),
+        repeat_from_completion: f.repeat_from_completion,
         due_on: Some(next),
         scheduled_at,
         ..Fields::default()
@@ -1191,8 +1206,9 @@ async fn reorder(
 }
 
 /// `POST /tasks/autoplan`: schedules unscheduled open tasks into the free
-/// time of the days from `from` to `to` (`date` is the older single-day
-/// form) and answers what it placed and what it could not. With `preview`
+/// time of the work days from `from` to `to` (`date` is the older
+/// single-day form) and answers what it placed and what it could not. With
+/// `task_ids` only those tasks are candidates. With `preview`
 /// nothing is written. With `ids` only those tasks' placements are kept;
 /// the rest of the plan is still worked out, so the kept ones land where a
 /// preview of the same state showed them. With `placements` (id and
@@ -1248,7 +1264,22 @@ async fn autoplan(
     let last = from + Days::new(MAX_DAYS - 1);
     let to = to.clamp(from, last);
     let mut tx = state.pool.begin().await?;
-    let mut proposal = plan(&mut tx, &ws, &ctx.account.preferences, from, to, &fixed).await?;
+    let only: Option<Vec<Uuid>> = params.has("task_ids").then(|| {
+        id_list(params.get("task_ids"))
+            .iter()
+            .filter_map(|id| Uuid::parse_str(id).ok())
+            .collect()
+    });
+    let mut proposal = plan(
+        &mut tx,
+        &ws,
+        &ctx.account.preferences,
+        from,
+        to,
+        only.as_deref(),
+        &fixed,
+    )
+    .await?;
     if let Some(keep) = &keep {
         proposal.placed.retain(|(task, _)| keep.contains(&task.id));
     }
@@ -1332,6 +1363,8 @@ enum Unplaced {
     NoRoom,
     /// The work hours of every day in the range are already over.
     HoursOver,
+    /// No day in the range is a work day.
+    NoWorkDays,
 }
 
 impl Unplaced {
@@ -1340,6 +1373,7 @@ impl Unplaced {
             Unplaced::TooLong => "too_long",
             Unplaced::NoRoom => "no_room",
             Unplaced::HoursOver => "hours_over",
+            Unplaced::NoWorkDays => "no_work_days",
         }
     }
 }
@@ -1355,8 +1389,9 @@ struct Proposal {
 }
 
 /// `Planner#plan!` without the writes: highest priority first, nearest due
-/// date first, undated last; each task takes the earliest day it fits,
-/// days already past skipped. With `fixed` times, only those tasks are
+/// date first, undated last; each task takes the earliest work day it fits,
+/// on or before its due date when there is room, days already past skipped. With `only`, the
+/// other tasks are left out. With `fixed` times, only those tasks are
 /// planned: each keeps its time while it is free, the rest are placed after.
 async fn plan(
     conn: &mut PgConnection,
@@ -1364,6 +1399,7 @@ async fn plan(
     preferences: &Value,
     from: NaiveDate,
     to: NaiveDate,
+    only: Option<&[Uuid]>,
     fixed: &[(Uuid, NaiveDateTime)],
 ) -> Result<Proposal, ApiError> {
     let today = time::today(ws.zone);
@@ -1373,12 +1409,14 @@ async fn plan(
         let busy = Busy::load(conn, ws, first, to).await?;
         let mut date = first;
         while date <= to {
-            days.push(open_day(ws, preferences, &busy, date, today));
+            if preferences::work_day(preferences, date) {
+                days.push(open_day(ws, preferences, &busy, date, today));
+            }
             date = date + Days::new(1);
         }
     }
     let mut proposal = Proposal {
-        past: days.is_empty(),
+        past: first > to,
         placed: vec![],
         unplaced: vec![],
         moved: vec![],
@@ -1396,6 +1434,9 @@ async fn plan(
     .fetch_all(&mut *conn)
     .await?;
     let mut tasks = rows(&candidates)?;
+    if let Some(only) = only {
+        tasks.retain(|task| only.contains(&task.id));
+    }
     if !fixed.is_empty() {
         let wanted = |task: &Stored| fixed.iter().find(|(id, _)| *id == task.id).map(|f| f.1);
         tasks.retain(|task| wanted(task).is_some());
@@ -1437,11 +1478,17 @@ fn pin(days: &mut [OpenDay], at: NaiveDateTime, minutes: TimeDelta) -> bool {
 }
 
 /// Takes the first free gap of `minutes` across `days` and marks it busy.
+/// Days run earliest first, so a task due in the range lands on or before
+/// its due date whenever there is room, and an overdue one comes first.
 fn place(days: &mut [OpenDay], minutes: TimeDelta) -> Result<NaiveDateTime, Unplaced> {
+    if days.is_empty() {
+        return Err(Unplaced::NoWorkDays);
+    }
     let found = days
-        .iter_mut()
-        .find_map(|d| free_slot(d.cursor, d.end, &d.busy, minutes).map(|slot| (d, slot)));
-    let Some((day, slot)) = found else {
+        .iter()
+        .enumerate()
+        .find_map(|(i, d)| free_slot(d.cursor, d.end, &d.busy, minutes).map(|slot| (i, slot)));
+    let Some((index, slot)) = found else {
         let fits = days.iter().any(|d| d.window >= minutes);
         return Err(if !fits {
             Unplaced::TooLong
@@ -1451,6 +1498,7 @@ fn place(days: &mut [OpenDay], minutes: TimeDelta) -> Result<NaiveDateTime, Unpl
             Unplaced::NoRoom
         });
     };
+    let day = &mut days[index];
     day.busy.push((slot, slot + minutes));
     day.cursor = slot + minutes + GAP;
     Ok(slot)

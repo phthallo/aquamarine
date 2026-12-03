@@ -25,6 +25,8 @@ export interface Task {
   scheduled_at?: string | null;
   duration_minutes?: number | null;
   recurrence?: string | null;
+  // The next occurrence counts from the completion day, not the due date.
+  repeat_from_completion?: boolean;
   completed_at?: string | null;
   paused_at?: string | null;
   created_at?: string;
