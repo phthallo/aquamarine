@@ -32,6 +32,7 @@
     "takedown_reason": null,
     "expires_at": "2026-12-12T00:00:00.000Z",
     "domain_id": null,
-    "password": true
+    "password": true,
+    "use_custom_css": false
   }
 }

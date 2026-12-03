@@ -148,6 +148,7 @@ pub(super) fn tools() -> Vec<Tool> {
         "expires_at": { "type": "string", "description": "ISO 8601 time; an empty string clears it" },
         "slug": { "type": "string", "description": "Lowercase a-z, 0-9 and dashes, 3 to 80 characters; the old address redirects here" },
         "domain_id": { "type": "string", "description": "A verified custom domain's id; an empty string is the main address" },
+        "use_custom_css": { "type": "boolean", "description": "Whether the public page uses the publisher's custom CSS; off for a new publication" },
     });
     let mut publish_fields = json!({ "id": id, "confirm": { "type": "boolean" } });
     if let (Some(fields), Value::Object(extra)) =
@@ -489,6 +490,7 @@ pub(super) async fn change_publication(
             "expires_at",
             "slug",
             "domain_id",
+            "use_custom_css",
         ]
     } else {
         &["confirm_takedown"]

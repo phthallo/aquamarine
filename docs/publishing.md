@@ -23,7 +23,8 @@ pages and conflict copies cannot be published.
 - Archiving a folder or section moves its children up a level
   (`Page#archive!`), so it never hides a page.
 - Look settings (theme, accent, font, density, `theme_tokens`,
-  `custom_css`) are per workspace in `accounts.preferences`, not per user.
+  `custom_css`) belong to each member, in `memberships.preferences`. A
+  publication copies the publishing member's look.
 - Markdown is rendered only in the client (`clients/app/src/markdown.ts`).
   Rails has no Markdown renderer.
 - Pages have no author column. Users have only `name` and `timezone`.
@@ -46,7 +47,8 @@ pages and conflict copies cannot be published.
 | `author_user_id`, `author_name` | name copied at first publish, user id nullified if the user is destroyed |
 | `title`, `body` | the snapshot, Markdown, frontmatter kept, comments stripped at publish |
 | `link_targets` | jsonb `{ "Title or alias": page_id }` resolved at publish, so renames don't break links |
-| `look` | jsonb theme snapshot: `ThemeSnapshot` shape from `theme.ts` |
+| `look` | jsonb theme snapshot: `ThemeSnapshot` shape from `theme.ts`; `css` is empty unless `use_custom_css` is on |
+| `use_custom_css` | false by default; whether the page carries the publishing member's custom CSS |
 | `display` | jsonb toggles, see Toggles |
 | `edited_at` | the source page's `updated_at` when the snapshot was taken |
 | `published_at` | the time of the latest publish |
@@ -160,13 +162,17 @@ header. A dot on it means unpublished changes. It opens a popover with:
    "Expired" or "Taken down", plus the URL with a copy button.
 2. Link: domain select (default host and verified domains), slug field
    with live availability.
-3. Show: the toggles above.
+3. Show: the toggles above, and a "Use my custom CSS" checkbox when the
+   member has custom CSS. Changing it on a live page adds the member's
+   current custom CSS or removes it without a republish; the rest of the
+   look stays as published.
 4. Access: password (set / change / remove) and expiry (none, 1 day,
    7 days, 30 days, custom date).
 5. Check: the pre-publish list (below).
 6. Actions: Publish / Republish, Unpublish.
 
-Republishing keeps the slug, domain, toggles, password and expiry. It
+Republishing keeps the slug, domain, toggles, `use_custom_css`, password
+and expiry. It
 replaces `title`, `body`, `link_targets`, `look`, `edited_at` and
 `published_at`. The credited author is always the member who first
 published the page and is never changed by a republish.
@@ -342,7 +348,7 @@ automatically.
 | Backlink count | only live published backlinks |
 | Frontmatter (may hold private data) | hidden by default; Properties toggle shows it, and the check lists the keys |
 | Obsidian `%%comments%%`, HTML comments | stripped at publish everywhere except fenced code that opens a block (start of body or after a blank line). Inline code is not trusted: its comments are stripped and its links rewritten, since a regex can't match CommonMark's inline rules and a mismatch would send private text raw. A body with a `<pre>`, `<script>`, `<style>`, `<textarea>`, `<?` or `<!` HTML block keeps no code at all. |
-| Custom CSS | loaded on the published page and its password screen (the author's look, at the user's request; the page content is not sent until unlocked); `</style>` can't break out since it is set as `textContent`; HTML is already sanitized by `markdown.ts` |
+| Custom CSS | only when the publication's `use_custom_css` is on; then loaded on the published page and its password screen (the author's look, at the user's request; the page content is not sent until unlocked); `</style>` can't break out since it is set as `textContent`; HTML is already sanitized by `markdown.ts` |
 | Custom CSS hides the badge | allowed; the badge is a toggle anyway |
 | Slug taken / reserved / bad characters | inline error under the field, with a suggested free slug |
 | Slug changed | `301` from the old one |

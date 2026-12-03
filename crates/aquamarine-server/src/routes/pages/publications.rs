@@ -83,7 +83,7 @@ const COLUMNS: &str = "p.id, p.account_id, p.page_id, p.slug, p.author_user_id, 
                        p.title, p.body, p.link_targets, p.linked_page_ids, p.look, p.display, \
                        p.edited_at, p.published_at, p.password_digest, p.password_version, \
                        p.expires_at, p.taken_down_at, p.takedown_reason, p.created_at, \
-                       p.updated_at, p.domain_id, d.host";
+                       p.updated_at, p.domain_id, p.use_custom_css, d.host";
 const FROM: &str = "FROM publications p LEFT JOIN publishing_domains d ON d.id = p.domain_id";
 
 fn display_defaults() -> Map<String, Value> {
@@ -118,6 +118,8 @@ pub(crate) struct Stored {
     created_at: NaiveDateTime,
     updated_at: NaiveDateTime,
     domain_id: Option<Uuid>,
+    /// Whether `look` carries the publisher's custom CSS.
+    use_custom_css: bool,
     host: Option<String>,
 }
 
@@ -146,6 +148,7 @@ impl Stored {
             created_at: row.try_get("created_at")?,
             updated_at: row.try_get("updated_at")?,
             domain_id: row.try_get("domain_id")?,
+            use_custom_css: row.try_get("use_custom_css")?,
             host: row.try_get("host")?,
         })
     }
@@ -187,6 +190,7 @@ impl Publication {
                 created_at: now,
                 updated_at: now,
                 domain_id: None,
+                use_custom_css: false,
                 host: None,
             },
             saved: None,
@@ -255,6 +259,7 @@ impl Publication {
             "expires_at": at(row.expires_at),
             "domain_id": row.domain_id.map(|id| id.to_string()),
             "password": self.protected(),
+            "use_custom_css": row.use_custom_css,
         })
     }
 
@@ -345,16 +350,16 @@ impl Publication {
             "INSERT INTO publications (account_id, page_id, slug, author_user_id, author_name, \
              title, body, link_targets, linked_page_ids, look, display, edited_at, published_at, \
              password_digest, password_version, expires_at, taken_down_at, takedown_reason, \
-             created_at, updated_at, domain_id, id) \
+             created_at, updated_at, domain_id, use_custom_css, id) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, \
-             $18, $19, $20, $21, $22)"
+             $18, $19, $20, $21, $22, $23)"
         } else {
             "UPDATE publications SET account_id = $1, page_id = $2, slug = $3, \
              author_user_id = $4, author_name = $5, title = $6, body = $7, link_targets = $8, \
              linked_page_ids = $9, look = $10, display = $11, edited_at = $12, \
              published_at = $13, password_digest = $14, password_version = $15, \
              expires_at = $16, taken_down_at = $17, takedown_reason = $18, created_at = $19, \
-             updated_at = $20, domain_id = $21 WHERE id = $22"
+             updated_at = $20, domain_id = $21, use_custom_css = $22 WHERE id = $23"
         };
         let row = &self.row;
         sqlx::query(sql)
@@ -379,6 +384,7 @@ impl Publication {
             .bind(row.created_at)
             .bind(row.updated_at)
             .bind(row.domain_id)
+            .bind(row.use_custom_css)
             .bind(row.id)
             .execute(&mut *conn)
             .await?;
@@ -592,10 +598,31 @@ impl Publication {
         self.row.look = json!({
             "look": look,
             "tokens": preferences::get(preferences, "theme_tokens"),
-            "css": params::to_s(&preferences::get(preferences, "custom_css")),
+            "css": self.custom_css(preferences),
         });
         self.row.edited_at = page.updated_at;
         self.row.published_at = time::now();
+    }
+
+    /// The CSS the look carries: the publisher's custom CSS when
+    /// `use_custom_css` is on, otherwise none.
+    fn custom_css(&self, preferences: &Value) -> String {
+        if self.row.use_custom_css {
+            params::to_s(&preferences::get(preferences, "custom_css"))
+        } else {
+            String::new()
+        }
+    }
+
+    /// `use_custom_css` when it is sent. Whether it changed.
+    fn assign_custom_css(&mut self, params: &Params) -> bool {
+        let Some(value) = params.scalar("use_custom_css") else {
+            return false;
+        };
+        let wanted = boolean(value) == Some(true);
+        let changed = wanted != self.row.use_custom_css;
+        self.row.use_custom_css = wanted;
+        changed
     }
 }
 
@@ -1334,6 +1361,7 @@ pub(crate) async fn publish(
     let mut publication = existing
         .unwrap_or_else(|| Publication::new(by.account_id, page.id, by.user_id, by.user_name));
     Publication::check_publishable(page)?;
+    publication.assign_custom_css(params);
     publication.take_snapshot(page, snapshot, by.preferences);
     let mut display = display_defaults();
     if let Value::Object(old) = &publication.row.display {
@@ -1366,7 +1394,8 @@ pub(crate) async fn publish(
 }
 
 /// `PATCH /pages/:page_id/publication` (`update_settings!`): settings only;
-/// the snapshot stays as it is.
+/// the snapshot stays as it is, except the CSS when `use_custom_css`
+/// changes.
 async fn update(
     ctx: PublicationCtx,
     State(state): State<AppState>,
@@ -1374,10 +1403,18 @@ async fn update(
     params: Params,
 ) -> Result<Response, ApiError> {
     let mut tx = state.pool.begin().await?;
-    let draft = set_page(&mut tx, &Publisher::of(&ctx), &id, &params, false).await?;
+    let by = Publisher::of(&ctx);
+    let draft = set_page(&mut tx, &by, &id, &params, false).await?;
     let mut publication = of_page(&mut tx, draft.page.id)
         .await?
         .ok_or_else(ApiError::not_found)?;
+    // Only the CSS changes; the rest of the look waits for a republish.
+    if publication.assign_custom_css(&params) {
+        let css = publication.custom_css(by.preferences);
+        if let Value::Object(look) = &mut publication.row.look {
+            look.insert("css".into(), json!(css));
+        }
+    }
     let mut display = match &publication.row.display {
         Value::Object(old) => old.clone(),
         _ => Map::new(),
