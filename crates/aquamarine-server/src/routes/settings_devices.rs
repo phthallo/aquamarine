@@ -11,6 +11,7 @@ use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::routing::{delete, get};
 use axum::{Json, Router};
+use chrono::NaiveDateTime;
 use chrono_tz::Tz;
 use serde_json::Value;
 use sqlx::Row;
@@ -146,6 +147,38 @@ async fn index(
     Ok(Json(sessions))
 }
 
+/// The kind and extension of a token made by `parent`: an extension token
+/// makes only extension tokens, and a token made for an extension makes
+/// only tokens for that extension.
+fn inherit(
+    parent_kind: &str,
+    parent_extension: Option<&str>,
+    kind: &'static str,
+    extension_id: Option<String>,
+) -> Result<(&'static str, Option<String>), ApiError> {
+    let kind = if parent_kind == "extension" {
+        "extension"
+    } else {
+        kind
+    };
+    let Some(parent_extension) = parent_extension else {
+        return Ok((kind, extension_id));
+    };
+    match extension_id {
+        Some(requested) if requested != parent_extension => Err(ApiError::forbidden(format!(
+            "this token cannot grant access to {requested}'s records"
+        ))),
+        _ => Ok((kind, Some(parent_extension.to_string()))),
+    }
+}
+
+fn earlier(a: Option<NaiveDateTime>, b: Option<NaiveDateTime>) -> Option<NaiveDateTime> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
 /// `Array(params[:scopes]).map(&:to_s)`.
 fn scope_list(value: &Value) -> Vec<String> {
     match value {
@@ -183,16 +216,16 @@ async fn create(
             missing.join(" ")
         )));
     }
-    let kind = if params.text("kind") == "extension" {
+    let requested_kind = if params.text("kind") == "extension" {
         "extension"
     } else {
         "device"
     };
-    let extension_id = params
+    let requested_extension = params
         .get("extension_id")
         .filter(|v| params::present(v))
         .and_then(params::string);
-    if let Some(extension_id) = &extension_id
+    if let Some(extension_id) = &requested_extension
         && !(session.allows("read:extensions") && session.allows("write:extensions"))
         && session.extension_id() != Some(extension_id.as_str())
     {
@@ -200,6 +233,13 @@ async fn create(
             "this token cannot grant access to {extension_id}'s records"
         )));
     }
+    let (kind, extension_id) = inherit(
+        session.kind(),
+        session.extension_id(),
+        requested_kind,
+        requested_extension,
+    )?;
+    let expires_at = session.expires_at();
     let account = match scopes {
         None => session.account_id(),
         Some(_) => Some(ctx.account.id),
@@ -231,8 +271,8 @@ async fn create(
     let now = time::now();
     let row = sqlx::query(&format!(
         "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, scopes, \
-         extension_id, account_id, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10) RETURNING {COLUMNS}"
+         extension_id, account_id, expires_at, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11) RETURNING {COLUMNS}"
     ))
     .bind(session.identity_id)
     .bind(crate::auth::token_digest(&token))
@@ -243,6 +283,7 @@ async fn create(
     .bind(&scopes)
     .bind(&extension_id)
     .bind(account)
+    .bind(expires_at)
     .bind(now)
     .fetch_one(&state.pool)
     .await?;
@@ -268,7 +309,10 @@ async fn create_key_token(
     params: &Params,
     scopes: Option<Vec<String>>,
 ) -> Result<Session, ApiError> {
-    if !ctx.session.full() {
+    if !ctx.session.full()
+        || ctx.session.kind() == "extension"
+        || ctx.session.extension_id().is_some()
+    {
         return Err(ApiError::forbidden(
             "only the app's own sessions can make a token that carries keys",
         ));
@@ -409,7 +453,7 @@ async fn create_key_token(
     .bind(&secret_digest)
     .bind(&public_key)
     .bind(&encrypted_private_key)
-    .bind(expires_at)
+    .bind(earlier(expires_at, ctx.session.expires_at()))
     .bind(&certificate)
     .bind(signer_id)
     .bind(now)
@@ -503,4 +547,42 @@ async fn destroy(
         .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_child_token_keeps_its_parents_kind_and_extension() {
+        let ext = Some("com.example.ext");
+        let cases = [
+            ("extension", ext, "device", None, ("extension", ext)),
+            ("extension", ext, "device", ext, ("extension", ext)),
+            ("device", ext, "device", None, ("device", ext)),
+            ("device", None, "extension", ext, ("extension", ext)),
+            ("browser", None, "device", None, ("device", None)),
+        ];
+        for (parent_kind, parent_ext, kind, requested, (want_kind, want_ext)) in cases {
+            let (got_kind, got_ext) =
+                inherit(parent_kind, parent_ext, kind, requested.map(str::to_string)).unwrap();
+            assert_eq!((got_kind, got_ext.as_deref()), (want_kind, want_ext));
+        }
+        let other = Some("com.example.other".to_string());
+        let other = inherit("extension", ext, "extension", other);
+        assert_eq!(other.unwrap_err().status(), StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn a_child_token_ends_no_later_than_its_parent() {
+        let at = |day| {
+            chrono::NaiveDate::from_ymd_opt(2026, 12, day)
+                .unwrap()
+                .and_hms_opt(0, 0, 0)
+                .unwrap()
+        };
+        assert_eq!(earlier(Some(at(20)), Some(at(10))), Some(at(10)));
+        assert_eq!(earlier(Some(at(20)), None), Some(at(20)));
+        assert_eq!(earlier(None, Some(at(10))), Some(at(10)));
+    }
 }
