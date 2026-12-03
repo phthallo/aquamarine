@@ -59,7 +59,7 @@ body.site:has(> .home) svg.logo { display: inline-block; }
   .home-bar-primary:hover { background: color-mix(in oklab, var(--accent) 88%, black); }
 }
 
-/* The dusk band: dusk.js draws the gradient and digit field into its canvas. */
+/* The dusk band: dusk.js draws the gradient, grain and stars into its canvas. */
 .home-band { position: relative; overflow: hidden; border-radius: 16px; }
 .home-dusk { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .home-band > :not(.home-dusk) { position: relative; }
@@ -216,7 +216,7 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 /* Chapters */
 .home-ch { padding: clamp(72px, 9vw, 112px) 0; border-top: 1px solid var(--line); }
 /* The page is warm paper in every theme, with Night text and Night primary
-   buttons; dusk.js draws a faint digit field on each section. Only the copies
+   buttons; dusk.js draws faint grain on each section. Only the copies
    of the app, inside the dusk windows, follow the theme picker, so they get
    the theme's tokens back. */
 body.site:has(> .home) {
