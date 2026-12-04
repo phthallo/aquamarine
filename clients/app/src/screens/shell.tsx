@@ -518,9 +518,9 @@ export function Shell(props: { store: Store }) {
   return (
     <div class="app" classList={{ "drawer-open": drawer() }} style={{ "--sidebar": `${sidebar.width()}px` }}>
       <header class="mobile-bar">
-        <button class="tool" onClick={() => setDrawer(true)} aria-label="Open sidebar" aria-expanded={drawer() ? "true" : "false"}><Menu size={18} /></button>
+        <IconButton size="touch" label="Open sidebar" onClick={() => setDrawer(true)} aria-expanded={drawer() ? "true" : "false"}><Menu size={18} /></IconButton>
         {ws.switcher}
-        <button class="tool" onClick={() => setPaletteOpen(true)} aria-label="Search and commands"><Search size={18} /></button>
+        <IconButton size="touch" label="Search and commands" onClick={() => setPaletteOpen(true)}><Search size={18} /></IconButton>
       </header>
       <div class="drawer-scrim" onClick={() => setDrawer(false)} aria-hidden="true" />
       <aside class="side" ref={bridgeTaskDrag}>
@@ -532,9 +532,9 @@ export function Shell(props: { store: Store }) {
             <Show when={store().me?.invitations?.length}><span class="invite-dot" role="img" aria-label="Pending invitation" /></Show>
             <span class="caret">▾</span>
           </button>
-          <button class="tool" onClick={() => setPaletteOpen(true)} title={`Search and commands (${keyLabel(paletteKeys())})`} aria-label="Search and commands" {...draggable({ type: "route", route: "search" }, "Search")}><Search size={16} /></button>
+          <IconButton label="Search and commands" onClick={() => setPaletteOpen(true)} title={`Search and commands (${keyLabel(paletteKeys())})`} {...draggable({ type: "route", route: "search" }, "Search")}><Search size={16} /></IconButton>
           <Popover open={notifOpen()} onOpenChange={setNotifOpen} placement="bottom-start">
-            <PopoverTrigger as="button" class="tool" title="Notifications" aria-label="Notifications">
+            <PopoverTrigger as={IconButton} label="Notifications">
               <Bell size={16} />
               <Show when={store().unreadCount}><span class="dot">{store().unreadCount}</span></Show>
             </PopoverTrigger>
@@ -542,7 +542,7 @@ export function Shell(props: { store: Store }) {
               <Notifications store={s} nav={popNav} />
             </PopoverContent>
           </Popover>
-          <button class="tool" onClick={toggleTray} title={`Capture (${keyLabel(captureKeys())})`} aria-label="Capture" aria-pressed={chatOpen() ? "true" : "false"}><MessageCircle size={16} /></button>
+          <IconButton label="Capture" onClick={toggleTray} title={`Capture (${keyLabel(captureKeys())})`} pressed={chatOpen()}><MessageCircle size={16} /></IconButton>
         </div>
         <SidebarNav store={s} items={navItems()} route={route()} go={nav.go} openTab={openLink} />
         <div class="tree-head">

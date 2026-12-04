@@ -180,16 +180,16 @@ export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "
     <div ref={box} class={`app-preview ${props.class ?? ""}`} style={{ height: `${size().height * scale()}px` }} aria-hidden="true" inert>
       <div class="app app-preview-frame" style={{ width: `${size().width}px`, height: `${size().height}px`, transform: `scale(${scale()})`, "--sidebar": "250px" }}>
         <header class="mobile-bar">
-          <span class="tool"><Rows3 size={18} /></span>
+          <IconButton size="touch" label="Open sidebar"><Rows3 size={18} /></IconButton>
           <span class="workspace" classList={{ hl: props.highlight === "workspace" }}><Logo size={18} /><span class="name">{props.day.workspace}</span></span>
-          <span class="tool"><Search size={18} /></span>
+          <IconButton size="touch" label="Search and commands"><Search size={18} /></IconButton>
         </header>
         <aside class="side">
           <div class="head">
             <span class="workspace" classList={{ hl: props.highlight === "workspace" }}><Logo size={18} /><span class="name">{props.day.workspace || "Workspace"}</span><span class="caret">▾</span></span>
-            <span class="tool"><Search size={16} /></span>
-            <span class="tool"><Bell size={16} /></span>
-            <span class="tool"><MessageCircle size={16} /></span>
+            <IconButton label="Search and commands"><Search size={16} /></IconButton>
+            <IconButton label="Notifications"><Bell size={16} /></IconButton>
+            <IconButton label="Capture"><MessageCircle size={16} /></IconButton>
           </div>
           <SidebarNav store={store} items={items} route="today" go={() => {}} openTab={() => {}} />
           <div class="tree-head" classList={{ hl: props.highlight === "notes" }}>
