@@ -465,7 +465,7 @@ export function Shell(props: { store: Store }) {
       { label: "Notifications", kind: "Go", glyph: Bell, run: () => setNotifOpen(true) },
       { label: "Capture", kind: "Do", glyph: MessageCircle, keys: captureKeys(), aliases: ["journal", "log my day", "quick add"], run: openTray },
       { label: "New task", kind: "Do", glyph: SquareCheck, aliases: ["add task"], run: () => nav.newTask() },
-      { label: "New page", kind: "Do", glyph: Plus, aliases: ["new note", "new file"], run: () => nav.newPage() },
+      { label: "New note", kind: "Do", glyph: Plus, aliases: ["new page", "new file"], run: () => nav.newPage() },
       { label: "New project", kind: "Do", glyph: Folder, run: () => projectEditor(s).then((id) => id && nav.open("tasks/list", { filter: { project_id: id } })) },
       { label: "New folder", kind: "Do", glyph: FolderPlus, run: () => tree?.create("folder") },
       { label: "New section", kind: "Do", glyph: Rows3, run: () => tree?.create("section") },
@@ -490,7 +490,7 @@ export function Shell(props: { store: Store }) {
       { label: "Sign out", kind: "Do", glyph: LogOut, aliases: ["log out"], run: () => confirmSignOut(s) },
       ...(hostFor(s)?.views() || []).map((v) => go(v.name, VIEW_ICONS[v.icon] || Puzzle, viewRoute(v.extensionId, v.id))),
       ...(hostFor(s)?.commands() || []).map((c) => ({ label: `${c.extensionName}: ${c.name}`, kind: "Extension", glyph: Puzzle, run: () => attempt(() => hostFor(s)!.runCommand(c.extensionId, c.id)) })),
-      ...(s.pageList as Page[]).map((p) => ({ label: p.title, kind: "Page", glyph: p.icon || FileText, run: () => nav.page(p.id) })),
+      ...(s.pageList as Page[]).map((p) => ({ label: p.title, kind: "Note", glyph: p.icon || FileText, run: () => nav.page(p.id) })),
       ...st.projectList.map((p: Project) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => nav.open("tasks/list", { filter: { project_id: p.id } }) })),
       ...(s.routineList as Routine[]).map((r) => ({ label: r.name, kind: "Routine", glyph: r.icon || Repeat, run: () => nav.routine(r.id) })),
       ...(s.openTasks as Task[]).map((t) => ({ label: t.title, kind: "Task", glyph: "○", run: () => taskSheet(s, t.id) }))

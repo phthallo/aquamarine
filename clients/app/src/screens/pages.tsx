@@ -63,8 +63,8 @@ export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" |
         <h1>Notes</h1>
         <OverflowMenu actions={[
           { label: "Today's note", icon: NotebookPen, title: "Open today's daily note", run: () => props.nav.daily() },
-          { label: "New page", icon: Plus, primary: true, run: () => props.nav.newPage(), options: [
-            { label: "New page", icon: FilePlus, run: () => props.nav.newPage() },
+          { label: "New note", icon: Plus, primary: true, run: () => props.nav.newPage(), options: [
+            { label: "New note", icon: FilePlus, run: () => props.nav.newPage() },
             { label: "New folder", icon: FolderPlus, run: () => tree?.create("folder") },
             { label: "New section", icon: Rows3, run: () => tree?.create("section") }
           ] }

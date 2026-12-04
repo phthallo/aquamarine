@@ -207,7 +207,7 @@ export function PageTree(props: TreeProps) {
       <ContextMenuContent>
         <Show when={noteRow()} fallback={
           <>
-            <ContextMenuItem onSelect={() => newPage(p.page)}><FilePlus size={14} />New page</ContextMenuItem>
+            <ContextMenuItem onSelect={() => newPage(p.page)}><FilePlus size={14} />New note</ContextMenuItem>
             <ContextMenuItem onSelect={() => create("folder", p.page)}><FolderPlus size={14} />New folder</ContextMenuItem>
           </>
         }>

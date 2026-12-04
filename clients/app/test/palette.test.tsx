@@ -85,7 +85,7 @@ describe("command palette", () => {
     fireEvent.keyDown(document, { key: "k", altKey: true });
     await wait();
     fireEvent.input(palette()!.querySelector("input")!, { target: { value: "grdpl" } });
-    expect(rows()[0]).toBe("Garden plansPage");
+    expect(rows()[0]).toBe("Garden plansNote");
     expect(rows().at(-1)).toContain("Search everything for “grdpl”");
     (palette()!.querySelectorAll("li")[rows().length - 1] as HTMLElement).click();
     await wait();
