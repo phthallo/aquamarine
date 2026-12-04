@@ -242,6 +242,16 @@ describe("sync", () => {
     expect(store.pages.get("p1").body).toContain("[[Other]]");
   });
 
+  it("drops a kept page body on refresh when the page changed elsewhere", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    await store.loadPage("p1");
+    Object.assign(server.state.pages.find((p) => p.id === "p1"), { body: "theirs", updated_at: "2026-11-03T12:00:00Z" });
+    await store.refresh();
+    expect(store.pages.get("p1").body).toBeUndefined();
+    expect((await store.loadPage("p1")).body).toBe("theirs");
+  });
+
   it("loads every note when the server answers them a page at a time", async () => {
     const notes = Array.from({ length: 450 }, (_, i) => ({ id: `n${i}`, kind: "page", title: `Note ${i}`, updated_at: "2026-11-01T10:00:00Z" }));
     const folder = { id: "f1", kind: "folder", title: "Folder", updated_at: "2026-11-01T10:00:00Z" };

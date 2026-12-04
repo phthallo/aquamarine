@@ -650,9 +650,11 @@ export class Store extends EventTarget {
       this.replaceRecords(this.projects, projects);
       // Bodies come from the page endpoint; the list leaves them out, and
       // gives an encrypted title as null until loadEncryptedBodies opens it.
+      // A body kept from before the page changed elsewhere is stale.
       this.replaceRecords(this.pages, pages.map((p) => {
         const known = this.knownPage(p.id);
-        return { ...known, ...p, ...(p.title == null ? { title: known?.title ?? "" } : {}) };
+        const body = known?.updated_at === p.updated_at ? {} : { body: undefined };
+        return { ...known, ...p, ...body, ...(p.title == null ? { title: known?.title ?? "" } : {}) };
       }));
       this.replaceRecords(this.routines, routines);
       this.replaceRecords(this.focusSessions, focusSessions);
