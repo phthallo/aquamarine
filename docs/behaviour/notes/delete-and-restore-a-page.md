@@ -2,66 +2,73 @@
 
 ## Summary
 
-"Delete" on a note, folder or section moves it to the trash: it is archived, not erased. Archived pages leave the page tree and show in the "Archived" section of the Pages screen, each with a "Restore" button. Restoring puts the page back in the tree. This document owns archived state, the Archived list and restore, and the take-down confirmation for a published note.
+"Archive" on a note, or "Delete" on a folder or section, moves it to the trash: it is archived, not erased. Archived pages leave the page tree and show in the "Archived" section of the Notes screen, each with a "Restore" button and a "Delete" button. Restoring puts the page back in the tree. "Delete" there erases the page for good, after a confirmation. This document owns archived state, the Archived list, restore, deleting for good, and the take-down confirmation for a published note.
 
 ## The simple case
 
-The user right clicks the note "Old plan" and chooses "Delete". The row leaves the tree at once. A status note says the page is in the trash. In the Pages screen, "Old plan" now shows under "Archived". They click "Restore"; the note returns to the tree.
+The user right clicks the note "Old plan" and chooses "Archive". The row leaves the tree at once. A status note reads "Archived Old plan" with an "Undo" button. On the Notes screen, "Old plan" shows under "Archived". They click "Restore"; the note returns to the tree.
 
 ## The interaction, event by event
 
 ```mermaid
 stateDiagram-v2
     [*] --> Active
-    Active --> Confirming: Delete on a published note
+    Active --> Confirming: Archive on a published note
     Confirming --> Active: Cancel, Escape, click outside
     Confirming --> Archived: confirm
-    Active --> Archived: Delete on an unpublished page
+    Active --> Archived: Archive on an unpublished page
     Archived --> Active: Restore
-    Archived --> Active: server refuses the delete (reverts)
+    Archived --> Active: server refuses the archive (reverts)
+    Archived --> Erasing: Delete in the Archived list
+    Erasing --> Archived: Cancel, Escape, click outside
+    Erasing --> [*]: server erases the page
 ```
 
 ### Starting
 
-- **Delete** is in the context menu of notes, folders and sections. It is also in the page editor's actions, where the open note is deleted. The palette has a command for the open note.
-- **Restore** is a button on each row of the "Archived" section of the Pages screen.
-- **Published notes.** Deleting a note that is published first asks to take its public page down. The confirmation focuses its action button and has Cancel ([actions and input](../foundations/actions-and-input.md#starting)). Escape and clicking outside mean Cancel. Exact wording: Not confirmed.
+- **Archive** is the last item of a note row's context menu, where it is labelled "Archive". On a folder or section the same item is labelled "Delete". The page editor's "Note options" area has no archive button; the palette has "Archive page" (also found by "delete" or "trash") while a note is open.
+- **Restore** is a button on each row of the "Archived" section of the Notes screen, a "Restore" button in the toolbar of an archived note that is open, and "Restore page" in the palette.
+- **Delete for good** is the "Delete" button on each archived row, and the trash button (titled "Delete for good") in the toolbar of an archived note that is open. It asks "Delete <title> for good?" with the buttons "Delete" and Cancel. Only archived pages can be erased; the server refuses an active page with "Archive the page first".
+- **Published notes.** Archiving a note that is published first asks "Archive “<title>” and unpublish it?" and says that its public address stops working, that links to it from published notes turn grey, and that restoring it from Archived puts it back online. The buttons are "Archive and unpublish" and Cancel ([actions and input](../foundations/actions-and-input.md#starting)). Escape and clicking outside mean Cancel.
 
 ### Ending at once
 
-Cancel, Escape or a click outside in the confirmation leaves the page active and sends nothing. Restoring a page that is already active, or deleting an already archived page, does nothing.
+Cancel, Escape or a click outside in either confirmation leaves the page as it was and sends nothing. Restoring a page that is already active, or archiving an already archived page, does nothing.
 
 ### Becoming extended
 
-There is no waiting state. The page is archived on this device at once and the write is queued ([records and sync](../foundations/records-and-sync.md)).
+There is no waiting state for an archive. The page is archived on this device at once and the write is queued ([records and sync](../foundations/records-and-sync.md)). Deleting for good is not queued: it waits for the server's answer.
 
 ### While extended
 
-While the write waits, the page stays archived on this device. The change feed does not bring it back ([records and sync](../foundations/records-and-sync.md#while-extended)).
+While the archive write waits, the page stays archived on this device. The change feed does not bring it back ([records and sync](../foundations/records-and-sync.md#while-extended)). While a delete for good is in flight, the row stays in the list.
 
 ### Finishing
 
-**Delete.** The row leaves the tree and moves to the Archived list. Archiving a note, from the page tree or from the page's own menu, shows "Archived <title>" with an "Undo" button for 8 seconds; "Undo" restores the page, the same as "Restore" in the Archived list, but does not publish it again if archiving took it down. Deleting a folder or section shows a note with no "Undo". When the page is a folder or section, the pages it held are lifted one level up: they go to the container's parent, or the top level. A note that holds notes keeps them; they stay under it in the archive. A page whose parent was archived shows at the top level.
+**Archive.** The row leaves the tree and moves to the Archived list. Archiving a note, from the page tree or the palette, shows "Archived <title>" with an "Undo" button for 8 seconds; "Undo" restores the page, the same as "Restore" in the Archived list, but does not publish it again if archiving took it down. Archiving from the palette while the note is open also leaves the note's screen for the Notes screen. Deleting a folder or section shows "Deleted <title>. Its contents moved up a level." with no "Undo". When the page is a folder or section, the pages it held are lifted one level up: they go to the container's parent, or the top level. A note that holds notes keeps them; they stay under it in the archive. A page whose parent was archived shows at the top level.
 
-**The server refuses.** If the note was published from another device since this device last read it, the delete is refused with "Not moved to trash: this page was published from another device." and the page returns to the tree. Other refusals show the server's message the same way.
+**Delete for good.** After the confirmation the app asks the server to erase the page. When the server accepts, the row leaves the Archived list at once, and from an open archived note the app goes to the Notes screen. Notes under the page move to the top level, tasks that pointed at it keep their text and lose the link, and links to the page become missing. There is no Undo. If the server cannot be reached or refuses, an error note shows and the row stays.
+
+**The server refuses.** If the note was published from another device since this device last read it, the archive is refused with "Not archived: this page was published from another device." and the page returns to the tree. Other refusals show the server's message the same way.
 
 **Restore.** The page returns to the tree in its old place if the parent is still active, otherwise at the top level. Its title, text, tags and favorite are as they were. A folder's former contents are not moved back.
 
-**Open tabs.** A note that is archived while open stays open and can be edited; a tab opened by route shows it. Archived notes are not listed by search by default. Not confirmed.
+**Open tabs.** A note archived from the palette while open leaves its screen for the Notes screen. An archived note opened by route shows its text with the "Restore" and "Delete" buttons and can still be edited. Search leaves archived notes out unless the "Archived" filter is on ([search](../search/search.md)).
 
-> Technical note: the delete is `page.archive`. Restore is `page.restore`. Folders and sections run the lifting in the model when archived.
+> Technical note: the archive is the queued write `page.archive`. Restore is `page.restore`. Folders and sections run the lifting on the server when archived. Delete for good is `DELETE /pages/:id`, sent at once and never queued.
 
 ## Modifiers
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Delete a note | Archived. Notes under it stay with it. | No effect. |
+| Archive a note | Archived. Notes under it stay with it. | No effect. |
 | Delete a folder or section | Archived. Its pages move up a level. | No effect. |
-| Delete a published note | A confirmation first. | The take-down is confirmed with the delete. |
-| Delete from the editor | The open note is archived and the screen stays. Not confirmed. | No effect. |
-| Encrypted workspace, note locked | Works: no key is needed. | No effect. |
+| Archive a published note | A confirmation first. | The take-down is confirmed with the archive. |
+| Archive from the palette | The open note is archived and the app goes to the Notes screen. | No effect. |
+| Delete for good | Only on an archived page, after a confirmation. | Sent at once; needs the server. |
+| Encrypted workspace, note locked | Archive, restore and delete for good work: no key is needed. | No effect. |
 | Ctrl, Cmd, Shift or Alt | No effect. | No effect. |
-| Sidebar or Pages screen tree | Same. | No effect. |
+| Sidebar or Notes screen tree | Same. | No effect. |
 | Narrow window | Same. | No effect. |
 | Web app | Same. | No effect. |
 | Member | Same as owner. | No effect. |
@@ -73,13 +80,13 @@ While the write waits, the page stays archived on this device. The change feed d
 | Escape | Cancels the confirmation. | Not applicable. |
 | Click outside | Cancels the confirmation. | Not applicable. |
 | Navigate away | The confirmation closes. | The queued delete continues. |
-| Switch workspace | The confirmation closes. | The queued delete is lost, and the page is active again after the next full fetch ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
-| Window hidden or closed | The confirmation is gone. | The delete is kept on this device and sent next time. |
-| Server unreachable | No effect. | The page leaves the tree and the delete waits. |
-| Signed out | The confirmation is gone. | The queued delete is lost. |
+| Switch workspace | The confirmation closes. | The queued archive stays in this workspace's outbox and is sent when the user returns to it ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
+| Window hidden or closed | The confirmation is gone. | The archive is kept on this device and sent next time. |
+| Server unreachable | No effect. | The page leaves the tree and the archive waits. Delete for good fails with an error note and the row stays. |
+| Signed out | The confirmation is gone. | A queued archive is kept and sent when the same person signs in to the same workspace. |
 | Key unavailable | No effect. | No effect: no key is needed. |
 | Changed elsewhere | The page leaves or enters the tree within 30 seconds. | This device's archived state is kept until the write is answered. |
-| Deleted elsewhere | The row leaves the tree. | The write is refused (not found) and the page disappears. |
+| Deleted elsewhere | The row leaves the tree and the Archived list. | The write is refused (not found) and the page disappears. |
 | Input changes | No effect. | No effect. |
 
 ## Interactions with other systems
@@ -92,11 +99,11 @@ While the write waits, the page stays archived on this device. The change feed d
 
 **Other devices and members.** They see the change within 30 seconds.
 
-**History and undo.** The Archived list restores any archived page. Archiving a note also offers "Undo" for 8 seconds; a folder or section has none. There is no way to erase a page for good from the app. Not confirmed whether archived pages are ever erased.
+**History and undo.** The Archived list restores any archived page. Archiving a note also offers "Undo" for 8 seconds; a folder or section has none. Deleting for good has no undo. Archived pages are never erased on their own. Not confirmed: whether the server's delete fires a webhook.
 
 **Containers.** This document owns the lifting rule above for folders and sections.
 
-**Archived and locked state.** This document owns archived state. Archived pages are not in the tree, links to them resolve after active pages ([links and backlinks](links-and-backlinks.md)), and they count against the 200 notes the server sends ([page tree](page-tree.md#open-questions-and-verification)).
+**Archived and locked state.** This document owns archived state. Archived pages are not in the tree, links to them resolve after active pages ([links and backlinks](links-and-backlinks.md)), and the app loads them with the other notes, all of them, in pages of 200.
 
 **Workspace folder.** The note's file is removed from the workspace folder after the next sync and returns on restore ([workspace folder](../workspace-folder/workspace-folder.md)).
 
@@ -113,16 +120,12 @@ While the write waits, the page stays archived on this device. The change feed d
 ## Edge cases
 
 - **Deleting a folder** does not delete its notes. They go up a level.
-- **Deleting a note that is the only open tab** leaves the tab open on the note.
 - **Restoring a note whose parent folder was deleted** puts it at the top level.
-- **Archived pages beyond the first 200 notes** may not show in the Archived list.
 - **The daily note** is found by title among active pages, so archiving today's daily note means the next open makes a new one ([daily note](daily-note.md)).
 
 ## Open questions and verification
 
-- **Looks like a bug: no way to erase a page.** The Archived list has no "Delete forever". Product call.
-- **Looks like a bug: the 200 note cap hides archived pages.** `app/controllers/api/v1/pages_controller.rb:12-14`.
-- The confirmation wording, whether archived pages are searchable, and the webhook names are not confirmed.
-- Kept tests: `clients/app/test/pages.test.tsx` "keeps sections at the top level and moves a folder's pages up when it is archived". Server `test/models/page_test.rb`: "archiving a folder moves what it held up a level"; "archive hides from active and restore brings it back". The take-down test `clients/app/test/store.test.js` "keeps a page out of the trash when it was published from another device before the trash flushed" is listed in [records and sync](../foundations/records-and-sync.md).
+- Not confirmed: whether the server's delete for good and archive fire webhooks.
+- Kept tests: `clients/app/test/pages.test.tsx` "keeps sections at the top level and moves a folder's pages up when it is archived". `clients/app/test/search_filters.test.ts` covers the "Archived" filter ("archived keeps archived notes", "no filter leaves out archived notes"). The take-down test `clients/app/test/store.test.js` "keeps a page out of the trash when it was published from another device before the trash flushed" is listed in [records and sync](../foundations/records-and-sync.md). Server: `crates/aquamarine-contract/tests/cases/pages.rs` case `favorite_archive_restore` (erasing an archived page, a linked task keeping its text).
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

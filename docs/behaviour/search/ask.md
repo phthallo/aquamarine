@@ -2,11 +2,11 @@
 
 ## Summary
 
-Ask answers a question from the user's notes. On the Search screen the user types a question and presses the Ask button, or Enter when the text has no results; the server picks the most relevant pages, sends their text to Anthropic with the workspace's own key, and the answer appears with the pages it came from. Ask is off by default and set up in [ask key](../settings/ask-key.md). It is separate from the AI bar ([ai bar](../ai/ai-bar.md)).
+Ask answers a question from the user's notes. On the Search screen the user types a question and presses the Ask button, or Enter when the text has no results; the server picks the notes whose text matches the question, sends their text to Anthropic with the workspace's own key, and the answer appears with the notes it came from. Ask is off by default and set up in [ask key](../settings/ask-key.md). It is separate from the AI bar ([ai bar](../ai/ai-bar.md)).
 
 ## The simple case
 
-The owner has turned Ask on and saved a key. The user types "what did we decide about pricing?" in Search and presses the Ask button. The button shows "Asking". After a few seconds a formatted answer appears, with a "From" list of the pages it used.
+The owner has turned Ask on and saved a key. The user types "what did we decide about pricing?" in Search and presses the Ask button. The button shows "Asking". After a few seconds a formatted answer appears, with a "Sources" list of the notes it used.
 
 ## The interaction, event by event
 
@@ -16,14 +16,14 @@ stateDiagram-v2
     Box --> Asking: Ask button, or Enter with no results
     Asking --> Answer: server answers
     Asking --> NotSetUp: server refuses with 403
-    Asking --> Failed: error or unreachable
-    Answer --> Box: new text
-    NotSetUp --> Box: new text
+    Asking --> Failed: error, nothing matched, or unreachable
+    Answer --> Box: new text or filter
+    NotSetUp --> NotSetUp: stays until the screen is rebuilt
 ```
 
 ### Starting
 
-Pressing the Ask button with text asks. Pressing Enter asks only when the text has no results; otherwise Enter opens the first result ([search](search.md)). If Enter is pressed while results are loading, it acts when they arrive. Ask needs the server: offline the button is labelled "Asking needs the server" and nothing is sent. Not confirmed how Enter behaves offline.
+Pressing the Ask button with text asks. The button is disabled when the box is empty, while a question is in flight and while the device is offline, where its tooltip reads "Asking needs the server". Pressing Enter asks only when the text has no results; otherwise Enter opens the first result ([search](search.md)). If Enter is pressed while results are loading, it acts when they arrive. Offline, Enter with no results asks nothing.
 
 ### Ending at once
 
@@ -31,26 +31,28 @@ An empty box does nothing.
 
 ### Becoming extended
 
-While the server works the screen shows "Asking". Typing again is allowed. Not confirmed whether it cancels the question.
+While the server works the button shows "Asking". Typing again is allowed and does not cancel the question; the answer shows when it arrives, even for text that has changed since.
 
 ### While extended
 
-The server chooses at most 8 pages, ranked by full-text match to the question, and falls back to the most recently changed pages when none match. Each page is cut to 6000 characters. In an encrypted workspace sealed pages arrive blank, because the request carries no key ring. Legacy plaintext titles still go ([privacy model](../../privacy-model.md)).
+The server chooses at most 8 active notes whose title and text together contain every non-trivial word of the question (English full-text search with word stemming), best match first. Archived notes, folders and sections are not used. Each note is cut to 6000 characters. If no note matches, nothing is sent to the model. A sealed note's text is not readable on the server, so in an encrypted workspace it adds nothing ([privacy model](../../privacy-model.md)). The model is told to use only the notes given and to name them in square brackets.
 
 ### Finishing
 
-The answer shows as formatted text above the search results, which stay visible under it. It is markdown, cleaned of unsafe HTML before display. Under "From" the pages used are listed; clicking one opens it as in [search](search.md).
+The answer shows as formatted text above the search results, which stay visible under it. It is Markdown, shown without remote images. Under "Sources" the notes used are listed; clicking one opens it as in [search](search.md). Any change to the text or filters clears the answer.
 
-When the account has not turned Ask on or has no key, the server answers 403 and the screen says "Ask is not set up for this workspace. Add a model key under Settings, Ask." A person can ask at most 20 questions a minute; past that the server answers 429 and the screen shows "Too many questions. Try again in a minute." Other errors show the server's message in place of the answer. The question and answer are not kept; leaving the screen loses them.
+When nothing in the notes matched, the server answers 422 "Nothing in your notes matched." and the screen shows that message in place of an answer. The server's note list is not shown.
+
+When the workspace has not turned Ask on or has no key, the server answers 403 and the screen says "Answers in search need a key. Add one under Settings, Models and tools." with a link; the Ask button is hidden from then on, until the screen is rebuilt. A person can ask at most 20 questions a minute; past that the server answers 429 and the screen shows "Too many questions. Try again in a minute." Other failures show the server's message in place of the answer: "The model key was rejected. Check it in Settings > Models and tools.", "The model declined to answer that.", "Could not reach the model. Try again in a moment." or "The model returned an error (<status>)." The server retries a failed call to the model twice before giving up. The question and answer are not kept; leaving the screen loses them.
 
 ## Modifiers
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
 | Ask on, key saved | Asks. | No effect. |
-| Ask off or no key | "Ask is not set up..." message. | No effect. |
+| Ask off or no key | "Answers in search need a key..." message. | No effect. |
 | Token with `read:notes` | May ask. Without it, refused. | No effect. |
-| Encrypted workspace | Sealed pages arrive blank. | No effect. |
+| Encrypted workspace | Sealed notes add nothing. | No effect. |
 | Narrow window | Same. | No effect. |
 | Web app | Same. | No effect. |
 
@@ -58,15 +60,15 @@ When the account has not turned Ask on or has no key, the server answers 403 and
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | Not confirmed. | Not confirmed. |
+| Escape | No handler. | No handler. |
 | Click outside | No effect. | No effect. |
 | Navigate away | Screen closes; answer lost. | The request may finish on the server; the answer is not shown. |
 | Switch workspace | Rebuilt. | Same. |
 | Window hidden or closed | No effect. | The answer is lost on close. |
 | Server unreachable | Cannot ask. | An error shows. |
 | Signed out | Returns to sign-in. | Same. |
-| Key unavailable | Sealed pages are blank in the context. | Same. |
-| Changed elsewhere | Pages are read when asked. | Same. |
+| Key unavailable | Sealed notes add nothing to the context. | Same. |
+| Changed elsewhere | Notes are read when asked. | Same. |
 | Deleted elsewhere | No effect. | Same. |
 | Input changes | No effect. | No effect. |
 
@@ -74,7 +76,7 @@ When the account has not turned Ask on or has no key, the server answers 403 and
 
 **Permissions.** Owner sets the key; any member may ask once on.
 
-**Encryption.** Sealed pages do not reach the model.
+**Encryption.** Sealed notes do not reach the model.
 
 **Offline and sync.** Needs the server.
 
@@ -84,7 +86,7 @@ When the account has not turned Ask on or has no key, the server answers 403 and
 
 **Containers.** Current workspace only.
 
-**Archived and locked state.** Locked pages count as blank.
+**Archived and locked state.** Archived notes are not used. Locked notes add nothing.
 
 **Workspace folder.** No interaction.
 
@@ -96,16 +98,17 @@ When the account has not turned Ask on or has no key, the server answers 403 and
 
 **Notifications and webhooks.** No interaction.
 
-**Preferences.** Ask on or off and the key ([ask key](../settings/ask-key.md)).
+**Preferences.** Ask on or off, the model and the key ([ask key](../settings/ask-key.md)).
 
 ## Edge cases
 
-- Ask sends page text to Anthropic whenever it is on.
-- A question matching no page still gets an answer built from the most recent pages.
+- Ask sends note text to Anthropic whenever it is on.
+- A long question can match nothing because one of its words is in no note, even when other words match. Wording that differs from the note's ("cost" for "pricing") does not match. The user then sees the 422 message, not an answer.
+- Several questions in a row each spend the key; the limit is 20 a minute per person.
 
 ## Open questions and verification
 
-- Not confirmed: offline Enter, typing during Asking, Escape.
-- Kept tests: `test/integration/api_test.rb` "ask answers from the pages once a model key is set"; `test/integration/api_settings_data_test.rb` "ask settings save the key without ever returning it" (owned by ask key). `NoteQuery` tests in `test/models/note_query_test.rb` "does nothing without a key" (name from the test purge). No kept client test covers the Ask screen.
+- Not confirmed: what a sealed note contributes to the notes the server picks.
+- Kept tests: `clients/app/test/search.test.tsx` "asks on Enter when nothing matches, and keeps the results under an answer from the Ask button". Server, `crates/aquamarine-contract/tests/cases/ai.rs`: `ai/ask-refusals` (including the 403 "ask not set up" and the 422 when nothing matches). The settings rows are owned by [ask key](../settings/ask-key.md).
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

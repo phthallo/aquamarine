@@ -2,7 +2,7 @@
 
 ## Summary
 
-The browser extension has to be connected to an Aquamarine server before it can capture anything. The connection is made on the extension's options page: the user enters the server address, allows the browser to reach it, and signs in with GitHub or pastes a device token. Once connected, the same page holds "Open settings", which opens the workspace's settings in the web app, and "Sign out". Preferences are not edited in the extension.
+The browser extension has to be connected to an Aquamarine server before it can capture anything. The connection is made on the extension's options page: the user enters the server address, allows the browser to reach it, and signs in with GitHub or pastes a device token. Once connected, the same page holds "Open settings", which opens the workspace's settings in the web app, and "Sign out". Preferences are not edited in the extension: the options page has no preference fields, only a link to the app's settings.
 
 The extension signs in on its own; it does not borrow the app's session ([sign-in](../start/sign-in.md)). Email codes are not offered in the extension. What the extension does after connecting is described in [capture from the browser](capture-from-the-browser.md).
 
@@ -10,7 +10,7 @@ The options page opens inside the browser's extension settings, not in a tab of 
 
 ## The simple case
 
-The user installs the extension, clicks its toolbar button and presses "Set up". The options page opens. They type `https://notes.example.org` in "Server" and press Enter or move away. The browser asks for permission to reach that address, and they allow it. The page shows "Sign in with GitHub". They press it; the page shows an 8-character code and the button "Copy code and open GitHub". They press that, confirm the code on GitHub, and return. The page now reads "Signed in as <name>". The toolbar badge shows the inbox count.
+The user installs the extension, clicks its toolbar button and presses "Set up". The options page opens. They type `https://notes.example.org` in "Server" and press Enter or move away. The browser asks for permission to reach that address, and they allow it. The page shows "Sign in with GitHub". They press it; the page shows an 8-character code and the button "Copy code and open GitHub". They press that, confirm the code on GitHub, and return. The page reads "Signed in as <name>". The toolbar badge shows the inbox count.
 
 ## The interaction, event by event
 
@@ -34,7 +34,7 @@ The user reaches the page from the popup's "Set up" button, or from the browser'
 
 - **Server**, an address field. Change it and leave the field (or press Enter) to save.
 - **Sign in with GitHub**, shown after a server is saved, unless the server does not offer GitHub.
-- **Use a device token instead**, a collapsed section with a "Device token" field (hidden characters), the hint "Make one in Aquamarine under Settings > Devices." and a "Connect" button.
+- **Use a device token instead**, a collapsed section with a "Device token" field (hidden characters), the hint "Make one in Aquamarine under Settings, Account." and a "Connect" button.
 - After connecting: **Workspace** (only when the person has two or more), **Open settings** and **Sign out**.
 
 Nothing is stored until the user acts. The server address is kept in the browser's extension storage on this device only.
@@ -42,14 +42,15 @@ Nothing is stored until the user acts. The server address is kept in the browser
 ### Ending at once
 
 - Leaving "Server" empty or unchanged saves nothing.
+- An address that is not `https://` is refused with "Use the server's https:// address; plain http works only for localhost." Plain http is accepted only for `localhost`, `127.0.0.1` and `[::1]`; unlike the app, the extension does not accept other private network addresses.
 - Pressing "Connect" with an empty token field does nothing.
 - Closing the page at any point before sign-in finishes leaves the extension not connected. A server address already saved stays saved.
 
 ### Becoming extended
 
-**Server.** Saving a new server address first asks the browser for permission to reach it (the extension holds only optional access to web addresses). If the user refuses, the status reads "Allow access to the server to continue" and nothing else happens. Then the extension asks the server who it is. If the address does not belong to an Aquamarine server, the page reads "That address is not an Aquamarine server." and stays on this step. If the server answers, the extension shows the sign-in choices; when the server does not offer GitHub sign-in, only the device token section is offered and it opens by itself.
+**Server.** The address is trimmed and trailing slashes are dropped. Saving an address that differs from the stored one clears the stored token, workspace and profile at once, so the old token is never sent to the new server. The extension then asks the server who it is. If the server answers, the extension shows the sign-in choices; when the server does not offer GitHub sign-in, only the device token section is offered and it opens by itself.
 
-If that first question fails before the permission is granted, the page cannot tell, so it still offers GitHub. Choosing it then fails with the server's error.
+The extension holds only optional access to web addresses, and the browser's permission prompt for the server appears when the user presses "Sign in with GitHub" or "Connect", not when the address is saved. If the user refuses, the status reads "Allow access to the server to continue" and nothing else happens. Because the first question to the server can fail before the permission is granted, a failure is not shown: the page still offers GitHub, and choosing it fails with the server's error, such as "That address is not an Aquamarine server."
 
 **GitHub.** Pressing "Sign in with GitHub" asks the server to start a device sign-in named "Browser extension". The page shows the code and "Copy code and open GitHub", and "Waiting for GitHub". Pressing the button copies the code and opens GitHub's code page in a new tab.
 
@@ -61,17 +62,17 @@ If that first question fails before the permission is granted, the page cannot t
 
 ### Finishing
 
-**Signing in.** When GitHub approves, the server returns a device token and the person's workspaces. The extension stores the token and the first workspace's id, then asks the server for the person's profile.
+**Signing in.** When GitHub approves, the server returns a token limited to the scopes `read:workspace`, `read:tasks`, `write:tasks`, `read:calendar` and `read:routines`, and valid in one workspace: the one the page asked for, or the person's oldest. The extension stores the token, then asks the server for the person's profile and stores that workspace's id.
 
 - If the profile is complete, the page reads "Signed in as <name>", the extension starts its background refresh, and the toolbar badge fills in.
 - If the person has no profile yet, the page reads "Finish setting up your profile at <server> first." and the extension is not usable until they have done that in the app ([profile and onboarding](../start/profile-and-onboarding.md)).
-- If the person has two or more workspaces, a "Workspace" selector appears; changing it applies from the next request.
+- If the person has two or more workspaces, a "Workspace" selector appears. After a device token sign-in, changing it applies from the next request. After a GitHub sign-in, the token works in one workspace only, so changing the selector signs out and starts a new GitHub sign-in for the chosen workspace.
 
-**Device token.** The user pastes a token made in the app under Settings, Devices, and presses "Connect". The extension uses it as it is; the token is checked by the profile request. A wrong token shows "Token rejected. Check Settings > Devices". The token field is cleared after a successful connection.
+**Device token.** The user pastes a token made in the app under Settings, Account, and presses "Connect". The extension uses it as it is; the token is checked by the profile request. A wrong token shows "Token rejected". The token field is filled with the stored token whenever the page opens and is not cleared after connecting.
 
 **Settings.** "Open settings" opens the workspace's settings in the web app in a new tab ([preferences](../settings/preferences.md)). The page itself and the popup use the workspace's theme, accent, font and density, read when the page opens.
 
-**Signing out.** "Sign out" tells the server to end this device's session (an error from the server is ignored), then clears the token, the workspace, the stored profile and the change cursor from this device. The page returns to the sign-in choices; the server address stays. The next captures show "Not connected".
+**Signing out.** "Sign out" tells the server to end this device's session (an error from the server is ignored), then clears the token, the workspace and the stored profile from this device. The page returns to the sign-in choices; the server address stays. The next captures show "Not connected". Captures still waiting for the server are not cleared; they go out after the person signs in again to the same server and workspace ([capture from the browser](capture-from-the-browser.md)).
 
 ## Modifiers
 
@@ -82,7 +83,7 @@ If that first question fails before the permission is granted, the page cannot t
 | Email code | Not offered in the extension. Use a device token made in the app. | Not applicable. |
 | Server without GitHub sign-in | Only the device token section, opened. | No effect. |
 | One workspace | No "Workspace" selector. | No effect. |
-| Two or more workspaces | "Workspace" selector, first workspace chosen. | Changing it applies to the next request only. |
+| Two or more workspaces | "Workspace" selector, first workspace chosen. | Device token: applies to the next request only. GitHub sign-in: starts a new sign-in for that workspace. |
 | Chrome or Firefox | Same. The options page appears in the browser's extension details. | No effect. |
 
 ## Cancel and interrupt
@@ -98,7 +99,7 @@ If that first question fails before the permission is granted, the page cannot t
 | Signed out | Already signed out. | Cannot happen while signing in. After connecting, "Sign out" ends it. |
 | Key unavailable | Cannot happen. The extension holds no encryption key. | Cannot happen. |
 | Changed elsewhere | The theme, accent, font and density are read when the page opens; a change made in the app shows after reopening. | The page does not refresh. |
-| Deleted elsewhere | If the token was revoked in the app, the profile request fails with "Token rejected. Check Settings > Devices". | The next request fails the same way. |
+| Deleted elsewhere | If the token was revoked in the app, the profile request fails with "Token rejected" on this page, or "The server rejected the token. Make a new one under Settings, Account." in the popup. | The next request fails the same way. |
 | Input changes | Not applicable. | Not applicable. |
 
 A rejected token (401) does not sign the extension out by itself. The stored token stays until the user signs out or signs in again.
@@ -111,7 +112,7 @@ A rejected token (401) does not sign the extension out by itself. The stored tok
 
 **Offline and sync.** None. The server address, token, workspace and profile are kept on this device in the browser's storage. Sign-in needs the server to be reachable. See [records and sync](../foundations/records-and-sync.md) for what the app does instead.
 
-**Other devices and members.** The sign-in creates a device session shown in the app under Settings, Devices, where it can be revoked.
+**Other devices and members.** A device token sign-in uses a session made in the app. A GitHub sign-in creates an "extension" session; the Devices group on the Account tab lists only device and browser sessions, so the extension's does not appear there and cannot be revoked from the app (bug-triage #77).
 
 **History and undo.** Not applicable.
 
@@ -129,13 +130,13 @@ A rejected token (401) does not sign the extension out by itself. The stored tok
 
 **Notifications and webhooks.** None sent by sign-in.
 
-**Preferences.** The workspace's "Sync integrations every" is also how often the toolbar badge refreshes (at least 1 minute for the badge, 5 for the setting).
+**Preferences.** The workspace's "Sync integrations every" is also how often the toolbar badge refreshes (15 minutes by default; at least 1 minute for the badge, 5 for the setting). The options page edits no preference. Earlier builds showed the preference groups (including "Search answers") here; they were replaced by "Open settings".
 
 ## Edge cases
 
-- **Wrong address, right server.** An address with a path or a trailing slash is kept as typed. Not confirmed whether it is trimmed.
+- **Trailing slashes.** They are dropped. A path in the address is kept.
 - **Address refused permission.** The server address is already saved when the permission is refused. Reopening the page shows it, still unconnected.
-- **Server changed after sign-in.** Saving a new address starts the server step again; the old token is not valid on the new server and is not cleared until the user signs out or signs in. Not confirmed.
+- **Server changed after sign-in.** Saving a different address signs the extension out of the old server on this device at once (token, workspace and profile cleared, no request sent to the old server) and shows the sign-in choices for the new one.
 - **GitHub code lost.** If the user loses the code, pressing "Sign in with GitHub" again starts a new one.
 - **Two pages open.** Signing in on one does not update the other until it is reopened.
 - **Token shown once.** The app shows a new device token only at creation. A lost token cannot be read back; make a new one.
@@ -143,8 +144,8 @@ A rejected token (401) does not sign the extension out by itself. The stored tok
 ## Open questions and verification
 
 - **Product call: the app's token form makes full-access tokens only.** The extension is told to use "a device token", with no way to limit it from the app. See [API tokens](../external/api-tokens.md).
-- **Not confirmed:** whether the address is cleaned up on save, the behaviour when the address is changed while connected, and whether the browser keeps the optional access after the extension updates.
-- **Not confirmed:** whether a 401 should send the user back to sign-in; today the popup tells them to check Settings, Devices and nothing more.
-- No kept test covers the sign-in, the permission request or the sign-out; the extension has no suite of its own. The server's sign-in endpoints are covered by `test/integration/sign_in_flow_test.rb`, owned by [sign-in](../start/sign-in.md).
+- **Not confirmed:** whether the browser keeps the optional access after the extension updates.
+- **Not confirmed:** whether a 401 should send the user back to sign-in; today the popup says to make a new token under Settings, Account and nothing more (bug-triage #41).
+- No test covers the sign-in page, the permission request or the sign-out; `clients/extension` has no test suite. The server's side of the GitHub device sign-in is covered by the contract cases `auth/session-github-device-not-set-up` and `auth/session-create-scoped` in `crates/aquamarine-contract/tests/cases/auth.rs`, owned by [sign-in](../start/sign-in.md).
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

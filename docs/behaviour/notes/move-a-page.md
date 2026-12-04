@@ -2,7 +2,7 @@
 
 ## Summary
 
-The user moves a note or folder by dragging its row onto a folder, a section, or the empty top level of a page tree, or by choosing "Move to" in a row's context menu. A page keeps its title and text; only its place changes. Moving works in both trees, from the Pages screen and from other lists that offer a page to drag. The rules about what may sit under what are owned here.
+The user moves a note or folder by dragging its row onto a folder, a section, or the empty top level of a page tree, or by choosing "Move to" in a row's context menu. A page keeps its title and text; only its place changes. Moving works in both trees, from the Notes screen and from other lists that offer a page to drag. The rules about what may sit under what are owned here.
 
 ## The simple case
 
@@ -61,7 +61,7 @@ The rules, enforced by the server and checked by the client before it offers a t
 
 A moved page is written to the workspace folder under its new folder after the next sync.
 
-There is no undo. To go back, move the page again.
+A status note "Moved <title>" with an "Undo" button shows; Undo moves the page back. A move the store ignores because it would break the tree shows no note.
 
 ## Modifiers
 
@@ -72,7 +72,7 @@ There is no undo. To go back, move the page again.
 | Drag a section | Cannot start. | Not applicable. |
 | "Move to" | The same rules, as a list. | Not applicable. |
 | Ctrl, Cmd, Shift or Alt held | No effect. | No effect. |
-| Sidebar tree or Pages screen tree | Same, with a separate set of drop targets. | No effect. |
+| Sidebar tree or Notes screen tree | Same, with a separate set of drop targets. | No effect. |
 | Narrow window | The sidebar drawer's tree works the same. Touch drag is not confirmed. | No effect. |
 | Web app | Same. | No effect. |
 | Encrypted workspace, note locked | Moves work: no key is needed. | No effect. |
@@ -86,10 +86,10 @@ There is no undo. To go back, move the page again.
 | Escape | No effect. | Ends the drag with nothing moved. |
 | Click outside | A click, not a drag. | A drag cannot meet a click. |
 | Navigate away | A pointer press is dropped. | The drag ends with nothing moved. |
-| Switch workspace | The tree is rebuilt. | The drag ends. A move still queued is lost ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
+| Switch workspace | The tree is rebuilt. | The drag ends. A move still queued stays in its workspace's outbox ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
 | Window hidden or closed | No effect. | The drag ends. A queued move is kept on this device. |
 | Server unreachable | No effect. | The move shows and waits in the outbox. |
-| Signed out | The tree is gone. | The drag ends. A queued move is lost. |
+| Signed out | The tree is gone. | The drag ends. A queued move is kept for the same person's next sign-in. |
 | Key unavailable | No effect. | A move needs no key. |
 | Changed elsewhere | The tree redraws within 30 seconds. | The drag keeps its item. The move that follows is last write wins. |
 | Deleted elsewhere | The row disappears. | The drag drops onto nothing. |
@@ -107,7 +107,7 @@ After any of these the user is left on the same screen and the page is in its ol
 
 **Other devices and members.** They see the new place within 30 seconds.
 
-**History and undo.** No undo.
+**History and undo.** The "Moved <title>" status note offers "Undo".
 
 **Containers.** This document owns the nesting rules above. Dropping into a closed folder opens it.
 
@@ -137,6 +137,6 @@ After any of these the user is left on the same screen and the page is in its ol
 
 - **Looks like a bug: position is never set.** The app has no way to put a page between two others, though the server stores a position. `clients/app/src/store.ts` `movePage`.
 - Touch dragging, scrolling the tree during a drag, and whether a move marks a published note as changed are not confirmed.
-- Kept tests: `clients/app/test/pages.test.tsx` "keeps sections at the top level and moves a folder's pages up when it is archived" is listed in [delete and restore a page](delete-and-restore-a-page.md). Server `test/models/page_test.rb`: "a page cannot be its own ancestor"; "sections stay at the top level and folders never sit under a note". No kept test covers a drag in the client.
+- Kept tests: `clients/app/test/pages.test.tsx` "keeps sections at the top level and moves a folder's pages up when it is archived" is listed in [delete and restore a page](delete-and-restore-a-page.md). Server: `crates/aquamarine-contract/tests/cases/pages.rs` `pages/create-folder` (nesting refusals such as "Parent must be empty for a section") and `pages/archive-folder-moves-children`. No kept test covers a drag in the client.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

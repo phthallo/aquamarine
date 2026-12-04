@@ -6,7 +6,7 @@ A record is locked on a device that has no key for its collection: the device is
 
 ## The simple case
 
-On a new browser the user opens a note in an encrypted workspace. The tree shows "Untitled". The note opens to "This note is end-to-end encrypted and this device has no key for it. Approve this device under Settings, Account key." There is no editor and no source mode.
+On a new browser the user opens a note in an encrypted workspace. The tree shows "Untitled". The note opens to "This note is end-to-end encrypted and this device has no key for it. Approve this device under Settings, Encryption." There is no editor, no source mode and no read mode; the toolbar's mode switch does nothing.
 
 ## The interaction, event by event
 
@@ -23,11 +23,11 @@ stateDiagram-v2
 A locked page has `locked` set, a null body and an empty title. Where it appears:
 
 - **Page tree and links:** "Untitled".
-- **Note screen:** the message above. Edit and Source are blocked.
-- **Reference pill** to a record that cannot be read: "<saved name> cannot be read right now". In an extension's view a record that cannot be read shows as "Unavailable".
+- **Note screen:** the message above. Edit and Source are blocked. The title field is read-only and the tree's "Rename" is disabled with "No key on this device".
+- **Reference pill** to a record that cannot be read: it shows as "Unavailable", with the tooltip "<saved name> cannot be read right now".
 - **Search and wikilinks:** the note has no title or body text on this device, so it matches nothing by text. An empty title may match a search. Not confirmed.
 - **Record links field:** the chip reads "Unavailable".
-- **Settings:** the core collection hint adds "; this device has no key".
+- **Settings:** the core collection hint adds ". This device has no key".
 - **Extension collections:** a device with no key cannot read the collection.
 
 ### Ending at once
@@ -103,13 +103,12 @@ Actions that need the text throw "This page is end-to-end encrypted and this dev
 
 ## Edge cases
 
-- A locked note can be moved or dragged in the tree where the feature allows; text changes are refused.
-- The code comment at `clients/app/src/screens/pages.tsx:164` says a locked note can be renamed; it cannot.
+- A locked note can be moved, archived, restored, deleted for good and made a favourite in the tree; text changes (rename, duplicate, publish) are refused.
+- A saved edit to a locked note's other fields never sends the body: the editor leaves it out.
 
 ## Open questions and verification
 
-- **Looks like a bug (medium): rename of a locked note is refused.** Already listed in the [rename a page](../notes/rename-a-page.md#open-questions-and-verification) pilot.
 - Whether search matches locked notes by an empty title: Not confirmed (`clients/app/src/store.ts`, search over this device).
 - Kept tests (`clients/app/test/extensions.test.tsx`): "cannot read an encrypted collection on a device that holds no key for it", "keeps a body it has no key for locked, and sends no plain text in its place", "shows a reference whose record cannot be read as not available".
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

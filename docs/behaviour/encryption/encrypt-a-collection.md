@@ -2,7 +2,7 @@
 
 ## Summary
 
-Encryption is turned on per collection, from Settings, Account, "Account key", "Notes and calendar" (pages and calendar events) and "Extension data encryption" (each extension collection, desktop only). A collection has its own key, wrapped to the [account key](account-key.md). After it is on, this device seals records before sending, the server stores ciphertext, and devices without the key see [locked records](locked-records.md). A collection can later be moved to a new key. The same keys can be given to an MCP client in a key token.
+Encryption is turned on per collection, from Settings, Encryption: the "Notes and calendar" rows under "Account key" (pages and calendar events) and "Extension data encryption" (each extension collection, desktop only). A collection has its own key, wrapped to the [account key](account-key.md). After it is on, this device seals records before sending, the server stores ciphertext, and devices without the key see [locked records](locked-records.md). A collection can later be moved to a new key. The same keys can be given to an MCP client in a key token.
 
 ## The simple case
 
@@ -24,7 +24,7 @@ stateDiagram-v2
 
 ### Starting
 
-Each row shows its state. For the core collections the hint is "Encrypted on the server" or "End-to-end encrypted, key N", with "; this device has no key" added when the device lacks it. The buttons are "Encrypt end to end" and "Move to a new key". They need the full account key, so they are on the desktop app only; the web app shows "Set up the account key in the desktop app first." Pages seal their title and body together; events seal title, location, meeting link and linked records. Events that came from Google stay plain.
+Each row shows its state. For the core collections the hint is "Encrypted on the server" or "End-to-end encrypted, key N", with ". This device has no key" added when the device lacks it. The buttons are "Encrypt end to end" and "Move to a new key". They need the full account key, so they are on the desktop app only; a browser shows "Set up the account key in the desktop app first." before a key exists, and no buttons after. The confirm for notes reads "Titles and bodies are encrypted on this device. The server still sees each note's tags, category, date, icon, folder and when it changed. The server can no longer search inside notes or export them as a zip, and publishing a note sends its text from this device." Pages seal their title and body together; events seal title, location, meeting link and linked records. Events that came from Google stay plain. In an extension collection's row the button reads "Encrypting" or "Re-encrypting" while it works, and every button in the group is disabled.
 
 ### Ending at once
 
@@ -44,7 +44,7 @@ The row shows the new key number. Other devices with a key open the records; oth
 
 Search over encrypted records runs on this device. Linked records, mentions, the daily note and imports are worked out on the device, since the server cannot read titles. A plain note that links an encrypted extension record saves the kind of record, not its name.
 
-**Key tokens.** "New MCP token with keys" (Settings, Devices, desktop only) asks for an expiry of 7, 30, 90 or 365 days and a "Can change records" checkbox. The token carries collection keys for pages, calendar events, extension records and MCP only. Before the token is made, a native dialog "Make a token that reads encrypted data?" lists the collections it will read; "Make the token" goes on and cancelling makes nothing. It never appears in a URL, a log or a response, expires, can be revoked, and failed checks from one address are throttled. "Revoke and re-key" cuts one token off and keeps the others working.
+**Key tokens.** "New MCP token with keys" (Settings, Account, in the devices list, desktop only) asks for an expiry of 7, 30, 90 or 365 days and a "Can change records" checkbox. The token carries collection keys for pages, calendar events, extension records and MCP only. Before the token is made, a native dialog "Make a token that reads encrypted data?" lists the collections it will read; "Make the token" goes on and cancelling makes nothing. It never appears in a URL, a log or a response, expires, can be revoked, and failed checks from one address are throttled. "Revoke and re-key" cuts one token off and keeps the others working.
 
 ## Modifiers
 
@@ -110,8 +110,8 @@ Search over encrypted records runs on this device. Linked records, mentions, the
 ## Open questions and verification
 
 - What a partly finished re-encryption leaves behind after an interrupt: Not confirmed.
-- Whether the extension encrypt confirm should also send the outbox first: it does not, the core one does.
+- **Looks like a bug: encrypting an extension collection does not send the outbox first.** The core rows call `store.flush()` before re-keying (`clients/app/src/screens/settings/account_key.tsx` `encryptCore`); the extension rows do not (`clients/app/src/screens/settings/collection_encryption.tsx` `move`), so a queued plain write can be refused once encryption is on (bug triage #36).
 - Kept tests, client (`clients/app/test/extensions.test.tsx`): "opens a sealed calendar event, which carries extension_id like extension records do", "finds what encrypted events link on the device, and next time opens only the events that changed", "sends an encrypted collection's records only as ciphertext and searches them on the device", "saves the kind of record, not its name, when a plain note links an encrypted record", "opens a title and body on this device, sends edits only as ciphertext, and publishes the decrypted text", "resolves links to an encrypted note's title and aliases on this device", "imports a vault on this device and sends its notes only as ciphertext", "makes the daily note on this device, since the server cannot find it by its encrypted title", "finds mentions in encrypted bodies on this device and never sends which records a note refers to".
-- Server (`test/integration/end_to_end_collections_test.rb`): "a token carrying a collection's key reads, searches and writes it while the server stores only ciphertext", "a token cannot use a collection it carries no key for", "sealed pages: the server stores only ciphertext, a key token reads and writes them, and the app's session cannot write plain text", "publishing a sealed page takes the body the device sends, and leaves the page sealed", "a page sealed before titles were keeps its title readable until a re-key seals it", "sealed calendar events keep their text off the server, and events from Google stay plain", "a key-carrying token reaches nothing but pages, calendar events, extension records and MCP", "disabling and enabling an extension keeps its collections encrypted", "one device holds keys for the same collection in two workspaces", "a write checked against a collection's old key state is refused once the collection moved to a new key", "expired, revoked and plain-token uses of a key-carrying session are refused", "a key-carrying token never appears in a URL, the log or a response", "failed key-token checks from one address are throttled".
+- Server, `crates/aquamarine-contract/tests/cases/keys.rs`: `keys/collection-keys`, `keys/collection-keys-refusals`, `keys/encryption-pages`, `keys/encryption-pages-clears-ai-prompts` and `keys/encryption-refusals`. No kept test covers key tokens' expiry and throttling, the native dialog, or the extension rows' buttons.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

@@ -5,9 +5,9 @@
 A task can be dragged and dropped to change one thing about it: its day, project, board column, priority, scheduled time or place on screen. What a drop does depends on where the task is dropped, not on where it started. There are two kinds of drag, which look alike but start differently:
 
 - **Cards in the task views** ([task views](task-views.md)) use the browser's own drag. A card is dragged by pressing on it and moving.
-- **Task rows and calendar blocks** (in Today, search results, tag screens, task widgets and the calendar) use the app's pointer drag, which starts after 5 px of movement ([actions and input](../foundations/actions-and-input.md#becoming-extended)).
+- **Task rows and calendar blocks** (in Today's timeline and cards, search results, tag screens, task widgets and the calendar) use the app's pointer drag, which starts after 5 px of movement ([actions and input](../foundations/actions-and-input.md#becoming-extended)). In Today's timeline the Now row's title, planned tasks and the tasks suggested for free time can be dragged.
 
-Both kinds can be dropped on the same places outside the task views: the sidebar's Today entry and, when shown, its Inbox link, the project row's "Inbox" and project chips, a calendar day column, and the edge of a pane. Cards reorder by drag in Kanban columns and in List groups (also when the List is filtered to a project): a card dropped between two others goes there, and the new order is queued as one "reorder tasks" write. A List group takes only its own cards. List groups sort by day first, so the order shows among tasks on the same day and among tasks with no date.
+Both kinds can be dropped on the same places outside the task views: the sidebar's Today entry and, when shown, its Inbox link, the project row's "Inbox" and project chips, a calendar day column, and the edge of a pane. Cards reorder by drag in Kanban columns and in List groups other than "Done" (also when the List is filtered to a project): a card dropped between two others goes there, and the new order of that column or group is queued as one "reorder tasks" write. A List group takes only its own cards. List groups sort by day first, so the order shows among tasks on the same day and among tasks with no date.
 
 ## The simple case
 
@@ -27,7 +27,7 @@ stateDiagram-v2
 
 ### Starting
 
-- **A card in a task view** is draggable when the view can move cards, which is true on the Tasks screen and in a task list widget. The press does not start a drag until the browser decides the pointer has moved far enough; the distance is the browser's, not the 5 px of the app's own drag. A card carries the task's id.
+- **A card in a task view** is draggable when the view can move cards, which is true on the Lists screen and in a task list widget. The press does not start a drag until the browser decides the pointer has moved far enough; the distance is the browser's, not the 5 px of the app's own drag. A card carries the task's id.
 - **A task row or calendar block**: a left-button press on the row or block, then a move of 5 px. A press on a text field, close button or the check button does not start a drag. A press that stays under 5 px is a click and opens the task ([actions and input](../foundations/actions-and-input.md)).
 - **The "next up" card** on Today is dragged the same way.
 
@@ -54,7 +54,7 @@ Releasing over a place that accepts the task makes the change, saves it on this 
 
 | Drop place | Effect |
 |---|---|
-| Kanban column | Sets the board column. Dropping on "Done" completes the task; dropping a done task on another column reopens it and sets the column ([complete, pause and reopen](complete-pause-and-reopen.md)). The card goes where it was dropped among the column's cards. |
+| Kanban column | Sets the board column. Dropping on "Done" completes the task; dropping a done task on another column reopens it and sets the column ([complete, pause and reopen](complete-pause-and-reopen.md)). The card goes where it was dropped among the column's cards: before the first card whose middle is below the pointer, otherwise last. |
 | Grid column | Sets the project; "No project" clears it. |
 | Planner day or Calendar view day | Moves the task to that day. A task with a scheduled time keeps its clock time (in the workspace time zone) and the due date moves too if it had one. A task without a scheduled time gets that due date. |
 | Matrix cell | Sets the priority and day for the cell: "Important" cells raise the priority to at least medium, other cells lower it to at most low. "Urgent" cells move the task to today if its day is later than two days from today. Cells that are not urgent move an urgent task to a week from today. |
@@ -64,7 +64,7 @@ Releasing over a place that accepts the task makes the change, saves it on this 
 | Calendar day column | Schedules the task at the quarter-hour slot under the pointer, keeping its length. The slot shows as a time range while hovering ([calendar events](../calendar/calendar-events.md)). |
 | Edge or middle of a pane | Adds a task widget showing that task ([panes and widgets](../shell/panes-and-widgets.md)). Nothing about the task changes. |
 
-List, Skyline, Stream and Workload accept no drops. A card dropped on any other place in the window does nothing.
+Skyline, Stream and Workload accept no drops. List groups accept only their own cards, to reorder them. A card dropped on any other place in the window does nothing.
 
 ## Modifiers
 
@@ -87,7 +87,7 @@ List, Skyline, Stream and Workload accept no drops. A card dropped on any other 
 | Escape | A press without movement is unaffected. | Ends the drag with nothing moved. |
 | Click outside | Not applicable: a click is not a drag. | A drag cannot meet a click. |
 | Navigate away | A pending click opens before the new navigation. | The drag ends with the screen; nothing is moved. |
-| Switch workspace | Nothing to keep. | The screen is rebuilt; the drag ends. A drop already made and still queued is lost ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
+| Switch workspace | Nothing to keep. | The screen is rebuilt; the drag ends. A drop already made and still queued is kept on this device and sent when the same person is back in that workspace ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
 | Window hidden or closed | Nothing to keep. | The drag ends with nothing moved. A drop already made is kept. |
 | Server unreachable | No effect on input. | The drop works and is queued. |
 | Signed out | The app returns to sign-in. | The drag ends. |
@@ -108,7 +108,7 @@ The user is left on the same screen with the task where it was, or where the dro
 
 **Other devices and members.** They see the new place within 30 seconds. A device with a write waiting for the same task keeps its own version.
 
-**History and undo.** No undo. Drag the task back.
+**History and undo.** A move made in a task view (a column, group, day, cell or project) shows "Moved <title>" with "Undo", and Ctrl+Z or Cmd+Z undoes it too: undo puts back the fields the move changed, completing or reopening the task as its column says. A reorder, and a drop on the sidebar, a project chip, a calendar slot or a pane, have no undo; drag the task back.
 
 **Containers.** Dropping on a project chip moves the task between projects ([projects](projects.md)). Dropping on a pane creates a widget, not a move.
 
@@ -137,9 +137,9 @@ The user is left on the same screen with the task where it was, or where the dro
 ## Open questions and verification
 
 - **Reordering has no undo.** Dragging a card back is another reorder.
-- **Looks like a bug (low): a native drag to the sidebar or a pane is bridged from the browser's drag.** If the bridge is not cleared (the drag ends outside the window), later drops may behave as a task drag. Not confirmed.
+- **Not confirmed:** a native drag to the sidebar or a pane is bridged from the browser's drag. A `dragend` listener on the document clears the bridge when the drag ends outside the window; this was not run.
 - **Not confirmed:** how far a card must move to start the browser's drag, which differs by platform.
 - **Not confirmed:** Matrix drops on a done task.
-- Kept tests in `clients/app/test/task_views.test.tsx`: "moves a due date, or a scheduled time keeping its clock time"; "completes on the Done column and reopens when leaving it". The calendar drag-to-slot test belongs to [calendar events](../calendar/calendar-events.md). No kept test covers the sidebar, project chip, pane or Matrix drops.
+- Kept tests in `clients/app/test/task_views.test.tsx`: "moves a due date, or a scheduled time keeping its clock time"; "completes on the Done column and reopens when leaving it"; "puts a card dropped between two cards of a Kanban column there, and a card from another column too"; "reorders a List group by drag and takes no cards from other groups". Contract case `tasks/reorder`. The calendar drag-to-slot test belongs to [calendar events](../calendar/calendar-events.md). No kept test covers the sidebar, project chip, pane or Matrix drops.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

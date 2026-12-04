@@ -35,7 +35,7 @@ A visitor arrives by a link or by typing the address. Nothing is stored for them
 
 ### Ending at once
 
-The visitor may leave at any time. Nothing is saved on the server about them. Hiding the badge (the "×", "Hide badge") is remembered on their device only.
+The visitor may leave at any time. Nothing is saved on the server about them. The badge has a "Hide badge" close control, a checkbox that hides it without a script. The choice is not stored; the badge is back on reload.
 
 ### Becoming extended
 
@@ -65,7 +65,7 @@ For a page without a password, the page is shown at once. For one with a passwor
 
 | Situation | What the visitor sees |
 |---|---|
-| Never published, or not live now | 404 "There's no page at this address." |
+| Never published, or not live now | 404 "There’s no page at this address." |
 | Page archived, or workspace deleted | 410 "This page was removed." |
 | Taken down by the author, or expired | 410 "This page is no longer shared." |
 | Republished after expiry | The page, again. |
@@ -126,7 +126,7 @@ A password page is not indexed; neither is a page with an expiry. Search and sha
 
 **Notifications and webhooks.** None for visits.
 
-**Preferences.** The author's theme, accent and font are copied into the page when published, and their custom CSS when they chose "Use my custom CSS". The visitor's own theme choice does not apply, except the badge being hidden.
+**Preferences.** The author's theme, accent and font are copied into the page when published, and their custom CSS when they chose "Use my custom CSS". The visitor's own theme choice does not apply.
 
 ## Edge cases
 
@@ -143,7 +143,7 @@ A password page is not indexed; neither is a page with an expiry. Search and sha
 - **Not confirmed:** layout on a narrow window, and behaviour with scripts blocked beyond the plain text.
 - **Not confirmed:** whether the rate limit counts a right password.
 - **Product question:** should password pages show the title? Today they show none.
-- Kept tests: the publishing tests are owned by [publishing](../notes/publishing.md), not here. In `test/integration/publishing_test.rb` those that cover what a visitor sees are "a published page is a snapshot until it is published again", "private page titles never reach the visitor and links follow what is live now", "a password keeps the page behind a form until it is entered, and changing it asks again", "an expired page is gone until it is published again", "comments are left out of the snapshot and fenced code is kept as typed", "an HTML block that spans blank lines turns off code detection", "counts, author and toggles", "shown properties hide aliased link titles and their links are checked", "the first publisher stays credited after leaving the workspace", "unpublished, removed, unknown and differently cased addresses", "a page on a verified domain is served there and its old address redirects".
-- No kept test covers the password rate limit or the badge's memory in the browser (`clients/app/src/published.ts`).
+- Kept tests: the publishing tests are owned by [publishing](../notes/publishing.md), not here. The contract cases in `crates/aquamarine-contract/tests/cases/published.rs` that cover what a visitor sees are "published/page", "published/password", "published/password-tries-are-limited", "published/body-is-escaped", "published/wikilink", "published/addresses", "published/custom-domain" and "published/tls-allowed".
+- No kept test covers hiding the badge (`crates/aquamarine-server/assets/published.css`). The published renderer lives in `crates/aquamarine-server/src/routes/published/page.rs`; how it handles Markdown differs from the app's read mode in places listed in the [markdown parity plan](../../rewrite/audit-fixes-2026-12-04.md), Phase 3.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

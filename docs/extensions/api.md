@@ -46,6 +46,16 @@ to the workspace it was minted in and is refused in any other.
 Every method is asynchronous and returns a promise. Arguments are listed
 in order. Records have the shape the REST API returns.
 
+The object also has `aquamarine.apiVersion` (a number), `aquamarine.app.version`
+(the app's version) and `aquamarine.manifest` (the extension's own manifest
+without `collections`).
+
+An extension that holds `read:notes` cannot call `tasks.*`, `routines.start` or
+`calendar.*` writes while notes are end-to-end encrypted. The call fails with
+"notes are end-to-end encrypted, so an extension that reads them cannot use
+<method>". Calendar writes work when calendar events are encrypted too. The
+server refuses the same writes to a plain collection.
+
 ### `aquamarine.notes`
 
 | Method | Scope | Returns | Description |
@@ -98,14 +108,14 @@ in order. Records have the shape the REST API returns.
 | `workspace.info()` | `read:workspace` | { name, user, timezone } | The workspace's name, the signed-in person's name and the workspace timezone. |
 | `workspace.layout()` | `read:workspace` | Layout | The saved pane layout (the `layout` preference). |
 | `workspace.view()` | `read:workspace` | { route, pageId } | What the active tab shows. |
-| `workspace.open(route)` | none |  | Opens a route in the active tab, such as `today` or `page/<id>`. Only works while one of the extension's commands runs, so the person started it. |
+| `workspace.open(route)` | none |  | Opens a route in the active tab, such as `today` or `page/<id>`. Only works while one of the extension's commands or a view's `action` runs, so the person started it. |
 
 ### `aquamarine.settings`
 
 | Method | Scope | Returns | Description |
 | --- | --- | --- | --- |
-| `settings.get()` | none | object | The extension's own saved settings on this device. |
-| `settings.set(values)` | none | object | Replaces the extension's saved settings on this device. |
+| `settings.get()` | none | object | The extension's own saved settings, kept on this device for the open workspace. |
+| `settings.set(values)` | none | object | Replaces the extension's saved settings on this device for the open workspace. Signing out removes them. |
 
 ### `aquamarine.records`
 
@@ -131,7 +141,7 @@ in order. Records have the shape the REST API returns.
 | --- | --- | --- |
 | `aquamarine.widgets.register` | `{ kind, name, render }` | Adds a widget to the tray. `render({ view, note, size })` returns HTML. It runs again when the workspace or the active tab changes, and when `size`, the size class of the widget's pane (`compact`, `medium` or `full`), changes. `view` is what the active tab shows when the extension has `read:workspace`, else an empty route. `note` is the open page when the extension has `read:notes`. Elements with `data-command="<id>"` run that command when clicked. |
 | `aquamarine.commands.register` | `{ id, name, run }` | Adds a command to the palette (Alt+K, or ⌘K on macOS), shown as "<extension name>: <name>". |
-| `aquamarine.views.register` | `{ id, name, icon, render, action }` | Adds a tab to the sidebar. `render({ path, size })` returns HTML for the view; `path` is what follows the view in the route `ext/<extension>/<view>/<path>`, and `size` is the size class of the pane showing it (`compact`, `medium` or `full`). Views may use forms and tables; the app cleans the HTML as it does a widget's, removing `href` (use `data-url` for an `https:` page, opened in the browser, or a `mailto:` or `tel:` address), styles and any form field named `name` or `id` after a form property. A field named `x[]` arrives as a list. An element with `data-go="<path>"` opens that path; a form with `data-action="<name>"` calls `action(name, fields, { path })` on submit, and a button, select, input or textarea with it calls `action(name, { value }, { path })` on click or change (a textarea changes when it loses focus after an edit), where `value` is its `data-value` or its value. A checkbox's `value` is true or false, with its `data-value` as `item`. `action` may return `{ go: path, toast }`, where `toast` is text for the status line or `{ text, undo: { action, value, label } }` for one with a button that runs that action. An element with `data-key="<key>"` is clicked when that key is pressed outside a text field, and one with `data-note="<page id>"` opens that page. The view renders again after an action, when the extension's records change and when `size` changes. `icon` is one of chef-hat, users, book, heart, star, box. |
+| `aquamarine.views.register` | `{ id, name, icon, render, action }` | Adds a tab to the sidebar. `render({ path, size })` returns HTML for the view; `path` is what follows the view in the route `ext/<extension>/<view>/<path>`, and `size` is the size class of the pane showing it (`compact`, `medium` or `full`). Views may use forms and tables; the app cleans the HTML as it does a widget's, removing `href` (use `data-url` for an `https:` or `http:` page, or a `mailto:` or `tel:` address; the app shows the address and asks before it opens it in the browser), styles and any form field named `name` or `id` after a form property. A field named `x[]` arrives as a list. An element with `data-go="<path>"` opens that path; a form with `data-action="<name>"` calls `action(name, fields, { path })` on submit, and a button, select, input or textarea with it calls `action(name, { value }, { path })` on click or change (a textarea changes when it loses focus after an edit), where `value` is its `data-value` or its value. A checkbox's `value` is true or false, with its `data-value` as `item`. `action` may return `{ go: path, toast }`, where `toast` is text for the status line or `{ text, undo: { action, value, label } }` for one with a button that runs that action. An element with `data-key="<key>"` is clicked when that key is pressed outside a text field, and one with `data-note="<page id>"` opens that page. The view renders again after an action, when the extension's records change and when `size` changes. `icon` is one of chef-hat, users, book, heart, star, box. |
 | `aquamarine.ui.crud` | `{ id, name, icon, collection, singular, title, subtitle, columns, sorts, filters, pageSize, fields, defaults, detail, beforeSave, action, tags }` | Registers a whole view over one collection: a searchable list, a record page, a form for new and edited records built from the collection's schema, and Delete with a confirmation and Undo. `tags: true` adds the record's workspace tags to the form and page. See [components](components.md#uicrud). |
 | `aquamarine.ui.list` | `{ id, placeholder, text, sorts, filters, pageSize }` | A search box, sort menu and filter menus for a view's list, run by the app so the view's `action` never sees their actions. Returns `{ apply(items), search, sort, filter(id), clearAction }`; `apply` answers `{ items, total, active, toolbar, more }`. See [components](components.md#uilist). |
 | `aquamarine.ui.table` | `items, { id, columns, row, empty }` | A table whose column headers sort it when it has an `id`. Each column is `{ id, label, value(item), html(item), align, sort }`. See [components](components.md#uitable). |
@@ -165,7 +175,13 @@ in order. Records have the shape the REST API returns.
 A manifest's `collections` name the records an extension keeps, each with
 a JSON Schema every record must match; its `tools` turn actions on them
 into MCP tools. The app registers both with the server when the extension
-is enabled. Records are stored encrypted, scoped to the workspace.
+is enabled. Records are scoped to the workspace. The person can encrypt a
+collection end to end. The extension's code does not change, because the app
+seals and opens the records on the device.
+
+Registering (`PUT`) and removing (`DELETE`) an extension need a workspace owner
+or admin as well as the scope, so a plain member cannot enable or uninstall one.
+Listing needs `read:settings`.
 
 | Request | Returns |
 | --- | --- |
@@ -177,6 +193,9 @@ is enabled. Records are stored encrypted, scoped to the workspace.
 | `GET /api/v1/extensions/<id>/records/<collection>/<record id>` | One record |
 | `PATCH /api/v1/extensions/<id>/records/<collection>/<record id>` | Merges `{ data }` into the record; a `null` field removes it. `tags`, when sent, replaces the record's tags |
 | `DELETE /api/v1/extensions/<id>/records/<collection>/<record id>` | Deletes the record and its tags |
+| `POST /api/v1/extensions/<id>/files` | Stores one sealed image, from `{ id, ciphertext }`; backs `files.put` |
+| `GET /api/v1/extensions/<id>/files/<file id>` | One sealed image; backs `files.get` |
+| `DELETE /api/v1/extensions/<id>/files/<file id>` | Deletes the image; backs `files.delete` |
 
 A record has the shape `{ id, extension_id, collection, data, tags, created_at, updated_at }`.
 `tags` are workspace tags, shared with pages and tasks: renaming, recolouring
@@ -218,7 +237,7 @@ to `/oauth/authorize` with an S256 PKCE challenge, and exchanges the code at
 picked. It has the read and write scopes for notes, tasks, routines,
 calendar and extensions, plus `read:projects`, and `publish:notes` when the
 user ticks it. It does not expire, so no refresh token is issued. The user
-signs it out in Settings, Devices.
+signs it out in Settings, Account, under "Apps and tokens".
 
 ### Tools
 
@@ -226,7 +245,8 @@ signs it out in Settings, Devices.
 | --- | --- | --- | --- |
 | `notes_list` | `read:notes` | `query?`, `limit?` | List active notes, newest first, without bodies. `query` searches titles and bodies. |
 | `notes_get` | `read:notes` | `id`, `heading?` | A note with its body, tags and links. When the note is too long to read whole, `all_headings` lists its headings ahead of the body. With `heading`, only that section comes back, as `section`. |
-| `notes_create` | `write:notes` | `title`, `body?`, `parent_id?`, `tags?` | Create a note. |
+| `notes_create` | `write:notes` | `title`, `body?`, `kind?`, `parent_id?`, `tags?` | Create a note, or a folder or section when `kind` is `folder` or `section`. |
+| `notes_archive` | `write:notes` | `id` | Archive a note or folder. A folder's notes move up to where the folder was. |
 | `notes_update` | `write:notes` | `id`, `title?`, `body?`, `parent_id?`, `tags?`, `confirm?` | Change a note's title, body, parent or tags. A new body replaces the whole note. |
 | `notes_append` | `write:notes` | `id`, `text` | Add Markdown to the end of a note, keeping what it holds. |
 | `notes_replace_section` | `write:notes` | `id`, `heading`, `text`, `confirm?` | Replace the text under one heading of a note, up to the next heading of the same or a higher level. The heading line stays. |
@@ -235,8 +255,8 @@ signs it out in Settings, Devices.
 | `notes_unpublish` | `publish:notes` | `id`, `confirm_takedown?` | Take a published note offline. When other published notes link to it, it fails with their list; call again with `confirm_takedown: true`. |
 | `tasks_list` | `read:tasks` | `status?`, `date?`, `limit?` | List top-level tasks. `status` is inbox, planned or done; `date` lists the tasks scheduled on a day. `limit` defaults to 50, at most 200. |
 | `tasks_get` | `read:tasks` | `id` | A task with its subtasks. |
-| `tasks_create` | `write:tasks` | `title`, `notes?`, `priority?`, `due_on?`, `scheduled_at?`, `duration_minutes?`, `project_id?`, `page_id?`, `parent_id?`, `tags?`, `record_refs?` | Create a task. |
-| `tasks_update` | `write:tasks` | `id`, `title?`, `notes?`, `priority?`, `due_on?`, `scheduled_at?`, `duration_minutes?`, `project_id?`, `page_id?`, `parent_id?`, `tags?`, `record_refs?` | Change a task's fields. |
+| `tasks_create` | `write:tasks` | `title`, `notes?`, `priority?`, `due_on?`, `scheduled_at?`, `duration_minutes?`, `project_id?`, `page_id?`, `parent_id?`, `tags?`, `record_refs?`, `source_anchor?` | Create a task. `source_anchor` is the `HH:MM` stamp of the journal entry in `page_id` the task came from. |
+| `tasks_update` | `write:tasks` | `id`, `title?`, `notes?`, `priority?`, `due_on?`, `scheduled_at?`, `duration_minutes?`, `project_id?`, `page_id?`, `parent_id?`, `tags?`, `record_refs?`, `source_anchor?` | Change a task's fields. |
 | `tasks_complete` | `write:tasks` | `id` | Mark a task done. |
 | `tasks_reopen` | `write:tasks` | `id` | Reopen a done task. |
 | `routines_list` | `read:routines` | none | List active routines with their steps. |

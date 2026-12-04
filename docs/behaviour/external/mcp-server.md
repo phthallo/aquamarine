@@ -10,7 +10,7 @@ The docs page `/docs/mcp` shows a sample client configuration ([public site and 
 
 ## The simple case
 
-The user makes a token with the scopes `read:notes` and `write:notes` and adds it to their MCP client with the address `https://notes.example.org/mcp`. They ask the assistant to "add a note called Reading list". The client sees the tools `notes_list`, `notes_get`, `notes_create`, `notes_update`, `notes_append` and `notes_replace_section` only, calls `notes_create`, and the note appears in the workspace. In the app, Settings, Devices shows the change under "Changes from MCP clients" with an Undo button.
+The user makes a token with the scopes `read:notes` and `write:notes` and adds it to their MCP client with the address `https://notes.example.org/mcp`. They ask the assistant to "add a note called Reading list". The client sees the tools `notes_list`, `notes_get`, `notes_create`, `notes_update`, `notes_append` and `notes_replace_section` only, calls `notes_create`, and the note appears in the workspace. In the app, Settings, Developer shows the change in the "MCP clients" group, as a row with the change's summary, the client's name and when it happened, and an Undo button.
 
 ## The interaction, event by event
 
@@ -30,7 +30,7 @@ stateDiagram-v2
 
 A client connects by sending a request to `/mcp` with `Authorization: Bearer <token>`. One request carries one message; the server keeps no session. Only POST works: GET and DELETE are answered with a 405 "only POST is supported". Invalid JSON gets a 400 "invalid JSON". The browser's cookie never signs in here.
 
-**Signing in with OAuth.** A client that cannot send a token header, such as a claude.ai connector, is given only the address. Its first request gets a 401 whose `WWW-Authenticate` header names the server's OAuth metadata. The client registers itself and opens Aquamarine in the browser. A user who is not signed in signs in first and comes back to the same page. The page "Connect <client>?" says what the client can read and change and which site the browser returns to. It has a workspace picker when the user has more than one, a box "Also let it publish and unpublish notes" (unticked), and the buttons "Allow" and "Cancel". Allow returns the browser to the client, which exchanges the one-time code for a token bound to that workspace. The token appears in Settings, Devices under the client's name and is signed out there. Cancel returns the browser to the client with nothing granted. A code works once and for ten minutes, and a server restart drops codes not yet exchanged.
+**Signing in with OAuth.** A client that cannot send a token header, such as a claude.ai connector, is given only the address. Its first request gets a 401 whose `WWW-Authenticate` header names the server's OAuth metadata. The client registers itself and opens Aquamarine in the browser. A user who is not signed in signs in first and comes back to the same page. The page "Connect <client>?" says what the client can read and change and which site the browser returns to. It has a workspace picker when the user has more than one, a box "Also let it publish and unpublish notes" (unticked), and the buttons "Allow" and "Cancel". Allow returns the browser to the client, which exchanges the one-time code for a token bound to that workspace. The token appears in Settings, Account, in the "Apps and tokens" list under the client's name, and is signed out there. The page's own footer still says "You can sign it out at any time in Settings, Devices." There is no Devices tab any more. Cancel returns the browser to the client with nothing granted. A code works once and for ten minutes, and a server restart drops codes not yet exchanged.
 
 With more than one workspace, the client names the workspace in the `X-Aquamarine-Account` header or an `account_id` parameter. Without one, and when the token has no workspace of its own, the server refuses with "no workspace" (403). A token made for one workspace cannot name another.
 
@@ -41,7 +41,7 @@ With more than one workspace, the client names the workspace in the `X-Aquamarin
 
 ### Becoming extended
 
-A tool call is one message and has no extended state. A write is accepted or refused as a whole. Publishing is the one case with a second step: `notes_publish` returns the list of links that will not work for visitors, and only publishes when the client calls again with `confirm`. Taking a page down needs `confirm_takedown` the same way ([publishing](../notes/publishing.md)). In an end-to-end encrypted workspace, where MCP changes have no Undo, `events_delete`, `notes_replace_section` and a `notes_update` with a body fail until the client calls again with `confirm: true`.
+A tool call is one message and has no extended state. A write is accepted or refused as a whole. Publishing is the one case with a second step: `notes_publish` returns the list of links that will not work for visitors, and only publishes when the client calls again with `confirm`. Taking a page down needs `confirm_takedown` the same way ([publishing](../notes/publishing.md)). In an end-to-end encrypted workspace, where MCP changes have no Undo, `events_delete`, `notes_replace_section` and a `notes_update` with a body fail until the client calls again with `confirm: true`. The failure says "This workspace is end-to-end encrypted, so this change keeps no copy to undo it with. Show the person what will be lost, then call again with `confirm: true`."
 
 ### While extended
 
@@ -51,14 +51,14 @@ Not applicable: no state is held between requests. A client that wants a step-by
 
 **What a client sees.** `tools/list` shows only the tools the token can call. The tools and the scope each needs:
 
-- Notes: `notes_list`, `notes_get`, `notes_publication_get` (`read:notes`); `notes_create`, `notes_update`, `notes_append`, `notes_replace_section` (`write:notes`); `notes_publish`, `notes_unpublish` (`publish:notes`).
-- Tasks: `tasks_list`, `tasks_get` (`read:tasks`); `tasks_create`, `tasks_update`, `tasks_complete`, `tasks_reopen` (`write:tasks`).
+- Notes: `notes_list`, `notes_get`, `notes_publication_get` (`read:notes`); `notes_create`, `notes_update`, `notes_append`, `notes_replace_section`, `notes_archive` (`write:notes`); `notes_publish`, `notes_unpublish` (`publish:notes`). `notes_create` takes a `kind` of page, folder or section, so a client can make folders and sections. `notes_archive` archives a page or folder; a folder's pages move up to where the folder was.
+- Tasks: `tasks_list`, `tasks_get` (`read:tasks`); `tasks_create`, `tasks_update`, `tasks_complete`, `tasks_reopen` (`write:tasks`). The create and update tools take `source_anchor`, the time stamp of the journal entry in `page_id` that the task came from.
 - Routines: `routines_list`, `routines_get` (`read:routines`); `routines_start` (`write:routines`).
 - Calendar: `events_list` (`read:calendar`); `events_create`, `events_update`, `events_delete` (`write:calendar`).
 - Search: `search`, which needs any read scope and returns only the families the token can read.
 - Extension tools: each installed extension can declare tools; they appear behind `read:extensions` or `write:extensions`.
 
-There is no tool to delete or archive a note, or to move one. Those two exist only for the app's own AI.
+There is no tool to delete or move a note, restore an archived one, or work with projects and tags. Those exist only for the app's own AI (`AI_TOOLS` in `crates/aquamarine-server/src/routes/ai/workspace.rs`).
 
 **Long notes.** When a note read as JSON runs past 20,000 characters, the length the app's own AI reads, `notes_get` adds `all_headings` ahead of the body: one line per heading, indented by level, up to 200 headings and then "+N more". Lines inside code fences are not headings. With `heading`, `notes_get` returns that section as `section` in place of `body`: the first heading with that text, ignoring case, up to the next heading of the same or a higher level. A heading the note doesn't have fails with "the note has no heading with that text; its headings:" and the list. In an end-to-end encrypted note a section read fails, as the server can't read the body.
 
@@ -68,7 +68,7 @@ There is no tool to delete or archive a note, or to move one. Those two exist on
 
 **Failures.** "not found" for a missing record, the validation message for an invalid one, and for publishing, the list of unreachable links. A missing scope is a 403 before the message is read, with the scopes the token has.
 
-**Undo in the app.** Every write by a client is recorded as an action. Settings, Devices lists them under "Changes from MCP clients"; Undo puts the record back as it was. Writes to an end-to-end encrypted collection are not recorded and cannot be undone; they appear with the summary "<name> (end-to-end encrypted)" ([approve a device](../encryption/approve-a-device.md)).
+**Undo in the app.** Every write by a client is recorded as an action. Settings, Developer lists them in the "MCP clients" group; an action that can still be undone has an Undo button, and one already undone reads "Undone". Undo puts the record back as it was. Writes to an end-to-end encrypted collection are not recorded and cannot be undone; they appear with the summary "<name> (end-to-end encrypted)" ([approve a device](../encryption/approve-a-device.md)).
 
 ## Modifiers
 
@@ -79,7 +79,7 @@ There is no tool to delete or archive a note, or to move one. Those two exist on
 | `publish:notes` | Publish tools appear. | Not changeable. |
 | Token with keys | Reads (and optionally changes) the chosen encrypted collections. | Revoke to change. |
 | Several workspaces | Header names the workspace. | A scoped token cannot switch. |
-| Extension tools | Appear after the extension is installed and enabled. | Disabling the extension removes them from the next list. |
+| Extension tools | Appear after the extension is installed and enabled. | Disabling the extension registers it again with no tools, so they leave the next list. This needs a workspace owner or admin; for a member the request fails and the tools stay until an admin disables or uninstalls the extension. |
 
 ## Cancel and interrupt
 
@@ -107,11 +107,11 @@ There is no tool to delete or archive a note, or to move one. Those two exist on
 
 **Other devices and members.** A client's change reaches the app's windows through the change feed within 30 seconds ([records and sync](../foundations/records-and-sync.md#the-change-feed)).
 
-**History and undo.** Each write is recorded and undoable from Settings, Devices; an undo of a change that was since edited in the app is not confirmed.
+**History and undo.** Each write is recorded and undoable from Settings, Developer; an undo of a change that was since edited in the app is not confirmed.
 
-**Containers.** `notes_create` places a note by parent; there is no move.
+**Containers.** `notes_create` places a note, folder or section by parent; there is no move.
 
-**Archived and locked state.** Archived notes are not offered for update. Not confirmed.
+**Archived and locked state.** `notes_list` lists archived notes, not active ones, when `archived` is true, and `notes_archive` archives. Whether `notes_update` refuses an archived note is Not confirmed.
 
 **Workspace folder.** A client's note appears in the desktop app's workspace folder after the next sync.
 
@@ -128,7 +128,7 @@ There is no tool to delete or archive a note, or to move one. Those two exist on
 ## Edge cases
 
 - **Wrong method.** A client that tries GET for a stream is told only POST is supported.
-- **Token in the address** is refused.
+- **Token in the address.** A query string containing `aqm_` is refused with a 400. Tokens are read only from the `Authorization` header.
 - **Large lists.** The resource list is capped at 200 notes.
 - **Publishing needs two calls.** A client that does not repeat with `confirm` never publishes.
 - **Hidden tools.** A client that remembers an older tool list and calls a tool its token lost gets a 403.
@@ -136,8 +136,7 @@ There is no tool to delete or archive a note, or to move one. Those two exist on
 ## Open questions and verification
 
 - **Not confirmed:** whether undo of a client change that was since edited in the app overwrites the newer edit.
-- **Product question:** should clients be able to archive notes? The app's AI can; MCP cannot.
-- Kept tests, `test/integration/mcp_test.rb`: "every tool refuses a token without its scope and answers with it", "a client's write is listed in the app and can be undone there", "tools/list shows a token only the tools it can call", "a token bound to one workspace cannot name another", "resources need the read scope of their family", "publishing and unpublishing through MCP need the same confirmations as the API", "a registered extension's declared tools are MCP tools behind the extensions scopes", "a browser session does not sign in and GET is refused", "an MCP client works the workspace through a session".
+- Kept tests, contract cases in `crates/aquamarine-contract/tests/cases/mcp.rs`: "mcp/refusals", "mcp/initialize", "mcp/json-rpc-errors", "mcp/scopes", "mcp/tool-calls", "mcp/tasks-list-limit", "mcp/writes-are-recorded", "mcp/resources", "mcp/publication-tools", "mcp/extension-tools", "mcp/oauth-sign-in". The served tool list matches the docs reference in `the_docs_reference_matches_the_served_tools` (`crates/aquamarine-server/src/routes/ai/endpoint.rs`).
 - No kept test covers a lost answer on a write, or the 200-note limit.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

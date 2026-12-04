@@ -4,14 +4,14 @@
 
 Two different things are called notifications in the app, and this document covers both.
 
-- **The notifications list.** Records made by the server (a routine that must start now, a failed integration sync). A bell button in the sidebar header opens a popover that lists them. The bell shows the number of unread ones.
+- **The notifications list.** Records made by the server (today only a failed integration sync, "<provider> sync failed"). A bell button in the sidebar header opens a popover that lists them. The bell shows the number of unread ones for the signed-in member. The list holds at most 50 notifications.
 - **Status notes.** The short message at the bottom of the window that reports what just happened ("Back online.", an error). They are not records and are not in the list.
 
 The old Notifications screen no longer exists; the route `notifications` opens Today ([navigation](../foundations/navigation.md)). Notification records follow [records and sync](../foundations/records-and-sync.md) like any other record.
 
 ## The simple case
 
-An integration sync fails. The server makes a notification and the bell shows a badge with "1". The user clicks the bell. The popover lists the notification in bold with the time it was made. They click it. It turns read and the badge goes away. If its link points at a screen the app has (for example Settings), that screen opens; an integration error with no such link only turns read.
+An integration sync fails. The server makes a notification and the bell shows a badge with "1". The user clicks the bell. The popover lists the notification in bold with the time it was made. They click it. It turns read for them and the badge goes away; other members still see it as unread. The integration error's link points at "settings/connections", and the app opens Settings (the root, not the Connections tab). A notification with no link the app knows only turns read.
 
 ## The interaction, event by event
 
@@ -41,7 +41,7 @@ There is no extended phase for the list: each click is one complete step.
 
 ### While extended
 
-The list shows unread notifications first, then read ones; inside each group the newest is first. Each row shows the title, the body after it in a muted colour (when there is one) and the time since it was made, such as "2 h ago". Unread rows have a stronger title. An empty list shows "Nothing yet".
+The list shows unread notifications first, then read ones; inside each group the newest is first. Each row shows the title, the body after it in a muted colour (when there is one) and the time since it was made, such as "2 h ago". Unread rows have a stronger title. An empty list shows "No notifications". A row whose link the app has no screen for is plain text, not a button, with its own "Mark read" button while unread.
 
 The heading "Notifications" has a "Mark all read" button, shown only while something is unread.
 
@@ -51,10 +51,11 @@ The heading "Notifications" has a "Mark all read" button, shown only while somet
   - `routines/<id>` opens that routine: the run in progress if there is one, otherwise the Start view, which starts a run only on "Start" ([routine runs](../routines/routine-runs.md#starting)).
   - `pages/<id>` opens that note.
   - `tasks/<id>` opens that task.
-  - an address beginning with `settings` opens Settings.
+  - an address beginning with `settings` opens Settings (the root, whatever follows).
   - `today` or `tasks` open that screen. `inbox` opens the Tasks list view filtered to the status "Inbox".
-  - any other address opens nothing. The row is still marked read.
-- **"Mark all read".** Every unread notification on this device is marked read at once, and one write is queued.
+  - any other address opens nothing: the row is plain text, and "Mark read" marks it.
+  Following a row also closes the popover and the sidebar drawer.
+- **"Mark all read".** Every unread notification on this device is marked read at once, and one write is queued. It marks them read for the signed-in member only.
 - A refused read write shows the server's message as an error note, and the row goes back to unread.
 
 The row does not become unread again once read; there is no "mark as unread" in the interface.
@@ -65,7 +66,7 @@ The row does not become unread again once read; there is no "mark as unread" in 
 - One note at a time; a new note replaces the old one.
 - An action that fails without a message shows "That didn't work. Try again."
 - A write the server refuses shows its message as an error note.
-- Losing the server shows the warning "Can't reach the server. Changes are kept on this device and sync when it's back." Getting it back shows "Back online." ([sync status](sync-status.md)).
+- Losing the server shows the warning "Can't reach the server. Changes are saved on this device and sync once you're back online." Getting it back shows "Back online." ([sync status](sync-status.md)).
 
 Timings are owned by [actions and input](../foundations/actions-and-input.md).
 
@@ -78,7 +79,7 @@ Timings are owned by [actions and input](../foundations/actions-and-input.md).
 | Narrow window | Same list and popover. | No effect. |
 | Web app and desktop app | Same. No system notification is shown by the app. | No effect. |
 | Encrypted workspace | Same. Notification text is not sealed (not confirmed). | No effect. |
-| Member | Each member has their own notifications. | No effect. |
+| Member | A notification is for one member, or for every member when it has no member (the sync error is for every member). Each member's read state is their own (`notification_reads`). | No effect. |
 
 ## Cancel and interrupt
 
@@ -86,7 +87,7 @@ Timings are owned by [actions and input](../foundations/actions-and-input.md).
 |---|---|---|
 | Escape | Closes the popover. | Same. |
 | Click outside | Closes the popover. | Same. |
-| Navigate away | The popover closes when the screen changes (not confirmed for every route). | Same. |
+| Navigate away | The popover and the drawer close when the address changes. | Same. |
 | Switch workspace | The list is replaced by the new workspace's. | Same. |
 | Window hidden or closed | The popover is not saved. Read marks are queued and kept on this device. | Same. |
 | Server unreachable | Marking read works offline: it is queued. | Same. |
@@ -98,13 +99,13 @@ Timings are owned by [actions and input](../foundations/actions-and-input.md).
 
 ## Interactions with other systems
 
-**Permissions.** Notifications belong to the signed-in user. An API token needs the notifications scope to read or mark them.
+**Permissions.** A member sees notifications made for them and those made for every member. An API token needs the notifications scope to read or mark them.
 
 **Encryption.** Not confirmed. The kinds that exist carry a routine name or an integration error, not note text.
 
 **Offline and sync.** Notifications arrive through the change feed. Reading them and marking them read both work offline; the writes wait in the outbox.
 
-**Other devices and members.** Read state follows the user across their devices.
+**Other devices and members.** Read state follows the member across their devices. One member reading a notification does not mark it read for the others.
 
 **History and undo.** No undo for marking read.
 
@@ -120,7 +121,7 @@ Timings are owned by [actions and input](../foundations/actions-and-input.md).
 
 **AI and MCP.** No interaction.
 
-**Notifications and webhooks.** The server creates notifications of one kind: an integration sync error. The server also accepts the kinds "routine_due", "task_due", "daily_report" and "weekly_report", but no code creates them. The daily and weekly reports go by email ([week report](../today/week-report.md)).
+**Notifications and webhooks.** The server creates notifications of one kind: an integration sync error, for every member. The server also accepts the kind "routine_due", but no code creates it (routine reminders were removed). The daily and weekly reports go by email, and each member sets whether they get them ([week report](../today/week-report.md)).
 
 **Preferences.** None.
 
@@ -132,8 +133,9 @@ Timings are owned by [actions and input](../foundations/actions-and-input.md).
 
 ## Open questions and verification
 
-- **Looks like a bug (low):** the kinds "routine_due", "task_due", "daily_report" and "weekly_report" are accepted but never created (`crates/aquamarine-server/src/routes/notifications.rs`, `KINDS`).
-- **Not confirmed:** whether the popover closes after a row is followed, and whether the palette entry works while the drawer is closed.
-- Kept tests: `clients/app/test/notifications.test.tsx` "maps the Rails paths notifications carry to client routes"; "lists unread first, marks one read on click and follows its path". Server: `test/integration/api_test.rb` "notifications list unread first, mark read and read all". The offline read test, "runs a focus session and marks notifications offline, sending the session with its own times once back" (`clients/app/test/store.test.js`), is listed by [records and sync](../foundations/records-and-sync.md#open-questions-and-verification).
+- **Looks like a bug (low):** the kind "routine_due" is accepted but never created (`crates/aquamarine-server/src/routes/notifications.rs`, `KINDS`).
+- **Looks like a bug (low):** a sync error's link `settings/connections` opens the Settings root, not the Connections tab (`clients/app/src/screens/notifications.tsx`).
+- **Not confirmed:** whether the palette entry works while the drawer is closed.
+- Kept tests: `clients/app/test/notifications.test.tsx` "maps the Rails paths notifications carry to client routes"; "lists unread first, marks one read on click and follows its path"; "shows a notification with nowhere to go as text with its own Mark read". Contract cases (`crates/aquamarine-contract/tests/cases/focus.rs`): "focus/notifications", "focus/notifications-per-member". The offline read test, "runs a focus session and marks notifications offline, sending the session with its own times once back" (`clients/app/test/store.test.js`), is listed by [records and sync](../foundations/records-and-sync.md#open-questions-and-verification).
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

@@ -6,11 +6,11 @@ The "Members" group, on the "Workspace" tab of Settings, lists the people in the
 
 Unlike preferences, this group is not queued. Each action goes straight to the server and waits for its answer; the list changes only after the server accepts. When the server cannot be reached the action fails with an error note and nothing is kept.
 
-Each member row shows the name (with " (you)" after the user's own), the email address as a hint, and a chip with the role: "member", "admin" or "owner". Each invitation row shows the email address, the hint "Invited" and a chip "pending".
+Each member row shows the name (with " (you)" after the user's own), the email address as a hint, and a chip with the role: "Member", "Admin" or "Owner". Each invitation row shows the email address and a chip "Invited". The roles are owner, admin and member: the owner and admins manage the workspace's people and settings, and members do not ([preferences](preferences.md)).
 
 ## The simple case
 
-An admin opens Settings, then "Workspace". Under "Invite" they type `sam@example.com` and press "Invite". If that address already has an Aquamarine profile, the person is added at once and appears in the list with the role "member". Otherwise a row for the address appears with the chip "pending", and an invitation email is sent. The field is cleared.
+An admin opens Settings, then "Workspace". Under "Invite" they type `sam@company.com` and press "Invite". A row for the address appears with the chip "Invited", and an invitation email is sent. The field is cleared. The invited person joins when they accept: if they already have an Aquamarine profile, the invitation shows in their workspace menu with "Join" and "Decline" buttons; otherwise they follow the link in the email.
 
 ## The interaction, event by event
 
@@ -29,13 +29,13 @@ stateDiagram-v2
 
 ### Starting
 
-Opening the Workspace tab reads the member list. Until it arrives the list is empty and no buttons show, because the user's role is not yet known. If the read fails an error note shows and the group stays empty.
+Opening the Workspace tab reads the member list. Until it arrives the group shows a "Loading" row and no buttons, because the user's role is not yet known. If the read fails the group shows a "Failed to load" row with the reason and a "Try again" button.
 
 Which controls show depends on the user's role, read from the list: with "admin" or "owner" the user sees "Remove" on every other member who is not the owner, "Withdraw" on each invitation, and the "Invite" row. With "member" none of these show.
 
 ### Ending at once
 
-Pressing "Invite" with an empty field does nothing: the browser asks for an address. An address the browser's check rejects is not sent. Cancelling the removal confirmation changes nothing.
+Pressing "Invite" with an empty field does nothing: the browser asks for an address. An address the browser's check rejects is not sent. Cancelling the removal or withdrawal confirmation changes nothing.
 
 ### Becoming extended
 
@@ -47,13 +47,13 @@ The user can keep typing, and can use the rest of Settings. The list does not re
 
 ### Finishing
 
-**Invite.** The address is trimmed and sent. The server compares it without regard to case. If it belongs to a person who already has a profile, that person is added as a "member" at once and no email is sent; if they are already in the workspace nothing visibly changes. Otherwise an invitation is made and emailed ([email](../external/email.md)). The list is replaced by the server's list and the field is emptied. If the server refuses the address, an error note shows "That email address does not look right." and the address stays in the field.
+**Invite.** The address is trimmed and sent. The server compares it without regard to case and stores it in lower case. Every address that is not a member yet gets a pending invitation and an email, including people who already have a profile; they join only when they accept ([email](../external/email.md)). Inviting an address that already has a pending invitation reuses that invitation and sends the email again. Inviting someone who is already a member changes nothing and sends no email. The list is replaced by the server's list and the field is emptied. If the server refuses the address, an error note shows "That email address does not look right." and the address stays in the field.
 
-**Withdraw.** Sends at once, without asking. The row disappears when the server accepts.
+**Withdraw.** Asks `Withdraw the invite to <address>?` with the body "The link in their email stops working." and the buttons "Withdraw" and "Cancel". On accepting, the row disappears when the server accepts.
 
-**Remove.** Asks `Remove <name> from <workspace name>?` with "Remove" and "Cancel". On accepting, the row disappears when the server accepts. The owner cannot be removed (no button shows; the server also refuses with "The owner cannot be removed."). The user cannot remove themselves from here.
+**Remove.** Asks `Remove <name> from <workspace name>?` with "Remove" and "Cancel". On accepting, the row disappears when the server accepts. The owner cannot be removed (no button shows; the server also refuses with "The owner cannot be removed."). The user cannot remove themselves from here. The removed member's keys for encrypted collections are deleted, and those collections are listed to be re-keyed ([approve a device](../encryption/approve-a-device.md)).
 
-**Role.** The owner sees a drop-down with "Member" and "Admin" in place of the role chip on every other member's row. Choosing one sends it at once; the list is replaced by the server's list. If the server refuses, an error note shows and the drop-down goes back to the old role. The owner's own role cannot be changed, and no one else can change a role: the server answers "Only the workspace owner can change roles."
+**Role.** The owner sees a drop-down labelled "Role of <name>" with "Member" and "Admin" in place of the role chip on every other member's row. Choosing one sends it at once; the list is replaced by the server's list. If the server refuses, an error note shows and the drop-down goes back to the old role. The owner's own role cannot be changed, and no one else can change a role: the server answers "Only the workspace owner can change roles."
 
 There is no way to leave the workspace from this group.
 
@@ -66,8 +66,9 @@ When a request is refused, an error note shows the server's message for 6 second
 | Owner | Sees "Remove", "Withdraw", the "Invite" row and a role drop-down on every other member. | No effect. |
 | Admin | Sees "Remove", "Withdraw" and the "Invite" row. | A role changed elsewhere shows only after the tab is opened again. |
 | Member | Sees the list only. | Same. |
-| Address already has a profile | Added at once, no email. | Not applicable. |
-| Address already invited | A second invitation is made; there is no duplicate check. | Not applicable. |
+| Address already has a profile | A pending invitation and an email, as for any address; the person sees "Join" and "Decline" in their workspace menu. | Not applicable. |
+| Address already invited | The pending invitation is reused and the email is sent again; no second row. | Not applicable. |
+| Address already a member | Nothing changes and no email is sent. | Not applicable. |
 | Narrow window | Same. | No effect. |
 | Web app or desktop app | Same. | No effect. |
 | Encrypted workspace | Same. A new member has no key until a device approves them ([approve a device](../encryption/approve-a-device.md)). | No effect. |
@@ -93,7 +94,7 @@ After any of these the user is left on the Workspace tab, with the list as the s
 
 ## Interactions with other systems
 
-**Permissions.** Reading the list needs no role. Inviting, withdrawing and removing need "admin" or "owner"; the server answers "Only workspace admins can do that." to anyone else. Only the owner gives or takes the "admin" role. The same rule covers the workspace's other settings: webhooks, connections, extensions, the Ask key and the workspace preferences ([preferences](preferences.md)).
+**Permissions.** Reading the list needs no role. Inviting, withdrawing and removing need "admin" or "owner"; the server answers "Only workspace admins can do that." to anyone else. Only the owner gives or takes the "admin" role. The same rule covers the workspace's other settings: webhooks, connections, extensions, the Ask key and the workspace preferences ([preferences](preferences.md)); the client greys out most of those for a plain member. The member-list buttons are hidden for a plain member.
 
 **Encryption.** A new member of an encrypted workspace cannot read sealed notes until a device gives them the key ([approve a device](../encryption/approve-a-device.md)).
 
@@ -115,22 +116,21 @@ After any of these the user is left on the Workspace tab, with the list as the s
 
 **AI and MCP.** An MCP client with `write:settings` can invite and remove members.
 
-**Notifications and webhooks.** An invited address without a profile gets an invitation email. No webhook fires.
+**Notifications and webhooks.** Every invitation sends an invitation email. No webhook fires.
 
-**Preferences.** None of the preferences change this group.
+**Preferences.** None of the preferences change this group. A new member starts with the default value of each of their own preferences ([preferences](preferences.md)).
 
 ## Edge cases
 
 - **The only owner.** The owner row has no "Remove". The server refuses to remove an owner.
 - **Own row.** The user's own row has no "Remove" even for an admin.
-- **Same address twice.** Inviting an address that already has a pending invitation makes a second pending row.
+- **Same address twice.** Inviting an address that already has a pending invitation shows one row and sends the email again.
 - **Invitation accepted.** An accepted invitation leaves the pending list and the person shows as a member the next time the tab is opened.
 - **Email delivery.** The invitation row appears whether or not the email is delivered. The client cannot tell.
 
 ## Open questions and verification
 
-- **Looks like a bug: duplicate invitations.** `app/models/invitation.rb` has no uniqueness check on the pending address.
 - **Not confirmed:** what a removed member sees if they have the workspace open; whether a pending invitation expires.
-- Kept tests: `test/integration/api_settings_test.rb` "members are listed, invited by email and removed by managers only". No kept client test covers this group.
+- Kept tests: `crates/aquamarine-contract/tests/cases/settings.rs` cases "settings/members-and-invitations", "settings/members-managed-by-admins-only", "settings/members-owner-stays", "settings/members-roles-set-by-the-owner", "settings/invitations-check-the-address" and "settings/invitations-mail-the-address". Client: `clients/app/test/settings.test.tsx` "locks workspace settings for a plain member and lets the owner set roles" covers the role drop-down only.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

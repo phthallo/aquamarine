@@ -30,7 +30,7 @@ stateDiagram-v2
 
 ### Starting
 
-- **Tray.** The "Widgets" button toggles a row of tiles: Table of contents, Links, Tags, Calendar, Task list, Note, Task, Routine, Counts, Recent pages, and the widgets of installed extensions. Clicking a tile adds that widget as a new pane on the right edge of the whole window. A tile can also be dragged to any place.
+- **Tray.** The "Widgets" button toggles a row of tiles: Table of contents, Links, Tags, Calendar, This week, Task list, Note, Task, Routine, Counts, Recent pages, Projects, and the widgets of installed extensions. The "Links" widget draws the open note's link graph ("1 step" or "2 steps" out, when the tile has room) and, in a tile narrower than about a phone, lists links out and in as text; with no note open it says "No note open", and a note with no links says "No links yet. Type [[ in the note to link one." The same graph opens over the app from the note's palette row "Show graph for this note" as a dialog, or as a bottom sheet on a phone. Clicking a tile adds that widget as a new pane on the right edge of the whole window. A tile can also be dragged to any place.
 - **Drag from elsewhere.** A page, task, routine, project, route (such as a sidebar entry or its filter) or a tab can be dragged onto the window. A page becomes a note widget, a task a task widget, a routine a routine widget, a project a task list filtered to it, and a route a task list or a whole-screen widget. Dragging a tab turns it into a widget and closes the tab.
 - **Drag a widget** by its small tab in the pane header (title "Drag to move. Shift+arrows dock it to an edge of the screen. Delete removes it.").
 - **Resize** by pressing on a divider (labelled "Resize panes") or by focusing it and using the arrow keys.
@@ -133,7 +133,8 @@ Widgets that follow what is open: a table of contents, links and tags widget sho
 ## Open questions and verification
 
 - **Not confirmed:** whether a screen shown in a pane and the same screen in the main view stay independent.
+- **Not confirmed:** the graph form of the "Links" widget and the graph dialog have no text list of links for a screen reader; its nodes are focusable links inside a group labelled "Links: <counts>" (`clients/app/src/screens/link_graph_widget.tsx`). Only the narrow tile form lists links as text.
 - **Not confirmed:** what the picker shows for an empty workspace (no notes, no routines).
 - Kept tests: `clients/app/test/workspace.test.js` "lays leaves out as nested splits and follows the open note"; "keeps a divider drag when an earlier save lands mid-drag"; "switches a widget tab without remounting the other panes"; "keeps the layout as a preference when a widget is removed"; "splits on a body drop and stacks as a tab on a header drop"; "refuses drops that change nothing and reorders within a leaf's tab row"; "tiles or stacks a sidebar entry as a screen widget and opens it as a tab"; "opens projects and filtered lists as task lists and routines as routine widgets"; "docks a widget to a screen edge with Shift+arrows"; "adds a widget from the tray with a click". `clients/app/test/layout.test.js` "reads a layout saved with four side panes"; "docks widgets by splitting, joining a split in the same direction"; "halves the pane a leaf docks beside"; "removes widgets, collapsing emptied leaves and single-child splits"; "moves widgets between leaves, within a leaf and into a new split".
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

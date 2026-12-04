@@ -6,7 +6,7 @@ Navigation decides which screen the user sees and where. It has three levels. Th
 
 ## The simple case
 
-The user opens the app. It shows the screen in the tab that was active last time, or their start page (Today by default). They click Tasks in the sidebar: after the double-click window, the current tab shows Tasks. They double-click Calendar: a new tab opens on Calendar and becomes active. They press Ctrl+W: that tab closes and the one before it becomes active.
+The user opens the app. It shows the screen in the tab that was active last time, or their start page (Today by default). They click Lists in the sidebar: after the double-click window, the current tab shows Lists. They double-click Calendar: a new tab opens on Calendar and becomes active. They press Ctrl+W (desktop app): that tab closes and the one before it becomes active.
 
 ## The interaction, event by event
 
@@ -40,27 +40,29 @@ stateDiagram-v2
 6. Onboarding (a workspace that has not finished onboarding).
 7. The app.
 
-A gate is left only by completing it. Signing out or a 401 answer returns to the sign-in gate from anywhere. Each gate has its own document under `start/`.
+A gate is left only by completing it. Signing out or a 401 answer returns to the sign-in gate from anywhere; in the web app, which the server serves at `/<workspace>/app`, it sends the browser to the server's own sign-in page (`/session/new`) with the current screen as `return_to`, and a second loss within 30 seconds shows the client's own gate instead. Each gate has its own document under `start/`.
 
 **Screens and routes.** Inside the app every screen has a route:
 
 | Screen | Route | Reached from |
 |---|---|---|
-| Today | `today` | Sidebar, Ctrl+1 |
-| Tasks | `tasks`, `tasks/<view>` | Sidebar, Ctrl+2; the palette's "Inbox" and project rows, the Inbox counts and project chips open it filtered |
-| Calendar | `calendar` | Sidebar, Ctrl+3 |
-| Routines | `routines`, `routines/<id>` (a run, or its Start view); `routines/<id>/start` (from a Start button, replaced by `routines/<id>`) | Sidebar, Ctrl+4 |
-| Pages | `pages` | Sidebar, Ctrl+5 |
-| A note | `page/<id>`, `page/new` | Page tree, links, palette, search |
+| Today | `today` | Sidebar, Ctrl+1 (Alt+1 in the web app) |
+| Lists | `tasks`, `tasks/<view>` | Sidebar, Ctrl+3 (Alt+3); the palette's "Inbox" and project rows, the Inbox counts and project chips open it filtered |
+| Calendar | `calendar` | Sidebar, Ctrl+2 (Alt+2) |
+| Routines | `routines`, `routines/<id>` (a run, or its Start view); `routines/<id>/start` (from a Start button, replaced by `routines/<id>`) | The sidebar once shown, the "Routines" button on Lists, a routine row. No key and no palette "Go" row. |
+| Notes | `pages` | Sidebar, Ctrl+4 (Alt+4) |
+| A note | `page/<id>`, `page/new` | Page tree, favourites, links, palette, search |
 | Focus | `focus`, `focus/<id>` | A task, the palette, the sidebar once shown |
 | Search | `search`, `search/<query>` | Palette, the sidebar once shown |
 | A tag | `tag/<name>` | A tag chip |
 | Settings | `settings`, `settings/<tab>` | Sidebar, palette |
 | An extension view | `ext/...` | Sidebar, palette |
 
-Older routes still open the screen that replaced them: `inbox` opens the Tasks list view filtered to the status "Inbox", `projects` opens Tasks, `project/<id>` opens the Tasks list view filtered to that project, `report` and `notifications` open Today. There is no separate Inbox or Projects screen; the project row on Tasks is where projects are listed and edited ([projects](../tasks/projects.md)). An unknown route opens Today.
+Older routes still open the screen that replaced them: `inbox` opens Lists filtered to the status "Inbox", `projects` opens Lists, `project/<id>` opens Lists filtered to that project, `report` and `notifications` open Today. There is no separate Inbox or Projects screen; they are part of Lists, where projects are listed and edited ([projects](../tasks/projects.md)). An unknown route opens Today. The sidebar's "Inbox" link, when shown, opens Lists filtered to the inbox.
 
 In the web app the route shows in the address bar after `#/`, so a route can be bookmarked and the browser's Back and Forward move between routes in the current tab. The desktop app has no address bar.
+
+**Keys by build.** The desktop app binds Ctrl/Cmd+1 to 4 for Today, Calendar, Lists and Notes, Ctrl/Cmd+N for the capture chat, Ctrl/Cmd+T, W and Tab for tabs, and Ctrl/Cmd+R for a sync. A browser keeps those keys, so the web app binds Alt+1 to 4 and Alt+N instead, and `?` opens the list of shortcuts in both builds. Tab and sync keys have no web binding. The palette opens with Alt+K (Cmd+K on macOS) in both ([actions and input](actions-and-input.md#starting)).
 
 ### Ending at once
 
@@ -80,10 +82,10 @@ The tab shows the new screen. The screen it showed before is closed: anything th
 
 **Tabs.**
 
-- A new tab opens at the end of the strip and becomes active. Ctrl+T, the + button and the palette's "New tab" open one on the start page.
+- A new tab opens at the end of the strip and becomes active. Ctrl+T (desktop app), the + button and the palette's "New tab" open one on the start page.
 - Opening a task list with a filter in a new tab, when an open tab has the same route and a filter with the same keys (the values may differ), retargets that tab to the new filter and switches to it instead of opening another ([tabs](../shell/tabs.md)).
-- Ctrl+W, the tab's × button, a middle click on the tab, or Delete on a focused tab closes it. The tab to its left becomes active if the closed tab was active and last; otherwise the tab now in its place. Closing the only tab replaces it with Today.
-- Ctrl+Tab and Ctrl+Shift+Tab move to the next and previous tab, wrapping around.
+- Ctrl+W (desktop app), the tab's × button, a middle click on the tab, or Delete on a focused tab closes it. The tab to its left becomes active if the closed tab was active and last; otherwise the tab now in its place. Closing the only tab replaces it with Today.
+- Ctrl+Tab and Ctrl+Shift+Tab (desktop app) move to the next and previous tab, wrapping around.
 - Tabs can be dragged to reorder them and dropped into panes. See the tabs and panes documents.
 
 **Saved layout.** The tabs, the active tab and the panes are saved as the member's own `layout` preference 400 ms after the last change, and sync like any preference, to the member's other devices only. On launch without a route, the saved active tab opens. A layout arriving from another device replaces this device's layout only when this device has no unsaved layout change and no divider is being dragged.
@@ -97,7 +99,7 @@ The tab shows the new screen. The screen it showed before is closed: anything th
 | "Double-click opens in a new tab" off | Every click opens at once in the current tab; double clicks open nothing more. | No effect. |
 | "Start page" preference | New tabs, and launch with no saved layout, open on it (Today, Tasks, Calendar, Pages or Routines). | No effect. |
 | Narrow window | One pane at a time, picked with a switcher in the top bar; dividers are hidden and the sidebar is a drawer ([narrow window](../shell/narrow-window.md)). | No effect. |
-| Web app | Routes appear in the address bar; Back and Forward work in the current tab. | No effect. |
+| Web app | Routes appear in the address bar; Back and Forward work in the current tab. Alt+1 to 4 and Alt+N replace the Ctrl/Cmd keys; no tab keys. | No effect. |
 | Desktop app | A workspace folder gate appears for a workspace without a folder. | No effect. |
 | Switch workspace | The other workspace's saved layout and active tab open once it loads. | No effect. |
 
@@ -155,6 +157,6 @@ The tab shows the new screen. The screen it showed before is closed: anything th
 
 - Closing the only tab opens Today rather than the start page. Looks unintended; confirm.
 - Whether a waiting single-click open can land in the new workspace after a switch inside the 225 ms window is not confirmed.
-- Kept tests: `clients/app/test/workspace.test.js` "opens, switches and closes tabs, reporting each change"; "opens the saved active tab when launched without a route"; "opens the other workspace's saved active tab after a switch and saves nothing into it"; "opens the saved active tab when the layout is already synced"; `clients/app/test/app.test.tsx` gate and click tests. Server: `test/controllers/app_controller_test.rb` (the web app route).
+- Kept tests: `clients/app/test/workspace.test.js` "opens, switches and closes tabs, reporting each change"; "opens the saved active tab when launched without a route"; "opens the other workspace's saved active tab after a switch and saves nothing into it"; "opens the saved active tab when the layout is already synced"; `clients/app/test/app.test.tsx` gate and click tests, "binds Alt+1 to 4, Alt+N and ? in the web app, where the browser keeps Ctrl+digit", "sends the web app to the server's sign-in page on sign-out, set to come back to the same screen", "keeps the server's page address when it sets the route, so a reload finds the page"; `clients/app/test/shell_routes.test.tsx` "opens the Tasks list with its filter, again when asked for twice, and leaves the history". Contract case "site/web-app" (`crates/aquamarine-contract/tests/cases/site.rs`) covers the web app's route.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

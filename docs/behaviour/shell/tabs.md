@@ -8,7 +8,7 @@ The tabs and the active tab are saved with the panes as the `layout` preference,
 
 ## The simple case
 
-The strip shows "Today" and "Tasks". The user clicks "+". A third tab opens on their start page, becomes active, and its screen shows. They press Ctrl+W: the tab closes and the one to its left becomes active.
+The strip shows "Today" and "Lists". The user clicks "+". A third tab opens on their start page, becomes active, and its screen shows. They press Ctrl+W: the tab closes and the one to its left becomes active.
 
 ## The interaction, event by event
 
@@ -27,9 +27,10 @@ stateDiagram-v2
 ### Starting
 
 - **Click on a tab** makes it active.
-- **"+"** (title "New tab (Ctrl T)") or **Ctrl+T** opens a new tab on the "Start page" preference, Today when it is empty.
-- **Ctrl+W**, the tab's **x** (labelled "Close <tab name>"), a **middle click** on the tab, or **Delete** on a focused tab closes it.
-- **Ctrl+Tab** and **Ctrl+Shift+Tab** move to the next and the previous tab, and wrap around.
+- **"+"** (labelled "New tab"; on desktop its tooltip adds "(Ctrl+T)") or, on desktop, **Ctrl+T** opens a new tab on the "Start page" preference, Today when it is empty. The palette row "New tab" does the same.
+- **Ctrl+W** (desktop only), the tab's **x** (labelled "Close <tab name>"), a **middle click** on the tab, or **Delete** on a focused tab closes it.
+- **Ctrl+Tab** and **Ctrl+Shift+Tab** (desktop only) move to the next and the previous tab, and wrap around.
+- In the web app the browser keeps Ctrl+T, Ctrl+W and Ctrl+Tab, so the app binds none of these; use the "+" button, the x, a middle click or Delete.
 - Opening a screen by double click, or by any entry that asks for a new tab, adds a tab at the end ([navigation](../foundations/navigation.md#while-extended)).
 
 ### Ending at once
@@ -57,13 +58,14 @@ The saved layout is written after 400 ms with no further change.
 
 | Screen | Name |
 |---|---|
-| A note | Its title, "Note" when it has none yet, "New note" for a new one |
+| A note | Its title, "Note" when it has none yet, "New note" for a new one. Other screens use these names: "Today", "Calendar", "Lists", "Routines", "Notes", "Settings", "Focus", "Search". |
 | A routine run | The routine's name, "Routine" if unknown |
 | A tag | "#" and the tag |
-| Tasks with a tag filter | "#" and the tag |
-| Tasks filtered to the inbox | "Inbox" |
-| Tasks filtered to a project | The project's name, "Project" if unknown |
-| Tasks filtered to a date | The date |
+| Lists with a tag filter | "#" and the tag |
+| Lists filtered to the inbox | "Inbox" |
+| Lists filtered to a project | The project's name, "Project" if unknown |
+| Lists filtered to a date | The date |
+| Lists, no filter | "Lists" |
 | An extension view | The view's name, "Extension" if unknown |
 | Other screens | The screen's name |
 
@@ -71,10 +73,10 @@ The saved layout is written after 400 ms with no further change.
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Ctrl or Cmd with W, T or Tab | Acts at once. | No effect. |
+| Ctrl or Cmd with W, T or Tab | Acts at once in the desktop app. Not bound in the web app. | No effect. |
 | Click on a tab inside the double-click window of an earlier click | The earlier open runs first ([navigation](../foundations/navigation.md#while-extended)). | No effect. |
 | Narrow window | The strip and its tabs are the same; panes are shown one at a time ([narrow window](narrow-window.md)). | No effect. |
-| Web app | Same. | No effect. |
+| Web app | Same, without the keyboard shortcuts above. | No effect. |
 | Old routes (`inbox`, `projects`, `project/<id>`, `report`, `notifications`) | Shown with the name of the screen that replaced them. | No effect. |
 | "Start page" preference | Decides what "+" and Ctrl+T open. | No effect. |
 
@@ -96,13 +98,13 @@ The saved layout is written after 400 ms with no further change.
 
 ## Interactions with other systems
 
-**Permissions.** Tabs are per user; no role changes them.
+**Permissions.** Tabs belong to the member; no role changes them.
 
 **Encryption.** The saved layout holds routes with ids, not titles.
 
 **Offline and sync.** Works offline. The layout write waits in the outbox.
 
-**Other devices and members.** The strip follows the user's own devices; other members have their own ([navigation](../foundations/navigation.md#interactions-with-other-systems)).
+**Other devices and members.** The `layout` preference is the member's own, so the strip follows them across their devices and other members have their own ([navigation](../foundations/navigation.md#interactions-with-other-systems)).
 
 **History and undo.** A closed tab cannot be reopened. Not confirmed whether the interface has a way to restore one; none was found.
 
@@ -126,7 +128,7 @@ The saved layout is written after 400 ms with no further change.
 
 - Closing the only tab leaves Today, not the start page ([navigation](../foundations/navigation.md#edge-cases)).
 - A saved tab on a route that no longer exists opens Today in that tab.
-- Old routes in saved tabs are replaced when the tab is read: `inbox` becomes the task list filtered to the inbox, `projects` becomes Tasks, `project/<id>` becomes the task list filtered to that project, `report` and `notifications` become Today.
+- Old routes in saved tabs are replaced when the tab is read: `inbox` becomes Lists filtered to the inbox, `projects` becomes Lists, `project/<id>` becomes Lists filtered to that project, `report` and `notifications` become Today.
 - A layout saved with fewer or malformed parts is repaired when read: a default layout is filled in and the malformed parts are dropped.
 - When the saved active tab names a route and the app is launched without a route, the saved active tab opens.
 
@@ -134,6 +136,6 @@ The saved layout is written after 400 ms with no further change.
 
 - **Looks unintended:** closing the only tab opens Today rather than the start page (also in [navigation](../foundations/navigation.md#open-questions-and-verification)).
 - **Not confirmed:** whether a tab can be restored after closing.
-- Kept tests: `clients/app/test/workspace.test.js` "opens, switches and closes tabs, reporting each change"; "saves a local tab's filter and view in the layout"; "opens the saved active tab when launched without a route"; "opens the other workspace's saved active tab after a switch and saves nothing into it"; "opens the saved active tab when the layout is already synced". `clients/app/test/layout.test.js` "opens and closes tabs, keeping one open"; "retargets an open tab with the same route and filter keys instead of adding one"; "resizes within limits and reorders tabs"; "fills in a default layout and drops malformed parts"; "reopens tabs saved on screens merged into Tasks and Today". The drop-onto-a-pane tests are listed by [panes and widgets](panes-and-widgets.md#open-questions-and-verification).
+- Kept tests: `clients/app/test/workspace.test.js` "opens, switches and closes tabs, reporting each change"; "saves a local tab's filter and view in the layout"; "opens the saved active tab when launched without a route"; "opens the other workspace's saved active tab after a switch and saves nothing into it"; "opens the saved active tab when the layout is already synced". `clients/app/test/layout.test.js` "opens and closes tabs, keeping one open"; "retargets an open tab with the same route and filter keys instead of adding one"; "resizes within limits and reorders tabs"; "fills in a default layout and drops malformed parts"; "reopens tabs saved on screens merged into Today and Tasks". The drop-onto-a-pane tests are listed by [panes and widgets](panes-and-widgets.md#open-questions-and-verification).
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

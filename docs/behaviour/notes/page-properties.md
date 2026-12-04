@@ -6,7 +6,7 @@ Properties are the fields stored in a note's frontmatter, the block between two 
 
 ## The simple case
 
-The user opens a note in edit mode and clicks "Add tags" under the meta line. A list offers the tags the workspace already has: "home" and "money". They type "garden" and press Enter. A chip "garden" appears. Eight hundred milliseconds later the footer reads "Saved" and the note's text now starts with a frontmatter block that lists the tag. Read mode shows a "garden" chip after the tag icon.
+The user opens a note, which opens in edit mode, and clicks "Add tags" under the title. A list offers the tags the workspace already has: "home" and "money". They type "garden" and press Enter. A chip "garden" appears. Eight hundred milliseconds later the toolbar's save state reads "Saved" and the note's text now starts with a frontmatter block that lists the tag. Read mode shows a "garden" chip after the tag icon.
 
 ## The interaction, event by event
 
@@ -22,8 +22,8 @@ stateDiagram-v2
 
 ### Starting
 
-- **Fields.** In edit and source modes one line under the meta line holds three fields, each after an icon instead of a label: tags as chips, the category, and the date written as the app writes dates elsewhere ("Mon 23 Nov", following the date format preference; a date in another year adds the year). The fields have no border until pointed at or focused. An empty field shows "Add tags", "Category" or "Date". When all three are empty, the line is faint until the pointer is over the title, the meta line or the fields, or a field has focus; on a touch screen it is shown at full strength. Tab moves through the fields. Clicking the date opens the date picker; while focused it is a date input.
-- **Read mode** shows the properties that have a value on the same kind of line: tags as chips, the category and the formatted date after their icons, and any other key as "key: value". With no values the line is not shown. The reader also shows the outline of headings and, below the text, "Linked from" ([links and backlinks](links-and-backlinks.md)).
+- **Fields.** In edit and source modes one line under the title holds three fields, each after an icon instead of a label: tags as chips, the category, and the date written as the app writes dates elsewhere ("Mon 23 Nov", following the date format preference; a date in another year adds the year). The fields have no border until pointed at or focused. An empty field shows "Add tags", "Category" or "Date". When all three are empty, the line is faint until the pointer is over the title, the toolbar or the fields, or a field has focus; on a touch screen it is shown at full strength. Tab moves through the fields. Clicking the date opens the date picker; while focused it is a date input.
+- **Read mode** shows the properties that have a value on the same kind of line: tags as chips, the category and the formatted date after their icons, and any other key as "key: value". With no values the line is not shown. Read mode also shows the outline of headings (with two or more headings) and, below the text, "Linked from" ([links and backlinks](links-and-backlinks.md)).
 - **Source mode.** Shows the frontmatter as text. Any key can be added there.
 - **Opening a tag field** lists known tags. Typing narrows the list and adds an entry "Add “<text>”".
 
@@ -43,11 +43,11 @@ The first change makes the editor dirty ([page editor](page-editor.md#becoming-e
 
 ### Finishing
 
-On save the body carries the new frontmatter. When every value is empty, the frontmatter block is removed. When the body had no frontmatter, one is added. The server reads the frontmatter on each save (`apply_frontmatter`) and updates the page's tags, category, date, icon and aliases from it. A key it does not know is kept in the text and ignored by the server.
+On save the body carries the new frontmatter. When every value is empty, the frontmatter block is removed. When the body had no frontmatter, one is added. The server reads the frontmatter on each save (`crates/aquamarine-server/src/routes/pages/yaml.rs` and the page save in `pages.rs`) and updates the page's tags, category, date, icon and aliases from it. In an encrypted workspace the device reads it instead. A key it does not know is kept in the text and ignored by the server.
 
 If the frontmatter is not valid YAML, the server keeps the text and ignores the properties. The fields show what the client could read. Not confirmed what the user sees.
 
-> Technical note: the client reads and writes frontmatter line by line without a YAML parser. The server uses `YAML.safe_load`. A form the client cannot read but YAML can may differ between the two.
+> Technical note: the client reads and writes frontmatter line by line without a YAML parser. The server reads a subset of YAML the way Ruby's `YAML.safe_load` did; what that reader refuses counts as no properties. A form the client cannot read but YAML can may differ between the two.
 
 ## Modifiers
 
@@ -71,10 +71,10 @@ If the frontmatter is not valid YAML, the server keeps the text and ignores the 
 | Escape | Closes a suggestion list. | The typed text in the field stays until the field loses focus. Not confirmed. |
 | Click outside | Closes a suggestion list. | Typed text not yet added as a chip is dropped. Not confirmed. |
 | Navigate away | Nothing to save. | The editor saves first ([navigation](../foundations/navigation.md#finishing)). Typed text not yet added as a chip is lost. |
-| Switch workspace | The editor closes. | The unsaved change is lost. |
+| Switch workspace | The editor closes. | The editor saves its change on leaving; it is queued in this workspace's outbox. |
 | Window hidden or closed | No effect. | A change on its timer is saved on this device. |
 | Server unreachable | No effect. | The change shows and waits in the outbox. |
-| Signed out | The editor is gone. | The change is lost. |
+| Signed out | The editor is gone. | A change already queued is kept for the same person's next sign-in. |
 | Key unavailable | Properties are hidden. | The save is refused. |
 | Changed elsewhere | The fields show the new values. | The typed values stay. See [page editor](page-editor.md#open-questions-and-verification). |
 | Deleted elsewhere | The editor shows "This page was deleted." | The change is lost. |
@@ -98,7 +98,7 @@ If the frontmatter is not valid YAML, the server keeps the text and ignores the 
 
 **Workspace folder.** The file's frontmatter is the note's properties. A page with fields but no frontmatter gets a block written from its tags, icon, category, date and last updated day ([workspace folder](../workspace-folder/workspace-folder.md)).
 
-**Publishing.** Properties are not shown on the public page. Not confirmed.
+**Publishing.** Properties are shown on the public page only when the publish panel's "Properties" toggle under "Show on page" is on; it is off by default. They then show as a list of key and value ([publishing](publishing.md)).
 
 **Extensions.** Extensions that read pages see the tags and category.
 
@@ -120,4 +120,4 @@ If the frontmatter is not valid YAML, the server keeps the text and ignores the 
 - What the user sees when frontmatter is invalid, and tag case handling, are not confirmed.
 - Kept tests: `clients/app/test/pages.test.tsx` "writes tags, category and date into the frontmatter and reads them back from typed frontmatter". `clients/app/test/markdown.test.js`: "adds a frontmatter block to a bare body and removes it when every value is empty"; "reads and replaces a block list, keeping other block lists whole"; "keeps keys it was not given"; "strips frontmatter and reads properties". `clients/app/test/shared_fields.test.tsx`: "offers known tags, adds the typed one, and removes the last chip with Backspace"; "edits the value as typed and fills it from a suggestion".
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

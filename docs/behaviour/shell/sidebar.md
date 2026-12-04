@@ -2,11 +2,11 @@
 
 ## Summary
 
-The sidebar is the column on the left of the app. From top to bottom it holds a header (the workspace button, then the "Search and commands", "Notifications" and "Capture" buttons), the links "Today", "Tasks", "Calendar", "Routines" and "Pages" followed by one link per extension view, and the "Pages" heading with the page tree below it. The "Tasks" link shows the number of inbox tasks. The sync status is not in the sidebar; it is in the footer bar along the bottom of the window. Three more built-in links, "Inbox", "Focus" and "Search", are hidden until the user shows them. There is no "Projects" link; projects are the project row of "Tasks". The user can reorder the links by dragging or from their context menu, hide some, and resize the column. On a narrow window (under 768 px) it becomes a drawer. The page tree is described in [page tree](../notes/page-tree.md); this document covers the links, their order, hiding, width, the drawer and the workspace button.
+The sidebar is the column on the left of the app. From top to bottom it holds a header (the workspace button, then the "Search and commands", "Notifications" and "Capture" buttons), the links "Today", "Calendar", "Lists" and "Notes", then one link per extension view under an "Extensions" heading, and the "Notes" heading (with the buttons "Daily note", "New section", "New folder" and "New note") above the page tree. Favourite notes are listed above the tree. No link shows a count. The sync status is not in the sidebar; it is in the footer bar along the bottom of the window. Four more built-in links, "Routines", "Inbox", "Focus" and "Search", are hidden until the user shows them. There is no "Projects" link; projects are in "Lists". The user can reorder the links by dragging or from their context menu, hide some, and resize the column. The order, hidden links and width belong to the member and sync across their devices. On a narrow window (under 768 px) it becomes a drawer. The page tree is described in [page tree](../notes/page-tree.md); this document covers the links, favourites, their order, hiding, width, the drawer and the workspace button.
 
 ## The simple case
 
-The user drags "Calendar" onto the top half of "Tasks". "Calendar" now sits above "Tasks", and the order is the same the next time the app opens on this device. They drag the column's right edge to make it wider; the width is kept on this device too.
+The user drags "Calendar" onto the top half of "Today". "Calendar" sits above "Today", and the order is the same the next time the app opens, on this device or on another device signed in as the same member. They drag the column's right edge to make it wider; the width is saved the same way.
 
 ## The interaction, event by event
 
@@ -25,11 +25,12 @@ stateDiagram-v2
 ### Starting
 
 - **Click or keyboard** on a link opens its screen under the [click rules](../foundations/actions-and-input.md#starting).
-- **Press on a link** may become a drag after 5 px. The link's tooltip says "Drag to reorder, or into a pane".
-- **Right click on a link** opens its context menu: "Open in new tab", "Move up", "Move down", "Hide", "Show hidden" (a submenu listing the hidden links, present only when some are hidden; "Inbox", "Focus" and "Search" are listed there until shown) and, on an extension view's link, "Extension settings". "Move up" is disabled on the first link, "Move down" on the last, and "Hide" when only one link is visible.
+- **Press on a link** may become a drag after 5 px. A link can be dropped into a pane.
+- **Click on a favourite note** opens it ([page tree](../notes/page-tree.md)). A note with no title shows as "Untitled"; one with no icon shows a star.
+- **Right click on a link** opens its context menu: "Open in new tab", "Move up", "Move down", "Hide", "Show hidden" (a submenu listing the hidden links, present only when some are hidden; "Routines", "Inbox", "Focus" and "Search" are listed there until shown) and, on an extension view's link, "Extension settings". "Move up" is disabled on the first link, "Move down" on the last, and "Hide" when only one link is visible.
 - **Press on the right edge** (the "Resize sidebar" handle) starts a resize. Double-clicking the handle sets the width back to 220 px. With the handle focused, Left and Right change the width by 16 px and save it.
 - **Workspace button** at the top (the workspace name, tooltip "Switch workspace") opens the "Workspaces" dialog ([workspaces](../start/workspaces.md)).
-- **Ctrl+1 to Ctrl+5** (Cmd on macOS) open "Today", "Tasks", "Calendar", "Routines" and "Pages" in that fixed order, whatever order the sidebar shows.
+- **Ctrl+1 to Ctrl+4** (Cmd on macOS) in the desktop app, and **Alt+1 to Alt+4** in the web app, open "Today", "Calendar", "Lists" and "Notes" in that fixed order, whatever order the sidebar shows. Other digits do nothing, and "Routines" has no key. The palette shows these keys on its "Go" rows. On a Mac in the web app, Option plus a digit types a character, so the keys act only outside text fields.
 - **Narrow window.** The "Open sidebar" button in the bar at the top opens the drawer.
 
 ### Ending at once
@@ -48,11 +49,11 @@ A drag begins at 5 px: the link is dimmed in place and a label with its name fol
 
 ### Finishing
 
-- **Drop on a link.** The dragged link moves before or after it. The new order is saved on this device. It is not synced to other devices or kept per workspace: every workspace on this device uses the same order. Hidden links are saved the same way, in a separate list (`sidebar_hidden`). The three optional links are saved the other way round: the list `sidebar_shown` holds the ones the user has shown.
-- **Show or hide an optional link.** "Inbox", "Focus" and "Search" are chosen from "Show hidden" and appear in the sidebar; "Hide" removes one again. "Inbox" opens the "Tasks" list filtered to the inbox ([inbox](../tasks/inbox.md)); "Focus" and "Search" open their screens.
+- **Drop on a link.** The dragged link moves before or after it. The new order is saved as `order` in the `sidebar` preference. That preference belongs to the member in this workspace, so it syncs to the member's other devices and other members do not see it. Hidden links are saved as `hidden` in the same preference. The four optional links are saved the other way round: `shown` holds the ones the user has shown. The write goes through the outbox like other preferences ([records and sync](../foundations/records-and-sync.md)).
+- **Show or hide an optional link.** "Routines", "Inbox", "Focus" and "Search" are chosen from "Show hidden" and appear in the sidebar; "Hide" removes one again. "Inbox" opens "Lists" filtered to the inbox ([inbox](../tasks/inbox.md)); the others open their screens.
 - **Drop a task on "Today".** A task with no scheduled time becomes due today; a scheduled task moves to today and keeps its time of day. A done task is not changed.
 - **Drop a task on "Inbox".** A scheduled task is unscheduled and returns to the inbox; its due date stays. An unscheduled or done task is not changed.
-- **Resize.** On release (or pointer cancel) the width is saved on this device.
+- **Resize.** On release (or pointer cancel) the width is saved in the `sidebar` preference. Resizing back to 220 px removes the saved width.
 - **Drawer.** On a narrow window opening a screen closes the drawer; so do Escape and a click on the dimmed content.
 
 The click after a drag is ignored so the dragged link does not also open.
@@ -64,8 +65,8 @@ The click after a drag is ignored so the dragged link does not also open.
 | Plain click | Opens in the current tab after the double-click window. With "Double-click opens in a new tab" off, opens at once. | A second click opens a new tab. |
 | Click with Ctrl, Cmd, Shift or Alt | The app's click rules do not apply; the link's own default behaviour does. What that is in the desktop app and each browser is not confirmed. | No effect. |
 | Narrow window | Drawer; the resize handle is hidden. | Opening a screen closes it. |
-| Hidden link | Not shown in the sidebar; its screen is still reachable from the palette. Shown again from "Show hidden" in any link's context menu. "Inbox", "Focus" and "Search" start hidden. | No effect. |
-| Web app | Same. | No effect. |
+| Hidden link | Not shown in the sidebar. Shown again from "Show hidden" in any link's context menu. "Routines", "Inbox", "Focus" and "Search" start hidden. The palette has "Go" rows for "Focus", "Search" and "Inbox" but none for "Routines", which is reached from the "Lists" screen's "Routines" button, a routine's row, or by showing the link. | No effect. |
+| Web app | Same, with Alt+1 to Alt+4 for the screens. | No effect. |
 | Several workspaces | The "Workspaces" dialog lists them, the current one checked. | No effect. |
 
 ## Cancel and interrupt
@@ -75,13 +76,13 @@ The click after a drag is ignored so the dragged link does not also open.
 | Escape | Closes the drawer on a narrow window. | Ends a drag with nothing moved. A resize is not ended by Escape and continues until release. |
 | Click outside | A click on the dimmed content closes the drawer. | Not applicable. |
 | Navigate away | The drawer closes. | A drag is not ended by navigation; it continues until release, Escape or pointer cancel. |
-| Switch workspace | Order, hidden links and width are kept on this device and are the same in every workspace. | Not confirmed whether a drag survives the switch. |
+| Switch workspace | The new workspace shows the member's own `sidebar` preference for it. | Not confirmed whether a drag survives the switch. |
 | Window hidden or closed | Nothing to keep. | An unfinished drag or resize is not saved. |
-| Server unreachable | No effect on the sidebar; the footer bar's sync status shows "Offline · N waiting". | No effect. |
-| Signed out | Returns to sign-in; order, hidden links and width stay on this device. | Same. |
+| Server unreachable | No effect on the sidebar; the footer bar's sync status shows "Offline · N waiting". A change to the order waits in the outbox. | No effect. |
+| Signed out | Returns to sign-in; the saved order is on the server and comes back after the next sign-in. | Same. |
 | Key unavailable | Locked notes show in the tree as "Untitled". | No effect. |
-| Changed elsewhere | The tree updates; link order does not. | No effect. |
-| Deleted elsewhere | A page row disappears from the tree. An extension view removed elsewhere loses its link. | No effect on a link drag. |
+| Changed elsewhere | The tree updates; so do link order, hidden links and width when the member changed them on another device. A change made elsewhere takes effect after the next preference sync. | No effect. |
+| Deleted elsewhere | A page row disappears from the tree and from the favourites. An extension view removed elsewhere loses its link. | No effect on a link drag. |
 | Input changes | No effect. | A pointer cancel ends a drag with nothing moved, and ends a resize with the current width saved. Other keys than Escape do not affect a drag. |
 
 ## Interactions with other systems
@@ -92,7 +93,7 @@ The click after a drag is ignored so the dragged link does not also open.
 
 **Offline and sync.** The sidebar shows no sync state. The [sync status](sync-status.md) in the footer bar does, for example "Synced 2 min ago · 3 waiting", "Offline · 3 waiting" ([records and sync](../foundations/records-and-sync.md)).
 
-**Other devices and members.** Order, hidden links and width are kept on this device and are not synced. They are shared by every workspace on this device.
+**Other devices and members.** Order, hidden links and width sync across the member's devices. Other members of the workspace keep their own.
 
 **History and undo.** None.
 
@@ -122,9 +123,8 @@ The click after a drag is ignored so the dragged link does not also open.
 
 ## Open questions and verification
 
-- Product question: should sidebar order and hidden items sync across devices, or be kept per workspace?
 - Not confirmed: what happens to a link drag when the window goes from wide to narrow or the workspace is switched during it; no code ends the drag in either case.
 - Not confirmed: what a Ctrl, Cmd, Shift or Alt click on a link does in the desktop app.
-- Kept tests: `clients/app/test/sidebar.test.tsx`; `clients/app/test/app.test.tsx` "keeps the sidebar order and hidden links the next time the app opens"; "opens the workspace menu and the palette from the shell".
+- Kept tests: `clients/app/test/sidebar.test.tsx` "leaves optional links out until they are shown, and saves that choice as a preference"; `clients/app/test/app.test.tsx` "keeps the sidebar order and hidden links the next time the app opens"; "puts extension tabs under their own heading and keeps each section's order apart"; "lists favorite notes in the sidebar above the note tree"; "opens the workspace menu and the palette from the shell"; "binds Alt+1 to 4, Alt+N and ? in the web app, where the browser keeps Ctrl+digit".
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

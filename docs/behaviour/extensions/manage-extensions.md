@@ -2,13 +2,15 @@
 
 ## Summary
 
-Extensions are installed, turned on, updated and removed in Settings, Integrations, in the "Extensions" group. The group appears in the desktop app only. An extension is a manifest plus a script. It is installed on this device, then turned on per workspace. Turning it on creates an extension-kind device token that holds only the scopes the manifest asks for. See the [extensions guide](../../extensions/guide.md) for the API; this document covers what the user sees.
+Extensions are installed, turned on, updated and removed in Settings, on the "Extensions" tab (under the "Workspace" heading). The tab has two groups: "Installed" and "Available". An extension is a manifest plus a script. It is installed on this device, then turned on for one workspace. Turning it on mints an extension-kind token that holds only the scopes the manifest asks for. See the [extensions guide](../../extensions/guide.md) for the API; this document covers what the user sees.
 
-Workspace-folder extensions are not supported: the app loads extensions only from its own data folder, which the index installs fill.
+The tab is the same in the desktop app and the web app. Only the workspace folder source needs the desktop app. Where extensions come from (the index address and the workspace folder) is set on the "Developer" tab, in the "Extension sources" group.
+
+Installing, turning on and uninstalling need a workspace owner or admin. A member sees the line "Only the workspace owner and admins can change these." above the list. Install and Uninstall are disabled for them, and so is the switch while the extension is off. A member can still turn an extension off.
 
 ## The simple case
 
-The user opens Settings, Integrations. The group lists "None installed" and, under the "Community index" row, Word count, Recipes, People and Personal, each with Install. They press Install on Word count. The index row shows "Installed" and the extension appears in the list above with Enable and Uninstall. They press Enable. A confirm "Enable Word count?" says "It asks to: read:notes. It gets a token with only these scopes." They confirm. The row shows Disable, and a Word count widget becomes available to add to a pane.
+The owner opens Settings, Extensions. "Installed" says "No extensions installed". "Available" lists Word count, Recipes, People and Personal, each with Install. They press Install on Word count. It moves to "Installed", with its switch off. They turn the switch on. A confirm "Enable Word count?" says "It asks to: read notes. It gets a token with only these scopes." They press Enable. The switch is on, and a Word count widget appears in the widget tray.
 
 ## The interaction, event by event
 
@@ -16,54 +18,60 @@ The user opens Settings, Integrations. The group lists "None installed" and, und
 stateDiagram-v2
     [*] --> Listed: in the index
     Listed --> Installed: Install (commit)
-    Installed --> Enabled: Enable, confirm (commit)
-    Installed --> Installed: Enable, cancel (discard)
-    Enabled --> Installed: Disable (commit)
+    Installed --> Enabled: switch on, Enable (commit)
+    Installed --> Installed: switch on, Cancel (discard)
+    Enabled --> Installed: switch off (commit)
     Installed --> [*]: Uninstall, confirm (commit)
     Enabled --> UpdateOffered: index has a newer version
-    UpdateOffered --> Enabled: Update to X
-    UpdateOffered --> Held: update asks for more scopes
+    UpdateOffered --> Enabled: Update, confirm (commit)
+    Enabled --> Held: new scopes arrive without Update
     Held --> Enabled: Allow access, confirm (commit)
 ```
 
 ### Starting
 
-The group lists the installed extensions, then a "Community index" row with its address and a Refresh button, then one row for each entry of the index, then a "Change index" form. With nothing installed the first row reads "None installed" with "Install one from the community index below."
+"Installed" lists each installed extension with its name, its version, and a check mark badge ("Official") when it came from the server's own index. The row's hint joins the description, the scopes in words (or "No data access"), where it came from ("From the official index", "From <host>" for a custom index, or "From the workspace folder") and any error. Each row has a switch labelled "<name> enabled". Extensions installed from an index also have an actions menu with Uninstall. Extensions loaded from the workspace folder have no Uninstall: remove the folder to remove them.
 
-An index from the server shows an "Official" badge. A custom index does not. The index address is read from `<server>/extensions/index.json` unless the person has entered another. "Change index" takes an `https://` address, or an `http://` one on this computer or the local network; an empty address goes back to the server's index. An address that is not an extension index shows the problem in place of the entries.
+"Available" lists the index entries that are not installed, with name, description and "by <author>", and an Install button. "Refresh" reads the index again. While it loads the group shows "Loading", and with nothing to offer "Nothing else to install". An index that cannot be read shows its error as a note and an empty list.
 
-Each index entry shows its name and version, its description, and Install, or an "Installed" badge. Install reads the entry's `manifest.json` and script, checks the manifest and saves both on this device. It is refused with a message when the manifest's `id` differs from the entry's, or when the manifest breaks a rule: the id must be 2 to 64 lowercase letters, digits and dashes, "aquamarine" is reserved, the version must be `major.minor.patch`, `minAppVersion` must not be newer than the app, a scope must be one the API lists, collection names are lowercase letters, digits and underscores, and at most 10 `links` are allowed. The code may be at most 512 KiB.
+The index is `<server>/extensions/index.json` unless the person set another on the Developer tab (Extension sources, Index, Change). The form takes an `https://` address, or an `http://` one on this computer or the local network. An empty address goes back to the server's index. Anything else is refused with "The index address must start with https:// (http:// only on this computer or the local network)". The server serves the community index from its `community/` folder.
+
+Install reads the entry's `manifest.json` and script, checks the manifest and saves both on this device. It is refused when the manifest's `id` differs from the entry's, when the manifest breaks a rule (an id of 2 to 64 lowercase letters, digits and dashes, "aquamarine" reserved, a `major.minor.patch` version, `minAppVersion` not newer than the app, only scopes the API lists, collection names of lowercase letters, digits and underscores, at most 10 `links`), when the extension is already loaded from the workspace folder, or when the code is over 512 KB.
 
 ### Ending at once
 
-Cancel, Escape or a click outside a confirm changes nothing.
+Cancel, Escape or a click outside a confirm changes nothing. The switch returns to its saved state until the answer is known.
 
 ### Becoming extended
 
-Enable confirms first. It then registers the extension's collections and tools with the server, mints the token, saves it in the system keychain and starts the extension. While a button waits for the server, every Install, Update, Enable, Disable and Uninstall button is disabled.
+Turning the switch on confirms first. The app then tells the server the extension's collections and tools (when this version is not registered yet), mints the token, saves it on this device and starts the extension.
 
 ### While extended
 
-An extension that fails to load, or whose code throws while it starts, shows a "Failed" badge and the reason in its row: "Did not start: <reason>". The other extensions still start. A manifest that no longer passes shows the folder name with "Does not load: <reason>".
+An extension whose code throws while it loads, or whose registration is invalid, stays listed. The error shows in the row's hint and the other extensions still start. A start-up error also shows when a version asks for more scopes than were granted ("It now asks for <scopes> and stays off until you choose Allow access."), when notes are end-to-end encrypted and the extension reads them but its collections are not encrypted ("Notes are end-to-end encrypted, so it cannot save <collections> until you encrypt them under Settings, Encryption."), or when the server did not take its data ("The server did not take its data: <reason>"). A workspace folder whose manifest fails shows a "Folder skipped" row with the reason.
 
 ### Finishing
 
-- **Enable:** the extension's widgets become available in the widget tray. An extension that asks for no scopes says "It asks for no access to your data."
-- **Disable:** the token is revoked, the extension stops and its widgets show "This widget's extension is not running."
-- **Uninstall:** the confirm "Uninstall <name>?" says "Its token is revoked and its settings on this device are removed." Its records stay on the server.
-- **Update:** the row shows "Update to X" when the index has a newer version. Pressing it installs that version, and the extension keeps running if the new version asks for no more scopes than the person allowed. Such an update first registers the new version's collections and tools with the server, as Enable does; if the server refuses, the old version stays installed and the error shows.
-- **Held update:** a version that asks for more scopes is installed but does not run. The row reads "This version also asks to: <scopes>." and shows "Allow access". Pressing it confirms the scopes again, revokes the old token and mints a new one.
-- **Start:** enabled extensions start again when a workspace opens. An extension whose manifest asks for more than it was granted does not start.
+- **Enable:** the extension's widgets, commands and tabs appear. An extension that asks for no scopes says "It asks for no access to your data."
+- **Disable:** no confirm. The token is revoked on the server, the extension stops and its widgets and commands go. Its MCP tools are removed from the server and come back when it is turned on again. Its records stay.
+- **Uninstall:** the confirm "Uninstall <name>?" says "Its token is revoked and its settings on this device are removed." The registration and its MCP tools are removed from the server. Its records stay, so installing it again finds them.
+- **Update:** an "Update to X" button shows when the index the copy came from has a newer version. It opens "Update <name> to <version>?", which lists "Source" and "Access", and for each change "Adds" or "Removes" a scope, or "Adds", "Removes" or "Changes" an "AI tool <name>". An update with no change reads "No change to access or AI tools". Update installs the new version and, for an enabled extension, grants the scopes it adds with a new token. If the server refuses the new version's data, the old version stays installed and the error reads "The server refused <name> <version>: <reason>". If the manifest changed since the person looked, it reads "<name> changed since you reviewed it. Try again."
+- **Another index's copy:** when an extension was installed from a different index than the current one, the row offers "Install from <host>" in place of an update. The confirm "Install <name> from <host>?" says it replaces the copy, stays off until enabled, and can read the records the old copy saved. The new copy starts with no token or settings in any workspace.
+- **Held version:** a version that gains scopes without going through Update (a rescanned workspace folder) does not start. The row shows "Allow access". The confirm "Allow <name> more access?" says "It now also asks to: <scopes>. It stays off until you allow this." Allow mints a new token.
+- **Start:** enabled extensions start again when a workspace opens. One with no saved token shows "Enable it again to give it a token." A workspace folder extension whose folder is gone is turned off and its token revoked.
 
 ## Modifiers
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Server index | "Official" badge. | Change index removes the badge. |
-| Custom index | No badge. | Emptying the address restores the server's. |
-| Workspace | Enabled state and tokens are per workspace on this device. | Switching loads that workspace's. |
-| Web app | The group is not shown. | No effect. |
-| Declares MCP tools | The tools register with the server when the extension is enabled or updated. | No effect. |
+| Server index | "Official" badge. | Changing the index removes the badge from new installs. |
+| Custom index | Source reads "From <host>". Updates come only from that index. | Emptying the address restores the server's index. |
+| Workspace | Turned-on state and tokens are per workspace on this device. | Switching stops the extensions and loads the other workspace's. |
+| Owner or admin | Can install, turn on and uninstall. | Same. |
+| Member | Sees "Only the workspace owner and admins can change these." Install, Uninstall and turning on are disabled. | Turning off still works. |
+| Workspace folder | Extensions in `<workspace folder>/.aquamarine/extensions/<name>/` are listed as "From the workspace folder". Desktop only. | Rescan on the Developer tab reads the folder again. |
+| Web app | Same tab. No workspace folder. | No effect. |
+| Declares MCP tools | The tools register with the server when the extension is turned on. | Turning it off removes them. |
 
 ## Cancel and interrupt
 
@@ -71,55 +79,55 @@ An extension that fails to load, or whose code throws while it starts, shows a "
 |---|---|---|
 | Escape | Closes a confirm and changes nothing. | Not confirmed. |
 | Click outside | Same as Escape. | Not confirmed. |
-| Navigate away | Nothing changes. | The call continues and the list is drawn again when it ends if the group is open. |
-| Switch workspace | The other workspace's enabled list applies. | Not confirmed. |
-| Window hidden or closed | Installed files stay on this device. | An Enable not finished may leave a token without a saved grant. Not confirmed. |
-| Server unreachable | Install and Refresh fail with an error. | Enable fails with an error and enables nothing. |
-| Signed out | Extensions stop. | Same. |
-| Key unavailable | No effect on management. | No effect. |
+| Navigate away | Nothing changes. | The call continues and the list is drawn again when it ends, if the tab is open. |
+| Switch workspace | The other workspace's list and tokens apply. | The extensions stop. A call in flight may still finish. Not confirmed. |
+| Window hidden or closed | Installed files stay on this device. | An Enable that did not finish may leave a token the app did not save. Not confirmed. |
+| Server unreachable | Refresh fails with an error note. | Enable and Update fail with an error note and change nothing. |
+| Signed out | Extensions stop and every extension token on this device is ended, in every workspace. Their settings are removed. | Same. |
+| Key unavailable | No effect on management. | An extension with encrypted collections cannot read them. |
 | Changed elsewhere | A newer index entry shows "Update to X" after Refresh. | Same. |
-| Deleted elsewhere | A token revoked elsewhere is treated as revoked when disabling. | Same. |
+| Deleted elsewhere | Not confirmed. | Not confirmed. |
 | Input changes | No effect. | No effect. |
 
-The person is left with the extension in its last settled state: installed or not, enabled or not.
+The person is left with the extension in its last settled state: installed or not, on or off.
 
 ## Interactions with other systems
 
-**Permissions.** Enabling shows the scopes the extension asks for. The token holds exactly those. A token of another kind cannot be used to skip the confirm.
+**Permissions.** The token holds exactly the scopes the manifest asks for. Registering and removing an extension need an owner or admin on the server ("Only workspace admins can do that."). The client disables the buttons for members. Update is not disabled for members. Not confirmed what a member sees when an update needs the server to register new data.
 
-**Encryption.** An extension collection can be encrypted ([encrypt a collection](../encryption/encrypt-a-collection.md)). Management itself does not touch keys.
+**Encryption.** An extension collection can be encrypted ([encrypt a collection](../encryption/encrypt-a-collection.md)). An extension with `read:notes` cannot use `tasks.*`, `routines.start` or calendar writes while notes are end-to-end encrypted. Management itself does not touch keys.
 
-**Offline and sync.** Install, Refresh, Enable, Disable and Update need the server. Nothing is queued ([records and sync](../foundations/records-and-sync.md)).
+**Offline and sync.** Install, Refresh, turning on and Update need the server. Nothing is queued ([records and sync](../foundations/records-and-sync.md)).
 
-**Other devices and members.** Enabled state is per workspace and per device. The index address is per device.
+**Other devices and members.** The installed list, the tokens and the index address are per device. The list of turned-on extensions is kept on this device for each workspace. Other members and other devices do not see it.
 
-**History and undo.** None. Uninstalling keeps the records, so installing again finds them.
+**History and undo.** None. Uninstalling keeps the records.
 
-**Containers.** Per workspace.
+**Containers.** Turned-on state, tokens and extension settings are per workspace.
 
 **Archived and locked state.** None.
 
-**Workspace folder.** None. Extensions in a workspace folder are not supported.
+**Workspace folder.** Extensions in `<workspace folder>/.aquamarine/extensions/` load on the desktop app. A folder whose `id` is already installed from an index is refused with "<name> is already installed. Remove that copy to load this one." While a desktop workspace has no folder yet, nothing from folders starts and nothing is turned off.
 
 **Publishing.** None.
 
 **Extensions.** Owned here.
 
-**AI and MCP.** Declared tools become MCP tools when an extension is enabled. The app does not remove them when the extension is disabled or uninstalled.
+**AI and MCP.** Declared tools become MCP tools when an extension is turned on and are removed when it is turned off or uninstalled. A new version's tool changes show in the update confirm.
 
 **Notifications and webhooks.** None.
 
-**Preferences.** The index address and the enabled extensions are kept on this device, not in the workspace's preferences.
+**Preferences.** The index address and the turned-on extensions are kept on this device, not in the workspace's preferences. "Apply custom CSS to extension views and widgets" in the theme settings applies to extension frames.
 
 ## Edge cases
 
-- Signing out stops the extensions, but the app does not revoke their tokens. Looks like a bug.
-- The grant is saved on this device only. A token minted for a grant that failed to save stays on the server.
+- The "Extension settings" item in the right-click menu of an extension's tab, widget or sidebar entry opens this tab, scrolls to that extension's row and highlights it.
+- The index and extension files are fetched without the person's sign-in token.
 
 ## Open questions and verification
 
-- Looks like a bug: sign-out does not revoke extension tokens, and Disable and Uninstall do not remove the extension's registration or tools from the server.
-- Whether the server serves `/extensions/index.json` and the community folders: Not confirmed. The code that answers them is not in the server yet.
-- Kept tests: in `crates/aquamarine-app/tests/ui/settings_extensions.rs`, `installs_from_the_index_enables_with_a_scoped_token_then_disables_and_uninstalls` and `an_update_asking_for_more_is_held_until_access_is_allowed` and `an_update_within_the_granted_scopes_registers_the_new_version`. In `crates/aquamarine-ext/tests/sandbox.rs`, `an_extension_that_allocates_without_end_fails_at_the_memory_limit_and_keeps_running`, `an_infinite_loop_is_interrupted_at_the_deadline` and `a_call_outside_the_manifests_scopes_is_refused_before_it_reaches_the_app`.
+- Decided 2026-12-04, not built yet: a device turns on an extension by itself when its code is installed there and the synced list of enabled extensions says it is enabled. It mints its own extension token. See [owner-questions.md](../owner-questions.md), "Follow-ups, 2026-12-04", Extensions 3. Today a device that has the extension installed but no token shows "Enable it again to give it a token."
+- Not confirmed: what a member sees when pressing Update on an enabled extension whose new version needs the server to register data.
+- Kept tests in `clients/app/test/extensions.test.tsx`: "installs the sample word-count extension from the index and runs it", "lets a plain member neither install, enable nor uninstall an extension in Settings", "starts enabled extensions again on the next launch", "loads the extensions of the open workspace's folder after a switch", "marks an extension from a custom index as unofficial, also after a restart", "lists each extension at its manifest's version in the index", "offers an update when the index has a newer version, and keeps it enabled", "holds an update that asks for more scopes until they are allowed", "takes a disabled extension's MCP tools away and keeps its records, and gives them back when it is enabled", "keeps the installed version when the server refuses an update's data", "offers updates only from the index a copy came from, and installs another index's copy with no token", "lists an update's new scopes and AI tools before installing it, then grants them", "refuses an index entry whose manifest claims another id", "keeps tokens and settings per workspace and drops all of them on sign-out", "does not start an extension whose manifest asks for more than it was granted". Contract cases: `extensions/update-and-index`, `extensions/destroy`, `extensions/refused` and `extensions/community-index`.
 
-Verified against Aquamarine commit `90841c9a9cb3f28632056735bdaad637b158a943`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

@@ -2,11 +2,11 @@
 
 ## Summary
 
-Settings, AI is where the user turns the assistant on and says which model answers, which web search it may use, and which remote tool servers it may call. Everything here belongs to the user, not the workspace: another member cannot see or change it. API keys are write-only: once saved they never come back to the screen. The AI bar and proposed actions use this setup ([AI bar](ai-bar.md), [proposed actions](proposed-actions.md)). Ask has its own key ([ask key](../settings/ask-key.md)).
+The "AI" group of Settings has two tabs. "Assistant" is where the user turns the assistant on ("Use AI"), picks its layout per device, writes instructions, sets the suggestions shown while writing and reads past conversations ([AI history](ai-history.md)). "Models and tools" is where the user says which model answers ("Models"), which web search it may use ("Web search") and which remote tool servers it may call ("MCP servers"). A decision model for paragraph suggestions is on the "Developer" tab ([note suggestions](note-suggestions.md)). The AI settings belong to the user, not the workspace: another member cannot see or change them. API keys are write-only: once saved they never come back to the screen. The AI bar and proposed actions use this setup ([AI bar](ai-bar.md), [proposed actions](proposed-actions.md)). Ask has its own key ([ask key](../settings/ask-key.md)).
 
 ## The simple case
 
-The user opens Settings, AI, switches "Use AI" on, clicks "Add a model", chooses "Anthropic", types a name, model and API key, and clicks "Add model". They click "Test" and the row shows "Ready". Ctrl+J now opens the AI bar.
+The user opens Settings, Assistant, and switches "Use AI" on (hint: Ctrl+J opens the AI). On "Models and tools" they click "Add model", choose "Anthropic", type a name, model and API key, and click "Add model". They open the row's "<name> actions" menu and choose "Test". Ctrl+J now opens the AI.
 
 ## The interaction, event by event
 
@@ -22,10 +22,10 @@ stateDiagram-v2
 
 ### Starting
 
-- **"Use AI"** switches the assistant on for this user. Nothing is sent to any provider while it is off.
-- **"Add a model"**: choose "Anthropic" or "OpenAI-compatible", then "Name", "Model", "Base URL" (OpenAI-compatible only) and "API key".
-- **Web search**: "Add web search" with a provider (Brave Search, Tavily, Exa, "Serper (Google)", "SearXNG"), "Base URL" for SearXNG and "API key" ("API key (optional)" where optional).
-- **MCP servers**: "Add an MCP server" with "Name", "Server URL" and "Sign-in" ("OAuth sign-in", "Header or token", "None"); for a header, "Header name" and "Header value".
+- **"Use AI"** switches the assistant on for this user. Nothing is sent to any provider while it is off. It sits on the Assistant tab with "Layout" ("Beside changes", "In place", "Command box", "Docked panel"; saved on this device only) and "Instructions".
+- **"Add model"** (Models and tools): choose "Anthropic" or "OpenAI-compatible", then "Name", "Model", "Base URL, optional" and "API key". An empty list reads "No models yet. Add one to use AI."
+- **Web search**: "Add web search" with a service (Brave Search, Tavily, Exa, "Serper (Google)", "SearXNG"), a "Base URL" (required for SearXNG) and an "API key".
+- **MCP servers**: "Add MCP server" with "Name", "Server URL" and "Sign-in" ("OAuth sign-in", "Header or token", "None"); for a header, "Header name" and "Header value". An empty list reads "No MCP servers".
 
 ### Ending at once
 
@@ -33,16 +33,16 @@ stateDiagram-v2
 
 ### Becoming extended
 
-Saving sends the form to the server and waits; these settings are not queued ([records and sync](../foundations/records-and-sync.md)). Every saved model, decision model, web search and MCP server row has "Edit", "Test" and "Remove", in that order. "Test" calls the provider, and stays disabled with "Turn on Use AI first." until AI is on. For a decision model it asks one question and shows "The decision model answered". For an MCP server it reloads the tools and shows how many came back.
+Saving sends the form to the server and waits; these settings are not queued ([records and sync](../foundations/records-and-sync.md)). Every saved model, decision model, web search and MCP server row has an actions menu ("<name> actions") with "Edit", "Test" and "Remove" (an MCP server also has "Sign in" or "Sign in again" and "Turn off" or "Turn on"). "Test" calls the provider, and stays disabled with "Turn on Use AI first." until AI is on. For a decision model it asks one question and shows "The decision model answered". For an MCP server it reloads the tools and shows how many came back.
 
 ### While extended
 
 - Editing a saved model, decision model, web search or MCP server keeps its key or header value when that field is left blank. The web search form shows only when nothing is saved or after "Edit".
-- Selecting a model makes it the one used, and deselects the others. Removing the selected one selects another.
+- "Use" on a model row makes it the one used and shows "In use" there instead, and the others get "Use". Removing a model asks "Remove <name>?" first; removing the one in use selects another.
 - A base URL pasted with the API's request path is saved as the base the client appends to.
 - A private address is refused for a model URL unless the deployment allows private hosts. A host that resolves to a private address after being checked is never connected to.
 - A new OAuth server sends the user to the browser to sign in; the sign-in finishes only in the browser that started it, then returns. A row can show "Needs sign-in" with "Sign in again".
-- Each server lists its tools. By default every write tool asks. The user can allow one tool to run without asking, keeping the others asking.
+- Each server lists its tools under its "Tools" button, each with a checkbox: "asks first" or "runs without asking" (and "marked read-only by the server" where it says so). By default every tool asks. The user can allow one tool to run without asking, keeping the others asking.
 - A new server URL clears the server's allowed tools and its OAuth sign-in. "Turn off" and "Turn on" disable and enable a server. "Remove" deletes it and its saved sign-in, after confirmation ("Its saved sign-in is deleted.").
 - Removing web search asks first: "Remove web search?" / "The AI can no longer search the web."
 
@@ -67,7 +67,7 @@ The row shows its state: "Ready", "Needs sign-in" or "Error". A saved key shows 
 | Escape | Not confirmed. | Not confirmed. |
 | Click outside | No effect. | No effect. |
 | Navigate away | A form's text is lost. | Same. |
-| Switch workspace | Settings belong to the user and carry over. | Open form lost. |
+| Switch workspace | Settings belong to the user and carry over; the layout is stored on the device. | Open form lost. |
 | Window hidden or closed | No effect. | A browser sign-in can finish later. |
 | Server unreachable | Saves and tests fail. | Same. |
 | Signed out | Returns to sign-in. | Same. |
@@ -102,7 +102,7 @@ The row shows its state: "Ready", "Needs sign-in" or "Error". A saved key shows 
 
 **Notifications and webhooks.** No interaction.
 
-**Preferences.** "Use AI".
+**Preferences.** "Use AI" and "Instructions" are saved on the server for the user; "Layout" is saved on this device.
 
 ## Edge cases
 
@@ -112,6 +112,6 @@ The row shows its state: "Ready", "Needs sign-in" or "Error". A saved key shows 
 ## Open questions and verification
 
 - Not confirmed: Escape in forms, live refresh, whether the setup follows the user across workspaces.
-- Kept tests: `clients/app/test/ai.test.tsx` "turns AI on in settings and sends a new OAuth server to the browser to sign in"; "edits a saved model in place and keeps its key when the key field is left blank". Server: `ai_providers_test.rb` all kept tests (key storage, search key, base URL, other member, selection, test, Anthropic call, private address checks, "the AI setting is the user's own, not the workspace's"); `ai_servers_test.rb` "a header server's secret...", "another member of the workspace cannot see or use a user's servers", "OAuth sign-in registers, keeps the tokens encrypted, and only finishes in the browser that started it", "a user who has not turned AI on cannot reach their servers"; `test/models/web_search_provider_test.rb` "each kind sends its API's request and reads its API's response", "a pasted Brave-compatible request URL is saved as its base URL", "a rejected key becomes an error the user can act on".
+- Kept tests: `clients/app/test/ai.test.tsx` "turns AI on in settings and sends a new OAuth server to the browser to sign in"; "shows the saved AI instructions and saves an edit"; "edits a saved model in place and keeps its key when the key field is left blank"; "lets the user allow one server tool to run without asking, keeping the others asking". Contract cases in `crates/aquamarine-contract/tests/cases/ai.rs`: `ai/settings`, `ai/providers`, `ai/provider-and-search-tests`, `ai/provider-refusals-and-selection`, `ai/web-search`, `ai/web-search-keys`, `ai/servers`, `ai/server-refresh`, `ai/server-refusals`, `ai/server-oauth-sign-in`, `ai/server-oauth-refresh` and `ai/needs-ai-on`.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

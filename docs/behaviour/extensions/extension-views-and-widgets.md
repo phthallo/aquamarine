@@ -2,115 +2,134 @@
 
 ## Summary
 
-An enabled extension can add widgets to panes, views and commands. Each view gets a palette row and a sidebar entry under the "Extensions" heading, below the app's own entries; it reorders only among the other extension entries. A view opens at the route `ext/<extension>/<view>/<path>`. Each command gets a palette row. The extension's code runs in an embedded JavaScript engine on its own thread, with no network or storage. It returns a tree of the app's own components, not HTML. The app checks the tree and draws it in the person's theme. Pressing a button or submitting a form goes back to the extension as an action. See the [extensions guide](../../extensions/guide.md) and [components](../../extensions/components.md).
+A turned-on extension can add three things: a widget (a pane of HTML), a tab (a view, with its own address) and commands in the palette. This document covers what the person sees and does with them. How extensions are installed and turned on is in [manage extensions](manage-extensions.md). Records are in [extension records](extension-records.md).
+
+The extension's code runs in a Web Worker inside a hidden sandboxed frame. It returns an HTML string. The app cleans the HTML, then draws it in a visible sandboxed frame that takes the person's theme, accent, font and density (and their custom CSS when "Apply custom CSS to extension views and widgets" is on). The frame cannot load anything from the network, so images, styles, scripts and links are removed. Widgets and tabs work the same in the desktop app and the web app.
+
+- **Widget:** added from the widget tray (the "Widgets" button on the tab strip) to any pane. It shows the open note when the extension has `read:notes`, and the open route when it has `read:workspace`. It cannot use forms or inputs.
+- **Tab:** a sidebar entry under the heading "Extensions", with an icon from a fixed set. Its route is `ext/<extension>/<view>/<path>`. It can use forms, tables and inputs.
+- **Command:** listed in the palette as "<extension name>: <command name>", kind "Extension".
+
+Right-clicking an extension's tab, widget or sidebar entry offers "Extension settings", which opens its row in Settings.
 
 ## The simple case
 
-With Word count enabled, the user opens the widget tray and adds the "Word count" widget to a pane. It reads "Open a note to count it." They open a note. The widget shows the number of words, characters and the reading time, and a button "Count every note". Pressing it runs the extension's action, which counts every note and stores the total in the extension's settings. The widget then shows "Every note: 1,504 words". The extension also returns the text "1,504 words in 2 notes", which the app shows as a toast. The same command runs from the palette as "Count every note".
+The person turns on Word count and adds the "Word count" widget to a pane. With a note open, the widget shows "<n> words · <n> characters · <n> min read" and the note's title. It has a "Count every note" button. They press it. The command reads every note, saves the total, and the widget shows "Every note: <n> words".
+
+In Recipes, the person opens the Recipes tab in the sidebar, presses "New recipe", fills the form and presses "Save". The tab shows the recipe. A status line with Undo appears after a delete.
 
 ## The interaction, event by event
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Idle
-    Idle --> Rendering: widget added, open page changed, data changed
-    Rendering --> Shown: tree returned and accepted
-    Rendering --> Fallback: timeout, error or invalid tree
-    Shown --> Acting: button or form used
-    Acting --> Rendering: action returns (commit)
-    Acting --> Rendering: action fails (discard)
+    [*] --> Loading: tab or widget opens
+    Loading --> Shown: HTML cleaned, drawn
+    Loading --> Error: render fails or times out
+    Shown --> Loading: records change, size changes, command runs
+    Shown --> Acting: click, submit or change
+    Acting --> Shown: action done (commit)
+    Acting --> Shown: confirm cancelled (discard)
+    Shown --> Off: extension turned off
 ```
 
 ### Starting
 
-A widget is added from the widget tray like any widget ([navigation](../foundations/navigation.md)). Its kind in the tray is the extension's widget name. If the widget's extension is not running, the widget says "This widget's extension is not running."
-
-A widget draws when it is added, when the open page changes, when its tile changes size class, and after each action. It draws for its tile's size: `compact` below 420 px wide, `medium` below 640 px, else `full`. It receives the open page, with its body, when the extension holds `read:notes`, and what the active tab shows when it holds `read:workspace`.
-
-Views and commands: the extension may register them, up to 5 views and 20 commands. A view opens from its sidebar entry or palette row, and draws for the size of the screen area, with the path that follows the view in the route. Until the extension has loaded, the view shows a loading row. If the extension is not running, it says "This view's extension is not running."; if it failed to start, "This view's extension did not start: <error>"; for an unknown view, "This extension has no such view.". A command runs from its palette row, or when a widget button's action has the same name as the command and the widget has no action handler of its own. Each navigation sends the `view` notice to extensions that hold `read:workspace`.
+A widget renders when its pane appears, when the open note or route changes (for an extension that can see them), when the pane changes size class (`compact`, `medium`, `full`) and after one of its own commands finishes. A tab renders when it opens, when its records change, when its size class changes and when its path changes. A tab shows "Loading" until the first render arrives. Another path of the same tab draws into the same frame and the old page stays until the new one is ready.
 
 ### Ending at once
 
-Removing the widget from the pane discards what it drew.
+A button with a confirm (`data-confirm`) asks first with the extension's title and body, and Cancel runs nothing.
 
 ### Becoming extended
 
-A widget render may take 5 s. An action or command may take 2 min. A render that runs past its deadline is interrupted, and the widget shows an error notice. A render's tree may be at most 200 KB as JSON, 500 nodes and 6 levels deep.
+In a tab, a form submit, button click or field change runs the view's `action` in the extension. While it runs the tab ignores further actions. Elements the extension marked do the following:
+
+- `data-go`: opens that path in the tab.
+- `data-command`: runs one of the extension's commands.
+- `data-note`: opens that note.
+- `data-ref` and the record pickers: open a linked record in its tab, or a note, task or event.
+- `data-tag`: opens that tag's page.
+- `data-url`: asks "Open <host>?" with the whole address and the button "Open", then opens it in the system browser. Only `https:`, `http:`, `mailto:` and `tel:` addresses are accepted.
+- `data-key="n"`: clicks the element when the person presses that key while the app has the keyboard, no text field or dialog is active and the tab is on screen.
 
 ### While extended
 
-The widget keeps showing its last tree until the new one arrives. Text typed into a form in a widget is replaced by the values in the next tree, so an extension that wants to keep typed text must send it back.
+A render is limited to 5 seconds for a widget and 20 seconds for a tab, and the HTML to 200 KB. An action or command is limited to 2 minutes. A call from the extension to the app is limited to 5 seconds. A widget error shows as its text in the pane. A tab error shows in a banner above the content. The message reads "<extension name> did not answer in time" when a limit is hit.
 
 ### Finishing
 
-The app shows the new tree in place of the old one. An error from `render` or from the tree check shows as an error notice with the message, for example the path of the prop the kit refused. An action's or command's `toast` shows as a toast. Its `go` opens that path in the extension's view: the view that sent the action, or the extension's first view for a widget or command. An extension with no view ignores `go`. A failed action shows its error as an error toast.
+An action may return a path to open and a status line. The status line shows as a note, with a button (usually "Undo") that runs another of the view's actions. The tab renders again afterwards. After a command from a widget, the widget renders again.
+
+Extension HTML is cleaned again for each render. What the extension typed into a field stays when a new render arrives, and is still saved.
 
 ## Modifiers
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Widget | Drawn in a pane. | Redrawn when the open page changes. |
-| View | Opens from the sidebar or palette. | Redrawn when synced data changes. |
-| Command | Runs from the palette, or a widget button of the same name. | No effect. |
-| Extension off | The widget or view says it is not running. | Turning it on draws it. |
-| Narrow pane | Drawn for the `compact` or `medium` size. | Redrawn when the size class changes. |
-| Desktop or web | Desktop only. | No effect. |
+| Widget or tab | A widget has no forms. A tab does. | No effect. |
+| Narrow pane | Gets size class `compact` or `medium`. The extension may lay itself out differently. | Resizing renders again. |
+| Scopes | A widget gets the open note only with `read:notes`, and the route only with `read:workspace`. | No effect. |
+| Extension off | A widget pane shows "Unknown widget". A tab shows "This tab's extension is off." and a "Turn it on" link. | Turning it on again draws it again. |
+| Custom CSS in extensions | Applied inside the frame when the preference is on. | Changing the preference restyles open frames. |
+| Desktop app or web app | Same. | No effect. |
+| Dialog open | A bare `data-key` shortcut does nothing. | No effect. |
 
 ## Cancel and interrupt
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | Reaches the app. | Same. |
-| Click outside | No effect. | No effect. |
-| Navigate away | The widget's drawing is dropped when its pane closes. | A pending answer is ignored. |
-| Switch workspace | Extensions stop and start again for the other workspace. | Same. |
-| Window hidden or closed | Nothing to keep. | Text typed in a form is lost. |
-| Server unreachable | Calls that need the server fail and the widget shows the error. | Same. |
+| Escape | Closes a confirm and changes nothing. | Not confirmed. |
+| Click outside | Same as Escape for a confirm. | Not confirmed. |
+| Navigate away | The frame is removed. Text typed and not saved is lost. | The action runs to the end. Not confirmed whether its status line shows. |
+| Switch workspace | The extensions stop and their tabs and widgets go. | The pending call fails with "the extension was stopped". |
+| Window hidden or closed | The frame is removed. | Not confirmed. |
+| Server unreachable | Reads and writes made through `aquamarine.*` fail. The tab or widget shows the error. | Same. |
 | Signed out | Extensions stop. | Same. |
-| Key unavailable | Locked pages are left out of `notes.*`. | Same. |
-| Changed elsewhere | The widget draws again after the change feed. | Typed text is replaced by the new tree's values. |
-| Deleted elsewhere | `notes.get` fails with "not found". | Same. |
+| Key unavailable | Calls on an encrypted collection fail with the key error. | Same. |
+| Changed elsewhere | The tab renders again when its records change. | A form keeps the text typed. |
+| Deleted elsewhere | The extension's own "not found" message shows. | A save fails with an error. |
 | Input changes | No effect. | No effect. |
 
-The person is left with the widget's last accepted tree, or an error notice in its place.
+The person is left on the tab with the last page drawn, or on the error.
 
 ## Interactions with other systems
 
-**Permissions.** A call outside the manifest's scopes is refused with a message naming the scope. Calls that need no scope are `settings`, `records`, `files` and `workspace.open`.
+**Permissions.** Each `aquamarine.*` call is checked against the manifest's scopes. A call outside them fails with "<name> does not have the <scope> scope". The cleaned HTML cannot carry scripts or remote resources.
 
-**Encryption.** Locked notes are left out of `notes.list`, `notes.get` and `notes.search`.
+**Encryption.** Encrypted collections are opened on the device before the extension sees them. An extension with `read:notes` reads decrypted notes and cannot write tasks, routines or plain calendar events while notes are end-to-end encrypted.
 
-**Offline and sync.** The app answers `notes`, `tasks` and `workspace` calls from the data on this device. Other calls are not answered yet and fail with "<method> is not available in this version of the app yet".
+**Offline and sync.** Calls that reach the server fail while it is unreachable. The lists of notes, tasks and routines come from the device's copy.
 
-**Other devices and members.** Settings stay on this device.
+**Other devices and members.** Each device renders its own frames. Extension settings stay on the device, for each workspace.
 
-**History and undo.** None. A toast has no Undo button.
+**History and undo.** A tab's status line may offer Undo. Otherwise none.
 
-**Containers.** Per workspace.
+**Containers.** A widget sits in a pane of the layout and is saved with the layout. A tab is a route. Both belong to the workspace's extensions on this device.
 
-**Archived and locked state.** Locked notes are not readable by an extension.
+**Archived and locked state.** None.
 
-**Workspace folder.** None.
+**Workspace folder.** Extensions loaded from the workspace folder have widgets and tabs like any other.
 
 **Publishing.** None.
 
 **Extensions.** Owned here.
 
-**AI and MCP.** None.
+**AI and MCP.** A tab shows the assistant's pending proposals for that extension above the page, with the same accept and skip controls as elsewhere.
 
 **Notifications and webhooks.** None.
 
-**Preferences.** None. The "custom CSS in extensions" preference has no effect, because extensions draw no HTML.
+**Preferences.** The theme, accent, font and density apply inside frames. "Apply custom CSS to extension views and widgets" adds the person's custom CSS.
 
 ## Edge cases
 
-- A widget's `view` is empty unless the extension holds `read:workspace`; its `note` is empty unless it holds `read:notes`.
-- An unknown icon name in a tree makes the tree invalid.
-- A view's or command's id must be 1 to 40 lowercase letters, digits and dashes.
+- A widget whose extension is off shows "Unknown widget", not a message that the extension is off. Tabs say it is off.
+- A form field named like a property of a form element (`name`, `id`) is removed by the cleaning.
+- An extension may register at most 10 widgets, 5 views and 20 commands. Ids are lowercase letters, digits and dashes, up to 40 characters.
+- The tab path accepts letters, digits, dashes and underscores separated by `/`. Any other path shows "That address is not one this tab knows".
 
 ## Open questions and verification
 
-- Sidebar entries use a generic icon, because the kit has no glyph for most view icons yet.
-- Kept tests: `crates/aquamarine-app/tests/ui/extension_views.rs`; `crates/aquamarine-ext/tests/community.rs` `word_count_counts_the_open_note_and_every_note_on_request` and `word_count_keeps_to_the_word_count_in_a_compact_tile`; `crates/aquamarine-ext/tests/sandbox.rs` `a_views_tree_reaches_the_kit_and_its_form_submit_comes_back_to_the_view` and `a_call_outside_the_manifests_scopes_is_refused_before_it_reaches_the_app`.
+- Not confirmed: what the tab shows when an action is still running and the person navigates away.
+- Kept tests in `clients/app/test/extensions.test.tsx`: "gives widgets their pane's size and an overflow menu that survives cleaning", "tells only extensions with read:workspace which page is open", "keeps per-extension settings and opens routes only from a command", "records an extension that throws on load without stopping the others", "runs a collection's whole tab from ui.crud: schema form, errors, edits, every page of records, and delete with undo", "fills in the pickers, sortable lists, charts and shortcuts the cleaned HTML marks", "keeps what the person is typing when a new render arrives, and still saves it", "cleans a view's HTML down to the forms and tables extensions build with", "switches between a view's paths in the same frame, keeping the old page until the new one is in", "removes the globals that reach past the API before the extension runs", "runs extension code that declares the same top-level names as the runtime, which it cannot reach", "strips anything that would load a remote resource or run script from widget HTML", "draws nothing for an icon name it does not know, including object built-ins".
 
-Verified against Aquamarine commit `90841c9a9cb3f28632056735bdaad637b158a943`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

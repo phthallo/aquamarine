@@ -2,21 +2,21 @@
 
 ## Summary
 
-The Tasks screen shows the workspace's tasks in one of nine views: "List", "Kanban", "Grid", "Planner", "Skyline", "Stream", "Workload", "Matrix" and "Calendar". All nine show the same tasks. They differ in how they group them and in what dropping a card on a group does. Every view shows root tasks only; subtasks never appear as cards ([subtasks](subtasks.md)).
+The Lists screen (its header reads "Lists"; its route is `tasks`) shows the workspace's tasks in one of nine views: "List", "Kanban", "Grid", "Planner", "Skyline", "Stream", "Workload", "Matrix" and "Calendar". All nine show the same tasks. They differ in how they group them and in what dropping a card on a group does. Every view shows root tasks only; subtasks never appear as cards ([subtasks](subtasks.md)).
 
-The view is chosen in the "View" drop-down in the screen's header. The choice is saved as the "Task view" preference, so the next tab, the web app and other devices open the same view. Which tasks a view shows is decided by the filter ([task filters](task-filters.md)). The project row above the views is described in [projects](projects.md). Tasks is the one place for the inbox and for each project: the inbox and a project are filters of this screen's list, not screens of their own ([inbox](inbox.md)). Moving a card by drag is described in [drag tasks](drag-tasks.md); this document names where each view accepts a drop.
+The view is chosen in the "View" drop-down in the screen's header. The choice is saved as the member's "Task view" preference, so the next tab, the web app and the member's other devices open the same view. Which tasks a view shows is decided by the filter ([task filters](task-filters.md)). The project row above the views is described in [projects](projects.md). Lists is the one place for the inbox and for each project: the inbox and a project are filters of this screen's list, not screens of their own ([inbox](inbox.md)). The header menu holds "Autoplan" ([autoplan](autoplan.md)), "Routines" (opens the Routines screen) and "New task" ([task editor](task-editor.md)); the narrower the screen, the more of these fold into the menu. Moving a card by drag is described in [drag tasks](drag-tasks.md); this document names where each view accepts a drop.
 
 The same views also run inside a pane as a task list widget, with a "Filters" toggle instead of the header ([panes and widgets](../shell/panes-and-widgets.md)).
 
 ## The simple case
 
-The user opens Tasks. The List view shows "Overdue", "Today", "This week", "Later" and "No date" groups, each with a count. They pick "Kanban" in the "View" drop-down. The cards regroup into "Backlog", "Next", "Doing" and "Done" columns at once, the address becomes `tasks/kanban`, and the choice is sent to the server in the background. They click the "+" in the "Next" column header. The task editor opens ([task editor](task-editor.md)); they type a title and press Enter, and a new card appears in "Next".
+The user opens Lists. The List view shows "Overdue", "Today", "This week", "Later" and "No date" groups, each with a count. They pick "Kanban" in the "View" drop-down. The cards regroup into "Backlog", "Next", "Doing" and "Done" columns at once, the address becomes `tasks/kanban`, and the choice is sent to the server in the background. They click the "+" in the "Next" column header. The task editor opens ([task editor](task-editor.md)); they type a title and press Enter, and a new card appears in "Next".
 
 ## The interaction, event by event
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Showing: Tasks opens (route, preference, else List)
+    [*] --> Showing: Lists opens (route, preference, else List)
     Showing --> Showing: pick another view (saved at once)
     Showing --> Showing: Back, Forward or Today in Planner or Calendar (moves the date range)
     Showing --> Editor: click a card, or Enter on a focused card
@@ -33,7 +33,7 @@ stateDiagram-v2
 
 A view starts in one of these ways:
 
-- **Opening Tasks** from the sidebar, Ctrl+2, the palette or a link. The view is the one named in the route (`tasks/<view>`), else the "Task view" preference, else "List". An unknown view name in the route opens "List".
+- **Opening Lists** from the sidebar, Alt+3 in the web app, Mod+3 in the desktop app (Ctrl+3 on Linux and Windows, Cmd+3 on macOS), the palette or a link. The view is the one named in the route (`tasks/<view>`), else the "Task view" preference, else "List". An unknown view name in the route opens "List".
 - **Picking a view** in the "View" drop-down. The screen redraws at once. The route of the tab becomes `tasks/<view>` without adding a history entry, and the preference is written if it differs.
 - **Moving the range** in Planner or Calendar with "Back" (‹), "Forward" (›) or "Today". Planner moves a week at a time; Calendar a month at a time. "Today" returns to the current week or month.
 - **A card** is clicked, or focused and opened with Enter.
@@ -62,7 +62,7 @@ A view is a place to look, so most of it has no extended phase. The phases that 
 
 ### Finishing
 
-Each view's content is described below. In every view a card shows a check button ("Done", or "Reopen" for a finished task), the title, "!" after the title for medium priority and "!!" for high, and under it the day, the clock time, the length, the project and the tags where there is room. A day earlier than today for an unfinished task is marked late. The day text is "Today", "Tomorrow", "Yesterday", or the date as "18 Nov" (with the year when it is not this year). Clock times use the workspace time zone and the "Clock" preference.
+Each view's content is described below. In every view a card shows a check button ("Done", or "Reopen" for a finished task), the title, "!" after the title for medium priority and "!!" for high, and under it the day, the clock time, the length, "<done>/<total>" for a task with subtasks, the project and the tags where there is room. A task made from a daily-note entry also shows a chip "Journal · <day>" (just "Journal" when the note is not a daily note) that opens the entry and not the task, and a task made by an agent token shows a chip with the agent's name. A day earlier than today for an unfinished task is marked late. The day text is "Today", "Tomorrow", "Yesterday", or the date as "18 Nov" (with the year when it is not this year). Clock times use the workspace time zone and the "Clock" preference.
 
 A task's day is its due date; if it has none, the day it is scheduled on, in the workspace time zone; if neither, it has no day.
 
@@ -103,7 +103,7 @@ Clicking a tag chip on a card opens that tag's screen. Clicking a project chip o
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
 | Ctrl, Cmd, Shift or Alt on a click that opens a screen | Not applicable to cards: a card click opens the task editor at once. | No effect. |
-| "Task view" preference | Decides the view when the route names none. | Changing it elsewhere does not change a screen already open. |
+| "Task view" preference (per member) | Decides the view when the route names none. | Changing it elsewhere does not change a screen already open. |
 | "Week starts" preference | Decides where the week ends in List and Skyline, and the first column of Calendar. | Takes effect on the next draw. |
 | "Clock" and workspace time zone | Decide the clock times and the day of a scheduled task. | Take effect on the next draw. |
 | Narrow window | Boards become a strip that scrolls sideways. | No effect. |
@@ -119,10 +119,10 @@ Clicking a tag chip on a card opens that tag's screen. Clicking a project chip o
 | Escape | On a focused card, leaves the list (the card loses focus). Otherwise no effect. | In the task editor, closes it with nothing saved. Ends a card drag with nothing moved. |
 | Click outside | No effect. | The task editor closes with nothing saved when the click is on the dimmed area. |
 | Navigate away | The screen closes; the date range is forgotten. | An open task editor is a dialog over the screen; navigation keyboard shortcuts do not act while it is open. |
-| Switch workspace | The screen is rebuilt for the other workspace. | Same. Writes still queued are lost ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
+| Switch workspace | The screen is rebuilt for the other workspace. | Same. Writes still queued are kept on this device and sent when the same person is back in that workspace ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
 | Window hidden or closed | Nothing to keep. | A drag ends with nothing moved. Not confirmed for the native drag. |
 | Server unreachable | Cards show from this device's copy. | Toggles, moves and adds are saved locally and queued. |
-| Signed out | The app returns to sign-in. | Same; the task editor and its text are lost. |
+| Signed out | The app returns to sign-in. | Same; the task editor and its text are lost. Queued writes are kept and sent after the same person signs in again. |
 | Key unavailable | Cannot happen. Tasks are not encrypted. | Cannot happen. |
 | Changed elsewhere | The card moves to its new group. | A card being dragged keeps its place in the drag; the drop writes over the other change. |
 | Deleted elsewhere | The card disappears. | A drag of that card drops onto nothing. An open task editor on it shows "This task was deleted." |
@@ -140,7 +140,7 @@ After any of these the user is on the same screen, in the same view, with the ca
 
 **Other devices and members.** Their changes arrive within 30 seconds, or when the window becomes visible, and regroup the cards. A card with a write waiting keeps this device's version.
 
-**History and undo.** The check button offers "Undo" for 8 seconds ("Task done"), except for a repeating task. Moving a card, including to the Done column, has no undo; moving it back is another move.
+**History and undo.** The check button offers "Undo" for 8 seconds ("Task done"), except for a repeating task. Moving a card between columns, groups, days or cells, including to the Done column, shows "Moved <title>" with "Undo"; Ctrl+Z or Cmd+Z does the same. A reorder has no undo ([drag tasks](drag-tasks.md)).
 
 **Containers.** Projects group tasks in Grid and in the project row ([projects](projects.md)). Pages, folders and sections do not apply.
 
@@ -169,7 +169,7 @@ After any of these the user is on the same screen, in the same view, with the ca
 ## Open questions and verification
 
 - **Planner and Calendar anchor** is not saved or shared between tabs. Not confirmed whether it should be.
-- **Tag chip colours** in cards are set by the workspace's tag colours; the cut test for exact class names is not part of this document.
-- Kept tests in `clients/app/test/task_views.test.tsx`: "takes the day from the due date, else the scheduled time"; "sorts tasks into skyline columns"; "sizes work by duration"; "calls a task urgent within two days"; "ends the week on Sunday or Saturday"; "names nearby days"; "reads and keeps clock times in the workspace timezone"; "renders every view with every root task and no subtasks"; "puts tasks in the right kanban and matrix cells"; "wires the open and toggle callbacks and marks cards draggable only when moves are allowed"; "adds a task placed where the click was, in every view"; "shows the month around the anchor and navigates". "puts tasks in the right kanban and matrix cells" also covers the folded "Done" column and the Stream undated case. No kept test covers the "Done" group limit of 20 or the Workload add lengths.
+- **Looks like a bug (low): a reopened task shows in Kanban's "Backlog" until the server answers.** The reopen is applied on this device with the board column still "Done", which the view draws as "Backlog"; the server's answer moves it to "Doing".
+- Kept tests in `clients/app/test/task_views.test.tsx`: "takes the day from the due date, else the scheduled time"; "sorts tasks into skyline columns"; "sizes work by duration"; "calls a task urgent within two days"; "ends the week on Sunday or Saturday"; "names nearby days"; "reads and keeps clock times in the workspace timezone"; "renders every view with every root task and no subtasks"; "puts tasks in the right kanban and matrix cells"; "wires the open and toggle callbacks and marks cards draggable only when moves are allowed"; "adds a task placed where the click was, in every view"; "shows the month around the anchor and navigates"; "links a task to the journal entry it came from, without opening the task"; "names the agent that made a task"; "shows how many subtasks are done on a task that has them". `clients/app/test/views_screen.test.tsx`: "shows finished tasks in the board's Done column under the default Open filter, and nowhere in the planner". "puts tasks in the right kanban and matrix cells" also covers the folded "Done" column and the Stream undated case. No kept test covers the "Done" group limit of 20 or the Workload add lengths.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

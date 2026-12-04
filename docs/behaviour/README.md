@@ -164,7 +164,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 
 - shell/sidebar.md: navigation entries, the page tree in the sidebar, the workspace switcher, collapse.
 - shell/command-palette.md: opening it, matching, server results, running an entry.
-- shell/quick-capture.md: Ctrl+N capture of a task from anywhere.
+- shell/quick-capture.md: the capture chat (Ctrl+N on the desktop, Alt+N on the web) that writes to the daily note's journal, and "Quick add" from the palette.
 - shell/sync-status.md: the sync label, offline and back-online notes, manual refresh.
 - shell/notifications.md: the notifications popover, read and read all.
 - shell/tabs.md: opening, switching, closing, reordering and restoring tabs.
@@ -181,14 +181,14 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - tasks/drag-tasks.md: moving tasks by drag between views, days, projects, panes and onto the calendar. Reordering by drag has no UI.
 - tasks/subtasks.md: subtasks and their place in lists.
 - tasks/recurrence.md: repeating tasks.
-- tasks/inbox.md: the inbox status, the inbox count and the Inbox filter of Tasks.
-- tasks/projects.md: creating, ordering, archiving and restoring projects in the project row of Tasks.
+- tasks/inbox.md: the inbox status, the inbox count and the Inbox filter of Lists.
+- tasks/projects.md: creating, ordering, archiving and restoring projects in the project row of Lists.
 - tasks/autoplan.md: planning the day's tasks into the calendar.
 
 ### Calendar
 
 - calendar/calendar-views.md: day and week views, navigation, the connected calendars shown.
-- calendar/calendar-events.md: creating, editing and deleting events. An event made in Aquamarine can be dragged to another time or day; events cannot be resized by drag.
+- calendar/calendar-events.md: creating, editing and deleting events. An event made in Aquamarine can be dragged to another time or day, and resized by dragging its bottom edge.
 
 ### Today
 

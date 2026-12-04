@@ -2,119 +2,125 @@
 
 ## Summary
 
-The repository ships three extensions in `community/`, listed in `community/index.json`: Word count 2.0.0, Recipes 2.0.0 and People 3.0.0. They are installed like any extension ([manage extensions](manage-extensions.md)) and are the examples the extension guide leans on. All three draw kit trees, not HTML.
+Four extensions ship in the repository's `community/` folder and appear in the index every server serves at `/extensions/index.json`: Word count 1.0.1, Recipes 1.7.1, People 2.3.1 and Personal 1.0.0. They are installed and turned on like any other extension ([manage extensions](manage-extensions.md)). They return HTML, which the app cleans and draws in a sandboxed frame ([views and widgets](extension-views-and-widgets.md)). They keep their data in records ([extension records](extension-records.md)) and claim reference prefixes for notes ([reference picker](reference-picker.md)). The extension index lists each by name, description and author "Aquamarine". The server's index carries the "Official" badge.
 
-All three run in the desktop app. Recipes and People open as views from the sidebar and store their records on the server with their own tokens. Their detailed behaviour below is what the tests in `crates/aquamarine-ext/tests/community.rs` check against a stand-in for the app; `crates/aquamarine-app/tests/ui/extension_views.rs` drives both through the app.
+| Extension | Adds | Scopes | Reference prefix |
+|---|---|---|---|
+| Word count | A widget and a command "Count every note". | `read:notes` | None. |
+| Recipes | A "Recipes" tab, and MCP tools to list, get, update and import recipes. | None. | "%" (keyword "recipe"). |
+| People | A "People" tab. | `write:tasks`, `read:calendar`, `write:calendar` | "@" (keyword "people"). |
+| Personal | A "Personal" tab, MCP tools to read and write pages, relationships and a briefing, and a daily update run by the app. | None. | "~" (keyword "about"). |
 
 ## The simple case
 
-The user enables Word count. They add the "Word count" widget to a pane and open a note. The widget shows the word count, the character count and the reading time. They press "Count every note", and the widget shows "Every note: N words". The extension also returns a line for the status line, which the app does not show yet.
+The person installs and turns on Recipes. A "Recipes" entry appears under "Extensions" in the sidebar. They open it, press "New recipe", enter a name and steps, and press "Save". The recipe shows with its ingredients grouped by kind. In a note they type "%pa" and pick the recipe; the note holds a pill for it. Opening the pill opens the recipe, which lists the notes that mention it under "Linked from".
 
 ## The interaction, event by event
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Installed
-    Installed --> Enabled: Enable
-    Enabled --> Widget: add the widget to a pane
-    Widget --> Counted: Count every note
-    Counted --> Widget: widget draws again
+    [*] --> Index
+    Index --> Installed: Install (commit)
+    Installed --> Running: Enable, confirm (commit)
+    Running --> Tab: open the tab
+    Tab --> Form: New or Edit
+    Form --> Tab: Save (commit)
+    Form --> Tab: Cancel (discard)
+    Tab --> Tab: Delete, Undo
 ```
 
 ### Starting
 
-- **Word count** 2.0.0 asks for `read:notes`. It has a widget and a command "Count every note". It counts 200 words per minute, with a minimum of 1 minute. With no open note it says "Open a note to count it."; before the body loads, "Loading". In a compact tile it shows the word count alone, with the reading time as a hint.
-- **Recipes** 2.0.0 asks for no scopes. It has a Recipes view, a collection `recipes` (name and steps required; servings, times, photo, source URL, credits, keywords, view) and a reference prefix "%". Its MCP tools are import, list, get and update. Empty list: "Write one in, or ask Claude or another MCP client to import a recipe from a web page." with a "Write a recipe" button; with filters: "No recipe matches these filters." and "Show all recipes".
-- **People** 3.0.0 asks for `write:tasks`, `read:calendar` and `write:calendar`. It has a People view, four collections (people, gifts, debts, interactions) and a reference prefix "@". Its MCP tools add, find, get and update people, and log, list and add interactions, gifts and debts. Empty list: "Keep birthdays, how you met and when you last talked, for everyone you know." A person with no details: "Add how you met, their birthday and how to reach them."
+The index lists the four extensions when the server's index is in use. Each description reads as in `community/index.json`: Word count counts the open note's words, characters and reading time; Recipes has photos, steps, ingredients grouped by kind, scaling by servings, a table view, filters and sorting, and the notes that mention each recipe; People has photos, ways to reach them, birthdays on the calendar, hangouts, who knows whom, gift ideas, money owed and a timeline; Personal has pages about the person, grouped into themes, years and projects, the people close to them and a short briefing.
 
 ### Ending at once
 
-Pressing Cancel on a form changes nothing.
+Cancel on any form returns to the tab and changes nothing. Closing the tab with a form open loses what was typed and not saved.
 
 ### Becoming extended
 
-Saving a recipe or a person writes a record. Records are not answered by the app yet; see [extension records](extension-records.md).
+- **Word count:** the widget counts the open note when the pane shows a note, and "Open a note to count it." otherwise. "Count every note" reads every note, so it can take a while. The command is limited to 2 minutes.
+- **Recipes, People, Personal:** a form saves a record. People also puts a yearly birthday event on the calendar and can turn a date into a task. A photo is shrunk to at most 1024 pixels a side before it is stored as an encrypted file.
+- **Personal:** the "Daily updates" section has "Turn on daily updates", "Update now" and "Turn off".
 
 ### While extended
 
-- Word count counts the open note when the widget draws, and every note when the command runs. It keeps the last total in the extension's settings on this device, and shows it as "Every note: N words".
-- Recipes scales amounts by servings with "Fewer", "More" and "Reset", switches between a steps view and a table view, groups ingredients by category (produce, meat, fish and beans, dairy and eggs, grains and bread, baking, spices and herbs, sauces and oils, other), and filters and sorts the list. A narrow pane always shows steps, because the table needs room.
-- People sorts by name, next birthday, last talked or recently added, shows everyone, favorites, people due a catch-up or archived people, and keeps a timeline, gifts, money owed and notes on separate tabs for each person.
+Word count's widget shows "Loading" while the note body is still being fetched. Recipes and People show list, detail, edit and delete paths. Personal's daily update runs once a day on a device where Personal is turned on, AI is on and the app has synced. It sends the notes changed in the last 30 days to the person's model in batches of at most 40 notes, and saves the answer as Personal records.
 
 ### Finishing
 
-A person's birthday is put on the calendar as a yearly all-day event "<name>'s birthday", moved when edited and removed when cleared. A date in the person's list can become a task. Deleting a person removes their calendar entries and their photo, and removes them from the log entries, gifts and debts they share with others; those stay with the other people.
-
-## Not supported yet
-
-- Images. The kit has no node that draws an image or chooses one, so Recipes and People show no photos.
-- Pickers for notes, tags and records, and the "Linked from" list of what links to a record. People and Recipes name other records by choosing from a list of options instead.
-- The reference picker. The `%` and `@` prefixes in the manifests are not read by the app.
-- Opening web addresses from a link.
+- **Word count:** after "Count every note" the widget shows "Every note: <n> words" above the button. The total is saved in the extension's settings for this workspace on this device.
+- **Recipes:** a saved recipe appears in the list and in the `%` picker. An MCP client can import a recipe from the web.
+- **People:** a saved person appears in the list and the `@` picker. A birthday creates or moves one yearly calendar event.
+- **Personal:** the status line reads "Updating soon." after "Update now", "Runs the next time the app opens on this device." before the first run, and "Last run <date>: <n> changes." or "nothing new." afterwards. A failed run reads "Last run <date> failed: <reason>". A record whose new text is much shorter than the old one, or too long to save, keeps its old text and the status line counts it.
 
 ## Modifiers
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Recipe view steps or table | Stored on the recipe. | Changeable. |
-| Birthday without year | Written "--MM-DD"; no age shown. | No effect. |
-| Archived person | Hidden from the list, reminders and coming-up dates. | No effect. |
-| Compact tile | Word count shows the count alone. | Follows the tile. |
-| MCP client | Can add and read through declared tools. | No effect. |
+| Extension off | The tab says "This tab's extension is off." Widgets show "Unknown widget". | Turning it on draws it again. |
+| Encrypted workspace | Notes are sealed. Word count reads them decrypted on the device. | Personal, People and Recipes collections can be encrypted separately. |
+| Notes encrypted and collection plain | Personal and Recipes need no note scope, so they save as usual. | No effect. |
+| Member | Cannot turn extensions on. | Can use ones an admin turned on. Not confirmed: whether another member's turned-on state shows. |
+| AI off | Personal's daily update does not run. | Turning AI on lets it run on the next change. |
+| Official copy | Only the official Personal copy runs the daily update. | A copy from another index does not. |
 
 ## Cancel and interrupt
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | Cancels a form. | Same. |
+| Escape | Closes a confirm. A form stays open. | Not confirmed. |
 | Click outside | No effect. | No effect. |
-| Navigate away | Form text is lost. | Same. |
-| Switch workspace | Extensions stop and start for the other workspace. | Same. |
-| Window hidden or closed | Form text is lost. | Same. |
-| Server unreachable | A save fails and the form shows the error. | Same. |
+| Navigate away | Unsaved form text is lost. | A save in flight continues. |
+| Switch workspace | The extensions stop. | A daily update in flight is saved under the workspace it started in. |
+| Window hidden or closed | Unsaved text is lost. | An update that did not finish is run again at the next opportunity. |
+| Server unreachable | Saves fail with an error shown in the tab. | Same. |
 | Signed out | Extensions stop. | Same. |
-| Key unavailable | Word count skips locked notes. | Same. |
-| Changed elsewhere | Widgets draw again after the change feed. | Same. |
-| Deleted elsewhere | A message that the record was deleted. | Same. |
+| Key unavailable | Encrypted records cannot be opened or saved. | Same. |
+| Changed elsewhere | The tab renders again when its records change. | A form keeps the text typed. |
+| Deleted elsewhere | The tab shows its not-found message. | A save fails. |
 | Input changes | No effect. | No effect. |
 
-The person is left on the form with their text, or on the record.
+The person is left on the tab or the record.
 
 ## Interactions with other systems
 
-**Permissions.** As listed above for each extension.
+**Permissions.** Word count needs `read:notes`. People needs `write:tasks`, `read:calendar` and `write:calendar`. Recipes and Personal need none. Registering them needs an owner or admin.
 
-**Encryption.** Locked notes are not counted. Record encryption is covered in [extension records](extension-records.md).
+**Encryption.** Records of an encrypted collection are sealed on the device. While notes are end-to-end encrypted, Word count cannot use task or calendar calls, and the extension row says to encrypt any plain collection it declares.
 
-**Offline and sync.** Records need the server.
+**Offline and sync.** Saves wait for the server. Nothing is queued.
 
-**Other devices and members.** Records are shared. Word count's last total stays on this device.
+**Other devices and members.** Records are shared with the workspace. Each device runs its own copy of the extension code, and Personal's daily update runs on each device that has it on and AI available.
 
-**History and undo.** None.
+**History and undo.** Deleting offers Undo in the status line where the tab uses one. Not confirmed for each extension's every delete.
 
 **Containers.** Per workspace.
 
-**Archived and locked state.** Archived people are hidden from the list.
+**Archived and locked state.** People can archive a person ("Everyone is archived." when all are). A locked record shows as not available.
 
-**Workspace folder.** None.
+**Workspace folder.** None. They come from the server's index.
 
 **Publishing.** None.
 
-**Extensions.** Installed and enabled as in [manage extensions](manage-extensions.md).
+**Extensions.** Owned here.
 
-**AI and MCP.** Recipes and People declare MCP tools.
+**AI and MCP.** Recipes, People and Personal declare MCP tools. A client that is signed in with a token for `read:extensions` or `write:extensions` sees tools such as `recipes_list` and `personal_briefing`. An assistant's proposal to add a Personal record is sealed on the device when the collection is encrypted, and one that duplicates an existing Personal page, relationship or briefing is refused. Personal's daily update goes through `POST /ai/personal_summary`, which keeps none of the text.
 
-**Notifications and webhooks.** People can create tasks and calendar events, which fire the normal events.
+**Notifications and webhooks.** None.
 
-**Preferences.** Word count stores its last total in extension settings.
+**Preferences.** Word count's widget has no setting. Personal keeps whether the daily update is on, and its last run, in extension settings on this device for the workspace.
 
 ## Edge cases
 
-- Old person fields email, phone, address and links are moved into contacts and socials on the next edit.
-- A debt can be split between several people, each with their own debt.
+- Word count's total is saved per workspace on this device. Signing out removes it.
+- A recipe or person name on a note pill follows a rename in the extension.
+- People's birthday event and Recipes' MCP import are described in the extension's own tab and MCP tool descriptions.
 
 ## Open questions and verification
 
-- Kept tests (`crates/aquamarine-ext/tests/community.rs`): `word_count_counts_the_open_note_and_every_note_on_request`, `word_count_keeps_to_the_word_count_in_a_compact_tile`, `recipes_saves_a_new_recipe_with_its_ingredients_parsed`, `recipes_adding_a_step_keeps_what_was_typed_and_combines_the_step_before`, `recipes_scales_servings_switches_to_the_table_and_deletes`, `recipes_list_filters_by_search_and_clears`, `people_saves_a_person_with_their_birthday_on_the_calendar_and_contacts`, `people_logs_a_hangout_splits_a_bill_and_deleting_keeps_what_others_share`.
+- Not confirmed: that another member's turned-on state is visible to an admin.
+- The index entry versions in this document (1.0.1, 1.7.1, 2.3.1, 1.0.0) will change when an extension updates; `community/index.json` is the source.
+- Kept tests in `clients/app/test/extensions.test.tsx`: "installs the sample word-count extension from the index and runs it", "registers the recipes extension's collections, saves through its token, and lays a recipe out as a table", "groups a recipe's ingredients by category and filters and sorts the recipe list", "keeps the people extension's log with each person and turns a date into a task", "saves a Personal page and relationship from their forms and draws the page's Markdown and record links", "updates Personal from notes changed since its last run, once a day, and only for the official extension", "sends a backlog of long notes over several Personal updates, within what the route takes", "encrypts a Personal page the assistant proposed when it is accepted, and refuses one already there", "links a recipe from a person's timeline and credits a person on a recipe, naming each only in the app", "puts an extension's yearly event on the calendar and lets it change only its own". Contract case `extensions/community-index` in `crates/aquamarine-contract/tests/cases/extensions.rs`.
 
-Verified against Aquamarine commit `90841c9a9cb3f28632056735bdaad637b158a943`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

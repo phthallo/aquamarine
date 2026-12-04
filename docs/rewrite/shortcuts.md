@@ -110,7 +110,9 @@ The rich editor (`editor/rich.ts`) and the source editor (`editor/source.ts`) us
 | ⌘Z / ⇧⌘Z | Ctrl+Z / Ctrl+Shift+Z, Ctrl+Y | Undo / redo | text (editor) | `editor/rich.ts:298` | |
 | ↩ ⇥ ⇧⇥ | Enter, Tab, Shift+Tab | Split, indent, outdent a list item | text (editor) | `editor/rich.ts:305` | |
 | ⌘K | Ctrl+K | Insert a link | text (editor) | `editor/rich.ts:337`, `editor/source.ts:37` | C1 |
-| ⇧⌘M | Ctrl+Shift+M | Switch between normal and source mode | text (editor) | new in the rewrite: `editor.toggle-source` | ⌘E / Ctrl+E is Pages and Focus (C3); Ctrl+Shift+E is the IBus emoji picker on Linux |
+| ⇧⌘M | Ctrl+Shift+M | Switch between normal and source mode | text (editor) | new in the rewrite: `editor.toggle-source` | Not bound in `clients/app`; Ctrl/Cmd+E (Pages) switches the editor mode there. Ctrl+Shift+E is the IBus emoji picker on Linux |
+| ⇧⌘↩ | Ctrl+Shift+Enter | Pages: turn writing mode on or off (Esc leaves it) | screen (Pages) | `screens/pages.tsx` (`shortcut`) | |
+| ⌥↩ | Alt+Enter | Note suggestions: open the suggestion at the caret | text (editor) | `screens/note_suggestions.tsx` | |
 
 ## Extension API
 
@@ -129,7 +131,7 @@ Community extensions in the repository bind no shortcuts.
 
 ## Counts
 
-- 90 rows: 22 shell and workspace, 28 screens, 18 lists, trees and pickers, 14 editor (one new in the rewrite), 8 extension API (one of them the browser extension, outside the app).
+- 92 rows (line numbers in the Source column are from an older commit and may have drifted; search the named function): 22 shell and workspace, 29 screens, 18 lists, trees and pickers, 15 editor (one new in the rewrite), 8 extension API (one of them the browser extension, outside the app).
 - 3 removed: Ctrl/Cmd+K, Ctrl/Cmd+P and Ctrl/Cmd+Shift+F as palette chords. Alt+K, and Cmd+K on macOS, stays.
 - 8 conflicts today, C1 to C8.
 

@@ -2,11 +2,11 @@
 
 ## Summary
 
-A subtask is a small task that belongs to one other task, its parent. Subtasks are added, checked off, renamed and removed in the task editor ([task editor](task-editor.md)) and, for the task being focused on, in the Focus screen ([focus sessions](../focus/focus-sessions.md)). They never show in task lists, task views, Today, the calendar or the inbox count; only the parent shows. A subtask has only a title and a done state in these screens. Deleting the parent deletes its subtasks.
+A subtask is a small task that belongs to one other task, its parent. Subtasks are added, checked off, renamed and removed in the task editor ([task editor](task-editor.md)) and, for the task being focused on, in the Focus screen ([focus sessions](../focus/focus-sessions.md)). They never show as rows or cards in task lists, task views, Today, the calendar or the inbox count; only the parent shows, with the progress "<done>/<total>" (for example "1/3") among its details on rows and view cards. A subtask has only a title and a done state in these screens. Deleting the parent deletes its subtasks.
 
 ## The simple case
 
-The user opens "Pack" and types "Charger" in the "Add a subtask" field under "Subtasks", then presses Enter. "Charger" appears in the list with an empty check box and the field empties. The subtask is already saved; closing the dialog afterwards does not remove it ([records and sync](../foundations/records-and-sync.md)).
+The user opens "Pack" and types "Charger" in the "Subtask" field under "Subtasks", then presses Enter. "Charger" appears in the list with an empty check box and the field empties. The subtask is already saved; closing the dialog afterwards does not remove it ([records and sync](../foundations/records-and-sync.md)).
 
 ## The interaction, event by event
 
@@ -24,13 +24,13 @@ For a new task there is no parent yet, so the subtask list is held in the dialog
 
 ### Starting
 
-- **Task editor.** Type in the "Add a subtask" field and press Enter. Enter here adds the subtask and does not save the task.
+- **Task editor.** The "Subtasks" field shows once the task has a subtask or "Subtasks" is picked from the "Add" row. Type in its "Subtask" field and press Enter. Enter here adds the subtask and does not save the task.
 - **Focus.** Press Ctrl+S (Cmd+S) or choose "Add subtask" from the menu; a field with the placeholder "Add a subtask" opens under the task's subtasks. Enter adds, Escape closes the field and clears the text.
 - **Elsewhere.** The API, the AI and MCP clients set a parent when they create a task. No other screen creates subtasks.
 
 ### Ending at once
 
-A blank or spaces-only line does nothing. Escape in the Focus field closes it. Escape in the task editor's field closes the whole dialog and loses pending lines.
+A blank or spaces-only line does nothing. Escape in the Focus field closes it. Escape in the task editor's field closes the whole dialog, after "Discard changes?" when anything was edited, and loses pending lines. Adding, checking or renaming a subtask counts as an edit, so closing the dialog afterwards still asks.
 
 ### Becoming extended
 
@@ -38,10 +38,10 @@ Adding is a single step. For an existing task, the subtask is created on this de
 
 ### While extended
 
-- **The list.** It loads from the server when the dialog opens, in the order the server gives (position, then creation time). Subtasks added now go at the end. The app keeps the subtasks of each task it has loaded in its stored copy on the device. If the server cannot be reached, the task editor shows the subtasks last loaded on this device, plus any added, checked or renamed since. If this device never loaded that task's subtasks, the list is empty and a line reads "This task's subtasks show once the server can be reached." If loading fails for another reason, the line reads "The subtasks could not be loaded." The Focus screen does not use the stored copy.
+- **The list.** It loads from the server when the dialog opens, in the order the server gives (position, then creation time). A new subtask goes at the end. The app keeps the subtasks of each task it has loaded in its stored copy on the device. If the server cannot be reached, the task editor shows the subtasks last loaded on this device, plus any added, checked or renamed since. If this device never loaded that task's subtasks, the list is empty and a line reads "This task's subtasks show once the server can be reached." If loading fails for another reason, the line reads "The subtasks could not be loaded." The Focus screen does not use the stored copy.
 - **Check box.** Completes or reopens the subtask. Completing a subtask does not complete the parent. Completing the last open subtask does not complete the parent in the task editor.
 - **Title field** (label "Subtask title"). Each subtask's title in the task editor is a text field. Editing it and pressing Enter or leaving the field saves the new title as one queued write (a PATCH of the subtask's title). An empty title is not saved and the old title comes back. Focus has no rename.
-- **"x" button** (label "Remove <title>") removes the subtask with no confirmation.
+- **"x" button** (label "Remove <title>") asks `Delete “<title>”?` with "Delete" and a cancel button, then removes the subtask.
 - **Pending lines** (new task only) can be removed with their "x" and have no check box that works. Their titles are not editable until the task is saved.
 - **Focus.** Clicking a row or its check button completes or reopens the subtask. Checking off the last open subtask finishes the focus session as done and completes the task ([complete, pause and reopen](complete-pause-and-reopen.md)). Focus has no remove.
 
@@ -65,13 +65,13 @@ Saving a new task creates the task first, then each pending line as a subtask of
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | Closes the task editor; subtasks already made stay. | Pending lines of a new task are lost. In Focus, closes the field. |
+| Escape | Closes the task editor, asking "Discard changes?" first when anything was edited; subtasks already made stay. | Pending lines of a new task are lost. In Focus, closes the field. |
 | Click outside | Same as Escape. | Same. |
 | Navigate away | Cannot happen; the dialog is modal. | Same. |
 | Switch workspace | Not confirmed. | Not confirmed. |
 | Window hidden or closed | Nothing to keep. | Pending lines are lost; made subtasks are kept. |
 | Server unreachable | The task editor shows the subtasks last loaded on this device, or says none are available. | Add, check, rename and remove work and are queued. |
-| Signed out | The app returns to sign-in. | Queued writes are lost. |
+| Signed out | The app returns to sign-in. | Queued writes are kept on this device and sent after the same person signs in again. |
 | Key unavailable | Cannot happen. Tasks are not encrypted. | Cannot happen. |
 | Changed elsewhere | The list is as loaded when the dialog opened. | Changes made elsewhere do not show until reopened. |
 | Deleted elsewhere | A parent deleted elsewhere shows "This task was deleted." | A subtask deleted elsewhere stays in the list until reopened. |
@@ -85,7 +85,7 @@ Saving a new task creates the task first, then each pending line as a subtask of
 
 **Offline and sync.** Each action, including a rename, is one queued write. A subtask made offline gets a local id until accepted; its parent must already be accepted, because the write carries the parent id and is held behind the parent's create ([records and sync](../foundations/records-and-sync.md)). Subtasks are not kept in the device's task list. The app keeps the subtasks of each task it has loaded in its stored copy, and the task editor shows them when the server cannot be reached.
 
-**Other devices and members.** Other devices do not see subtasks anywhere except in an editor or Focus opened after the change.
+**Other devices and members.** Creating a subtask or changing its done state logs an update on the parent, so other devices see the parent's "<done>/<total>" change after the next sync. They see the subtasks themselves only in an editor or Focus opened after the change.
 
 **History and undo.** No undo.
 
@@ -107,18 +107,16 @@ Saving a new task creates the task first, then each pending line as a subtask of
 
 ## Edge cases
 
-- **Count.** No screen shows "2 of 5" for a task's subtasks.
+- **Count.** The server answers each parent with `subtasks_done` and `subtasks_total`. Rows and cards show "<done>/<total>" when the total is above zero.
 - **Depth.** The editor offers subtasks only for root tasks. The server accepts a parent that is itself a subtask; nothing shows such nesting.
-- **Recurring parent.** Completing it makes the next occurrence without copying subtasks ([recurrence](recurrence.md)).
+- **Recurring parent.** Completing it makes the next occurrence with a copy of each subtask (title, notes, priority, length, project and position), open again ([recurrence](recurrence.md)).
 - **Completing the parent** leaves its subtasks open.
 - **A subtask in another account's task** is refused by the server.
 - **Reopened subtask.** Shows as open again; its status on the server is the same as a new subtask.
 
 ## Open questions and verification
 
-- **Looks like a bug (low): subtasks of a recurring task are lost** when it repeats, so checklist items must be re-added each time. Product question: should they be copied, reset to open?
 - **Looks like a bug (low): a refused add leaves the line in the list** until the dialog is reopened.
-- **Product question:** should a parent show how many subtasks are done?
-- Kept tests: `clients/app/test/task_editor.test.tsx` "edits an existing task with its subtasks" and "shows the subtasks last loaded while the server is unreachable, and says so when there are none on this device". `clients/app/test/task_views.test.tsx` "renders every view with every root task and no subtasks". `test/models/tenant_isolation_test.rb` "a subtask cannot belong to a parent in another account". No kept test covers Focus subtasks or pending lines of a new task.
+- Kept tests: `clients/app/test/task_editor.test.tsx` "edits an existing task with its subtasks" and "shows the subtasks last loaded while the server is unreachable, and says so when there are none on this device". `clients/app/test/task_views.test.tsx` "renders every view with every root task and no subtasks" and "shows how many subtasks are done on a task that has them". Contract case `tasks/complete-and-reopen` (counts, and subtasks copied open onto the next occurrence). No kept test covers Focus subtasks or pending lines of a new task.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

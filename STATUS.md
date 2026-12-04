@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-01.
+Updated 2026-12-04, checked against main at `0bae97d3`.
 
 The server is Rust and the only client is `clients/app`. Test counts below
 come from grep over the source. Nothing was built or run to write this
@@ -17,14 +17,14 @@ update.
   sign-in mail. Background jobs run from a `queue_jobs` table in the server
   process (`src/queue.rs`). The schema is created by the server at start
   from `crates/aquamarine-server/migrations`.
-- Tests: 156 `#[test]` and `#[tokio::test]` functions (127 in the server
-  crate, 29 in the core crate, none in the contract crate) and 246 contract
+- Tests: 194 `#[test]` and `#[tokio::test]` functions (162 in the server
+  crate, 30 in the core crate, 2 in the contract crate) and 260 contract
   cases registered with `case("...")` in
   `crates/aquamarine-contract/tests/cases`. The contract cases run in CI
   against a server on Postgres, with the Slack provider values set to fixed
   test strings. CI also runs `cargo fmt`, clippy with warnings denied,
-  `cargo deny`, `cargo audit` and a pnpm audit. The client has about 510
-  `it(` and `test(` calls in 57 files under `clients/app/test`.
+  `cargo deny`, `cargo audit` and a pnpm audit. The client has 603
+  `it(` and `test(` calls in 67 files under `clients/app/test`.
 - Deploy: `.github/workflows/image.yml` builds `docker/server.Dockerfile`
   with the web app inside, pushes it to ghcr, and posts to the Coolify
   deploy endpoint. The `latest` tag follows `main`. The steps for the switch
@@ -34,9 +34,12 @@ update.
   app and served as the web app at `/:account/app` from the same `dist`.
   It is the only client for web and desktop. The Slint client stopped on
   2026-11-15 and its leftovers were removed on 2026-12-01. Store with an
-  outbox: writes apply locally at once and flush in order. The server's
-  newer record wins and a note that lost is kept as a "Conflict copy".
-  Change-feed sync every 30 s. See `docs/rewrite.md`.
+  outbox: writes apply locally at once and flush in order. The outbox is
+  kept in IndexedDB and stays on the device across sign-out and workspace
+  switches. A queued create carries a client-generated id, so a retry does
+  not duplicate it. The server's newer record wins, and a note body that
+  lost is kept as a "Conflict copy". Change-feed sync every 30 s. See
+  `docs/rewrite.md`.
 - Auth: sign in with GitHub (web OAuth, device flow, and the system browser
   handing a device token to a native client), emailed codes when SMTP is
   set, passkeys, browser sessions and device tokens. Session tokens are
@@ -44,10 +47,18 @@ update.
   server offers.
 - Onboarding in the client: workday, look, first projects, optional
   starter content, through `/api/v1/onboarding`.
-- Shell: the sidebar lists Today, Calendar, Lists and Notes in that order.
-  Inbox, Focus and Search links are optional and hidden by default. The header
-  holds the workspace switcher, search, notifications and capture.
-  Command palette (Ctrl+K). Notifications are a popover.
+- Shell: the sidebar lists Today, Calendar, Lists and Notes in that order,
+  with favourite notes above the note tree and an "Extensions" heading for
+  links that extensions add. Inbox, Focus and Search links are optional and
+  hidden by default. Their order, hidden links and the sidebar width are
+  per-member preferences. The header holds the workspace switcher, search,
+  notifications and capture. Command palette: Alt+K, or Cmd+K on macOS.
+  Notifications are a popover, and each member has their own read state
+  (`notification_reads`). The desktop app binds Mod+1 to 4 for the four
+  screens, Mod+N, Mod+T, Mod+W, Mod+Tab and Mod+R. The web app binds Alt+1
+  to 4 and Alt+N because a browser keeps those; both bind `?` for the
+  shortcut list (`screens/shell.tsx`, `screens/workspace.tsx`,
+  `platform.ts`).
 - Today (2026-12-01): one timeline in `clients/app/src/today_timeline.ts`
   and `src/screens/today_timeline.tsx`. It lists tasks done today, a Now row
   for the task to do next (with its duration and done-by time), events,
@@ -57,33 +68,63 @@ update.
   work hours show "No time set". A notice shows when the workspace
   timezone differs from the device. The week report is the "This week"
   widget.
-- Chat capture (2026-11-20): Ctrl+N on desktop opens a journal chat
-  (`src/screens/capture_chat.tsx`, shown as a centred modal on desktop).
-  Entries go to the daily note. A task can link to the journal entry it
-  came from (`source_anchor` on tasks), and a task records which agent
-  token created it (`created_by`). An end-of-day sweep suggests tasks from
-  unlinked entries (`src/sweep.ts`).
+- Chat capture (2026-11-20): Ctrl+N on desktop and Alt+N on the web open a
+  journal chat (`src/screens/capture_chat.tsx`, shown as a centred modal on
+  desktop). Entries go to the daily note. A task can link to the journal
+  entry it came from (`source_anchor` on tasks), and a task records which
+  agent token created it (`created_by`). An end-of-day sweep suggests tasks
+  from unlinked entries (`src/sweep.ts`). In a workspace whose notes are
+  encrypted, the chat asks once before it sends a message to the AI
+  provider, naming the AI host (`src/screens/capture_consent.tsx`). Without
+  that consent no AI run starts: the message still goes to the daily note,
+  and only its task-marked lines become tasks. The Quick add dialog is
+  reached from the palette.
 - Other screens: tasks with nine views, calendar (day and week, drag to
-  move, timezone picker, per-event timezone, event descriptions in
-  Markdown), notes with a block editor (drag handles, columns, callouts)
-  and templates, routines with learned step durations and finish-by pacing,
-  focus sessions, search, ask, autoplan. Tasks, projects and routine steps
-  can each link a note, and a note lists what links to it.
-- Settings in the client, grouped under You (Appearance, Theme, General,
-  Notifications, AI), Workspace (Workspace, Tags, Integrations, Data) and
-  Account (Account, About). They cover theme, accent, font, density, start
-  page and custom CSS, workday, passkeys, devices, webhooks, members and
-  invitations, export, import, search answers key, tags, connections
-  (OAuth starts in the browser from `/integrations/:provider/start`),
-  encryption keys and publishing domains.
-- Obsidian-compatible notes: Markdown rendered by the client
-  (`src/markdown.ts`) with frontmatter properties, wikilinks (aliases,
-  headings, embeds), nested tags, highlights, callouts of every type,
-  tables, task lists, footnotes. HTML is sanitised and remote images are
-  blocked. Import (zip or .md files, folders as parent pages, frontmatter
-  tags and aliases) and an export zip. Daily note from a "Daily note"
-  template under a "Daily notes" folder, tags that list the notes with that
-  tag, heading outline.
+  move, drag the bottom edge to resize, timezone picker, per-event timezone,
+  event descriptions in Markdown, delete with Undo), notes with a block
+  editor (drag handles, columns, callouts) and templates, routines with
+  learned step durations and finish-by pacing, focus sessions, search, ask,
+  autoplan. Tasks, projects and routine steps can each link a note, and a
+  note lists what links to it. Task cards reorder by drag in Kanban and in
+  list groups, task rows show subtask progress, and a repeating task's next
+  occurrence copies its subtasks. Inbox and Projects are chips on the Lists
+  screen.
+- Settings in the client, grouped under You (General, Appearance, Workday),
+  AI (Assistant, Models and tools), Workspace (Workspace, Tags,
+  Integrations, Extensions, Data) and Account (Account, Encryption,
+  Developer, About). Look, layout, click and custom CSS preferences belong
+  to each member, as do the daily and weekly report emails. The tabs cover
+  theme, accent, font, density, start page and custom CSS, workday,
+  passkeys, devices, webhooks, members and invitations, export, import, the
+  search answers key, tags, connections (OAuth starts in the browser from
+  `/integrations/:provider/start`), encryption keys and publishing domains.
+  The server lets only an owner or admin change webhooks, connections, the
+  search answers key, members and extensions. The client shows those
+  read-only, or with disabled buttons, to other members.
+- Obsidian-compatible notes: Markdown rendered by the client in read mode
+  (`src/markdown.ts`, written to match the core renderer used for published
+  pages) with frontmatter properties, wikilinks (aliases, headings,
+  embeds), nested tags, highlights, `%%` comments removed, callouts of every
+  type, tables, task lists, footnotes. Wikilinks, highlights and comments
+  are read only outside code. HTML is sanitised and remote images are
+  blocked. Typing `[[` in the editor opens a note title picker, and
+  renaming a note from the editor title rewrites links to it. Open items:
+  edit mode accepts only `[a-z]+` callout types (`editor/markdown_doc.ts`)
+  and shows footnotes as text. Import (zip or .md files, folders as parent
+  pages, frontmatter tags and aliases) and an export zip. Archived notes
+  can be deleted for good and are searchable. Daily note from a "Daily
+  note" template under a "Daily notes" folder, tags that list the notes
+  with that tag, heading outline.
+- Graph view (2026-12-04, option B of `docs/rewrite/graph-view.md`): the
+  Links widget draws the open note's link graph, with notes that link to
+  it on the left and notes it links to on the right, one or two steps out
+  (`src/link_graph.ts`, `src/screens/link_graph_widget.tsx`). It also
+  opens as a sheet or dialog from the note menu and the palette. A tile too
+  narrow to draw it shows link lists instead. Drawn nodes are
+  keyboard-focusable and labelled, but the drawn graph has no screen-reader
+  text list. The graph is built on the device, so it works in encrypted
+  workspaces. The whole-workspace graph (phase 5) is not built and not
+  planned.
 - End-to-end encryption (`docs/privacy-model.md`): notes, calendar events
   and extension collections can be sealed on the device with AES-256-GCM
   (`src/collection_crypto.ts`, `src/routes/sealed.rs`). Collection keys are
@@ -108,8 +149,11 @@ update.
   skipped counts for that kind. The person's setting per kind (off,
   suggest, auto) always wins. Decisions are stored on the server
   (`/suggestion_decisions`, with counts per kind) and listed in the note
-  menu as suggestion history. Answers to "ask about this" stay on the
-  device.
+  menu as suggestion history. Answers to "ask about this" are saved on
+  the server beside the note (`page_ai_comments`, at most 100 per person
+  and note). In a workspace whose notes are encrypted they are sealed, and
+  the server clears the run's prompt and selected text when the run ends
+  (`docs/privacy-model.md`).
 - Decision model settings: Settings, AI lets each user add an optional
   decision model that answers fixed questions with probabilities
   (`routes/ai/decision.rs`). The format is System One or an
@@ -126,13 +170,19 @@ update.
 - AI (per user, off by default, nothing is sent while off): each user adds
   their own models (Anthropic, or any OpenAI-compatible endpoint with its
   own base URL, model and key) and their own remote MCP servers (streamable
-  HTTP, static header or MCP OAuth). Ctrl/Cmd+J opens the AI bar, and
-  Ctrl/Cmd+Shift+J also sends the selection. Messages sent while a run is
+  HTTP, static header or MCP OAuth). Ctrl/Cmd+J opens the AI bar (the
+  shell handler does not tell Ctrl+Shift+J apart from it). Selected text
+  goes with a question as a context chip the person can switch off.
+  Messages sent while a run is
   going are queued. Replies can be answer blocks with record lists and
   next-step buttons, and the bar has anchored, in-place and command-box
   layouts. Every write, and every remote tool the user has not allowed,
   comes back as a proposed action to accept or skip. Accepted workspace
-  changes can be undone unless the records were edited since. Outbound
+  changes can be undone unless the records were edited since, from the AI
+  bar or from Settings, AI history; undoable actions load at app start, so
+  Undo survives a reload. Accepting a note edit that went stale answers 409.
+  Pending AI event moves, deletions, events and tasks are drawn on the
+  Calendar and the Today timeline. Outbound
   URLs are checked against private ranges in production. Every saved model
   and server row has edit, test and remove.
 - Integrations: Slack, Google Calendar and Todoist with per-workspace
@@ -143,16 +193,21 @@ update.
   the extension origin. Reference in `docs/server-routes.md`.
 - Browser extension (`clients/extension`, Firefox and Chrome, MV3): signs
   in with GitHub or a device token and captures a task that the server
-  parses. Last checked 2026-11-07 (not rechecked since).
+  parses. A capture made while the server is unreachable is queued and
+  sent later. Last checked against a running browser 2026-11-07 (not
+  rechecked since).
 - Desktop: a Tauri 2 shell around the client in `clients/app/src-tauri`.
   Workspace folder: a folder the app keeps level with the workspace after
   every sync (notes as Markdown with the server export's file names and
   frontmatter, tasks as Obsidian Tasks lines, and a `.aquamarine/` folder
   for settings and extensions). The folder opens as an Obsidian vault. The
   webview can read only folders picked in a dialog. The server address
-  must be https except for localhost.
-- Task editor and filters: every task view has a "+" on each column,
-  group, day and cell. The editor has title, description, due date,
+  must be https except for localhost, `.local` names and private network
+  addresses (`secureAddress` in `src/api.ts`).
+- Task editor and filters: most task view columns and groups have a "+"
+  button. List's Overdue and Done and Stream's Missed and Completed have
+  none, and Calendar days have no button (clicking a day adds a task). The
+  editor has title, description, due date,
   scheduled time, minutes, priority, project, repeat, tags, category,
   location and subtasks. As the title is typed the server parses it
   (`POST /api/v1/parse`, for example "tomorrow at 5pm", "every monday",
@@ -171,9 +226,10 @@ update.
   editor. On a note they are the `tags`, `category` and `date` frontmatter
   keys, and typing frontmatter updates the fields.
 - Scoped API tokens: a token carries a list of scopes, `read:` or `write:`
-  for each of ten families (notes, tasks, routines, tags, projects,
-  workspace, events, focus, search, settings). Existing device tokens keep
-  full access. A scoped token is bound to the workspace it was minted in.
+  for each of eleven families (notes, tasks, projects, routines, tags,
+  calendar, focus, notifications, workspace, settings, extensions), plus
+  `publish:notes` (`crates/aquamarine-server/src/auth.rs`). Existing device
+  tokens keep full access. A scoped token is bound to the workspace it was minted in.
   Every API route checks its scope and answers 403 with the scopes it
   wanted. A token that can read encrypted data cannot write plain copies.
   Settings writes need a manager.
@@ -185,16 +241,26 @@ update.
   `aquamarine.<family>.<method>` call after checking the scope the
   manifest asked for, with a token minted for that extension. Widgets
   return HTML that DOMPurify reduces to text markup. Commands appear in
-  the palette. The sample `word-count` extension installs from the index.
-  Guide and API reference are in `docs/extensions`.
+  the palette. Disabling an extension removes its MCP tools, and an update
+  the server refuses leaves the installed version in place. Settings are
+  stored per workspace. The community index lists `word-count`, `people`,
+  `recipes` and `personal`. The Personal extension keeps pages about the
+  person (themes, years, projects). The desktop app can send it notes
+  it decrypted to `POST /ai/personal_summary`, which asks the person's AI
+  provider for page changes and stores nothing. Guide and API reference are in
+  `docs/extensions`.
 - Content security policy: the web app sends `script-src 'self' blob:`
   plus the frame script's hash and a per-request nonce, and
   `frame-ancestors 'none'`. Other pages get a default policy, and the
   server sends HSTS for an https origin. The desktop policy in
   `tauri.conf.json` lists the same frame script hash.
 - MCP server: `POST /mcp` is a streamable HTTP MCP endpoint with a bearer
-  token only, never the browser cookie. It offers tools for notes, tasks,
-  routines and search, and resources under `aquamarine://`. A call without
+  token only, never the browser cookie. It offers 24 tools for notes
+  (list, get, create, update, append, replace section, archive, publish,
+  unpublish, publication get), tasks (list, get, create, update, complete,
+  reopen), routines (list, get, start), calendar events (list, create,
+  update, delete) and search, plus the tools of enabled extensions, and
+  resources under `aquamarine://`. A call without
   the needed scope is an HTTP 403, and `tools/list` shows only the tools a
   token can call. The cases are in
   `crates/aquamarine-contract/tests/cases/mcp.rs`.
@@ -236,16 +302,14 @@ Planned for this goal (not rechecked since 2026-11-03):
   Dysperse's labels and collections.
 - Templates for tasks, routines and collections, with page templates in
   the same gallery.
-- Notes: wikilink autocomplete while typing, live preview beside the
-  editor, weekly notes, daily-note marks on the calendar.
+- Notes: live preview beside the editor (the editor renders in place
+  instead), weekly notes, daily-note marks on the calendar.
 - Dysperse-style look: tinted 12-step palette per accent, 31 accents,
   larger radius, Jost for text.
 
 Out of scope (reason):
 - Canvas, Excalidraw drawings, Dataview queries, Templater scripts (no
   plugin runtime, notes stay plain Markdown).
-- A graph of the whole workspace (planned as phase 5 of
-  `docs/rewrite/graph-view.md`; only the graph around one note is built).
 - Map view (a task's location is free text, not coordinates).
 - Voice capture and email forwarding (no inbound mail).
 
@@ -255,11 +319,17 @@ Out of scope (reason):
   Rust side of the desktop app is `cargo check` on 2026-11-04. It has not
   been launched here, and extensions in the desktop app under the Tauri
   CSP in WebKitGTK are untested (not rechecked since 2026-11-07).
-- Cutover: `docs/rewrite/cutover.md` still lists steps that need the
-  owner's OK, including removing the Rails files and the old queue tables.
-  Whether they are done in production is not known here.
-- `docs/rewrite/solid-port.md` lists Slint-only work to port to the Solid
-  client. Its unticked items are still open.
+- Cutover: the Rails files are gone from the repository. Dropping the old
+  `solid_queue_*` tables is the one step in `docs/rewrite/cutover.md` still
+  waiting for the owner's OK. Whether it is done in production is not
+  known here.
+- `docs/rewrite/solid-port.md`: every item is ticked. The tick for sending
+  unsent writes holds for the sign-in gate's sign-out buttons, and a 401
+  keeps the outbox on the device (`ed60b93b`).
+- Open items from the 2026-12-04 audit: edit mode accepts only `[a-z]+`
+  callout types and shows footnotes as text; the drawn graph has no
+  screen-reader text list; auto-extend runs from the client store, so
+  two devices on the same session can each add 15 minutes.
 - AI residuals (not rechecked since 2026-11-07): replies are not streamed
   (the bar polls until the run ends), a proposed create has no id yet so
   one run cannot chain edits onto it, a remote tool the user allowed runs
@@ -273,7 +343,6 @@ Out of scope (reason):
   2026-11-07).
 - Review residuals (not rechecked since 2026-11-07): the Scheduled field
   shows the device clock while parsing and the views use the workspace
-  timezone, parsed fields stay set when their fragment is deleted from the
-  title, the date-range filter is hidden in task-list panes, boards with
+  timezone, the date-range filter is hidden in task-list panes, boards with
   fewer than six columns can scroll sideways in a narrow pane, and the
   Counts widget, the unlabeled date-range inputs and small control targets.

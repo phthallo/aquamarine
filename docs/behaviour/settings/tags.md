@@ -2,11 +2,11 @@
 
 ## Summary
 
-The "Tags" tab of Settings lists every tag in the workspace with how many items use it, and lets the user rename a tag, give it a colour and delete it. A tag is made by writing `#name` on a task or in a note; this tab only manages existing ones. Settings and its tabs are described in [preferences](preferences.md); how tags get onto notes is in [page properties](../notes/page-properties.md).
+The "Tags" tab of Settings, in the "Workspace" group, lists every tag in the workspace with how many items use it, and lets the user rename a tag, give it a colour and delete it. A tag is made by writing `#name` on a task or in a note; this tab only manages existing ones. Settings and its tabs are described in [preferences](preferences.md); how tags get onto notes is in [page properties](../notes/page-properties.md).
 
 Tag changes made here go straight to the server and wait for its answer; they are not queued. The colour shows on tag chips everywhere once the server accepts.
 
-Each row has a name field (at most 40 characters), a line "N uses" or "1 use", seven colour swatches ("Gray", "Blue", "Teal", "Green", "Amber", "Rose", "Violet") and a "Delete" button. With no tags the tab says "Add #tags to tasks and pages and they appear here."
+Each row has a name field (at most 40 characters), a line "N uses" or "1 use", seven colour swatches ("Gray", "Blue", "Teal", "Green", "Amber", "Rose", "Violet") and a "Delete" button. With no tags the tab says "No tags yet. Type #name in a task or page to add one."
 
 ## The simple case
 
@@ -30,7 +30,7 @@ stateDiagram-v2
 
 ### Starting
 
-Opening the tab reads the tag list. Until it arrives the tab is empty. If the read fails, the tab shows the error text in place of the list.
+Opening the tab reads the tag list. Until it arrives the tab shows a "Loading" row. If the read fails, the tab shows a "Failed to load" row with the reason and a "Try again" button in place of the list.
 
 ### Ending at once
 
@@ -46,11 +46,11 @@ Typing edits the field. Single-letter shortcuts do not act. Colour swatches move
 
 ### Finishing
 
-**Rename.** On Enter or when focus leaves, the name is trimmed and sent. When the server accepts, the row shows the server's name and every chip shows the new name in the old tag's colour. If the server refuses (for example the name is taken), an error note shows with the server's message and the field keeps what the user typed while the list still holds the old name.
+**Rename.** On Enter or when focus leaves, the name is trimmed and sent. When the server accepts, the row shows the server's name and every chip shows the new name in the old tag's colour, and the app syncs at once so the rewritten notes and tasks replace its copies. If the server refuses (for example the name is taken, "Name has already been taken"), an error note shows with the server's message and the field keeps what the user typed while the list still holds the old name.
 
 **Recolour.** Each click on a swatch is sent. When the server accepts, chips change colour.
 
-**Delete.** Asks `Delete #<name> from <N> items?` (or "1 item") with "Delete" and "Cancel". On accepting, the row disappears when the server accepts. Deleting removes the tag and its links to tasks and notes.
+**Delete.** Asks `Delete #<name> from <N> items?` (or "1 item") with "Delete" and "Cancel". On accepting, the row disappears when the server accepts, and the app syncs at once. Deleting removes the tag and its links to tasks and notes.
 
 Renaming or deleting also rewrites note bodies and task titles (`crates/aquamarine-server/src/routes/settings_tags.rs`, `retag`). A rename from `reading` to `books` turns `#reading` into `#books`; a delete drops the `#` and leaves the word. In a note this covers inline tags and the frontmatter `tags:` list, where a delete removes the item. Tags inside code spans and code blocks are left alone. Encrypted notes are skipped because the server can't read them: they keep the old `#name`, and the next save of such a note from a device with the key makes the old tag again.
 
@@ -122,6 +122,6 @@ After any of these the user is left on the Tags tab, with the list as the last a
 ## Open questions and verification
 
 - **Looks like a bug: a refused rename leaves the typed text.** The field keeps the refused name while the list holds the old one.
-- Kept tests: `test/integration/api_settings_data_test.rb` "tags list with use counts, rename and delete". No kept client test covers this tab.
+- Kept tests: `crates/aquamarine-contract/tests/cases/settings.rs` cases "settings/tags" and "settings/tags-rename-and-refusals". No client test covers this tab; `clients/app/test/tag_menu.test.tsx` "recolours a tag inside an editor without marking the editor as edited" covers recolouring from a note.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

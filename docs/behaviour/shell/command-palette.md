@@ -2,11 +2,11 @@
 
 ## Summary
 
-The command palette is a box that opens over the app for finding screens, records and commands by typing. It opens with Alt+K on Linux and Windows and Cmd+K on macOS, or from the "Search and commands" button. Its field says "Search or run a command". Typing filters a list; Enter runs the highlighted row. Each row shows its name, its shortcut if it has one, and its kind ("This page", "Go", "Do", "Workspace", "Extension", "Page", "Project", "Routine", "Task", "Done", "Search"). Once there is a query, the last row is "Search everything for “<query>”", which opens the Search screen.
+The command palette is a box that opens over the app for finding screens, records and commands by typing. It opens with Alt+K on Linux and Windows and Cmd+K on macOS, or from the "Search and commands" button. Its field says "Search or run a command". Typing filters a list; Enter runs the highlighted row. Each row shows its name, its shortcut if it has one, and its kind ("This page", "Go", "Do", "Workspace", "Extension", "Page", "Project", "Routine", "Task", "Done", "Search"). Once there is a query, the last row is "Search everything for “<query>”", which opens the Search screen. Alt+K and Cmd+K are the only keys that open it; Ctrl/Cmd+K, Ctrl/Cmd+P and Ctrl/Cmd+Shift+F no longer do.
 
 ## The simple case
 
-The user presses Alt+K and types "tsk". The first row is "Tasks" (its letters appear in order). They press Enter. The palette closes and Tasks opens in the current tab.
+The user presses Alt+K and types "lst". The first row is "Lists" (its letters appear in order). They press Enter. The palette closes and Lists opens in the current tab.
 
 ## The interaction, event by event
 
@@ -24,7 +24,7 @@ stateDiagram-v2
 
 ### Starting
 
-Open with the shortcut or the "Search and commands" button (in the sidebar header, tooltip "Search and commands (Alt+K)" or "(⌘K)" on macOS; on a narrow window, in the bar at the top). In the page editor Ctrl+K and Cmd+K run the editor's link command. Shift with Alt+K does not open it. No shortcut opens it while another dialog is open. The query is empty and the field is focused.
+Open with the shortcut or the "Search and commands" button (in the sidebar header, tooltip "Search and commands (Alt+K)" or "(⌘K)" on macOS; on a narrow window, in the bar at the top). In the page editor Ctrl+K and Cmd+K run the editor's link command, and the palette does not open on them. Shift with Alt+K does not open it, and neither does Alt+K on a Mac or Cmd+K elsewhere. No shortcut opens it while another dialog is open. The query is empty and the field is focused.
 
 ### Ending at once
 
@@ -32,17 +32,19 @@ Escape closes it with nothing run, and focus returns to what had it before the p
 
 ### Becoming extended
 
-The first character filters the list. A row matches on its name or on its other words (for example "quick add" finds "Capture"). Each text scores, best first: starts with the query, the query starts a later word (it follows a space), contains the query, contains the query's letters in order. A match on the name ranks above the same kind of match on another word. Equal scores keep the list's own order: the open page's actions, then screens and app commands, then extension views and commands, then pages, projects, routines and open tasks. At most 20 rows show, plus the "Search everything for “<query>”" row, which is always last once the trimmed query is not empty. With at least 2 characters and fewer than 4 local matches, the app also asks the server 250 ms after the last keystroke.
+The first character filters the list. A row matches on its name or on its other words (for example "quick add" finds "Quick add task", and "journal" finds "Capture"). Each text scores, best first: starts with the query, the query starts a later word (it follows a space), contains the query, contains the query's letters in order. A match on the name ranks above the same kind of match on another word. Equal scores keep the list's own order: the open page's actions, then screens and app commands, then extension views and commands, then pages, projects, routines and open tasks. At most 20 rows show, plus the "Search everything for “<query>”" row, which is always last once the trimmed query is not empty. With at least 2 characters and fewer than 4 local matches, the app also asks the server 250 ms after the last keystroke.
 
 ### While extended
 
 Up and Down move the highlight; moving the pointer over a row highlights it. Typing narrows the list and moves the highlight to the first row. Server results (pages, tasks including done ones shown as "Done", routines and projects) are added after the local rows when they arrive, without repeating a row of the same kind and name; the 20-row limit still applies. A new keystroke drops the server results and cancels a request that has not been sent.
 
-Page actions, kind "This page", are listed first and only while a page is open: "Read mode", "Edit mode" and "Markdown source" (the current mode left out), "Publish page" or "Publish settings", "Copy public link" and "Unpublish page" (when published), "Add to favorites" or "Remove from favorites", "Duplicate page", and "Archive page" or, on an archived page, "Restore page".
+Actions of the open screen, kind "This page", are listed first. On a page: "Read mode", "Edit mode" and "Markdown source" (the current mode left out), "Writing mode" or "Leave writing mode" (Mod+Shift+Enter), "Open suggestion at cursor" (Alt+Enter, not in read mode), and, once the page is saved, "Publish page" or "Publish settings", "Copy public link" and "Unpublish page" (when published), "Add to favorites" or "Remove from favorites", "Duplicate page", "Show graph for this note" (opens the note's link graph, see [links and backlinks](../notes/links-and-backlinks.md)), and "Archive page" or, on an archived page, "Restore page".
+
+The app's own rows follow: a "Go" row for each of "Today", "Calendar", "Lists", "Notes" (with Ctrl/Cmd+1 to 4 on desktop) and "Focus", "Settings", "Settings: <tab>" for each Settings tab, "Search", "Inbox" and "Notifications"; "Do" rows "Capture" (Ctrl/Cmd+N on desktop, Alt+N on the web), "Quick add task", "New task", "New page", "New project", "New folder", "New section", "Daily note", "New tab" (Ctrl+T on desktop), "Ask AI" (when the AI is on), "Start focus session" or "Stop focus session", the theme rows, "Sync now" (Ctrl/Cmd+R on desktop), "Reload app", "Keyboard shortcuts" (shortcut ?), "Copy diagnostics" and "Sign out"; and "Workspace" rows. There is no "Go" row for "Routines".
 
 ### Finishing
 
-Enter or a click closes the palette, then runs the row. Rows that open a screen or record open at once in the current tab; a server project row opens a new tab. "Archive page" on a published page asks "Delete “<title>” and unpublish it?" with "Delete and unpublish", and archives and goes to the Pages screen once confirmed; on a page that is not published it archives without asking. "Reload app" reloads the app. The last row opens the Search screen with the query in its field.
+Enter or a click closes the palette, then runs the row. Rows that open a screen or record open at once in the current tab; a server project row opens a new tab. "Archive page" on a published page asks "Delete “<title>” and unpublish it?" with "Delete and unpublish", and archives and goes to the Notes screen once confirmed; on a page that is not published it archives without asking. "Quick add task" opens the [Quick add dialog](quick-capture.md); "Capture" opens the journal chat. "Keyboard shortcuts" opens a list of the app-wide shortcuts. "Reload app" reloads the app. The last row opens the Search screen with the query in its field.
 
 ## Modifiers
 
@@ -50,7 +52,8 @@ Enter or a click closes the palette, then runs the row. Rows that open a screen 
 |---|---|---|
 | Linux, Windows | Alt+K. | No effect. |
 | macOS | Cmd+K. | No effect. |
-| In the page editor | Ctrl+K and Cmd+K run the editor's link command, so on macOS the palette shortcut does not open it from the editor. Alt+K still opens it on Windows and Linux. | No effect. |
+| In the page editor | Ctrl+K is the editor's link command. On macOS Cmd+K is both the palette key and the editor's link command, and the editor handles it first, so the palette opens from the editor only with the search button. | No effect. |
+| Web app | Same keys. | No effect. |
 | On a page | Page actions are listed first. | No effect. |
 | Not on a page | No page actions. | No effect. |
 | AI turned on | An "Ask AI" row (Mod+J) is listed. | No effect. |
@@ -89,7 +92,7 @@ Enter or a click closes the palette, then runs the row. Rows that open a screen 
 
 **Archived and locked state.** "Archive page" asks only when the page is published. An archived page offers "Restore page". Archived pages are not among the local rows.
 
-**Workspace folder.** "Open workspace folder" is listed when the workspace folder is on and the platform can open it.
+**Workspace folder.** "Open workspace folder" is listed when the workspace folder is on and the platform can open it (the desktop app).
 
 **Publishing.** "Publish page" or "Publish settings", and on a published page "Copy public link" and "Unpublish page".
 
@@ -110,9 +113,8 @@ Enter or a click closes the palette, then runs the row. Rows that open a screen 
 
 ## Open questions and verification
 
-- Ctrl/Cmd+K, Ctrl/Cmd+P and Ctrl/Cmd+Shift+F also open the palette except when the page editor handles the key first, as [actions and input](../foundations/actions-and-input.md#starting) records. Whether these earlier chords stay is an [owner question](../owner-questions.md).
-- **Looks like a bug:** on macOS, Cmd+K is both the palette shortcut and the editor's link command, so the palette's own shortcut does nothing while the page editor has focus.
+- **Looks like a bug:** on macOS, Cmd+K is both the palette shortcut and the editor's link command, so the palette's own shortcut does nothing while the page editor has focus ([bug triage](../bug-triage.md), #84).
 - Not confirmed: which commands the server refuses for a member who is not the owner.
-- Kept tests: `clients/app/test/palette.test.tsx` "opens on its shortcut on %s and not on the other chord"; "opens from the search button and gives focus back to it on Escape"; "finds pages by scattered letters and hands the query to the full search"; "lists page actions only on a page, and switches modes and opens publishing from there"; "asks before archiving a published page and archives once confirmed"; "reloads the app". `clients/app/test/app.test.tsx` "opens the workspace menu and the palette from the shell" (listed in [sidebar](sidebar.md)).
+- Kept tests: `clients/app/test/palette.test.tsx` "opens on its shortcut on %s and not on the other chord" (three cases: Linux, Linux without Ctrl+K, a Mac); "opens from the search button and gives focus back to it on Escape"; "finds pages by scattered letters and hands the query to the full search"; "lists page actions only on a page, and switches modes and opens publishing from there"; "asks before archiving a published page and archives once confirmed"; "reloads the app". `clients/app/test/app.test.tsx` "opens the workspace menu and the palette from the shell" (listed in [sidebar](sidebar.md)).
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

@@ -22,7 +22,7 @@ With at least 180 pixels free to the right of the text, each underline has a row
 
 ### Starting
 
-AI must be on and a provider chosen ([models and servers](models-and-servers.md)). "Check with AI" in Settings > AI must also be on. It is per device and separate from "Suggestions while writing". It is disabled when Use AI is off.
+AI must be on and a provider chosen ([models and servers](models-and-servers.md)). "Check with AI" under "While writing" in Settings, Assistant must also be on. It is per device and separate from "Underline names and dates", which works without AI. "Check with AI" is disabled when "Use AI" is off. A second switch, "Point out mistakes", is disabled until "Check with AI" is on; it sends paragraphs to be checked for wrong facts once the caret leaves them, and the underlines it adds can be dismissed like suggestions.
 
 The app sends changed paragraphs at settle points: Enter, the end of a sentence, or a 4-second pause. The pause counts only when no match is still being typed at the caret. Dictation is not built, so it has no settle point.
 
@@ -120,12 +120,12 @@ In a workspace whose notes are encrypted, "Check with AI" is off by default and 
 ### Becoming extended
 
 - A small, cheap model first scores each paragraph for each kind of record. Only paragraphs that score at least 0.5 for some kind are sent to the user's model, which proposes the records.
-- When the user set a decision model in Settings > AI, it scores the paragraphs instead, in one request. It is on once the user saves a key or their own base URL. Two API formats are supported:
+- When the user set a decision model in Settings, Developer, it scores the paragraphs instead, in one request. It is on once the user saves a key or their own base URL. Two API formats are supported:
   - TypeSafe System One (default base URL `https://api.typesafe.ai`, model `jev-1.14.0`). Gateways that serve it unchanged work by base URL: OpenRouter `https://openrouter.ai/api`, Vercel AI Gateway `https://ai-gateway.vercel.sh/typesafe`, Pydantic AI Gateway `https://gateway-us.pydantic.dev/proxy/typesafe`.
   - Cloudflare Clef on Workers AI (base URL `https://api.cloudflare.com/client/v4/accounts/<account id>`, model `clef`, a Cloudflare API token as the key).
 - The key is optional, so an endpoint that needs none works. The base URL follows the same rules as a provider's: https only, and no private or local address unless the server allows private hosts. If the decision model fails or takes over 10 seconds, the cheap model scores the paragraphs for that request. If it flags none of the paragraphs, the cheap model scores them too, and its scores are used. In a workspace whose notes are encrypted, the decision model gets text only under the same opt-in as the user's model.
 - The user's model is told to leave out anything the text does not say. The server checks its answer as well: a proposal must quote words from the paragraph, a date is kept only when words in the paragraph state that day, and a link only when its address is in the text. A field it drops becomes a blank.
-- With each request the app sends a note hint: the note's title (at most 200 characters), up to 20 tags (each at most 60 characters) and the device's kind label (at most 60 characters; a longer one is ignored).
+- With each request the app sends a note hint: the note's title (at most 200 characters), up to 20 tags (each at most 60 characters) and the device's kind label (at most 60 characters; a longer one is ignored). In an encrypted workspace the hint holds only the kind label; the title and tags stay on the device.
 - The model is told to propose only the writer's own tasks and events, to follow the task-or-event rule above and the month-and-day reading, and to allow for voice-to-text slips: "to morrow", "for pm" for 4 pm, spelled-out numbers, and "no wait" self-corrections, where the last version is kept.
 - Its answer carries a free-text `note_kind` (at most 60 characters) and, for each suggestion, an `owner` score from 0 to 1 for whether the paragraph is the writer's own plan. An `owner` of at least 0.8 counts as the writer's own. A lower score lowers the suggestion's weight, and below 0.5 tasks and events are hidden.
 - When the AI has answered for the note, the menu reason uses its label: "Looks like <label>, so only your own tasks and events are suggested here."
@@ -147,7 +147,7 @@ In a workspace whose notes are encrypted, "Check with AI" is off by default and 
 
 ### Ending at once
 
-Dismiss hides a proposal. Ignoring one changes nothing. A proposal never creates a record by itself, except for a kind set to Auto (see Autonomy).
+Dismiss hides a proposal, and the dismissal is stored on the server for that note and person (the last 200 are kept), so a dismissed suggestion stays dismissed on every device. Taking a decision back shows it again. Ignoring one changes nothing. A proposal never creates a record by itself, except for a kind set to Auto (see Autonomy).
 
 ## The menu on an underline
 
@@ -160,13 +160,13 @@ Dismiss hides a proposal. Ignoring one changes nothing. A proposal never creates
 - Entries the words may name: "Link to Greg (People)" or "Link to Hot wings (Recipes)", up to 3, the one the server named first, then People entries whose name matches in any case. Link writes the collection's link, such as "[@Greg](aquamarine:people/<id>)", in place of the words. The device underlines a People name written in lower case too, unless the name is also an everyday word ("will", "may", "mark"), and a name typed after a collection's prefix ("@greg", "%wings").
 - Person: "Add to People" creates a People record and links the words. It comes after any Link. A person is never created on its own while someone in People may be them. "Add to People" is left out when a People entry cannot be made from a name alone. Person suggestions are hidden without the People extension unless they match an entry. Other collections are only linked to, never added to.
 - Link or note: "Link to <note>" writes a [[wikilink]] to an existing note. "Create note" makes the note first and links it, and is left out when an entry of a collection matches.
-- Every menu has "Find related", which searches notes and tasks on the device, up to 5, and says "Nothing related on this device" when none match. When AI may be used for this note, it also has an "Ask about this…" box that sends the words and the question to the AI bar.
+- Every menu has "Find related", which searches notes and tasks on the device, up to 5, and says "Nothing related on this device" when none match. When AI may be used for this note, it also has an "Ask about this…" box. It sends the words and the question as a quick question to the AI. The answer does not go to the AI panel: it is kept as a comment on the note, under the paragraph, with a dismiss button. A note keeps at most 100 such answers per person; past that a status note says "A note keeps at most 100 answers. Dismiss one first." The comment is sealed with the note when notes are encrypted, but the quote, question and reply also stay in plain in the AI run history ([AI history](ai-history.md)). The box is not offered in an encrypted workspace until "Check with AI" is on, and not for a note not yet saved.
 
 ## Autonomy
 
-Settings > AI > Suggestions has Off, Suggest or Auto for each kind: links, tasks, events, notes and people. The default is Auto for tasks and Suggest for the others. A note's … menu in its toolbar has "Suggestions in this note": As in Settings, Suggest only (never automatic), or Off. Off also hides the device's own underlines of that kind. The user's setting always wins.
+Settings, Assistant, "While writing", "Kinds" has Off, Suggest or Auto for each kind: Links, Tasks, Events, Notes and People. The default is Auto for tasks and Suggest for the others. A note's … menu in its toolbar has "Suggestions in this note": As in Settings, Suggest only (never automatic), or Off. Off also hides the device's own underlines of that kind. The user's setting always wins.
 
-A suggestion is shown only when how likely it is to be wanted, times what it is worth, outweighs the cost of interrupting. That cost is higher mid-sentence than at a settle point. Auto applies a suggestion only when the same value also outweighs the cost of undoing it. Undoing costs rise in this order: link, note, person, task, event. Accepts and skips per kind on this device move the likelihood.
+A suggestion is shown only when how likely it is to be wanted, times what it is worth, outweighs the cost of interrupting. That cost is higher mid-sentence than at a settle point. Auto applies a suggestion only when the same value also outweighs the cost of undoing it. Undoing costs rise in this order: link, note, person, task, event. Accepts and skips per kind move the likelihood; the counts are read from the server once per session, so they follow the user across devices.
 
 Auto links words to a collection entry only when the server named that entry. Auto adds a new person to People only when the server's confidence is at least 0.85, and never while someone in People may be them.
 
@@ -192,10 +192,17 @@ For a task or event made from an AI suggestion, the device remembers the words a
 
 | Situation | Answer | Editor |
 |---|---|---|
-| AI is off | 403 "Turn on AI in Settings > AI first." | AI layer off until the note is opened again, no message |
-| No provider | 422 "Add an AI provider in Settings > AI first." | Same as 403 |
+| AI is off | 403 "Turn on AI in Settings > Assistant first." | AI layer off until the note is opened again, no message |
+| No provider | 422 "Add an AI provider in Settings > Models and tools first." | Same as 403 |
 | More than 8 paragraphs, one over 2,000 characters, a context over 300 characters, an `anchor_date` that is not a date, a note title over 200 characters, or more than 20 tags or a tag over 60 characters | 422 | Same as 403 |
 | More than 20 candidates, or one without an id, a known kind or a title, or a "record" without a collection | 422 "Candidates are too many (maximum is 20)", or what is wrong with the candidate | Same as 403 |
 | Encrypted notes without the opt-in | 409 "Notes in this workspace are encrypted, so they are not sent to a model." | Same as 403 |
 | Over 30 model requests a minute | 429 | Checking pauses for a minute, "checking paused" |
 | The provider fails | 502 with the provider's error | Checking pauses for 30 seconds, "checking paused" |
+
+## Open questions and verification
+
+- Not confirmed: the screen after a refusal other than the pauses above, and whether "Point out mistakes" shares the 30-request limit with suggestions.
+- Kept tests: `clients/app/test/suggestions.test.ts` (finding suggestions, when an underline shows, the lines above a paragraph, messy notes, the plan label). `clients/app/test/suggest_ai.test.ts` (the policy, titles, "same as", updating an accepted record, and `AiSuggester`, including "checks a paragraph for mistakes once, after the caret leaves it or the writer pauses"). Contract cases in `crates/aquamarine-contract/tests/cases/ai.rs`: `ai/suggestions-from-a-local-model`, `ai/suggestion-refusals`, `ai/suggestions-labelled-by-decision-model`, `ai/suggestions-without-decision-model`, `ai/suggestions-labelled-by-clef-without-key`, `ai/decision-model-refusals`, `ai/decision-model-test`, `ai/suggestion-references` and `ai/suggestions-in-prose`; and in `pages.rs`, `pages/suggestion-decisions` and `pages/suggestion-decisions-sealed`. No kept test covers the margin layout or the "Ask about this…" comments from the screen.
+
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

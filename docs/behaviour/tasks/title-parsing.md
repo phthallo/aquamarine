@@ -26,7 +26,7 @@ stateDiagram-v2
 
 ### Starting
 
-Parsing starts with a change to the title field of the task editor, for a new task or an existing one. Opening the dialog does not parse the saved title, but pressing Save does, even when the title was not edited (see Open questions). A blank title is not parsed.
+Parsing starts with a change to the title field of the task editor, for a new task or an existing one. Opening the dialog does not parse the saved title, and pressing Save does not parse an existing task's title that was not edited. A blank title is not parsed.
 
 ### Ending at once
 
@@ -146,10 +146,9 @@ Capture applies the same rules to each line ([inbox](inbox.md)). The browser ext
 ## Open questions and verification
 
 - **Looks like a bug (low): a day word is read inside a longer word.** "Review tomorrow's plan" becomes "Review 's plan".
-- **Looks like a bug (medium): saving an existing task parses its title again.** Save parses the title even if the user only changed the notes. A saved title that still contains a day word, such as "Monday meeting notes", then gets its due date replaced by the next Monday, and a saved "Standup 15m" style title gets its length replaced, unless the user set that field by hand in the dialog.
-- **Looks like a bug (medium): pasting more than five plain lines into capture creates nothing.** Lines without bullets are only used when there are five or fewer. Longer pastes with no bullets create no task, and the capture quietly disappears from the inbox ([inbox](inbox.md)).
+- **Looks like a bug (low): a title that is edited and still holds a day word is parsed.** A user who edits "Monday meeting notes" gets its due date set to the next Monday unless that field was set by hand in the dialog.
 - **Product question:** should deleting a word from the title clear the field it filled? Today it does not.
 - **Product question:** should an existing task's title edit replace its saved due date?
-- Kept tests: `test/models/capture_test.rb` "parses duration, priority, tags, project and dates out of one line"; "weekday names go to the next such day"; "a clock time schedules the task on its day"; "every weekday name repeats weekly from the next such day"; "a place after an at sign runs to the end of the line"; "priority words and tags"; "hours become minutes and the title survives". `test/integration/api_test.rb` "parse fills task fields from one line without creating a task". `clients/app/test/task_editor.test.tsx` "fills fields from the parsed title and saves the cleaned title with the placement"; "parses the title before saving when Enter comes inside the debounce"; "keeps a field the person set by hand when the title parses later". The editor tests use a stand-in server that reads only "!high", "#tag", "@ place" and "tomorrow"; no kept test covers "next week", "by 15" or the ISO date.
+- Kept tests: server unit tests in `crates/aquamarine-server/src/routes/captures.rs`: `one_line_gives_duration_priority_tags_project_and_date`; `weekday_names_go_to_the_next_such_day`; `a_clock_time_schedules_the_task_on_its_day`; `every_weekday_name_repeats_weekly_from_the_next_such_day`; `a_place_after_an_at_sign_runs_to_the_end_of_the_line`; `priority_words_bangs_and_tags`; `hours_become_minutes_and_the_title_survives`; `dates_by_number`. Contract case `tasks/parse`. `clients/app/test/task_editor.test.tsx` "fills fields from the parsed title and saves the cleaned title with the placement"; "parses the title before saving when Enter comes inside the debounce"; "keeps a field the person set by hand when the title parses later". The editor tests use a stand-in server that reads only "!high", "#tag", "@ place" and "tomorrow"; no kept test covers "next week", "by 15" or the ISO date.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

@@ -39,7 +39,9 @@ A new click anywhere ends the previous click's waiting window, so the earlier op
 
 **Presses that may become drags.** Rows that can be dragged (pages, folders, tasks, tabs, widgets, Today cards) start a possible drag on a left-button press. A press on a close button, a text field or a text area never starts one. Task cards in the task views are the exception: they use the browser's own drag, with the browser's threshold, and are carried over to the app's drop targets in the sidebar and panes ([drag tasks](../tasks/drag-tasks.md)).
 
-**Keys.** Single-letter shortcuts and list keys work only when no text field, menu or dialog has the keyboard. Inside a text field, every key goes to the field, except the shortcuts listed as working everywhere in the [kit spec](../../rewrite/kit-spec.md) shortcut table (§5), which owns the full list of shortcuts. The palette opens with Alt+K on Linux and Windows and Cmd+K on macOS. The earlier chords Ctrl/Cmd+K, Ctrl/Cmd+P and Ctrl/Cmd+Shift+F still open it, except that inside the page editor Ctrl/Cmd+K is the editor's link command and never reaches the app ([command palette](../shell/command-palette.md)).
+**Keys.** Single-letter shortcuts and list keys work only when no text field, menu or dialog has the keyboard. Inside a text field, every key goes to the field, except the shortcuts listed as working everywhere in the [kit spec](../../rewrite/kit-spec.md) shortcut table (§5), which owns the full list of shortcuts. The palette opens with Alt+K on Linux and Windows and Cmd+K on macOS. Ctrl/Cmd+K, Ctrl/Cmd+P and Ctrl/Cmd+Shift+F no longer open it, and inside the page editor Cmd+K on macOS is the editor's link command ([command palette](../shell/command-palette.md)).
+
+**Keys by build.** A browser keeps Ctrl/Cmd+N, T, W, R, P, Tab and the digit keys for itself, so the desktop app binds them and the web app does not. The desktop app: Ctrl/Cmd+1 to 4 (Today, Calendar, Lists, Notes), Ctrl/Cmd+N (capture chat), Ctrl/Cmd+T, W and Tab (tabs) and Ctrl/Cmd+R (sync now). The web app: Alt+1 to 4 and Alt+N for the same screens and the capture chat (on a Mac, outside text fields only, because Option with a digit or N types a character). Both: `?` opens "Keyboard shortcuts", a list of the app-wide shortcuts, when no text field, menu or dialog has the keyboard; Ctrl/Cmd+J opens the AI when it is on; Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z (or Ctrl/Cmd+Y) outside a text field undo and redo the changes that offered an Undo button ([navigation](navigation.md#starting)).
 
 **Fields that open in place.** A rename field or an inline editor opens focused with its whole text selected, so typing replaces it.
 
@@ -81,7 +83,7 @@ A new click anywhere ends the previous click's waiting window, so the earlier op
 | "Double-click speed" | Sets the double-click window, 150 to 800 ms. | No effect on a click already waiting. |
 | Keyboard instead of pointer | Opens at once; Enter and Space activate the focused row. | Cannot happen. |
 | Narrow window | Same rules; the sidebar is a drawer, closed by Escape, a click on the dimmed content, or opening a screen from the shell. | No effect. |
-| Web app | Same rules. Browser shortcuts the page cannot override (for example Ctrl+W in some browsers) keep their browser meaning. | No effect. |
+| Web app | Same rules. The app does not bind the keys a browser keeps (Ctrl/Cmd+N, T, W, R, P, Tab and digits); it uses Alt+1 to 4 and Alt+N instead. | No effect. |
 
 ## Cancel and interrupt
 
@@ -111,7 +113,7 @@ The user is left with the screen as it was before the action, except for whateve
 
 **Other devices and members.** Records changed elsewhere redraw under the pointer. An open field or a drag in progress keeps its own state.
 
-**History and undo.** There is no general undo. Features that offer an Undo button do so in a status note, available for 8 seconds.
+**History and undo.** Features that offer an Undo button do so in a status note, available for 8 seconds. The change also stays on a list of the last 100, and Ctrl/Cmd+Z outside a text field undoes the newest again, with "Nothing to undo" when the list is empty; Ctrl/Cmd+Shift+Z redoes it.
 
 **Containers.** No interaction.
 
@@ -140,7 +142,7 @@ The user is left with the screen as it was before the action, except for whateve
 ## Open questions and verification
 
 - Whether a field removed from the screen while focused (for example by Escape) also reports losing focus, which would make Escape commit instead of discard, depends on the engine: WebKitGTK on Linux, WebView2 on Windows, WKWebView on macOS. Verify on each platform. See [rename a page](../notes/rename-a-page.md#open-questions-and-verification).
-- The full keyboard shortcut list is owned by the [kit spec](../../rewrite/kit-spec.md) §5 and is not repeated here.
-- Kept tests: `clients/app/test/app.test.tsx` "opens in the current tab on a click and in a new tab on a double click, unless turned off"; `clients/app/test/menus.test.tsx` "runs an item that keeps the menu open as soon as it is picked". Drag tests in `workspace.test.js` belong to the tabs and panes documents.
+- The full keyboard shortcut list is owned by the [kit spec](../../rewrite/kit-spec.md) §5 and [shortcuts](../../rewrite/shortcuts.md), and is not repeated here.
+- Kept tests: `clients/app/test/app.test.tsx` "opens in the current tab on a click and in a new tab on a double click, unless turned off"; "binds Alt+1 to 4, Alt+N and ? in the web app, where the browser keeps Ctrl+digit"; `clients/app/test/palette.test.tsx` "opens on its shortcut on %s and not on the other chord"; `clients/app/test/undo.test.ts` "undoes and redoes changes newest first and says which one"; "keeps a change whose undo failed, and a new change clears what could be redone"; `clients/app/test/menus.test.tsx` "runs an item that keeps the menu open as soon as it is picked". Drag tests in `workspace.test.js` belong to the tabs and panes documents.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

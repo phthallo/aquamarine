@@ -2,11 +2,11 @@
 
 ## Summary
 
-The user can create a note, a folder or a section. A note is created from the "+" button of the sidebar tree, the "New page" menu item, a click on a link to a missing page, or the palette. A folder or section is created from the tree header or a row's context menu and starts with its title being renamed. This document owns a new note before its first save, the discard of a blank new note, and the titles of new folders and sections. Today's daily note is in [daily note](daily-note.md); notes made from a template are in [templates](templates.md).
+The user can create a note, a folder or a section. A note is created from the "New note" button of the sidebar, the "New page" button of the Notes screen, a "New page" menu item, a click on a link to a missing page, a missing node in the link graph, or the palette. A folder or section is created from the tree header or a row's context menu and starts with its title being renamed. This document owns a new note before its first save, the discard of a blank new note, and the titles of new folders and sections. Today's daily note is in [daily note](daily-note.md); notes made from a template are in [templates](templates.md).
 
 ## The simple case
 
-The user clicks the new-page button in the sidebar. A tab opens on `page/new` in edit mode with the title field focused. They type "Meeting notes" and some text. The row "Meeting notes" appears in the tree at once, the route changes to the new note, and the footer reads "Saved". No second note is made.
+The user clicks "New note" in the sidebar. A tab opens on `page/new` in edit mode with the title field focused. They type "Meeting notes" and some text. The row "Meeting notes" appears in the tree at once, the route changes to the new note, and the toolbar's save state reads "Saved". No second note is made.
 
 ## The interaction, event by event
 
@@ -22,8 +22,8 @@ stateDiagram-v2
 
 ### Starting
 
-- **New note.** The "+" button in the sidebar tree header, "New page" on a folder or section row (it opens that container first and puts the note inside it), the "New page" palette command, and a click on a wikilink to a missing page. A missing page opens with its title already filled in from the link text.
-- **New folder, new section.** Buttons in the tree header and the "New folder" and "New section" menu items. The row is created at once, titled "New folder" or "New section", the container it is in opens, and its rename field opens ([rename a page](rename-a-page.md)). A new section is always at the top level.
+- **New note.** The "New note" button beside the sidebar's "Notes" heading, "New page" on the Notes screen header, "New page" on a folder or section row (it opens that container first and puts the note inside it), the "New page" palette command (also found as "new note" or "new file"), and a click on a wikilink or a missing node of the link graph. A missing page opens with its title already filled in from the link text.
+- **New folder, new section.** Buttons beside the sidebar's "Notes" heading ("New folder", "New section"), the Notes screen's "New page" menu, and the "New folder" and "New section" menu items on rows. The row is created at once, titled "New folder" or "New section", the container it is in opens, and its rename field opens ([rename a page](rename-a-page.md)). A new section is always at the top level.
 - **Template.** Choosing a template creates a note from it ([templates](templates.md)).
 - **New note from the browser extension, share targets and import** are covered in their own documents.
 
@@ -69,10 +69,10 @@ A new note is created at the top level, or inside the container it was made from
 | Escape | No effect on the blank note. In a rename field: closes it, keeps the new row. | The text stays. |
 | Click outside | No effect. | No effect. |
 | Navigate away | A blank new note is discarded. | The note is kept and saved first ([navigation](../foundations/navigation.md#finishing)). |
-| Switch workspace | The screen closes. | The note and any queued create are lost ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
+| Switch workspace | The screen closes. | The note is saved on leaving and its queued create stays in this workspace's outbox ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
 | Window hidden or closed | Nothing was created. | A change on its timer is saved on this device. The create is kept and sent next time. |
 | Server unreachable | No effect. | The note is created and shows at once. The create waits in the outbox. |
-| Signed out | The screen is gone. | The note and the queued create are lost. |
+| Signed out | The screen is gone. | The queued create is kept and sent when the same person signs in to the same workspace. |
 | Key unavailable | No effect. | The create is refused and the note disappears. Not confirmed. |
 | Changed elsewhere | No effect. | No effect. |
 | Deleted elsewhere | Not applicable. | Not applicable until the create is accepted. |
@@ -108,7 +108,7 @@ A new note is created at the top level, or inside the container it was made from
 
 ## Edge cases
 
-- **Blank note discarded.** A note with an empty title and empty body is discarded when the user leaves it, including a note created by typing and then deleting all the text. Not confirmed for the second case.
+- **Blank note discarded.** A note with an empty title (or "Untitled") and an empty body is discarded when the user leaves it, including a note created by typing and then deleting all the text.
 - **A missing-page link** to the same title clicked twice opens two new note screens; creating both makes two notes with the same title.
 - **Titles over 200 characters** are refused by the server after creation: the note disappears.
 - **Several "New folder" rows** can exist with the same title.
@@ -116,8 +116,8 @@ A new note is created at the top level, or inside the container it was made from
 
 ## Open questions and verification
 
-- Whether a note whose text was typed and then fully deleted counts as blank is not confirmed.
+- A note whose title and text were typed and then fully deleted counts as blank (the editor checks that both are empty or the title is "Untitled"), and is discarded when the user leaves it.
 - Looks like a bug: a creating refusal removes the user's typed text with only an error note. See [records and sync](../foundations/records-and-sync.md#open-questions-and-verification).
 - Kept tests: `clients/app/test/pages.test.tsx` "creates a new page once and moves the route to it". The nesting tests are listed in [move a page](move-a-page.md).
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

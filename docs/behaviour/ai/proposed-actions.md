@@ -2,11 +2,11 @@
 
 ## Summary
 
-When the assistant wants to change something, it does not. It proposes. A run's proposed changes appear under its reply in the AI bar as one card, each change a line describing it with a labelled accept button right after the text ("Add", "Change", "Apply" for a note edit, "Delete", or "Accept" when the kind is unknown) and "Skip". Accepting makes the change, as the user, and the line shows what happened ("Added", "Changed"). Afterwards the user can take it back with "Undo". Reads happen without asking ([AI bar](ai-bar.md)).
+When the assistant wants to change something, it does not. It proposes. A run's proposed changes show in the AI panel under its reply as one card, and also on the screens they would change: a proposed task in the task lists and on Today, a proposed event or move drawn dashed on the Calendar and on Today's timeline, a proposed rename on the task's row, a proposed note edit as a diff. Each change has a labelled accept button ("Add task", "Change", "Apply edit" for a note edit, "Delete", or "Accept" when the kind is unknown) and "Dismiss". Accepting makes the change, as the user, and the line shows what happened ("Added", "Changed"). Afterwards the user can take it back with "Undo". Reads happen without asking ([AI bar](ai-bar.md)).
 
 ## The simple case
 
-The user asks "move my 3pm meeting to 4pm". The bar shows a line for moving “Standup” to 16:00, with "Change" and "Skip". The user clicks "Change". The line shows "Changed" and the event has moved. A later "Undo" puts it back.
+The user asks "move my 3pm meeting to 4pm". The calendar draws the event dashed at 16:00 and strikes it at 15:00, and the AI panel lists a change “Standup” with "Change" and "Dismiss". The user clicks "Change". The line shows "Changed" and the event has moved. A later "Undo" puts it back.
 
 ## The interaction, event by event
 
@@ -14,20 +14,22 @@ The user asks "move my 3pm meeting to 4pm". The bar shows a line for moving “S
 stateDiagram-v2
     [*] --> Proposed
     Proposed --> Applied: Accept (commit)
-    Proposed --> Rejected: Skip (discard)
-    Applied --> Failed: server cannot apply
+    Proposed --> Rejected: Dismiss (discard)
     Applied --> Undone: Undo
-    Proposed --> Failed: record changed or gone
+    Proposed --> Failed: record gone or refused
+    Proposed --> Proposed: note changed since (409, shown again)
     Proposed --> Replaced: assistant proposes the same change again
 ```
 
 ### Starting
 
-An action appears as soon as the assistant proposes it, while the run continues. Each line is a summary built from the action's arguments (for example the note's title, or an event's title and time). "Details" shows the arguments. A proposed new task shows its title as a field and its due date as a button ("add date" when it has none); a changed title or date is saved to the proposal before it is accepted. A task with a scheduled time shows the time without a field. A page edit reads "Edit “Semester plan”: + 2 sections, + 1 link, − 1 line", counting the lines the new text adds and removes. The state shows as "Added" (or the past tense of the accept button), "Skipped", "Failed", "Undone" or "Replaced" once decided, and "Not accepted" in history.
+An action appears as soon as the assistant proposes it, while the run continues. Each line is a summary built from the action's arguments (for example the note's title, or an event's title and time). The chevron beside a line, labelled "Details", shows the arguments; a click on the line's name shows the change where it lands, or the details when no screen shows it. A proposed new task shows its title as a field and its due date as a button ("add date" when it has none); a changed title or date is saved to the proposal before it is accepted. A task with a scheduled time shows the time without a field. A note edit reads "Edit “Semester plan”: + 2 sections, + 1 link, − 1 line", counting the lines the new text adds and removes. The state shows as "Added" (or the past tense of the accept button), "Dismissed", "Failed", "Undone" or "Replaced" once decided; history shows the same words.
+
+The assistant can edit a note three ways: replace the whole body (`notes_update`, refused for a note too long to read whole), add text at the end (`notes_append`) or replace one section (`notes_replace_section`). All three show as note edits. A note edit can be accepted in parts: the diff lets the user keep one change and dismiss another.
 
 When the assistant proposes again a change to the same record, or a new page, task or event with the same title, while the earlier one in the conversation still waits, the earlier one becomes "Replaced" and only the new one can be accepted.
 
-Two or more changes of one run share a card headed by what they do ("Add 2 tasks", or "3 changes" when they differ) with "Add all" (or the shared verb, or "Accept all" when the verbs differ) and "Skip all". The card folds to its heading when the screen already shows every waiting change in place, and the heading then ends "shown in <screen title>" (for task changes on Tasks, "shown in Tasks"). Tasks shows a change to a task on that task's card in the views, under any filter, including the Inbox filter and a project's list; the compact day cells of the Calendar view do not show it. Changes in a remote server get their own card.
+Two or more changes of one run share a card headed by what they do ("Add 2 tasks", or "3 changes" when they differ) with "Add all" (or the shared verb, or "Accept all" when the verbs differ) and "Dismiss all". The card folds to its heading when the screen already shows every waiting change in place, and the heading then ends "shown in <screen title>". Changes in a remote server get their own card. With the "In place" layout, one bar on the status line holds "Accept all" and "Dismiss all" for every change waiting on any screen.
 
 ### Ending at once
 
@@ -35,25 +37,30 @@ Leaving an action undecided changes nothing. A proposal never applies itself.
 
 ### Becoming extended
 
-Accepting calls the server, which runs the same tool the assistant asked for. The line waits until it answers.
+Accepting calls the server, which runs the same tool the assistant asked for. The line waits until it answers. A group accepted at once goes in batches of at most 100; the card shows "Accepting 3 of 8" while it runs.
 
 ### While extended
 
-- "Accept all" accepts every undecided action in the conversation that does not call a remote server. Remote-server actions must be accepted one at a time.
-- Skipping one action does not affect the others.
+- "Accept all" accepts every undecided action in the group, including edits still saving. A remote server's actions form their own group; accepting them is a decision per group, not per tool.
+- Dismissing one action does not affect the others.
+- A failure on one does not stop the rest. The card then reads "5 added, 1 failed: <reason>" with "Try again", which retries only the failed ones.
 - A write to a sealed collection is not offered for notes or events the app cannot seal. A new event in an encrypted calendar is proposed in plain and sealed by the app on this device when accepted.
 - A tool the user marked "allow without asking" on a remote server runs at once and is not proposed ([models and servers](models-and-servers.md)).
 
 ### Finishing
 
-On success the line shows "Added" or the past tense of its verb. On refusal it shows "Failed" with the reason. "Undo" appears on an applied action only. It restores the record to what was stored before, unless the record changed since: then undo is refused, to avoid overwriting newer edits. Actions from a remote server cannot be undone, because the server's change is outside Aquamarine. Undo is in the live AI bar and in [AI history](ai-history.md).
+On success the line shows "Added" or the past tense of its verb, and the app fetches what changed. On refusal it shows "Failed" with the reason.
+
+If a note was changed after the assistant proposed an edit to its body (`notes_update` with a body or `notes_replace_section`), accepting is refused with "The note changed since this edit was proposed. Check the changes again." The proposal stays waiting, the app fetches the note again, and the diff shows against what the note says now. A proposal that only adds text is never refused for this.
+
+"Undo" appears on an applied action that can be undone, in the answer's card ("Undo 3" for a group), in the receipt of the command box, and in [AI history](ai-history.md). It restores the record to what was stored before. Actions from a remote server cannot be undone, because the server's change is outside Aquamarine. Undo stays available for 24 hours after the change was applied. After a reload the app asks the server for the changes applied in that time (`GET /ai/actions?status=undoable`), so Undo survives a restart.
 
 ## Modifiers
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
 | Accept | Applies one. | No effect. |
-| Accept all | Applies all local undecided ones. | A failure on one does not stop the rest. Not confirmed. |
+| Accept all | Applies the group's undecided ones. | A failure on one does not stop the rest. |
 | Remote action | Accept only, no undo. | No effect. |
 | Encrypted workspace | Sealed writes are not offered; events are sealed on accept. | No effect. |
 | MCP client | Its writes are recorded as applied actions the user can undo in the app. | No effect. |
@@ -63,15 +70,15 @@ On success the line shows "Added" or the past tense of its verb. On refusal it s
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | Closes the bar; actions stay undecided. | Same. |
+| Escape | Closes the panel; actions stay undecided and keep showing on their screens. | Same. |
 | Click outside | No effect. | No effect. |
-| Navigate away | Actions stay in the conversation. | The accept completes on the server. |
-| Switch workspace | The action belongs to the old workspace. Not confirmed. | Same. |
+| Navigate away | Actions stay in the conversation and on the screens they change. | The accept completes on the server. |
+| Switch workspace | The conversations are cleared; proposals still waiting load again for the other workspace. | A decision in flight completes on the server. |
 | Window hidden or closed | Undecided actions remain proposed. | The accept completes on the server. |
 | Server unreachable | Accept fails; the line stays proposed. | An error shows. |
 | Signed out | Returns to sign-in. | Same. |
 | Key unavailable | Events cannot be sealed; accept fails. | Same. |
-| Changed elsewhere | Accepting acts on current records. | Undo is refused if the record changed since. |
+| Changed elsewhere | A note edit is refused as above; other changes act on current records. | Same. |
 | Deleted elsewhere | Accept fails. | Same. |
 | Input changes | No effect. | No effect. |
 
@@ -89,7 +96,7 @@ On success the line shows "Added" or the past tense of its verb. On refusal it s
 
 **Containers.** Per workspace.
 
-**Archived and locked state.** Locked records cannot be changed by the assistant.
+**Archived and locked state.** Locked records cannot be changed by the assistant. The assistant can archive and restore notes (`notes_archive`, `notes_restore`); MCP clients can archive notes too.
 
 **Workspace folder.** The changes reach files after the next sync.
 
@@ -105,13 +112,14 @@ On success the line shows "Added" or the past tense of its verb. On refusal it s
 
 ## Edge cases
 
-- A write to a record that changed since the proposal is applied to the current version.
 - Undo of a deletion restores the record. Not confirmed for every tool.
+- A proposed change to a record that no longer exists fails when accepted.
+- A change applied from History after the 24 hours still shows there with its state; whether Undo is offered after the 24 hours in History is not confirmed.
 
 ## Open questions and verification
 
-- Not confirmed: whether "Accept all" continues after a failure.
+- Not confirmed: whether Undo is refused when the record changed since it was applied, and the switch-workspace behaviour of a decision in flight.
 - Replacement matches a waiting change by record id for an update and by title for a new page, task or event, even when the fields differ; the assistant is told what it replaced and to include it.
-- Kept tests: `clients/app/test/ai.test.tsx` "lets the user allow one server tool to run without asking, keeping the others asking". The card and replacement are covered by the tests listed in [AI bar](ai-bar.md#open-questions-and-verification). Server unit test `body_change_counts_added_sections_links_and_removed_lines`. Server: `ai_runs_test.rb` "reads run at once, writes wait for the user, and an accepted change can be undone"; "another member of the workspace cannot see, accept or undo a user's AI changes"; `ai_servers_test.rb` "a header server's secret stays on the server, its tools are listed, and only a tool the user allowed runs without asking".
+- Kept tests: `clients/app/test/ai_in_place.test.tsx` "shows a proposed task in the inbox after the bar is hidden, adds it on Add task and takes it back on Undo"; "marks a proposed rename on the task's row, and Dismiss leaves the task as it was"; "shows a proposed note edit as a diff without saving it, then replaces the body on Accept all"; "draws a proposed event dashed on the calendar and adds it on accept"; "draws a proposed move dashed at the new time and strikes the event where it is now"; "accepts all of a list's proposed tasks, says which one failed and why, and retries it"; "keeps one change of a note edit and dismisses the other"; "shows proposals still waiting from before the app started". `clients/app/test/ai.test.tsx` "lets the user allow one server tool to run without asking, keeping the others asking". Contract cases `ai/actions`, `ai/action-batch`, `ai/action-edit`, `ai/action-refusals`, `ai/proposed-actions-listed`, `ai/extension-record-undo` and `ai/project-undo` in `crates/aquamarine-contract/tests/cases/ai.rs`. No kept test covers the 409 for a changed note from the client, `notes_append`, `notes_replace_section` or the `status=undoable` list.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

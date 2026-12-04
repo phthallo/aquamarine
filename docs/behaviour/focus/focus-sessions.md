@@ -2,25 +2,25 @@
 
 ## Summary
 
-A focus session is a timed stretch of work, usually on one task. The Focus screen offers what to work on, runs the session with a countdown, and lets the user extend, shorten, pause, stop or complete it. Only one session runs at a time. While one runs, the footer shows its task's title with a timer icon, as a link back to the screen. Finished sessions are listed under "Recent".
+A focus session is a timed stretch of work, usually on one task. The Focus screen offers what to work on, runs the session with a countdown, and lets the user extend, shorten, pause, stop or finish it. Only one session runs at a time. While one runs, the footer shows its task's title (or "Focus") with a timer icon, as a link back to the screen. Finished sessions are listed under "Recent".
 
-Starting, extending, auto-extend, finishing and marking notifications are saved on this device and queued, so a session can be run entirely offline and is sent later with its own start and end times ([records and sync](../foundations/records-and-sync.md#edge-cases)). Finished sessions feed the [week report](../today/week-report.md) and Today's focus figures. Tasks, their blocks on the calendar and subtasks are owned by the tasks documents; this document covers what a session does to them.
+Starting, extending, auto-extend, finishing and marking notifications are saved on this device and queued, so a session can be run entirely offline and is sent later with its own start and end times ([records and sync](../foundations/records-and-sync.md#edge-cases)). Finished sessions feed the [week report](../today/week-report.md). Tasks, their blocks on the calendar and subtasks are owned by the tasks documents; this document covers what a session does to them.
 
 ## The simple case
 
-The user opens Focus. The card says "Scheduled now" and "Write report", with "Until 10:30". They press "Start focus" (or S). The card changes to the running session: the task's title, a bar, "24:59 remaining" counting down and the buttons "Complete", "Extend", "Auto-extend" and "Actions". Forty minutes later they press "Complete" (or E). The session ends, the task is marked done, and the card shows "Done", "40:12 in total" and the next task to start.
+The user opens Focus. The card says "Write report", with "Until 10:30". They press "Start focus" (or S). The card changes to the running session: the task's title, a bar, "24:59 remaining" counting down and the buttons "Done", "Extend", "Auto-extend" and "Actions". Forty minutes later they press "Done" (or E). The session ends, the task is marked done, and the card shows "Done after 40:12" and the next task to start.
 
 ## The interaction, event by event
 
 ```mermaid
 stateDiagram-v2
     [*] --> Offer: open Focus with no session running
-    Offer --> Running: "Start focus", S, "Pick a task", P, 1 to 3, a list row, F on a task, palette
+    Offer --> Running: "Start focus", S, "Pick a task", P, 1 to 3, a list row, F on a task, palette, the Now row on Today
     Running --> Running: extend, shorten, auto-extend on or off
     Running --> Over: planned time reaches zero
     Over --> Running: extend, or auto-extend adds time
-    Running --> Done: "Complete" / E (task done)
-    Running --> Done: "Complete now" / Ctrl+E (task done, block ends now)
+    Running --> Done: "Done" / E (task done)
+    Running --> Done: "Done now" / Ctrl+E (task done, block ends now)
     Running --> Paused: "Pause" / Space (task paused)
     Running --> Stopped: "Stop session" / "Stop" (task unchanged)
     Running --> Stopped: "Move to inbox" (task unscheduled)
@@ -33,13 +33,14 @@ stateDiagram-v2
 A session starts from any of these:
 
 - **Focus screen, no session running.** "Start focus" (S) starts on the task scheduled now, or without a task when none is. "Pick a task" (P) opens a task picker; choosing a task starts on it. The "Up next" list shows up to three more tasks (those scheduled later today, then open unscheduled ones), numbered, and 1, 2 or 3 or a click starts on that task.
-- **A task's focus action** (the F key on a focused task in a list, or the same entry in task menus). It starts a session on that task and opens the Focus screen.
+- **A task's focus action** (the F key on a focused task in a list, the "Focus" button in the task editor, or the same entry in task menus). It starts a session on that task and opens the Focus screen.
+- **Today's timeline.** "Start focus" on the Now row starts on that task and opens Focus ([Today](../today/today-dashboard.md)).
 - **The palette:** "Start focus session" starts on the task whose block is under way, or without a task, and opens Focus. When a session is running, the entry reads "Stop focus session".
 - **A finished session's card:** "Resume" (when its task is paused), "Next: <title>" and "Start another".
 
 If a session is already running, starting another does nothing and returns the running one: there is never a second one.
 
-The planned length is the first of: the time left in the task's calendar block if the block is under way; the task's own length; 25 minutes. It is kept between 1 and 240 minutes. If the task was paused, it is no longer paused.
+The planned length is the first of: the time left in the task's calendar block if the block is under way; the task's own length; the "Focus length" preference (25 minutes unless changed). A task with no length of its own does not use "Default task length" here. It is kept between 1 and 240 minutes. If the task was paused, it is no longer paused.
 
 ### Ending at once
 
@@ -51,14 +52,16 @@ The session is running as soon as it starts. The clock counts from the start tim
 
 ### While extended
 
+The offer card (no session running) shows the task scheduled now, or "Focus without a task", and under it "Until <time>" when the task's block is under way, otherwise the "Focus length" as a duration.
+
 The running card shows:
 
-- A chip with the task's project name ("Task" if it has none, "Focus" for a session without a task), "Overdue" once the planned time has run out, and "Auto-extend" when that is on.
-- The task title (or "Focus"), and a round "Complete" button (title "Complete (E)") in front of it when there is a task.
+- Chips: the task's project name, if it has one, and the total length of the session.
+- The task title (or "Focus"), and a round check button (title "Done (E)") in front of it when there is a task.
 - The time range, such as "09:30 – 10:30". When the session began inside the task's calendar block, the range begins at the block's start.
 - A bar, "Time used", and the time left: "24:59 remaining" under a minute, "35 min remaining" otherwise, "5 min over" once past zero.
-- The task's subtasks, with an "Add a subtask" field. Checking one off or on changes that subtask. Checking off the last open subtask completes the task and finishes the session as done.
-- The buttons "Complete" (or "Stop" without a task), "Extend" and the "Auto-extend" switch (title "Adds 15 minutes each time the time runs out"), and "Actions" (also a right click on the card).
+- The task's subtasks, loaded from the server. Clicking a row or its check button completes or reopens that subtask. Checking off the last open subtask completes the task and finishes the session as done. Ctrl+S (Cmd+S) or "Add subtask" opens a field with the placeholder "Add a subtask"; Enter adds, Escape closes it and clears the text, and leaving it empty closes it.
+- The buttons "Done" (or "Stop" without a task), "Extend" and the "Auto-extend" switch (title "Adds 15 minutes each time the time runs out"), and "Actions" (also a right click on the card).
 
 **Keys** act only on the Focus screen when no field, menu or dialog has the keyboard ([actions and input](../foundations/actions-and-input.md)). With Focus open in several panes, the last one opened takes them.
 
@@ -67,8 +70,8 @@ The running card shows:
 | S | Start | |
 | P | Pick a task | |
 | 1, 2, 3 | Start on that "Up next" task | |
-| E | | Complete (done); "Stop" without a task |
-| Ctrl+E or Cmd+E | | Complete now |
+| E | | Done; "Stop" without a task |
+| Ctrl+E or Cmd+E | | Done now |
 | Space | | Pause (needs a task; not while a button has focus) |
 | + or = | | Extend by 15 minutes |
 | - | | Shorten by 15 minutes |
@@ -77,24 +80,24 @@ The running card shows:
 | Enter | | Edit the task (not while a button has focus) |
 | Ctrl+S or Cmd+S | | Add a subtask |
 
-**Actions menu:** Complete (E); Complete now (Ctrl+E); Pause (Space); Extend with +5, +10, +15, +30, +1 h and +2 h; Shorten by 15 min (disabled at 1 minute); Auto-extend or Turn off auto-extend (A); with a task: Add subtask, Edit task, Move to inbox; Stop session.
+**Actions menu:** Done (E); Done now (Ctrl+E); Pause (Space); Extend with +5, +10, +15, +30, +1 h and +2 h; "Shorten by 15 min" (disabled at 1 minute); "Auto-extend" or "Turn off auto-extend" (A); with a task: "Add subtask", "Edit task", "Move to inbox"; "Stop session".
 
 **Extend and shorten.** Extend adds minutes up to a total of 240; at 240 the "Extend" button is disabled. Shorten takes 15 minutes off, never below 1. When the session's task has a calendar block that had started and had not ended when the session began, the block is resized by the same amount, here and on the server, so both end together.
 
-**Auto-extend.** When on and the planned time reaches zero, 15 minutes are added, until 240 is reached. This runs while the app is open on any screen. With the app closed nothing extends the session; when the app opens again it catches up at once, 15 minutes at a time, until the end is ahead or 240 is reached. Each open device adds its own 15 minutes, so with the app open on two devices a session can get 30.
+**Auto-extend.** When on and the planned time reaches zero, 15 minutes are added, until 240 is reached. The client store does this on a timer, so it runs while the app is open on any screen. With the app closed nothing extends the session; when the app opens again it catches up at once, 15 minutes at a time, until the end is ahead or 240 is reached. Each open device adds its own 15 minutes, so with the app open on two devices a session can get 30.
 
 ### Finishing
 
 | Choice | Session | Task |
 |---|---|---|
-| Complete (E) | Finished | Marked done |
-| Complete now (Ctrl+E) | Finished | Marked done; its calendar block ends at this moment, if the block had started |
+| Done (E) | Finished | Marked done |
+| Done now (Ctrl+E) | Finished | Marked done; its calendar block ends at this moment, if the block had started |
 | Pause (Space) | Stopped | Marked paused |
 | Stop session, or Stop (no task) | Stopped | Unchanged |
 | Move to inbox | Stopped | Unscheduled, so it goes back to the inbox |
 | Last subtask checked | Finished | Marked done |
 
-The session gets its end time at the moment of the press. The screen then shows the finished card: "Done" for finished, "Paused" if the task is paused, otherwise "Stopped"; the title, "<time> in total", "Resume" for a paused task, "Next: <title>" for the first suggestion, and "Start another". Below it, "Recent" lists finished sessions, newest first, each with a tick or a dash, the task title ("No task" if none), the time it took and when it started. Clicking one opens `focus/<id>`, the same finished card for that session. Stopping a session before the app has sent its start works: both are sent in order.
+The session gets its end time at the moment of the press. The screen then shows the finished card: the task title ("No task" if none), "<Done|Paused|Stopped> after <time>" ("Done" for finished, "Paused" if the task is paused, otherwise "Stopped"), "Resume" for a paused task, "Next: <title>" for the first suggestion, and "Start another". Below it, "Recent" lists finished sessions, newest first, each with a tick or a dash, the task title ("No task" if none), the time it took and when it started. Clicking one opens `focus/<id>`, the same finished card for that session. Stopping a session before the app has sent its start works: both are sent in order.
 
 If the server refuses a write, the session or task goes back to the server's version and an error note shows the message ([records and sync](../foundations/records-and-sync.md#finishing)).
 
@@ -102,7 +105,7 @@ If the server refuses a write, the session or task goes back to the server's ver
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| With or without a task | With: project chip, subtasks, Complete, Pause, Edit task. Without: "Focus", Stop. | No effect. |
+| With or without a task | With: project chip, subtasks, Done, Pause, Edit task. Without: "Focus", Stop. | No effect. |
 | Task with a calendar block under way | Planned length is the block's time left; extending resizes the block. | Same. |
 | Task paused | Starting clears the pause. | Pause sets it again. |
 | Auto-extend on or off | Off at the start. | Toggle with the switch or A. |
@@ -115,14 +118,14 @@ If the server refuses a write, the session or task goes back to the server's ver
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | Closes the actions or extend menu, or the "Add a subtask" field (empty it first). Otherwise no effect. It does not stop the session. | Same. |
+| Escape | Closes the actions or extend menu, or the "Add a subtask" field. Otherwise no effect. It does not stop the session. | Same. |
 | Click outside | Closes menus. | Same. |
 | Navigate away | The offer is gone. | The session keeps running; the footer shows it. The clock stops with the screen; auto-extend keeps running. |
-| Switch workspace | The screen closes. | Queued focus writes for the old workspace are discarded, and the other workspace's running session (if any) shows ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
+| Switch workspace | The screen closes. | Queued focus writes for the old workspace are kept on this device and sent when the same person is back in it; the other workspace's running session (if any) shows ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
 | Window hidden or closed | Nothing to lose. | The session keeps running by its start time. On next open the clock shows the true time, possibly over. Queued writes are kept on this device. |
 | Server unreachable | Start works; the write waits. | Every control works offline; writes wait and go in order. |
-| Signed out | The screen is gone. | The queued session writes are lost. |
-| Key unavailable | The task's title may show as locked. | Same. |
+| Signed out | The screen is gone. | The queued session writes are kept on this device and sent after the same person signs in again. |
+| Key unavailable | Cannot happen. Tasks are not encrypted. | Cannot happen. |
 | Changed elsewhere | A session started or finished on another device appears after the next sync. | Starting here while another device has one running returns the running one on the server (the server refuses a second). |
 | Deleted elsewhere | The task name is gone; the session stays. | Same. |
 | Input changes | No effect. | No effect. |
@@ -131,11 +134,11 @@ If the server refuses a write, the session or task goes back to the server's ver
 
 **Permissions.** A token needs the focus scope. Completing the task also needs the task scope on the server side (not confirmed).
 
-**Encryption.** None beyond the task's own title.
+**Encryption.** None. Tasks are not encrypted.
 
 **Offline and sync.** Fully offline: the start, extend, auto-extend and finish are queued ([records and sync](../foundations/records-and-sync.md#open-questions-and-verification) lists the kept test). The server clamps the times the client sends so a session never ends before it starts and never starts in the future.
 
-**Other devices and members.** A running session is visible on the user's other devices after sync. Whether a session belongs to a member or the workspace is not confirmed.
+**Other devices and members.** A running session is visible on the user's other devices after sync. Whether a session belongs to a member or the workspace is not confirmed; the week report counts every member's sessions ([week report](../today/week-report.md)).
 
 **History and undo.** No undo. "Recent" shows the latest finished sessions; the server returns the last 50.
 
@@ -151,23 +154,23 @@ If the server refuses a write, the session or task goes back to the server's ver
 
 **AI and MCP.** The API starts, extends and finishes sessions.
 
-**Notifications and webhooks.** None created by sessions. An accepted write fires the usual webhooks.
+**Notifications and webhooks.** Contract cases cover focus notifications (per member) and a "finished" webhook. An accepted write fires the usual task webhooks.
 
-**Preferences.** "Focus length" is meant to set the default length; see Open questions.
+**Preferences.** "Focus length" sets the planned length when there is no block and the task has no length of its own (5 to 240 minutes).
 
 ## Edge cases
 
 - A session shorter than 25 minutes is not a flow session in the week report; 25 minutes or more is.
-- Planned time is counted from the start. "Overdue" appears when the time left is below zero, even for one second.
+- Planned time is counted from the start. "over" appears when the time left is below zero, even for one second.
 - Pause is not a state of the session: the session ends as stopped and the task is marked paused. "Resume" starts a new session on it.
 - A session on a task finished from elsewhere (a task list) keeps running; completing the task does not end it. Not confirmed.
 - The suggestions list shows tasks scheduled today that have not ended, in time order, then open tasks with no schedule, at most four.
 
 ## Open questions and verification
 
-- **Looks like a bug (medium): the "Focus length" preference is ignored.** The app always plans 25 minutes when there is no block and no task length (`FOCUS_MINUTES` in `clients/app/src/store.ts:20`, used at line 1485), and sends it to the server, which would otherwise use the preference (`app/controllers/api/v1/focus_sessions_controller.rb:17`). The preference range is 5 to 240.
+- **Looks like a bug (low): with the app open on two devices, auto-extend adds 15 minutes on each,** so one expiry can add 30.
 - **Not confirmed:** whether a task completed elsewhere ends its running session.
 - **Not confirmed:** whether sessions are per member.
-- Kept tests: `clients/app/test/focus.test.tsx` "starts a session for the picked task and finishes it as done". Server: `test/integration/api_test.rb` "focus sessions start from a task, stretch, and finish the task"; "focus on a block under way runs to its end, resizes it, and complete now trims it"; "focus sessions run offline keep the client's times, never in the future". The offline store test "runs a focus session and marks notifications offline, sending the session with its own times once back" is listed by [records and sync](../foundations/records-and-sync.md#open-questions-and-verification).
+- Kept tests: `clients/app/test/focus.test.tsx` "starts a session for the picked task and finishes it as done". `clients/app/test/store.test.js` "plans a focus session with no task length for the Focus length preference"; "extends a session with auto-extend each time its time runs out, with no screen open"; "runs a focus session and marks notifications offline, sending the session with its own times once back" (also listed by [records and sync](../foundations/records-and-sync.md#open-questions-and-verification)). Contract cases `focus/create-update-finish`, `focus/show-and-index`, `focus/one-running-and-clamped`, `focus/block-under-way`, `focus/offline-times`, `focus/notifications`, `focus/notifications-per-member` and `focus/finished-webhook`.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

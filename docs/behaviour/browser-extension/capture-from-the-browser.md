@@ -6,7 +6,7 @@ The browser extension (`clients/extension`, Manifest V3, Chrome and Firefox) sen
 
 The extension is a separate small client. It is not the desktop app and does not use the app's local store, outbox or sync ([records and sync](../foundations/records-and-sync.md)): every action is one request to the server, made at once. A capture or saved page made while the server is unreachable waits in the extension's storage and is sent with the next background refresh; other failures are not kept. Connecting the extension to a server is covered in [extension sign-in and options](extension-sign-in-and-options.md).
 
-The toolbar badge shows the number of inbox tasks in blue, or nothing when the inbox is empty. It is refreshed in the background every few minutes (see Interactions with other systems).
+The toolbar badge shows the number of inbox tasks on an orange background, or nothing when the inbox is empty. It is refreshed in the background on the workspace's "Sync integrations every" interval, 15 minutes unless the preference says otherwise (see Interactions with other systems).
 
 ## The simple case
 
@@ -24,6 +24,7 @@ stateDiagram-v2
     Sending --> PopupOpen: request fails (error status, text kept)
     Idle --> BackgroundSend: menu item or Alt+Shift+A
     BackgroundSend --> Idle: green +1 badge, back to the count after 1.5 s
+    BackgroundSend --> Idle: grey +1 badge (waits for the server)
     BackgroundSend --> Idle: red ! badge (no message)
 ```
 
@@ -61,14 +62,14 @@ There is no extended state for the menu item and the shortcut. For the popup, th
 
 **Right-click and Alt+Shift+A** also create one task directly, without the parser:
 
-- The title is the selected text, trimmed and cut to 300 characters. Without a selection it is the link text or tab title, or the address, or "Untitled".
-- The notes are the address of the link or page. When there is a selection, the page title comes first, then a new line, then the address.
-- On success the badge shows a green "+1" and, 1.5 seconds later, the extension refreshes the inbox count.
+- The title is the selected text, trimmed and cut to 300 characters. Without a selection it is the tab's title, cut to 300 characters; a tab with no title falls back to the link address, then to "Untitled". The link's own text is never used.
+- The notes are the address of the link, or of the page when no link was clicked. When there is a selection, the tab's title comes first, then a new line, then the address.
+- On success the badge shows a green "+1" and, 1.5 seconds later, the extension refreshes the inbox count. When the server could not be reached and the capture waits in the extension, the "+1" is grey.
 - On failure the badge shows a red "!". No message explains why. The popup does not show the cause either.
 
 A task made by any of these ways is an inbox task with no date, like any other captured task ([inbox](../tasks/inbox.md)). It shows up in the app within 30 seconds, or when the app's window becomes visible ([records and sync](../foundations/records-and-sync.md#the-change-feed)).
 
-**Today list.** The popup lists today's tasks: overdue ones first with the label "overdue", then scheduled ones with their time, then ones due today. A task that is in more than one of these is shown once. Each row has a checkbox, labelled "Done: <title>" for screen readers. Ticking it completes the task; unticking reopens it. If the request fails, the checkbox goes back and the status shows the error. When nothing is scheduled the list reads "Nothing scheduled". The "Open Aquamarine" link at the bottom opens the app in a new tab.
+**Today list.** The popup lists today's tasks: overdue ones first with the label "overdue", then scheduled ones with their time, then ones due today. A task that is in more than one of these is shown once. Each row has a checkbox, labelled "Done: <title>" for screen readers. Ticking it completes the task; unticking reopens it. If the request fails, the checkbox goes back and the status shows the error. When nothing is scheduled the list reads "Nothing scheduled". The "Open Aquamarine" link at the bottom opens a new tab. Before the first refresh it points to the server's address; after a refresh it points to `<server>/<workspace id>/today`, which the server has no route for (see Open questions).
 
 The popup shows the last list it stored at once, then replaces it with fresh data when the server answers.
 
@@ -78,7 +79,7 @@ The popup shows the last list it stored at once, then replaces it with fresh dat
 |---|---|---|
 | Text in the box | Parsed by the server: dates, tags and projects are read from the title, and several lines may make several tasks. | No effect. |
 | Selection on the page | Title is the selection; notes hold the page title and address. | No effect. |
-| Right-click on a link | Title is the link text; notes hold the link address. | No effect. |
+| Right-click on a link, no selection | Title is the page title (not the link text); notes hold the link address. | No effect. |
 | Right-click on the page, no selection | Title is the page title; notes hold the address. | No effect. |
 | Shortcut | The active tab only; the selection is not read. | No effect. |
 | Workspace chosen in the options | The task goes to that workspace. | No effect. |
@@ -101,9 +102,9 @@ The popup shows the last list it stored at once, then replaces it with fresh dat
 | Deleted elsewhere | The Today list may still show a task deleted elsewhere until the next refresh. | Ticking a deleted task shows the server's error and the checkbox goes back. |
 | Input changes | Not applicable: the popup takes keyboard and pointer. | Not applicable. |
 
-If the server rejects the token (a 401), the status reads "Token rejected. Check Settings > Devices". The extension does not clear the token and does not return to sign-in by itself; the user opens the options and signs in again ([extension sign-in and options](extension-sign-in-and-options.md)). This differs from the app, which forgets the token on a 401 ([records and sync](../foundations/records-and-sync.md)).
+If the server rejects the token (a 401), the popup's status reads "The server rejected the token. Make a new one under Settings, Account." The extension does not clear the token and does not return to sign-in by itself; the user opens the options and signs in again ([extension sign-in and options](extension-sign-in-and-options.md)). This differs from the app, which forgets the token on a 401 ([records and sync](../foundations/records-and-sync.md)).
 
-Other status messages: "Not connected" (no server or token stored), and for any other server refusal, the server's own message.
+Other status messages: "Not connected" (no server or token stored), "Can't reach the server", and for any other server refusal, the server's own message.
 
 ## Interactions with other systems
 
@@ -131,7 +132,7 @@ Other status messages: "Not connected" (no server or token stored), and for any 
 
 **Notifications and webhooks.** A captured task fires the `task.created` webhook like any other task. No notification is made.
 
-**Preferences.** "Sync integrations every" sets how often the badge refreshes (default 15 minutes, at least 1). The popup uses the workspace's theme, accent, font and density. See [extension sign-in and options](extension-sign-in-and-options.md).
+**Preferences.** "Sync integrations every" sets how often the badge refreshes and waiting captures are sent (default 15 minutes, at least 1; the setting itself allows 5 to 120). The popup uses the workspace's theme, accent, font and density. See [extension sign-in and options](extension-sign-in-and-options.md).
 
 ## Edge cases
 
@@ -141,17 +142,17 @@ Other status messages: "Not connected" (no server or token stored), and for any 
 - **Very long selections.** Titles are cut at 300 characters with no notice; the rest is lost, since the notes hold only the page title and address.
 - **Double press.** Pressing "Add" twice quickly sends the text twice and makes two tasks.
 - **Text with several lines.** One "Add" can make up to several tasks, and the status says how many.
-- **"Open Aquamarine" link.** It points to the workspace's `/today` address on the server. The server has no route for that path, so the link probably gives a "not found" page. Not confirmed. See Open questions.
+- **"Open Aquamarine" link.** After the first refresh it points to `<server>/<workspace id>/today`. The server has no route for that path, so the link gives a "not found" page. See Open questions.
 - **Offline browser.** Captures wait in the extension; the popup's today list and the badge show errors until the server answers.
 
 ## Open questions and verification
 
-- **Looks like a bug: "Open Aquamarine" link.** `clients/extension/popup.js` builds `<server>/<workspace id>/today`. `config/routes.rb` has `/:account_id/app`, which carries the app's route in its hash (`/<id>/app#/today`), but no `/:account_id/today`. P2: open the link on a real server.
+- **Looks like a bug: "Open Aquamarine" link.** `clients/extension/popup.js` builds `<server>/<workspace id>/today`. `crates/aquamarine-server/src/routes/web_app.rs` serves `/{account_id}/app` and `/{account_id}/app/{*rest}`, and no `/{account_id}/today` (bug-triage #34).
 - **Looks like a bug: stale badge after a popup capture.** Only the menu item and shortcut schedule a refresh after 1.5 seconds.
 - **Looks like a bug: no reason for a failed background capture.** Only a red "!" shows.
 - **Product call: on a 401 the extension keeps the token.** The app forgets it and returns to sign-in.
 - **Not confirmed:** private windows, a popup closed during a request, Firefox popup sizing, and ticking a task of an archived project.
-- **The change feed's `more` flag is ignored** in the background refresh ([records and sync](../foundations/records-and-sync.md#the-change-feed)). The stored cursor has no visible effect in the extension.
-- Kept tests: none cover the extension's capture. The only kept test that touches the extension is `test/clients/preference_fields_test.rb` "the extension carries the same preference fields as the shared module"; it covers the options page's fields and is owned by [extension sign-in and options](extension-sign-in-and-options.md). The server side of a capture is covered by the task and title-parsing documents' tests, not here. A test for `clients/extension/background.js` and `popup.js` is missing.
+- **Text captured from the browser never reaches the journal.** The popup's "Add" posts to the server's capture endpoint with source "extension", which makes tasks. The app's own capture writes the raw words to the daily note ([capture chat](../shell/quick-capture.md)). The two clients differ on purpose or by omission; Not confirmed which.
+- Kept tests: none cover the extension. `clients/extension` has no test suite, and no test under `clients/app/test` or `crates/*/tests` imports its files. A test for `clients/extension/background.js`, `api.js` (the waiting-captures outbox) and `popup.js` is missing. The server side of a capture is covered by the task and title-parsing documents' tests.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

@@ -2,15 +2,19 @@
 
 ## Summary
 
-The "Connections" list, on the "Integrations" tab of Settings, connects the workspace to Slack, Google Calendar and Todoist. Each provider is a row with its summary and a button: "Connect", or once connected "Sync now" and "Disconnect", plus a few settings for that provider. Connecting happens in the system browser, because the provider asks for sign-in and permission there. What the integrations do afterwards is in [integrations](../external/integrations.md). Settings and its tabs are described in [preferences](preferences.md).
+The "Connections" list, on the "Integrations" tab of Settings, connects the workspace to Slack, Google Calendar and Todoist. Each provider is a row with its summary and a button: "Connect", or once connected a status chip with "Sync now" and "Disconnect", plus a few settings for that provider. Connecting happens in the system browser, because the provider asks for sign-in and permission there. What the integrations do afterwards is in [integrations](../external/integrations.md). Settings and its tabs are described in [preferences](preferences.md). Below the list is "Sync every", a workspace preference ([preferences](preferences.md)).
 
-Connection actions go straight to the server and are not queued. A connection belongs to the workspace and is shared by its members.
+Connection actions go straight to the server and are not queued. A connection belongs to the workspace and is shared by its members. Only the owner and admins can connect, change, sync and disconnect; a plain member sees the whole tab greyed out under "Only the workspace owner and admins can change these."
+
+The Calendar screen also lists the calendar providers with "Sync now" once connected, and a line "Connect or disconnect a calendar under Settings, Integrations." with a link to this tab. That list can only sync.
 
 Provider summaries: Slack, "React to a message to send it to your inbox. Post today's plan to a channel."; Google Calendar, "Events show in your calendar. Scheduled tasks become events."; Todoist, "Tasks and projects sync both ways."
 
 ## The simple case
 
-The user opens Settings, then "Integrations", and presses "Connect" on the Todoist row. The system browser opens at Todoist's permission page. They accept; the browser lands on the Aquamarine web app. They switch back to the desktop app. The row now reads "Todoist (connected)" with "Not synced yet." and the buttons "Sync now" and "Disconnect", and a tick box "Send new Aquamarine tasks to Todoist" (on).
+An admin opens Settings, then "Integrations", and presses "Connect" on the Todoist row. The system browser opens at Todoist's permission page. They accept; the browser lands on the Aquamarine web app. They switch back to the desktop app. The row now reads "Todoist" with the hint "Not synced yet.", the chip "Connected" and the buttons "Sync now" and "Disconnect", and a tick box "Send new Aquamarine tasks to Todoist" (on).
+
+On the desktop app the browser must already be signed in to the server. If it is not, the start link sends it to the server's sign-in page and the connection is not made. The person signs in there, then presses "Connect" again in the app. This is a decision: the start link works only for a browser session, so a link sent to a browser with no session cannot connect a provider account into another workspace.
 
 ## The interaction, event by event
 
@@ -28,9 +32,9 @@ stateDiagram-v2
 
 ### Starting
 
-Opening the tab reads the providers. If the read fails, the tab shows the error text in place of the list.
+Opening the tab reads the providers. While it loads the tab shows "Loading". If the read fails, it shows "Failed to load" with the error and "Try again". With no providers the list reads "This server offers no integrations."
 
-Each row is the provider's name, with the connection status in brackets once connected (for example "(connected)"), and a hint. Not connected: the summary. Connected: the account or team name followed by a full stop, then "Synced <time ago>." or "Not synced yet.", then the last error if there is one.
+Each row has the provider's name as its label and a hint. Not connected: the summary. Connected: the account or team name followed by a full stop, then "Synced <time ago>." or "Not synced yet.", then the last error if there is one. A connected row shows a chip: "Connected", "Sync failed" or "Sign-in expired".
 
 A provider the server has no credentials for shows "Not set up on this server" in place of "Connect" (hover text "Set the provider credentials on the server").
 
@@ -50,9 +54,9 @@ The user is in the browser. In the app, nothing changes until the window regains
 
 ### Finishing
 
-**Connect.** When the provider accepts, the browser is sent to the web app and the connection exists. The app shows it when it next reads the list. If the provider refuses, or the link is stale or belongs to someone else, the browser shows an error page and nothing is connected.
+**Connect.** When the provider accepts, the browser is sent to the web app and the connection exists. From the web app the browser lands on Settings, Integrations; from the desktop app it lands on the web app's start. If the person declines at the provider, the browser returns to the web app with an alert "<Provider> declined the connection." and nothing is connected. If the link is stale or belongs to someone else, the browser shows an error and nothing is connected. The app shows the connection when it next reads the list.
 
-**Sync now.** Sends at once; the note "Sync started" shows for 2.5 seconds. The sync itself runs in the background, so the "Synced" time and any error appear only after the list is next read. The server also syncs on its own every "Sync integrations every" minutes ([preferences](preferences.md)).
+**Sync now.** Sends at once; the note "Sync started" shows for 2.5 seconds, then the list is read again. The sync itself runs in the background, so the "Synced" time and any error may appear only after the next read. The server also syncs on its own every "Sync every" minutes ([preferences](preferences.md)).
 
 **Setting change.** A text setting commits when focus leaves or on Enter; a tick box commits at once. The row is replaced with the server's answer.
 
@@ -65,12 +69,13 @@ A refusal shows an error note with the server's message for 6 seconds.
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
 | Provider not configured | "Not set up on this server"; no button. | No effect. |
-| Connected | Sync, settings and Disconnect show. | No effect. |
-| Desktop app | "Connect" opens the system browser. | The return is detected by window focus. |
-| Web app | "Connect" opens the address in the browser (a new tab). | Same. |
+| Connected | Chip, "Sync now", "Disconnect" and the settings show. | No effect. |
+| Desktop app | "Connect" opens the system browser, which needs a signed-in browser session on the server. | The return is detected by window focus. |
+| Web app | "Connect" opens the address in the browser (a new tab); the browser ends on Settings, Integrations. | Same. |
 | Narrow window | Same. | No effect. |
 | Encrypted workspace | Same. Synced items are stored as in an unencrypted workspace. Not confirmed for calendar text. | No effect. |
-| Member, admin or owner | A plain member sees the list greyed out under "Only the workspace owner and admins can change these." | No effect. |
+| Owner or admin | The tab is active. | No effect. |
+| Member | The tab is greyed out under "Only the workspace owner and admins can change these." | No effect. |
 
 ## Cancel and interrupt
 
@@ -81,8 +86,8 @@ A refusal shows an error note with the server's message for 6 seconds.
 | Navigate away | The tab closes. | The pending return listener still reads the list once, but nothing shows. A connection finished in the browser still exists. |
 | Switch workspace | The list is read for the other workspace. | The connection finished in the browser lands in the workspace the start address was made for. |
 | Window hidden or closed | Nothing to keep. | The browser step can still finish; the connection exists next time the tab is opened. |
-| Server unreachable | Reading fails with an error note. | The action fails with an error note; "Connect" does not open the browser. |
-| Signed out | The app returns to sign-in. | A browser step that was started finishes only if its start link is still valid. |
+| Server unreachable | Reading fails with "Failed to load" and "Try again". | The action fails with an error note; "Connect" does not open the browser. |
+| Signed out | The app returns to sign-in. | A browser step that was started finishes only if its start link is still valid and the browser session is still signed in. |
 | Key unavailable | Cannot happen. | Cannot happen. |
 | Changed elsewhere | Shown when the tab is opened again. | An action on a connection removed elsewhere is refused as not found. |
 | Deleted elsewhere | The row stays until the tab is reopened. | The action is refused as not found. |
@@ -92,7 +97,7 @@ After any of these the user is left on the Integrations tab. Whether a connectio
 
 ## Interactions with other systems
 
-**Permissions.** Only the owner and admins connect, change, sync and disconnect; the server answers "Only workspace admins can do that." to anyone else. A token acts as its user and needs `write:settings`.
+**Permissions.** Only the owner and admins connect, change, sync and disconnect. The client greys the tab out for a member, and the server answers "Only workspace admins can do that." to anyone else. A token acts as its user and needs `write:settings`.
 
 **Encryption.** Provider credentials are stored by the server. Items synced from a provider arrive as plain records.
 
@@ -112,11 +117,11 @@ After any of these the user is left on the Integrations tab. Whether a connectio
 
 **Extensions.** None.
 
-**AI and MCP.** An MCP client with `write:settings` can connect settings, sync and disconnect, but the sign-in at the provider still needs a browser.
+**AI and MCP.** An MCP client with `write:settings` can change connection settings, sync and disconnect, if its user is an owner or admin, but the sign-in at the provider still needs a browser.
 
-**Notifications and webhooks.** A synced task fires the same events as any other. Slack's daily plan is posted to the chosen channel.
+**Notifications and webhooks.** A synced task fires the same events as any other. Slack's daily plan is posted to the chosen channel. A failing sync sends the notification "<Provider> sync failed".
 
-**Preferences.** "Sync integrations every" sets the polling interval.
+**Preferences.** "Sync every" sets the polling interval.
 
 ## Edge cases
 
@@ -128,7 +133,7 @@ After any of these the user is left on the Integrations tab. Whether a connectio
 ## Open questions and verification
 
 - **Looks like a bug: the return is only detected once.** `clients/app/src/screens/settings/connections.tsx` adds a one-time focus listener, so a second trip through the browser is missed.
-- **Not confirmed:** what the browser shows at the end of a successful connection; whether synced calendar text is protected in an encrypted workspace.
-- Kept tests: `test/integration/api_settings_data_test.rb` "connections list every provider and connect answers a browser url that starts oauth"; "a start link for another user or a stale token is refused"; "connection settings save, sync enqueues and disconnect removes". No kept client test covers this group.
+- **Not confirmed:** whether synced calendar text is protected in an encrypted workspace; where the browser lands after a connect started from the desktop app (the code redirects to `/<workspace id>/app`).
+- Kept tests: contract cases `settings/connections`, `settings/connections-update-sync-and-destroy`, `settings/connections-create-refusals`, `settings/connections-settings-must-be-an-object` (`crates/aquamarine-contract/tests/cases/settings.rs`); client `clients/app/test/settings.test.tsx` "lists the calendar providers and syncs a connected one, then re-reads the list and the calendar" and "re-reads the integrations list after Sync now". No client test covers Connect or Disconnect.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

@@ -24,7 +24,7 @@ stateDiagram-v2
 
 ### Starting
 
-The screen opens when the desktop app has a signed-in, chosen workspace and no saved folder path for it on this device: after sign-in, after creating a workspace, or after switching to one. It comes before onboarding. Buttons: "New folder", "Use existing folder", "Sign out". "New folder" is disabled until the workspace name is known.
+The screen opens when the desktop app has a signed-in, chosen workspace and no saved folder path for it on this device: after sign-in, after creating a workspace, or after switching to one. It comes before onboarding, and the stage row at the top shows "Workspace". Buttons: "New folder", "Use existing folder", "Sign out". "New folder" is disabled until the workspace name is known.
 
 ### Ending at once
 
@@ -63,7 +63,7 @@ The folder path is saved on this device for this workspace and the screen is rep
 | Switch workspace | Not offered here. | Not offered. |
 | Window hidden or closed | Nothing saved. | The path is saved as soon as the folder exists; closing during the first mirror keeps the path, and the mirror runs again after the next start, since every store change schedules a run. |
 | Server unreachable | No effect on the screen. | No effect. |
-| Signed out | "Sign out" signs out at once with no confirmation. | Same. |
+| Signed out | "Sign out" signs out at once, and asks first only when writes are waiting ([sign out](sign-out.md)). | Same. |
 | Key unavailable | Not applicable. | Not applicable. |
 | Changed elsewhere | Not applicable. | Not applicable. |
 | Deleted elsewhere | Not applicable. | Not applicable. |
@@ -107,8 +107,7 @@ The user is left on this screen, or past it with the folder saved.
 
 ## Open questions and verification
 
-- **Looks like a bug:** the folder screen's "Sign out" skips confirmation (`clients/app/src/screens/onboarding.tsx`).
 - Not confirmed: whether the Windows system dialog returns a path with a trailing `\`, which the check would not strip (`clients/app/src/vault.ts` ownerOf; `clients/app/src/screens/onboarding.tsx` choose).
 - Kept tests: none for this screen directly. `clients/app/test/vault.test.js` "gives each workspace its own folder" proves the refusal and that a switched-to workspace needs a folder; it and "adopts a folder that already has notes without overwriting or moving them" belong to [workspace folder](../workspace-folder/workspace-folder.md).
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

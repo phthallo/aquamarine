@@ -8,14 +8,14 @@ The editor owns every interaction with a note that is open: mode, title edits, t
 
 ## The simple case
 
-The user opens the note "Weekly review". It shows in read mode. They press Ctrl+E; the editor switches to edit mode with the cursor in the text. They type a sentence. The footer reads "Editing", then 800 ms after the last key it reads "Saving" and then "Saved". They press Ctrl+E again and the note is back in read mode with the new sentence.
+The user opens the note "Weekly review". It opens in edit mode. They type a sentence. The toolbar's save state reads "Editing", then 800 ms after the last key it reads "Saving" and then "Saved". They press Ctrl+E twice (edit, source, read) and the note shows in read mode with the new sentence.
 
 ## The interaction, event by event
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Read
-    Read --> Edit: Ctrl+E, Edit button, or click in a new note
+    [*] --> Edit: open a note
+    Read --> Edit: Ctrl+E, Edit button, or "Empty note. Click to write."
     Edit --> Source: Ctrl+E
     Source --> Read: Ctrl+E
     Edit --> Editing: first change
@@ -28,22 +28,26 @@ stateDiagram-v2
 
 ### Starting
 
-- **Opening a note.** The note opens in read mode. If this device has only the note's title, the body loads first and the text area shows "Loading". A note that was deleted shows "This page was deleted."
-- **Changing mode.** Ctrl+E cycles read, edit and source. The toolbar buttons do the same and the palette has a command for each. Ctrl+S saves now.
-- **Edit mode.** The rich text editor shows headings, lists, task lists, quotes, code, bold, italic, strike and highlight as formatted text. Tables, HTML blocks and callouts show as raw blocks that are written back exactly as they were. A formatting toolbar offers bold, italic, strike, code, three heading levels, bullet, numbered and task lists, quote and link. A link opens a small form for the address.
-- **Source mode.** The Markdown text, including the frontmatter, in a code editor. The same formatting buttons wrap or prefix the selection with Markdown.
-- **The footer** shows the save state, and word and character counts.
-- **Title.** The title field above the text is edited in place in edit and source mode. In read mode the title is plain text.
+- **Opening a note.** Every note opens in edit mode: from the tree, a link, a tab, the palette or the daily note button. If this device has only the note's title, the body loads first and the editor stays hidden until it arrives, so a failed load can never be typed over. A failed load shows its error with "Try again". A note that was deleted shows "This page was deleted." A locked note shows no editor (see Locked notes).
+- **Changing mode.** The toolbar's "Read", "Edit" and "Source" buttons switch directly. Ctrl+E cycles read, edit, source and back to read, and the palette has a command for each mode except the current one ("Read mode", "Edit mode", "Markdown source"). Ctrl+S saves now.
+- **Edit mode.** The rich text editor shows headings, lists, task lists, quotes, code, bold, italic, strike and highlight as formatted text, and callouts and column layouts as blocks that can be edited and moved. Only tables and HTML blocks show as raw blocks, written back exactly as they were. Selecting text opens a floating toolbar with bold, italic, strike, code, three heading levels, bullet, numbered and task lists, quote, callout, link and "Ask about this" (the last only when AI is on). Link opens a "Note or link" field that offers notes matching what is typed, then the typed text as an address when it looks like one ([links and backlinks](links-and-backlinks.md)). Holding Ctrl (Cmd on macOS) alone for 400 ms shows each button's shortcut.
+- **Block handles.** Pointing at a block shows a drag handle. Dragging it moves the block, a list item, or a whole column layout by its outer handle, and dropping a block at the edge of another makes a column layout. A layout's column boundary drags to resize the columns. Layouts are written as `%% col-start %%`, `%% col-break:40 %%` and `%% col-end %%` lines, which Obsidian's Advanced Multi Column plugin reads too.
+- **Source mode.** The Markdown text, including the frontmatter, in a code editor, with the placeholder "Write in Markdown. [[Link]] pages, #tag lines, > [!note] callouts." It has no toolbar. The formatting keyboard shortcuts wrap or prefix the selection with Markdown, and `[[` and the reference prefixes open the same pickers as in edit mode.
+- **Read mode.** The note drawn as HTML. It matches how a published page renders the same Markdown for footnotes, `%%` comments, wikilinks, highlights and callouts of any type; the differences are listed under Edge cases. A note with no text shows the button "Empty note. Click to write.", which switches to edit mode. A note with two or more headings shows its outline as links that scroll to each heading. Properties show above the text, and a note linked from other notes lists them under "Linked from".
+- **Writing mode.** The toolbar button "Writing mode", or Ctrl/Cmd+Shift+Enter, makes this note's pane fill the window and hides everything else. In read mode it first switches to edit mode. Escape or the "Leave writing mode" button ends it.
+- **The footer** shows the word and character counts and, when other notes link here, "N backlinks". The save state ("Editing", "Saving", "Saved", "Not saved") and "Edited <time>" are on the toolbar above the text.
+- **Under the text** the note lists its tasks with an "Add task" button, projects and routines whose steps point at it, and the records of other extensions that link to it ([references and mentions](references-and-mentions.md)).
+- **Title.** The title field above the text wraps onto more lines as it grows. It is edited in place in edit and source mode; in read mode, and on a locked note, it is read-only. Pasted line breaks become spaces. Pressing Enter in it moves to the text. A cleared title is saved as "Untitled".
 
 ### Ending at once
 
 - Opening a note and leaving it without typing changes nothing and sends nothing.
-- Switching from edit to source and on to read without typing leaves the body exactly as it was. The editor does not rewrite text it did not change: untouched blocks are written back byte for byte, and only an edited block is rewritten.
+- Switching from edit to source and on to read without typing leaves the body exactly as it was. The editor does not rewrite text it did not change: untouched blocks are written back byte for byte, and only an edited block is rewritten. Moving a block rewrites only where it stands, and a block keeps its own text as written.
 - A new note that is left blank and never typed in is discarded ([create a page](create-a-page.md)).
 
 ### Becoming extended
 
-The first change to the text or the title makes the editor dirty. The footer reads "Editing". Nothing is sent yet, and the note on other screens still shows the previous text.
+The first change to the text or the title makes the editor dirty. The save state reads "Editing". Nothing is sent yet, and the note on other screens still shows the previous text.
 
 ### While extended
 
@@ -51,19 +55,21 @@ The first change to the text or the title makes the editor dirty. The footer rea
 - Typing in the title or the text does not move the tree row or change other tabs until the save.
 - A note in another tab or pane that shows the same page updates after the save.
 - Properties are edited in the same body. A change to a property field is a change to the text and is saved with it.
-- While the user is typing, a change that arrives from the server for this note is not applied to the editor ([records and sync](../foundations/records-and-sync.md)). See Open questions.
+- While the user is typing, a body that arrives from the server for this note is not applied to the editor, and the text typed here stays ([records and sync](../foundations/records-and-sync.md)). A title renamed elsewhere does show, unless the title field has an unsaved edit of its own.
+- Typing `[[` opens a list of note titles and typing a reference prefix opens the matching record list ([links and backlinks](links-and-backlinks.md), [references and mentions](references-and-mentions.md)). Escape closes a list and leaves the typed text.
+- Ending the title edit (leaving the field, or Enter) saves the title, then rewrites `[[Old title]]` to `[[New title]]` in the notes that linked to the old one, as the tree rename does ([rename a page](rename-a-page.md)). The links are not rewritten on each autosave, so a half-typed title never breaks them. A cleared title is saved as "Untitled" and rewrites nothing. In the open note's own text the links change in the editor and are saved with it.
 
 ### Finishing
 
-**Saving.** After 800 ms without a change, on Ctrl+S, on a mode change, and when the user leaves the screen, the editor saves. The footer reads "Saving", then "Saved". The title and the body are sent as one page write ([records and sync](../foundations/records-and-sync.md)). If the body on the server changed since this device read it, the server's body becomes a conflict copy and this device's body stays on the original ([records and sync](../foundations/records-and-sync.md#finishing)).
+**Saving.** After 800 ms without a change, on Ctrl+S, on a mode change, and when the user leaves the screen, the editor saves. The save state reads "Saving", then "Saved". The title and the body are sent as one page write, and only the parts that differ from the saved ones are included ([records and sync](../foundations/records-and-sync.md)). Ctrl+S with nothing to save shows the status note "Saved". If the body on the server changed since this device read it, the server's body becomes a conflict copy and this device's body stays on the original ([records and sync](../foundations/records-and-sync.md#finishing)). The note then shows "Conflict copy: Another device changed this note at the same time. Its version was kept as “<title>”." with an "Open conflict copy" button ([conflict copies](conflict-copies.md)).
 
-**Refused.** If the server refuses the write, the footer reads "Not saved", an error note shows the reason, and the page goes back to the server's version after the next refresh. The typed text is not kept.
+**Refused.** If the server refuses the write, the save state reads "Not saved", an error note shows the reason, and the page goes back to the server's version after the next refresh. If this device cannot save at all (the note is encrypted and the key is missing or not yet checked), the error "<reason> Open settings" shows above the text, the text stays in the editor, and closing the window asks for confirmation.
 
 **Leaving.** Leaving the screen saves first ([navigation](../foundations/navigation.md#finishing)). If the window unloads while a change is still on its timer, the change is saved on this device as the window closes and sent next time.
 
-**Locked notes.** In an encrypted workspace, a note this device cannot open shows a message in place of the text, and edit and source mode are not available.
+**Locked notes.** In an encrypted workspace, a note this device cannot open shows "This note is end-to-end encrypted and this device has no key for it. Approve this device under Settings, Encryption." in place of the text. Edit and source mode are not available, the title is read-only, and a save never sends a body for it.
 
-> Technical note: the editor saves with `updatePage` carrying title and body. The conflict check uses the `updated_at` the editor last read as `base`, and it is renewed after each accepted page write.
+> Technical note: the editor saves with `updatePage`, passing the body it started editing from as `base`. The queued write carries that base; the conflict check compares the server's body with it and with the body sent ([records and sync](../foundations/records-and-sync.md#finishing)).
 
 ## Modifiers
 
@@ -72,27 +78,28 @@ The first change to the text or the title makes the editor dirty. The footer rea
 | Read, edit or source mode | Decides what keys do. | Ctrl+E saves, then changes mode. |
 | Ctrl+S | Saves at once. | Saves at once. |
 | New note | Starts in edit mode with the title field focused. | The first typing creates the note. |
+| Writing mode (Ctrl/Cmd+Shift+Enter) | Hides everything but this note's pane. | Escape ends it. |
 | Encrypted workspace, key on this device | Same for the user. Title and body are sealed together. | No effect. |
 | Encrypted workspace, note locked | Message instead of text. | Not applicable. |
-| Pane widget | Shows the note in read mode with "Open". | Not applicable. |
+| "Note" pane widget | Shows the note drawn as in read mode, with an "Open" link. It does not edit. | Not applicable. |
 | Narrow window | Same. | No effect. |
 | Web app | Same. | No effect. |
 | Published note | Same. | After the save, the note shows "Changes not published". |
-| Archived note | Opens and can be edited. | No effect. |
+| Archived note | Opens and can be edited. The toolbar shows "Restore" and "Delete for good" buttons ([delete and restore a page](delete-and-restore-a-page.md)). | No effect. |
 
 ## Cancel and interrupt
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | Closes an open link form or picker. Otherwise no effect. | Same. The text is not discarded. |
+| Escape | Closes an open link form or picker, and ends writing mode. Otherwise no effect. | Same. The text is not discarded. |
 | Click outside | No effect. | No effect. The autosave timer keeps running. |
 | Navigate away | The screen closes with nothing to save. | The editor saves first, then the screen closes. |
-| Switch workspace | The editor closes. | The change on its timer is lost, and a queued save is lost ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). Not confirmed for the change on its timer. |
+| Switch workspace | The editor closes. | The editor flushes its change on leaving, so it is queued in this workspace's outbox and sent when the user returns to the workspace ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). Not confirmed for a change still being sealed. |
 | Window hidden or closed | No effect. | A change on its timer is saved on this device as the window unloads, and sent when the app next runs. |
 | Server unreachable | No effect. | The save works on this device, the state reads "Saved", and the write waits in the outbox. |
-| Signed out | The editor is gone. | The change and the queued save are lost. |
-| Key unavailable | Edit and source mode are not offered. | A save the server refuses reverts the page and shows an error note. |
-| Changed elsewhere | The editor shows the new text. | The text typed here stays. See Open questions. |
+| Signed out | The editor is gone. | A queued save is kept on this device and sent when the same person signs in to the same workspace again. |
+| Key unavailable | Edit and source mode are not offered. | A save the server refuses reverts the page and shows an error note. A missing key on this device is caught before the save: the text stays in the editor with an "Open settings" link. |
+| Changed elsewhere | The editor shows the new text and title. | The text typed here stays and wins on save; the other device's body is kept as a conflict copy ([conflict copies](conflict-copies.md)). |
 | Deleted elsewhere | The editor shows "This page was deleted." | The typed text is lost. Not confirmed whether the save is attempted. |
 | Input changes | No effect. | No effect. |
 
@@ -104,11 +111,11 @@ After any of these the user is left on the same note in the same mode, or on the
 
 **Encryption.** Title and body are sealed together, so a title change sends the body too. See [locked records](../encryption/locked-records.md) and the [privacy model](../../privacy-model.md).
 
-**Offline and sync.** Edits are saved on this device and queued. Conflict check only applies to body edits ([records and sync](../foundations/records-and-sync.md)).
+**Offline and sync.** Edits are saved on this device and queued. Conflict check only applies to body edits ([records and sync](../foundations/records-and-sync.md)). A queued edit survives closing the app and signing out.
 
 **Other devices and members.** They see the saved text within 30 seconds. Two people editing at once get a conflict copy when the second save arrives after the server's body has changed.
 
-**History and undo.** Undo and redo work inside the open editor until the user leaves. There is no page history afterwards.
+**History and undo.** Undo and redo work inside the open editor until the user leaves. Changes an input rule or undo makes briefly flash. There is no page history afterwards.
 
 **Containers.** The editor does not move the page.
 
@@ -120,7 +127,7 @@ After any of these the user is left on the same note in the same mode, or on the
 
 **Extensions.** Extensions that read pages see the new text after the save.
 
-**AI and MCP.** The AI and MCP clients can read and change the same body. Their changes arrive through the feed.
+**AI and MCP.** The AI and MCP clients can read and change the same body. Their changes arrive through the feed. While the AI proposes an edit to the open note, a diff stands in for the text and an edit in progress is saved first ([proposed actions](../ai/proposed-actions.md)). Inline suggestions under the text are in [note suggestions](../ai/note-suggestions.md).
 
 **Notifications and webhooks.** An accepted save fires the `page.updated` webhook.
 
@@ -129,18 +136,22 @@ After any of these the user is left on the same note in the same mode, or on the
 ## Edge cases
 
 - **Leaving a note with both title and body unchanged** sends nothing.
-- **An empty title** is saved as an empty title and shown as "Untitled" in lists.
+- **An empty title** is saved as "Untitled", so the note is then a link target for `[[Untitled]]` and gets that title on disk and in an export.
 - **Titles over 200 characters** are refused by the server after the save; the field does not limit them.
 - **Pasting** keeps plain text and links; other formatting is dropped. Not confirmed for all content.
 - **Source mode** keeps Obsidian syntax, link definitions and line breaks exactly.
 - **A property edited in the fields and in source mode** at the same time: the last change wins.
+- **Read mode and a published page.** Read mode matches the published renderer for footnotes (`[^1]`, numbered by first use, with back links), `%%` and `<!-- -->` comments (removed outside code), `==highlights==` and wikilinks (read only outside code), callouts of any type (`> [!my-note]`, `[!faq|meta]`, spaces become hyphens) and `![[photo.png]]` (shown as "Image not available" or "File not available" with no link). It still differs in three ways: raw HTML such as `<details>` renders in the app after sanitising but shows as text on a published page; link schemes such as `tel:` stay links in the app, while a published page keeps only http, https, mailto and relative links and shows the rest as text; and a remote image shows as a link "Image: <alt>" in the app but loads on a published page ([publishing](publishing.md)).
+- **Edit mode reads fewer things than read mode.** A callout type that is not made of letters (`[!my-note]`, `[!faq|meta]`) is a plain quote in edit mode. Footnotes (`[^1]` and `[^1]: text`) show as text in edit mode. Both draw correctly in read mode and on a published page.
+- **A heading link** `[[Note#Heading]]` opens the note at the top in both modes; edit mode labels it "Note#Heading" when there is no alias, read mode labels it "Note".
 
 ## Open questions and verification
 
-- **Looks like a bug: a rename from the tree is lost under an open editor.** While the user is typing, the editor does not apply a title change that arrived from elsewhere, and its next save sends its own old title. See [rename a page](rename-a-page.md).
-- **Looks like a bug: a locked note still offers a title field.** `clients/app/src/screens/pages.tsx`, as noted in [rename a page](rename-a-page.md).
-- Whether a change from another device is applied to an editor that is not dirty, and how, is not confirmed.
+- **Looks like a bug: edit mode accepts only letters in a callout type.** `[!my-note]` and `[!faq|meta]` stay quotes in edit mode (`clients/app/src/editor/markdown_doc.ts`) but draw as callouts in read mode and on a published page. Bug triage #88.
+- **Looks like a bug: edit mode shows footnotes as text.** The rich editor has no footnote node. The text round-trips unchanged, but the user sees `[^1]` (bug triage #88).
+- **Looks like a bug: the title field has no length limit** (bug triage #4).
+- Whether a change from another device is applied to an editor that is not dirty, and how, is not confirmed beyond the title and body rules above.
 - The editor font and spell check are not confirmed.
-- Kept tests: `clients/app/test/pages.test.tsx` "passes a page through edit mode into source mode unchanged and unsaved"; "keeps an edit still on its timer when the window unloads". `clients/app/test/editor.test.ts`: "writes an untouched page back byte for byte"; "rewrites only the edited block"; "keeps Obsidian syntax and line breaks in an edited paragraph"; "reads ==highlights== as formatting and writes them back"; "puts back link definitions when the block before them is rewritten"; "shows tables, HTML blocks and callouts as raw blocks"; "keeps a heading and its paragraph together when the heading is rewritten"; "separates a rewritten paragraph from a list that followed it directly"; "turns a plain list into a task list and back"; "reads task items and writes them back after an edit"; "links the selection"; "does not escape callout or wikilink brackets in edited text"; "keeps a record reference as one unit written back as it was"; the "%s writes Markdown" and "%s again turns it off" tables; and the "source formatting" tests. `clients/app/test/markdown.test.js`: "renders callouts, highlights and task lists"; "removes script content"; "lists headings outside code fences". Store: `clients/app/test/store.test.js` "keeps a page body across list refreshes and feed updates" is listed in [records and sync](../foundations/records-and-sync.md).
+- Kept tests: `clients/app/test/pages.test.tsx` "passes a page through edit mode into source mode unchanged and unsaved"; "keeps an edit still on its timer when the window unloads"; "keeps a rename made elsewhere while the body has an unsaved edit"; "shows no editor for a note whose text could not be loaded, and loads it on Try again"; "keeps typed text that could not be saved when the note changes on another device"; "shows a note's newest conflict copy and opens it". `clients/app/test/editor.test.ts`: "writes an untouched page back byte for byte"; "rewrites only the edited block"; "keeps Obsidian syntax and line breaks in an edited paragraph"; "reads ==highlights== as formatting and writes them back"; "puts back link definitions when the block before them is rewritten"; "shows tables and HTML blocks as raw blocks and callouts as callouts"; "keeps a heading and its paragraph together when the heading is rewritten"; "separates a rewritten paragraph from a list that followed it directly"; "turns a plain list into a task list and back"; "reads task items and writes them back after an edit"; "links the selection"; "does not escape callout or wikilink brackets in edited text"; "keeps a record reference as one unit written back as it was"; "selects a table on the first Backspace and removes it on the second"; "grows from the word to the line, the list and the page, and shrinks back". `clients/app/test/blocks.test.ts` covers block moves and column layouts ("moves the block whose handle is dragged to where it is dropped", "resizes two columns by the boundary between them"). `clients/app/test/markdown.test.js`: "renders callouts, highlights and task lists"; "removes script, style and form content"; "renders the parity fixture as the published renderer does"; "lists headings outside code fences". Store: `clients/app/test/store.test.js` "keeps a page body across list refreshes and feed updates" is listed in [records and sync](../foundations/records-and-sync.md).
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

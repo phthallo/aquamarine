@@ -2,11 +2,11 @@
 
 ## Summary
 
-Settings, History lists the user's past AI conversations: "Questions you ask in the AI bar show up here." The list shows the last 50 conversations. Each can be shown or hidden and deleted. History is the user's own. It records what was asked and what was proposed ([AI bar](ai-bar.md), [proposed actions](proposed-actions.md)).
+The "History" group at the bottom of Settings, "Assistant" lists the user's past AI conversations in the current workspace. Each row shows the first question and its date, with the number of messages when there is more than one. The list shows the last 50 conversations. Each can be shown or hidden and deleted, and an applied change can be undone from it. History is the user's own. It records what was asked and what was proposed ([AI bar](ai-bar.md), [proposed actions](proposed-actions.md)). The AI panel's "History" link opens this tab.
 
 ## The simple case
 
-The user opens Settings, History, sees yesterday's conversation, clicks "Show" to read it, then "Hide". They click "Delete", confirm "Delete this conversation?" and it goes.
+The user opens Settings, Assistant, sees yesterday's conversation under "History", clicks "Show" to read it, then "Hide". They open the "Conversation actions" menu, choose "Delete", confirm "Delete this conversation?" and it goes.
 
 ## The interaction, event by event
 
@@ -15,6 +15,7 @@ stateDiagram-v2
     [*] --> List
     List --> Open: Show
     Open --> List: Hide
+    Open --> Open: Undo on an applied change
     List --> Confirm: Delete
     Open --> Confirm: Delete
     Confirm --> List: Delete (commit)
@@ -23,7 +24,7 @@ stateDiagram-v2
 
 ### Starting
 
-The screen opens with the conversations, newest first, up to 50. An empty list shows the sentence above. A conversation holds up to 30 runs.
+The group loads the conversations, newest first, up to 50. An empty list shows "No conversations yet". A conversation holds up to 30 runs. If the list cannot load, the group shows the error with a retry.
 
 ### Ending at once
 
@@ -31,11 +32,11 @@ Opening and leaving changes nothing.
 
 ### Becoming extended
 
-"Show" expands a conversation to its runs: prompts, answers and proposed actions with their states. "Delete" opens a confirmation, "Delete this conversation?", with the note "Changes you accepted stay."
+"Show" fetches the conversation and expands it to its runs: prompts, answers and proposed actions with their states ("Done", "Dismissed", "Failed", "Undone", "Replaced"). The button then reads "Hide". "Delete", in the "Conversation actions" menu, opens a confirmation, "Delete this conversation?", with the note "Changes you accepted stay."
 
 ### While extended
 
-The confirmation is a dialog with "Delete" focused and Cancel; Escape and clicking outside mean Cancel ([actions and input](../foundations/actions-and-input.md)). In an opened conversation, an applied change that can be undone has an "Undo" button. It works as in the live bar ([proposed actions](proposed-actions.md)); the line then shows "Undone" and the changed records arrive with the next sync.
+The confirmation is a dialog with "Delete" and Cancel; Escape and clicking outside mean Cancel ([actions and input](../foundations/actions-and-input.md)). In an opened conversation, an applied change that can be undone has an "Undo" button. A press asks the server to undo it; the line then shows "Undone", and the app syncs so the changed records come back. A refused undo shows the server's message as an error note and the line stays "Done". A change from a remote server, or one whose record cannot be restored, has no "Undo".
 
 ### Finishing
 
@@ -46,22 +47,22 @@ Delete removes the conversation and its runs from the list. Changes it applied s
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
 | Show / Hide | Expands or collapses. | No effect. |
-| AI off | Not confirmed whether History still shows. | No effect. |
+| AI off | The group is on the Assistant tab with the rest of the AI settings; not confirmed whether the list still loads. | No effect. |
 | Narrow window, web | Same. | No effect. |
 
 ## Cancel and interrupt
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | Not confirmed. | Cancels the confirmation. |
+| Escape | No effect. | Cancels the confirmation. |
 | Click outside | No effect. | Cancels the confirmation. |
 | Navigate away | List closes. | Confirmation lost, nothing deleted. |
-| Switch workspace | Not confirmed whether history is per workspace. | Same. |
+| Switch workspace | The list is for the workspace the user is in; the screen rebuilds. | Same. |
 | Window hidden or closed | No effect. | No effect. |
-| Server unreachable | The list may not load; delete fails. | Same. |
+| Server unreachable | The list shows an error with a retry; delete and undo fail with an error note. | Same. |
 | Signed out | Returns to sign-in. | Same. |
 | Key unavailable | No effect. | No effect. |
-| Changed elsewhere | List not live-refreshed. Not confirmed. | Same. |
+| Changed elsewhere | The list is not refreshed until the screen is opened again. | Same. |
 | Deleted elsewhere | Delete of a missing conversation fails. | Same. |
 | Input changes | No effect. | No effect. |
 
@@ -75,9 +76,9 @@ Delete removes the conversation and its runs from the list. Changes it applied s
 
 **Other devices and members.** Same history on the user's devices.
 
-**History and undo.** Delete has no undo.
+**History and undo.** Delete has no undo. An applied change can be undone from History; the undo window is the same as in the panel ([proposed actions](proposed-actions.md#finishing)). Not confirmed: whether History offers Undo after the 24 hours the panel keeps.
 
-**Containers.** Per user. Workspace scoping not confirmed.
+**Containers.** Per user and workspace.
 
 **Archived and locked state.** No interaction.
 
@@ -95,11 +96,13 @@ Delete removes the conversation and its runs from the list. Changes it applied s
 
 ## Edge cases
 
-- Conversations beyond the 50th are not listed; they are not deleted. Not confirmed.
+- Conversations beyond the 50th are not listed; they are not deleted.
 - A run stuck for 15 minutes shows as failed.
+- A run stopped with "Stop" shows "Stopped".
 
 ## Open questions and verification
 
-- Not confirmed: workspace scoping, offline, AI-off visibility. No kept test covers History; `clients/app/test/ai.test.tsx` does not touch it.
+- Not confirmed: AI-off visibility, and Undo in History past 24 hours.
+- Kept tests: `clients/app/test/ai_history.test.tsx` "undoes a change an earlier conversation applied". No kept test covers Delete or the empty list.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.
