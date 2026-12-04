@@ -33,6 +33,7 @@ const ALL_TOOLS: &[&str] = &[
     "notes_update",
     "notes_append",
     "notes_replace_section",
+    "notes_archive",
     "notes_publication_get",
     "notes_publish",
     "notes_unpublish",
@@ -427,6 +428,14 @@ fn tool_calls(env: &Env) -> Outcome {
     let folder_id = folder["id"].as_str().unwrap_or_default();
     ws.get(&format!("/pages/{folder_id}"))?
         .same("/kind", json!("folder"))?;
+    let archived = structured(&call_tool(
+        &ws,
+        "notes_archive",
+        json!({ "id": folder_id }),
+    )?)?;
+    if archived["archived_at"].is_null() {
+        return Err(format!("notes_archive answered {}", excerpt(&archived)));
+    }
 
     tool_error(
         &call_tool(&ws, "tasks_get", json!({}))?,

@@ -62,7 +62,6 @@ pub(super) const ANY_READ: &str = "any read";
 /// `McpWorkspace::AI_TOOLS`, which MCP clients never see.
 pub(super) const AI_TOOLS: &[&str] = &[
     "notes_move",
-    "notes_archive",
     "notes_restore",
     "projects_list",
     "projects_create",
@@ -230,6 +229,13 @@ pub(super) fn tools() -> Vec<Tool> {
             &["id", "heading", "text"],
         ),
         tool(
+            "notes_archive",
+            "write:notes",
+            "Archive a page or folder. A folder's pages move up to where the folder was.",
+            json!({ "id": id }),
+            &["id"],
+        ),
+        tool(
             "notes_publication_get",
             "read:notes",
             "A note's publication, or null, and the links that would not work for visitors if it were published now.",
@@ -365,13 +371,6 @@ pub(super) fn tools() -> Vec<Tool> {
                 "position": { "type": "integer", "minimum": 0 },
             }),
             &["id", "parent_id"],
-        ),
-        tool(
-            "notes_archive",
-            "write:notes",
-            "Archive a page or folder. A folder's pages move up to where the folder was.",
-            json!({ "id": id }),
-            &["id"],
         ),
         tool(
             "notes_restore",
