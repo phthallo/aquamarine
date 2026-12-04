@@ -201,14 +201,15 @@ function filterBar(everyone) {
   `</div>`;
 }
 
-function listPage(recipes, everyone) {
+function listPage(recipes, everyone, size) {
+  const compact = size === "compact";
   const items = arrange(recipes).map((r) => {
     const d = r.data;
     const time = minutesText(totalMinutes(d));
-    const tags = (r.tags || []).slice(0, 3);
+    const tags = compact ? [] : (r.tags || []).slice(0, 3);
     return `<li><button type="button" class="ext-item" data-go="${escape(r.id)}">` +
       (d.photo ? `<span class="recipe-thumb" aria-hidden="true">${aquamarine.ui.image(d.photo)}</span>` : "") +
-      `<span class="ext-item-text"><strong>${escape(d.name)}</strong>${d.description ? `<span class="muted ext-clamp">${escape(d.description)}</span>` : ""}</span>` +
+      `<span class="ext-item-text"><strong>${escape(d.name)}</strong>${d.description && !compact ? `<span class="muted ext-clamp">${escape(d.description)}</span>` : ""}</span>` +
       `${tags.length ? `<span class="ext-tags">${tags.map((t) => aquamarine.ui.tag(t, { link: false })).join("")}</span>` : ""}` +
       `<span class="ext-aside">${escape(time)}</span></button></li>`;
   }).join("");
@@ -219,7 +220,8 @@ function listPage(recipes, everyone) {
   const toggle = everyone.length
     ? `<button type="button" class="btn small${count ? " on" : ""}" data-action="filters" aria-pressed="${showFilters}">${count ? `Filter · ${count}` : "Filter"}</button>`
     : "";
-  return `<header><h1>Recipes</h1><div class="actions">${toggle}<button class="btn-primary small" data-go="new">New recipe</button></div></header>` +
+  const actions = aquamarine.ui.overflowMenu([{ label: "New recipe", icon: "plus", go: "new", primary: true }]);
+  return `<header><h1>Recipes</h1><div class="actions">${toggle}${actions}</div></header>` +
     (showFilters && everyone.length ? filterBar(everyone) : "") +
     (items ? `<ul class="ext-rows">${items}</ul>` : empty);
 }
@@ -249,7 +251,7 @@ function recipePage(record) {
   const source = /^https?:\/\//.test(d.source_url || "") ? `<p class="recipe-source">From <button type="button" class="ext-link" data-url="${escape(d.source_url)}">${escape(hostname(d.source_url))}</button></p>` : "";
   const credits = (d.credits || []).length ? `<p class="recipe-source">Credit: ${d.credits.map((r) => aquamarine.ui.recordLink(r)).join(", ")}</p>` : "";
   return `<button type="button" class="ext-back" data-go="">Recipes</button>` +
-    `<header><h1>${escape(d.name)}</h1><div class="actions"><button class="btn small" data-go="${escape(record.id)}/edit">Edit</button></div></header>` +
+    `<header><h1>${escape(d.name)}</h1><div class="actions">${aquamarine.ui.overflowMenu([{ label: "Edit", icon: "pencil", go: `${record.id}/edit`, primary: true }])}</div></header>` +
     (d.photo ? `<div class="recipe-photo">${aquamarine.ui.image(d.photo, { alt: d.name })}</div>` : "") +
     (d.description ? `<p class="ext-lede">${escape(d.description)}</p>` : "") +
     ((record.tags || []).length ? `<p class="ext-tag-chips">${record.tags.map((t) => aquamarine.ui.tag(t)).join("")}</p>` : "") +
@@ -458,13 +460,13 @@ aquamarine.views.register({
   id: "recipes",
   name: "Recipes",
   icon: "chef-hat",
-  async render({ path }) {
+  async render({ path, size }) {
     const [id, sub] = path.split("/");
     if (!(id === "new" || sub === "edit")) drafts.clear();
     try {
       if (!id) {
         const everyone = await aquamarine.records.list(COLLECTION);
-        return listPage(search ? await aquamarine.records.list(COLLECTION, { query: search }) : everyone, everyone);
+        return listPage(search ? await aquamarine.records.list(COLLECTION, { query: search }) : everyone, everyone, size);
       }
       if (id === "new") return editPage(null, drafts.get(path));
       const record = await aquamarine.records.get(COLLECTION, id).catch((e) => {

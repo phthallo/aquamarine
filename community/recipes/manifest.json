@@ -1,7 +1,7 @@
 {
   "id": "recipes",
   "name": "Recipes",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "minAppVersion": "0.1.0",
   "description": "A Recipes tab: photos, steps with their ingredients, scaling by servings, and a table view where each step spans the ingredients it combines. MCP clients can import recipes they read online.",
   "author": "Aquamarine",

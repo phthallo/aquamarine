@@ -288,7 +288,8 @@ function listPage(everyone, interactions, ideas) {
       : everyone.length
         ? `<div class="ext-empty"><p>Everyone is archived.</p><button type="button" class="btn-primary" data-go="new">Add person</button></div>`
         : `<div class="ext-empty"><p>Keep birthdays, how you met and when you last talked, for everyone you know.</p><button type="button" class="btn-primary" data-go="new">Add your first person</button></div>`;
-  return `<header><h1>People</h1><div class="actions"><button class="btn-primary small" data-go="new">Add person</button></div></header>` +
+  const actions = aquamarine.ui.overflowMenu([{ label: "Add person", icon: "plus", go: "new", primary: true }]);
+  return `<header><h1>People</h1><div class="actions">${actions}</div></header>` +
     (everyone.length ? toolbar : "") + soonHtml + dueHtml + favoritesHtml + all;
 }
 
@@ -317,15 +318,19 @@ function relationsOf(record, everyone) {
   return [...out.values()].sort((a, b) => byName(a.person, b.person));
 }
 
-function profileHeader(record, tab, counts) {
+function profileHeader(record, tab, counts, size) {
   const p = record.data;
-  const subtitle = [p.nickname ? `Goes by ${escape(p.nickname)}` : "", escape(p.pronouns || ""), escape(work(p))].filter(Boolean);
+  const compact = size === "compact";
+  const subtitle = compact ? [] : [p.nickname ? `Goes by ${escape(p.nickname)}` : "", escape(p.pronouns || ""), escape(work(p))].filter(Boolean);
   const tabs = TABS.map(([path, label]) => ({ label, go: path ? `${record.id}/${path}` : record.id, count: counts[path] || 0 }));
+  const actions = aquamarine.ui.overflowMenu([
+    { label: p.favorite ? "Unfavorite" : "Favorite", icon: "star", action: "favorite" },
+    { label: "Edit", icon: "pencil", go: `${record.id}/edit`, primary: true }
+  ]);
   return `<button type="button" class="ext-back" data-go="">People</button>` +
     (p.archived ? `<p class="ext-notice" role="status">${escape(p.name)} is archived, so they're left out of the list, reminders and your calendar.</p>` : "") +
-    `<header class="ext-profile">${avatar(p, "large")}<div><h1>${escape(p.name)}</h1>${subtitle.length ? `<p class="muted">${subtitle.join(", ")}</p>` : ""}</div>` +
-      `<div class="actions"><button type="button" class="btn small" data-action="favorite" aria-pressed="${p.favorite ? "true" : "false"}">${p.favorite ? "★ Favorite" : "☆ Favorite"}</button>` +
-      `<button class="btn small" data-go="${escape(record.id)}/edit">Edit</button></div></header>` +
+    `<header class="ext-profile">${avatar(p, compact ? "" : "large")}<div><h1>${escape(p.name)}</h1>${subtitle.length ? `<p class="muted">${subtitle.join(", ")}</p>` : ""}</div>` +
+      `<div class="actions">${actions}</div></header>` +
     aquamarine.ui.tabs(tabs, tab ? `${record.id}/${tab}` : record.id, { label: `About ${p.name}` });
 }
 
@@ -766,7 +771,7 @@ aquamarine.views.register({
   id: "people",
   name: "People",
   icon: "users",
-  async render({ path }) {
+  async render({ path, size }) {
     const [id, sub = ""] = path.split("/");
     const editing = id === "new" || sub === "edit";
     if (!editing) drafts.clear();
@@ -798,7 +803,7 @@ aquamarine.views.register({
           : tab === "money" ? moneyTab(record, everyone, debts)
             : tab === "notes" ? notesTab(record)
               : overviewTab(record, everyone, interactions);
-      return shown + profileHeader(record, tab, counts) + body;
+      return shown + profileHeader(record, tab, counts, size) + body;
     } finally {
       problem = "";
     }
