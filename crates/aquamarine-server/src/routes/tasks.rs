@@ -775,7 +775,48 @@ pub(crate) async fn reopen_task(
     .into();
     task.f.completed_at = None;
     task.f.board_column = task.f.board_column.map(|c| c.min(2));
-    save(conn, changes, ws, before, task, None).await
+    let task = save(conn, changes, ws, before, task, None).await?;
+    if before.done() {
+        take_back_occurrence(conn, changes, before.id).await?;
+    }
+    Ok(task)
+}
+
+/// Deletes the occurrence completing `id` made, while nobody has touched it
+/// or its subtasks since and no subtask was added to it. Anything else
+/// keeps it, so reopening never loses work.
+async fn take_back_occurrence(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    id: Uuid,
+) -> Result<(), sqlx::Error> {
+    let untouched: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT t.id FROM tasks t WHERE t.spawned_from_id = $1 AND t.status <> 'done' \
+         AND t.updated_at = t.created_at AND NOT EXISTS ( \
+           SELECT 1 FROM tasks s WHERE s.parent_id = t.id \
+           AND (s.spawned_from_id IS NULL OR s.updated_at <> s.created_at))",
+    )
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await?;
+    for occurrence in untouched {
+        destroy_task(conn, changes, occurrence).await?;
+    }
+    Ok(())
+}
+
+/// Marks `copy` as made from `source` by a completion.
+async fn mark_spawned(
+    conn: &mut PgConnection,
+    copy: Uuid,
+    source: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE tasks SET spawned_from_id = $2 WHERE id = $1")
+        .bind(copy)
+        .bind(source)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
 }
 
 async fn spawn_next_occurrence(
@@ -823,6 +864,7 @@ async fn spawn_next_occurrence(
         ..Fields::default()
     };
     let next_task = insert(conn, changes, ws, next_task, Some(names)).await?;
+    mark_spawned(conn, next_task.id, task.id).await?;
     // The subtasks come along, open again.
     let subtasks = rows(
         &sqlx::query(&format!(
@@ -847,7 +889,8 @@ async fn spawn_next_occurrence(
             ..Fields::default()
         };
         let names = sub_names.remove(&sub.id).unwrap_or_default();
-        insert(conn, changes, ws, copy, Some(names)).await?;
+        let copy = insert(conn, changes, ws, copy, Some(names)).await?;
+        mark_spawned(conn, copy.id, sub.id).await?;
     }
     Ok(())
 }

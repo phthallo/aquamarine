@@ -1630,7 +1630,9 @@ export class Store extends EventTarget {
   }
 
   async reopenTask(id: string) {
-    const task = this.patchTask(id, { status: "inbox", completed_at: null });
+    // As the server decides: a task with a time is planned again.
+    const known = this.tasks.get(id) ?? [...this.subtasks.values()].flat().find((t) => t.id === id);
+    const task = this.patchTask(id, { status: known?.scheduled_at ? "planned" : "inbox", completed_at: null });
     this.enqueue({ kind: "task.reopen", id });
     return task;
   }

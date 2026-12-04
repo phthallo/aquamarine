@@ -471,6 +471,19 @@ describe("sync", () => {
     await store.flush();
     expect(server.state.requests.at(-1)).toMatchObject({ method: "DELETE", path: `/tasks/${pack.id}` });
   });
+
+  it("shows a reopened task with a time as planned before the server answers", async () => {
+    const tasks = [
+      { id: "t1", title: "Call", status: "done", position: 1, tags: [], scheduled_at: "2026-11-20T10:00:00.000Z" },
+      { id: "t2", title: "Read", status: "done", position: 2, tags: [] }
+    ];
+    const { store, server } = make({ tasks }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    server.state.down = true;
+    await store.reopenTask("t1");
+    await store.reopenTask("t2");
+    expect([store.tasks.get("t1").status, store.tasks.get("t2").status]).toEqual(["planned", "inbox"]);
+  });
 });
 
 describe("outbox", () => {

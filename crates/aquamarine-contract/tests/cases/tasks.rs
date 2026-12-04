@@ -243,7 +243,23 @@ fn complete_reopen(env: &Env) -> Outcome {
     if reopened.at("/status") == &json!("done") {
         return Err("reopen left the task done".into());
     }
-    Ok(())
+    // Reopening takes back the untouched occurrence and its subtasks.
+    let open = ws.get("/tasks?status=inbox")?;
+    if open.pluck("", "id") != vec![json!(id)] {
+        return Err(format!("after reopen: {:?}", open.pluck("", "title")));
+    }
+    // One edited since keeps its place.
+    ws.post(&format!("/tasks/{id}/complete"), json!({}))?.ok()?;
+    let next = ws.get("/tasks?status=inbox")?;
+    let next_id = next.at("/0/id").as_str().unwrap_or_default().to_string();
+    ws.patch(
+        &format!("/tasks/{next_id}"),
+        json!({ "notes": "Front only" }),
+    )?
+    .ok()?;
+    ws.post(&format!("/tasks/{id}/reopen"), json!({}))?.ok()?;
+    ws.get(&format!("/tasks/{next_id}"))?
+        .same("/notes", json!("Front only"))
 }
 
 /// A repeat set to count from completion is due one step after the day it
