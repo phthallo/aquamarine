@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createResource, createSignal, For, type JSX, Match, onCleanup, Show, Switch } from "solid-js";
-import { CalendarPlus, ChevronLeft, ChevronRight } from "lucide-solid";
+import { CalendarPlus } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -169,11 +169,9 @@ function QuestionChip(props: { store: Store; overdue: Task[]; dismissed: Readonl
           <Show when={current()}>{(q) => (
             <>
               <Show when={list().length > 1}>
-                <div class="q-pager">
-                  <button type="button" aria-label="Previous" disabled={at() === 0} onClick={() => setIndex(at() - 1)}><ChevronLeft size={16} /></button>
+                <Stepper class="q-pager" unit="question" atStart={at() === 0} atEnd={at() === list().length - 1} onStep={(d) => setIndex(at() + d)}>
                   <span>{at() + 1} of {list().length}</span>
-                  <button type="button" aria-label="Next" disabled={at() === list().length - 1} onClick={() => setIndex(at() + 1)}><ChevronRight size={16} /></button>
-                </div>
+                </Stepper>
               </Show>
               <b class="q-title">{q().task.title}</b>
               <span class="tl-meta">{asked(q())}</span>

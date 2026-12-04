@@ -678,10 +678,7 @@ button.event:not(.block):hover { background: var(--state-hover); }
 }
 .q-chip { align-self: center; }
 .q-pop { display: flex; flex-direction: column; gap: 6px; }
-.q-pager { display: flex; align-items: center; gap: 4px; align-self: flex-end; margin: -6px -8px 0 0; color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
-.q-pager button { display: grid; place-items: center; width: 26px; height: 26px; border: 0; border-radius: var(--radius); background: none; color: var(--ink-2); cursor: pointer; }
-.q-pager button:hover:not(:disabled) { background: var(--state-hover); color: var(--ink); }
-.q-pager button:disabled { opacity: 0.35; cursor: default; }
+.stepper.q-pager { display: flex; gap: 4px; align-self: flex-end; margin: -6px -8px 0 0; color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 .q-title { overflow-wrap: anywhere; }
 .q-pop .tl-actions { margin-top: 4px; }
 .today-timeline { display: flex; flex-direction: column; gap: 16px; }
