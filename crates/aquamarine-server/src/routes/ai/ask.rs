@@ -105,10 +105,7 @@ async fn create(
     let notes = pick(&mut conn, ctx.account.id, &question).await?;
     drop(conn);
     if notes.is_empty() {
-        return Ok(failed(
-            "No pages yet. Write some notes, then ask again.",
-            &[],
-        ));
+        return Ok(failed("Nothing in your notes matched.", &[]));
     }
     let model = preferences::text(&preferences::get(&ctx.account.preferences, "ai_model"));
     let body = json!({
@@ -130,8 +127,7 @@ async fn create(
     })
 }
 
-/// `pick`: the active notes that match the question, best first, or else the
-/// latest ones.
+/// `pick`: the active notes that match the question, best first.
 async fn pick(
     conn: &mut PgConnection,
     account: Uuid,
@@ -140,7 +136,7 @@ async fn pick(
     const VECTOR: &str = "to_tsvector('english', title || ' ' || body)";
     let base = "SELECT id, title, icon, body FROM pages \
                 WHERE account_id = $1 AND archived_at IS NULL AND kind = 'page'";
-    let mut rows = sqlx::query(&format!(
+    let rows = sqlx::query(&format!(
         "{base} AND {VECTOR} @@ plainto_tsquery('english', $2) \
          ORDER BY ts_rank({VECTOR}, plainto_tsquery('english', $2)) DESC LIMIT $3"
     ))
@@ -149,15 +145,6 @@ async fn pick(
     .bind(NOTE_LIMIT)
     .fetch_all(&mut *conn)
     .await?;
-    // Nothing matched: the latest few notes, fewer than a match sends, as
-    // they are a guess.
-    if rows.is_empty() {
-        rows = sqlx::query(&format!("{base} ORDER BY updated_at DESC LIMIT $2"))
-            .bind(account)
-            .bind(NOTE_LIMIT / 2)
-            .fetch_all(&mut *conn)
-            .await?;
-    }
     rows.iter()
         .map(|row| {
             Ok(Note {
