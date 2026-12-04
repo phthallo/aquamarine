@@ -148,7 +148,9 @@ fn defaults() -> [(&'static str, Value); 36] {
         ("sidebar", json!({})),
         // The extensions the member enabled, by id, with the scopes and
         // source approved; each device turns them on once it has the code.
-        ("extensions", json!({})),
+        // Null until a device first writes it, so a device can tell a list
+        // that never synced from one where everything was turned off.
+        ("extensions", Value::Null),
         // The hour the capture chat starts listing tasks the day's journal
         // mentions, and the last entry it listed them for.
         ("journal_sweep", json!("18:00")),
@@ -223,8 +225,10 @@ fn cast(key: &str, value: Value) -> Value {
                 .collect(),
         )
     } else if let Some((_, keys)) = HASHES.iter().find(|(name, _)| *name == key) {
-        let Value::Object(map) = value else {
-            return json!({});
+        let map = match value {
+            Value::Object(map) => map,
+            Value::Null if key == "extensions" => return Value::Null,
+            _ => return json!({}),
         };
         match keys {
             None => Value::Object(map),

@@ -312,11 +312,26 @@ export class ExtensionHost extends EventTarget {
     const me = this.store.me;
     if (!me || me.account?.id !== this.store.accountId) return;
     const value = me.account.preferences?.extensions;
-    const next: Record<string, unknown> = value && typeof value === "object" && !Array.isArray(value) ? { ...value } : {};
-    if (approval) next[id] = approval;
-    else if (id in next) delete next[id];
-    else return;
-    void this.store.updatePreferences({ extensions: next });
+    const known = !!value && typeof value === "object" && !Array.isArray(value) && id in value;
+    if (!approval && !known) return;
+    this.store.setExtensionApproval(id, approval);
+  }
+
+  // Extensions this device enabled before approvals synced have none, which
+  // would read as turned off elsewhere. While the member's `extensions`
+  // preference has never been written (null, not an empty map), they are
+  // approved with their manifest's scopes that the token was granted, and
+  // their source, and stay on. Once it exists, it decides.
+  private seedApprovals(approved: Record<string, Approval>) {
+    if (this.store.me?.account?.preferences?.extensions != null) return;
+    for (const id of this.list(this.enabledKey)) {
+      const ext = this.installed.get(id);
+      if (approved[id] || !ext) continue;
+      const granted = this.list(this.key("ext_scopes", id));
+      const approval = { scopes: ext.manifest.scopes.filter((s) => granted.includes(s)), source: this.sourceOf(id) };
+      approved[id] = approval;
+      this.approve(id, approval);
+    }
   }
 
   // Where the installed copy came from; an approval holds only for the same source.
@@ -335,6 +350,7 @@ export class ExtensionHost extends EventTarget {
     if (!this.store.signedIn || (this.fs && this.store.vault?.available && !this.store.vault.enabled)) return;
     const approved = this.approvals();
     if (!approved) return;
+    this.seedApprovals(approved);
     const here = this.list(this.enabledKey);
     for (const id of here) {
       if (approved[id] || this.busy.has(id)) continue;
@@ -522,12 +538,23 @@ export class ExtensionHost extends EventTarget {
     const ext = this.installed.get(id);
     if (!ext) return;
     if (ext.source === "folder") throw new Error("Remove its folder from the extensions folder to uninstall it");
-    await this.disable(id);
-    // The server keeps the records, so installing it again brings them back.
-    if (this.store.read(this.key("ext_registered", id))) {
-      try { await this.store.api.delete(`/extensions/${id}`); } catch { /* its MCP tools stay until it is uninstalled again */ }
-      this.store.write(this.key("ext_registered", id), null);
+    // Only this device's copy goes: the approval stays, so the person's
+    // other devices keep it on, and so does its registration while they do.
+    this.busy.add(id);
+    try {
+      await this.turnOffHere(id);
+    } finally {
+      this.busy.delete(id);
     }
+    this.autoTried.delete(`${this.store.accountId}:${id}`);
+    const approvals = this.approvals();
+    // The server keeps the records, so installing it again brings them back.
+    if (approvals && !approvals[id] && this.store.read(this.key("ext_registered", id))) {
+      try { await this.store.api.delete(`/extensions/${id}`); } catch { /* its MCP tools stay until it is uninstalled again */ }
+    }
+    // Another device may drop its tools while it is gone from here, so
+    // installing it again registers them again.
+    this.store.write(this.key("ext_registered", id), null);
     this.installed.delete(id);
     this.errors.delete(id);
     this.store.write(`ext:${id}`, null);

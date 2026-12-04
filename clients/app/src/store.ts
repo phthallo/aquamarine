@@ -110,11 +110,22 @@ type Entry = { sealed?: SavedSeal; tried?: boolean } & (
   // `external`: from a connected calendar, so its text is never encrypted.
   | { kind: "event.update"; id: string; attrs: Partial<CalendarEvent>; external?: boolean }
   | { kind: "event.delete"; id: string }
-  | { kind: "prefs"; prefs: Record<string, unknown> });
+  | { kind: "prefs"; prefs: Record<string, unknown> }
+  // Changes to the `extensions` preference by id: an approval, or null to remove it.
+  | { kind: "ext_approvals"; approvals: Record<string, unknown> });
 
 export const isLocal = (id: unknown): id is string => typeof id === "string" && id.startsWith("local-");
 const isCreate = (e: Entry): e is Extract<Entry, { uid: string }> => "uid" in e;
 const localId = () => `local-${crypto.randomUUID()}`;
+// The `extensions` preference with approvals set, or removed where null.
+const withApprovals = (current: unknown, changes: Record<string, unknown>) => {
+  const next: Record<string, unknown> = current && typeof current === "object" && !Array.isArray(current) ? { ...current } : {};
+  for (const [id, approval] of Object.entries(changes)) {
+    if (approval) next[id] = approval;
+    else delete next[id];
+  }
+  return next;
+};
 // Page#rendered_body on the server.
 const renderTemplate = (body: string, title: string, date = isoDate(new Date())) => body.replaceAll("{{date}}", date).replaceAll("{{title}}", title);
 
@@ -802,8 +813,12 @@ export class Store extends EventTarget {
   // The server's `me` with the preference writes still queued laid over
   // it, so a change not yet sent does not flicker back to the old value.
   private takeMe(me: Me) {
-    const pending = this.outbox.flatMap((e) => (e.kind === "prefs" ? [e.prefs] : []));
-    this.me = pending.length ? { ...me, account: { ...me.account, preferences: Object.assign({}, me.account.preferences, ...pending) } } : me;
+    let preferences = me.account.preferences;
+    for (const entry of this.outbox) {
+      if (entry.kind === "prefs") preferences = { ...preferences, ...entry.prefs };
+      if (entry.kind === "ext_approvals") preferences = { ...preferences, extensions: withApprovals(preferences?.extensions, entry.approvals) };
+    }
+    this.me = preferences === me.account.preferences ? me : { ...me, account: { ...me.account, preferences } };
     if (this.aiEnabled) void this.ai.loadProposals();
   }
 
@@ -1116,7 +1131,7 @@ export class Store extends EventTarget {
         this.focusSessions.set(entry.id, await api.focusSession(entry.id));
       } else if (entry.kind.startsWith("notification.")) {
         this.replaceRecords(this.notifications, await api.notifications());
-      } else if (entry.kind === "prefs") {
+      } else if (entry.kind === "prefs" || entry.kind === "ext_approvals") {
         this.takeMe(await api.me());
       } else if (entry.kind.startsWith("event.")) {
         this.today = await api.today();
@@ -1370,6 +1385,9 @@ export class Store extends EventTarget {
         break;
       case "prefs":
         this.takeMe(await api.updatePreferences(entry.prefs));
+        break;
+      case "ext_approvals":
+        this.takeMe(await api.updateExtensionApprovals(entry.approvals));
         break;
     }
   }
@@ -1962,6 +1980,26 @@ export class Store extends EventTarget {
       return;
     }
     this.enqueue({ kind: "prefs", prefs: { ...prefs } });
+  }
+
+  // Sets or, with null, removes one extension's synced approval. Only that
+  // id goes to the server, so another device's change to a different
+  // extension is not overwritten.
+  setExtensionApproval(id: string, approval: object | null) {
+    const change = { [id]: approval };
+    if (this.me) {
+      const preferences = this.me.account.preferences;
+      this.me = { ...this.me, account: { ...this.me.account, preferences: { ...preferences, extensions: withApprovals(preferences?.extensions, change) } } };
+    }
+    const sending = this._flushing ? this.outbox[0] : null;
+    const waiting = this.outbox.find((e): e is Extract<Entry, { kind: "ext_approvals" }> => e.kind === "ext_approvals" && e !== sending);
+    if (waiting) {
+      Object.assign(waiting.approvals, change);
+      this.snapshot();
+      this.changed();
+      return;
+    }
+    this.enqueue({ kind: "ext_approvals", approvals: change });
   }
 
   // Onboarding writes go straight to the server: each step is validated

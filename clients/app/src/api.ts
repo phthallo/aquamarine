@@ -196,6 +196,8 @@ export class Api {
   // Workspace
   me() { return this.get<Me>("/me"); }
   updatePreferences(preferences: Record<string, unknown>) { return this.patch<Me>("/me", { preferences }); }
+  // Sets each named extension's approval, or removes it where null.
+  updateExtensionApprovals(approvals: Record<string, unknown>) { return this.patch<Me>("/me", { extension_approvals: approvals }); }
   today(date?: string) { return this.get<Today>("/today", date ? { date } : undefined); }
   // Days from `from` to `to` inclusive (YYYY-MM-DD), at most 31, in `zone`
   // or else the workspace's timezone.
