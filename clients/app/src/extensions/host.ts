@@ -343,6 +343,11 @@ export class ExtensionHost extends EventTarget {
     if (current?.source === "folder") throw new Error(`${manifest.name} is already loaded from the extensions folder`);
     const code = await (await this.fetchOk(new URL(manifest.main, base).href)).text();
     if (code.length > CODE_LIMIT) throw new Error(`${manifest.main} is larger than ${CODE_LIMIT / 1024} KB`);
+    // An enabled extension's new data and tools go to the server first, so a
+    // version the server refuses leaves the installed one in place.
+    if (current && this.list(this.enabledKey).includes(manifest.id) && this.store.read(this.key("ext_registered", manifest.id)) !== manifest.version) {
+      try { await this.registerData(manifest); } catch (e) { throw new Error(`The server refused ${manifest.name} ${manifest.version}: ${(e as Error).message}`); }
+    }
     const official = this.indexIsOfficial;
     this.store.write(`ext:${manifest.id}`, JSON.stringify({ manifest, code, official }));
     this.setList("ext_installed", [...new Set([...this.list("ext_installed"), manifest.id])]);
@@ -416,7 +421,8 @@ export class ExtensionHost extends EventTarget {
     await this.enable(id);
   }
 
-  // Stops the extension and revokes its token on the server.
+  // Stops the extension, revokes its token on the server and takes its MCP
+  // tools away. Its collections stay registered, so its records are kept.
   async disable(id: string) {
     this.stop(id);
     this.setList(this.enabledKey, this.list(this.enabledKey).filter((i) => i !== id));
@@ -425,6 +431,16 @@ export class ExtensionHost extends EventTarget {
     this.changed();
     if (device) {
       try { await this.store.api.deleteDevice(device); } catch { /* the token is dropped locally either way */ }
+    }
+    const ext = this.installed.get(id);
+    const registered = this.key("ext_registered", id);
+    if (ext?.manifest.tools.length && this.store.read(registered) === ext.manifest.version) {
+      const { manifest } = ext;
+      try {
+        await this.store.api.put(`/extensions/${id}`, { name: manifest.name, version: manifest.version, collections: manifest.collections, tools: [] });
+        // Not the version, so enabling registers the tools again.
+        this.store.write(registered, `${manifest.version} without tools`);
+      } catch { /* the tools stay until it is enabled and disabled again, or uninstalled */ }
     }
   }
 
