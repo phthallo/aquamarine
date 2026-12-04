@@ -580,6 +580,7 @@ button.chip[data-tone="neutral"]:not([aria-pressed="true"]):hover {background: c
 .week .block.event { background: var(--surface-2); color: var(--ink); }
 .week .block.done { opacity: 0.5; }
 .week .block.dragging { opacity: 0.4; }
+.week .block .resize { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; cursor: ns-resize; touch-action: none; }
 .week .block .t { display: block; color: inherit; opacity: 0.75; font-variant-numeric: tabular-nums; }
 .week .block .n { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .week .col.over { background: var(--accent-soft); }
