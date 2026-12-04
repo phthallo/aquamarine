@@ -10,7 +10,7 @@ The docs page `/docs/mcp` shows a sample client configuration ([public site and 
 
 ## The simple case
 
-The user makes a token with the scopes `read:notes` and `write:notes` and adds it to their MCP client with the address `https://notes.example.org/mcp`. They ask the assistant to "add a note called Reading list". The client sees the tools `notes_list`, `notes_get`, `notes_create` and `notes_update` only, calls `notes_create`, and the note appears in the workspace. In the app, Settings, Devices shows the change under "Changes from MCP clients" with an Undo button.
+The user makes a token with the scopes `read:notes` and `write:notes` and adds it to their MCP client with the address `https://notes.example.org/mcp`. They ask the assistant to "add a note called Reading list". The client sees the tools `notes_list`, `notes_get`, `notes_create`, `notes_update`, `notes_append` and `notes_replace_section` only, calls `notes_create`, and the note appears in the workspace. In the app, Settings, Devices shows the change under "Changes from MCP clients" with an Undo button.
 
 ## The interaction, event by event
 
@@ -41,7 +41,7 @@ With more than one workspace, the client names the workspace in the `X-Aquamarin
 
 ### Becoming extended
 
-A tool call is one message and has no extended state. A write is accepted or refused as a whole. Publishing is the one case with a second step: `notes_publish` returns the list of links that will not work for visitors, and only publishes when the client calls again with `confirm`. Taking a page down needs `confirm_takedown` the same way ([publishing](../notes/publishing.md)).
+A tool call is one message and has no extended state. A write is accepted or refused as a whole. Publishing is the one case with a second step: `notes_publish` returns the list of links that will not work for visitors, and only publishes when the client calls again with `confirm`. Taking a page down needs `confirm_takedown` the same way ([publishing](../notes/publishing.md)). In an end-to-end encrypted workspace, where MCP changes have no Undo, `events_delete`, `notes_replace_section` and a `notes_update` with a body fail until the client calls again with `confirm: true`.
 
 ### While extended
 
@@ -51,7 +51,7 @@ Not applicable: no state is held between requests. A client that wants a step-by
 
 **What a client sees.** `tools/list` shows only the tools the token can call. The tools and the scope each needs:
 
-- Notes: `notes_list`, `notes_get`, `notes_publication_get` (`read:notes`); `notes_create`, `notes_update` (`write:notes`); `notes_publish`, `notes_unpublish` (`publish:notes`).
+- Notes: `notes_list`, `notes_get`, `notes_publication_get` (`read:notes`); `notes_create`, `notes_update`, `notes_append`, `notes_replace_section` (`write:notes`); `notes_publish`, `notes_unpublish` (`publish:notes`).
 - Tasks: `tasks_list`, `tasks_get` (`read:tasks`); `tasks_create`, `tasks_update`, `tasks_complete`, `tasks_reopen` (`write:tasks`).
 - Routines: `routines_list`, `routines_get` (`read:routines`); `routines_start` (`write:routines`).
 - Calendar: `events_list` (`read:calendar`); `events_create`, `events_update`, `events_delete` (`write:calendar`).

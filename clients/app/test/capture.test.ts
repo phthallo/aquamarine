@@ -31,15 +31,41 @@ describe("capture chat in a workspace whose notes are encrypted", () => {
   });
 });
 
-async function chat(blocks: unknown[]) {
+async function chat(blocks: unknown[], actions: unknown[] = []) {
   const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "", updated_at: "2026-11-03T10:00:00Z" }] });
-  const ai = fakeAi(server, [], { blocks });
+  const ai = fakeAi(server, actions, { blocks });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
   server.me.user.ai_enabled = true;
   await store.refresh();
   const body = () => server.state.pages.find((p: any) => p.id === "p1").body as string;
-  return { store, body };
+  return { store, body, ai };
 }
+
+const task = (id: string, title: string) => ({ id, tool: "tasks_create", summary: `Create task “${title}”`, arguments: { title } });
+
+describe("capture chat messages that make tasks", () => {
+  it.each([
+    ["a one-line message that made one task leaves the note", "call mum tomorrow", [task("a1", "Call mum")], false],
+    ["a second line keeps it", "rough day at work\ncall mum tomorrow", [task("a1", "Call mum")], true],
+    ["a second task keeps it", "call mum and book the dentist", [task("a1", "Call mum"), task("a2", "Book the dentist")], true]
+  ])("%s", async (_, text, actions, kept) => {
+    const { store, body } = await chat([], actions);
+    await store.captureChat.send(text);
+    await store.flush();
+    expect(body().includes("call mum")).toBe(kept);
+    store.stop();
+  });
+});
+
+describe("capture chat conversations", () => {
+  it("starts a new conversation after 25 messages", async () => {
+    const { store, ai } = await chat([]);
+    for (let n = 1; n <= 26; n++) await store.captureChat.send(`note ${n}`);
+    const runs = ai.requests.filter((r: { method: string; path: string }) => r.method === "POST" && r.path === "/ai/runs");
+    expect(runs.map((r: { body: { conversation_id?: string } }) => r.body.conversation_id)).toEqual([undefined, ...Array(24).fill("r1"), undefined]);
+    store.stop();
+  }, 20_000);
+});
 
 describe("capture chat messages the AI reads as requests", () => {
   it("leaves a request out of today's note, and Keep puts it back at the time it was sent", async () => {

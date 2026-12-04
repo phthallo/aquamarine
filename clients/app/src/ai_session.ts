@@ -19,6 +19,9 @@ export interface Bulk {
 // The server decides at most this many changes per batch request.
 const BATCH = 100;
 
+// Tools that change a note's body, which a sync does not bring.
+const NOTE_EDITS = new Set(["notes_update", "notes_append", "notes_replace_section"]);
+
 // One conversation. A thread started by dragging onto something keeps
 // what it was dropped on: the context sent with each of its messages, a
 // label for it, and how to find that element again to point at it.
@@ -140,6 +143,19 @@ export class AiSession {
     return true;
   }
 
+  // Stops the thread's running run before its next request to the model;
+  // the poll then ends and the queue moves on.
+  async cancel(threadId?: string) {
+    const thread = this.find(threadId) || this.thread;
+    const run = thread.runs.at(-1);
+    if (!run || run.status !== "running") return;
+    try {
+      this.put(thread, await this.store.api.cancelAiRun(run.id));
+    } catch (e) {
+      note((e as Error).message || "That didn't work. Try again.", "error");
+    }
+  }
+
   unqueue(threadId: string, queuedId: string) {
     const thread = this.find(threadId);
     if (!thread) return;
@@ -223,8 +239,13 @@ export class AiSession {
     try {
       this.set(await (verb === "apply" ? api.applyAiAction(action, await this.sealedRecord(action)) : verb === "reject" ? api.rejectAiAction(action.id) : api.undoAiAction(action.id)));
     } catch (e) {
-      // A change decided elsewhere comes back as it now stands.
-      if (e instanceof ApiError && e.status === 409 && e.data?.action) this.set(e.data.action);
+      // A change decided elsewhere comes back as it now stands. A note
+      // edited since the change was proposed is fetched again, so the
+      // change shows against what the note says now.
+      if (e instanceof ApiError && e.status === 409 && e.data?.action) {
+        this.set(e.data.action);
+        if (verb === "apply" && NOTE_EDITS.has(action.tool)) await this.reload([action]);
+      }
       note((e as Error).message || "That didn't work. Try again.", "error");
       return false;
     }
@@ -258,8 +279,9 @@ export class AiSession {
     return true;
   }
 
-  // The proposals still waiting from before the app started, once per
-  // workspace; ones this session already has keep their newer state.
+  // The proposals still waiting from before the app started, and the
+  // changes of the last day that can still be undone, once per workspace;
+  // ones this session already has keep their newer state.
   async loadProposals() {
     if (this.loaded) return;
     this.loaded = true;
@@ -271,6 +293,9 @@ export class AiSession {
       // Best effort; the next workspace load asks again.
       return;
     }
+    // Undo is a convenience; a reload without it still shows the proposals.
+    const undoable = await this.store.api.aiUndoable().catch(() => [] as AiAction[]);
+    saved = [...saved, ...undoable];
     if (this.store.stale(generation)) return;
     const known = this.actions;
     this.actions = new Map([...saved.reverse().filter((a) => !known.has(a.id)).map((a) => [a.id, a] as const), ...known]);
@@ -339,7 +364,7 @@ export class AiSession {
   async reload(actions: AiAction[]) {
     await this.store.refresh();
     for (const action of actions) {
-      if (action.tool === "notes_update" && typeof action.arguments.id === "string" && this.store.pages.has(action.arguments.id)) {
+      if (NOTE_EDITS.has(action.tool) && typeof action.arguments.id === "string" && this.store.pages.has(action.arguments.id)) {
         await this.store.loadPage(action.arguments.id).catch(() => {});
       }
     }
@@ -428,11 +453,24 @@ export function pendingEvent(action: AiAction): CalendarEvent {
   };
 }
 
+// The event a proposed events_update would leave. A new start without a
+// new end keeps the event's length.
+export function movedEvent(action: AiAction, before: CalendarEvent): CalendarEvent {
+  const a = action.arguments;
+  const starts = str(a.starts_at) || before.starts_at;
+  let ends = str(a.ends_at);
+  if (!ends) {
+    const length = new Date(before.ends_at).getTime() - new Date(before.starts_at).getTime();
+    ends = new Date(new Date(starts).getTime() + length).toISOString();
+  }
+  return { ...before, id: `ai-${action.id}`, title: str(a.title) || before.title, starts_at: starts, ends_at: ends };
+}
+
 const CORE: Record<string, [string, string]> = {
   tasks_create: ["Add", "task"], tasks_update: ["Change", "task"], tasks_complete: ["Complete", "task"], tasks_reopen: ["Reopen", "task"],
   tasks_pause: ["Pause", "task"], tasks_resume: ["Resume", "task"], tasks_unschedule: ["Unschedule", "task"],
   events_create: ["Add", "event"], events_update: ["Change", "event"], events_delete: ["Delete", "event"],
-  notes_create: ["Add", "note"], notes_update: ["Edit", "note"], notes_move: ["Move", "note"], notes_archive: ["Archive", "note"],
+  notes_create: ["Add", "note"], notes_update: ["Edit", "note"], notes_append: ["Edit", "note"], notes_replace_section: ["Edit", "note"], notes_move: ["Move", "note"], notes_archive: ["Archive", "note"],
   notes_restore: ["Restore", "note"], notes_publish: ["Publish", "note"], notes_unpublish: ["Unpublish", "note"],
   projects_create: ["Add", "project"], projects_update: ["Change", "project"], projects_archive: ["Archive", "project"],
   routines_start: ["Start", "routine"], routines_advance: ["Advance", "routine"], routines_defer: ["Defer", "routine step"],

@@ -1472,7 +1472,7 @@
           ],
           "path": "/ai/runs",
           "scope": "full",
-          "description": "Asks the AI `prompt`, with optional `context` (`selection`, `page_id`, `screen`, `extension_id`, `task_ids`, `event_ids`, `page_ids`). With `conversation_id` it replies in that conversation, keeping its context and answering any `question`. Answers 409 while its last run is still running. Runs in the background and answers 202 with the run."
+          "description": "Asks the AI `prompt`, with optional `context` (`selection`, `page_id`, `screen`, `extension_id`, `task_ids`, `event_ids`, `page_ids`). With `conversation_id` it replies in that conversation with the `context` sent now, keeping the kind of run of its first message, and answers any `question`. Answers 409 while its last run is still running. Runs in the background and answers 202 with the run."
         },
         {
           "verbs": [
@@ -1489,6 +1489,14 @@
           "path": "/ai/runs/:id",
           "scope": "full",
           "description": "Deletes the conversation this run belongs to. Changes already applied stay."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/ai/runs/:id/cancel",
+          "scope": "full",
+          "description": "Stops a running run before its next request to the model, with status `cancelled`. Changes it already proposed or saved stay. A run that has ended is answered as it is."
         }
       ]
     },
@@ -1525,7 +1533,7 @@
           ],
           "path": "/ai/actions",
           "scope": "full",
-          "description": "The 100 latest changes MCP clients made for the signed-in user in this workspace, applied or undone, newest first. With `status=proposed`, the 100 latest changes the assistant proposed that are still waiting. Works with AI turned off."
+          "description": "The 100 latest changes MCP clients made for the signed-in user in this workspace, applied or undone, newest first. With `status=proposed`, the 100 latest changes the assistant proposed that are still waiting. With `status=undoable`, the changes the assistant made in the last 24 hours that can still be undone. Works with AI turned off."
         },
         {
           "verbs": [
@@ -1988,8 +1996,14 @@
     {
       "name": "notes_update",
       "scope": "write:notes",
-      "description": "Change a note's title, body, parent or tags.",
+      "description": "Change a note's title, body, parent or tags. A new body replaces the whole note.",
       "arguments": [
+        {
+          "name": "confirm",
+          "type": "boolean",
+          "required": false,
+          "description": "Needed over MCP in an end-to-end encrypted workspace, where the change has no undo"
+        },
         {
           "name": "id",
           "type": "string",
@@ -2019,6 +2033,56 @@
           "type": "array of string",
           "required": false,
           "description": "Tag names; replaces the record's tags"
+        }
+      ]
+    },
+    {
+      "name": "notes_append",
+      "scope": "write:notes",
+      "description": "Add Markdown to the end of a note, keeping what it holds.",
+      "arguments": [
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "description": "The record's id"
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "required": true,
+          "description": "Markdown"
+        }
+      ]
+    },
+    {
+      "name": "notes_replace_section",
+      "scope": "write:notes",
+      "description": "Replace the text under one heading of a note, up to the next heading of the same or a higher level. The heading line stays.",
+      "arguments": [
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "description": "The record's id"
+        },
+        {
+          "name": "heading",
+          "type": "string",
+          "required": true,
+          "description": "The heading's text, without the leading #"
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "required": true,
+          "description": "Markdown"
+        },
+        {
+          "name": "confirm",
+          "type": "boolean",
+          "required": false,
+          "description": "Needed over MCP in an end-to-end encrypted workspace, where the change has no undo"
         }
       ]
     },
@@ -2532,6 +2596,12 @@
           "type": "string",
           "required": true,
           "description": "The record's id"
+        },
+        {
+          "name": "confirm",
+          "type": "boolean",
+          "required": false,
+          "description": "Needed over MCP in an end-to-end encrypted workspace, where the change has no undo"
         }
       ]
     },

@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use super::{
     base_url, base_url_problem, decrypt, http_config, internal, key_hint, require_ai_enabled,
-    stream, text_param,
+    stream, stream_http_config, text_param,
 };
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
@@ -447,6 +447,19 @@ const SYSTEM: &str = "Reply with the single word OK.";
 const MAX_TOKENS: u32 = 16;
 const TIMEOUT: Duration = Duration::from_secs(120);
 const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
+/// A streamed reply can run to `agent::MAX_TOKENS`, so it fails when the
+/// provider sends nothing for this long, not after a fixed time.
+const STREAM_IDLE: Duration = Duration::from_secs(60);
+/// The time after which `runs::show` fails a run that is still going.
+const STREAM_LIMIT: Duration = Duration::from_secs(15 * 60);
+
+fn config_for(body: &Value) -> ureq::config::Config {
+    if body.get("stream") == Some(&Value::Bool(true)) {
+        stream_http_config(STREAM_IDLE, STREAM_LIMIT, OPEN_TIMEOUT)
+    } else {
+        http_config(TIMEOUT, OPEN_TIMEOUT)
+    }
+}
 
 /// The reply text, or an `Ai::ProviderError` message.
 fn ping(provider: &Stored) -> Result<String, String> {
@@ -501,10 +514,11 @@ pub(super) fn anthropic_messages_streamed(
     let name = provider.name();
     let model = provider.model();
     let url = format!("{}/v1/messages", provider.endpoint());
+    let config = config_for(body);
     let body = body.to_string();
     let mut attempt = 0;
     let reply = loop {
-        let agent = outbound::agent(&url, http_config(TIMEOUT, OPEN_TIMEOUT))?;
+        let agent = outbound::agent(&url, config.clone())?;
         let mut request = agent
             .post(&url)
             .header("Content-Type", "application/json")
@@ -583,8 +597,8 @@ pub(super) fn openai_chat_streamed(
     let name = provider.name();
     let model = provider.model();
     let url = format!("{}/chat/completions", provider.endpoint());
+    let agent = outbound::agent(&url, config_for(body))?;
     let body = body.to_string();
-    let agent = outbound::agent(&url, http_config(TIMEOUT, OPEN_TIMEOUT))?;
     let mut request = agent.post(&url).header("Content-Type", "application/json");
     if let Some(key) = provider.api_key.as_deref().filter(|k| !params::blank(k)) {
         request = request.header("Authorization", &format!("Bearer {key}"));

@@ -3,7 +3,10 @@ import { CalendarPlus, Check, ChevronLeft, ChevronRight } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import type { AiBlock, AiRun, CalendarEvent, Task } from "../types";
+import type { AiAction, AiBlock, AiRun, CalendarEvent, Task } from "../types";
+import { movedEvent, pendingEvent, pendingTask } from "../ai_session";
+import { marks } from "./ai_inline";
+import { Decide } from "../ui/proposal-row";
 import type { CaptureMessage } from "../capture";
 import { fmtDate, fmtDay, fmtMinutes, fmtSecondsShort, fmtTime, isoDate } from "../format";
 import { dayOf, instant } from "../zone";
@@ -52,6 +55,8 @@ function workWindow(store: Store, date: string, tz: string | undefined) {
 }
 
 const clock = (ms: number, format: string, tz: string | undefined) => fmtTime(new Date(ms).toISOString(), format, tz);
+
+type PendingRow = { kind: "ai"; at: number; title: string; action: AiAction };
 
 // Today's timeline beside the day's note, with arrows to other days. A
 // past day shows what happened; a later day shows what is planned and the
@@ -231,6 +236,22 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
     return { earlier: rows.filter(over), rest: rows.filter((r) => !over(r)) };
   });
   const gaps = () => timeline().rows.filter((r): r is Extract<Row, { kind: "gap" }> => r.kind === "gap" && r.minutes > 0);
+  // Events and timed tasks the AI proposes for today, dashed among the
+  // rows until accepted or skipped. They take no free time yet.
+  const pending = createMemo(() => store().ai.proposals.flatMap((action): PendingRow[] => {
+    const row = (title: string, iso: string | null | undefined) => {
+      const at = iso ? Date.parse(iso) : NaN;
+      return Number.isFinite(at) && dayOf(new Date(at), tz()) === today() ? [{ kind: "ai" as const, at, title, action }] : [];
+    };
+    if (action.tool === "events_create") return row(pendingEvent(action).title, pendingEvent(action).starts_at);
+    if (action.tool === "tasks_create") return row(pendingTask(action).title, pendingTask(action).scheduled_at);
+    if (action.tool === "events_update" && action.arguments.starts_at) {
+      const before = (day().events || []).find((e) => e.id === action.arguments.id);
+      return before ? row(movedEvent(action, before).title, movedEvent(action, before).starts_at) : [];
+    }
+    return [];
+  }));
+  const rest = () => [...split().rest, ...pending()].sort((a, b) => a.at - b.at);
 
   const skip = (id: string) => { setSkipped(new Set([...skipped(), id])); if (picked() === id) setPicked(null); };
   async function focus(id: string) {
@@ -253,11 +274,16 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
             <button type="button" class="tl-fold" aria-expanded={earlierOpen()} onClick={() => setEarlierOpen(!earlierOpen())}>{earlierLabel(split().earlier)}</button></li>
           <Show when={earlierOpen()}><For each={split().earlier}>{(row) => <PlainRow store={props.store} nav={props.nav} row={row} />}</For></Show>
         </Show>
-        <For each={split().rest} fallback={<Show when={!split().earlier.length}><li class="tl-empty">
+        <For each={rest()} fallback={<Show when={!split().earlier.length}><li class="tl-empty">
           <EmptyState title="Nothing planned today" action={<Button size="sm" onClick={() => props.nav.newTask({ due_on: store().today?.date })}>Add a task</Button>}>
             Write a plan in today's note, or add a task for today.
           </EmptyState>
-        </li></Show>}>{(row) => (
+        </li></Show>}>{(row) => row.kind === "ai" ? (
+          <li class="tl-row ai-pending" {...marks(row.action)}><time>{clock(row.at, tf(), tz())}</time><i />
+            <span class="tl-title">{row.title}</span>
+            <Decide store={props.store} action={row.action} icons />
+          </li>
+        ) : (
           <Switch fallback={<PlainRow store={props.store} nav={props.nav} row={row} />}>
             <Match when={row.kind === "now" && row}>{(r) => (
               <li class="tl-row now" data-row data-task-id={r().task.id}><time>{clock(r().at, tf(), tz())}</time><i />

@@ -43,6 +43,7 @@ function aiServer(servers: any[] = [], done: Record<string, unknown> = {}, provi
   const ai: { method: string; path: string; body: any }[] = [];
   const action = { id: "x1", tool: "tasks_update", summary: "Rename task “Buy milk”", arguments: { id: "t1", title: "Oat milk" }, status: "proposed", error: null, remote: false, server: null, undoable: false };
   const settings = { ai_enabled: false, ready: false, providers, servers, ai_instructions: "be brief", decision_format: "system_one", decision_base_url: null as string | null, decision_model: null as string | null, decision_key_set: false };
+  let cancelled = false;
   const fetch = async (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> => {
     const url = String(input);
     const path = new URL(url).pathname.replace(/^\/api\/v1/, "");
@@ -67,6 +68,8 @@ function aiServer(servers: any[] = [], done: Record<string, unknown> = {}, provi
     if (path === "/ai/providers/p1" && method === "PATCH") return json({ ...providers[0], ...body });
     if (path === "/ai/servers/s1/sign_in") return json({ url: "https://s/integrations/mcp/start?token=abc" });
     if (path === "/ai/runs") return json({ id: "r1", conversation_id: "r1", prompt: body.prompt, reply: null, status: "running", error: null, question: null, actions: [] }, 202);
+    if (path === "/ai/runs/r1/cancel") cancelled = true;
+    if (cancelled && path.startsWith("/ai/runs/r1")) return json({ id: "r1", conversation_id: "r1", prompt: "", reply: null, status: "cancelled", error: null, question: null, actions: [] });
     if (path === "/ai/runs/r1") return json({ id: "r1", conversation_id: "r1", prompt: "", reply: "Renamed it.", status: "done", error: null, question: null, actions: [action], ...done });
     if (path === "/ai/actions/x1/apply") return json({ ...action, status: "applied" });
     return json({ error: "not found" }, 404);
@@ -107,14 +110,15 @@ describe("AI", () => {
     fireEvent.keyDown(document, { key: "j", ctrlKey: true });
     await wait();
     const bar = document.querySelector<HTMLElement>(".ai-bar")!;
-    expect(bar.querySelector(".ai-context .with")!.textContent).toBe("With selected text, 1 task");
+    const chips = () => [...bar.querySelectorAll<HTMLButtonElement>(".ai-chips .chip")];
+    expect(chips().map((c) => [c.textContent, c.getAttribute("aria-pressed")])).toEqual([["Selection: “Buy milk”", "true"], ["1 task", "true"]]);
 
     const input = bar.querySelector("textarea")!;
     fireEvent.input(input, { target: { value: "rename this to oat milk" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await wait();
     expect(ai.at(-1)).toEqual({ method: "POST", path: "/ai/runs", body: { prompt: "rename this to oat milk", context: { screen: "tasks", selection: "Buy milk", task_ids: ["t1"] } } });
-    expect(bar.querySelector(".ai-busy")).not.toBeNull();
+    expect(bar.querySelector(".ai-stop")).not.toBeNull();
     await wait(400);
     expect(ai.at(-1)!.path).toBe("/ai/runs/r1");
     expect(bar.querySelector(".ai-reply")!.textContent!.trim()).toBe("Renamed it.");
@@ -123,6 +127,39 @@ describe("AI", () => {
     // The bar lists the change again a frame after the card stops showing it as waiting.
     await vi.waitFor(() => expect(bar.querySelector(".ai-item .state")?.textContent).toBe("Changed"));
     expect(ai.at(-1)!.path).toBe("/ai/actions/x1/apply");
+
+    // A reply carries the screen's context too, less the parts switched off.
+    fireEvent.click(chips()[1]);
+    expect(chips()[1].getAttribute("aria-pressed")).toBe("false");
+    fireEvent.input(input, { target: { value: "and the brand" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await wait();
+    expect(ai.filter((r) => r.path === "/ai/runs").at(-1)!.body).toEqual({ prompt: "and the brand", conversation_id: "r1", context: { screen: "tasks", selection: "Buy milk" } });
+    expect(chips()[1].getAttribute("aria-pressed")).toBe("true");
+    store.stop();
+  });
+
+  it("stops a running answer", async () => {
+    location.hash = "#/tasks/list";
+    const { ai, fetch, server } = aiServer();
+    server.me.user.ai_enabled = true;
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch });
+    render(() => <App store={store} />);
+    await store.refresh();
+    store.setAiEnabled(true);
+    await wait();
+    fireEvent.keyDown(document, { key: "j", ctrlKey: true });
+    await wait();
+    const bar = document.querySelector<HTMLElement>(".ai-bar")!;
+    const input = bar.querySelector("textarea")!;
+    fireEvent.input(input, { target: { value: "rename milk" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await wait();
+    fireEvent.click(bar.querySelector<HTMLButtonElement>(".ai-stop")!);
+    await wait(400);
+    expect(ai.some((r) => r.method === "POST" && r.path === "/ai/runs/r1/cancel")).toBe(true);
+    expect(bar.querySelector(".ai-stop")).toBeNull();
+    expect(bar.querySelector(".ai-reply")).toBeNull();
     store.stop();
   });
 
@@ -184,7 +221,7 @@ describe("AI", () => {
     expect([...bar.querySelectorAll(".ai-question button")].map((b) => b.textContent)).toEqual(["People", "Tasks", "Other"]);
     fireEvent.click([...bar.querySelectorAll(".ai-question button")].find((b) => b.textContent === "People")!);
     await wait();
-    expect(ai.filter((r) => r.path === "/ai/runs").at(-1)!.body).toEqual({ prompt: "People", conversation_id: "r1" });
+    expect(ai.filter((r) => r.path === "/ai/runs").at(-1)!.body).toEqual({ prompt: "People", conversation_id: "r1", context: { screen: "ext", extension_id: "people" } });
     store.stop();
   });
 

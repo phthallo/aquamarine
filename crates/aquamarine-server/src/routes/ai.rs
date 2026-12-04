@@ -124,6 +124,25 @@ fn http_config(timeout: Duration, open_timeout: Duration) -> ureq::config::Confi
         .build()
 }
 
+/// `http_config` for a streamed answer: it fails when nothing arrives for
+/// `idle`, or once the whole call passes `limit`.
+fn stream_http_config(
+    idle: Duration,
+    limit: Duration,
+    open_timeout: Duration,
+) -> ureq::config::Config {
+    ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .max_redirects_will_error(false)
+        .proxy(None)
+        .user_agent("Aquamarine")
+        .timeout_connect(Some(open_timeout))
+        .timeout_per_read(Some(idle))
+        .timeout_global(Some(limit))
+        .build()
+}
+
 /// The status and body of an answer from a user's endpoint, or `None` for
 /// a transport error or timeout. The error itself is dropped unlogged: it
 /// can quote the request.

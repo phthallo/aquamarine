@@ -8,7 +8,7 @@ import type { Nav } from "./shell";
 import type { Thread } from "../ai_session";
 import { groupLabel, hasContent, pastOfAll } from "../ai_session";
 import { useStore } from "../solid";
-import { Answer, collectContext, describe, QueuedList } from "./ai_bar";
+import { Answer, collectContext, ContextChips, describe, QueuedList, useContextParts, withoutParts } from "./ai_bar";
 import { BulkStatus, ProposalBar } from "./ai_inline";
 import { attrIs, contextAt, type Pointed } from "../point_context";
 
@@ -113,7 +113,9 @@ export function ThreadBody(props: { store: Store; nav: Navigate; route: () => st
           <Show when={run().status === "failed" && run().error}><p class="ai-error" role="alert">{run().error}</p></Show>
         </div>
       )}</Show>
-      <Show when={busy()}><p class="ai-busy" role="status">Working…</p></Show>
+      <Show when={busy()}>
+        <p class="ai-busy" role="status">Working… <Button variant="ghost" size="sm" class="ai-stop" onClick={() => props.store.ai.cancel(props.thread.id)}>Stop</Button></p>
+      </Show>
       <QueuedList store={props.store} thread={props.thread} />
       <Show when={(store(), props.thread.error)}>{(error) => <p class="ai-error" role="alert">{error()}</p>}</Show>
     </>
@@ -494,7 +496,12 @@ export function CommandAi(props: Common & { open: boolean; onOpen: () => void; o
   let input: HTMLTextAreaElement | undefined;
   props.register?.(() => input?.focus());
 
-  const send = (text: string) => props.store.ai.ask(text, context());
+  const parts = useContextParts();
+  const send = async (text: string) => {
+    const sent = await props.store.ai.ask(text, withoutParts(context(), parts.off()));
+    if (sent) parts.reset();
+    return sent;
+  };
   const last = () => ai().runs.at(-1);
 
   // Focus goes back where it was when the box closes, or to the notice
@@ -537,7 +544,7 @@ export function CommandAi(props: Common & { open: boolean; onOpen: () => void; o
             </div>
           </Show>
           <div class="ai-context">
-            <span class="with">{describe(context()) ? `With ${describe(context())}` : ""}</span>
+            <ContextChips store={props.store} context={context()} off={parts.off()} toggle={parts.toggle} />
             <Show when={ai().runs.length && !ai().busy}><button type="button" class="link ai-link" data-tone="quiet" onClick={() => { props.store.ai.restart(); input?.focus(); }}>New conversation</button></Show>
           </div>
         </section>

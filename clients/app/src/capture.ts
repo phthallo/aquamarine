@@ -1,4 +1,5 @@
 import { isLocal, type Store } from "./store";
+import { isoDate } from "./format";
 import type { AiBlock, AiRun } from "./types";
 import { aiNote, entryAnchor, journalEntry, withAddition, withJournalEntry, withoutJournalEntry } from "./journal";
 import { note } from "./notify";
@@ -42,6 +43,16 @@ export interface CaptureMessage {
 
 let count = 0;
 
+// A message that was one task and nothing else, which leaves the journal:
+// a second line, or a second change, may say how the day went.
+function onlyATask(text: string, run: AiRun) {
+  return !text.trim().includes("\n") && run.actions.length === 1 && run.actions[0].tool === "tasks_create";
+}
+
+// A conversation holds at most this many messages before the next starts a
+// new one; the server refuses the 31st.
+const RUNS_PER_CONVERSATION = 25;
+
 // The capture chat: the user writes about their day. Each message goes into
 // today's daily note word for word, on this device, so it works with
 // encrypted notes and offline. With the AI on, it then reads the message
@@ -51,6 +62,9 @@ export class CaptureChat {
   messages: CaptureMessage[] = [];
   private live = new Map<string, CaptureMessage>();
   private conversation: string | undefined;
+  // The day the conversation started and the messages sent in it.
+  private conversationDay: string | null = null;
+  private conversationRuns = 0;
 
   // The tasks the end-of-day sweep found and the day it looked through.
   found: SweepFound[] = [];
@@ -96,6 +110,7 @@ export class CaptureChat {
     this.messages = [];
     this.live.clear();
     this.conversation = undefined;
+    this.conversationDay = null;
     this.found = [];
     this.foundDay = null;
     this.sweeping = null;
@@ -229,9 +244,16 @@ export class CaptureChat {
     if (store.stale(generation)) return;
     const page = from && store.serverId(from.pageId);
     const journal = page && !isLocal(page) ? { journal_page_id: page, ...(from.anchor && { journal_anchor: from.anchor }) } : {};
+    const day = isoDate(message.sent);
+    if (day !== this.conversationDay || this.conversationRuns >= RUNS_PER_CONVERSATION) {
+      this.conversation = undefined;
+      this.conversationDay = day;
+      this.conversationRuns = 0;
+    }
     try {
       let run = await store.api.aiRun(text, { capture: true, screen: "capture", timezone: store.pref("timezone") || Intl.DateTimeFormat().resolvedOptions().timeZone, ...journal }, this.conversation);
       this.conversation = run.conversation_id;
+      this.conversationRuns++;
       for (;;) {
         if (store.stale(generation)) return;
         this.put(message, run);
@@ -311,9 +333,8 @@ export class CaptureChat {
     if (store.stale(generation) || run.status !== "done") return this.update(message);
 
     const addition = run.blocks?.find((b): b is JournalBlock => b.type === "journal");
-    const onlyTasks = run.actions.length > 0 && run.actions.every((a) => a.tool === "tasks_create");
     const request = !!run.blocks?.some((b) => b.type === "not_journal");
-    if ((onlyTasks || request) && !addition) {
+    if ((onlyATask(message.text, run) || request) && !addition) {
       const held = !!message.written;
       await this.unjournal(message.id);
       // An entry edited in the note stays there, so there's nothing to keep.

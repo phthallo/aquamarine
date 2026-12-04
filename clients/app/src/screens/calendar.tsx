@@ -4,7 +4,7 @@ import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { AiAction, Autoplan, AutoplanPlacement, Calendar, CalendarDay, CalendarEvent, Parsed, Task } from "../types";
-import { pendingEvent } from "../ai_session";
+import { movedEvent, pendingEvent } from "../ai_session";
 import { Decide, ProposalBar, marks } from "./ai_inline";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
@@ -189,13 +189,23 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
 
   // Events the AI proposes, drawn dashed where they would go. Compared by
   // id, so other store changes keep the blocks.
+  // A proposed move is drawn at its new time too, and the event it moves or
+  // deletes is struck through where it is now.
   const proposed = createMemo(
-    () => store().ai.proposals.filter((a) => a.tool === "events_create"),
+    () => store().ai.proposals.filter((a) => a.tool === "events_create" || a.tool === "events_update" || a.tool === "events_delete"),
     [],
     { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) }
   );
+  const struck = (eventId: string) => proposed().some((a) =>
+    a.arguments.id === eventId && (a.tool === "events_delete" || (a.tool === "events_update" && !!(a.arguments.starts_at || a.arguments.ends_at))));
+  const eventById = (id: unknown) => data()?.days.flatMap((d) => d.events).find((e) => e.id === id);
   const proposedOn = (ymd: string) => proposed()
-    .map((action) => ({ action, event: pendingEvent(action) }))
+    .flatMap((action) => {
+      if (action.tool === "events_create") return [{ action, event: pendingEvent(action) }];
+      const moved = action.tool === "events_update" && (action.arguments.starts_at || action.arguments.ends_at);
+      const before = moved ? eventById(action.arguments.id) : undefined;
+      return before ? [{ action, event: movedEvent(action, before) }] : [];
+    })
     .filter(({ event }) => { const at = parseTime(event.starts_at); return !!at && dayIn(at, zone()) === ymd; });
   const timed = (day: CalendarDay): Timed<Item>[] => {
     const out: Timed<Item>[] = [];
@@ -503,7 +513,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
             <For each={dates()}>{(date) => (
               <div class="allday">
                 <For each={dayOf(date)?.events.filter((e) => e.all_day)}>{(event) => (
-                  <button type="button" class={`block event${tagClass(event.tags, store().tagColors)}`} data-tag-menu={menuTag(event.tags, store().tagColors)} title={event.title} onClick={() => open({ kind: "event", event })}>{event.title}</button>
+                  <button type="button" class={`block event${tagClass(event.tags, store().tagColors)}${struck(event.id) ? " ai-struck" : ""}`} data-tag-menu={menuTag(event.tags, store().tagColors)} title={event.title} onClick={() => open({ kind: "event", event })}>{event.title}</button>
                 )}</For>
                 <For each={proposedOn(date).filter((p) => p.event.all_day)}>{(p) => (
                   <div class="block proposed ai-pending" title={`Proposed: ${p.event.title}`} {...marks(p.action)}>
@@ -571,7 +581,8 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
                     type="button"
                     class={(block.item.kind === "event" ? "block event" : `block${block.item.task.status === "done" ? " done" : ""}`)
                       + tagClass(blockTags(block.item), store().tagColors)
-                      + (isShort(block, hourHeight()) ? " short" : "")}
+                      + (isShort(block, hourHeight()) ? " short" : "")
+                      + (block.item.kind === "event" && struck(block.item.event.id) ? " ai-struck" : "")}
                     data-tag-menu={menuTag(blockTags(block.item), store().tagColors)}
                     style={style(block)}
                     title={`${block.item.kind === "event" ? block.item.event.title : block.item.task.title}, ${timeOf(block.start)}`}
