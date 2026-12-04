@@ -672,6 +672,21 @@ describe("outbox", () => {
     expect(store.error).toBe("Title is too long");
   });
 
+  it("keeps the text of a refused note edit as a conflict copy before putting the note back", async () => {
+    const server = fakeServer();
+    const fetch = (url, init = {}) => init.method === "PATCH" && new URL(url).pathname.endsWith("/pages/p1")
+      ? Promise.resolve(new Response(JSON.stringify({ error: "Body is too long" }), { status: 422 }))
+      : server.fetch(url, init);
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    await store.loadPage("p1");
+    await store.updatePage("p1", { body: "mine" });
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(store.pages.get("p1").body).toBe("# Hello\n\nSee [[Other]]");
+    expect(server.state.pages.map((p) => [p.title, p.body])).toEqual([["Home", undefined], ["Home (conflict copy)", "mine"]]);
+  });
+
   it("keeps a write queued when the server answers with a rate limit", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();

@@ -1011,6 +1011,12 @@ export class Store extends EventTarget {
         }
         this.dispatchEvent(new CustomEvent(refusal.data?.locked ? "refused-locked" : "refused", { detail: refusal.message }));
         this.dequeue(entry);
+        // The typed text outlives the revert as a new note. A copy refused in
+        // turn (one too large for the server, say) is dropped like any create.
+        if (entry.kind === "page.update" && entry.attrs.body != null && !refusal.data?.locked) {
+          const title = entry.attrs.title ?? this.pages.get(entry.id)?.title ?? "";
+          this.createPage(`${title}${CONFLICT_COPY}`, entry.attrs.body);
+        }
         await this.revert(entry, generation);
         continue;
       }
