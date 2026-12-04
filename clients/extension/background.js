@@ -62,13 +62,11 @@ async function scheduleSync() {
   await sync();
 }
 
-// Pulls the change feed, keeps the cursor, and shows the inbox count on the badge.
+// Keeps today's plan and shows the inbox count on the badge.
 async function sync() {
-  const { cursor } = await AquamarineApi.settings();
   try {
-    const feed = await AquamarineApi.changes(cursor);
     const today = await AquamarineApi.today();
-    await AquamarineApi.save({ cursor: feed.cursor, today, syncedAt: Date.now(), error: null });
+    await AquamarineApi.save({ today, syncedAt: Date.now(), error: null });
     await setBadge(today.inbox_count ? String(today.inbox_count) : "", "#e66c27");
   } catch (e) {
     await AquamarineApi.save({ error: e.message });

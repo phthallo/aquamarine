@@ -485,7 +485,18 @@ fn unpublish(env: &Env) -> Outcome {
     let path = format!("/pages/{id}/publication");
     let resp = ws.delete_with(&path, json!({ "confirm_takedown": true }))?;
     env.expect(&resp, "publication_unpublish")?;
-    resp.same("/live", json!(false))
+    resp.same("/live", json!(false))?;
+    let kept: String = env.scalar(
+        sqlx::query_scalar(
+            "SELECT title || body || link_targets::text || cardinality(linked_page_ids) \
+             FROM publications WHERE page_id = $1",
+        )
+        .bind(Uuid::parse_str(&id).map_err(|e| e.to_string())?),
+    )?;
+    if kept != "{}0" {
+        return Err(format!("the unpublished snapshot is still stored: {kept}"));
+    }
+    Ok(())
 }
 
 fn host() -> String {

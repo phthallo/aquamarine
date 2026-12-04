@@ -321,7 +321,72 @@ async fn issue_device_token(
     visitor: &Visitor,
 ) -> Result<Response, ApiError> {
     let name = device_name(params).unwrap_or_else(|| "Device".into());
-    device_token(conn, identity, &name, visitor).await
+    let limits = match requested_scopes(params)? {
+        Some(scopes) => Some(Limits {
+            account: bound_account(conn, identity, params).await?,
+            scopes,
+        }),
+        None => None,
+    };
+    device_token(conn, identity, &name, limits.as_ref(), visitor).await
+}
+
+/// What a device token asked for with `scopes` may do: those scopes, in one
+/// workspace.
+struct Limits {
+    scopes: Vec<String>,
+    account: Uuid,
+}
+
+/// The `scopes` parameter, when given: a non-empty list of known scopes.
+fn requested_scopes(params: &Params) -> Result<Option<Vec<String>>, ApiError> {
+    let Some(value) = params.get("scopes") else {
+        return Ok(None);
+    };
+    let scopes = super::settings_devices::scope_list(value);
+    if scopes.is_empty()
+        || !scopes
+            .iter()
+            .all(|s| auth::ALL_SCOPES.contains(&s.as_str()))
+    {
+        return Err(params::invalid(&[format!(
+            "Scopes must be from {}",
+            auth::ALL_SCOPES.join(", ")
+        )]));
+    }
+    Ok(Some(scopes))
+}
+
+/// The workspace `account_id` names, which must be one of the person's,
+/// else their oldest.
+async fn bound_account(
+    conn: &mut PgConnection,
+    identity: Uuid,
+    params: &Params,
+) -> Result<Uuid, ApiError> {
+    let requested = match params.get("account_id").filter(|v| params::present(v)) {
+        Some(value) => {
+            Some(Uuid::parse_str(&params::to_s(value)).map_err(|_| ApiError::not_found())?)
+        }
+        None => None,
+    };
+    let account: Option<Uuid> = sqlx::query_scalar(
+        "SELECT a.id FROM accounts a JOIN memberships m ON m.account_id = a.id \
+         JOIN users u ON u.id = m.user_id \
+         WHERE u.identity_id = $1 AND ($2::uuid IS NULL OR a.id = $2) \
+         ORDER BY a.created_at LIMIT 1",
+    )
+    .bind(identity)
+    .bind(requested)
+    .fetch_optional(&mut *conn)
+    .await?;
+    match (account, requested) {
+        (Some(account), _) => Ok(account),
+        (None, Some(_)) => Err(ApiError::not_found()),
+        (None, None) => Err(params::invalid(&[
+            "Create a workspace before signing in here".to_string(),
+        ])),
+    }
 }
 
 /// A new device session named `name`, answered as its token.
@@ -329,19 +394,23 @@ async fn device_token(
     conn: &mut PgConnection,
     identity: Uuid,
     name: &str,
+    limits: Option<&Limits>,
     visitor: &Visitor,
 ) -> Result<Response, ApiError> {
     let token = token::secure_token(36)?;
     let now = time::now();
     sqlx::query(
-        "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, created_at, updated_at) \
-         VALUES ($1, $2, 'device', $3, $4, $5, $6, $6)",
+        "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, scopes, \
+         account_id, created_at, updated_at) \
+         VALUES ($1, $2, 'device', $3, $4, $5, $6, $7, $8, $8)",
     )
     .bind(identity)
     .bind(auth::token_digest(&token))
     .bind(name)
     .bind(&visitor.user_agent)
     .bind(visitor.ip.map(|ip| ip.to_string()))
+    .bind(limits.map(|l| &l.scopes))
+    .bind(limits.map(|l| l.account))
     .bind(now)
     .execute(&mut *conn)
     .await?;
@@ -508,7 +577,7 @@ async fn github_web_token(
             let name = name
                 .filter(|n| !params::blank(n))
                 .unwrap_or_else(|| "Device".into());
-            device_token(&mut tx, identity, &name, &visitor).await?
+            device_token(&mut tx, identity, &name, None, &visitor).await?
         }
     };
     tx.commit().await?;

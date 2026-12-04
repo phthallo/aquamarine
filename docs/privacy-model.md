@@ -98,7 +98,9 @@ None of these are sealed. The server reads them.
 | PublishedSlug, PublishingDomain | `slug`, `host` | plaintext | Slugs are held 30 days after takedown (`app/models/publication.rb:8`). |
 
 A published page is public by design. Unpublishing removes the snapshot from
-`publications`; copies in backups and the write-ahead log are not covered
+`publications`, and the daily clean-up removes it once the page expires.
+Archiving the note keeps it, so restoring the note puts the page back. Copies
+in backups and the write-ahead log are not covered
 (see 5).
 
 ## 2. Keys

@@ -180,7 +180,7 @@ fn earlier(a: Option<NaiveDateTime>, b: Option<NaiveDateTime>) -> Option<NaiveDa
 }
 
 /// `Array(params[:scopes]).map(&:to_s)`.
-fn scope_list(value: &Value) -> Vec<String> {
+pub(crate) fn scope_list(value: &Value) -> Vec<String> {
     match value {
         Value::Null => Vec::new(),
         Value::Array(items) => items
