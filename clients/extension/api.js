@@ -31,7 +31,7 @@ const AquamarineApi = {
     if (response.status === 401) throw new Error("unauthorized");
     if (response.status === 204) return null;
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || `http_${response.status}`);
+    if (!response.ok) throw Object.assign(new Error(data.error || `http_${response.status}`), { status: response.status });
     return data;
   },
 
@@ -65,8 +65,50 @@ const AquamarineApi = {
   me() { return this.request("GET", "/me"); },
   updatePreferences(preferences) { return this.request("PATCH", "/me", { preferences }); },
   today() { return this.request("GET", "/today"); },
-  capture(text, source = "extension") { return this.request("POST", "/captures", { text, source }); },
-  createTask(attrs) { return this.request("POST", "/tasks", attrs); },
+  capture(text, source = "extension") { return this.send("/captures", { text, source }); },
+  createTask(attrs) { return this.send("/tasks", attrs); },
+
+  // A capture made while the server is unreachable or failing waits in
+  // `outbox` and answers null. `flush` sends the waiting ones, oldest first.
+  // Only the background worker flushes, so one entry is never sent twice at
+  // once. The client id makes a resend of a capture the server already took
+  // answer the first one instead of making it again.
+  async send(path, attrs) {
+    const body = { ...attrs, id: crypto.randomUUID() };
+    try {
+      return await this.request("POST", path, body);
+    } catch (e) {
+      if (!this.later(e)) throw e;
+      const { server, account } = await this.settings();
+      const { outbox = [] } = await ext.storage.local.get([ "outbox" ]);
+      await ext.storage.local.set({ outbox: [ ...outbox, { server, account, path, body } ] });
+      return null;
+    }
+  },
+  later(e) { return e.message === "unreachable" || e.status >= 500 || e.status === 429; },
+  async waiting() {
+    const { outbox = [] } = await ext.storage.local.get([ "outbox" ]);
+    return outbox.length;
+  },
+  // Sends only the entries made for the server and workspace now chosen, so
+  // they never go to another one; the rest wait until it is chosen again.
+  // Stops at the first entry that cannot be sent yet. An entry the server
+  // refuses is dropped, as sending it again would fail the same way.
+  async flush() {
+    const { server, account } = await this.settings();
+    for (;;) {
+      const { outbox = [] } = await ext.storage.local.get([ "outbox" ]);
+      const entry = outbox.find((e) => e.server === server && e.account === account);
+      if (!entry) return;
+      try {
+        await this.request("POST", entry.path, entry.body);
+      } catch (e) {
+        if (this.later(e) || [ "unauthorized", "not_connected" ].includes(e.message)) throw e;
+      }
+      const { outbox: now = [] } = await ext.storage.local.get([ "outbox" ]);
+      await ext.storage.local.set({ outbox: now.filter((e) => e.body.id !== entry.body.id) });
+    }
+  },
   complete(id) { return this.request("POST", `/tasks/${id}/complete`); },
   reopen(id) { return this.request("POST", `/tasks/${id}/reopen`); },
 

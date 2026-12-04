@@ -4,7 +4,7 @@
 
 The browser extension (`clients/extension`, Manifest V3, Chrome and Firefox) sends text and pages from the browser to the workspace inbox. There are four ways in: the popup's text box ("Add"), the popup's "Save this page", the right-click item "Send to Aquamarine", and the shortcut Alt+Shift+A. The popup also lists today's tasks and lets the user tick them off.
 
-The extension is a separate small client. It is not the desktop app and does not use the app's local store, outbox or sync ([records and sync](../foundations/records-and-sync.md)): every action is one request to the server, made at once. If the request fails, nothing is queued and the capture is lost. Connecting the extension to a server is covered in [extension sign-in and options](extension-sign-in-and-options.md).
+The extension is a separate small client. It is not the desktop app and does not use the app's local store, outbox or sync ([records and sync](../foundations/records-and-sync.md)): every action is one request to the server, made at once. A capture or saved page made while the server is unreachable waits in the extension's storage and is sent with the next background refresh; other failures are not kept. Connecting the extension to a server is covered in [extension sign-in and options](extension-sign-in-and-options.md).
 
 The toolbar badge shows the number of inbox tasks in blue, or nothing when the inbox is empty. It is refreshed in the background every few minutes (see Interactions with other systems).
 
@@ -94,7 +94,7 @@ The popup shows the last list it stored at once, then replaces it with fresh dat
 | Navigate away | A page navigation does not affect the popup, which closes on its own when focus leaves it. The menu item and shortcut read the tab when they are used. | A page navigation while a menu or shortcut request runs does not change what was sent. |
 | Switch workspace | Changing the workspace in the options affects the next capture only. | A request in flight goes to the workspace it started with. |
 | Window hidden or closed | The popup closes. | The request in flight is not cancelled by closing the popup. Closing the whole browser may drop it. Not confirmed. |
-| Server unreachable | Nothing is sent. | "Add": status "Can't reach the server", text kept. Menu and shortcut: red "!" badge. Nothing is queued. |
+| Server unreachable or failing (5xx, 429) | The capture waits in the extension. | "Add" and "Save this page": status "The server is not answering. Saved here; it sends when the server is back.", and the box is cleared; then the popup's refresh fails and the status names how many captures wait. Menu and shortcut: grey "+1" badge. Ticking a task off is not kept: the checkbox goes back. |
 | Signed out | The popup shows "Connect to Aquamarine". | A request already sent may fail with the token message below. |
 | Key unavailable | Cannot happen. The extension holds no encryption key and never reads or writes encrypted content. | Cannot happen. Captures go to the inbox as plain tasks. See Encryption. |
 | Changed elsewhere | Cannot happen. A capture creates a new task and edits nothing. Ticking a task completes the version the server has. | Same. |
@@ -111,7 +111,7 @@ Other status messages: "Not connected" (no server or token stored), and for any 
 
 **Encryption.** The extension cannot read or write encrypted content. Tasks are not part of an encrypted collection, so captures are unaffected. A token with keys is a separate kind and is not used here.
 
-**Offline and sync.** None. There is no local store and no outbox; a failed capture is lost. The badge count comes from the server and is only as fresh as the last background refresh.
+**Offline and sync.** Captures and saved pages made while the server is unreachable or failing wait in `chrome.storage` and go out oldest first on the next background refresh (the alarm, a capture, or opening the popup once the server answers). Each waits for the server and workspace it was made for: after the user changes either in the options, it stays until they are chosen again, and is never sent elsewhere. A waiting capture the server then refuses (a 4xx other than 401 and 429) is dropped. Each capture carries an id made in the extension, so one the server got before its answer was lost is not made twice when it is sent again. Ticking tasks off is not kept. The badge count comes from the server and is only as fresh as the last background refresh.
 
 **Other devices and members.** A captured task appears in the app on every device within 30 seconds. All members of the workspace see it; it has no owner other than the workspace.
 
@@ -142,14 +142,13 @@ Other status messages: "Not connected" (no server or token stored), and for any 
 - **Double press.** Pressing "Add" twice quickly sends the text twice and makes two tasks.
 - **Text with several lines.** One "Add" can make up to several tasks, and the status says how many.
 - **"Open Aquamarine" link.** It points to the workspace's `/today` address on the server. The server has no route for that path, so the link probably gives a "not found" page. Not confirmed. See Open questions.
-- **Offline browser.** Both the popup and the badge show errors; nothing is saved.
+- **Offline browser.** Captures wait in the extension; the popup's today list and the badge show errors until the server answers.
 
 ## Open questions and verification
 
 - **Looks like a bug: "Open Aquamarine" link.** `clients/extension/popup.js` builds `<server>/<workspace id>/today`. `config/routes.rb` has `/:account_id/app`, which carries the app's route in its hash (`/<id>/app#/today`), but no `/:account_id/today`. P2: open the link on a real server.
 - **Looks like a bug: stale badge after a popup capture.** Only the menu item and shortcut schedule a refresh after 1.5 seconds.
 - **Looks like a bug: no reason for a failed background capture.** Only a red "!" shows.
-- **Product call: queue captures made offline.** Today they are dropped. The app queues them.
 - **Product call: on a 401 the extension keeps the token.** The app forgets it and returns to sign-in.
 - **Not confirmed:** private windows, a popup closed during a request, Firefox popup sizing, and ticking a task of an archived project.
 - **The change feed's `more` flag is ignored** in the background refresh ([records and sync](../foundations/records-and-sync.md#the-change-feed)). The stored cursor has no visible effect in the extension.
