@@ -96,7 +96,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 | 86 | The docs pages and the OAuth page name "Settings, Devices", which no longer exists | low | fix | still present |
 | 87 | "Tasks from the journal" on the Assistant tab is editable by a member, whose save is refused | low | fix | still present |
 | 88 | Edit mode accepts only letters in a callout type and shows footnotes as text | low | fix | fixed |
-| 89 | The drawn graph has no screen-reader text list | low | fix | still present |
+| 89 | The drawn graph has no screen-reader text list | low | fix | fixed |
 | 90 | Auto-extend can add 15 minutes twice from two devices | low | fix | still present |
 
 ## 1. Switching workspace discards queued writes
@@ -794,7 +794,7 @@ Each is low and not confirmed.
 
 ## 89. The drawn graph has no screen-reader text list
 
-- **Status:** still present on main 0bae97d3. `clients/app/src/screens/link_graph_widget.tsx` labels each node and moves focus with the arrow keys, but lists the connections as text only in the narrow form.
+- **Status:** fixed on branch fix/known-issues-2. `clients/app/src/screens/link_graph_widget.tsx` `GraphText` lists the drawn nodes as links by side and step, hidden until one of them has focus.
 - **Where the user meets it:** a screen-reader user opens the note's link graph in the wide widget or the dialog.
 - **What happens:** nodes are announced one at a time, with no plain list of what links to what.
 - **Raised by:** [links and backlinks](notes/links-and-backlinks.md#open-questions-and-verification).

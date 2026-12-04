@@ -121,8 +121,8 @@ update.
   (`src/link_graph.ts`, `src/screens/link_graph_widget.tsx`). It also
   opens as a sheet or dialog from the note menu and the palette. A tile too
   narrow to draw it shows link lists instead. Drawn nodes are
-  keyboard-focusable and labelled, but the drawn graph has no screen-reader
-  text list. The graph is built on the device, so it works in encrypted
+  keyboard-focusable and labelled, and a visually hidden text list of the
+  same nodes follows them. The graph is built on the device, so it works in encrypted
   workspaces. The whole-workspace graph (phase 5) is not built and not
   planned.
 - End-to-end encryption (`docs/privacy-model.md`): notes, calendar events
@@ -326,8 +326,7 @@ Out of scope (reason):
 - `docs/rewrite/solid-port.md`: every item is ticked. The tick for sending
   unsent writes holds for the sign-in gate's sign-out buttons, and a 401
   keeps the outbox on the device (`ed60b93b`).
-- Open items from the 2026-12-04 audit: the drawn graph has no
-  screen-reader text list; auto-extend runs from the client store, so
+- Open item from the 2026-12-04 audit: auto-extend runs from the client store, so
   two devices on the same session can each add 15 minutes.
 - AI residuals (not rechecked since 2026-11-07): replies are not streamed
   (the bar polls until the run ends), a proposed create has no id yet so

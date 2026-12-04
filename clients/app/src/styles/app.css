@@ -264,6 +264,12 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .link-graph-canvas a.gnode:is(.task, .event, .record, .more, .daily) { border-color: var(--line-strong); }
 .link-graph-canvas a.gnode:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .link-graph-canvas .gicon { display: flex; pointer-events: none; }
+.link-graph-text:not(:focus-within) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.link-graph-text:focus-within { position: absolute; inset: 0; z-index: 1; overflow: auto; padding: 8px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); font-size: var(--text-sm); }
+.link-graph-text h4 { margin: 8px 0 4px; color: var(--ink-3); font-size: var(--text-xs); font-weight: 500; }
+.link-graph-text h4:first-child { margin-top: 0; }
+.link-graph-text ul { margin: 0; padding: 0; list-style: none; }
+.link-graph-text a { color: var(--ink-2); }
 .link-graph-canvas .glabel { position: absolute; line-height: 14px; white-space: nowrap; overflow: hidden; color: var(--ink-2); }
 .link-graph-canvas a.gnode.centre .glabel { color: var(--ink); font-weight: 600; }
 .link-graph-canvas a.gnode.missing .glabel { color: var(--ink-3); }

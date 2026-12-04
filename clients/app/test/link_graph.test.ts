@@ -179,6 +179,20 @@ describe("Links widget", () => {
     expect(view.getByLabelText("Gear, linked from this note")).toBeTruthy();
   });
 
+  it("lists the drawn nodes as text links by side and step, kept in step with the graph", async () => {
+    const { view, nav } = mount(600, 500);
+    const canvas = await view.findByRole("group", { name: "Link graph of Trip: 2 out · 0 in" });
+    const text = () => [...canvas.querySelectorAll(".link-graph-text :is(h4, a)")].map((el) => el.textContent);
+    expect(text()).toEqual(["This note", "Trip", "Linked from this note", "Packing", "Visa, not created yet"]);
+    fireEvent.click(view.getByRole("button", { name: "2 steps" }));
+    expect(text()).toEqual(["This note", "Trip", "Linked from this note", "Packing", "Visa, not created yet", "Linked from this note, 2 steps", "Gear"]);
+    const link = view.getByRole("link", { name: "Gear" });
+    link.focus();
+    expect(document.activeElement).toBe(link);
+    fireEvent.click(link);
+    expect(nav.page).toHaveBeenCalledWith("gear");
+  });
+
   it("keeps the focused node through a store change and leaves a folded list when another note opens", async () => {
     sizedTo(600, 500);
     const fans = Array.from({ length: 50 }, (_, i) => ({ id: `f${i}`, title: `Fan ${i}`, body: "[[Hub]]" }));
