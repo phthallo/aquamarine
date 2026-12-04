@@ -140,7 +140,7 @@ Capture applies the same rules to each line ([unscheduled tasks](inbox.md)). The
 - **A project keyword in capitals** matches; a tag keeps the capitals typed.
 - **Two dates** in one title: the later rule in the table wins.
 - **Several clock times:** the last one read wins.
-- **Time zone of the clock time.** The server builds the time in the workspace time zone; the editor shows it on this device's clock. Not confirmed.
+- **Time zone of the clock time.** The server builds the time in the workspace time zone; the editor shows it on the workspace's clock too.
 - **A line that is only fragments** keeps its text as the title.
 
 ## Open questions and verification

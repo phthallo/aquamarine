@@ -15,6 +15,7 @@ import { IconButton } from "~/ui/icon-button";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
 import { coreRef } from "../links";
 import { openRecord } from "./open_reference";
+import { fromInput, toInput } from "../zone";
 
 export const PRIORITIES = [["0", "No priority"], ["1", "Low priority"], ["2", "Medium priority"], ["3", "High priority"]];
 export const REPEATS =[["", "Does not repeat"], ["daily", "Every day"], ["weekdays", "Every weekday"], ["weekly", "Every week"], ["monthly", "Every month"]];
@@ -66,6 +67,9 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   const [title, setTitle] = createSignal(task.title || "");
   const [notes, setNotes] = createSignal(task.notes || "");
   const [dueOn, setDueOn] = createSignal(task.due_on || "");
+  // On the workspace's clock, as the task views show it.
+  const zone = props.store.timezone;
+  const toLocalInput = (iso: string | null | undefined) => (iso ? toInput(new Date(iso), zone) : "");
   const [scheduled, setScheduled] = createSignal(toLocalInput(task.scheduled_at));
   const [duration, setDuration] = createSignal(task.duration_minutes ? String(task.duration_minutes) : "");
   const [priority, setPriority] = createSignal(String(task.priority ?? 0));
@@ -159,7 +163,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       title: p && p.raw === raw ? p.title : raw,
       notes: notes(),
       due_on: dueOn() || null,
-      scheduled_at: scheduled() ? new Date(scheduled()).toISOString() : null,
+      scheduled_at: scheduled() ? fromInput(scheduled(), zone).toISOString() : null,
       duration_minutes: duration() ? Number(duration()) : null,
       priority: Number(priority()),
       project_id: projectId() || null,
@@ -499,13 +503,4 @@ const PRIORITY_NAMES = ["No priority", "Low", "Medium", "High"];
 export function grow(el: HTMLTextAreaElement) {
   el.style.height = "auto";
   el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
-}
-
-// A datetime-local value in the device's clock, or blank.
-function toLocalInput(iso: string | null | undefined): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const two = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}`;
 }

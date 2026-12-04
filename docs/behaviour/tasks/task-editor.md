@@ -168,7 +168,7 @@ After any of these the user is back on the screen they were on, with the task as
 
 ## Edge cases
 
-- **Scheduled time and time zone.** The Scheduled picker uses this device's clock, while views show clock times in the workspace time zone. If they differ, the same task can show different times in the picker and on a card.
+- **Scheduled time and time zone.** The Scheduled picker reads and writes the workspace time zone, as views do, so a card and the picker show the same time on a device set to another zone. With no workspace time zone set, both use the device's clock.
 - **A task with a scheduled time cannot be left unscheduled.** Setting Scheduled makes the task planned; clearing it makes it unscheduled.
 - **Duration** must be 1 to 1440 minutes on the server. The picker only offers valid lengths.
 - **Priority** values outside none, low, medium and high are not possible from this dialog.
@@ -178,8 +178,7 @@ After any of these the user is back on the screen they were on, with the task as
 
 ## Open questions and verification
 
-- **Looks like a bug (low): Scheduled uses the device's time zone** while views use the workspace's (`toLocalInput` in `clients/app/src/screens/task_editor.tsx`).
 - **Switching workspace with the dialog open** is not confirmed.
-- Kept tests: `clients/app/test/task_editor.test.tsx` "makes the page picked with New only when the task saves"; "edits an existing task with its subtasks"; "fills fields from the parsed title and saves the cleaned title with the placement". `clients/app/test/store.test.js` "creates, edits and deletes tasks, keeping subtasks out of the list". Contract cases `tasks/create`, `tasks/update` and `tasks/change-feed`. No kept test covers Ctrl+Enter, the blank-title case, "Unschedule" or the "Focus" button.
+- Kept tests: `clients/app/test/task_editor.test.tsx` "makes the page picked with New only when the task saves"; "edits an existing task with its subtasks"; "shows and saves Scheduled on the workspace's clock, not the device's"; "fills fields from the parsed title and saves the cleaned title with the placement". `clients/app/test/store.test.js` "creates, edits and deletes tasks, keeping subtasks out of the list". Contract cases `tasks/create`, `tasks/update` and `tasks/change-feed`. No kept test covers Ctrl+Enter, the blank-title case, "Unschedule" or the "Focus" button.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

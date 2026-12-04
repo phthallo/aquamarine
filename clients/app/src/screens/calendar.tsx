@@ -29,7 +29,7 @@ import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMe
 import { atMost, useTileSize } from "~/ui/responsive";
 import { fmtFullDate, fmtRange, fmtTime, fmtWeekday, parseTime } from "../format";
 import { HOUR_HEIGHT, addDays, blockStyle, isShort, lanes, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, type Timed } from "../calendar";
-import { dayOf as dayIn, instant, showCalendarZone, validTimezone, wallClock } from "../zone";
+import { dayOf as dayIn, fromInput, instant, showCalendarZone, toInput, validTimezone } from "../zone";
 import { TimezonePicker } from "./timezone_picker";
 
 type Mode = "day" | "three" | "week";
@@ -911,20 +911,6 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   );
 }
 
-// A datetime-local value on the wall clock in `tz`, or blank.
-function toInput(d: Date | null | undefined, tz: string): string {
-  if (!d || Number.isNaN(d.getTime())) return "";
-  const two = (n: number) => String(n).padStart(2, "0");
-  const w = wallClock(d, tz);
-  return `${w.year}-${two(w.month)}-${two(w.day)}T${two(w.hour)}:${two(w.minute)}`;
-}
-
-// The instant a datetime-local value means on the wall clock in `tz`.
-function fromInput(value: string, tz: string): Date {
-  const [day, time = ""] = value.split("T");
-  const [hour, minute] = time.split(":").map(Number);
-  return day && !Number.isNaN(hour) && !Number.isNaN(minute) ? instant(day, hour, minute, tz) : new Date(NaN);
-}
 
 export function calendarScreen(store: Store, nav: Nav): Screen {
   return mountScreen(() => <CalendarView store={store} nav={nav} />, "page wide calendar-page");
