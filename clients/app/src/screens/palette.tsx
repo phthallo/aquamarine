@@ -35,9 +35,8 @@ export function Glyph(props: { of: string | Icon }) {
 
 export const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
-// Cmd+K on a Mac, where Option+K types a character; Alt+K elsewhere, which
-// leaves Ctrl+K to the editor's link shortcut. AltGr arrives as Ctrl+Alt on
-// Windows, so a Ctrl in the chord rules it out.
+// Cmd+K on a Mac, where Option+K types a character; Alt+K elsewhere. AltGr
+// arrives as Ctrl+Alt on Windows, so a Ctrl in the chord rules it out.
 export function isPaletteKey(e: KeyboardEvent) {
   const k = e.key.toLowerCase() === "k" || e.code === "KeyK";
   if (!k || e.shiftKey) return false;

@@ -123,6 +123,27 @@ describe("command palette", () => {
     await waitFor(() => expect(document.querySelector(".publish-panel")?.textContent).toContain("Not published"));
   });
 
+  it("opens from inside the page editor on a Mac, where Cmd+Shift+K inserts a link", async () => {
+    await boot({ pages: [{ id: "p1", title: "Home", body: "Hello", icon: null, updated_at: "2026-11-01T10:00:00Z" }] });
+    await openPage("p1");
+    // The editor is lazy-loaded.
+    await waitFor(() => expect(document.querySelector(".rich-host .ProseMirror")).not.toBeNull(), { timeout: 5000 });
+    const editor = document.querySelector<HTMLElement>(".rich-host .ProseMirror")!;
+    // jsdom does no layout; the Link form is placed at the selection.
+    Range.prototype.getClientRects ??= () => [new DOMRect(10, 10, 1, 16)] as unknown as DOMRectList;
+    Range.prototype.getBoundingClientRect ??= () => new DOMRect(10, 10, 1, 16);
+    setPlatform("MacIntel");
+
+    fireEvent.keyDown(editor, { key: "K", metaKey: true, shiftKey: true });
+    await wait();
+    expect(document.querySelector(".link-form")).not.toBeNull();
+    expect(palette()).toBeNull();
+
+    fireEvent.keyDown(editor, { key: "k", metaKey: true });
+    await wait();
+    expect(palette()).not.toBeNull();
+  });
+
   it("asks before archiving a published page and archives once confirmed", async () => {
     const { store } = await boot({
       pages: [{ id: "p1", title: "Home", body: "Hi", icon: null, updated_at: "2026-11-01T10:00:00Z", publication: { path: "/p/home", live: true, stale: false, published_at: "2026-11-02T10:00:00Z" } }]

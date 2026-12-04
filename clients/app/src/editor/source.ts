@@ -99,7 +99,7 @@ const formatKeymap: KeyBinding[] = [
   bind("Mod-i", (t, a, b) => toggleInline(t, a, b, "italic")),
   bind("Mod-Shift-x", (t, a, b) => toggleInline(t, a, b, "strike")),
   bind("Mod-`", (t, a, b) => toggleInline(t, a, b, "code")),
-  bind("Mod-k", insertLink),
+  bind("Mod-Shift-k", insertLink),
   bind("Mod-Alt-0", (t, a, b) => setHeading(t, a, b, 0)),
   bind("Mod-Alt-1", (t, a, b) => setHeading(t, a, b, 1)),
   bind("Mod-Alt-2", (t, a, b) => setHeading(t, a, b, 2)),

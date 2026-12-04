@@ -91,7 +91,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 | 81 | A server with no sign-in method shows an email step that cannot work | low | fix | fixed |
 | 82 | A sign-in code that was never valid is reported as expired | low | fix | fixed |
 | 83 | The "belongs to another workspace" folder check compares paths only | low | fix | fixed |
-| 84 | On macOS the palette shortcut never opens the palette from the page editor | low | fix | still present |
+| 84 | On macOS the palette shortcut never opens the palette from the page editor | low | fix | fixed |
 | 85 | The failed-token limit counts only `aqm_` tokens | low | fix | still present |
 | 86 | The docs pages and the OAuth page name "Settings, Devices", which no longer exists | low | fix | fixed |
 | 87 | "Tasks from the journal" on the Assistant tab is editable by a member, whose save is refused | low | fix | fixed |
@@ -757,7 +757,7 @@ Each is low and not confirmed.
 
 ## 84. On macOS the palette shortcut never opens the palette from the page editor
 
-- **Status:** still present on main 0bae97d3. `clients/app/src/screens/palette.tsx` `isPaletteKey` uses Cmd+K on macOS and Alt+K elsewhere; `clients/app/src/editor/source.ts` binds `Mod-k` to insert a link, and `shell.tsx` returns on `defaultPrevented`. bb2bac0f removed Ctrl/Cmd+P and Ctrl/Cmd+Shift+F, so those no longer open the palette either: on macOS the editor has no keyboard route to the palette.
+- **Status:** fixed on branch `feat/triage-decide-client` (owner decision 2026-12-05). The editor's link command moved to Mod+Shift+K on every platform (`clients/app/src/editor/rich.ts` `handleKeyDown`, `clients/app/src/editor/source.ts` `formatKeymap`), so Cmd+K reaches the shell and opens the palette from the editor. Before: `isPaletteKey` used Cmd+K on macOS and Alt+K elsewhere; `source.ts` bound `Mod-k` to insert a link, and `shell.tsx` returns on `defaultPrevented`. bb2bac0f removed Ctrl/Cmd+P and Ctrl/Cmd+Shift+F, so those no longer open the palette either: on macOS the editor has no keyboard route to the palette.
 - **Where the user meets it:** pressing Cmd+K while typing in a note on macOS.
 - **What happens:** the editor inserts a link. The palette's only chord on macOS is Cmd+K, so it cannot be opened from the editor by keyboard (Ctrl/Cmd+P and Ctrl/Cmd+Shift+F still work).
 - **Cause:** `clients/app/src/screens/palette.tsx:44` uses Cmd+K on macOS; the editor binds `Mod-k` (`clients/app/src/editor/source.ts:28`) and the shell returns early on `defaultPrevented` (`clients/app/src/screens/shell.tsx:200`).

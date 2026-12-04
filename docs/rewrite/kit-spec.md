@@ -527,8 +527,8 @@ The first table is screens and views; the second is the rest of `src`.
 | `site.ts:147-170` dropdown list | ArrowUp/Down, Home, End, Enter, Space, Escape, Tab, typeahead | listbox navigation |
 | `editor/rich.ts:159-172` `KEYS` | Mod-b, Mod-i, Mod-Shift-x, Mod-\`, Mod-Alt-0..3, Mod-Shift-7/8/9, Mod-Shift-. | formatting |
 | `editor/rich.ts:298-312` | Mod-z, Mod-y, Mod-Shift-z, Backspace, Enter, Shift-Enter, Tab, Shift-Tab, `baseKeymap` | history, lists |
-| `editor/rich.ts:335-343` `handleKeyDown` | `onKey` passthrough, Mod-k | link dialog |
-| `editor/source.ts:23-37` `formatKeymap` | same 12 as rich, plus Mod-k | formatting as text edits |
+| `editor/rich.ts:335-343` `handleKeyDown` | `onKey` passthrough, Mod-Shift-k | link dialog |
+| `editor/source.ts:23-37` `formatKeymap` | same 12 as rich, plus Mod-Shift-k | formatting as text edits |
 | `editor/source.ts:45-47` | `onKey` passthrough, `defaultKeymap`, `historyKeymap`, `indentWithTab` | |
 | `extensions/frame.js:178` `enhanceMenus` | Escape | close More menu |
 | `extensions/frame.js:256-270` `combo` | ArrowUp/Down, Enter, Escape | picker suggestions |
