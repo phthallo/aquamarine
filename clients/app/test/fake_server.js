@@ -403,7 +403,7 @@ export function fakeServer(options = {}) {
       if (!runId) {
         state.run = {
           id: "run1", status: "running", target_finish_at: body.finish_by || null,
-          steps: (routine.steps || []).map((s, i) => ({ id: `s${i + 1}`, name: s.name, predicted_seconds: s.predicted_seconds || 60, outcome: null, started_at: i === 0 ? new Date().toISOString() : null })),
+          steps: (routine.steps || []).map((s, i) => ({ id: `s${i + 1}`, name: s.name, optional: !!s.optional, predicted_seconds: s.predicted_seconds || 60, outcome: null, started_at: i === 0 ? new Date().toISOString() : null })),
           current_step_run_id: "s1"
         };
         return json(state.run, 201);
