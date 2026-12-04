@@ -141,6 +141,22 @@ describe("app", () => {
     store.stop();
   });
 
+  it("saves a preset picked on the Look step without the accent, which that step does not take", async () => {
+    const server = fakeServer({ onboarded: false });
+    server.state.onboardingStep = "look";
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
+    const { container } = render(() => <App store={store} />);
+    await store.refresh();
+    await wait();
+    container.querySelector<HTMLButtonElement>('[role=group][aria-label="Colours"] button')!.click();
+    await wait();
+    const look = server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").at(-1)!.body;
+    expect(look.step).toBe("look");
+    expect(look.preferences).toHaveProperty("theme");
+    expect(look.preferences).not.toHaveProperty("accent");
+    store.stop();
+  });
+
   it("shows an onboarding load failure with Try again instead of loading forever", async () => {
     const server = fakeServer({ onboarded: false });
     let failing = true;
