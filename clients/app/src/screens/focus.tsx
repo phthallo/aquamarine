@@ -368,7 +368,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string }
                         <DropdownMenuSeparator />
                         <DropdownMenuItem onSelect={openSubtaskInput}>Add subtask<DropdownMenuShortcut>{MOD}S</DropdownMenuShortcut></DropdownMenuItem>
                         <DropdownMenuItem onSelect={editTask}>Edit task<DropdownMenuShortcut>Enter</DropdownMenuShortcut></DropdownMenuItem>
-                        <DropdownMenuItem onSelect={moveToInbox}>Move to inbox</DropdownMenuItem>
+                        <DropdownMenuItem onSelect={moveToInbox}>Remove time</DropdownMenuItem>
                       </Show>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem onSelect={() => finish()}>Stop session</DropdownMenuItem>

@@ -2,7 +2,7 @@
 
 ## Summary
 
-Search finds notes, tasks, projects and routines by text. It is the Search screen, opened from the palette: the "Search" command, or the "Search everything for “<text>”" row that the palette shows under what the user has typed. The user types, results group by kind, and a click opens one. Pressing Enter in the box opens the first result. A "Filter" menu narrows the results by type, tag, change date, task status and archived state. The Ask button, or Enter when nothing matches, asks the notes a question, which is described in [ask](ask.md).
+Search finds notes, tasks, projects and routines by text. It is the Search screen, opened from the palette: the "Search" command, or the "Search everything for “<text>”" row that the palette shows under what the user has typed. The user types, results group by kind, and a click opens one. Pressing Enter in the box opens the first result. A "Filter" menu narrows the results by type, tag, change date, task status and archived state. The Ask button, shown only when the workspace has answers turned on and a key saved, asks the notes a question, which is described in [ask](ask.md).
 
 ## The simple case
 
@@ -40,8 +40,9 @@ Typing or changing a filter starts a search 250 ms after the last change. Each n
 - **What matches.** The server matches note titles and bodies, task titles and notes, project names and routine names, ignoring case, as a substring. It returns at most 20 notes and 20 tasks, newest change first for notes. Projects and routines have no limit. Folders and sections are not results. Archived items are left out unless the "Archived" filter is on, which also leaves out tasks.
 - **Encrypted workspaces.** The server cannot read sealed note bodies and matches their titles only. This device searches the notes it has opened and adds those it finds to the results.
 - **Headings.** Results show under "Notes", "Tasks", "Projects" and "Routines", each with a count. When nothing matches, the screen says "Nothing matches “<query>”".
-- **Enter.** It opens the first result: the first note, else the first task, else the first project (its task list), else the first routine. If Enter is pressed while results are still loading, it acts when they arrive. With no results it asks the notes instead, but not while the device is offline.
-- **Ask.** The Ask button always asks ([ask](ask.md)). An answer shows above the results, which stay visible.
+- **Enter.** It opens the first result: the first note, else the first task, else the first project (its task list), else the first routine. If Enter is pressed while results are still loading, it acts when they arrive. With no results it does nothing.
+- **Project dots.** A project result shows a dot in the project's colour.
+- **Ask.** The Ask button asks ([ask](ask.md)). It shows only when the workspace has answers turned on and a key saved, read from `/settings/ask` and read again when the device is back online. An answer shows above the results, which stay visible.
 - **Dragging.** A note, project or routine row can be dragged out of the results, for example onto the page tree ([move a page](../notes/move-a-page.md)).
 
 ### Finishing
@@ -114,6 +115,6 @@ A result opens as any navigation does: a plain click waits out the double-click 
 ## Open questions and verification
 
 - Not confirmed: whether a result for a deleted record can still show, and the screen's behaviour on a slow network beyond the 250 ms pause.
-- Kept tests: `clients/app/test/search.test.tsx` "opens the first result on Enter, also when Enter comes before the results" and "asks on Enter when nothing matches, and keeps the results under an answer from the Ask button". `clients/app/test/search_filters.test.ts` (the filters and "archived keeps archived notes"). `clients/app/test/palette.test.tsx` "finds pages by scattered letters and hands the query to the full search". `clients/app/test/store.test.js` "opens the daily note, a cached page and search from this device while the server is down". Server, `crates/aquamarine-contract/tests/cases/workspace.rs`: `workspace/search-show`, `workspace/search-filters` (includes `archived=1`) and `workspace/search-trims-to-scopes`.
+- Kept tests: `clients/app/test/search.test.tsx` "opens the first result on Enter, also when Enter comes before the results"; "does nothing on Enter when nothing matches, and hides Ask without a key"; "keeps the results under an answer from the Ask button". `clients/app/test/search_filters.test.ts` (the filters and "archived keeps archived notes"). `clients/app/test/palette.test.tsx` "finds pages by scattered letters and hands the query to the full search". `clients/app/test/store.test.js` "opens the daily note, a cached page and search from this device while the server is down". Server, `crates/aquamarine-contract/tests/cases/workspace.rs`: `workspace/search-show`, `workspace/search-filters` (includes `archived=1`) and `workspace/search-trims-to-scopes`.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

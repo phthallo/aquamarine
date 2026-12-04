@@ -2,7 +2,7 @@
 
 ## Summary
 
-Ask answers a question from the user's notes. On the Search screen the user types a question and presses the Ask button, or Enter when the text has no results; the server picks the notes whose text matches the question, sends their text to Anthropic with the workspace's own key, and the answer appears with the notes it came from. Ask is off by default and set up in [ask key](../settings/ask-key.md). It is separate from the AI bar ([ai bar](../ai/ai-bar.md)).
+Ask answers a question from the user's notes. On the Search screen the user types a question and presses the Ask button; the server picks the notes whose text matches the question, sends their text to Anthropic with the workspace's own key, and the answer appears with the notes it came from. Ask is off by default and set up in [ask key](../settings/ask-key.md). It is separate from the AI bar ([ai bar](../ai/ai-bar.md)).
 
 ## The simple case
 
@@ -13,7 +13,7 @@ The owner has turned Ask on and saved a key. The user types "what did we decide 
 ```mermaid
 stateDiagram-v2
     [*] --> Box
-    Box --> Asking: Ask button, or Enter with no results
+    Box --> Asking: Ask button
     Asking --> Answer: server answers
     Asking --> NotSetUp: server refuses with 403
     Asking --> Failed: error, nothing matched, or unreachable
@@ -23,7 +23,7 @@ stateDiagram-v2
 
 ### Starting
 
-Pressing the Ask button with text asks. The button is disabled when the box is empty, while a question is in flight and while the device is offline, where its tooltip reads "Asking needs the server". Pressing Enter asks only when the text has no results; otherwise Enter opens the first result ([search](search.md)). If Enter is pressed while results are loading, it acts when they arrive. Offline, Enter with no results asks nothing.
+The Ask button shows only when the workspace has answers turned on and a key saved. The screen reads this from `/settings/ask` and reads it again when the device is back online. Pressing the button with text asks. The button is disabled when the box is empty, while a question is in flight and while the device is offline, where its tooltip reads "Asking needs the server". Enter never asks: it opens the first result, or does nothing when there are none ([search](search.md)).
 
 ### Ending at once
 
@@ -43,14 +43,14 @@ The answer shows as formatted text above the search results, which stay visible 
 
 When nothing in the notes matched, the server answers 422 "Nothing in your notes matched." and the screen shows that message in place of an answer. The server's note list is not shown.
 
-When the workspace has not turned Ask on or has no key, the server answers 403 and the screen says "Answers in search need a key. Add one under Settings, Models and tools." with a link; the Ask button is hidden from then on, until the screen is rebuilt. A person can ask at most 20 questions a minute; past that the server answers 429 and the screen shows "Too many questions. Try again in a minute." Other failures show the server's message in place of the answer: "The model key was rejected. Check it in Settings > Models and tools.", "The model declined to answer that.", "Could not reach the model. Try again in a moment." or "The model returned an error (<status>)." The server retries a failed call to the model twice before giving up. The question and answer are not kept; leaving the screen loses them.
+When the workspace has not turned Ask on or has no key, the server answers 403 and the screen says "Answers in search need a key. Add one under Settings, Models and tools." with a link; the Ask button is hidden from then on, until the screen is rebuilt. This happens only when the setting changed after the screen read it, because the button is otherwise not shown. A person can ask at most 20 questions a minute; past that the server answers 429 and the screen shows "Too many questions. Try again in a minute." Other failures show the server's message in place of the answer: "The model key was rejected. Check it in Settings > Models and tools.", "The model declined to answer that.", "Could not reach the model. Try again in a moment." or "The model returned an error (<status>)." The server retries a failed call to the model twice before giving up. The question and answer are not kept; leaving the screen loses them.
 
 ## Modifiers
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
 | Ask on, key saved | Asks. | No effect. |
-| Ask off or no key | "Answers in search need a key..." message. | No effect. |
+| Ask off or no key | No Ask button. | No effect. |
 | Token with `read:notes` | May ask. Without it, refused. | No effect. |
 | Encrypted workspace | Sealed notes add nothing. | No effect. |
 | Narrow window | Same. | No effect. |
@@ -109,6 +109,6 @@ When the workspace has not turned Ask on or has no key, the server answers 403 a
 ## Open questions and verification
 
 - Not confirmed: what a sealed note contributes to the notes the server picks.
-- Kept tests: `clients/app/test/search.test.tsx` "asks on Enter when nothing matches, and keeps the results under an answer from the Ask button". Server, `crates/aquamarine-contract/tests/cases/ai.rs`: `ai/ask-refusals` (including the 403 "ask not set up" and the 422 when nothing matches). The settings rows are owned by [ask key](../settings/ask-key.md).
+- Kept tests: `clients/app/test/search.test.tsx` "does nothing on Enter when nothing matches, and hides Ask without a key"; "keeps the results under an answer from the Ask button". Server, `crates/aquamarine-contract/tests/cases/ai.rs`: `ai/ask-refusals` (including the 403 "ask not set up" and the 422 when nothing matches). The settings rows are owned by [ask key](../settings/ask-key.md).
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

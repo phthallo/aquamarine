@@ -233,6 +233,10 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 img { max-width: 100%; }
 button { font: inherit; color: inherit; }
 input, select, textarea { font: inherit; }
+/* iOS zooms the page when a field under 16px takes focus. Titles are larger already. */
+@media (max-width: 767.98px) {
+  :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), select, textarea):not(.title-input, .sheet .field.title input) { font-size: 16px !important; }
+}
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius); }
 ::placeholder { color: var(--ink-3); }
 small, .muted { color: var(--ink-2); }
@@ -247,6 +251,8 @@ kbd {
   border-radius: var(--radius-sm);
   background: var(--surface);
 }
+/* Key hints mean nothing without a keyboard; a note's own kbd text stays. */
+@media (hover: none) { kbd:not(.prose kbd), .kbd { display: none; } }
 code, pre { font-family: var(--font-mono); font-size: var(--text-sm); }
 pre { background: var(--surface); padding: 12px; border-radius: var(--radius); overflow: auto; }
 hr { border: 0; border-top: 1px solid var(--line); margin: calc(var(--space) * 2) 0; }

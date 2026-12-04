@@ -8,11 +8,12 @@ import type { SearchResults } from "../src/types";
 
 const none: SearchResults = { query: "", pages: [], tasks: [], projects: [], routines: [] };
 
-async function open(results: Partial<SearchResults>) {
+async function open(results: Partial<SearchResults>, keySet = true) {
   const server = fakeServer({});
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
   vi.spyOn(store, "search").mockImplementation(async (query) => ({ ...none, query, ...results }));
+  vi.spyOn(store.api, "askSettings").mockResolvedValue({ ai_enabled: keySet, ai_model: "", key_set: keySet, key_hint: null });
   const ask = vi.spyOn(store.api, "ask").mockResolvedValue({ answer: "Thursday.", sources: [] });
   const nav = { page: vi.fn(), task: vi.fn(), go: vi.fn(), open: vi.fn() };
   const screen = searchScreen(store, nav as unknown as Nav);
@@ -36,13 +37,23 @@ describe("search", () => {
     screen.dispose!();
   });
 
-  it("asks on Enter when nothing matches, and keeps the results under an answer from the Ask button", async () => {
+  it("does nothing on Enter when nothing matches, and hides Ask without a key", async () => {
     const empty = await open({});
     empty.type("when is the review?");
+    await vi.waitFor(() => expect(empty.screen.el.querySelector("button[type=submit]")).not.toBeNull());
     empty.enter();
-    await vi.waitFor(() => expect(empty.ask).toHaveBeenCalledWith("when is the review?"));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(empty.ask).not.toHaveBeenCalled();
     expect(empty.nav.page).not.toHaveBeenCalled();
     empty.screen.dispose!();
+
+    const noKey = await open({}, false);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(noKey.screen.el.querySelector("button[type=submit]")).toBeNull();
+    noKey.screen.dispose!();
+  });
+
+  it("keeps the results under an answer from the Ask button", async () => {
 
     const page = { id: "p1", title: "Review notes", updated_at: "2026-11-01T10:00:00Z" };
     const { screen, type } = await open({ pages: [page] as SearchResults["pages"] });

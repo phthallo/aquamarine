@@ -93,7 +93,7 @@ describe("task editor", () => {
     const pages = () => first.store.pages.size;
     const before = pages();
     type(q(first.dialog, "#task-title"), "Read the lease");
-    button(first.dialog, "Page").click();
+    button(first.dialog, "Note").click();
     button(first.dialog, "New").click();
     button(first.dialog, "Close").click();
     await discard();
@@ -104,7 +104,7 @@ describe("task editor", () => {
     await wait(0);
     const dialog = document.querySelector<HTMLElement>(".task-editor")!;
     type(q(dialog, "#task-title"), "Read the lease");
-    button(dialog, "Page").click();
+    button(dialog, "Note").click();
     button(dialog, "New").click();
     submit(dialog);
     expect(await closed).toBe(true);

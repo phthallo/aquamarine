@@ -17,12 +17,13 @@ const tasks = [
   { id: "t3", title: "Late", status: "planned", due_on: "2026-11-01", tags: [] }
 ];
 
-async function mount(options: Record<string, unknown> = { tasks }, view = "cards") {
+const signedIn = () => memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+
+async function mount(options: Record<string, unknown> = { tasks }, view = "cards", storage = signedIn(), server = fakeServer(options)) {
   localStorage.setItem("today:view", view);
-  const server = fakeServer(options);
-  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+  const store = new Store(storage, { fetch: server.fetch });
   await store.refresh();
-  const nav = { openTab: vi.fn(), go: vi.fn(), open: vi.fn() };
+  const nav = { openTab: vi.fn(), go: vi.fn(), open: vi.fn(), task: vi.fn() };
   const screen = todayScreen(store, nav as unknown as Nav);
   document.body.append(screen.el);
   await wait();
@@ -162,6 +163,48 @@ describe("today timeline", () => {
     screen.el.querySelector<HTMLButtonElement>(".tl-fold")!.click();
     await vi.waitFor(() => expect(screen.el.querySelector(".tl-row.done")?.textContent).toContain("Send invoice"));
     screen.dispose!();
+  });
+
+  it("opens a free-time task on tap, starts it with Do now, and keeps Later today and its undo across a reload", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 3, 10, 0));
+    const options = {
+      preferences: { work_start: "09:00", work_end: "17:00" },
+      tasks: [
+        { id: "t1", title: "Send invoice", status: "planned", due_on: "2026-11-03", duration_minutes: 30, tags: [] },
+        { id: "t2", title: "Tidy desk", status: "planned", duration_minutes: 15, tags: [] }
+      ]
+    };
+    const storage = signedIn();
+    const server = fakeServer(options);
+    const nowTitle = (el: Element) => el.querySelector(".tl-now-title")?.textContent;
+    const undoLine = (el: Element) => el.querySelector(".tray-undo");
+
+    let { screen, nav, store } = await mount(options, "timeline", storage, server);
+    screen.el.querySelector<HTMLButtonElement>(".tl-gap .tl-pick")!.click();
+    expect(nav.task).toHaveBeenCalledWith("t2");
+    expect(nowTitle(screen.el)).toBe("Send invoice");
+
+    button(screen.el, "Do now").click();
+    await vi.waitFor(() => expect(nowTitle(screen.el)).toBe("Tidy desk"));
+    button(screen.el, "Later today").click();
+    await vi.waitFor(() => expect(nowTitle(screen.el)).toBe("Send invoice"));
+    expect(undoLine(screen.el)?.textContent).toContain("Moved “Tidy desk” to later today");
+    screen.dispose!();
+    store.stop();
+
+    ({ screen, store } = await mount(options, "timeline", storage, server));
+    expect(undoLine(screen.el)?.textContent).toContain("Tidy desk");
+    button(undoLine(screen.el)!, "Undo").click();
+    await vi.waitFor(() => expect(undoLine(screen.el)).toBeNull());
+    screen.dispose!();
+    store.stop();
+
+    ({ screen, store } = await mount(options, "timeline", storage, server));
+    expect(undoLine(screen.el)).toBeNull();
+    expect([...screen.el.querySelectorAll(".tl-gap .tl-pick span")].map((s) => s.textContent)).toEqual(["Tidy desk"]);
+    screen.dispose!();
+    store.stop();
   });
 
   it("lists tasks that fit no free time and puts one on the timeline from its menu", async () => {

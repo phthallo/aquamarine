@@ -62,7 +62,7 @@ Older routes still open the screen that replaced them: `inbox` opens Lists filte
 
 In the web app the route shows in the address bar after `#/`, so a route can be bookmarked and the browser's Back and Forward move between routes in the current tab. The desktop app has no address bar.
 
-**Keys by build.** The desktop app binds Ctrl/Cmd+1 to 4 for Today, Calendar, Lists and Notes, Ctrl/Cmd+N for the capture chat, Ctrl/Cmd+T, W and Tab for tabs, and Ctrl/Cmd+R for a sync. A browser keeps those keys, so the web app binds Alt+1 to 4 and Alt+N instead, and `?` opens the list of shortcuts in both builds. Tab and sync keys have no web binding. The palette opens with Alt+K (Cmd+K on macOS) in both ([actions and input](actions-and-input.md#starting)).
+**Keys by build.** The desktop app binds Ctrl/Cmd+1 to 4 for Today, Calendar, Lists and Notes, Ctrl/Cmd+N for capture (Today's tray docked under the page), Ctrl/Cmd+T, W and Tab for tabs, and Ctrl/Cmd+R for a sync. A browser keeps those keys, so the web app binds Alt+1 to 4 and Alt+N instead, and `?` opens the list of shortcuts in both builds. Tab and sync keys have no web binding. The palette opens with Alt+K (Cmd+K on macOS) in both ([actions and input](actions-and-input.md#starting)).
 
 ### Ending at once
 

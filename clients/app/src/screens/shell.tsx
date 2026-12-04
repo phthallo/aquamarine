@@ -6,7 +6,7 @@ import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Page, Project, Routine, Task } from "../types";
 import { AiBar } from "./ai_bar";
-import { CaptureChat } from "./capture_chat";
+import { DayTray } from "./today_tray";
 import { AnchoredAi, CommandAi, InPlaceAi } from "./ai_layouts";
 import { ProposalBar } from "./ai_inline";
 import { effectiveAiLayout, savedAiLayout } from "../ai_layout";
@@ -31,7 +31,7 @@ import { currentRoute } from "../merged_routes";
 import { projectEditor } from "./projects";
 import { tagRoute } from "./tag";
 import { TagMenu } from "./tag_menu";
-import { captureDialog, taskSheet } from "./tasks";
+import { taskSheet } from "./tasks";
 import { taskEditor } from "./task_editor";
 import { viewsScreen } from "./views";
 import { NewWorkspaceDialog } from "./gate";
@@ -130,7 +130,15 @@ export function Shell(props: { store: Store }) {
   // The docked bar and the command box open and close; the other layouts
   // are always there and only take focus.
   const [aiOpen, setAiOpen] = createSignal(false);
+  // Today's tray docked under the current page. Where the page already
+  // shows the tray, its write box takes focus instead.
   const [chatOpen, setChatOpen] = createSignal(false);
+  function openTray() {
+    const box = ws.main.querySelector<HTMLTextAreaElement>(".today-tray textarea");
+    if (box) box.focus();
+    else setChatOpen(true);
+  }
+  const toggleTray = () => (chatOpen() ? setChatOpen(false) : openTray());
   const narrowQuery = window.matchMedia?.(NARROW);
   const [narrow, setNarrow] = createSignal(!!narrowQuery?.matches);
   const onNarrow = () => setNarrow(!!narrowQuery?.matches);
@@ -189,7 +197,7 @@ export function Shell(props: { store: Store }) {
       else nav.go("page/new");
     },
     daily: () => attempt(async () => nav.page((await s.dailyPage()).id)),
-    capture: () => captureDialog(s),
+    capture: () => openTray(),
     openTab: (path, extra) => ws.openTab(path, extra),
     open: (path, extra) => opener.open({ path, extra }, () => ws.openTab(path, extra)),
     ai: () => openAi()
@@ -267,13 +275,13 @@ export function Shell(props: { store: Store }) {
     const mod = e.ctrlKey || e.metaKey;
     const web = webKey(e);
     const captureKey = web === "n" || (desktopKeys() && mod && e.key === "n");
-    // The capture chat is a dialog too; the key that opened it closes it.
-    if (captureKey && chatOpen() && !document.querySelector("dialog[open], [role=dialog]:not(.capture-chat)")) {
+    if (document.querySelector("dialog[open], [role=dialog]")) return;
+    // The key that opened the tray closes it, also from its write box.
+    if (captureKey && chatOpen()) {
       e.preventDefault();
       setChatOpen(false);
       return;
     }
-    if (document.querySelector("dialog[open], [role=dialog]")) return;
     // Outside text fields, Undo and Redo walk the list of library changes.
     if (mod && !e.altKey && (e.key.toLowerCase() === "z" || e.key.toLowerCase() === "y") && !isTyping(e.target) && !inAi(e.target)) {
       e.preventDefault();
@@ -301,7 +309,7 @@ export function Shell(props: { store: Store }) {
       setKeysOpen(true);
     } else if (captureKey) {
       e.preventDefault();
-      setChatOpen((open) => !open);
+      openTray();
     } else if (desktopKeys() && mod && e.key === "r") {
       e.preventDefault();
       s.refresh();
@@ -455,10 +463,9 @@ export function Shell(props: { store: Store }) {
       go("Search", Search, "search"),
       { label: "Inbox", kind: "Go", glyph: Inbox, aliases: ["unscheduled"], run: () => nav.open("tasks/list", { filter: { status: "inbox" } }) },
       { label: "Notifications", kind: "Go", glyph: Bell, run: () => setNotifOpen(true) },
-      { label: "Capture", kind: "Do", glyph: MessageCircle, keys: captureKeys(), aliases: ["journal", "log my day"], run: () => setChatOpen(true) },
-      { label: "Quick add task", kind: "Do", glyph: Plus, aliases: ["quick add", "new task"], run: () => captureDialog(s) },
+      { label: "Capture", kind: "Do", glyph: MessageCircle, keys: captureKeys(), aliases: ["journal", "log my day", "quick add"], run: openTray },
       { label: "New task", kind: "Do", glyph: SquareCheck, aliases: ["add task"], run: () => nav.newTask() },
-      { label: "New page", kind: "Do", glyph: Plus, aliases: ["new note", "new file"], run: () => nav.newPage() },
+      { label: "New note", kind: "Do", glyph: Plus, aliases: ["new page", "new file"], run: () => nav.newPage() },
       { label: "New project", kind: "Do", glyph: Folder, run: () => projectEditor(s).then((id) => id && nav.open("tasks/list", { filter: { project_id: id } })) },
       { label: "New folder", kind: "Do", glyph: FolderPlus, run: () => tree?.create("folder") },
       { label: "New section", kind: "Do", glyph: Rows3, run: () => tree?.create("section") },
@@ -483,7 +490,7 @@ export function Shell(props: { store: Store }) {
       { label: "Sign out", kind: "Do", glyph: LogOut, aliases: ["log out"], run: () => confirmSignOut(s) },
       ...(hostFor(s)?.views() || []).map((v) => go(v.name, VIEW_ICONS[v.icon] || Puzzle, viewRoute(v.extensionId, v.id))),
       ...(hostFor(s)?.commands() || []).map((c) => ({ label: `${c.extensionName}: ${c.name}`, kind: "Extension", glyph: Puzzle, run: () => attempt(() => hostFor(s)!.runCommand(c.extensionId, c.id)) })),
-      ...(s.pageList as Page[]).map((p) => ({ label: p.title, kind: "Page", glyph: p.icon || FileText, run: () => nav.page(p.id) })),
+      ...(s.pageList as Page[]).map((p) => ({ label: p.title, kind: "Note", glyph: p.icon || FileText, run: () => nav.page(p.id) })),
       ...st.projectList.map((p: Project) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => nav.open("tasks/list", { filter: { project_id: p.id } }) })),
       ...(s.routineList as Routine[]).map((r) => ({ label: r.name, kind: "Routine", glyph: r.icon || Repeat, run: () => nav.routine(r.id) })),
       ...(s.openTasks as Task[]).map((t) => ({ label: t.title, kind: "Task", glyph: "○", run: () => taskSheet(s, t.id) }))
@@ -533,7 +540,7 @@ export function Shell(props: { store: Store }) {
               <Notifications store={s} nav={popNav} />
             </PopoverContent>
           </Popover>
-          <button class="tool" onClick={() => setChatOpen((open) => !open)} title={`Capture (${keyLabel(captureKeys())})`} aria-label="Capture" aria-pressed={chatOpen() ? "true" : "false"}><MessageCircle size={16} /></button>
+          <button class="tool" onClick={toggleTray} title={`Capture (${keyLabel(captureKeys())})`} aria-label="Capture" aria-pressed={chatOpen() ? "true" : "false"}><MessageCircle size={16} /></button>
         </div>
         <SidebarNav store={s} items={navItems()} route={route()} go={nav.go} openTab={openLink} />
         <div class="tree-head">
@@ -557,12 +564,11 @@ export function Shell(props: { store: Store }) {
         </div>
       </aside>
       <main class="content">{ws.el}</main>
-      <Show when={chatOpen()} fallback={
-        <button type="button" class="capture-fab" onClick={() => setChatOpen(true)} aria-label="Capture"><MessageCircle size={22} /></button>
-      }>
-        <div class="capture-scrim" onClick={() => setChatOpen(false)} />
-        <CaptureChat store={s} nav={nav} route={route} onClose={() => setChatOpen(false)} />
-      </Show>
+      <Show when={chatOpen() && store().today?.date} keyed fallback={
+        <button type="button" class="capture-fab" onClick={openTray} aria-label="Capture"><MessageCircle size={22} /></button>
+      }>{(date) => (
+        <DayTray store={s} nav={nav} date={date} offset={0} route={route} docked onClose={() => setChatOpen(false)} />
+      )}</Show>
       {/* Docked, or a card opened in full from the beside-changes layout. */}
       <Show when={aiOpen() && store().aiEnabled && (aiLayout() === "docked" || aiLayout() === "anchored")}>
         <AiBar store={s} nav={nav} route={route} onClose={() => setAiOpen(false)} thread={aiLayout() === "anchored" ? expanded() : undefined}

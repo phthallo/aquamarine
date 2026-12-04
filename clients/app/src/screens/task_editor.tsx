@@ -427,7 +427,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
           </Show>
           <Show when={shows("page_id")}>
             <EditorRow icon={<FileText />}>
-              <Field id="task-page_id" label="Page">
+              <Field id="task-page_id" label="Note">
                 <PageLinkField store={props.store} id="task-page_id" value={pageId()} newTitle={title} onChange={typed("page_id", setPageId)} onOpen={openPage} />
               </Field>
             </EditorRow>
@@ -487,7 +487,7 @@ const EXTRAS: { key: Extra; label: string; icon: typeof Plus; focus: string }[] 
   { key: "subtasks", label: "Subtasks", icon: ListChecks, focus: "task-subtask" },
   { key: "tags", label: "Tags", icon: Tag, focus: "task-tags" },
   { key: "recurrence", label: "Repeat", icon: Repeat, focus: "task-recurrence" },
-  { key: "page_id", label: "Page", icon: FileText, focus: "task-page_id" },
+  { key: "page_id", label: "Note", icon: FileText, focus: "task-page_id" },
   { key: "record_refs", label: "Links", icon: Link2, focus: "task-record_refs" },
   { key: "location", label: "Location", icon: MapPin, focus: "task-location" },
   { key: "category", label: "Category", icon: Shapes, focus: "task-category" }

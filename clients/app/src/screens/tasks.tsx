@@ -1,14 +1,12 @@
-import { createSignal, onCleanup, Show, For } from "solid-js";
+import { Show, For } from "solid-js";
 import { useStore } from "../solid";
 import type { Store } from "../store";
-import type { Parsed, Task } from "../types";
-import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
-import { Button } from "~/ui/button";
+import type { Task } from "../types";
 import { CheckButton } from "~/ui/check-button";
-import { fmtMinutes, fmtDay, isoDate, parseTime } from "../format";
+import { fmtMinutes, fmtDay, isoDate } from "../format";
 import { attempt, finishTask } from "../notify";
 import { draggable } from "../dnd";
-import { PRIORITIES, REPEATS, taskEditor } from "./task_editor";
+import { taskEditor } from "./task_editor";
 import { TaskChanges } from "./ai_inline";
 
 export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; showDue?: boolean }) {
@@ -72,83 +70,4 @@ export function byDue(a: Task, b: Task) {
   return (a.due_on || "9999").localeCompare(b.due_on || "9999")
     || (a.position ?? 0) - (b.position ?? 0)
     || (a.created_at || "").localeCompare(b.created_at || "");
-}
-const PARSE_AFTER_MS = 300;
-
-// The capture preview: the title the task gets and the fields the server
-// read, or "" when it read nothing from `line`.
-function describeCapture(store: Store, parsed: Parsed, line: string) {
-  const today = todayDate(store);
-  const parts: string[] = [];
-  const at = parseTime(parsed.scheduled_at);
-  if (at) parts.push(`${fmtDay(isoDate(at), today)} ${store.clock(parsed.scheduled_at)}`);
-  if (parsed.due_on) parts.push(`due ${fmtDay(parsed.due_on, today)}`);
-  if (parsed.duration_minutes) parts.push(fmtMinutes(parsed.duration_minutes));
-  if (parsed.recurrence) parts.push(REPEATS.find(([value]) => value === parsed.recurrence)?.[1] || parsed.recurrence);
-  if (parsed.location) parts.push(`@ ${parsed.location}`);
-  parts.push(...parsed.tags.map((t) => `#${t}`));
-  const project = parsed.project_id ? store.projects.get(parsed.project_id) : undefined;
-  if (project) parts.push(project.name);
-  if (parsed.priority > 0 && PRIORITIES[parsed.priority]) parts.push(PRIORITIES[parsed.priority][1]);
-  if (!parts.length && parsed.title === line) return "";
-  return [`Saved as “${parsed.title}”`, ...parts].join(" · ");
-}
-
-// Quick capture. The server parses durations, dates and project keywords
-// out of the text, the same as the web capture box. A line is parsed again
-// once typing pauses, to preview what it will save as.
-export function CaptureDialog(props: { store: Store; open: boolean; onOpenChange: (open: boolean) => void; initialText?: string }) {
-  const [text, setText] = createSignal(props.initialText || "");
-  const [busy, setBusy] = createSignal(false);
-  const [preview, setPreview] = createSignal("");
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  onCleanup(() => clearTimeout(timer));
-  function edited(value: string) {
-    setText(value);
-    setPreview("");
-    clearTimeout(timer);
-    const line = value.trim();
-    // Several lines become several tasks; only one line is previewed.
-    if (!line || line.includes("\n")) return;
-    timer = setTimeout(async () => {
-      let parsed: Parsed;
-      // Offline, or when the server refuses, there is no preview.
-      try { parsed = await props.store.api.parse(line); } catch { return; }
-      if (text().trim() === line) setPreview(describeCapture(props.store, parsed, line));
-    }, PARSE_AFTER_MS);
-  }
-  async function save() {
-    const value = text().trim();
-    if (!value || busy()) return;
-    setBusy(true);
-    if (await attempt(() => props.store.capture(value))) props.onOpenChange(false);
-    setBusy(false);
-  }
-  return (
-    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent class="capture">
-        <DialogTitle>Quick add</DialogTitle>
-        <textarea
-          value={text()}
-          onInput={(e) => edited(e.currentTarget.value)}
-          placeholder="Call the dentist tomorrow 15m #home"
-          ref={(el) => queueMicrotask(() => el.focus())}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); save(); } }}
-        />
-        <p class="hint preview" aria-live="polite">{preview()}</p>
-        <div class="row">
-          <Button onClick={save} disabled={busy()}>Add to inbox</Button>
-          <span class="hint">Enter to add, <span class="kbd">Shift+Enter</span> for a new line</span>
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-// Opens the capture dialog on its own and unmounts it once closed.
-export function captureDialog(store: Store, initialText = "") {
-  void openDialog((close) => {
-    const [open, setOpen] = createSignal(true);
-    return <CaptureDialog store={store} open={open()} onOpenChange={(next) => { setOpen(next); if (!next) close(); }} initialText={initialText} />;
-  });
 }

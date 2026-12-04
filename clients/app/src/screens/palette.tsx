@@ -54,8 +54,8 @@ export function keyLabel(keys: string) {
 export const paletteKeys = () => (isMac() ? "Mod+K" : "Alt+K");
 
 // Higher is better; null is no match. Prefix beats word start beats
-// substring, and the label beats an alias. Letters in order ("nwpg" for
-// "New page") match last.
+// substring, and the label beats an alias. Letters in order ("nwnt" for
+// "New note") match last.
 export function score(query: string, item: Command): number | null {
   const q = query.trim().toLowerCase();
   if (!q) return 0;
@@ -109,7 +109,7 @@ export function Palette(props: { store: Store; nav: Nav; commands: () => Palette
         const r = await s.search(q);
         if (mine !== generation) return;
         setRemote([
-          ...r.pages.map((p) => ({ label: p.title, kind: "Page", glyph: p.icon || FileText, run: () => props.nav.page(p.id) })),
+          ...r.pages.map((p) => ({ label: p.title, kind: "Note", glyph: p.icon || FileText, run: () => props.nav.page(p.id) })),
           ...r.tasks.map((t) => ({ label: t.title, kind: t.status === "done" ? "Done" : "Task", glyph: t.status === "done" ? "●" : "○", run: () => taskSheet(s, t.id) })),
           ...r.routines.map((routine) => ({ label: routine.name, kind: "Routine", glyph: routine.icon || Repeat, run: () => props.nav.routine(routine.id) })),
           ...r.projects.map((p) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => props.nav.open("tasks/list", { filter: { project_id: p.id } }) }))

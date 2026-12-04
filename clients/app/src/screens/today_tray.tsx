@@ -1,0 +1,190 @@
+import { createEffect, createMemo, createSignal, For, Index, type JSX, on, onMount, Show } from "solid-js";
+import { Check, Plus, X } from "lucide-solid";
+import { useStore } from "../solid";
+import type { Store } from "../store";
+import type { Nav } from "./shell";
+import type { AiBlock, AiRun } from "../types";
+import type { CaptureMessage } from "../capture";
+import { fmtDate } from "../format";
+import { attempt } from "../notify";
+import { Answer } from "./ai_bar";
+import { CaptureConsent } from "./capture_consent";
+import { Button } from "../ui/button";
+import { Chip } from "../ui/chip";
+import { Composer } from "../ui/composer";
+import { IconButton } from "../ui/icon-button";
+import { journalEntries, journalEntry, entryAnchor, withJournalEntry } from "../journal";
+
+const noon = (date: string) => new Date(`${date}T12:00:00`);
+const pad = (n: number) => String(n).padStart(2, "0");
+
+// The day's note: its journal entries, newest at the bottom, and the write
+// box. Today's box goes to the capture chat; on another day a message is
+// added to that day's note as written. Docked, it is today's tray opened
+// over the bottom of any page, with a close button.
+export function DayTray(props: {
+  store: Store; nav: Pick<Nav, "go" | "task" | "page">; date: string; offset: number;
+  route?: () => string; docked?: boolean; onClose?: () => void; children?: JSX.Element;
+}) {
+  const store = useStore(props.store);
+  const page = () => { const p = store().pageByTitle(props.date); return p && !p.template ? p : null; };
+  // The list leaves bodies out and keeps an old body when the note changes
+  // elsewhere, so the note is fetched when shown and after each change.
+  const fetched = new Set<string>();
+  createEffect(() => {
+    const p = page();
+    const key = p && `${p.id} ${p.updated_at}`;
+    if (p && key && !fetched.has(key)) { fetched.add(key); void props.store.loadPage(p.id).catch(() => {}); }
+  });
+  const isToday = () => props.offset === 0;
+  const chat = () => (store(), props.store.captureChat);
+  const live = () => (isToday() ? chat().messages : []);
+  const byAnchor = createMemo(() => new Map(live().filter((m) => m.written).map((m) => [entryAnchor(m.written!), m] as const)));
+  // Messages that never reached the note or left it, such as a failed write
+  // or a message that was only tasks.
+  const unwritten = () => live().filter((m) => !m.written && !m.chip);
+  // Note entries and unwritten messages in time order. Stamps are local
+  // HH:MM or HH:MM:SS, as journalEntry writes them.
+  const entries = createMemo(() => [
+    ...journalEntries(page()?.body || "").map((e) => ({ ...e, message: byAnchor().get(e.anchor) })),
+    ...unwritten().map((m) => ({ anchor: `${pad(m.sent.getHours())}:${pad(m.sent.getMinutes())}:${pad(m.sent.getSeconds())}`, text: m.text, message: m as CaptureMessage | undefined }))
+  ].sort((a, b) => a.anchor.localeCompare(b.anchor)));
+  const last = () => live()[live().length - 1];
+  // The newest run answers its own message; one with nothing to show takes no room.
+  const reply = () => {
+    const run = last()?.run;
+    if (!run) return null;
+    const visible = (b: AiBlock) => b.type !== "not_journal" && !(b.type === "text" && !b.text.trim());
+    const shown = run.status !== "done" || !!run.reply?.trim() || !!run.blocks?.some(visible) || run.actions.length > 0 || !!run.question;
+    return shown ? run : null;
+  };
+  const replyFor = (run: () => AiRun) => (
+    <div class="tray-reply">
+      <Show when={run().status === "running"}><span aria-label="Working">…</span></Show>
+      <Show when={run().status === "failed"}><span class="error">{run().error || "The AI couldn't finish. Your words are in today's note."}</span></Show>
+      <Answer store={props.store} nav={props.nav} route={props.route || (() => "today")} run={run()} latest={run().status !== "running"}
+        send={(value) => void props.store.captureChat.send(value, { chip: true })} other={() => input.focus()} brief />
+    </div>
+  );
+  const heading = () => props.offset === 0 ? "Today's note" : props.offset === -1 ? "Yesterday's note" : props.offset === 1 ? "Tomorrow's note" : `${fmtDate(noon(props.date))} note`;
+  const placeholder = () => props.offset === 0 ? "Write anything: tasks, plans, how the day went"
+    : props.offset < 0 ? `Add to ${props.offset === -1 ? "yesterday's" : "this day's"} note`
+    : `Add to ${props.offset === 1 ? "tomorrow's" : "this day's"} note`;
+  let input!: HTMLTextAreaElement;
+  let log!: HTMLDivElement;
+  // The newest entry is at the bottom.
+  createEffect(on(() => [props.date, entries().length, reply()?.status, reply()?.reply?.length], () => queueMicrotask(() => { if (log) log.scrollTop = log.scrollHeight; })));
+  onMount(() => {
+    if (props.docked) input.focus();
+    if (isToday()) void props.store.captureChat.sweep();
+  });
+
+  async function writeTo(text: string) {
+    const date = props.date;
+    const ok = await attempt(async () => {
+      const known = props.store.dailyPageFor(date);
+      const current = known.body == null ? await props.store.loadPage(known.id) : known;
+      const body = current.body || "";
+      await props.store.updatePage(current.id, { body: withJournalEntry(body, journalEntry(new Date(), text, body)) }, { base: body });
+    });
+    // The box was cleared on send; a failed write puts the words back.
+    if (!ok && input && !input.value) {
+      input.value = text;
+      input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    }
+  }
+  function send(text: string) {
+    if (isToday()) void props.store.captureChat.send(text);
+    else void writeTo(text);
+  }
+  const openNote = () => attempt(async () => props.nav.page((isToday() ? await props.store.dailyPage() : props.store.dailyPageFor(props.date)).id));
+
+  return (
+    <aside class="today-tray" classList={{ docked: props.docked }} aria-label={heading()} data-ai-ui={props.docked ? "" : undefined}
+      onKeyDown={(e) => { if (props.docked && e.key === "Escape" && !e.defaultPrevented) props.onClose?.(); }}>
+      <h2 class="tray-head">
+        {heading()}
+        <span class="tray-head-actions">
+          <Show when={page() || isToday()}><Button variant="link" size="sm" class="h-auto p-0" onClick={() => void openNote()}>Open</Button></Show>
+          <Show when={props.docked}><IconButton label="Close" size="sm" onClick={() => props.onClose?.()}><X size={16} /></IconButton></Show>
+        </span>
+      </h2>
+      <Show when={isToday()}><Found store={props.store} /></Show>
+      <div class="tray-log" ref={log} aria-live="polite">
+        {/* Index keeps an opened entry open while the note changes around it. */}
+        <Index each={entries()} fallback={<p class="tray-empty">{isToday() ? "Nothing written yet today." : props.offset < 0 ? "Nothing was written this day." : "Nothing written yet."}</p>}>{(e) => (
+          <Entry store={props.store} anchor={e().anchor} text={e().text} message={e().message}>
+            <Show when={e().message && e().message === last() && reply()}>{(run) => replyFor(run)}</Show>
+          </Entry>
+        )}</Index>
+        {/* A reply to a button press has no entry of its own. */}
+        <Show when={last()?.chip && reply()}>{(run) => replyFor(run)}</Show>
+      </div>
+      {props.children}
+      <Show when={isToday()}><CaptureConsent store={props.store} /></Show>
+      <Composer placeholder={placeholder()} label={isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`} ref={(el) => (input = el)} onSend={send} />
+    </aside>
+  );
+}
+
+// Tasks the end-of-day sweep found in the journal, each added or dismissed.
+function Found(props: { store: Store }) {
+  const store = useStore(props.store);
+  const chat = () => (store(), props.store.captureChat);
+  const when = () => (chat().foundDay === store().today?.date ? "today's" : "yesterday's");
+  return (
+    <Show when={chat().found.length}>
+      <section class="tray-found" aria-label="Tasks from the journal">
+        <p>Not tasks yet, from {when()} journal</p>
+        <For each={chat().found}>{(item) => (
+          <div class="tray-found-item">
+            <Show when={item.added} fallback={<>
+              <Chip size="md" title={item.quote} onClick={() => attempt(() => props.store.captureChat.addFound(item.key))}><Plus size={12} />{item.title}</Chip>
+              <IconButton label={`Dismiss ${item.title}`} size="sm" onClick={() => attempt(() => props.store.captureChat.dismissFound(item.key))}><X size={14} /></IconButton>
+            </>}>
+              <span>Added “{item.title}”</span>
+              <Button variant="link" size="sm" class="h-auto p-0" onClick={() => attempt(() => props.store.captureChat.dismissFound(item.key))}>Undo</Button>
+            </Show>
+          </div>
+        )}</For>
+      </section>
+    </Show>
+  );
+}
+
+// One journal entry, on one line until opened. A message sent this session
+// also shows what became of it, with Undo.
+function Entry(props: { store: Store; anchor: string; text: string; message?: CaptureMessage; children?: JSX.Element }) {
+  const [open, setOpen] = createSignal(false);
+  const m = () => props.message;
+  return (
+    <div class="tray-entry" classList={{ open: open() }}>
+      <time>{props.anchor.slice(0, 5)}</time>
+      <button type="button" class="tray-said" aria-expanded={open()} onClick={() => setOpen(!open())}>{props.text}</button>
+      <span class="tray-meta">
+        <Show when={m()?.tasks}>{(n) => <span>{n() === 1 ? "Task added" : `${n()} tasks added`}</span>}</Show>
+        <Show when={m()?.plain && !m()!.chip && !m()!.tasks}>
+          <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.toTask(m()!.id)}>Make it a task</Button>
+        </Show>
+        <Show when={m()?.error}>{(error) => <span class="error">{error()}</span>}</Show>
+        <Show when={m()?.leftOut}>
+          <span>Not in today's note</span>
+          <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.keep(m()!.id)}>Keep it there</Button>
+        </Show>
+        <Show when={m()?.written}>
+          {/* The tip shows on hover and on focus-within, so Tab and a tap reach Undo too. */}
+          <span class="tray-saved">
+            <button type="button" class="tray-check" aria-label="In today's note">
+              <Check size={16} aria-hidden="true" />
+            </button>
+            <span class="tray-tip">
+              In today's note
+              <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.unjournal(m()!.id)}>Undo</Button>
+            </span>
+          </span>
+        </Show>
+      </span>
+      {props.children}
+    </div>
+  );
+}

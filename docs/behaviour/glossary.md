@@ -126,7 +126,7 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Calendar event.** A record with a start and an end shown on the calendar, made in the app or read from a connected calendar. Distinct from a task placed on the calendar.
 
-**Capture.** Text typed or sent quickly (the capture chat on Ctrl+N or Alt+N, "Quick add" in the palette, the browser extension, an integration) that the server turns into one or more tasks, reading dates, lengths, tags and projects from each line. See [quick capture](shell/quick-capture.md) and [title parsing](tasks/title-parsing.md).
+**Capture.** Text typed or sent quickly (Today's tray, docked on Ctrl+N or Alt+N, the browser extension, an integration) that the server turns into one or more tasks, reading dates, lengths, tags and projects from each line. See [quick capture](shell/quick-capture.md) and [title parsing](tasks/title-parsing.md).
 
 **Focus session.** A timed period of work, usually on one task, that can be paused, extended and finished. See [focus sessions](focus/focus-sessions.md).
 

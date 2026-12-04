@@ -85,7 +85,7 @@ describe("command palette", () => {
     fireEvent.keyDown(document, { key: "k", altKey: true });
     await wait();
     fireEvent.input(palette()!.querySelector("input")!, { target: { value: "grdpl" } });
-    expect(rows()[0]).toBe("Garden plansPage");
+    expect(rows()[0]).toBe("Garden plansNote");
     expect(rows().at(-1)).toContain("Search everything for “grdpl”");
     (palette()!.querySelectorAll("li")[rows().length - 1] as HTMLElement).click();
     await wait();
@@ -135,5 +135,23 @@ describe("command palette", () => {
     onReload = () => { reloads++; };
     await run("reload app");
     expect(reloads).toBe(1);
+  });
+});
+
+describe("today's tray on another page", () => {
+  it("opens under the page on Alt+N with its write box focused, and closes on Escape", async () => {
+    await boot();
+    location.hash = "#/tasks";
+    await wait(50);
+    fireEvent.keyDown(document, { key: "n", code: "KeyN", altKey: true });
+    await wait();
+    const tray = document.querySelector<HTMLElement>(".app > .today-tray");
+    expect(tray?.querySelector("h2")?.textContent).toContain("Today's note");
+    expect(document.querySelector("[role=dialog], dialog[open]")).toBeNull();
+    expect(document.activeElement).toBe(tray!.querySelector("textarea"));
+
+    fireEvent.keyDown(tray!.querySelector("textarea")!, { key: "Escape" });
+    await wait();
+    expect(document.querySelector(".app > .today-tray")).toBeNull();
   });
 });

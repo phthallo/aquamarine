@@ -124,7 +124,7 @@ async fn new(mut b: Browser, RawQuery(raw): RawQuery) -> Response {
             return Ok(redirect(&b.after_sign_in_path()));
         }
         let github = github::credentials().is_some();
-        let email = sessions::mail_configured() && !github;
+        let email = sessions::mail_configured();
         let mut body = String::from(
             "<h1>Sign in</h1>\n<div class=\"stack\" style=\"margin-top:16px\">\n",
         );
