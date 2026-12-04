@@ -242,6 +242,31 @@ describe("sync", () => {
     expect(store.pages.get("p1").body).toContain("[[Other]]");
   });
 
+  it("gets a change committed while a refresh loads the lists from the next sync", async () => {
+    const server = fakeServer();
+    let listed = null;
+    const fetch = async (url, init = {}) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/me")) {
+        await tick();
+        await listed;
+      }
+      const response = server.fetch(url, init);
+      if (path.endsWith("/tasks") && init.method === "GET") {
+        listed = response.then(() => {
+          const task = { id: "t9", title: "New", status: "inbox", position: 0, tags: [] };
+          server.state.tasks.push(task);
+          server.change("Task", task, "created");
+        });
+      }
+      return response;
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    await store.sync();
+    expect(store.inbox.map((t) => t.id)).toContain("t9");
+  });
+
   it("drops a kept page body on refresh when the page changed elsewhere", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();

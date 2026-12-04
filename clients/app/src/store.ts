@@ -640,8 +640,12 @@ export class Store extends EventTarget {
       if (this.outbox.length) await this.flush();
       if (this.stale(generation)) return;
       const api = this.api;
-      const [me, today, tasks, projects, pages, routines, focusSessions, notifications] = await Promise.all([
-        api.me(), api.today(), api.tasks(), api.projects(), api.pages(), api.routines(), api.focusSessions(), api.notifications()
+      // The cursor is read before the lists, so a change committed while
+      // they load comes again from the feed and is not skipped.
+      const me = await api.me();
+      if (this.stale(generation)) return;
+      const [today, tasks, projects, pages, routines, focusSessions, notifications] = await Promise.all([
+        api.today(), api.tasks(), api.projects(), api.pages(), api.routines(), api.focusSessions(), api.notifications()
       ]);
       if (this.stale(generation)) return;
       this.takeMe(me);
