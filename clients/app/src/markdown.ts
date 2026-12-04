@@ -319,8 +319,11 @@ function placeLinks(root: DocumentFragment, links: WikiMatch[], exists: (title: 
 // to are left out, and a reference to no note is text.
 const FOOTNOTE_REF = /^\[\^([^\]\s]+)\]/;
 const NONBLANK = "(?=[ \\t]*\\S)[^\\n]*";
-const NOT_DEF = "(?!\\[\\^[^\\]\\s]+\\]:)";
-const FOOTNOTE_DEF = new RegExp(`^\\[\\^([^\\]\\s]+)\\]:[ \\t]*([^\\n]*(?:\\n${NOT_DEF}${NONBLANK})*(?:\\n+(?: {4}|\\t)[^\\n]*(?:\\n${NOT_DEF}${NONBLANK})*)*)(?:\\n|$)`);
+// A line that continues the note's paragraph without indent: not another
+// note, nor a line that starts a block a paragraph cannot hold (heading,
+// quote, fence, rule, list item, HTML).
+const LAZY = "(?!\\[\\^[^\\]\\s]+\\]:)(?! {0,3}(?:#{1,6}(?:[ \\t]|$)|>|```|~~~|(?:[-*_][ \\t]*){3,}(?=\\n|$)|[-*+][ \\t]+\\S|1[.)][ \\t]+\\S|<))";
+const FOOTNOTE_DEF = new RegExp(`^\\[\\^([^\\]\\s]+)\\]:[ \\t]*([^\\n]*(?:\\n${LAZY}${NONBLANK})*(?:\\n+(?: {4}|\\t)[^\\n]*(?:\\n${LAZY}${NONBLANK})*)*)(?:\\n|$)`);
 
 interface FootnoteRef extends Tokens.Generic { label: string; ix?: number; refNum?: number }
 interface FootnoteDef extends Tokens.Generic { label: string; tokens: Token[]; ix?: number; refs: number }
@@ -374,11 +377,12 @@ const footnotes: TokenizerAndRendererExtension = {
 };
 
 function withFootnotes(tokens: Token[]) {
+  // Notes written in a quote or list count too; each renders as nothing where it stands.
   const defs = new Map<string, FootnoteDef>();
-  for (let i = tokens.length - 1; i >= 0; i--) {
-    const t = tokens[i];
-    if (t.type === "footnoteDef") defs.set((t as FootnoteDef).label.toLowerCase(), t as FootnoteDef);
-  }
+  marked.walkTokens(tokens, (t) => {
+    const key = t.type === "footnoteDef" ? (t as FootnoteDef).label.toLowerCase() : null;
+    if (key != null && !defs.has(key)) defs.set(key, t as FootnoteDef);
+  });
   if (!defs.size) return tokens;
   const order: FootnoteDef[] = [];
   // References are numbered in document order, those in a definition where
@@ -390,7 +394,6 @@ function withFootnotes(tokens: Token[]) {
     if (def.ix == null) { order.push(def); def.ix = order.length; }
     Object.assign(t, { label: def.label, ix: def.ix, refNum: ++def.refs });
   });
-  for (let i = tokens.length - 1; i >= 0; i--) if (tokens[i].type === "footnoteDef") tokens.splice(i, 1);
   if (order.length) tokens.push({ type: "footnotes", raw: "", items: order } as Tokens.Generic);
   return tokens;
 }

@@ -103,5 +103,29 @@
       "<li id=\"fn-e\"><p>Empty first line.<a href=\"#fnref-e\""
     ],
     "lacks": ["[^", "<pre>"]
+  },
+  {
+    "name": "footnote definitions in a quote and a list",
+    "source": "> q[^1]\n>\n> [^1]: In quote.\n\n- item[^2]\n\n  [^2]: In list.\n",
+    "has": [
+      "<blockquote><p>q<sup class=\"footnote-ref\"><a href=\"#fn-1\" id=\"fnref-1\" data-footnote-ref>1</a></sup></p></blockquote>",
+      "<a href=\"#fn-2\" id=\"fnref-2\" data-footnote-ref>2</a>",
+      "<li id=\"fn-1\"><p>In quote.<a href=\"#fnref-1\"",
+      "<li id=\"fn-2\"><p>In list.<a href=\"#fnref-2\""
+    ],
+    "lacks": ["[^"]
+  },
+  {
+    "name": "heading after a footnote definition",
+    "source": "a[^b] and[^c]\n\n[^b]: Beta\nlazy line\n# Heading\n[^c]: Gamma\n> quoted\n",
+    "has": [
+      "<a href=\"#fn-b\" id=\"fnref-b\" data-footnote-ref>1</a>",
+      "<a href=\"#fn-c\" id=\"fnref-c\" data-footnote-ref>2</a>",
+      "<li id=\"fn-b\"><p>Beta lazy line<a href=\"#fnref-b\"",
+      "<h1>Heading</h1>",
+      "<li id=\"fn-c\"><p>Gamma<a href=\"#fnref-c\"",
+      "<blockquote><p>quoted</p></blockquote>"
+    ],
+    "lacks": ["[^"]
   }
 ]

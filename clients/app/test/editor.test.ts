@@ -224,7 +224,12 @@ describe("rich editor Markdown", () => {
   // Each reference's number in the published HTML, by the label it was written with.
   const published = (html: string[]) => html.flatMap((h) => [...h.matchAll(/id="fnref-([^"-]+)" data-footnote-ref>(\d+)</g)].map((m): [string, string] => [m[1], m[2]]));
 
-  it.each([["footnotes numbered in document order", "See"], ["footnote without definition", "Nothing"]])("numbers the references of %s as the published renderer does", (name, caret) => {
+  it.each([
+    ["footnotes numbered in document order", "See"],
+    ["footnote without definition", "Nothing"],
+    ["footnote definitions in a quote and a list", "item"],
+    ["heading after a footnote definition", "Heading"]
+  ])("numbers the references of %s as the published renderer does", (name, caret) => {
     const { source, has } = corpus(name);
     const { view } = viewAt(source, caret);
     const shown = [...view.dom.querySelectorAll<HTMLElement>("sup.footnote-ref")].map((s): [string, string] => [s.dataset.footnote!.toLowerCase(), s.textContent!]);
