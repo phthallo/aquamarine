@@ -353,20 +353,12 @@ CREATE TABLE notifications (
     title character varying NOT NULL,
     body character varying,
     path character varying,
-    -- The member it is for; null for every member of the workspace.
-    user_id uuid,
+    read_at timestamp(6) without time zone,
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
     CONSTRAINT notifications_pkey PRIMARY KEY (id)
 );
 CREATE INDEX index_notifications_on_account_id_and_created_at ON notifications (account_id, created_at);
-
-CREATE TABLE notification_reads (
-    notification_id uuid NOT NULL,
-    user_id uuid NOT NULL,
-    read_at timestamp(6) without time zone NOT NULL,
-    CONSTRAINT notification_reads_pkey PRIMARY KEY (notification_id, user_id)
-);
 
 CREATE TABLE page_links (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -693,9 +685,6 @@ CREATE TABLE tasks (
     due_on date,
     scheduled_at timestamp(6) without time zone,
     recurrence character varying,
-    -- The day of the month a monthly repeat falls on, kept so a repeat
-    -- that started on the 31st returns to it after a shorter month.
-    repeat_day smallint,
     "position" integer DEFAULT 0 NOT NULL,
     board_column integer DEFAULT 0 NOT NULL,
     completed_at timestamp(6) without time zone,
@@ -784,9 +773,6 @@ ALTER TABLE invitations ADD CONSTRAINT fk_rails_efd7f68691 FOREIGN KEY (account_
 --
 ALTER TABLE magic_links ADD CONSTRAINT fk_rails_1a96f2e287 FOREIGN KEY (identity_id) REFERENCES identities(id);
 ALTER TABLE memberships ADD CONSTRAINT fk_rails_99326fb65d FOREIGN KEY (user_id) REFERENCES users(id);
-ALTER TABLE notification_reads ADD CONSTRAINT fk_notification_reads_notification FOREIGN KEY (notification_id) REFERENCES notifications(id) ON DELETE CASCADE;
-ALTER TABLE notification_reads ADD CONSTRAINT fk_notification_reads_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
-ALTER TABLE notifications ADD CONSTRAINT fk_notifications_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
 ALTER TABLE memberships ADD CONSTRAINT fk_rails_edbc202c67 FOREIGN KEY (account_id) REFERENCES accounts(id);
 ALTER TABLE passkeys ADD CONSTRAINT fk_rails_24b1efc2b5 FOREIGN KEY (identity_id) REFERENCES identities(id);
 ALTER TABLE pending_sign_ins ADD CONSTRAINT fk_rails_e726a15211 FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE SET NULL;

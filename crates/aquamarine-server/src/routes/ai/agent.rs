@@ -205,6 +205,7 @@ pub(crate) async fn discarded(pool: &PgPool, args: &Value) {
         return;
     };
     let failed = async {
+        let mut tx = pool.begin().await?;
         sqlx::query(
             "UPDATE ai_runs SET status = 'failed', error = $2, updated_at = $3 \
              WHERE id = $1 AND status = 'running'",
@@ -212,9 +213,10 @@ pub(crate) async fn discarded(pool: &PgPool, args: &Value) {
         .bind(run)
         .bind(BROKEN)
         .bind(time::now())
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
-        forget_sealed_text(&mut *pool.acquire().await?, run).await
+        forget_sealed_text(&mut tx, run).await?;
+        tx.commit().await
     }
     .await;
     if let Err(error) = failed {
@@ -259,7 +261,8 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     let mut loaded = Vec::new();
     let mut shown = Vec::new();
     let outcome = drive(pool, &run, &mut transcript, &mut loaded, &mut shown).await;
-    let mut conn = pool.acquire().await?;
+    // One transaction, so a poll never sees the run finished with its prompt.
+    let mut tx = pool.begin().await?;
     let (status, reply, question, error) = match outcome {
         Ok((reply, question)) => ("done", Some(reply), question, None),
         Err(Stop::Provider(message)) => ("failed", None, None, Some(message)),
@@ -282,9 +285,10 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     .bind(time::now())
     .bind(json!(loaded))
     .bind(Value::Array(shown))
-    .execute(&mut *conn)
+    .execute(&mut *tx)
     .await?;
-    forget_sealed_text(&mut conn, id).await
+    forget_sealed_text(&mut tx, id).await?;
+    tx.commit().await
 }
 
 /// The turns of one run: its reply and the question it stopped on. The
