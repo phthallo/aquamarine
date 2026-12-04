@@ -53,14 +53,23 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
   const filter = createMemo(() => normalizeFilter(scope() === "global" ? unsaved() ?? store().preferences.task_filter : local()));
 
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
-  function saveGlobal(next: TaskFilter) {
+  let waiting: TaskFilter | null = null;
+  function sendGlobal() {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => attempt(async () => {
+    const next = waiting;
+    waiting = null;
+    if (next) attempt(async () => {
       await props.store.updatePreferences({ task_filter: next });
       if (unsaved() === next) setUnsaved(null);
-    }), SAVE_DELAY);
+    });
   }
-  onCleanup(() => clearTimeout(saveTimer));
+  function saveGlobal(next: TaskFilter) {
+    waiting = next;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(sendGlobal, SAVE_DELAY);
+  }
+  // Leaving the screen sends a change still waiting for its delay.
+  onCleanup(sendGlobal);
 
   function setFilter(next: TaskFilter) {
     if (scope() === "global") {

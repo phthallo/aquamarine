@@ -130,7 +130,7 @@ If the server refuses a write, the project returns to the server's version and a
 - **Count.** A chip counts open top-level tasks in the project, not subtasks, not done tasks.
 - **Same keyword twice.** Nothing stops two projects having the same keyword; the first active one in order wins.
 - **Keyword and name.** "#garden" matches a project by keyword or by its name with spaces turned into hyphens.
-- **A project chip click resets the status** filter to "Open" ([task filters](task-filters.md)).
+- **A project chip click keeps the status** filter ("Done", "All"); only "Unscheduled" becomes "Open" ([task filters](task-filters.md)).
 - **Clicking a project name on a task** opens a task list for that project instead of the task.
 - **A saved tab or link to a deleted project** (`project/<id>`) opens Lists filtered to that id and shows nothing; there is no "This project was deleted." page.
 - **Deleting the selected project from its dialog** clears the project from the filter, so "All" is selected and every open task shows. A project deleted on another device leaves a filter that names it, and the views show nothing until "All" is chosen. Not confirmed.

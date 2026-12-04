@@ -35,6 +35,9 @@ export function ProjectBar(props: { store: Store; filter: TaskFilter; onFilter: 
   const isInbox = () => !f().project_id && f().status === "inbox";
   const active = () => (f().project_id ? store().projects.get(f().project_id) : undefined);
   const pick = (patch: Partial<TaskFilter>) => props.onFilter({ ...f(), status: "open", project_id: "", ...patch });
+  // A project keeps the status shown ("Done", "All"), except the inbox,
+  // which belongs to the Unscheduled chip.
+  const pickProject = (id: string) => pick({ project_id: id, status: f().status === "inbox" ? "open" : f().status });
 
   function taskTarget(el: HTMLElement, to: TaskDestination) {
     const clear = () => el.classList.remove("drop-into");
@@ -102,7 +105,7 @@ export function ProjectBar(props: { store: Store; filter: TaskFilter; onFilter: 
           class={`chip project c-${p.color || "gray"}`}
           aria-pressed={f().project_id === p.id}
           ref={(el) => taskTarget(el, { kind: "project", project_id: p.id })}
-          onClick={() => pick({ project_id: p.id })}
+          onClick={() => pickProject(p.id)}
           onDblClick={() => edit(p.id)}
           {...draggable({ type: "project", project_id: p.id }, p.name)}
         >
