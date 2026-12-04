@@ -30,7 +30,7 @@ import { connectFrame, inlineFrame } from "../src/extensions/frame_host";
 import { drawIcons } from "../src/extensions/icons";
 import { linkedFrom } from "../src/links";
 import spec from "../src/extensions/spec.json";
-import { Extensions } from "../src/screens/settings/extensions";
+import { Extensions, watchAutoEnable } from "../src/screens/settings/extensions";
 import { render } from "solid-js/web";
 import { fireEvent } from "@solidjs/testing-library";
 
@@ -390,6 +390,79 @@ describe("install, enable, disable, uninstall", () => {
       dispose();
       el.remove();
     }
+  });
+
+  // A second device of the same person on the same server, with its own storage.
+  async function secondDevice(server: ReturnType<typeof fakeServer>, install: (host: ExtensionHost, store: Store) => Promise<void>) {
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const host = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    const events: unknown[] = [];
+    host.addEventListener("auto-enable", (e) => events.push((e as CustomEvent).detail));
+    watchAutoEnable(host);
+    await install(host, store);
+    await host.load();
+    for (let i = 0; i < 4; i++) await settle();
+    return { store, host, events };
+  }
+  const mints = (server: ReturnType<typeof fakeServer>, id: string) => server.state.requests.filter((r: any) => r.method === "POST" && r.path === "/settings/devices" && r.body?.extension_id === id).length;
+
+  it("turns on by itself on another device with the same code, and off everywhere from its note", async () => {
+    const { server, store, host } = await workspace();
+    const entry = (await host.index()).find((e) => e.id === "people")!;
+    await host.install(entry);
+    await host.enable("people");
+    await store.flush();
+    expect(mints(server, "people")).toBe(1);
+
+    const b = await secondDevice(server, (h) => h.install(entry).then(() => {}));
+    expect(b.host.states()[0]).toMatchObject({ id: "people", enabled: true, running: true });
+    const note = await vi.waitFor(() => {
+      const el = document.getElementById("note")!;
+      expect(el.textContent).toContain("People turned on from your other devices");
+      return el;
+    });
+    // Later changes neither mint another token nor say it again.
+    b.store.changed();
+    await b.store.refresh();
+    for (let i = 0; i < 4; i++) await settle();
+    expect(mints(server, "people")).toBe(2);
+    expect(b.events).toHaveLength(1);
+
+    note.querySelector("button")!.click();
+    await vi.waitFor(() => expect(b.host.states()[0]).toMatchObject({ enabled: false, running: false }));
+    await b.store.flush();
+    await store.refresh();
+    for (let i = 0; i < 4; i++) await settle();
+    expect(host.states()[0]).toMatchObject({ enabled: false, running: false });
+    expect(store.read("ext_token:a1:people")).toBeNull();
+
+    // B took the MCP tools away, so enabling on A gives them back.
+    const tools = () => (server.state.extensions.people as { tools: unknown[] }).tools;
+    expect(tools()).toEqual([]);
+    await host.enable("people");
+    expect(tools()).not.toEqual([]);
+  });
+
+  it.each([
+    ["asks for more scopes than were approved", { scopes: [] as string[], source: "official" }],
+    ["came from another source", { scopes: ["read:notes"], source: "folder" }]
+  ])("waits for the enable prompt when the copy here %s", async (_, approval) => {
+    const server = fakeServer({ preferences: { extensions: { "word-count": approval } } });
+    const b = await secondDevice(server, async (h) => { await h.install((await h.index()).find((e) => e.id === "word-count")!); });
+    expect(b.host.states()[0]).toMatchObject({ enabled: false, running: false });
+    expect(mints(server, "word-count")).toBe(0);
+    expect(b.events).toEqual([{ id: "word-count", name: "Word count", enabled: false }]);
+  });
+
+  it("turns off only this device when its code is gone here", async () => {
+    const approved = { "word-count": { scopes: ["read:notes"], source: "official" } };
+    const server = fakeServer({ preferences: { extensions: approved } });
+    const b = await secondDevice(server, async (_, store) => { store.write("ext_enabled:a1", JSON.stringify(["word-count"])); });
+    expect(b.store.read("ext_enabled:a1")).toBeNull();
+    await b.store.flush();
+    const sent = await b.store.api.me();
+    expect(sent.account.preferences?.extensions).toEqual(approved);
   });
 
   it("refuses an index entry whose manifest claims another id", async () => {

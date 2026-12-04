@@ -11,7 +11,11 @@
 // settings are per workspace: `ext_settings:<account>:<id>`, `ext_enabled:<account>`, `ext_token:<account>:<id>`,
 // `ext_device:<account>:<id>`, `ext_scopes:<account>:<id>` (the scopes the
 // person granted), `ext_registered:<account>:<id>` (the manifest version
-// whose collections and tools the server last took).
+// whose collections and tools the server last took),
+// `ext_auto_noted:<account>:<id>` (the device said it turned on by itself).
+// `ext_enabled` lists what runs on this device. The member's `extensions`
+// preference syncs what they enabled, with the scopes and source approved;
+// a device that has the same code turns those on by itself.
 import spec from "./spec.json";
 import { validateManifest, validateIndex, compareVersions, APP_VERSION, API_VERSION, type Manifest, type IndexEntry } from "./manifest";
 import { workerSandbox, type Sandbox, type SandboxFactory } from "./sandbox";
@@ -120,6 +124,14 @@ export function manifestChanges(before: Manifest, after: Manifest) {
   };
 }
 
+// One entry of the synced `extensions` preference.
+interface Approval { scopes: string[]; source: string }
+
+// The `auto-enable` event's detail: `enabled` false means the copy here
+// asks for more scopes than were approved, or comes from another source,
+// so it waits for the enable prompt.
+export interface AutoEnable { id: string; name: string; enabled: boolean }
+
 export class ScopeError extends Error {
   scope: string;
   constructor(name: string, scope: string) {
@@ -198,6 +210,11 @@ export class ExtensionHost extends EventTarget {
   view: (() => View) | null = null;
   open: ((route: string) => void) | null = null;
   private changeQueued = false;
+  // Ids being enabled or disabled here, which following the approvals
+  // leaves alone, and `<account>:<id>` already turned on by itself or
+  // offered this session, so a failure is not retried on every change.
+  private busy = new Set<string>();
+  private autoTried = new Set<string>();
 
   constructor(store: Store, { fs = null, fetch: fetchFn, sandbox = workerSandbox, frame = sandboxedFrame }: HostOptions = {}) {
     super();
@@ -226,6 +243,8 @@ export class ExtensionHost extends EventTarget {
       this.rescan();
     } else if (this.loaded && this.folder !== this.scanned) {
       this.rescan();
+    } else if (this.loaded) {
+      this.followApprovals();
     }
     void this.dailySummary();
     if (this.changeQueued) return;
@@ -266,10 +285,96 @@ export class ExtensionHost extends EventTarget {
   private startEnabled() {
     if (this.fs && this.store.vault?.available && !this.store.vault.enabled) return;
     for (const id of this.list(this.enabledKey)) {
-      if (!this.installed.has(id)) { this.disable(id); continue; }
+      // Gone from this device only, so the other devices keep it.
+      if (!this.installed.has(id)) { void this.turnOffHere(id); continue; }
       if (!this.store.read(this.key("ext_token", id))) { this.errors.set(id, "Enable it again to give it a token."); continue; }
       this.start(id);
     }
+    this.followApprovals();
+  }
+
+  // The synced approvals by id, or null until this workspace's preferences
+  // have come from the server: before that they are the defaults, and an
+  // empty list would turn everything off.
+  private approvals(): Record<string, Approval> | null {
+    const me = this.store.me;
+    if (!me || !this.store.syncedAt || me.account?.id !== this.store.accountId) return null;
+    const value = me.account.preferences?.extensions;
+    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+    return Object.fromEntries(Object.entries(value as Record<string, any>).flatMap(([id, a]) => {
+      if (!a || typeof a !== "object" || typeof a.source !== "string") return [];
+      const scopes = Array.isArray(a.scopes) ? a.scopes.filter((s: unknown) => typeof s === "string") : [];
+      return [[id, { scopes, source: a.source }]];
+    }));
+  }
+
+  private approve(id: string, approval: Approval | null) {
+    const me = this.store.me;
+    if (!me || me.account?.id !== this.store.accountId) return;
+    const value = me.account.preferences?.extensions;
+    const next: Record<string, unknown> = value && typeof value === "object" && !Array.isArray(value) ? { ...value } : {};
+    if (approval) next[id] = approval;
+    else if (id in next) delete next[id];
+    else return;
+    void this.store.updatePreferences({ extensions: next });
+  }
+
+  // Where the installed copy came from; an approval holds only for the same source.
+  private sourceOf(id: string) {
+    const ext = this.installed.get(id);
+    if (!ext) return "";
+    if (ext.source === "folder") return "folder";
+    return ext.official ? "official" : `index ${this.originOf(id)}`;
+  }
+
+  // Turns off here what another device turned off, and turns on what
+  // another device enabled when this device has the same code asking for
+  // no more than was approved. A copy that asks for more waits for the
+  // person to enable it.
+  private followApprovals() {
+    if (!this.store.signedIn || (this.fs && this.store.vault?.available && !this.store.vault.enabled)) return;
+    const approved = this.approvals();
+    if (!approved) return;
+    const here = this.list(this.enabledKey);
+    for (const id of here) {
+      if (approved[id] || this.busy.has(id)) continue;
+      // Turned off elsewhere, so enabling it there again turns it on here again.
+      this.autoTried.delete(`${this.store.accountId}:${id}`);
+      // The device that turned it off took its MCP tools away, so enabling it
+      // here must register them again.
+      const registered = this.key("ext_registered", id);
+      const version = this.installed.get(id)?.manifest.version;
+      if (version && this.store.read(registered) === version) this.store.write(registered, `${version} without tools`);
+      void this.turnOffHere(id);
+    }
+    for (const [id, approval] of Object.entries(approved)) {
+      const ext = this.installed.get(id);
+      const tried = `${this.store.accountId}:${id}`;
+      if (!ext || here.includes(id) || this.busy.has(id) || this.autoTried.has(tried)) continue;
+      this.autoTried.add(tried);
+      const same = approval.source === this.sourceOf(id) && ext.manifest.scopes.every((s) => approval.scopes.includes(s));
+      if (same) void this.autoEnable(id);
+      else this.announce({ id, name: ext.manifest.name, enabled: false });
+    }
+  }
+
+  private async autoEnable(id: string) {
+    const account = this.store.accountId;
+    try {
+      await this.enable(id, true);
+    } catch (e) {
+      if (this.store.accountId === account) { this.errors.set(id, (e as Error).message); this.changed(); }
+      return;
+    }
+    if (this.store.accountId !== account) return;
+    const noted = this.key("ext_auto_noted", id);
+    if (this.store.read(noted)) return;
+    this.store.write(noted, "1");
+    this.announce({ id, name: this.installed.get(id)?.manifest.name ?? id, enabled: true });
+  }
+
+  private announce(detail: AutoEnable) {
+    this.dispatchEvent(new CustomEvent<AutoEnable>("auto-enable", { detail }));
   }
 
   // The extensions folder last scanned, so a workspace switch or a newly
@@ -444,19 +549,28 @@ export class ExtensionHost extends EventTarget {
   // Enable and disable -------------------------------------------------------
 
   // Mints a token with the manifest's scopes, then starts the extension.
-  async enable(id: string) {
+  // The person's own enable also approves it for their other devices; one
+  // that follows an approval leaves it as it was.
+  async enable(id: string, followed = false) {
     const ext = this.installed.get(id);
     if (!ext) throw new Error("That extension is not installed");
-    if (this.store.read(this.key("ext_registered", id)) !== ext.manifest.version) await this.registerData(ext.manifest);
-    if (!this.store.read(this.key("ext_token", id))) {
-      const device = await this.store.api.post<{ id: string; token: string }>("/settings/devices", {
-        name: `${ext.manifest.name} (extension)`, kind: "extension", extension_id: id, scopes: ext.manifest.scopes
-      });
-      this.store.write(this.key("ext_token", id), device.token);
-      this.store.write(this.key("ext_device", id), device.id);
-      this.store.write(this.key("ext_scopes", id), JSON.stringify(ext.manifest.scopes));
+    const owned = !this.busy.has(id);
+    this.busy.add(id);
+    try {
+      if (this.store.read(this.key("ext_registered", id)) !== ext.manifest.version) await this.registerData(ext.manifest);
+      if (!this.store.read(this.key("ext_token", id))) {
+        const device = await this.store.api.post<{ id: string; token: string }>("/settings/devices", {
+          name: `${ext.manifest.name} (extension)`, kind: "extension", extension_id: id, scopes: ext.manifest.scopes
+        });
+        this.store.write(this.key("ext_token", id), device.token);
+        this.store.write(this.key("ext_device", id), device.id);
+        this.store.write(this.key("ext_scopes", id), JSON.stringify(ext.manifest.scopes));
+      }
+      if (!followed) this.approve(id, { scopes: ext.manifest.scopes, source: this.sourceOf(id) });
+      this.setList(this.enabledKey, [...new Set([...this.list(this.enabledKey), id])]);
+    } finally {
+      if (owned) this.busy.delete(id);
     }
-    this.setList(this.enabledKey, [...new Set([...this.list(this.enabledKey), id])]);
     this.errors.delete(id);
     this.start(id);
     this.changed();
@@ -473,20 +587,25 @@ export class ExtensionHost extends EventTarget {
 
   // A new token with the manifest's scopes in place of the old one.
   async grantScopes(id: string) {
-    await this.disable(id);
-    await this.enable(id);
+    this.busy.add(id);
+    try {
+      await this.turnOffHere(id);
+      await this.enable(id);
+    } finally {
+      this.busy.delete(id);
+    }
   }
 
-  // Stops the extension, revokes its token on the server and takes its MCP
-  // tools away. Its collections stay registered, so its records are kept.
+  // Stops the extension on every device of the person, revokes this
+  // device's token and takes its MCP tools away. Its collections stay
+  // registered, so its records are kept.
   async disable(id: string) {
-    this.stop(id);
-    this.setList(this.enabledKey, this.list(this.enabledKey).filter((i) => i !== id));
-    const device = this.store.read(this.key("ext_device", id));
-    for (const name of TOKEN_KEYS) this.store.write(this.key(name, id), null);
-    this.changed();
-    if (device) {
-      try { await this.store.api.deleteDevice(device); } catch { /* the token is dropped locally either way */ }
+    this.busy.add(id);
+    try {
+      this.approve(id, null);
+      await this.turnOffHere(id);
+    } finally {
+      this.busy.delete(id);
     }
     const ext = this.installed.get(id);
     const registered = this.key("ext_registered", id);
@@ -497,6 +616,19 @@ export class ExtensionHost extends EventTarget {
         // Not the version, so enabling registers the tools again.
         this.store.write(registered, `${manifest.version} without tools`);
       } catch { /* the tools stay until it is enabled and disabled again, or uninstalled */ }
+    }
+  }
+
+  // Stops it and revokes this device's token, leaving the other devices
+  // and the server's registration alone.
+  private async turnOffHere(id: string) {
+    this.stop(id);
+    this.setList(this.enabledKey, this.list(this.enabledKey).filter((i) => i !== id));
+    const device = this.store.read(this.key("ext_device", id));
+    for (const name of TOKEN_KEYS) this.store.write(this.key(name, id), null);
+    this.changed();
+    if (device) {
+      try { await this.store.api.deleteDevice(device); } catch { /* the token is dropped locally either way */ }
     }
   }
 
