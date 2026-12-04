@@ -63,7 +63,6 @@ const AquamarineApi = {
   },
 
   me() { return this.request("GET", "/me"); },
-  updatePreferences(preferences) { return this.request("PATCH", "/me", { preferences }); },
   today() { return this.request("GET", "/today"); },
   capture(text, source = "extension") { return this.send("/captures", { text, source }); },
   createTask(attrs) { return this.send("/tasks", attrs); },
