@@ -1141,6 +1141,11 @@ async fn daily(ctx: PageCtx, State(state): State<AppState>) -> Result<Response, 
     let day = time::today(ctx.zone);
     let title = day.format("%Y-%m-%d").to_string();
     let mut tx = state.pool.begin().await?;
+    // Two requests at once would each find no note and each make one.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
+        .bind(format!("daily:{account}"))
+        .execute(&mut *tx)
+        .await?;
     let keys = ring(&mut tx, &ctx).await?;
     let keys = keys.as_ref();
     let existing = titled(
@@ -1159,7 +1164,7 @@ async fn daily(ctx: PageCtx, State(state): State<AppState>) -> Result<Response, 
                 &mut tx,
                 account,
                 keys,
-                "AND parent_id IS NULL AND template = false AND kind IN ('page', 'folder')",
+                "AND parent_id IS NULL AND template = false AND kind = 'folder'",
                 DAILY_FOLDER,
             )
             .await?;
@@ -1547,7 +1552,11 @@ async fn duplicate(
     let mut changes = Changes::new(account);
     let copy = save.run(&mut tx, account, &mut changes, keys).await?;
     let mut events = changes.save(&mut tx).await?;
-    let rendered = original.rendered_body(original.display_title(), time::today(ctx.zone));
+    let rendered = if original.template {
+        original.rendered_body(original.display_title(), time::today(ctx.zone))
+    } else {
+        original.body.clone()
+    };
     let mut changes = Changes::new(account);
     let copy = set(&mut tx, account, &mut changes, copy, keys, |c| {
         c.body = rendered

@@ -7,11 +7,14 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "~/ui/dial
 import { attempt, note } from "../../notify";
 import { Row } from "./row";
 
-function summary(result: ImportResult) {
+// `unread`: files the preview listed as not UTF-8 or without a title,
+// which the import passes over without counting.
+function summary(result: ImportResult, unread: number) {
   const parts = [];
+  const skipped = result.skipped + unread;
   if (result.created) parts.push(`${result.created} ${result.created === 1 ? "page" : "pages"} added`);
   if (result.updated) parts.push(`${result.updated} updated`);
-  if (result.skipped) parts.push(`${result.skipped} skipped as too large`);
+  if (skipped) parts.push(`${skipped} skipped`);
   return parts.length ? `${parts.join(", ")}.` : "No Markdown notes found.";
 }
 
@@ -62,9 +65,10 @@ export function Import(props: { store: Store }) {
   async function apply() {
     const files = plan()?.files;
     if (!files) return;
+    const unread = plan()!.items.filter((i) => i.outcome === "not-text" || i.outcome === "no-title").length;
     setBusy("Importing");
     await attempt(async () => {
-      note(summary(await props.store.importNotes(files)));
+      note(summary(await props.store.importNotes(files), unread));
     });
     setPlan(null);
     setBusy("");

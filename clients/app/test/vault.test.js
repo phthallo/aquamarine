@@ -470,14 +470,25 @@ describe("vault", () => {
   });
 
   it("gives each workspace its own folder", async () => {
-    const { store, vault } = await setup();
+    const { store, fs, vault } = await setup();
     store.accounts = [{ id: "a1", name: "Personal" }, { id: "a2", name: "Work" }];
     expect(vault.path).toBe("/v");
     store.chooseWorkspace("a2");
     vault.follow();
     expect(vault.path).toBeNull();
     expect(vault.needsFolder).toBe(true);
-    await expect(vault.open("/v/")).rejects.toThrow("belongs to Personal");
+    for (const same of ["/v/", "/v\\"]) await expect(vault.open(same), same).rejects.toThrow("belongs to Personal");
+    for (const nested of ["/v/Work", "/"]) await expect(vault.open(nested), nested).rejects.toThrow("inside the folder of Personal, or holds it");
+    // Synced from another device, where Personal wrote it.
+    fs.files.set("/synced/.aquamarine/index.json", JSON.stringify({ pages: {}, account: "a1" }));
+    await expect(vault.open("/synced")).rejects.toThrow("belongs to Personal");
+    expect(vault.path).toBeNull();
+    await vault.open("/v2");
+    expect(vault.path).toBe("/v2");
+    // Written by a workspace this person no longer has.
+    fs.files.set("/old/.aquamarine/index.json", JSON.stringify({ pages: {}, account: "a9" }));
+    await vault.open("/old");
+    expect(vault.path).toBe("/old");
     store.stop();
   });
 

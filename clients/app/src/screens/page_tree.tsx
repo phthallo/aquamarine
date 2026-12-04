@@ -64,9 +64,10 @@ export function PageTree(props: TreeProps) {
 
   function isOpen(p: Page) { return open()[p.id] ?? p.kind === "section"; }
   function toggle(p: Page, value = !isOpen(p)) {
-    const next = { ...open(), [p.id]: value };
-    setOpen(next);
-    try { localStorage.setItem(OPEN_KEY, JSON.stringify(next)); } catch { /* storage unavailable */ }
+    setOpen({ ...open(), [p.id]: value });
+    // The sidebar and the Notes screen each show a tree; neither may write
+    // back the other's folders as they were when it mounted.
+    try { localStorage.setItem(OPEN_KEY, JSON.stringify({ ...loadOpen(), [p.id]: value })); } catch { /* storage unavailable */ }
   }
 
   function create(kind: "folder" | "section", parent: Page | null) {
@@ -130,6 +131,7 @@ export function PageTree(props: TreeProps) {
       <Show when={renaming() === p.page.id} fallback={<span class="title">{p.page.title || "Untitled"}</span>}>
         <input
           class="rename"
+          maxlength={200}
           value={p.page.title}
           ref={(el) => queueMicrotask(() => { el.focus(); el.select(); })}
           onClick={(e) => e.preventDefault()}

@@ -40,7 +40,7 @@ When the server accepts the host, the row is added at once with the status "Wait
 
 ### While extended
 
-The server looks for a TXT record named `_aquamarine.<host>` whose value is the row's token. It checks when the domain is added, every 10 minutes for the first 24 hours, then hourly, until a week has passed since the domain was added. The row does not refresh by itself; it shows what it knew when the tab opened or when "Check now" last answered. "Check now" checks at once; the button reads "Checking" and is disabled while the answer is awaited.
+The server looks for a TXT record named `_aquamarine.<host>` whose value is the row's token. It checks when the domain is added, every 10 minutes for the first 24 hours, then hourly, until a week has passed since the domain was added. While any row is "Waiting for DNS" or "Failed", the tab reads the list again every minute, so a domain the server verified shows "Verified" without "Check now". "Check now" checks at once; the button reads "Checking" and is disabled while the answer is awaited.
 
 The hint under a waiting row shows what was found and when: "No TXT record found at _aquamarine.<host>." or "_aquamarine.<host> has "<value>", not the token." followed by "Checked <time ago>.". If another workspace has already verified the same host, the row fails with "Another workspace already uses this domain." and no more checks follow.
 
@@ -81,7 +81,7 @@ The hint under a waiting row shows what was found and when: "No TXT record found
 | Server unreachable | The list does not load, with an error note. Add, check and remove show an error note and change nothing. | Same. |
 | Signed out | The app returns to sign-in. | The result is dropped. |
 | Key unavailable | No effect. | No effect. |
-| Changed elsewhere | The list shows what was read when Settings opened. Another member's add, remove or verification appears when Settings is opened again. | A "Check now" answer replaces that row. A remove for a domain already removed elsewhere is refused with an error note. |
+| Changed elsewhere | While a row is not verified, the list is read again every minute, so another member's add, remove or a verification shows within a minute. Otherwise changes appear when Settings is opened again. A minute's read that started before an add, check or remove made in this tab is dropped. | A "Check now" answer replaces that row. A remove for a domain already removed elsewhere is refused with an error note. |
 | Deleted elsewhere | The row stays until the list is read again. | Check or remove is refused, with an error note, because the domain is gone. |
 | Input changes | Cannot happen. | Cannot happen. |
 
@@ -128,9 +128,8 @@ After any of these the list matches the server, except where it was not read aga
 ## Open questions and verification
 
 - **Looks like a bug: bare domains.** The table always shows a `CNAME` row, which does not work for a bare domain; the guide says to use an `A` record (`crates/aquamarine-server/src/routes/publishing_domains.rs`, `crates/aquamarine-server/src/routes/docs.rs`).
-- **Looks like a bug: rows do not refresh.** A domain that verifies in the background shows as "Waiting for DNS" until the user presses "Check now" or reopens Settings (`clients/app/src/screens/settings/domains.tsx`).
 - **Not confirmed.** What visitors of a removed domain's old links see (the host no longer serves pages); whether the app shows the `A` record instruction anywhere; what a visitor sees at an unverified host; any role limit.
-- **Product call.** Whether the app should poll while a row is waiting, and whether to show the `A` record for bare domains.
-- Kept tests, `crates/aquamarine-contract/tests/cases/pages.rs`: `pages/publishing-domains`, `pages/publishing-domain-check`, `pages/publishing-domain-refused` and `pages/publishing-domain-moves`. No kept test covers the Settings group, the "Check now" button or the confirmation text.
+- **Product call.** Whether to show an `A` record for bare domains, and with what address: the server knows its host name, not the public address in front of it.
+- Kept tests, `crates/aquamarine-contract/tests/cases/pages.rs`: `pages/publishing-domains`, `pages/publishing-domain-check`, `pages/publishing-domain-refused` and `pages/publishing-domain-moves`. `clients/app/test/domains.test.tsx` "shows a domain the server verified in the background without Check now". No kept test covers the "Check now" button or the confirmation text.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

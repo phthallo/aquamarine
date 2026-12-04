@@ -475,6 +475,7 @@ function PageEditor(props: PageViewProps) {
       <textarea
         class="title-input"
         rows={1}
+        maxlength={200}
         value={title()}
         placeholder="Untitled"
         spellcheck={true}

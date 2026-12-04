@@ -917,3 +917,26 @@ describe("pages tree", () => {
     expect(store.pageTree.get("s1")?.map((p) => p.id)).toEqual(["n1", "n2"]);
   });
 });
+
+describe("duplicate", () => {
+  it("fills placeholders only when copying an encrypted template, with the workspace's date, and sends the copy sealed", async () => {
+    const server = fakeServer({ preferences: { timezone: "Pacific/Pago_Pago" } });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const { id } = await encryptPages(server, store, "Plan for {{title}} on {{date}}");
+    // Still 3 November in the workspace's zone, 4 November on most devices.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-04T05:00:00Z") });
+    try {
+      const plain = await store.duplicatePage(id);
+      expect((await store.loadPage(plain.id)).body).toBe("Plan for {{title}} on {{date}}");
+      (server.state.pages as { id: string; template?: boolean }[]).find((p) => p.id === id)!.template = true;
+      await store.refresh();
+      const filled = await store.duplicatePage(id);
+      expect((await store.loadPage(filled.id)).body).toBe("Plan for Diary on 2026-11-03");
+    } finally {
+      vi.useRealTimers();
+      store.stop();
+    }
+    expect(JSON.stringify(server.state.pages)).not.toContain("Plan for");
+  });
+});

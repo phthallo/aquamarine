@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, For, onCleanup, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { PublishingDomain } from "../../types";
 import { Button } from "~/ui/button";
@@ -13,16 +13,32 @@ const STATUS = {
   failed: { label: "Failed", tone: "danger" }
 } as const;
 
+const DOMAIN_POLL_MS = 60_000;
+
 // Custom domains for published pages. A domain is usable once its TXT
 // record is found; the server keeps checking for a week.
 export function Domains(props: { store: Store }) {
-  const { value: loaded, setValue: setDomains, error, load } = useLoad(() => props.store.api.publishingDomains());
+  const { value: loaded, setValue, error, load } = useLoad(() => props.store.api.publishingDomains());
   const domains = (): PublishingDomain[] => loaded() || [];
   const [host, setHost] = createSignal("");
   const [checking, setChecking] = createSignal<string>();
   const api = () => props.store.api;
+  // Counts changes made here, so a poll answer read before one is dropped.
+  let edits = 0;
+  const setDomains = (update: PublishingDomain[] | ((list: PublishingDomain[] | null) => PublishingDomain[])) => {
+    edits++;
+    setValue(typeof update === "function" ? update : () => update);
+  };
 
   const replace = (d: PublishingDomain) => setDomains(domains().map((x) => (x.id === d.id ? d : x)));
+
+  // The server's own checks can verify a domain while this tab is open.
+  const poll = setInterval(() => {
+    if (!domains().some((d) => d.status !== "verified")) return;
+    const before = edits;
+    api().publishingDomains().then((list) => { if (edits === before) setValue(() => list); }, () => {});
+  }, DOMAIN_POLL_MS);
+  onCleanup(() => clearInterval(poll));
 
   const [adding, setAdding] = createSignal(false);
   async function add(e: SubmitEvent) {

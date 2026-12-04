@@ -79,7 +79,7 @@ The user waits on the server; neither create nor delete is queued. Sync keeps ru
 | Signed out | Returns to sign-in. | Same. |
 | Key unavailable | Opens; notes show as locked. | Same. |
 | Changed elsewhere | The workspace list is replaced by the server's list on each full fetch, and on a sync when the server reports a workspace change. | Same. |
-| Deleted elsewhere | Requests for the deleted workspace are answered "not found"; the sync status shows "Sync failed" and the user stays on the workspace with its local copy. The client does not return to the workspace screen. | Same. |
+| Deleted elsewhere | The next sync or full fetch is answered "not found" (or "forbidden" when this person was removed). The client then asks for the list of this person's workspaces; if the list leaves the workspace out, the records and unsent writes for it are deleted on this device, the user moves to the only workspace left or to the workspace screen, and the error note "<name> was deleted, or you no longer have access to it." shows. If the list still names it (a proxy answered "not found"), the sync status shows "Sync failed" and nothing is deleted. | Same. |
 | Input changes | No effect. | No effect. |
 
 The user is left on the previous workspace, the new one, or the workspace screen.
@@ -92,7 +92,7 @@ The user is left on the previous workspace, the new one, or the workspace screen
 
 **Offline and sync.** Create and delete wait for the server. Switching empties the local copy at once, so the other workspace has no records on this device until the server is reached.
 
-**Other devices and members.** On other devices, requests for a deleted workspace fail with "not found" and the sync status shows "Sync failed"; they stay on it until the user switches or signs out.
+**Other devices and members.** Other devices leave a deleted workspace at their next sync, as described under "Deleted elsewhere".
 
 **History and undo.** No undo for delete.
 

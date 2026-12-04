@@ -83,5 +83,7 @@ describe("settings sections", () => {
     await vi.waitFor(() => expect(server.state.requests.some((r) => r.path === "/settings/import")).toBe(true));
     const sent = server.state.requests.find((r) => r.path === "/settings/import")!.body as FormData;
     expect(sent.getAll("notes[]").map((f) => (f as File).name)).toEqual(["Home.md", "Ideas.md", "Bad.md"]);
+    // The server passes over Bad.md without counting it; the result still does.
+    await vi.waitFor(() => expect(document.getElementById("note")?.textContent).toContain("1 skipped."));
   });
 });

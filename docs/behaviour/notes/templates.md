@@ -44,17 +44,15 @@ The user can keep using the app. Choosing "Duplicate" twice makes two copies.
 When the server answers, the copy is added to this device's notes. It has:
 
 - the original's title, unchanged (no "copy" added);
-- the original's body with every `{{date}}` replaced by today's date and every `{{title}}` replaced by the original's title;
+- the original's body, and if the original is a template, with every `{{date}}` replaced by today's date and every `{{title}}` replaced by the original's title;
 - the original's icon and tags;
 - the template mark off, whatever the original had.
 
 From the tree, the copy is then moved to the original's folder or section (a second write that is queued like any move) and opens in the current tab. From the palette the copy stays at the top level and opens. The copy is an ordinary note. Placeholders in it are text already filled in; editing it never changes the template.
 
-The date is today's date in the workspace's time zone, written as year, month and day with dashes (for example 2026-11-11). The user's date format preference is not used. In an encrypted workspace the server cannot read the body, so the copy is made on this device with the date of this device's clock; see Encryption.
+The date is today's date in the workspace's time zone, written as year, month and day with dashes (for example 2026-11-11). The user's date format preference is not used. In an encrypted workspace the server cannot read the body, so the copy is made on this device, with today's date in the same time zone; see Encryption.
 
-Only the two placeholders are replaced. Text such as `{{time}}` stays as typed. The match is exact: `{{ date }}` with spaces is not replaced.
-
-> Technical note: the same replacement runs for every note that is duplicated, not only templates. A note whose text contains `{{date}}` or `{{title}}` on purpose has it replaced in the copy.
+Only the two placeholders are replaced. Text such as `{{time}}` stays as typed. The match is exact: `{{ date }}` with spaces is not replaced. A note that is not a template is copied as it is, placeholders included.
 
 ## Modifiers
 
@@ -93,7 +91,7 @@ After any of these the user is on the same screen as before, with either no copy
 
 **Permissions.** Any member can duplicate a note. An API token needs a scope that writes pages to duplicate or to set the template mark. Setting the mark is a normal page update with `template` in it.
 
-**Encryption.** In an encrypted workspace the server cannot expand placeholders in a sealed body. The app reads the note on this device, replaces the placeholders with this device's clock and the note's title, makes a new note and then sets the icon and tags in a second write. The copy's title is the original's. A locked note cannot be duplicated.
+**Encryption.** In an encrypted workspace the server cannot expand placeholders in a sealed body. The app reads the note on this device, replaces a template's placeholders with today's date in the workspace's time zone and the note's title, makes a new note and then sets the icon and tags in a second write. The copy's title is the original's. A locked note cannot be duplicated.
 
 **Offline and sync.** Duplicating needs the server. Offline it shows an error note and does nothing. The daily note is the exception: it can be made offline from a template this device already holds ([daily note](daily-note.md)).
 
@@ -121,18 +119,15 @@ After any of these the user is on the same screen as before, with either no copy
 
 - **Two templates named "Daily note".** The server uses the first one it finds by title. Which one is not confirmed.
 - **A template renamed.** Renaming "Daily note" stops it being used for new daily notes; see [rename a page](rename-a-page.md#edge-cases).
-- **Placeholders inside code.** They are replaced in code fences and inline code too.
+- **Placeholders inside code.** In a template they are replaced in code fences and inline code too.
 - **No way to undo the mark.** The app shows no way to see which notes are templates. A note someone marked through the API shows no difference.
 - **Duplicating a template produces a normal note**, so it can be duplicated again without a mark.
-- **Different dates on the two paths.** The server uses the workspace's time zone; the encrypted path uses the device clock. Near midnight in another zone these can differ by a day.
 - **Offline daily note with a template that was never opened.** The body of a template not yet fetched to this device is empty, so the daily note starts blank.
 
 ## Open questions and verification
 
 - **Product call.** No screen sets or clears the template mark and nothing shows it. Whether the Rust client should offer "Make template" and "New from template" is for the owner. [STATUS.md](../../../STATUS.md) lists it as planned.
-- **Looks like a bug: placeholders are replaced in any duplicated note.** A note that holds `{{date}}` or `{{title}}` as plain text loses them in its copy (`rendered_body` and `duplicate` in `crates/aquamarine-server/src/routes/pages.rs`; bug triage #52).
-- **Looks like a bug: two clocks for `{{date}}`.** The server uses the workspace's time zone, the device path uses the device's clock (`clients/app/src/store.ts` `renderTemplate`).
 - **Not confirmed.** Whether AI or MCP can set the mark; what the screen shows if the user navigates away while a duplicate is pending; which "Daily note" template wins if there are several.
-- Kept tests: `crates/aquamarine-contract/tests/cases/pages.rs` `pages/duplicate-template`. The daily note's use of a template is covered in [daily note](daily-note.md). No kept test covers duplicating from the tree or palette, the encrypted path, or the refusal for a locked note.
+- Kept tests: `crates/aquamarine-contract/tests/cases/pages.rs` `pages/duplicate-template` and `pages/duplicate` (a note that is not a template keeps its placeholders); `clients/app/test/pages.test.tsx` "fills placeholders only when copying an encrypted template, with the workspace's date, and sends the copy sealed". The daily note's use of a template is covered in [daily note](daily-note.md). No kept test covers duplicating from the tree or palette, or the refusal for a locked note.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

@@ -313,6 +313,34 @@ describe("sync", () => {
     expect(todayCalls()).toBe(2);
   });
 
+  it("leaves a workspace deleted elsewhere only once the workspace list confirms it", async () => {
+    const server = fakeServer();
+    server.me.accounts.push({ id: "a2", name: "Work" }, { id: "a3", name: "Club" });
+    let gone = null;
+    const fetch = (url, init = {}) => {
+      const account = init.headers?.["X-Aquamarine-Account"];
+      if (account && account === gone) return Promise.resolve(new Response(JSON.stringify({ error: "not found" }), { status: 404 }));
+      return server.fetch(url, init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+
+    // A 404 from something in front of the server: the workspace is still listed.
+    gone = "a1";
+    await store.sync();
+    expect(store.accountId).toBe("a1");
+    expect(store.error).toBe("not found");
+
+    const told = [];
+    store.addEventListener("refused", (e) => told.push(e.detail));
+    server.me.accounts.shift();
+    await store.sync();
+    expect(store.accountId).toBe(null);
+    expect(store.accounts.map((a) => a.id)).toEqual(["a2", "a3"]);
+    expect(store.error).toBe(null);
+    expect(told).toEqual(["Personal was deleted, or you no longer have access to it."]);
+  });
+
   it("picks up a theme and onboarding finished on another device", async () => {
     const { store, server } = make({ onboarded: false }, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
@@ -794,6 +822,19 @@ describe("outbox", () => {
     const sent = server.state.pages.filter((p) => p.title === "2026-11-03");
     expect(sent).toHaveLength(1);
     expect(sent[0].parent_id).toBe(server.state.pages.find((p) => p.title === "Daily notes").id);
+  });
+
+  it("files a daily note made on this device under a folder, never a note titled like the folder", async () => {
+    const { store } = make({ pages: [
+      { id: "n1", kind: "page", title: "Daily notes", body: "How I keep my days", updated_at: "2026-11-03T10:00:00Z" }
+    ] }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    const daily = store.dailyPageFor("2026-11-04");
+    const parent = store.pages.get(daily.parent_id);
+    expect(parent.kind).toBe("folder");
+    expect(parent.id).not.toBe("n1");
+    expect(store.dailyPageFor("2026-11-05").parent_id).toBe(parent.id);
+    store.stop();
   });
 
   it("keeps a newer local edit when the answer to an older write arrives", async () => {

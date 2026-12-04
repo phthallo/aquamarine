@@ -618,9 +618,16 @@ export class Store extends EventTarget {
     const id = this.accountId;
     if (!id) return;
     await this.api.deleteWorkspace(id, confirmTakedown);
+    this.leaveWorkspace(id, this.accounts.filter((a) => a.id !== id));
+  }
+
+  // Moves off a workspace that is gone, to the only one left or to the
+  // workspace chooser.
+  private leaveWorkspace(id: string, accounts: Me["accounts"]) {
     this.stop();
-    this.accounts = this.accounts.filter((a) => a.id !== id);
+    this.accounts = accounts;
     this.me = null;
+    this.error = null;
     this.write("account", null);
     this.write("cursor", 0);
     this._api = null;
@@ -785,7 +792,7 @@ export class Store extends EventTarget {
       const api = this.api;
       // Before the first sign-in sync, /me names the person whose kept
       // writes to read. Its cursor serves below unless writes go out first.
-      let me: Me | null = this.me || this._outboxKey != null ? null : await this.meOf(api);
+      let me: Me | null = this.me || this._outboxKey != null ? null : await api.me();
       if (this.stale(generation)) return;
       await this.loadOutbox(me?.user?.id);
       if (this.outbox.length) {
@@ -795,7 +802,7 @@ export class Store extends EventTarget {
       if (this.stale(generation)) return;
       // The cursor is read before the lists, so a change committed while
       // they load comes again from the feed and is not skipped.
-      me ??= await this.meOf(api);
+      me ??= await api.me();
       if (this.stale(generation)) return;
       const [today, tasks, projects, pages, routines, focusSessions, notifications] = await Promise.all([
         api.today(), api.tasks(), api.projects(), api.pages(), api.routines(), api.focusSessions(), api.notifications()
@@ -825,10 +832,15 @@ export class Store extends EventTarget {
       // Best effort: pages open one at a time without it.
       this._encryptedLoad = this.loadEncryptedBodies(generation).catch(() => {});
     } catch (e) {
-      if (!this.stale(generation)) this.fail(e);
+      await this.failSync(e, generation);
     } finally {
       if (!this.stale(generation)) this.endSync();
     }
+  }
+
+  private async failSync(e: unknown, generation: number) {
+    if (this.stale(generation) || (await this.leaveIfGone(e)) || this.stale(generation)) return;
+    this.fail(e);
   }
 
   private endSync() {
@@ -850,24 +862,19 @@ export class Store extends EventTarget {
     return this._refreshAgain.promise;
   }
 
-  // /me, which answers 403 or 404 once this person can no longer open the
-  // workspace (deleted elsewhere, or they were removed from it). A proxy
-  // can answer 404 too, so the workspace list without it must confirm.
-  private async meOf(api: Api): Promise<Me> {
+  // Every request answers 403 or 404 once this person can no longer open
+  // the workspace (deleted elsewhere, or they were removed from it). A
+  // proxy can answer 404 too, so the workspace list without it must
+  // confirm. True when this device left the workspace.
+  private async leaveIfGone(e: unknown): Promise<boolean> {
     const account = this.accountId;
-    try {
-      return await api.me();
-    } catch (e) {
-      if (e instanceof ApiError && (e.status === 404 || (e.status === 403 && !e.data?.locked)) && account) {
-        const mine = await new Api({ server: this.server!, token: this.token, fetch: this.fetchFn }).me().catch(() => null);
-        if (mine && !mine.accounts.some((a) => a.id === account) && account === this.accountId) {
-          this.outbox = [];
-          this.forgetWorkspace(account);
-          this.changed();
-        }
-      }
-      throw e;
-    }
+    if (!(e instanceof ApiError) || !account || !(e.status === 404 || (e.status === 403 && !e.data?.locked))) return false;
+    const mine = await new Api({ server: this.server!, token: this.token, fetch: this.fetchFn }).me().catch(() => null);
+    if (!mine || mine.accounts.some((a) => a.id === account) || account !== this.accountId) return false;
+    const name = this.accounts.find((a) => a.id === account)?.name || "This workspace";
+    this.leaveWorkspace(account, mine.accounts);
+    this.dispatchEvent(new CustomEvent("refused", { detail: `${name} was deleted, or you no longer have access to it.` }));
+    return true;
   }
 
   // Incremental fetch from the change feed, after the outbox flushes.
@@ -913,7 +920,7 @@ export class Store extends EventTarget {
       const day = dayOf(new Date(), this.pref("timezone") || undefined);
       const newDay = this._syncedDay != null && this._syncedDay !== day;
       const [me, today] = await Promise.all([
-        meChanged || resume ? this.meOf(this.api) : null,
+        meChanged || resume ? this.api.me() : null,
         touched || resume || newDay || this.today == null ? this.api.today() : null
       ]);
       if (this.stale(generation)) return;
@@ -928,7 +935,7 @@ export class Store extends EventTarget {
       this.syncedAt = new Date();
       if (received || me || today) this.snapshot();
     } catch (e) {
-      if (!this.stale(generation)) this.fail(e);
+      await this.failSync(e, generation);
     } finally {
       if (!this.stale(generation)) this.endSync();
     }
@@ -1862,7 +1869,8 @@ export class Store extends EventTarget {
       const page = await this.loadPage(id);
       if (page.locked || page.body == null) throw new ApiError(403, "This page is end-to-end encrypted and this device has no key for it.");
       const title = page.title || "Untitled";
-      const created = await this.api.createPage(page.title, renderTemplate(page.body, title));
+      const body = page.template ? renderTemplate(page.body, title, dayOf(new Date(), this.pref("timezone") || undefined)) : page.body;
+      const created = await this.api.createPage(page.title, body);
       const copy = page.icon || page.tags.length ? await this.api.updatePage(created.id, { icon: page.icon ?? null, tag_names: page.tags.join(",") }, created.tags) : created;
       this.pages.set(copy.id, copy);
       this.snapshot();
@@ -1912,7 +1920,7 @@ export class Store extends EventTarget {
 
   // A template whose body was never fetched to this device starts the note blank.
   private makeDailyPage(date: string) {
-    const folder = [...this.pages.values()].find((p) => !p.archived_at && !p.parent_id && !p.template && p.kind !== "section" && p.title === DAILY_FOLDER)
+    const folder = [...this.pages.values()].find((p) => !p.archived_at && !p.parent_id && !p.template && p.kind === "folder" && p.title === DAILY_FOLDER)
       || this.createPage(DAILY_FOLDER, "", null, "folder");
     const template = this.pageList.find((p) => p.template && p.title === DAILY_TEMPLATE);
     const body = template?.body ? renderTemplate(template.body, date, date) : "";
@@ -1944,8 +1952,10 @@ export class Store extends EventTarget {
         const k = key(parent, note.title);
         const page = existing.get(k);
         if (page) {
-          if (page.body !== note.body) await this.updatePage(page.id, { body: note.body });
-          result.updated++;
+          if (page.body !== note.body) {
+            await this.updatePage(page.id, { body: note.body });
+            result.updated++;
+          }
         } else {
           const created = this.createPage(note.title, note.body, parent);
           existing.set(k, created);
