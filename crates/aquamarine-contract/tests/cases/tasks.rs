@@ -289,7 +289,10 @@ fn unschedule(env: &Env) -> Outcome {
     env.expect(&resp, "tasks_unschedule")?;
     resp.same("/scheduled_at", Value::Null)?;
     // A done task keeps its status and completion time.
-    let done = plant(&ws)?;
+    let done = ws.create(
+        "/tasks",
+        json!({ "title": "Water tomatoes", "scheduled_at": format!("{}T10:00:00Z", today()) }),
+    )?;
     let completed = ws.post(&format!("/tasks/{done}/complete"), json!({}))?;
     let resp = ws.post(&format!("/tasks/{done}/unschedule"), json!({}))?;
     resp.same("/status", json!("done"))?;
