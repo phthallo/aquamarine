@@ -74,6 +74,8 @@ The extension holds only optional access to web addresses, and the browser's per
 
 **Signing out.** "Sign out" tells the server to end this device's session (an error from the server is ignored), then clears the token, the workspace and the stored profile from this device. The page returns to the sign-in choices; the server address stays. The next captures show "Not connected". Captures still waiting for the server are not cleared; they go out after the person signs in again to the same server and workspace ([capture from the browser](capture-from-the-browser.md)).
 
+**Rejected token.** When the server answers any request with a 401, the extension clears the token and keeps the server address and workspace. The options page then opens on the sign-in choices, and the popup's "Sign in again" link opens it. Captures made meanwhile wait and go out after the next sign-in to the same server and workspace.
+
 ## Modifiers
 
 | Variant | Set at the start | Changed while extended |

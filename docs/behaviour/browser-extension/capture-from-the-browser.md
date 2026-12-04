@@ -64,8 +64,8 @@ There is no extended state for the menu item and the shortcut. For the popup, th
 
 - The title is the selected text, trimmed and cut to 300 characters. Without a selection it is the tab's title, cut to 300 characters; a tab with no title falls back to the link address, then to "Untitled". The link's own text is never used.
 - The notes are the address of the link, or of the page when no link was clicked. When there is a selection, the tab's title comes first, then a new line, then the address.
-- On success the badge shows a green "+1" and, 1.5 seconds later, the extension refreshes the unscheduled count. When the server could not be reached and the capture waits in the extension, the "+1" is grey.
-- On failure the badge shows a red "!", and the toolbar button's tooltip names the cause, such as "Aquamarine: The server rejected the token. Make a new one under Settings, Account." or "Aquamarine: Not connected". The tooltip goes back to "Aquamarine" with the next successful refresh.
+- On success the badge shows a green "+1" and, 1.5 seconds later, the extension refreshes the unscheduled count. When the server could not be reached, or the extension is signed out after a rejected token, the capture waits in the extension and the "+1" is grey.
+- On failure the badge shows a red "!", and the toolbar button's tooltip names the cause, such as "Aquamarine: Signed out" or "Aquamarine: Not connected". The tooltip goes back to "Aquamarine" with the next successful refresh.
 
 After "Add", "Save this page" or ticking a task in the popup, the badge shows the new unscheduled count as soon as the server answers.
 
@@ -98,13 +98,13 @@ The popup shows the last list it stored at once, then replaces it with fresh dat
 | Switch workspace | Changing the workspace in the options affects the next capture only. | A request in flight goes to the workspace it started with. |
 | Window hidden or closed | The popup closes. | The request in flight is not cancelled by closing the popup. Closing the whole browser may drop it. Not confirmed. |
 | Server unreachable or failing (5xx, 429) | The capture waits in the extension. | "Add" and "Save this page": status "The server is not answering. Saved here; it sends when the server is back.", and the box is cleared; then the popup's refresh fails and the status names how many captures wait. Menu and shortcut: grey "+1" badge. Ticking a task off is not kept: the checkbox goes back. |
-| Signed out | The popup shows "Connect to Aquamarine". | A request already sent may fail with the token message below. |
+| Signed out | Never connected, or signed out from the options: the popup shows "Connect to Aquamarine". After a rejected token: see below. | A request already sent may fail with a 401, which signs the extension out as below. |
 | Key unavailable | Cannot happen. The extension holds no encryption key and never reads or writes encrypted content. | Cannot happen. Captures become unscheduled plain tasks. See Encryption. |
 | Changed elsewhere | Cannot happen. A capture creates a new task and edits nothing. Ticking a task completes the version the server has. | Same. |
 | Deleted elsewhere | The Today list may still show a task deleted elsewhere until the next refresh. | Ticking a deleted task shows the server's error and the checkbox goes back. |
 | Input changes | Not applicable: the popup takes keyboard and pointer. | Not applicable. |
 
-If the server rejects the token (a 401), the popup's status reads "The server rejected the token. Make a new one under Settings, Account." The extension does not clear the token and does not return to sign-in by itself; the user opens the options and signs in again ([extension sign-in and options](extension-sign-in-and-options.md)). This differs from the app, which forgets the token on a 401 ([records and sync](../foundations/records-and-sync.md)).
+If the server rejects the token (a 401), the extension clears the stored token, as the app does ([records and sync](../foundations/records-and-sync.md)), and keeps the server address and workspace. The popup still shows the last Today list; its status reads "Signed out", followed by how many captures wait, and a "Sign in again" link that opens the options ([extension sign-in and options](extension-sign-in-and-options.md)). Captures and saved pages made while signed out wait in the extension like offline ones ("Signed out. Saved here; it sends after you sign in.") and go out after the next sign-in to the same server and workspace.
 
 Other status messages: "Not connected" (no server or token stored), "Can't reach the server", and for any other server refusal, the server's own message.
 
@@ -114,7 +114,7 @@ Other status messages: "Not connected" (no server or token stored), "Can't reach
 
 **Encryption.** The extension cannot read or write encrypted content. Tasks are not part of an encrypted collection, so captures are unaffected. A token with keys is a separate kind and is not used here.
 
-**Offline and sync.** Captures and saved pages made while the server is unreachable or failing wait in `chrome.storage` and go out oldest first on the next background refresh (the alarm, a capture, or opening the popup once the server answers). Each waits for the server and workspace it was made for: after the user changes either in the options, it stays until they are chosen again, and is never sent elsewhere. A waiting capture the server then refuses (a 4xx other than 401 and 429) is dropped. Each capture carries an id made in the extension, so one the server got before its answer was lost is not made twice when it is sent again. Ticking tasks off is not kept. The badge count comes from the server and is only as fresh as the last background refresh.
+**Offline and sync.** Captures and saved pages made while the server is unreachable or failing wait in `chrome.storage` and go out oldest first on the next background refresh (the alarm, a capture, or opening the popup once the server answers). Each waits for the server and workspace it was made for: after the user changes either in the options, it stays until they are chosen again, and is never sent elsewhere. A waiting capture the server then refuses (a 4xx other than 401 and 429) is dropped; a 401 signs the extension out and the capture keeps waiting. Each capture carries an id made in the extension, so one the server got before its answer was lost is not made twice when it is sent again. Ticking tasks off is not kept. The badge count comes from the server and is only as fresh as the last background refresh.
 
 **Other devices and members.** A captured task appears in the app on every device within 30 seconds. All members of the workspace see it; it has no owner other than the workspace.
 
@@ -147,9 +147,8 @@ Other status messages: "Not connected" (no server or token stored), "Can't reach
 
 ## Open questions and verification
 
-- **Product call: on a 401 the extension keeps the token.** The app forgets it and returns to sign-in.
 - **Not confirmed:** private windows, a popup closed during a request, Firefox popup sizing, and ticking a task of an archived project.
 - **Text captured from the browser never reaches the journal.** The popup's "Add" posts to the server's capture endpoint with source "extension", which makes tasks. The app's own capture writes the raw words to the daily note ([capture chat](../shell/quick-capture.md)). The two clients differ on purpose or by omission; Not confirmed which.
-- Kept tests: `clients/app/test/extension_outbox.test.js` covers the waiting captures in `api.js`; `clients/app/test/extension_popup.test.js` covers the badge after a popup "Add" and the tooltip after a failed menu capture. The server side of a capture is covered by the task and title-parsing documents' tests.
+- Kept tests: `clients/app/test/extension_outbox.test.js` covers the waiting captures in `api.js`; `clients/app/test/extension_popup.test.js` covers the badge after a popup "Add", and a rejected token: sign-out, waiting captures, the "Sign in again" link and sending after sign-in. The server side of a capture is covered by the task and title-parsing documents' tests.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.
