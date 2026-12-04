@@ -37,6 +37,9 @@ import { CORE, CORE_CLAIMS, coreMatches, coreRef, referencePill, savedName, save
 import { LinkedFrom, refParts } from "./record_links_field";
 import { fillPill } from "../extensions/icons";
 import { glideTo } from "~/lib/glide";
+import { notesLinking, rewriteLinks, skippedLinksNote } from "../note_rename";
+import { canLink, renameLinks } from "../wikilink_rename";
+import { matchTitles } from "../editor/note_titles";
 
 // Opens the record a reference link names in its extension's tab.
 function openReference(store: Store, nav: Pick<Nav, "go">, href: string, label: string) {
@@ -270,6 +273,38 @@ function PageEditor(props: PageViewProps) {
   }
   const edit = () => switchTo("edit");
 
+  // [[links]] to the old title are rewritten when the title edit ends (the
+  // field loses focus, Enter, or the note closes), not on each autosave, so
+  // linking notes never point at a half-typed title. The linking notes are
+  // found before the first save: afterwards the old title no longer leads here.
+  let renaming: { old: string; linking: string[] } | null = null;
+  function startRename() {
+    const p = page();
+    if (renaming || !p || !isNote(p) || p.locked) return;
+    renaming = { old: savedTitle, linking: notesLinking(props.store, p, savedTitle) };
+  }
+  async function finishRename() {
+    // A cleared title saves as "Untitled", which is no title to link to.
+    if (!renaming || !title().trim()) return;
+    if (state() === "Editing" || state() === "Not saved") save();
+    while (saving) await saving;
+    const from = renaming;
+    if (!from || typedTitle() !== savedTitle) return;
+    renaming = null;
+    const next = savedTitle;
+    if (next.toLowerCase() === from.old.toLowerCase()) return;
+    // The open note's own links change in the editor, which saves them.
+    const self = serverId();
+    const own = !disposed && self && from.linking.includes(self) && canLink(next) ? renameLinks(body(), from.old, next) : null;
+    if (own != null) {
+      setBody(own);
+      changed();
+    }
+    const others = own != null ? from.linking.filter((id) => id !== self) : from.linking;
+    const skipped = await rewriteLinks(props.store, others, from.old, next);
+    if (skipped) note(skippedLinksNote(skipped, from.old, next));
+  }
+
   // The title wraps instead of scrolling sideways, so its height follows
   // the text and the pane width.
   let titleField: HTMLTextAreaElement | undefined;
@@ -420,6 +455,7 @@ function PageEditor(props: PageViewProps) {
     disposed = true;
     flush();
     if (!saving) discardIfBlank();
+    if (renaming) void finishRename();
   });
 
   return (
@@ -442,9 +478,11 @@ function PageEditor(props: PageViewProps) {
           // A title is one line: pasted line breaks become spaces.
           const flat = e.currentTarget.value.replace(/\s*[\r\n]+\s*/g, " ");
           if (flat !== e.currentTarget.value) e.currentTarget.value = flat;
+          startRename();
           setTitle(flat);
           changed();
         }}
+        onBlur={() => void finishRename()}
         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); edit(); } }}
       />
       <div class="toolbar">
@@ -603,6 +641,7 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
       ]);
       return saved ? found.map((m) => ({ ...m, saved })) : found;
     },
+    notes: (query) => matchTitles(props.store.pageList.filter((p) => p.id !== props.pageId), query).map((p) => ({ id: p.id, title: p.title!.trim(), subtitle: null })),
     label: (extensionId, recordId, saved) => referencePill(props.store, extensionId, recordId, saved),
     saved: (extensionId, recordId, saved) => savedPill(props.store, extensionId, recordId, saved)
   };
@@ -665,7 +704,12 @@ function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: 
     const link = (e.target as HTMLElement).closest("a");
     if (!link) return;
     e.preventDefault();
-    if (link.dataset.wiki != null) props.openLink({ wiki: link.dataset.wiki });
+    const hash = link.getAttribute("href") || "";
+    // Footnotes and their back links; the app's own routes use the hash.
+    if (/^#fn(ref)?-/.test(hash)) {
+      const to = prose?.querySelector(`[id="${CSS.escape(hash.slice(1))}"]`);
+      if (to) glideTo(to);
+    } else if (link.dataset.wiki != null) props.openLink({ wiki: link.dataset.wiki });
     else if (link.dataset.ref != null) props.openLink({ href: `aquamarine:${link.dataset.ref}`, text: link.dataset.label ?? link.textContent ?? "" });
     else if (/^(https?|mailto):/.test(link.getAttribute("href") || "")) openExternal(link.href);
   }

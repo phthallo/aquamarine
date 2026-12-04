@@ -1,17 +1,155 @@
-import { marked, type Tokens } from "marked";
+import { marked, type Token, type Tokens, type TokenizerAndRendererExtension } from "marked";
 import DOMPurify from "dompurify";
+import { parser, GFM } from "@lezer/markdown";
 import { parseReference } from "./references";
 import { isRawLabel, urlLabel } from "./link_label";
 import { MARK, columnsHtml, markColumns, withoutMarkers } from "./columns";
 
 // Obsidian-flavoured Markdown: frontmatter, [[wikilinks]], ==highlights==,
-// #tags and > [!type] callouts on top of GitHub Markdown. The server renders
-// the same syntax with its own renderer.
+// %%comments%%, footnotes, #tags and > [!type] callouts on top of GitHub
+// Markdown. Published pages are rendered by aquamarine-core's markdown
+// module, which this matches: code is code spans and fenced or indented
+// code blocks, and comments, wikilinks and highlights are only read outside
+// code. A comment opens at `%%` or `<!--` and closes at the next `%%` or
+// `-->`; an unclosed one runs to the end.
 
 const FRONTMATTER = /^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/;
 const WIKILINK = /(!?)\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]/g;
-const HIGHLIGHT = /==([^=\n]+)==/g;
-const CALLOUT = /^(\s*>\s*)\[!([a-z]+)\][+-]?[ \t]*(.*)$/i;
+const WIKILINK_AT = /(!?)\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]/y;
+const HIGHLIGHT_AT = /==[^=\n]+==/y;
+const EDGE_SPACE = /^[ \t\n\v\f\r\0]+|[ \t\n\v\f\r\0]+$/g;
+const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif"];
+
+export type Range = [number, number];
+
+const lezer = parser.configure(GFM);
+const CODE_NODES = new Set(["FencedCode", "CodeBlock", "InlineCode"]);
+
+export function stripEdges(s: string) {
+  return s.replace(EDGE_SPACE, "");
+}
+
+// Code spans and fenced or indented code blocks of `text`, shifted by `offset`.
+export function codeRanges(text: string, offset = 0): Range[] {
+  const out: Range[] = [];
+  lezer.parse(text).iterate({
+    enter(node) {
+      if (!CODE_NODES.has(node.name)) return;
+      out.push([node.from + offset, node.to + offset]);
+      return false;
+    }
+  });
+  return out;
+}
+
+function commentLength(text: string, at: number): number | null {
+  const [open, close] = text.startsWith("%%", at) ? ["%%", "%%"] : text.startsWith("<!--", at) ? ["<!--", "-->"] : [null, null];
+  if (!open || !close) return null;
+  const end = text.indexOf(close, at + open.length);
+  return end < 0 ? text.length - at : end + close.length - at;
+}
+
+// Walks `text` outside `skip` (sorted, not overlapping), calling `find` at
+// each position; a match of the length it returns is kept and stepped over.
+function scan(text: string, skip: Range[], find: (at: number) => number | null): Range[] {
+  const out: Range[] = [];
+  let s = 0;
+  let i = 0;
+  while (i < text.length) {
+    while (s < skip.length && skip[s][1] <= i) s++;
+    if (s < skip.length && skip[s][0] <= i) {
+      i = skip[s][1];
+      continue;
+    }
+    const length = find(i);
+    if (length != null) {
+      out.push([i, i + length]);
+      i += Math.max(length, 1);
+      continue;
+    }
+    i++;
+  }
+  return out;
+}
+
+function merge(ranges: Range[]): Range[] {
+  const out: Range[] = [];
+  for (const [from, to] of [...ranges].sort((a, b) => a[0] - b[0])) {
+    const last = out[out.length - 1];
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+    else out.push([from, to]);
+  }
+  return out;
+}
+
+function commentsOutside(text: string, code: Range[]) {
+  return scan(text, code, (at) => commentLength(text, at));
+}
+
+function without(text: string, ranges: Range[]) {
+  let out = "";
+  let at = 0;
+  for (const [from, to] of ranges) {
+    out += text.slice(at, from);
+    at = to;
+  }
+  return out + text.slice(at);
+}
+
+export interface WikiMatch {
+  from: number;
+  to: number;
+  embed: boolean;
+  // The title without surrounding whitespace, and where it is written.
+  title: string;
+  titleFrom: number;
+  titleTo: number;
+  alias: string | undefined;
+}
+
+// What a reader sees: the alias, or the title when there is none.
+function wikiText(link: WikiMatch) {
+  return stripEdges(link.alias ?? "") || link.title;
+}
+
+// Wikilinks outside `hidden`. A link that ends inside hidden text is text.
+function wikilinksOutside(text: string, hidden: Range[]): WikiMatch[] {
+  const out: WikiMatch[] = [];
+  scan(text, hidden, (at) => {
+    WIKILINK_AT.lastIndex = at;
+    const m = WIKILINK_AT.exec(text);
+    if (!m) return null;
+    const end = at + m[0].length;
+    if (hidden.some(([from, to]) => from < end && end <= to)) return null;
+    const start = at + m[1].length + 2;
+    const lead = m[2].length - m[2].replace(/^[ \t\n\v\f\r\0]+/, "").length;
+    const title = stripEdges(m[2]);
+    out.push({ from: at, to: end, embed: !!m[1], title, titleFrom: start + lead, titleTo: start + lead + title.length, alias: m[3] });
+    return m[0].length;
+  });
+  return out;
+}
+
+// The wikilinks of a note as aquamarine-core's markdown::parse finds them:
+// outside code and comments, frontmatter included. `%%` in frontmatter
+// opens no comment.
+export function noteWikilinks(source: string): WikiMatch[] {
+  const fmLength = splitFrontmatter(source)[0].length;
+  const code = codeRanges(source.slice(fmLength), fmLength);
+  const notComment = merge(fmLength ? [...code, [0, fmLength]] : code);
+  const hidden = merge([...code, ...commentsOutside(source, notComment)]);
+  return wikilinksOutside(source, hidden);
+}
+
+// Whether a link title names a file other than a note, as `photo.png` does.
+export function namesFile(title: string) {
+  return fileExtension(title) != null;
+}
+
+function fileExtension(title: string) {
+  const m = title.match(/\.([a-z0-9]{1,5})$/i);
+  return m && m[1].toLowerCase() !== "md" ? m[1].toLowerCase() : null;
+}
 
 interface Entry { key: string; value: string; lines: string[] }
 
@@ -77,47 +215,215 @@ export function setProperties(source: string, patch: Record<string, string | str
   return `---\n${block.join("\n")}\n---\n${rest}`;
 }
 
-// Plain CommonMark: wikilinks become links with the `wiki:` scheme and
-// callouts become quotes whose first line carries the type.
-function toCommonMark(lines: string[]) {
-  return lines.map((line) => {
-    const callout = line.match(CALLOUT);
-    if (callout) return `${callout[1]}[!${callout[2].toLowerCase()}] ${callout[3].trim()}`;
-    return line
-      .replace(WIKILINK, (_, _embed: string, title: string, label: string | undefined) => {
-        const target = title.trim();
-        const text = (label ?? target).trim() || target;
-        return `[${text}](wiki:${encodeURIComponent(target)})`;
-      })
-      .replace(HIGHLIGHT, "<mark>$1</mark>");
-  }).join("\n");
+// Each wikilink is replaced by one character from the private-use planes
+// while the Markdown is parsed, and drawn once the HTML is safe. A note's
+// own characters from those planes are replaced first.
+const TOKEN_BASE = 0xf0000;
+const TOKEN_CHARS = /[\u{F0000}-\u{10FFFF}]/gu;
+
+// The body as Markdown for marked: comments outside code removed, each
+// wikilink outside code a token, each highlight outside code a <mark>.
+// Removing a comment or a link can change what is code (a comment can hide
+// a fence, a link can take a span's opening backtick), so the text is read
+// again after each change.
+function settle(body: string): { text: string; links: WikiMatch[] } {
+  let text = body.replace(TOKEN_CHARS, "�");
+  const links: WikiMatch[] = [];
+  for (;;) {
+    const code = codeRanges(text);
+    const comments = commentsOutside(text, code);
+    if (comments.length) {
+      text = without(text, comments);
+      continue;
+    }
+    const found = wikilinksOutside(text, code);
+    if (!found.length) return { text: withMarks(text, code), links };
+    let out = "";
+    let at = 0;
+    for (const link of found) {
+      out += text.slice(at, link.from) + String.fromCodePoint(TOKEN_BASE + links.length);
+      links.push(link);
+      at = link.to;
+    }
+    text = out + text.slice(at);
+  }
+}
+
+function withMarks(text: string, code: Range[]) {
+  const found = scan(text, code, (at) => {
+    HIGHLIGHT_AT.lastIndex = at;
+    return HIGHLIGHT_AT.exec(text)?.[0].length ?? null;
+  }).filter(([from, to]) => !code.some(([a, b]) => a < to && from < b));
+  let out = "";
+  let at = 0;
+  for (const [from, to] of found) {
+    out += `${text.slice(at, from)}<mark>${text.slice(from + 2, to - 2)}</mark>`;
+    at = to;
+  }
+  return out + text.slice(at);
+}
+
+// Draws the wikilink tokens: in text as links (or, for a file embed, the
+// note that it is not available), in code and attributes as their text.
+function placeLinks(root: DocumentFragment, links: WikiMatch[], exists: (title: string) => boolean) {
+  const link = (i: number) => links[i - TOKEN_BASE];
+  const plain = (s: string) => s.replace(TOKEN_CHARS, (c) => { const l = link(c.codePointAt(0)!); return l ? wikiText(l) : ""; });
+  const texts: Text[] = [];
+  // Elements and text (NodeFilter.SHOW_ELEMENT | SHOW_TEXT, which the
+  // fixture script's Node lacks as globals).
+  const walker = document.createTreeWalker(root, 0x1 | 0x4);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.nodeType === 3) {
+      if (/[\u{F0000}-\u{10FFFF}]/u.test((node as Text).data)) texts.push(node as Text);
+      continue;
+    }
+    for (const attr of [...(node as Element).attributes]) {
+      if (/[\u{F0000}-\u{10FFFF}]/u.test(attr.value)) attr.value = plain(attr.value);
+    }
+  }
+  for (const text of texts) {
+    if (text.parentElement?.closest("code, a")) {
+      text.data = plain(text.data);
+      continue;
+    }
+    const parts: (string | Node)[] = [];
+    let at = 0;
+    for (const m of text.data.matchAll(TOKEN_CHARS)) {
+      parts.push(text.data.slice(at, m.index));
+      at = m.index + m[0].length;
+      const l = link(m[0].codePointAt(0)!);
+      if (!l) continue;
+      const ext = l.embed ? fileExtension(l.title) : null;
+      if (ext != null) {
+        const span = document.createElement("span");
+        span.className = "embed-off";
+        span.textContent = `${IMAGE_EXTENSIONS.includes(ext) ? "Image" : "File"} not available`;
+        parts.push(span);
+        continue;
+      }
+      const a = document.createElement("a");
+      a.href = "#";
+      a.className = exists(l.title) ? "wikilink" : "wikilink missing";
+      a.dataset.wiki = l.title;
+      a.textContent = wikiText(l);
+      parts.push(a);
+    }
+    parts.push(text.data.slice(at));
+    text.replaceWith(...parts);
+  }
+}
+
+// Footnotes as aquamarine-core (comrak) writes them: a reference is
+// numbered by the first time its note is referenced, notes nobody refers
+// to are left out, and a reference to no note is text.
+const FOOTNOTE_REF = /^\[\^([^\]\s]+)\]/;
+const NONBLANK = "(?=[ \\t]*\\S)[^\\n]*";
+const NOT_DEF = "(?!\\[\\^[^\\]\\s]+\\]:)";
+const FOOTNOTE_DEF = new RegExp(`^\\[\\^([^\\]\\s]+)\\]:[ \\t]*([^\\n]*(?:\\n${NOT_DEF}${NONBLANK})*(?:\\n+(?: {4}|\\t)[^\\n]*(?:\\n${NOT_DEF}${NONBLANK})*)*)(?:\\n|$)`);
+
+interface FootnoteRef extends Tokens.Generic { label: string; ix?: number; refNum?: number }
+interface FootnoteDef extends Tokens.Generic { label: string; tokens: Token[]; ix?: number; refs: number }
+
+const footnoteDef: TokenizerAndRendererExtension = {
+  name: "footnoteDef",
+  level: "block",
+  start: (src) => { const m = src.match(/(?:^|\n)\[\^[^\]\s]+\]:/); return m ? m.index! + (m[0].startsWith("\n") ? 1 : 0) : undefined; },
+  tokenizer(src) {
+    const m = FOOTNOTE_DEF.exec(src);
+    if (!m) return undefined;
+    const body = m[2].replace(/\n(?: {4}|\t)/g, "\n");
+    return { type: "footnoteDef", raw: m[0], label: m[1], tokens: this.lexer.blockTokens(body, []), refs: 0 } as FootnoteDef;
+  },
+  renderer: () => ""
+};
+
+const footnoteRef: TokenizerAndRendererExtension = {
+  name: "footnoteRef",
+  level: "inline",
+  start: (src) => { const i = src.indexOf("[^"); return i < 0 ? undefined : i; },
+  tokenizer(src) {
+    const m = FOOTNOTE_REF.exec(src);
+    return m ? { type: "footnoteRef", raw: m[0], label: m[1] } as FootnoteRef : undefined;
+  },
+  renderer(token) {
+    const t = token as FootnoteRef;
+    if (t.ix == null) return escapeAttr(t.raw);
+    const id = `fnref-${t.label}${t.refNum! > 1 ? `-${t.refNum}` : ""}`;
+    return `<sup class="footnote-ref"><a href="#fn-${escapeAttr(t.label)}" id="${escapeAttr(id)}" data-footnote-ref>${t.ix}</a></sup>`;
+  }
+};
+
+const footnotes: TokenizerAndRendererExtension = {
+  name: "footnotes",
+  level: "block",
+  tokenizer: () => undefined,
+  renderer(token) {
+    let out = "<section class=\"footnotes\" data-footnotes>\n<ol>\n";
+    for (const def of token.items as FootnoteDef[]) {
+      const back = Array.from({ length: def.refs }, (_, i) => {
+        const suffix = i ? `-${i + 1}` : "";
+        return `<a href="#fnref-${escapeAttr(def.label)}${suffix}" class="footnote-backref" data-footnote-backref data-footnote-backref-idx="${def.ix}${suffix}" aria-label="Back to reference ${def.ix}${suffix}">↩${i ? `<sup class="footnote-ref">${i + 1}</sup>` : ""}</a>`;
+      }).join(" ");
+      let inner = this.parser.parse(def.tokens);
+      inner = /<\/p>\n?$/.test(inner) ? inner.replace(/<\/p>\n?$/, ` ${back}</p>\n`) : `${inner}${back}\n`;
+      out += `<li id="fn-${escapeAttr(def.label)}">\n${inner}</li>\n`;
+    }
+    return `${out}</ol>\n</section>\n`;
+  }
+};
+
+function withFootnotes(tokens: Token[]) {
+  const defs = new Map<string, FootnoteDef>();
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    const t = tokens[i];
+    if (t.type !== "footnoteDef") continue;
+    tokens.splice(i, 1);
+    defs.set((t as FootnoteDef).label.toLowerCase(), t as FootnoteDef);
+  }
+  if (!defs.size) return tokens;
+  const order: FootnoteDef[] = [];
+  const number = (list: Token[]) => marked.walkTokens(list, (t) => {
+    if (t.type !== "footnoteRef") return;
+    const def = defs.get((t as FootnoteRef).label.toLowerCase());
+    if (!def) return;
+    if (def.ix == null) { order.push(def); def.ix = order.length; }
+    Object.assign(t, { label: def.label, ix: def.ix, refNum: ++def.refs });
+  });
+  number(tokens);
+  for (let i = 0; i < order.length; i++) number(order[i].tokens);
+  if (order.length) tokens.push({ type: "footnotes", raw: "", items: order } as Tokens.Generic);
+  return tokens;
+}
+
+// A callout's type as comrak reads it: the text before `|`, trimmed, in
+// lower case, with spaces as hyphens.
+function calloutKind(raw: string) {
+  return unescapeAttr(raw).split("|")[0].trim().toLowerCase().split(/\s+/).filter(Boolean).join("-");
 }
 
 marked.use({
   gfm: true,
   breaks: false,
+  extensions: [footnoteDef, footnoteRef, footnotes],
+  hooks: { processAllTokens: withFootnotes },
   renderer: {
     link({ href, text, tokens }: Tokens.Link) {
       const ref = parseReference(href);
       if (ref) return `<a href="#" class="ref" data-ref="${escapeAttr(`${ref.extensionId}/${ref.recordId}`)}">${this.parser.parseInline(tokens)}</a>`;
-      if (!href.startsWith("wiki:")) {
-        const label = isRawLabel(text, href) && urlLabel(href);
-        return label ? `<a href="${escapeAttr(href)}" title="${escapeAttr(href)}">${escapeAttr(label)}</a>` : false;
-      }
-      const title = decodeURIComponent(href.slice(5));
-      return `<a href="#" class="wikilink" data-wiki="${escapeAttr(title)}">${text}</a>`;
+      const label = isRawLabel(text, href) && urlLabel(href);
+      return label ? `<a href="${escapeAttr(href)}" title="${escapeAttr(href)}">${escapeAttr(label)}</a>` : false;
     },
     blockquote({ tokens }: Tokens.Blockquote) {
       const html = this.parser.parse(tokens);
       // The title is the rest of the first line, with its markup.
-      const callout = html.match(/^<p>\[!([a-z]+)\][ \t]*((?:[^\n<]|<(?!\/p>|br>))*)/);
-      if (!callout) return `<blockquote>\n${html}</blockquote>\n`;
-      const kind = callout[1];
-      const title = callout[2].trim() || kind[0].toUpperCase() + kind.slice(1);
+      const callout = html.match(/^<p>\[!([^\]\n<]+)\][+-]?(?=[ \t\n]|<\/p>|<br>)[ \t]*((?:[^\n<]|<(?!\/p>|br>))*)/);
+      const kind = callout ? calloutKind(callout[1]) : "";
+      if (!callout || !kind) return `<blockquote>\n${html}</blockquote>\n`;
+      const title = callout[2].trim() || escapeAttr(kind[0].toUpperCase() + kind.slice(1));
       const after = html.slice(callout[0].length);
       // The first paragraph goes on under the title unless the title ended it.
       const rest = after.startsWith("</p>") ? after.replace(/^<\/p>\s*/, "") : `<p>${after.replace(/^(<br>)?\n?/, "")}`;
-      return `<div class="callout" data-callout="${kind}"><p class="callout-title">${title}</p>${rest}</div>\n`;
+      return `<div class="callout" data-callout="${escapeAttr(kind)}"><p class="callout-title">${title}</p>${rest}</div>\n`;
     },
     listitem(item: Tokens.ListItem) {
       if (!item.task) return false;
@@ -150,12 +456,16 @@ const FORBID_ATTR = ["style", "srcset", "sizes", "poster", "background", "ping"]
 export function render(source: string, { exists = () => true, remoteImages = "link" }: { exists?: (title: string) => boolean; remoteImages?: RemoteImages } = {}) {
   const lines = withoutFrontmatter(source).replaceAll(MARK, String.fromCharCode(0xfffd)).split("\n");
   const layout = markColumns(lines);
-  const html = (layout.marks ? columnsHtml(marked.parse(toCommonMark(layout.lines)) as string, layout.marks) : null)
-    ?? marked.parse(toCommonMark(layout.marks ? withoutMarkers(lines) : lines)) as string;
+  const parse = (body: string[]) => { const s = settle(body.join("\n")); return { html: marked.parse(s.text) as string, links: s.links }; };
+  let out = layout.marks ? parse(layout.lines) : null;
+  const columns = out && columnsHtml(out.html, layout.marks);
+  if (out && columns != null) out.html = columns;
+  else out = parse(layout.marks ? withoutMarkers(lines) : lines);
   // <style> would restyle the whole app and <form> could post anywhere.
-  const fragment = DOMPurify.sanitize(html, {
+  const fragment = DOMPurify.sanitize(out.html, {
     ADD_ATTR: ["data-wiki", "data-callout", "data-ref", "data-width"], FORBID_TAGS, FORBID_ATTR, RETURN_DOM_FRAGMENT: true
   });
+  placeLinks(fragment, out.links, exists);
   // The task list checkbox is the only input a note has.
   for (const input of fragment.querySelectorAll("input")) {
     if (input.getAttribute("type") !== "checkbox") input.remove();
@@ -175,8 +485,7 @@ export function render(source: string, { exists = () => true, remoteImages = "li
   }
   const holder = document.createElement("div");
   holder.append(fragment);
-  return holder.innerHTML.replace(/<a href="#" class="wikilink" data-wiki="([^"]*)"/g, (m, title: string) =>
-    exists(unescapeAttr(title)) ? m : `<a href="#" class="wikilink missing" data-wiki="${title}"`);
+  return holder.innerHTML;
 }
 
 // Same rule as Page::TAG on the server.
@@ -190,7 +499,7 @@ function list(value: string | undefined) {
 // it cannot read because the device encrypted it.
 export function derivedFields(source: string) {
   const props = properties(source);
-  const links = [...new Set([...source.matchAll(WIKILINK)].map((m) => m[2].trim()).filter(Boolean))];
+  const links = [...new Set(noteWikilinks(source).map((l) => l.title).filter(Boolean))];
   const code = withoutFrontmatter(source).replace(/```[\s\S]*?```|`[^`]*`/g, "");
   const inline = [...code.matchAll(TAG)].map((m) => m[1]);
   const tags = [...new Set([...list(props.tags ?? props.tag).map((t) => t.replace(/^#/, "")), ...inline].filter(Boolean))];
@@ -203,7 +512,7 @@ export function derivedFields(source: string) {
 // Titles this page links to, without headings and aliases.
 export function linkTargets(source: string) {
   const out = new Set<string>();
-  for (const m of withoutFrontmatter(source).matchAll(WIKILINK)) out.add(m[2].trim().toLowerCase());
+  for (const l of noteWikilinks(withoutFrontmatter(source))) out.add(l.title.toLowerCase());
   return out;
 }
 

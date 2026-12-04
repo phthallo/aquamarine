@@ -30,7 +30,7 @@ const nodes = base.spec.nodes
   .addToEnd("wikilink", {
     inline: true, group: "inline", atom: true, selectable: true,
     attrs: { raw: {} },
-    toDOM: (node) => ["span", { class: "wikilink", "data-wiki": wikiTarget(node.attrs.raw) }, wikiLabel(node.attrs.raw)],
+    toDOM: (node) => ["span", { class: "wikilink", "data-wiki": wikiTarget(node.attrs.raw), ...(String(node.attrs.raw).startsWith("!") ? { "data-embed": "" } : {}) }, wikiLabel(node.attrs.raw)],
     parseDOM: [{ tag: "span[data-wiki]", getAttrs: (dom) => ({ raw: `[[${(dom as HTMLElement).dataset.wiki}]]` }) }]
   })
   // A reference to an extension's record, kept as the Markdown it came from;

@@ -86,7 +86,7 @@ describe("page", () => {
 
   it("renders links and backlinks in read mode and opens a missing page as new", async () => {
     const pages = [
-      { id: "p1", title: "Trip", body: "# Plan\n\nSee [[Packing]] and [[Nowhere]]\n\n## Days", links: ["Packing", "Nowhere"], updated_at: "2026-11-01T00:00:00Z" },
+      { id: "p1", title: "Trip", body: "# Plan\n\nSee [[Packing]], [[Nowhere]] and [[Node.js]]\n\n## Days", links: ["Packing", "Nowhere", "Node.js"], updated_at: "2026-11-01T00:00:00Z" },
       { id: "p2", title: "Packing", body: "Back to [[Trip]]", links: ["Trip"], updated_at: "2026-11-01T00:00:00Z" }
     ];
     const { el, screen } = await open(pages, "p1");
@@ -97,6 +97,9 @@ describe("page", () => {
     expect(nav.page).toHaveBeenCalledWith("p2");
     q<HTMLAnchorElement>(el, 'a.wikilink.missing[data-wiki="Nowhere"]').click();
     expect(nav.newPage).toHaveBeenCalledWith("Nowhere");
+    // A dotted title is a note, not a file.
+    q<HTMLAnchorElement>(el, 'a.wikilink.missing[data-wiki="Node.js"]').click();
+    expect(nav.newPage).toHaveBeenCalledWith("Node.js");
   });
 
   it("creates a new page once and moves the route to it", async () => {
@@ -122,6 +125,60 @@ describe("page", () => {
     window.dispatchEvent(new Event("pagehide"));
     // A reload never lets the request finish; the outbox is what survives it.
     expect(store.outbox.map((e) => ("attrs" in e ? e.attrs : e.kind))).toEqual([{ title: "Home base" }]);
+    screen.dispose!();
+  });
+
+  it("rewrites links to a note renamed from its title once the title field is left, not while it is typed", async () => {
+    const { server, screen, el } = await open([
+      { id: "plan", title: "Plan", body: "Back to [[Plan]]", links: ["Plan"], updated_at: "2026-11-01T10:00:00Z" },
+      { id: "a", title: "A", body: "[[plan#Goals|the plan]] and `[[Plan]]`", links: ["plan"], updated_at: "2026-11-01T10:00:00Z" }
+    ], "plan");
+    const saved = (id: string) => (server.state.pages as { id: string; title: string; body: string }[]).find((p) => p.id === id)!;
+    const title = q<HTMLTextAreaElement>(el, ".title-input");
+    type(title, "Road");
+    await wait(900);
+    expect(saved("plan").title).toBe("Road");
+    expect(saved("a").body).toBe("[[plan#Goals|the plan]] and `[[Plan]]`");
+
+    type(title, "Roadmap");
+    title.dispatchEvent(new FocusEvent("blur"));
+    await vi.waitFor(() => expect(saved("a").body).toBe("[[Roadmap#Goals|the plan]] and `[[Plan]]`"));
+    expect(saved("plan").title).toBe("Roadmap");
+    screen.dispose!();
+    await vi.waitFor(() => expect(saved("plan").body).toBe("Back to [[Roadmap]]"));
+  });
+
+  it("offers notes by title after [[, writes the chosen one as a link, and leaves [[ as typed on Escape", async () => {
+    const { screen, el } = await open([
+      { id: "n1", title: "Met", body: "", updated_at: "2026-11-03T10:00:00Z" },
+      { id: "n2", title: "Packing list", body: "", updated_at: "2026-11-02T10:00:00Z" },
+      { id: "n3", title: "Pack lunch", body: "", updated_at: "2026-11-01T10:00:00Z" },
+      { id: "n4", title: "Trip", body: "", updated_at: "2026-11-01T10:00:00Z" }
+    ], "n1");
+    await showMode(screen, "Source");
+    Range.prototype.getClientRects ??= () => [new DOMRect(10, 10, 1, 16)] as unknown as DOMRectList;
+    Range.prototype.getBoundingClientRect ??= () => new DOMRect(10, 10, 1, 16);
+    const view = source(el);
+    view.focus();
+    const key = (k: string) => view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+    const options = () => [...document.querySelectorAll(".ref-picker .ref-option")].map((o) => o.textContent);
+    const typeAtEnd = (text: string) => {
+      const end = view.state.doc.length;
+      view.dispatch({ changes: { from: end, insert: text }, selection: { anchor: end + text.length } });
+    };
+
+    typeAtEnd("See [[pac");
+    await vi.waitFor(() => expect(options()).toEqual(["Packing list", "Pack lunch"]));
+    key("ArrowDown");
+    key("Enter");
+    expect(view.state.doc.toString()).toBe("See [[Pack lunch]]");
+    expect(document.querySelector(".ref-picker")).toBeNull();
+
+    typeAtEnd(" and [[tr");
+    await vi.waitFor(() => expect(options()).toEqual(["Trip"]));
+    key("Escape");
+    expect(document.querySelector(".ref-picker")).toBeNull();
+    expect(view.state.doc.toString()).toBe("See [[Pack lunch]] and [[tr");
     screen.dispose!();
   });
 
