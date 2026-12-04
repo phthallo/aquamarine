@@ -729,10 +729,11 @@ button.event:not(.block):hover { background: var(--state-hover); }
 .tl-routines .routine-pill { width: auto; margin: 0; padding: 6px 12px; border-radius: 999px; background: var(--surface); font-size: var(--text-sm); }
 .tl-progress { display: flex; align-items: center; gap: 10px; color: var(--ink-2); font-size: var(--text-sm); }
 .tl-progress .meter { flex: 0 0 120px; }
-.tl { list-style: none; margin: 0; padding: 0; position: relative; }
-.tl::before { content: ""; position: absolute; left: 51px; top: 12px; bottom: 12px; width: 1px; background: var(--line); }
-.tl-row { display: grid; grid-template-columns: 42px 20px minmax(0, 1fr) auto; align-items: baseline; padding: 6px 0; position: relative; }
-.tl-row time { color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.tl { --tl-time: 42px; list-style: none; margin: 0; padding: 0; position: relative; }
+.tl[data-clock="12h"] { --tl-time: 60px; }
+.tl::before { content: ""; position: absolute; left: calc(var(--tl-time) + 9px); top: 12px; bottom: 12px; width: 1px; background: var(--line); }
+.tl-row { display: grid; grid-template-columns: var(--tl-time) 20px minmax(0, 1fr) auto; align-items: baseline; padding: 6px 0; position: relative; }
+.tl-row time { color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tl-row > i { justify-self: center; width: 9px; height: 9px; border-radius: 50%; background: var(--bg); border: 2px solid var(--ink-3); position: relative; top: 1px; z-index: var(--z-raised); }
 .tl-row > small { color: var(--ink-3); font-size: var(--text-xs); padding-left: 8px; }
 .tl-title { background: none; border: 0; padding: 0 0 0 8px; font: inherit; color: var(--ink); text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -744,7 +745,7 @@ button.event:not(.block):hover { background: var(--state-hover); }
 .tl-row.now time { padding-top: 12px; color: var(--accent-text); }
 .tl-row.now > i { top: 14px; border-color: var(--accent); background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
 .tl-now { grid-column: 3 / -1; margin-left: 8px; padding: 12px 14px; border: 1px solid var(--accent); border-radius: var(--radius-lg); background: var(--accent-soft); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.tl-now-title { background: none; border: 0; padding: 0; text-align: left; font: inherit; font-size: var(--text-lg); font-weight: 600; color: var(--ink); cursor: pointer; }
+.tl-now-title { background: none; border: 0; padding: 0; text-align: left; font: inherit; font-size: var(--text-lg); font-weight: 600; color: var(--ink); cursor: pointer; overflow-wrap: anywhere; }
 .tl-meta { color: var(--ink-2); font-size: var(--text-xs); }
 .tl-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .tl-row.gap { align-items: start; }
@@ -756,6 +757,10 @@ button.event:not(.block):hover { background: var(--state-hover); }
 .tl-pick span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tl-pick small { color: var(--ink-3); font-size: var(--text-xs); }
 .tl-pick:hover { background: var(--state-hover); }
+.tl-gap-task { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; width: 100%; min-width: 0; }
+.tl-gap-task .tl-pick { flex: 1 1 10rem; min-width: 0; }
+.tl-gap-task .tl-pick span { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.tl-gap-task > :last-child { flex: none; }
 .tl-empty { color: var(--ink-2); padding: 12px 0; }
 .empty-state { display: flex; align-items: center; gap: 16px; max-width: 52ch; padding: 20px 0; }
 .empty-state-art { display: block; flex: none; width: 56px; height: 56px; border-radius: var(--radius-lg); }
@@ -767,6 +772,7 @@ button.event:not(.block):hover { background: var(--state-hover); }
 .today-tray { position: sticky; bottom: 0; z-index: var(--z-sticky); display: flex; flex-direction: column; gap: 8px; padding: 12px 0 4px; background: var(--pane-bg, var(--bg)); border-top: 1px solid var(--line); }
 .tray-head { display: flex; align-items: baseline; justify-content: space-between; margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
 .tray-log { display: flex; flex-direction: column; gap: 4px; }
+.tray-undo { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; color: var(--ink-2); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .tray-empty { margin: 0; color: var(--ink-3); font-size: var(--text-base); }
 /* An entry is one line until opened. Narrow, only the newest shows, as the
    tray under the timeline. */
