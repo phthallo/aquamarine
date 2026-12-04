@@ -163,6 +163,42 @@ describe("AI", () => {
     store.stop();
   });
 
+  it("stops a run when Stop is pressed before the server has answered with its id", async () => {
+    const { ai, fetch, server } = aiServer();
+    server.me.user.ai_enabled = true;
+    let answer!: () => void;
+    const held = new Promise<void>((r) => (answer = r));
+    const slow = async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      if (String(input).endsWith("/ai/runs") && init.method === "POST") await held;
+      return fetch(input, init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: slow });
+    await store.refresh();
+    store.setAiEnabled(true);
+    const asked = store.ai.ask("rename milk", { screen: "tasks" });
+    await wait();
+    await store.ai.cancel();
+    answer();
+    await asked;
+    await wait(400);
+    expect(ai.some((r) => r.method === "POST" && r.path === "/ai/runs/r1/cancel")).toBe(true);
+    expect(store.ai.thread.runs.at(-1)!.status).toBe("cancelled");
+    expect(store.ai.busy).toBe(false);
+    store.stop();
+  });
+
+  it("never sends a part switched off in a branch thread, from the branch or the screen", async () => {
+    const { ai, fetch, server } = aiServer();
+    server.me.user.ai_enabled = true;
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch });
+    await store.refresh();
+    store.setAiEnabled(true);
+    const thread = store.ai.branch({ context: { task_ids: ["t1"], selection: "Buy milk" }, label: "Buy milk" });
+    await store.ai.ask("rename it", { screen: "tasks", task_ids: ["t1"] }, thread.id, new Set(["task_ids"]));
+    expect(ai.find((r) => r.path === "/ai/runs")!.body.context).toEqual({ screen: "tasks", selection: "Buy milk" });
+    store.stop();
+  });
+
   it("queues messages typed while a run is going and sends them in order after it, leaving out removed ones", async () => {
     location.hash = "#/tasks/list";
     const { ai, fetch, server } = aiServer();

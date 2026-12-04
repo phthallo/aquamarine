@@ -14,7 +14,7 @@ import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { Logo } from "~/ui/logo";
-import { fmtRelative } from "../format";
+import { fmtRelative, isoDate } from "../format";
 import { attempt, note, redoLast, undoLast } from "../notify";
 import { pageScreen } from "./pages";
 import { PageTree } from "./page_tree";
@@ -130,11 +130,13 @@ export function Shell(props: { store: Store }) {
   // The docked bar and the command box open and close; the other layouts
   // are always there and only take focus.
   const [aiOpen, setAiOpen] = createSignal(false);
-  // Today's tray docked under the current page. Where the page already
-  // shows the tray, its write box takes focus instead.
+  // Today's tray docked under the current page. Where the page shows
+  // today's tray on screen, its write box takes focus instead; a Today page
+  // stepped to another day, or in a pane a narrow screen hides, does not.
   const [chatOpen, setChatOpen] = createSignal(false);
   function openTray() {
-    const box = ws.main.querySelector<HTMLTextAreaElement>(".today-tray textarea");
+    const box = [...ws.main.querySelectorAll<HTMLTextAreaElement>(".today-tray[data-today] textarea")]
+      .find((el) => !el.closest(".workspace.narrow .leaf:not(.pane-on)"));
     if (box) box.focus();
     else setChatOpen(true);
   }
@@ -564,7 +566,8 @@ export function Shell(props: { store: Store }) {
         </div>
       </aside>
       <main class="content">{ws.el}</main>
-      <Show when={chatOpen() && store().today?.date} keyed fallback={
+      {/* Before the day's data loads (offline, a failed sync) it is this device's date. */}
+      <Show when={chatOpen() && (store().today?.date || isoDate(new Date()))} keyed fallback={
         <button type="button" class="capture-fab" onClick={openTray} aria-label="Capture"><MessageCircle size={22} /></button>
       }>{(date) => (
         <DayTray store={s} nav={nav} date={date} offset={0} route={route} docked onClose={() => setChatOpen(false)} />

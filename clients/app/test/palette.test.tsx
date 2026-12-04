@@ -154,4 +154,39 @@ describe("today's tray on another page", () => {
     await wait();
     expect(document.querySelector(".app > .today-tray")).toBeNull();
   });
+
+  it("opens today's capture while Today shows yesterday, and gives focus back on close", async () => {
+    await boot();
+    location.hash = "#/today";
+    await wait(50);
+    fireEvent.click(document.querySelector<HTMLElement>('[aria-label="Previous day"]')!);
+    await wait();
+    expect(document.querySelector(".content .today-tray h2")?.textContent).toContain("Yesterday's note");
+    const button = document.querySelector<HTMLElement>('.side [aria-label="Capture"]')!;
+    button.focus();
+    fireEvent.keyDown(document, { key: "n", code: "KeyN", altKey: true });
+    await wait();
+    const tray = document.querySelector<HTMLElement>(".app > .today-tray");
+    expect(tray?.querySelector("h2")?.textContent).toContain("Today's note");
+    expect(document.activeElement).toBe(tray!.querySelector("textarea"));
+
+    fireEvent.keyDown(tray!.querySelector("textarea")!, { key: "Escape" });
+    await wait();
+    expect(document.querySelector(".app > .today-tray")).toBeNull();
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("opens with this device's date before the day has loaded", async () => {
+    const server = fakeServer();
+    server.state.down = true;
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
+    render(() => <App store={store} />);
+    await store.refresh();
+    location.hash = "#/tasks";
+    await wait(50);
+    expect(store.today).toBeFalsy();
+    fireEvent.keyDown(document, { key: "n", code: "KeyN", altKey: true });
+    await wait();
+    expect(document.querySelector(".app > .today-tray h2")?.textContent).toContain("Today's note");
+  });
 });

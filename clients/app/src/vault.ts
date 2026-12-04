@@ -56,8 +56,9 @@ interface TaskFile { hash: string; lines: { id: string; text: string }[]; head: 
 // hash of the sections.json last written.
 interface Index { pages: Record<string, IndexEntry>; account?: string; tasks?: boolean; taskFiles?: Record<string, TaskFile>; sections?: string }
 interface SectionEntry { id?: string; name?: string; items?: string[] }
-// A task deleted from a list file, with the tasks of the lines around it.
-interface Deleted { task: Task; prev: string | null; next: string | null }
+// A task deleted from a list file, with the tasks of the lines around it
+// and the subtasks deleted with it.
+interface Deleted { task: Task; prev: string | null; next: string | null; subtasks: Task[] }
 
 const pathKey = (account: string) => `vault_path:${account}`;
 
@@ -106,10 +107,12 @@ export function pageMarkdown(page: Page) {
   return lines.length ? `---\n${lines.join("\n")}\n---\n${body}` : body;
 }
 
-// A note file names its page with an `id` key in its frontmatter, so a file
-// renamed and rewritten in another app still finds its note. The key is the
-// folder's own: it is taken out before a body goes to the store.
-const ID_LINE = /^id:[ \t]*(\S*)[ \t]*$/;
+// A note file names its page with an `aquamarine-id` key in its frontmatter,
+// so a file renamed and rewritten in another app still finds its note. The
+// key is the folder's own: it is taken out before a body goes to the store.
+// A plain `id` key belongs to the note (Obsidian and Zettelkasten use it).
+const ID_KEY = "aquamarine-id";
+const ID_LINE = /^aquamarine-id:[ \t]*(\S*)[ \t]*$/;
 
 export function fileId(text: string) {
   const block = FRONTMATTER.exec(text)?.[0];
@@ -127,13 +130,13 @@ export function stripId(text: string) {
   const kept = lines.filter((line) => !ID_LINE.test(line));
   if (kept.length === lines.length) return text;
   const rest = text.slice(block.length);
-  // A block that held only the id was the folder's.
+  // A block that held only our key was the folder's.
   return kept.slice(1).some((line) => line.trim() && !/^---[ \t]*$/.test(line)) ? kept.join("\n") + rest : rest;
 }
 
 export function withId(text: string, id: string) {
   const plain = stripId(text);
-  return FRONTMATTER.test(plain) ? plain.replace(/^---[ \t]*\n/, (open) => `${open}id: ${id}\n`) : `---\nid: ${id}\n---\n${plain}`;
+  return FRONTMATTER.test(plain) ? plain.replace(/^---[ \t]*\n/, (open) => `${open}${ID_KEY}: ${id}\n`) : `---\n${ID_KEY}: ${id}\n---\n${plain}`;
 }
 
 // Sidebar sections have no directory, so which top-level folders and notes
@@ -480,7 +483,7 @@ export class Vault extends EventTarget {
     const taken = new Set([...kept.values(), ...TASK_PATHS].map((p) => p.toLowerCase()));
     const used = new Map<string, number>();
     const next: Record<string, IndexEntry> = {};
-    const writes: { path: string; text: string; old: IndexEntry | null }[] = [];
+    const writes: { id: string; path: string; text: string; old: IndexEntry | null }[] = [];
     const removals: IndexEntry[] = [];
     for (const page of [...pages.values()].filter(isNote).sort((a, b) => a.title.localeCompare(b.title))) {
       if (page.body == null) {
@@ -499,7 +502,7 @@ export class Vault extends EventTarget {
       // only the id, not the rest of the frontmatter pageMarkdown adds.
       const plain = old?.path === path && !!old.plain && old.body === page.body;
       const text = withId(plain ? page.body : pageMarkdown(page), page.id);
-      if (old?.path !== path || old.hash !== hash(text)) writes.push({ path, text, old: old?.path === path ? old : null });
+      if (old?.path !== path || old.hash !== hash(text)) writes.push({ id: page.id, path, text, old: old?.path === path ? old : null });
       next[page.id] = { path, hash: hash(text), updated_at: page.updated_at, title: page.title, parent: page.parent_id ?? null, body: page.body, ...(plain ? { plain } : {}) };
     }
     // Until the workspace has synced, a page missing from the store may
@@ -519,9 +522,20 @@ export class Vault extends EventTarget {
       if (store.stale(generation)) return;
       return this.mirror(generation, true);
     }
-    for (const old of removals) await this.fs!.remove(this.file(old.path));
-    for (const { path, text, old } of writes) await this.put(path, text, old);
-    if (store.stale(generation)) return;
+    // A workspace switch stops the run between two files. The index then
+    // keeps what was done, so the next run does not take a file it wrote
+    // for a new note or one it removed for a deleted note.
+    for (const old of removals) {
+      if (store.stale(generation)) return this.writeIndex(index);
+      await this.fs!.remove(this.file(old.path));
+      for (const [id, entry] of Object.entries(index.pages)) if (entry === old) delete index.pages[id];
+    }
+    for (const { id, path, text, old } of writes) {
+      if (store.stale(generation)) return this.writeIndex(index);
+      await this.put(path, text, old);
+      index.pages[id] = next[id];
+    }
+    if (store.stale(generation)) return this.writeIndex(index);
     index.pages = next;
     const sections = JSON.stringify(sectionsFile(pages, next), null, 2);
     await this.put(`${META}/sections.json`, sections);
@@ -613,9 +627,9 @@ export class Vault extends EventTarget {
   // one whose title matches a task that was in the lists updates that task,
   // even when it moved to another list; any other line is a new task, and a
   // task whose line is gone is deleted, with Undo. A list file that is
-  // missing is left for the mirror to write again. A list left with no
-  // tasks reads as cut off: none of its tasks are deleted, and the mirror
-  // writes them back.
+  // missing is left for the mirror to write again. A list file left empty
+  // reads as cut off: none of its tasks are deleted, and the mirror writes
+  // them back. One that keeps a heading or other text was emptied on purpose.
   async pullTasks(index: Index) {
     const files = index.taskFiles;
     if (!files) return;
@@ -633,13 +647,11 @@ export class Vault extends EventTarget {
         const line = parseTaskLine(raw);
         return line ? [{ line, text: raw.trim(), rel }] : [];
       });
-      if (record.lines.length && !lines.length) { cutOff.push(rel); continue; }
+      if (record.lines.length && !text.trim()) { cutOff.push(rel); continue; }
       record.head = Vault.head(text);
       now.push(...lines.map((l, at) => ({ ...l, at })));
     }
     if (!this.editedTasks.size) return;
-    this.notice = cutOff.length ? `${cutOff.join(", ")} ${cutOff.length > 1 ? "look" : "looks"} cut off. No tasks were deleted from ${cutOff.length > 1 ? "them" : "it"}.` : null;
-    if (this.notice) note(this.notice, "warning");
     const take = (match: (b: Old) => boolean) => {
       const found = before.find((b) => !b.used && match(b));
       if (found) found.used = true;
@@ -659,36 +671,59 @@ export class Vault extends EventTarget {
         return !found;
       });
     }
+    // Only a cut-off list that lost a task warns; one whose tasks all moved
+    // to another list was emptied on purpose.
+    const lost = cutOff.filter((rel) => before.some((b) => !b.used && b.rel === rel));
+    this.notice = lost.length ? `${lost.join(", ")} ${lost.length > 1 ? "look" : "looks"} cut off. No tasks were deleted from ${lost.length > 1 ? "them" : "it"}.` : null;
+    if (this.notice) note(this.notice, "warning");
     const added = rest.map((n) => n.line);
     for (const { line, id } of changed) await this.updateTask(this.store.serverId(id), line);
     for (const line of added) await this.addTask(line);
+    // Every deleted task and its subtasks are read before any is deleted:
+    // the server deletes a task's subtasks with it.
     const deleted: Deleted[] = [];
     const from = new Set<string>();
     for (const gone of before.filter((b) => !b.used && !cutOff.includes(b.rel))) {
       const task = this.store.tasks.get(this.store.serverId(gone.id));
       if (!task) continue;
       const lines = files[gone.rel].lines;
-      deleted.push({ task, prev: lines[gone.at - 1]?.id ?? null, next: lines[gone.at + 1]?.id ?? null });
+      deleted.push({ task, prev: lines[gone.at - 1]?.id ?? null, next: lines[gone.at + 1]?.id ?? null, subtasks: await this.subtasksOf(task) });
       from.add(gone.rel);
-      await this.store.deleteTask(task.id);
     }
+    for (const { task } of deleted) await this.store.deleteTask(task.id);
     if (deleted.length) {
       undoNote(`Deleted ${deleted.length} ${deleted.length === 1 ? "task" : "tasks"} from ${[...from].join(", ")}`, () => this.restoreTasks(deleted));
     }
   }
 
+  // A task's subtasks at every depth, each before its own subtasks. Empty
+  // when they can't be read (offline, never loaded on this device).
+  async subtasksOf(task: Task, depth = 0): Promise<Task[]> {
+    if (depth > 50 || !(task.subtasks_total || this.store.subtasks.get(task.id)?.length)) return [];
+    const children = (await this.store.loadSubtasks(task.id).catch(() => null)) ?? [];
+    const out: Task[] = [];
+    for (const child of children) out.push(child, ...await this.subtasksOf(child, depth + 1));
+    return out;
+  }
+
   // Makes deleted tasks again with their fields, each next to the line it
   // was beside, so the mirror writes their lines back where they were under
-  // the ids the new tasks get.
+  // the ids the new tasks get. Subtasks are made after their parents and
+  // attached to the new ids.
   async restoreTasks(deleted: Deleted[]) {
     const store = this.store;
     const made = new Map<string, string>();
-    for (const { task } of deleted) {
+    const restore = async (task: Task, parent?: string) => {
       const attrs: Partial<Task> = {};
       for (const key of RESTORED_FIELDS) if (task[key] != null) (attrs as Record<string, unknown>)[key] = task[key];
+      if (parent) attrs.parent_id = parent;
       const copy = await store.createTask({ ...attrs, status: task.status === "done" ? "inbox" : task.status });
       if (task.status === "done") await store.completeTask(copy.id);
       made.set(task.id, copy.id);
+    };
+    for (const { task } of deleted) await restore(task);
+    for (const { subtasks } of deleted) {
+      for (const sub of subtasks) await restore(sub, made.get(sub.parent_id!) ?? store.serverId(sub.parent_id!));
     }
     const now = (id: string | null) => (id ? made.get(id) ?? store.serverId(id) : null);
     const order = [...store.tasks.values()].sort((a, b) => (a.position ?? 0) - (b.position ?? 0)).map((t) => t.id).filter((id) => ![...made.values()].includes(id));
@@ -741,8 +776,8 @@ export class Vault extends EventTarget {
       const text = await this.fs!.readText(this.file(rel));
       // A moved file names its note in its frontmatter. One whose id line
       // was deleted still holds what was last written to its old path, or
-      // was renamed and then edited before this read: it kept its directory
-      // or its name, and most of its lines. A second copy of a file finds
+      // was moved to another folder and then edited before this read: it
+      // kept its name and most of its lines. A second copy of a file finds
       // its note taken and becomes a note of its own.
       const named = fileId(text);
       let at = named ? missing.indexOf(store.serverId(named)) : -1;
@@ -802,14 +837,16 @@ export class Vault extends EventTarget {
   }
 
   // The position in `missing` of the page whose file `rel` most likely is:
-  // same directory or same name, and at least 60% of the non-blank lines
-  // shared with what was last written. -1 when none is.
+  // the same file name in another folder, and at least 60% of the non-blank
+  // lines shared with what was last written. -1 when none is. Files in one
+  // folder are not compared: daily notes made from one template share most
+  // of their lines.
   renamedFrom(rel: string, text: string, missing: string[], index: Index) {
     let best = -1;
     let bestShare = 0.6;
     missing.forEach((id, at) => {
       const entry = index.pages[id];
-      if (dirOf(entry.path) !== dirOf(rel) && titleFromPath(entry.path) !== titleFromPath(rel)) return;
+      if (dirOf(entry.path) === dirOf(rel) || titleFromPath(entry.path) !== titleFromPath(rel)) return;
       const page = this.store.pages.get(id);
       const body = entry.body ?? page?.body;
       if (body == null) return;
