@@ -2,6 +2,7 @@ import { For, Switch, Match } from "solid-js";
 import { TimezonePicker } from "./timezone_picker";
 import { Segmented } from "~/ui/segmented";
 import { ColorSwatches } from "~/ui/color-swatches";
+import { Switch as Toggle, SwitchControl, SwitchThumb } from "~/ui/switch";
 
 // The control for one workspace preference, as `preference_fields.js`
 // describes it. Settings and onboarding both build their forms from it.
@@ -89,7 +90,7 @@ export function PreferenceControl(props: { field: PreferenceField; value: unknow
         </span>
       </Match>
       <Match when={props.field.type === "check"}>
-        <input type="checkbox" role="switch" id={props.id} aria-label={props.label} checked={current() === true} onChange={(e) => set(e.currentTarget.checked)} />
+        <Toggle checked={current() === true} onChange={set}><SwitchControl size="sm" inputId={props.id} label={props.label}><SwitchThumb /></SwitchControl></Toggle>
       </Match>
       <Match when={props.field.type === "css"}>
         <textarea id={props.id} rows={4} spellcheck={false} value={(current() as string) || ""} onChange={(e) => set(e.currentTarget.value)} />

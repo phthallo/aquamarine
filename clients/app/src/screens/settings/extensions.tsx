@@ -2,6 +2,7 @@ import { createResource, createSignal, For, Show } from "solid-js";
 import { BadgeCheck } from "lucide-solid";
 import { Button } from "~/ui/button";
 import { Chip, type ChipTone } from "~/ui/chip";
+import { Switch, SwitchControl, SwitchThumb } from "~/ui/switch";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { useStore } from "../../solid";
 import type { Store } from "../../store";
@@ -170,8 +171,10 @@ export function Extensions(props: { store: Store; focus?: string }) {
               <Show when={updateFor(state.id)}>{(entry) => <Button size="sm" onClick={() => update(state, entry())}>Update to {entry().version}</Button>}</Show>
               <Show when={replacementFor(state.id)}>{(entry) => <Button size="sm" variant="outline" disabled={!store().manager} onClick={() => replace(state, entry())}>Install from {indexHost(host()!.indexUrl)}</Button>}</Show>
               <Show when={state.enabled && host()!.missingScopes(state.id).length}><Button size="sm" disabled={!store().manager} onClick={() => allowNewScopes(state.id, state.manifest.name)}>Allow access</Button></Show>
-              <input type="checkbox" role="switch" aria-label={`${state.manifest.name} on for all your devices`} title="On for all your devices" checked={state.enabled} disabled={!state.enabled && !store().manager}
-                onChange={(e) => { const input = e.currentTarget; input.checked = state.enabled; if (state.enabled) attempt(() => host()!.disable(state.id)); else void confirmEnable(host()!, state.manifest); }} />
+              <Switch title="On for all your devices" checked={state.enabled} disabled={!state.enabled && !store().manager}
+                onChange={() => { if (state.enabled) attempt(() => host()!.disable(state.id)); else void confirmEnable(host()!, state.manifest); }}>
+                <SwitchControl size="sm" label={`${state.manifest.name} on for all your devices`}><SwitchThumb /></SwitchControl>
+              </Switch>
               <Show when={state.source === "index"}>
                 <MoreMenu label={`${state.manifest.name} actions`} actions={[{ label: "Uninstall here", run: () => uninstall(state), disabled: !store().manager, title: store().manager ? undefined : MANAGERS_ONLY }]} />
               </Show>

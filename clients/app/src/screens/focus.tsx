@@ -344,7 +344,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string }
                     </DropdownMenuContent>
                   </DropdownMenu>
                   <Switch class="auto-extend" checked={!!s().auto_extend} onChange={toggleAuto} disabled={busy()} title={`Adds ${STEP} minutes each time the time runs out`}>
-                    <SwitchControl class="h-5 w-9"><SwitchThumb class="size-4 data-[checked]:translate-x-4" /></SwitchControl>
+                    <SwitchControl size="sm"><SwitchThumb /></SwitchControl>
                     <SwitchLabel>Auto-extend <kbd>A</kbd></SwitchLabel>
                   </Switch>
                   <DropdownMenu open={actionsOpen()} onOpenChange={setActionsOpen}>

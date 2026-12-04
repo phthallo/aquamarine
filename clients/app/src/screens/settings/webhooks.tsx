@@ -2,6 +2,7 @@ import { createSignal, For, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { Webhook } from "../../types";
 import { Button } from "~/ui/button";
+import { Switch, SwitchControl, SwitchThumb } from "~/ui/switch";
 import { attempt } from "../../notify";
 import { AddForm, MoreMenu, removeItem, Row, Secret, SettingsList, useLoad } from "./row";
 
@@ -42,18 +43,22 @@ export function Webhooks(props: { store: Store }) {
           <Secret value={secret()!} />
         </Row>
       </Show>
-      <SettingsList items={loaded()} error={error()} retry={load} empty="No webhooks">{(w) => (
-        <Row label={w.url} hint={w.events.join(", ")}>
-          <div class="row">
-            <input type="checkbox" role="switch" aria-label={`Send to ${w.url}`} checked={w.enabled}
-              onChange={async (e) => {
-                const input = e.currentTarget;
-                if (!(await attempt(async () => replace(await api().updateWebhook(w.id, { enabled: input.checked }))))) input.checked = w.enabled;
-              }} />
-            <MoreMenu label={`${w.url} actions`} actions={[{ label: "Remove", run: () => remove(w) }]} />
-          </div>
-        </Row>
-      )}</SettingsList>
+      <SettingsList items={loaded()} error={error()} retry={load} empty="No webhooks">{(w) => {
+        // Moves at once; a failed save puts it back.
+        const [enabled, setEnabled] = createSignal(w.enabled);
+        const toggle = async (on: boolean) => {
+          setEnabled(on);
+          if (!(await attempt(async () => replace(await api().updateWebhook(w.id, { enabled: on }))))) setEnabled(w.enabled);
+        };
+        return (
+          <Row label={w.url} hint={w.events.join(", ")}>
+            <div class="row">
+              <Switch checked={enabled()} onChange={toggle}><SwitchControl size="sm" label={`Send to ${w.url}`}><SwitchThumb /></SwitchControl></Switch>
+              <MoreMenu label={`${w.url} actions`} actions={[{ label: "Remove", run: () => remove(w) }]} />
+            </div>
+          </Row>
+        );
+      }}</SettingsList>
       <AddForm label="Add webhook" open={adding()} onOpen={() => setAdding(true)}>
         <form class="row block" onSubmit={add}>
           <div>

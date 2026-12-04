@@ -82,9 +82,6 @@ export function LocationField(props: SharedFieldProps & { store: Store; seen?: s
   );
 }
 
-// settings/tags.tsx still imports it from here.
-export { ColorSwatches } from "~/ui/color-swatches";
-
 // With `shown`, the field shows that text (or the placeholder) and the date
 // input sits over it, visible only while focused, so a formatted date reads
 // at rest and the native picker edits it.

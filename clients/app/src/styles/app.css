@@ -458,7 +458,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .menu-scope { display: contents; }
 /* Groups fields to disable them together, without a box of its own. */
 fieldset.plain { display: contents; }
-fieldset.plain:disabled :is(input, textarea, select, .check) { opacity: 0.6; cursor: not-allowed; }
+fieldset.plain:disabled :is(input, textarea, select, .check, [role="switch"] + *) { opacity: 0.6; cursor: not-allowed; }
 fieldset.plain:disabled ::placeholder { color: transparent; }
 .settings .row.flash { animation: row-flash 1.6s var(--ease-out); }
 @keyframes row-flash { from { background: color-mix(in srgb, var(--accent) 22%, transparent); } }
@@ -1451,19 +1451,6 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .suggest-kinds { display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .settings .suggest-kind { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); }
 .settings .suggest-kind select { min-width: 0; width: auto; height: 28px; padding-block: 0; font-size: var(--text-sm); }
-.settings input[type="checkbox"][role="switch"] {
-  appearance: none; flex: none; position: relative; width: 32px; height: 18px; margin: 0; border-radius: var(--radius-lg);
-  background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); cursor: pointer; transition: background-color 150ms var(--ease-out);
-}
-.settings input[type="checkbox"][role="switch"]::after {
-  content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
-  background: var(--bg); box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); transition: transform 150ms var(--ease-out);
-}
-.settings input[type="checkbox"][role="switch"]:checked { background: var(--accent); box-shadow: none; }
-.settings input[type="checkbox"][role="switch"]:checked::after { transform: translateX(14px); }
-.settings input[type="checkbox"][role="switch"]:disabled { opacity: 0.5; cursor: default; }
-.settings input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-@media (prefers-reduced-motion: reduce) { .settings input[type="checkbox"][role="switch"], .settings input[type="checkbox"][role="switch"]::after { transition: none; } }
 
 /* Palette dialog */
 

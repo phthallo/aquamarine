@@ -3,7 +3,7 @@ import type { TagUse } from "../../types";
 import { Button } from "~/ui/button";
 import { attempt } from "../../notify";
 import { confirm } from "../confirm";
-import { ColorSwatches } from "../shared_fields";
+import { ColorSwatches } from "~/ui/color-swatches";
 import { removeItem, SettingsList, useLoad } from "./row";
 
 export const TAG_COLORS = ["gray", "blue", "teal", "green", "amber", "rose", "violet"];

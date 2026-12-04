@@ -2,6 +2,7 @@ import { createEffect, createResource, createSignal, For, on as whenChanged, Sho
 import type { Store } from "../../store";
 import type { AiProvider, AiServer, AiSettings, AiWebSearch } from "../../types";
 import { Button } from "~/ui/button";
+import { Switch, SwitchControl, SwitchThumb } from "~/ui/switch";
 import { attempt, note } from "../../notify";
 import { openExternal } from "../../platform";
 import { confirm } from "../confirm";
@@ -53,11 +54,12 @@ export function AiSettingsPanel(props: { store: Store }) {
   const api = () => props.store.api;
   const { value: state, setValue: setState, error, load } = useAiSettings(props.store);
 
-  async function toggle(input: HTMLInputElement) {
-    const on = input.checked;
+  // The switch moves at once and falls back to the saved value if the save fails.
+  const [moving, setMoving] = createSignal<boolean | null>(null);
+  async function toggle(on: boolean) {
+    setMoving(on);
     if (await attempt(async () => setState(await api().updateAiSettings({ ai_enabled: on })))) props.store.setAiEnabled(on);
-    // The saved value did not change, so nothing else moves the switch back.
-    else input.checked = !on;
+    setMoving(null);
   }
   async function saveInstructions(text: string) {
     await attempt(async () => setState(await api().updateAiSettings({ ai_instructions: text })));
@@ -68,7 +70,7 @@ export function AiSettingsPanel(props: { store: Store }) {
       <>
         <div class="group">
           <Row label="Use AI" hint={`${keyLabel("Mod+J")} opens the AI.`}>
-            <input type="checkbox" role="switch" aria-label="Use AI" checked={s().ai_enabled} onChange={(e) => toggle(e.currentTarget)} />
+            <Switch checked={moving() ?? s().ai_enabled} onChange={toggle}><SwitchControl size="sm" label="Use AI"><SwitchThumb /></SwitchControl></Switch>
           </Row>
           <Row label="Layout" hint={LAYOUT_HINT[savedAiLayout()]}>
             <select aria-label="AI layout" value={savedAiLayout()} onChange={(e) => saveAiLayout(e.currentTarget.value as AiLayout)}>

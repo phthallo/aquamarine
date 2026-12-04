@@ -12,15 +12,21 @@ type SwitchControlProps = SwitchPrimitive.SwitchControlProps & {
   class?: string | undefined
   children?: JSX.Element
   size?: "sm" | "md"
+  // Accessible name for a switch with no SwitchLabel.
+  label?: string
+  // Id of the input, for a <label for> outside the switch.
+  inputId?: string
 }
 
 const SwitchControl = <T extends ValidComponent = "input">(
   props: PolymorphicProps<T, SwitchControlProps>
 ) => {
-  const [local, others] = splitProps(props as SwitchControlProps, ["class", "children", "size"])
+  const [local, others] = splitProps(props as SwitchControlProps, ["class", "children", "size", "label", "inputId"])
   return (
     <>
       <SwitchPrimitive.Input
+        id={local.inputId}
+        aria-label={local.label}
         class={cn(
           "[&:focus-visible+div]:outline-2 [&:focus-visible+div]:outline-offset-2 [&:focus-visible+div]:outline-(--focus)",
           local.class
