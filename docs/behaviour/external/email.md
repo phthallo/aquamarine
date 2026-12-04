@@ -25,15 +25,15 @@ stateDiagram-v2
 ### Starting
 
 - **Sign-in code.** The visitor enters an address on the sign-in screen and asks for a code. The server answers 202 and queues the email. If mail is not set up the server says "Emailed codes are not set up on this server."; an address that is not valid gives "That email address does not look right."
-- **Invitation.** An owner adds an address under Settings, Members. If the address has no profile yet, an email is sent. If the person already has a profile, they are added at once and nothing is sent.
-- **Daily report.** An hourly check, at five minutes past the hour. It sends when the hour equals the workspace's end of workday, in the workspace's time zone, and the preference "Email tomorrow's plan at the end of the workday" is on (default off).
-- **Weekly report.** An hourly check, at ten past. It sends on Sundays at 18:00 in the workspace's time zone when "Email the weekly report on Sunday" is on (default on).
+- **Invitation.** An owner or admin adds an address under Settings, Workspace, Members. Every address that is not a member yet gets a pending invitation and an email, including people who already have a profile; they join when they accept the invitation in the app ([members](../settings/members.md)).
+- **Daily report.** A check every 15 minutes. It runs once the workspace's end of workday has passed in the workspace's time zone, at the first check at or after that time, and queues one email for each member whose own "Today's summary, at the end of the workday" setting is on (Settings, Workday, "Email me"; default off).
+- **Weekly report.** An hourly check, at ten past the hour. On Sundays at 18:00 in the workspace's time zone it queues one email for each member whose own "Weekly report, on Sunday" setting is on (default on). The email therefore goes out at about 18:10.
 
-Only workspaces whose owner has finished onboarding are checked. The report jobs run on the production server.
+Both settings belong to each member, not to the workspace: a member's choice never changes what another member gets. Only workspaces whose owner has finished onboarding are checked.
 
 ### Ending at once
 
-A report check that finds the preference off, or the wrong hour, sends nothing. An invitation to an existing user sends nothing. A sign-in request for an address the server rejects sends nothing.
+A report check that finds the member's setting off, or the wrong time, sends nothing. A sign-in request for an address the server rejects sends nothing.
 
 ### Becoming extended
 
@@ -51,11 +51,11 @@ The recipient has the email. A code is valid for 15 minutes and works once. The 
 - The link signs the browser in on a plain visit. A mail scanner that opens the link first can use the code up. Not confirmed.
 - A used or expired code gives "That code has expired. Request a new one." So does any code for an address after 10 wrong guesses within 15 minutes, until the time passes. A new code ends any earlier unused one for that address.
 
-**Invitation.** Subject "You were added to <workspace> on Aquamarine". Body "You were added to the workspace <name>." and a link "Sign in to Aquamarine" that opens the sign-in screen with the address filled in. After first sign-in the person finds the workspace ([workspaces](../start/workspaces.md)).
+**Invitation.** Subject "You're invited to <workspace> on Aquamarine". Body "You were invited to the workspace <name>." and a link "Sign in to Aquamarine" that opens the sign-in screen with the address filled in, followed by "with this email address. If you already use Aquamarine, choose Join under Workspaces." ([workspaces](../start/workspaces.md)).
 
-**Daily report.** Subject "<Weekday>: N done, M min focused". The body has the date as a heading, "N tasks done, M minutes in focus sessions.", the list of tasks done with their project, "Still open:" with overdue and due-today tasks, and an "Open today" link to the app's Today screen. It goes to every member of the workspace. It also posts the next day's plan to Slack if Slack is connected ([integrations](integrations.md)).
+**Daily report.** Subject "<Weekday>: N done, M min focused". The body has the date as a heading, "N tasks done, M minutes in focus sessions.", the list of tasks done with their project, "Still open:" with overdue and due-today tasks, and an "Open today" link to the web app's Today screen. It goes to each member who turned it on. The same check posts the next day's plan to Slack if Slack is connected ([integrations](integrations.md)).
 
-**Weekly report.** Subject "Your week: N flow sessions, M tasks done". The body has "Week of <date>", flow sessions, focused minutes and tasks done, "Peak day: <weekday>.", a by-project list ("<name>: N tasks, M min") and an "Open the report" link. The link opens the app's Today screen, since the report route opens Today ([navigation](../foundations/navigation.md)). It goes to every member.
+**Weekly report.** Subject "Your week: N flow sessions, M tasks done". The body has "Week of <date>", flow sessions, focused minutes and tasks done, "Peak day: <weekday>.", a by-project list ("<name>: N tasks, M min") and an "Open the report" link to the app's `report` route, which opens Today ([navigation](../foundations/navigation.md)). It goes to each member who has it on.
 
 ## Modifiers
 
@@ -65,9 +65,10 @@ The recipient has the email. A code is valid for 15 minutes and works once. The 
 | Mail server not set (production) | No code sign-in; no emails. | Not applicable. |
 | Development or test server | Codes work without a mail server. | Not applicable. |
 | GitHub set up too | The code sign-in is offered only when GitHub is not. | Not applicable. |
-| Daily report on | Sent at the end of the workday. | Turning it off before the hour stops it. |
-| Weekly report off | Nothing sent. | Same. |
-| Member vs owner | Every member gets the reports; the setting is the workspace's. | Not applicable. |
+| Daily report on | Sent at the first check at or after the end of the workday. | Turning it off before that check stops it. |
+| Weekly report off | Nothing sent to that member. | Same. |
+| Two members, different settings | Each gets what they chose. | Not applicable. |
+| Role | Owner, admin and member can each set their own two checkboxes. | Not applicable. |
 
 ## Cancel and interrupt
 
@@ -79,7 +80,7 @@ The recipient has the email. A code is valid for 15 minutes and works once. The 
 | Switch workspace | Reports go by workspace, not by the open one. | Same. |
 | Window hidden or closed | The email is still sent. | Same. |
 | Server unreachable | The code request fails; no email. | A queued email is sent when the mail server is back. Retry policy not confirmed. |
-| Signed out | Reports still go to members. | Same. |
+| Signed out | Reports still go to members who have them on. | Same. |
 | Key unavailable | Cannot happen. Reports hold titles of plain tasks only. Not confirmed for encrypted tasks. | Same. |
 | Changed elsewhere | The preference is read at send time. | Same. |
 | Deleted elsewhere | A removed member gets no later report. | A queued report may still arrive. |
@@ -87,13 +88,13 @@ The recipient has the email. A code is valid for 15 minutes and works once. The 
 
 ## Interactions with other systems
 
-**Permissions.** Any member receives the reports. Only the preference sets who is mailed; one member cannot opt out alone.
+**Permissions.** Any member can turn their own report emails on or off; no role is needed and nobody can change another member's choice.
 
 **Encryption.** Report emails travel as ordinary mail and are not end-to-end encrypted.
 
 **Offline and sync.** Email needs the server and a mail server. The app being offline changes nothing.
 
-**Other devices and members.** All members get the same reports.
+**Other devices and members.** The content is the workspace's, the same for every recipient. Who receives it is each member's own choice, kept in the member's preferences ([preferences](../settings/preferences.md)).
 
 **History and undo.** A sent email cannot be recalled.
 
@@ -111,12 +112,12 @@ The recipient has the email. A code is valid for 15 minutes and works once. The 
 
 **Notifications and webhooks.** No webhook fires for emails.
 
-**Preferences.** Three settings: "Email tomorrow's plan at the end of the workday", "Email the weekly report on Sunday", and the workday's end and time zone.
+**Preferences.** Two per-member settings under "Email me" on the Workday tab: "Today's summary, at the end of the workday" and "Weekly report, on Sunday". The workday's end, the time zone and the week start are workspace settings that only owners and admins change.
 
 ## Edge cases
 
-- **Label and content differ.** The daily setting says "tomorrow's plan"; the email lists what was done today and what is still open.
-- **A workday end of 23:00 or 00:00** sends at that hour in the workspace time zone.
+- **A workday end of 23:50 or later** is caught by the check after it, so the daily report can arrive on the next calendar day for the day that ended.
+- **A server that was down at the check time** misses that day's daily email; the check only fires within 15 minutes after the end of the workday.
 - **Daylight saving changes** can skip or repeat the hour. Not confirmed.
 - **Two workspaces** send two emails.
 - **Address typed in other letters** is accepted as the same person. Not confirmed.
@@ -124,10 +125,9 @@ The recipient has the email. A code is valid for 15 minutes and works once. The 
 
 ## Open questions and verification
 
-- **Looks like a bug (low): daily report label.** `clients/app/src/preference_fields.js` says "tomorrow's plan"; `app/views/report_mailer/daily` sends today's summary.
-- **Product question:** should each member be able to opt out of the reports?
-- **Not confirmed:** whether a plain visit to the sign-in link can be used up by a mail scanner (`app/controllers/sessions/magic_links_controller.rb`).
+- **Not confirmed:** whether a plain visit to the sign-in link can be used up by a mail scanner (`crates/aquamarine-server/src/routes/sessions.rs`).
 - **Not confirmed:** what the user sees if the mail server refuses a message. Nothing is shown.
-- Kept tests: no mailer tests are kept (`test/mailers` is empty). `test/models/auth_models_test.rb` "magic links are single use and expire" is related and owned by [sign-in](../start/sign-in.md), as are the sign-in flow tests in `test/integration/sign_in_flow_test.rb` ("a new address gets a magic link, names itself and lands in the web app", "the emailed link signs in too", "an invitation is accepted on first sign in"). No kept test covers the report emails or their schedule.
+- **Not confirmed:** whether the "Open today" link, which points at `<server>/<workspace id>/app#/today`, signs the member in without a browser session.
+- Kept tests: `crates/aquamarine-contract/tests/cases/settings.rs` "settings/preferences-per-member" (a member opting out of the weekly email, and the owner's choice staying on), "settings/invitations-mail-the-address" and the cases "auth/session-code-mails-the-code" in `auth.rs`; the sign-in ones are also owned by [sign-in](../start/sign-in.md). No kept test covers the report schedule or the report email bodies.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

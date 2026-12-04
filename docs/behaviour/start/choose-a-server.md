@@ -119,6 +119,7 @@ After any of these the user is left on this screen with the address they typed, 
 ## Open questions and verification
 
 - **Looks like a bug:** Enter in the field is not disabled during a check (`clients/app/src/screens/gate.tsx`, Setup), so a second check can run alongside the first.
-- Kept tests: `clients/app/test/store.test.js` "records the server and its sign-in methods"; "rejects a server that is not Aquamarine". `clients/app/test/app.test.tsx` "walks from the server address through an email code to the workspace". Server: `test/integration/api_test.rb` "the server tells clients which sign-in methods it offers"; `test/controllers/app_controller_test.rb` "serves the client build signed in with a device token for the workspace" (the web app skips this screen).
+- Kept tests: `clients/app/test/store.test.js` "records the server and its sign-in methods"; "rejects a server that is not Aquamarine". `clients/app/test/app.test.tsx` "walks from the server address through an email code to the workspace". Contract cases: "auth/server" (`crates/aquamarine-contract/tests/cases/auth.rs`), and "site/web-app" (`crates/aquamarine-contract/tests/cases/site.rs`), which covers the page that starts the web app signed in and so skips this screen.
+- `setServer` has a second message, "Use the server's https:// address; plain http works only on this computer or the local network.", shown when the sign-in screen re-reads the saved address and it no longer passes the check.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

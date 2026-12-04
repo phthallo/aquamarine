@@ -2,17 +2,29 @@
 
 ## Summary
 
-Preferences are the workspace's choices about how the app looks, how clicks behave, when the workday is, what is emailed and whether Ask is on. They are edited on the Settings screen, in the tabs "Appearance", "General", "Notifications" and "AI". Every control saves the moment it is changed; there is no Save button. The change shows at once and is sent to the server in the background ([records and sync](../foundations/records-and-sync.md)).
+Preferences are the choices about how the app looks, how clicks behave, when the workday is, what is emailed and whether Ask is on. They are edited on the Settings screen. Every control saves the moment it is changed; there is no Save button. The change shows at once and is sent to the server in the background ([records and sync](../foundations/records-and-sync.md)).
 
-This document also owns the Settings screen itself: its eleven tabs and how they are reached. The other settings documents link here for that. The "Theme" tab is in [theme](theme.md), "Tags" in [tags](tags.md), "AI" also holds the key row in [ask key](ask-key.md), "Account" in [passkeys and devices](passkeys-and-devices.md), "Integrations" in [connections](connections.md) and [webhooks](webhooks.md), and "Workspace" in [members](members.md) and the start documents ([workspaces](../start/workspaces.md), [sign out](../start/sign-out.md)).
+This document also owns the Settings screen itself: its fourteen tabs and how they are reached. The other settings documents link here for that.
 
-Preferences come in two kinds. The look, layout and click preferences are each member's own and follow them to every device: theme, accent, font, density, panels, widgets, start page, task view, custom CSS and its extension switch, the two double-click settings, the Tasks filter, the pane layout, the Today dashboard, the theme colours and saved themes. One member changing "Density" changes it only for them. The rest belong to the workspace and every member sees the same value: the workday fields (Start, End, Days, Timezone, Clock, Dates, Week starts, Focus length, Default task length, Tasks from the journal), the report emails, the integration sync interval and the "Search answers" settings.
+| Heading | Tabs | Owning documents |
+|---|---|---|
+| "You" | "General", "Appearance", "Workday" | This document; the theme editor on "Appearance" is in [theme](theme.md) |
+| "AI" | "Assistant", "Models and tools" | [AI bar](../ai/ai-bar.md), [models and servers](../ai/models-and-servers.md), [note suggestions](../ai/note-suggestions.md); the key row is in [ask key](ask-key.md) |
+| "Workspace" | "Workspace", "Tags", "Integrations", "Extensions", "Data" | [members](members.md), [tags](tags.md), [connections](connections.md), [manage extensions](../extensions/manage-extensions.md), [workspaces](../start/workspaces.md) |
+| "Account" | "Account", "Encryption", "Developer", "About" | [passkeys and devices](passkeys-and-devices.md), [webhooks](webhooks.md), [sign out](../start/sign-out.md); "About" is described below |
 
-Settings is reached from the sidebar's gear, the palette ("Settings", and "Settings: Appearance" and so on for each tab), or the route `settings` and `settings/<tab>`. It works offline, because preferences are saved on this device first.
+Preferences come in two kinds, and the server decides which kind a key is (`MEMBER_KEYS` in `crates/aquamarine-server/src/preferences.rs`).
+
+- **Each member's own**, which follow that member to every device and change nothing for anyone else: theme, accent, font, density, panels, widgets, start page, task view, custom CSS and its extension switch, the two double-click settings, the Tasks filter, the pane layout, the Today dashboard, the sidebar's link order, hidden links and width, the theme colours, the theme style, saved themes, and the two report emails.
+- **The workspace's**, which every member sees with the same value: the workday fields (Start, End, Days, Time zone, Clock, Dates, Week starts, Focus length, Default task length), "Tasks from the journal", the integration sync interval and the "Search page answers" settings.
+
+Every member can change their own. Only the owner and admins can change the workspace's; a plain member sees those controls greyed out under "Only the workspace owner and admins can change these." ([members](members.md) for roles).
+
+Settings is reached from the sidebar's gear (title "Settings"), the palette ("Settings", and "Settings: General", "Settings: Appearance" and so on for each tab), or the route `settings` and `settings/<tab>`. It works offline, because preferences are saved on this device first.
 
 ## The simple case
 
-The user opens Settings and clicks the "Workday" tab. They change "Focus length" from 25 to 40 and press Tab. The field keeps 40, and the change is queued and sent in the background. Nothing else on the screen changes and no note shows. The next focus session they start without a length runs 40 minutes. They click the "Tue" box under "Days"; it ticks at once and the same save happens.
+The user opens Settings and clicks the "Workday" tab. As the owner, they change "Focus length" from 25 to 40 and press Tab. The field keeps 40, and the change is queued and sent in the background. Nothing else on the screen changes and no note shows. The next focus session they start without a length runs 40 minutes. They click the "Tue" box under "Days"; it ticks at once and the same save happens.
 
 ## The interaction, event by event
 
@@ -29,15 +41,13 @@ stateDiagram-v2
 
 ### Starting
 
-The user opens Settings. It opens on the tab named in the route (`settings/general` opens "General"; names are matched without regard to case). The old routes `settings/preferences` and `settings/workday` open "General", and `settings/search-answers` opens "AI". With no tab in the route it opens on the tab last used since the app started, or "Appearance" the first time. Clicking a tab changes the panel but not the route.
+The user opens Settings. It opens on the tab named in the route (`settings/workday` opens "Workday"; the route is the tab's name in lower case, with spaces as hyphens, so `settings/models-and-tools` opens "Models and tools"). A route with a name that is no tab leaves the tab that was last shown. With no tab in the route it opens on the tab last used since the app started, or "General" the first time. Clicking a tab changes the panel but not the route. Each tab's panel starts with the tab's name as a heading.
 
-The tab list is a vertical set of tabs. Down or Right moves to the next tab, Up or Left to the previous, and both wrap around.
-
-The eleven tabs sit under three headings: "You" ("Appearance", "Theme", "General", "Notifications", "AI"), "Workspace" ("Workspace", "Tags", "Integrations", "Data") and "Account" ("Account", "About"). In a narrow window each heading starts a line of its tabs.
+The tab list is a vertical set of tabs under the four headings above. Down or Right moves to the next tab, Up or Left to the previous, and both wrap around from the last tab to the first and back. In a narrow window the tabs scroll sideways and the chosen one is kept in view.
 
 ### Ending at once
 
-Opening a field and leaving it with the same value sends nothing. Clicking the segment that is already chosen sends the same value again; the server accepts it and nothing changes.
+Opening a field and leaving it with the same value sends nothing. Choosing the segment that is already chosen sends nothing either.
 
 ### Becoming extended
 
@@ -45,7 +55,7 @@ A segment, drop-down, tick box, colour swatch or day box commits the instant it 
 
 ### While extended
 
-Typing edits the field. The browser's own limits apply to number fields (the arrows stop at the minimum and maximum), but typing a value outside the range is allowed. The field takes the keyboard, so single-letter shortcuts do not act.
+Typing edits the field. The field takes the keyboard, so single-letter shortcuts do not act.
 
 ### Finishing
 
@@ -56,60 +66,73 @@ A text, number, time or CSS field commits when focus leaves it or, for a single-
 3. When the server accepts it, nothing visible changes.
 4. When the server refuses it, the control goes back to the server's value and an error note shows the reason for 6 seconds. A refusal drops the whole waiting write, so other changes folded into it are reverted too.
 
-The server refuses a write with a value outside the lists and ranges below. A number field cleared and left becomes 0, which the server refuses for every number setting. The browser's min and max are not enforced on typing.
+The server refuses a write with a value outside the lists and ranges below, and refuses a workspace preference from anyone who is not an owner or admin.
+
+A number field is brought inside its minimum and maximum before it is sent: typing 3 into "Focus length" saves 5 and shows 5. Text that is not a number saves nothing and the saved value comes back. A time field cleared and left sends an empty value, which the server refuses.
 
 ### The fields
 
 Defaults are the server's. A new workspace may differ where onboarding set a value ([profile and onboarding](../start/profile-and-onboarding.md)).
 
-**Appearance tab.** "Theme" and "Accent" have no control here: the theme is set by the presets on the Theme tab and the accent by its colour overrides ([theme](theme.md)). "Custom CSS" and its extension switch are on the Theme tab too.
+**"General" tab.** Rows in this order. Rows marked "workspace" are greyed out for a plain member.
+
+| Label | Control | Choices or range | Default | What it changes |
+|---|---|---|---|---|
+| Start page | Drop-down | Today, Tasks, Calendar, Pages, Routines | Today | The screen a new tab opens on (Ctrl+T, "+", the palette's "New tab") and the screen at launch when no layout is saved ([navigation](../foundations/navigation.md)). |
+| Task view | Drop-down | List, Kanban, Grid, Planner, Skyline, Stream, Workload, Matrix, Calendar | List | The view the main Tasks screen opens in. Choosing a different view on that screen also writes this setting, so the last view picked there becomes the member's new default. |
+| Time zone (workspace) | Search picker | Every zone the browser knows, plus "UTC" and the current zone | UTC | The time zone of the workspace on the server: the planner, the reports and the hour the emails are sent in. |
+| Formats (workspace): Clock | Segments | 24-hour, 12-hour | 24-hour | How times are written, for example on the calendar. |
+| Formats (workspace): Dates | Drop-down | 4 Nov 2026, Nov 4 2026, 04/11/2026, 11/04/2026, 2026-11-04 | 4 Nov 2026 | How dates are written. The choices are fixed examples, not today's date. |
+| Week starts (workspace) | Segments | Monday, Sunday | Monday | The first day of calendar weeks and of the week report. |
+| Double-click opens in a new tab | Switch | on or off | on | Hint: "A single click then waits a moment before it opens." The rules are in [actions and input](../foundations/actions-and-input.md#starting). |
+| Double-click speed | Number, "ms" | 150 to 800 | 225 | How long a single click waits for a second one. Shown only while the switch is on. |
+
+The "Time zone" control is a button that opens a list with a search field. The user types part of a city or region name, or an offset such as "sydney", "new york" or "gmt+10", and the list narrows. Up and Down move through the list and Enter picks the highlighted zone. Zones that Chromium lists by an old name (for example Asia/Calcutta) also match their current name ("Kolkata").
+
+**"Appearance" tab.** Four rows, then the theme, then custom CSS.
 
 | Label | Control | Choices | Default | What it changes |
 |---|---|---|---|---|
 | Font | Segments | Sans, Serif, Mono | Sans | The app's font family. |
 | Density | Segments | Comfortable, Compact | Comfortable | Row and control spacing. |
-| Panels | Segments | Flush, Rounded | Flush | Hint: "Rounded draws the sidebar and each pane as a separate panel with rounded corners." |
+| Panels | Segments | Flush, Rounded | Flush | Hint: "Rounded draws the sidebar and each pane as a separate card." |
 | Widgets | Segments | Separate panes, Inside the main panel | Separate panes | Inside the main panel keeps the same panes, dividers and drag-to-tile, but draws them on the main panel's background with no borders, gaps or header fills between them, so the widgets read as part of the main panel. Below 768px the panes are shown one at a time either way. The saved layout is the same in both modes. |
-| Start page | Drop-down | Today, Tasks, Calendar, Pages, Routines | Today | The screen a new tab opens on (Ctrl+T, "+", the palette's "New tab") and the screen at launch when no layout is saved ([navigation](../foundations/navigation.md)). |
-| Task view | Drop-down | List, Kanban, Grid, Planner, Skyline, Stream, Workload, Matrix, Calendar | List | The view the main Tasks screen opens in. Choosing a different view on that screen also writes this setting, so the last view picked there becomes the member's new default. |
 
-**General tab.** The workday fields come first, then the click fields.
+Under the heading "Theme" is the theme editor ([theme](theme.md)). There is no control for the "theme" and "accent" preferences themselves: the preset sets the theme and the accent, and the "Accent" colour override changes the accent. A last group holds "Custom CSS" and "Apply it to extension views and widgets"; both are described in [theme](theme.md). Custom CSS is each member's own, and any member can change it.
+
+**"Workday" tab.** The first four rows are workspace preferences and are greyed out for a plain member.
 
 | Label | Control | Range | Default | What it changes |
 |---|---|---|---|---|
-| Start | Time | any time | 09:00 | The start of the working day: where the calendar's day view scrolls to, and where the planner starts placing tasks. |
-| End | Time | any time | 17:00 | The end of the day for the planner. Also the hour the daily report email is sent in (see below). |
+| Hours: Start | Time | any time | 09:00 | The start of the working day: where the calendar's day view scrolls to, and where the planner starts placing tasks. |
+| Hours: End | Time | any time | 17:00 | The end of the day for the planner, and the time the daily summary email is sent after (see below). |
 | Days | Boxes "Mon" to "Sun" | any set | Monday to Friday | The days that count as work days in the week report. |
-| Timezone | Drop-down | the browser's zone list, with "UTC" and the current zone added if missing | UTC | The time zone of the workspace on the server: the planner, reports and the hour emails are sent in. Underscores are shown as spaces. |
-| Clock | Segments | 24-hour, 12-hour | 24-hour | How times are written, for example on the calendar. |
-| Dates | Drop-down | 4 Nov 2026, Nov 4 2026, 04/11/2026, 11/04/2026, 2026-11-04 | 4 Nov 2026 | How dates are written. The choices are fixed examples, not today's date. |
-| Week starts | Segments | Monday, Sunday | Monday | The first day of calendar weeks and of the week report. |
 | Focus length | Number, "min" | 5 to 240 | 25 | The length of a focus session started without a length, when the task has none. |
 | Default task length | Number, "min" | 5 to 240 | 30 | The length counted for a task that has none, in the planner and in Today's planned time. |
-| Double-click opens in a new tab | Tick box | on or off | on | Hint: "A single click then waits a moment before it opens." The rules are in [actions and input](../foundations/actions-and-input.md#starting). |
-| Double-click speed | Number, "ms" | 150 to 800 | 225 | How long a single click waits for a second one. |
+| Email me | Two boxes | on or off | "Today's summary, at the end of the workday": off; "Weekly report, on Sunday": on | Each member's own choice. |
 
-**Notifications tab.**
+The daily summary goes to each member who ticked it, at the first check at or after "End" in the workspace's time zone. The server checks every 15 minutes, so an "End" of 17:30 sends between 17:30 and 17:45. The weekly report goes to each member who ticked it on Sunday in the 18:00 hour, workspace time. Slack's plan for the next day is posted at the same time as the daily summary, whether or not anyone ticked the box.
 
-| Label | Control | Range | Default | What it changes |
-|---|---|---|---|---|
-| Email tomorrow's plan at the end of the workday | Tick box | on or off | off | Sends the daily report email to every member, once, in the hour that "End" falls in. The email lists the day's finished tasks and focus minutes. See Open questions. |
-| Email the weekly report on Sunday | Tick box | on or off | on | Sends the weekly report email to every member on Sunday in the 18:00 hour, workspace time. |
-| Sync integrations every | Number, "min" | 5 to 120 | 15 | How long the server waits before polling a connected provider again ([connections](connections.md)). |
+**"Integrations" tab.** The row "Sync every" (number, "min", 5 to 120, default 15) sets how long the server waits before polling a connected provider again ([connections](connections.md)). It is a workspace preference.
 
-**AI tab, "Search answers" section.** Below the AI settings: "Answer questions about this workspace with Claude" (tick box, default off), "Model" (text, default `claude-opus-5-5`; letters, digits, `.`, `_` and `-` only, at most 80 characters), then the key row in [ask key](ask-key.md). Ask works only when the box is ticked and a key is saved ([ask](../search/ask.md)).
+**"Assistant" tab.** The row "Tasks from the journal" (drop-down: Off, 17:00, 18:00, 19:00, 20:00, 21:00, 22:00; default 18:00; hint "From this time, Capture lists to-dos in the day's journal that aren't tasks yet.") sits under "While writing". Capture reads it to list to-dos the day's journal mentions that are not tasks yet ([quick capture](../shell/quick-capture.md)). It is a workspace preference.
+
+**"Models and tools" tab, "Search page answers" section.** "Answer questions typed on the Search page" (switch, default off), "Model" (text, default `claude-opus-5-5`; letters, digits, `.`, `_` and `-` only, at most 80 characters), then the key row in [ask key](ask-key.md). All three are workspace preferences. Ask works only when the switch is on and a key is saved ([ask](../search/ask.md)).
+
+**"About" tab.** It changes no preference. It shows the "Client" and "Server" versions ("Loading" until the server answers, "Unreachable" if it does not). On the web app, when the server's version differs from the page's, a row "The server has a different version" offers "Reload". On the desktop app, a server newer than the app shows "The server is newer than this app". Under "Sync" a row named after the server's address shows the sync state as its hint ("Offline", "Syncing", or "Synced <time>", with ", N waiting to send" when writes are queued) and a "Sync now" button that reads "Syncing" and is disabled while a sync runs. "Copy diagnostics" and "Recent failures" are on the "Developer" tab.
 
 ## Modifiers
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Keyboard or pointer | Arrow keys on a segment group do not move between segments; Tab and Space or Enter do. Accent swatches are not on this screen. | No effect. |
-| Dragging a colour or number spinner | Each step commits as it is made; steps fold into the waiting write. | No effect. |
-| Narrow window | Same screen; the tab list is above or beside the panel as the layout allows. Not confirmed. | No effect. |
+| Keyboard or pointer | Tab and Space or Enter move between and choose segments; arrow keys do not. | No effect. |
+| Dragging a number spinner | Each step commits as it is made; steps fold into the waiting write. | No effect. |
+| Narrow window | Same screen; the tabs scroll sideways. | No effect. |
 | Web app | Same. | No effect. |
 | Desktop app | Same. The "Workspace" tab shows the folder row; the other tabs do not differ. | No effect. |
 | Encrypted workspace | Same. Preferences are not encrypted. | No effect. |
-| Member, owner or admin | A plain member sees the workspace preferences greyed out under "Only the workspace owner and admins can change these." and can change only their own. | No effect. |
+| Plain member | The workspace's preferences are greyed out; the member's own work. | No effect. |
+| Owner or admin | Every control works. | No effect. |
 | Token scope | A token needs `write:settings` to change preferences and `read:workspace` to read them. | No effect. |
 | A preference write still queued | The control shows the queued value, not the server's. | A server answer in between does not undo it. |
 
@@ -120,10 +143,10 @@ Defaults are the server's. A new workspace may differ where onboarding set a val
 | Escape | The Settings screen does not handle Escape. A menu or drop-down that is open closes. | A dirty field is not reverted by Escape; its text stays and commits when focus leaves. |
 | Click outside | No effect. | Commits the field (it loses focus). |
 | Navigate away | By click: focus leaves first, as Click outside. By keyboard shortcut while a field has focus: the screen closes with the field. Whether the text commits is not confirmed. | Same. |
-| Switch workspace | The screen is rebuilt for the other workspace. | The typed text is lost. A change already committed but still queued is also lost ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
+| Switch workspace | The screen is rebuilt for the other workspace. | The typed text is lost. A change already committed but still queued is kept on this device and sent when that workspace is next opened ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
 | Window hidden or closed | Nothing to keep. | Hiding the window moves focus out of the field and commits it. Closing or reloading loses typed text; a committed change still queued is kept on this device and sent next time. |
 | Server unreachable | No effect. | Commit works; the change shows, waits in the outbox and is sent when the server is back. |
-| Signed out | The app returns to sign-in. | The text is lost; a queued change is lost. |
+| Signed out | The app returns to sign-in. | The text is lost; a queued change is kept on this device for the same person's next sign-in ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
 | Key unavailable | Cannot happen. Preferences are not encrypted. | Cannot happen. |
 | Changed elsewhere | The control shows the new value after the next sync. A change still queued on this device keeps this device's value until it is answered. | The control may be redrawn with the other value while the user is typing. Not confirmed. |
 | Deleted elsewhere | Cannot happen for preferences. If the workspace itself is deleted by its owner, the next sync fails. What the user sees is not confirmed. | Same. |
@@ -133,13 +156,13 @@ After any of these the user is left on the Settings screen, or the screen they w
 
 ## Interactions with other systems
 
-**Permissions.** Every member changes their own preferences. Only the owner and admins change workspace preferences; the server refuses a write that would change one from anyone else with "Only workspace admins can do that.", and refuses the whole write. A token acts as its user, so the user's role applies, and it needs `write:settings`.
+**Permissions.** Every member changes their own preferences. Only the owner and admins change workspace preferences; the server refuses a write that would change one from anyone else with "Only workspace admins can do that.", and refuses the whole write, member preferences in it included. A token acts as its user, so the user's role applies, and it needs `write:settings`.
 
 **Encryption.** No interaction. Preferences, including the theme and the custom CSS, are stored readable by the server.
 
 **Offline and sync.** Changes are saved on this device, queued and sent when the server is reachable. A preference changed on another device arrives through the change feed, which causes the settings to be read again. Queued preference changes are laid over the server's values until sent, so a control does not flicker back ([records and sync](../foundations/records-and-sync.md)).
 
-**Other devices and members.** A member's own preferences are shared by all of that person's devices; workspace preferences are shared by every member. The last write wins; there is no conflict check.
+**Other devices and members.** A member's own preferences are shared by all of that person's devices and by no one else. Workspace preferences are shared by every member. The last write wins; there is no conflict check.
 
 **History and undo.** No undo and no history. To go back, the user sets the old value again.
 
@@ -147,33 +170,33 @@ After any of these the user is left on the Settings screen, or the screen they w
 
 **Archived and locked state.** No interaction.
 
-**Workspace folder.** On the desktop app the appearance settings (theme, accent, font, density, panels, colour overrides, preset, saved themes, clock, week start, start page), the layout and the custom CSS are written into the workspace folder's `.aquamarine` folder after every sync. Edits made to those files are not read back.
+**Workspace folder.** On the desktop app the appearance settings (theme, accent, font, density, panels, widgets, colour overrides, style, saved themes, clock, week start, start page) and the custom CSS are written into the workspace folder's `.aquamarine` folder after every sync, and the layout to `layout.json`. Edits made to those files are not read back.
 
-**Publishing.** No interaction.
+**Publishing.** No interaction. A page's publisher's theme is copied when the page is published ([publishing](../notes/publishing.md)).
 
-**Extensions.** Extensions can read the workspace's time zone. Font, density, panels and the theme apply to extension views and widgets; custom CSS applies only if the Theme tab's switch is on ([theme](theme.md)).
+**Extensions.** Extensions can read the workspace's time zone. Font, density, panels and the theme apply to extension views and widgets; custom CSS applies only if the switch "Apply it to extension views and widgets" is on ([theme](theme.md)).
 
-**AI and MCP.** The "Model" and tick box under "Search answers" are what the Ask page uses. An MCP client with `write:settings` can change any preference.
+**AI and MCP.** The switch and "Model" under "Search page answers" are what Ask uses. An MCP client with `write:settings` can change any preference its user may change.
 
-**Notifications and webhooks.** The report emails are switched here. Changing a preference writes to the change feed so other devices read it; no webhook fires for it.
+**Notifications and webhooks.** The two report emails are switched here, by each member for themselves. Changing a preference writes to the change feed so other devices read it; no webhook fires for it.
 
 **Preferences.** This document is the preferences.
 
 ## Edge cases
 
-- **Timezone not on the server's list.** The drop-down lists the browser's time zones. A zone the server does not know is refused, the drop-down goes back, and an error note shows. Not confirmed for any particular zone.
-- **Workday end with minutes.** The daily report goes out in the hour of "End": with "17:30" it is sent from 17:00, before the workday ends.
-- **Two members, two opinions.** For a workspace preference, the last member to change it decides it for the others, who see it change on their next sync. Look, layout and click preferences are each member's own.
-- **Task view.** Switching view on the Tasks screen writes the "Task view" setting, so the Settings drop-down shows the last view used.
-- **Number fields.** The minimum and maximum are hints for the arrows only. Typing 3 into "Focus length" shows 3, then the server refuses it, the field returns to its old value and an error note shows.
+- **Time zone not on the server's list.** The picker lists the browser's zones. A zone the server does not know is refused, the picker goes back, and an error note shows. Not confirmed for any particular zone.
+- **Workday end with minutes.** The daily summary goes out at the first check at or after "End", so "17:30" sends between 17:30 and 17:45.
+- **Two members, two opinions.** For a workspace preference, the last owner or admin to change it decides it for the others, who see it change on their next sync. A member's own preferences never change for anyone else.
+- **Task view.** Switching view on the Tasks screen writes the "Task view" setting, so the General drop-down shows the last view used.
+- **Number fields.** A value outside the range is moved to the nearest limit before it is sent. An emptied or non-numeric field restores the saved value without sending.
 - **An empty time field.** Clearing "Start" sends an empty value; the server refuses it and the field returns to the old time.
+- **A mixed write.** A write from a plain member that holds one workspace key and one member key is refused as a whole.
 
 ## Open questions and verification
 
-- **Looks like a bug: "Email tomorrow's plan" sends today's summary.** The daily email's subject and body list the day's finished tasks and focus minutes. The tomorrow's plan is only posted to Slack. Expected: the label matches the email.
-- **Looks like a bug: the report hour ignores minutes.** The daily email goes out at the hour of "End", so an End of 17:30 sends at 17:00.
-- **Looks like a bug: emails go to every member.** The two report emails are workspace settings and are sent to all members; a member cannot switch them off for themselves.
-- **Not confirmed:** whether a field being typed in is redrawn by a change arriving from the feed; the narrow-window arrangement of the tab list; what the user sees when the workspace is deleted while Settings is open.
-- Kept tests: `clients/app/test/settings.test.tsx` "shows every preference on its group's tab"; "opens on the tab named in the route"; "saves a change as soon as it is made". Server: `test/models/account_preferences_test.rb` "defaults apply until a value is written"; "values are cast and saved in the preferences column"; "unknown choices are rejected"; "work window uses the workspace time zone". `test/clients/preference_fields_test.rb` "the extension carries the same preference fields as the shared module"; "every preference has a field in the clients"; "the field options match the model's lists". The `api_test.rb` preference tests belong to the API documents; `store.test.js` "folds a burst of preference changes into one write without flickering back" belongs to [records and sync](../foundations/records-and-sync.md).
+- **Looks like a bug: "Tasks from the journal" is open to members.** The row is on the "Assistant" tab outside the greyed-out area, but it is a workspace preference, so the server refuses a plain member's change with "Only workspace admins can do that." and the control goes back.
+- **Not confirmed:** whether a field being typed in is redrawn by a change arriving from the feed; what the user sees when the workspace is deleted while Settings is open; whether the browser extension's options page still shows preferences (`clients/extension` has no copy of `preference_fields.js` now).
+- Nothing compares the option lists in `clients/app/src/preference_fields.js` with the lists in `crates/aquamarine-server/src/preferences.rs`.
+- Kept tests: `clients/app/test/settings.test.tsx` "gives every preference a control on some tab"; "opens on the tab named in the route"; "saves a change as soon as it is made"; "locks workspace settings for a plain member and lets the owner set roles". `clients/app/test/timezone_picker.test.tsx` "narrows the list by city words or offset, and Enter picks the highlighted zone". `clients/app/test/store.test.js` "folds a burst of preference changes into one write without flickering back" belongs to [records and sync](../foundations/records-and-sync.md). Server: `crates/aquamarine-contract/tests/cases/settings.rs` cases "settings/preferences-per-member" and "settings/workspace-settings-managed-by-admins-only"; the unit test `stored_values_are_cast_like_rails_and_missing_ones_default` in `crates/aquamarine-server/src/preferences.rs`.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

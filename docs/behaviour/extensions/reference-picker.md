@@ -2,86 +2,108 @@
 
 ## Summary
 
-The reference picker is not built in the new app. Typing a prefix such as "@" or "%" in a note does not open a list of extension records, and no extension can add a reference kind. Built-in references to notes, tasks and events are covered by [references and mentions](../notes/references-and-mentions.md).
+The reference picker is the list that opens in a note while the person types a one-character prefix such as "@" or "%", or a keyword and a colon such as "people:". It lists records of the extension that claims the prefix. Choosing one inserts a reference: a pill that shows the record's current name and opens the record. The same picker opens on "[[" and lists notes, to insert a [[wikilink]] ([references and mentions](../notes/references-and-mentions.md) and [links and backlinks](../notes/links-and-backlinks.md) own that).
 
-The manifest key `references` is still accepted, so a manifest that has it installs. The app does not read it. Records are not available to extensions in the app yet either (see [extension records](extension-records.md)), so there would be nothing to list.
+An extension claims a prefix in its manifest `references` list. Each claim names a prefix (one of `@ % & ^ ~ $ !`), an optional keyword (2 to 20 lowercase letters, by default the collection name made singular), an optional icon, the collection, the fields shown as title and subtitle, and the tab that opens a record. The community extensions claim "@" (People), "%" (Recipes) and "~" (Personal, keyword "about"). The picker works in the note editor in every mode, in the desktop app and the web app. It works only for extensions that are turned on ([manage extensions](manage-extensions.md)).
 
 ## The simple case
 
-The user types "@An" in a note. Nothing opens. The text stays as typed.
+In a note, the person types "@An". After a short pause a list opens under the cursor with the People records that match, such as "Anna" with her nickname as a subtitle. They press Enter. The text "@An" is replaced by a pill reading "Anna" with the People icon, followed by a space. In the note's Markdown it is `[@Anna](aquamarine:people/<record id>)`. Clicking the pill opens Anna in the People tab.
 
 ## The interaction, event by event
 
-There is no interaction. The text is not treated as a trigger.
+```mermaid
+stateDiagram-v2
+    [*] --> Closed
+    Closed --> Choosing: prefix typed, several claims
+    Closed --> Listing: prefix typed, one claim
+    Choosing --> Listing: extension chosen
+    Listing --> Listing: more characters typed
+    Listing --> Closed: Enter, Tab or click on a row (commit)
+    Listing --> Dismissed: Escape (discard)
+    Choosing --> Dismissed: Escape (discard)
+    Listing --> Closed: text no longer matches a prefix (discard)
+    Dismissed --> Closed: cursor moves elsewhere
+```
 
 ### Starting
 
-Not built.
+The list opens when the text before the cursor, at the start of a line or after a space or an opening bracket, is a claimed prefix or "<keyword>:" followed by up to 40 characters of a name. The typed text can also be only the prefix, so the list opens at once. It opens below the cursor. Matches come 120 ms after the last key. While it waits it reads "Searching". With no matches it reads "No <extension name> match", and with nothing typed yet "Type a name".
+
+When several extensions claim the same prefix, the list first reads "Several kinds of record use <prefix>. Which one?" with one row for each extension name. Choosing a row shows that extension's records.
+
+The app also keeps the keywords "note:", "task:" and "event:" for its own notes, tasks and events. An extension that uses the same keyword is offered alongside them. Words that start links, such as "https", cannot be keywords.
 
 ### Ending at once
 
-Not built.
+Moving the cursor away, deleting the typed text, or typing a character that cannot be part of the name closes the list and leaves the text as typed.
 
 ### Becoming extended
 
-Not built.
+Arrow Up and Arrow Down move through the rows and wrap. Enter or Tab inserts the highlighted row. For a bare keyword such as "note:" with no name typed, Enter and Tab stay with the text, because those words also start ordinary sentences. They insert only after a name is begun or the person moved with the arrow keys.
 
 ### While extended
 
-Not built.
+Each key typed searches the extension's records again. The search reads as the extension, so an encrypted collection is searched on the device. The list shows at most 8 records. A search that fails shows no rows.
 
 ### Finishing
 
-Not built.
+Enter, Tab or a click on a row replaces the typed prefix and name with the reference and a trailing space, and puts the cursor after it. The reference stores the record's name as saved, with the prefix, and the address `aquamarine:<extension>/<record id>`.
+
+The pill shows the record's current name, so a rename shows in every note. Until the name loads it shows the saved label. When the record cannot be read (the extension is off, the record is gone, or its key is locked), the pill reads "Not available" and its tooltip says "<saved label> cannot be read right now". Clicking a pill opens the record in the extension's tab. When the extension is off, a note reads "Turn on <name> under Settings, Extensions to open this." When it is not installed, "This links to the <extension> extension, which is not installed."
 
 ## Modifiers
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Extension declares `references` | The manifest installs; the key is ignored. | No effect. |
-| Extension declares `links` | The manifest installs; the key is ignored. | No effect. |
+| Prefix or keyword | Either opens the same list. The keyword is not case sensitive. | Typing more of the name filters. |
+| Several extensions claim the prefix | A first list asks which one. | Escape closes it. |
+| Claim with an icon | The pill and rows show the icon in place of the prefix. | No effect. |
+| Encrypted collection | Records are searched on the device. | No effect. |
+| Extension off | No list opens, and existing pills read "Not available". | Turning it on draws the names again. |
+| Narrow window | Same. The list is kept inside the window's width. | No effect. |
 
 ## Cancel and interrupt
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | No picker to close. | Same. |
-| Click outside | Same. | Same. |
-| Navigate away | Same. | Same. |
-| Switch workspace | Same. | Same. |
-| Window hidden or closed | Same. | Same. |
-| Server unreachable | Same. | Same. |
-| Signed out | Same. | Same. |
-| Key unavailable | Same. | Same. |
-| Changed elsewhere | Same. | Same. |
-| Deleted elsewhere | Same. | Same. |
-| Input changes | Same. | Same. |
+| Escape | Closes the list and keeps the text. The list does not reopen at that spot until the cursor moves elsewhere. | Same. |
+| Click outside | The list closes when the cursor leaves the typed text. | Same. |
+| Navigate away | The list closes. The note keeps the typed text. | Same. |
+| Switch workspace | The editor closes. | Same. |
+| Window hidden or closed | The note saves as it does for any typing ([page editor](../notes/page-editor.md)). | Same. |
+| Server unreachable | A search that needs the server shows no rows. | Same. |
+| Signed out | Extensions stop and no list opens. | Same. |
+| Key unavailable | An encrypted collection gives no rows. | Same. |
+| Changed elsewhere | The next search reads the new records. | A list on screen is not refreshed. |
+| Deleted elsewhere | A row for a deleted record may show until the next search. Inserting it makes a pill that reads "Not available". | Same. |
+| Input changes | A click or tap on a row inserts it. Not confirmed for a pointer cancel. | Same. |
 
-The person is left with the text as typed.
+The person is left in the note with the typed text, or with the pill inserted.
 
 ## Interactions with other systems
 
-**Permissions.** None.
+**Permissions.** The picker reads records as the extension, with its own token. No scope is needed.
 
-**Encryption.** None.
+**Encryption.** An encrypted collection is searched and opened on the device. The note stores only the extension id and the record id, never the record's name or content, in the reference address. For a plain note linking an encrypted record, the saved label carries the kind of record and not its name.
 
-**Offline and sync.** None.
+**Offline and sync.** Search reads the extension's records from the server. Not confirmed whether it works offline.
 
-**Other devices and members.** None.
+**Other devices and members.** A reference shows on every device and for every member. A member without the extension turned on on that device sees "Not available".
 
-**History and undo.** None.
+**History and undo.** Inserting is one edit and undoes with the editor's undo.
 
 **Containers.** None.
 
-**Archived and locked state.** None.
+**Archived and locked state.** A locked record gives "Not available".
 
-**Workspace folder.** None.
+**Workspace folder.** The note file holds the Markdown link `[@Anna](aquamarine:people/<record id>)`.
 
-**Publishing.** None.
+**Publishing.** Not confirmed how a published page shows an extension reference.
 
-**Extensions.** The manifest keys `references` and `links` are kept for a later version. See the [extensions guide](../../extensions/guide.md).
+**Extensions.** Owned here, with the `references` and `links` manifest keys. `links` lists which records link a note, task, event or record. Extension tabs list them under "Linked from".
 
-**AI and MCP.** None.
+**AI and MCP.** Note suggestions can link names the AI finds to People and Recipes records, and offer to add a missing person.
 
 **Notifications and webhooks.** None.
 
@@ -89,11 +111,14 @@ The person is left with the text as typed.
 
 ## Edge cases
 
-- A note that already holds a link such as `[@Anna](aquamarine:people/<id>)` keeps the text. Whether the app draws or follows it is not confirmed.
+- Each extension claims a prefix once. A manifest that claims one prefix twice is refused.
+- A rename in the extension shows in every note without editing the notes.
+- The label stored in the note keeps the prefix, so "@Anna" stays "@Anna" for an extension without an icon.
 
 ## Open questions and verification
 
-- Not decided: when the picker and the records it needs will be built.
-- Kept tests: none cover this behaviour.
+- Not confirmed: whether the search works while the server is unreachable.
+- Not confirmed: how a published page shows an extension reference.
+- Kept tests in `clients/app/test/extensions.test.tsx`: "inserts the record picked after @, people: or task: and shows it as a pill with the claim's icon", "refuses a reference claim the editor could not offer", "shows a reference whose record cannot be read as not available", "saves the kind of record, not its name, when a plain note links an encrypted record", "lists the notes, tasks, events and records that link a record in the extension's view without the extension reading them", "finds mentions in encrypted bodies on this device and never sends which records a note refers to".
 
-Verified against Aquamarine commit `90841c9a9cb3f28632056735bdaad637b158a943`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

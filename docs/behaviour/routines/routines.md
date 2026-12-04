@@ -8,7 +8,7 @@ Doing a routine, one step at a time with a clock, is a routine run and belongs t
 
 ## The simple case
 
-The user opens Routines and clicks "New routine". A dialog titled "New routine" opens with three empty steps, the five weekdays ticked and the name field focused. They type "Morning", fill three step names and lengths, and click "Save". The dialog closes and the list shows "Morning" with "3 steps · 25m". They click "Start" on its row and the run begins ([routine runs](routine-runs.md)).
+The user opens Routines and clicks "New routine". A dialog titled "New routine" opens with three empty steps, the five weekdays ticked and the name field focused. They type "Morning", fill three step names and lengths, and click "Save". The dialog closes and the list shows "Morning" with "3 steps · 25 min · done around 07:42". They click "Start" on its row and the run begins ([routine runs](routine-runs.md)).
 
 ## The interaction, event by event
 
@@ -16,9 +16,9 @@ The user opens Routines and clicks "New routine". A dialog titled "New routine" 
 stateDiagram-v2
     [*] --> List
     List --> Editor: "New routine", or click a routine row
-    Editor --> List: "Cancel", Escape, click outside
+    Editor --> List: Escape, click outside, close button
     Editor --> Dirty: first change
-    Dirty --> List: "Cancel", Escape, click outside (changes lost)
+    Dirty --> List: Escape, click outside, then "Discard" (changes lost)
     Dirty --> Saved: "Save"
     Saved --> List: queued, dialog closes
     Saved --> List: refused later (routine reverts, error note)
@@ -30,40 +30,40 @@ stateDiagram-v2
 ### Starting
 
 - **New routine.** The "New routine" button in the header of the Routines screen opens the editor with empty fields.
-- **Edit.** Clicking a routine row (or pressing Enter on it) opens the editor with its values. A row can be dragged: onto a pane or the Today dashboard it becomes a routine widget.
+- **Edit.** Clicking a routine row (or pressing Enter or Space on it) opens the editor, titled "Routine", with its values. A row can be dragged: onto a pane or the Today dashboard it becomes a routine widget.
 - **Start.** The "Start" button on a row opens the routine and starts a run at once, without the Start view that other ways of opening a routine show ([routine runs](routine-runs.md#starting)). It is disabled when the routine has no steps. It does not open the editor.
 - **Restore.** Archived routines are listed under "Archived" with a count and a "Restore" button.
 
-The list is in the routines' saved order. Each row shows the icon (a default when none), the name, and "<n> steps" with the predicted total time, such as "3 steps · 25m". The prediction is the sum of the steps' predicted times; see [routine runs](routine-runs.md#predicted-times). An empty list shows "No routines yet".
+The list is in the routines' saved order. Each row shows the icon (a default when none), the name, and "<n> steps" ("1 step" for one), then the predicted total time and "done around <time>" if the routine started now, such as "3 steps · 25 min · done around 07:42". Both are left out when the prediction is zero. The prediction is the sum of the steps' predicted times; see [routine runs](routine-runs.md#predicted-times). An empty list shows "No routines yet".
 
 ### Ending at once
 
-"Cancel", Escape, or a click outside the dialog closes the editor with nothing changed and nothing sent. "Save" is disabled while the name is blank.
+Escape, the close button or a click outside the dialog closes the editor with nothing changed and nothing sent, as long as no field was touched. "Save" is disabled while the name is blank.
 
 ### Becoming extended
 
-The first edit to any field makes the editor dirty. The routine is not changed anywhere until "Save".
+The first edit to any field makes the editor dirty. After that, closing asks "Discard changes?" with "Discard" and a cancel button, and the editor stays open until the user chooses. The routine is not changed anywhere until "Save".
 
 ### While extended
 
 The editor fields are:
 
-- **Icon.** Up to 8 characters; empty shows "◷".
+- **Icon.** Up to 8 characters (placeholder "☀"); empty shows "◷".
 - **Name.** Up to 80 characters. Focused when the editor opens.
 - **Colour.** One of the project colours; blue is the default.
-- **Days.** Seven day boxes (Mon to Sun). New routines start with Monday to Friday. A routine with no days is never due on Today.
-- **Steps.** A row for each: icon (8 characters), name (120), minutes (0.5 to 480, in half minutes, 5 by default), "Optional", move up and move down ("Move up", "Move down"), "Remove step" and a link to a note (an existing note, or a new note made from the step's name). "Add step" adds a row. Rows with a blank name are dropped when saving.
+- **Days.** Seven day boxes ("Mon" to "Sun"). New routines start with Monday to Friday. A routine with no days is never due on Today.
+- **Steps.** A row for each: "Step icon" (8 characters), "Step name" (placeholder "Step", 120 characters), "Minutes" (0.5 to 480, in half minutes, 5 by default), "Optional", "Move up", "Move down", "Remove step" and a link to a note (an existing note, or a new note made from the step's name). "Add step" adds a row. Rows with a blank name are dropped when saving.
 
 Removing a step in the editor only takes effect on "Save".
 
 ### Finishing
 
-- **Save.** Sends the routine with all its steps in one write. A new routine appears in the list at once, and an edited one changes at once. The dialog closes as soon as the write is queued. If the server refuses it later, the routine goes back to the server's version and an error note shows the message; the typed values are gone ([records and sync](../foundations/records-and-sync.md#finishing)). Steps are kept in the order shown. Every save also clears the routine's "finish by" time, which the editor no longer offers.
-- **Archive** (only when editing). The routine leaves the active list and appears under "Archived". The dialog closes even if the write fails.
-- **Delete** (only when editing). Asks "Delete <name>?" with the text "Its run history goes with it." and the buttons "Delete" and "Cancel". On confirm the routine, its steps and its runs are removed and the dialog closes. Cancel returns to the editor.
+- **Save.** Sends the routine with all its steps in one write. A new routine appears in the list at once, and an edited one changes at once. The dialog closes as soon as the write is queued. If the server refuses it later, the routine goes back to the server's version and an error note shows the message; the typed values are gone ([records and sync](../foundations/records-and-sync.md#finishing)). Steps are kept in the order shown. The editor has no "finish by" field and sends none.
+- **Archive** (only when editing). The routine leaves the active list and appears under "Archived". The dialog closes only when the write is accepted locally; on a failure it stays open and an error note shows.
+- **Delete** (only when editing). Asks "Delete <name>?" with the text "Its run history is deleted too." and the buttons "Delete" and "Cancel". On confirm the routine, its steps and its runs are removed and the dialog closes. Cancel returns to the editor.
 - **Restore.** The routine returns to the active list at once.
 
-If the routine is deleted elsewhere while the editor is open, the editor shows "This routine was deleted." the next time it is opened; an editor already open keeps its fields and a save is refused.
+If the routine is already gone when the editor opens, the dialog reads "This routine was deleted."; an editor already open keeps its fields and a save is refused.
 
 ## Modifiers
 
@@ -82,13 +82,13 @@ If the routine is deleted elsewhere while the editor is open, the editor shows "
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | Closes the editor. | Closes the editor and discards the changes. |
-| Click outside | Closes the editor. | Same: changes are discarded without asking. |
+| Escape | Closes the editor. | Asks "Discard changes?"; "Discard" closes and drops the changes. |
+| Click outside | Closes the editor. | Same. |
 | Navigate away | The list screen closes; an open editor dialog stays on top until closed (not confirmed). | Same. |
-| Switch workspace | The list is replaced. | The dialog may stay open on a routine of the old workspace (not confirmed); queued writes are discarded ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
+| Switch workspace | The list is replaced. | The dialog may stay open on a routine of the old workspace (not confirmed); queued writes are kept on this device and sent when the same person is back in that workspace ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
 | Window hidden or closed | Nothing to lose. | The typed changes are lost; a saved routine still queued is kept and sent next time. |
 | Server unreachable | The list and editor work; saves are queued. | Same. |
-| Signed out | The app returns to sign-in. | The changes are lost. |
+| Signed out | The app returns to sign-in. | The typed changes are lost; queued writes are kept and sent after the same person signs in again. |
 | Key unavailable | No effect. | No effect. |
 | Changed elsewhere | The row updates after sync. | The editor keeps the values it opened with; saving overwrites the other change (last write wins). |
 | Deleted elsewhere | The row disappears. | The editor stays open; saving closes it, then the server refuses the write and an error note shows. |
@@ -132,8 +132,7 @@ If the routine is deleted elsewhere while the editor is open, the editor shows "
 
 ## Open questions and verification
 
-- **Looks like a bug (low): Archive closes the dialog even when the archive is refused** (`routines.tsx:170-173`). The routine stays in the list with no sign why.
-- **Not confirmed:** whether the Routines screen shows a streak; the server computes one (`app/models/routine.rb`) but no client code reads it.
-- Kept tests: `clients/app/test/routines.test.tsx` "lists the steps and waits for Start, shows the estimated finish, then walks the steps to the end" and "starts at once when a Start button opened it, and resumes a run in progress without starting another" are owned by [routine runs](routine-runs.md#open-questions-and-verification). Server: `test/integration/api_test.rb` "routines are created with steps, edited, archived, restored and deleted"; `test/models/routine_test.rb` "due today follows the chosen days". The offline routine queue test, "queues routine, page and task actions offline and sends them in order, with a new task's server id in the reorder" (`clients/app/test/store.test.js`), is listed by [records and sync](../foundations/records-and-sync.md#open-questions-and-verification).
+- **Not confirmed:** whether the Routines screen shows a streak. No client or server code reads one.
+- Kept tests: `clients/app/test/routines.test.tsx` "asks before dropping a colour that was picked and not saved". "lists the steps and waits for Start, shows the estimated finish, then walks the steps to the end", "starts at once when a Start button opened it, and resumes a run in progress without starting another" and "offers Start for a routine that arrives after the screen opened" are owned by [routine runs](routine-runs.md#open-questions-and-verification). Contract cases `routines/create`, `routines/refused`, `routines/update`, `routines/edit-steps`, `routines/archive-restore-destroy` and `routines/show-and-index`. The offline routine queue test, "queues routine, page and task actions offline and sends them in order, with a new task's server id in the reorder" (`clients/app/test/store.test.js`), is listed by [records and sync](../foundations/records-and-sync.md#open-questions-and-verification).
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

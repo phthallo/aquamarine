@@ -8,7 +8,7 @@ The routine itself, its steps and its editor belong to [routines](routines.md). 
 
 ## The simple case
 
-The user clicks "Start" on "Morning" in the Routines list. The screen shows the first step, "Shower", a clock at "5:00" counting down, and "Done around 07:42 · 25m left". They finish and press "Done". The next step starts at once. After the last step the screen shows a tick, "Done", "24:10 in total" and a "Back to routines" button.
+The user clicks "Start" on "Morning" in the Routines list. The screen shows the first step, "Shower", a clock at "5:00" counting down, and "Done around 07:42 · 25 min left". They finish and press "Done". The next step starts at once. After the last step the screen shows a tick, "Done", "24:10 in total" and a "Back to routines" button.
 
 ## The interaction, event by event
 
@@ -31,7 +31,7 @@ stateDiagram-v2
 
 ### Starting
 
-A routine opens at the route `routines/<id>` from search, the palette, a note's routine chip, a routine pill on Today, a notification link or a saved tab. Opening it does not start a run. If a run is already in progress for that routine, on this or another device, the screen resumes it at once with no click. Otherwise the screen shows the Start view: the routine's icon and name, "About <time>" when the routine has a predicted time, a "Start" button and the list of its steps with their times. The run starts only when the user clicks "Start". There is no confirmation. If the routine has no steps, "Start" is disabled and the list reads "This routine has no steps yet."
+A routine opens at the route `routines/<id>` from search, the palette, a note's routine chip, a routine pill on Today, a notification link or a saved tab. Opening it does not start a run. If a run is already in progress for that routine, on this or another device, the screen resumes it at once with no click. Otherwise the screen shows the Start view: the routine's icon and name, "About <time> · done around <clock time>" when the routine has a predicted time, a "Start" button and the list of its steps with their times. The run starts only when the user clicks "Start". There is no confirmation. If the routine has no steps, "Start" is disabled and the list reads "This routine has no steps yet."
 
 The "Start" button on a row of the Routines list and the "Start" button of a routine widget start a run at once. They open `routines/<id>/start`; once the server has said whether a run is in progress, the screen replaces the address, and the tab's saved route, with `routines/<id>`, then resumes the run in progress or starts a new one. A reload or a reopened tab therefore shows the Start view or the run in progress and never starts another run.
 
@@ -142,7 +142,7 @@ A step's predicted time is its estimate until the routine has two finished runs 
 
 ## Open questions and verification
 
-- **Looks like a bug (low): the pace line counts optional steps** that the server's own estimate leaves out (`clients/app/src/screens/routines.tsx:298` against `app/models/routine_run.rb`, `predicted_finish_at`), so the two disagree on the finish time.
-- Kept tests: `clients/app/test/routines.test.tsx` "lists the steps and waits for Start, shows the estimated finish, then walks the steps to the end"; "starts at once when a Start button opened it, and resumes a run in progress without starting another". Server: `test/integration/api_test.rb` "routines run from the api with time prediction"; `test/models/routine_test.rb` "prediction uses the estimate until there are two runs", "prediction is the median of recent runs so one slow morning is ignored", "start now runs the first step immediately", "finish by scales the required steps into the time left", "behind seconds grows when a step overruns", "done, skip and later move through the steps", "abandon closes the run", "streak counts consecutive days".
+- **Looks like a bug (low): the pace line counts optional steps** that the server's own estimate leaves out (the `remaining` sum in `clients/app/src/screens/routines.tsx` against `run_value` in `crates/aquamarine-server/src/routes/routines.rs`, which counts an optional step only when it is the current one), so the two disagree on the finish time.
+- Kept tests: `clients/app/test/routines.test.tsx` "lists the steps and waits for Start, shows the estimated finish, then walks the steps to the end"; "starts at once when a Start button opened it, and resumes a run in progress without starting another"; "offers Start for a routine that arrives after the screen opened". Contract cases `routines/runs`, `routines/runs-finish` and `routines/predictions`.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

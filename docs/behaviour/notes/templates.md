@@ -130,9 +130,9 @@ After any of these the user is on the same screen as before, with either no copy
 ## Open questions and verification
 
 - **Product call.** No screen sets or clears the template mark and nothing shows it. Whether the Rust client should offer "Make template" and "New from template" is for the owner. [STATUS.md](../../../STATUS.md) lists it as planned.
-- **Looks like a bug: placeholders are replaced in any duplicated note.** A note that holds `{{date}}` or `{{title}}` as plain text loses them in its copy (`app/models/page.rb` `rendered_body`, `app/controllers/api/v1/pages_controller.rb` `duplicate`).
+- **Looks like a bug: placeholders are replaced in any duplicated note.** A note that holds `{{date}}` or `{{title}}` as plain text loses them in its copy (`rendered_body` and `duplicate` in `crates/aquamarine-server/src/routes/pages.rs`; bug triage #52).
 - **Looks like a bug: two clocks for `{{date}}`.** The server uses the workspace's time zone, the device path uses the device's clock (`clients/app/src/store.ts` `renderTemplate`).
 - **Not confirmed.** Whether AI or MCP can set the mark; what the screen shows if the user navigates away while a duplicate is pending; which "Daily note" template wins if there are several.
-- Kept tests: `test/models/page_test.rb` "templates duplicate with placeholders expanded". The daily note's use of a template is covered in [daily note](daily-note.md). No kept test covers duplicating from the tree or palette, the encrypted path, or the refusal for a locked note.
+- Kept tests: `crates/aquamarine-contract/tests/cases/pages.rs` `pages/duplicate-template`. The daily note's use of a template is covered in [daily note](daily-note.md). No kept test covers duplicating from the tree or palette, the encrypted path, or the refusal for a locked note.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

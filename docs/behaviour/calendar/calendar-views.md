@@ -2,13 +2,13 @@
 
 ## Summary
 
-The Calendar screen (Ctrl+3) shows time as columns of days with a vertical hour axis. Events and scheduled tasks are drawn as blocks at their time. The user picks how many days to show (day, three days, week), moves backward and forward, and can fit the whole day into the pane. This document covers what the screen shows and how it changes. Making, editing and deleting events and scheduling tasks is in [calendar events](calendar-events.md).
+The Calendar screen (Alt+2 in the web app, Mod+2 in the desktop app) shows time as columns of days with a vertical hour axis. Events and scheduled tasks are drawn as blocks at their time. Tasks that are due that day with no time, and all-day events, sit in a row above the hours. The user picks how many days to show (day, three days, week), moves backward and forward, fits the whole day into the pane, and can show the calendar in another timezone. This document covers what the screen shows and how it changes. Making, editing and deleting events and scheduling tasks is in [calendar events](calendar-events.md).
 
 The Calendar is a screen, so it opens in a tab or a pane like any other ([navigation](../foundations/navigation.md)).
 
 ## The simple case
 
-The user presses Ctrl+3. The week they are in shows as seven columns with today marked and a line at the current time. They click "Today" to come back after browsing, click the arrows to move a week at a time, and choose "Week" or "Day" in the view switch to change how many days show.
+The user presses Alt+2. The week they are in shows as seven columns with today marked and a line at the current time. They click "Today" to come back after browsing, click "Previous week" or "Next week" to move a week at a time, and choose "Week", "3 days" or "Day" in the "View" switch to change how many days show.
 
 ## The interaction, event by event
 
@@ -25,7 +25,13 @@ stateDiagram-v2
 
 The screen opens on today, in the mode that was last used on this device in this session (day, three days or week). The first time, it opens in week mode. If the pane is too narrow for the chosen mode, fewer days are shown: each day column needs about 80 px plus a 48 px hour gutter, and the screen drops from week to three days to one day until the columns fit. The chosen mode is kept; widening the pane brings the columns back.
 
-The toolbar has "Today", back and forward arrows, the view switch, and a "Calendar actions" menu with "Fit day", "Autoplan", "Focus" and "New event" ([calendar events](calendar-events.md)).
+The header shows the range (the full date in day mode), the day, "3 days" or week stepper ("Previous week", "Next week"), "Today", and a chip "Shown in <timezone>" when a timezone was picked for this calendar. Then come the "View" switch (Day, 3 days, Week), a "View" menu (tooltip "View options") with the check item "Fit day in pane" and "Timezone: <zone>", and the header actions "Autoplan", "Focus", "Calendars" and "New event" ([calendar events](calendar-events.md)). In a compact pane "Today" and the view modes move into the "View" menu ("Go to today"), and as the pane narrows "Autoplan", "Focus" and "Calendars" fold into a "More actions" menu.
+
+"Timezone: <zone>" opens a "Timezone" dialog ("The timezone this calendar is shown in, on this device.") with a picker and, once another zone is picked, "Use the workspace timezone (<zone>)". The choice is kept on this device only (`calendar_zone`) and follows the device, for travel. Without a choice the calendar uses the workspace's timezone, or the device's if that is not set. Days, hours, the current-time line and new events use the zone shown.
+
+"Calendars" opens a "Calendars" dialog that lists the connected calendar providers, each with its status ("Synced <time>.", "Not synced yet.", an error) and "Sync now" once connected; "Not connected" or "Not set up on this server" otherwise, with a link to "Settings, Integrations" to connect or disconnect. "Sync now" shows the note "Sync started" ([integrations](../external/integrations.md)).
+
+"Focus" starts a focus session on the task scheduled now and opens Focus, or opens Focus to pick a task when none is ([focus sessions](../focus/focus-sessions.md)). "Autoplan" draws a preview of the days shown: dashed blocks over the calendar and a bar "Autoplan preview" with a count ("<n> blocks", "<k> of <n> blocks", or "No task fits the free time"), "<n> left for later", "Cancel" and an add button. Clicking a dashed block takes it out of the plan or puts it back. Escape, "Cancel" or showing other days drops the preview ([autoplan](../tasks/autoplan.md)).
 
 ### Ending at once
 
@@ -33,7 +39,7 @@ Opening the route that is already shown does nothing. Clicking "Today" when toda
 
 ### Becoming extended
 
-Moving the arrows, "Today", or the view switch asks for events and tasks for the new range. The previous blocks stay on screen with a "Loading" state until the answer arrives.
+Moving the arrows, "Today", or the view switch asks for events and tasks for the new range. The previous blocks stay on screen until the answer arrives. The first time, before any answer, the screen shows "Loading", or the error with "Try again".
 
 ### While extended
 
@@ -47,7 +53,7 @@ Moving the arrows, "Today", or the view switch asks for events and tasks for the
 
 The new range is shown. Each answer replaces what was drawn before. Ranges fetched are kept on this device; the last 12 are used when the server cannot be reached ([records and sync](../foundations/records-and-sync.md)).
 
-"Fit day" is a switch in the "Calendar actions" menu (tip: "Fit the whole day in the pane"). On, the hour rows shrink so the whole visible day fits without scrolling. The choice is stored on this device only.
+"Fit day in pane" is on by default. On, the hour rows shrink so the whole visible day fits without scrolling; an hour never shrinks below 8 px, and when hours are too short to label they merge into rows of 2, 3, 4 or 6 hours. The choice is stored on this device only (`calendar_fit_day`).
 
 ## Modifiers
 
@@ -55,7 +61,9 @@ The new range is shown. Each answer replaces what was drawn before. Ranges fetch
 |---|---|---|
 | Day, three days, week | Number of columns. | Switching asks for the new range. |
 | Pane too narrow | Fewer columns than chosen. | Resizing changes the count live. |
-| "Fit day" on | Rows shrink to fit the pane. | Toggle applies at once. |
+| "Fit day in pane" on (default) | Rows shrink to fit the pane. | Toggle applies at once. |
+| Another timezone picked | The calendar draws and fetches days in that zone. | The picker applies at once. |
+| Compact pane | "Today" and the view modes are in the "View" menu. | Resizing moves them. |
 | Workday and week start preferences | Set the visible hours and the first column. | No effect on a screen already open until the preference arrives. |
 | Encrypted calendar, key on this device | Sealed event titles show in plain. | No effect. |
 | Encrypted calendar, no key | Sealed events show as locked ([locked records](../encryption/locked-records.md)). Not confirmed how they are drawn. | No effect. |
@@ -66,9 +74,9 @@ The new range is shown. Each answer replaces what was drawn before. Ranges fetch
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | Closes an open event sheet ([calendar events](calendar-events.md)); otherwise no effect. | Same. |
+| Escape | Closes an open event sheet ([calendar events](calendar-events.md)) or an Autoplan preview; otherwise no effect. | Same. |
 | Click outside | No effect. | No effect. |
-| Navigate away | The screen closes. Mode is remembered; "Fit day" is stored. The range and scroll position are not. | Same; the answer is dropped. |
+| Navigate away | The screen closes. Mode is remembered; "Fit day in pane" and the timezone are stored. The range and scroll position are not. | Same; the answer is dropped. |
 | Switch workspace | The screen is rebuilt for the other workspace. | Same. |
 | Window hidden or closed | No effect. | No effect. |
 | Server unreachable | The calendar is built from the last fetched ranges and this device's tasks, with writes still waiting laid over it. | Same. |
@@ -102,11 +110,11 @@ After an interrupt the user is left on the same range, or on the screen they wen
 
 **Extensions.** Extension records with a date can show as blocks; clicking one opens its record ([calendar events](calendar-events.md)).
 
-**AI and MCP.** No interaction on the screen. The AI can propose events ([proposed actions](../ai/proposed-actions.md)).
+**AI and MCP.** The AI's proposed events and moves show as dashed blocks with accept and skip buttons, and the event a proposal moves or deletes is struck through where it is now; with more than one proposal a bar above the grid decides them together ([proposed actions](../ai/proposed-actions.md)).
 
 **Notifications and webhooks.** No interaction.
 
-**Preferences.** Workday hours, week start, and the local "Fit day" setting.
+**Preferences.** Workday hours, week start, "Timezone", and the local "Fit day in pane" and calendar timezone settings.
 
 ## Edge cases
 
@@ -118,6 +126,6 @@ After an interrupt the user is left on the same range, or on the screen they wen
 ## Open questions and verification
 
 - Not confirmed: how events that cannot be decrypted are drawn.
-- Kept tests (`clients/app/test/calendar.test.ts`): "puts overlapping blocks in lanes and leaves separate ones full width"; "reuses a lane once the block in it has ended"; "draws short blocks at a readable height and puts them side by side when that height would reach the next block"; "sizes a block from its time, widens short ones to be readable and leaves a free strip on the right"; "places the current time only inside the rows shown"; "widens the visible hours to cover blocks outside the workday"; "finds the week start by the workspace's week start preference". Server: `test/integration/api_test.rb` "calendar returns events and tasks per day for a range".
+- Kept tests (`clients/app/test/calendar.test.ts`): "puts overlapping blocks in lanes and leaves separate ones full width"; "reuses a lane once the block in it has ended"; "draws short blocks at a readable height and puts them side by side when that height would reach the next block"; "sizes a block from its time, widens short ones to be readable and leaves a free strip on the right"; "places the current time only inside the rows shown"; "widens the visible hours to cover blocks outside the workday"; "places clicks, blocks, the current time and a parsed date on the wall clock of the zone shown"; "finds the week start by the workspace's week start preference". Server contract cases `calendar/show` and `calendar/show-range`.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

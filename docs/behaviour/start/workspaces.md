@@ -2,7 +2,7 @@
 
 ## Summary
 
-A workspace holds one set of tasks, pages, routines and settings. After sign-in the user must have one chosen. This document covers the workspace screen (choose or create), creating another workspace later, switching between workspaces, and deleting one. Switching, deleting and creating a workspace from the shell empty the outbox on this device without warning ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)).
+A workspace holds one set of tasks, pages, routines and settings. After sign-in the user must have one chosen. This document covers the workspace screen (choose or create), creating another workspace later, switching between workspaces, and deleting one. Switching away from a workspace and creating another keep the first one's unsent writes on this device and send them when the user returns to it. Deleting a workspace discards its unsent writes without warning ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)).
 
 ## The simple case
 
@@ -20,19 +20,19 @@ stateDiagram-v2
     Naming --> Naming: server refuses (error note)
     Chosen --> [*]
     Chosen --> Switching: switcher dialog, Settings select or palette
-    Switching --> Chosen: records emptied, full fetch (outbox emptied)
+    Switching --> Chosen: records emptied, full fetch (unsent writes kept for the old workspace)
     Chosen --> Confirm: Settings, "Delete workspace"
     Confirm --> Chosen: Cancel, or server refuses (error note)
     Confirm --> Confirm: 409 names published pages not listed yet
-    Confirm --> List: deleted (outbox emptied)
-    Confirm --> Chosen: deleted, one workspace left (outbox emptied)
+    Confirm --> List: deleted (its unsent writes discarded)
+    Confirm --> Chosen: deleted, one workspace left (its unsent writes discarded)
 ```
 
 ### Starting
 
 - **After sign-in** with several workspaces or none, or after a delete that leaves none or more than one. With none, the screen is headed "Name your workspace" and shows the "Workspace name" field and "Create" in place. Otherwise it is headed "Workspaces", lists each workspace as a button with its name, and has a "New workspace" button that opens a dialog titled "New workspace" with the same field and button. Both have a "Sign out" button ([sign out](sign-out.md)).
 - **Create later** from the "New workspace" button in the switcher dialog, the "New workspace" button on the Workspace tab of Settings, or the palette entry "New workspace". Each opens the "New workspace" dialog.
-- **Switch** from the workspace button at the top of the sidebar (it shows the workspace name and has the tooltip "Switch workspace"), which opens a dialog titled "Workspaces" listing every workspace with a check mark on the current one and, on desktop, each one's folder path or "No folder yet". Also from the select on the Workspace tab of Settings (shown only with more than one workspace) or the palette entries "Switch to <name>" (one per other workspace).
+- **Switch** from the workspace button at the top of the sidebar (it shows the workspace name and has the tooltip "Switch workspace"; a dot labelled "Pending invitation" appears on it when the user has an invitation), which opens a dialog titled "Workspaces" listing every workspace with a check mark on the current one and, on desktop, each one's folder path or "No folder yet". Each pending invitation is listed below with the workspace's name, the hint "Invitation", and the buttons "Join" and "Decline". "Join" joins the workspace and switches to it; "Decline" removes the invitation. Also from the select on the Workspace tab of Settings (shown only with more than one workspace) or the palette entries "Switch to <name>" (one per other workspace).
 - **Delete** from the "Delete workspace" button on the Workspace tab of Settings, in the "Danger" group, on the row "Delete this workspace" with the hint "Only the owner can. Tasks, pages and members go with it."
 
 ### Ending at once
@@ -49,9 +49,9 @@ The user waits on the server; neither create nor delete is queued. Sync keeps ru
 
 ### Finishing
 
-- **Create.** The server makes the workspace with the user as owner. The client chooses it, which empties this device's records and outbox, then the folder screen (desktop) and onboarding follow before the shell.
-- **Switch.** The queued writes of the old workspace are discarded. The chosen workspace is remembered for the next start.
-- **Delete.** Only the owner can delete; any other member gets the error note "Only the owner can delete a workspace." after confirming. If the workspace has live published pages, the server answers 409 with the list. If that list names a page the confirmation did not show, the app asks again with the full list; otherwise it repeats the delete with the take-down confirmed, without asking again. Everything in the workspace is removed on the server. On this device the records and outbox are emptied. With exactly one workspace left, that one is chosen; otherwise the user is on the workspace screen.
+- **Create.** The server makes the workspace with the user as owner. The client chooses it, which empties this device's copy of the records, then the folder screen (desktop) and onboarding follow before the shell. Unsent writes of the previous workspace stay saved on this device.
+- **Switch.** The queued writes of the old workspace are kept on this device, apart from the records, under the server, workspace and person, and go out when the user opens that workspace again. They are not sent while another workspace is open. Switching does not ask about waiting writes. The chosen workspace is remembered for the next start.
+- **Delete.** Only the owner can delete; any other member gets the error note "Only the owner can delete a workspace." after confirming. If the workspace has live published pages, the server answers 409 with the list. If that list names a page the confirmation did not show, the app asks again with the full list; otherwise it repeats the delete with the take-down confirmed, without asking again. Everything in the workspace is removed on the server. On this device the records are emptied and the workspace's unsent writes are deleted, with no warning. With exactly one workspace left, that one is chosen; otherwise the user is on the workspace screen.
 
 ## Modifiers
 
@@ -119,11 +119,11 @@ The user is left on the previous workspace, the new one, or the workspace screen
 - The only workspace deleted leaves the user on "Name your workspace".
 ## Open questions and verification
 
-- **Looks like a bug:** switch, delete and sign-out empty the outbox with no warning ([bug triage](../bug-triage.md), #1). Creating a workspace from the shell does the same, because it chooses the new workspace (`clients/app/src/store.ts` createWorkspace, chooseWorkspace).
+- **Looks like a bug:** deleting a workspace discards its unsent writes with no warning ([bug triage](../bug-triage.md), #1; switching, creating and signing out no longer lose writes).
 - **Looks like a bug:** a member sees "Delete workspace" and is refused only after confirming (`clients/app/src/screens/settings.tsx`).
-- **Looks like a bug:** a workspace deleted elsewhere leaves this device on it with "Sync failed" and no way back to the workspace screen except switching or signing out (`app/models/session.rb` workspace_for; `clients/app/src/store.ts` fail).
-- Product question: should switch, create and delete warn about queued writes?
+- **Looks like a bug:** a workspace deleted elsewhere leaves this device on it with "Sync failed" and no way back to the workspace screen except switching or signing out (`clients/app/src/store.ts` fail).
 - Not confirmed: after a create from the workspace screen whose answer never arrived, whether the next start lists the new workspace.
-- Kept tests: `clients/app/test/app.test.tsx` "asks for a workspace when the account has none"; "opens the workspace menu and the palette from the shell". `clients/app/test/workspace.test.js` "opens the other workspace's saved active tab after a switch and saves nothing into it". Server: `test/integration/api_test.rb` "only the owner deletes a workspace, and everything in it goes"; `test/integration/publishing_test.rb` "deleting a workspace with published pages needs confirming"; `test/controllers/app_controller_test.rb` "serves the client build signed in with a device token for the workspace". `test/integration/sign_in_flow_test.rb` "a second workspace is created in the browser and opens in the web app" covers the server's own workspace list page, not the client's screen. Store tests in [records and sync](../foundations/records-and-sync.md): "a refresh started before a workspace switch does not land in the new one".
+- Not confirmed: whether the gate's workspace screen lists pending invitations; invitations are accepted when the profile is made, and the "Workspaces" dialog in the shell lists them.
+- Kept tests: `clients/app/test/app.test.tsx` "asks for a workspace when the account has none"; "opens the workspace menu and the palette from the shell". `clients/app/test/workspace.test.js` "opens the other workspace's saved active tab after a switch and saves nothing into it". `clients/app/test/store.test.js` "keeps a workspace's unsent writes through a switch and sends them on the way back". Contract case "signin/magic-link-profile-and-workspaces" (`crates/aquamarine-contract/tests/cases/signin.rs`) covers the server's workspace list at sign-in. Not confirmed: a contract case for deleting a workspace. Store tests in [records and sync](../foundations/records-and-sync.md): "a refresh started before a workspace switch does not land in the new one".
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

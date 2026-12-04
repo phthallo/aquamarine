@@ -8,8 +8,8 @@ Write one document per feature in [README.md](README.md)'s structure, on the ske
 
 ## Source
 
-- Repository: `/home/phthallo/Documents/aquamarine`, branch `feat/rust-slint`, commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c` ("test: remove duplicate and unreachable tests before the rewrite"). Every document footer cites this commit. Read only; never modify the source.
-- To run it: `cp .env.example .env`, `bin/setup --skip-server`, `bin/dev` (Rails plus a Vite watcher that builds the web app). The web app is at `http://localhost:3000/<workspace id>/app`; development seeds a demo workspace for `sam@aquamarine.test`. The desktop app: `cd clients/app && pnpm install && pnpm tauri dev`. See the repository README for details.
+- Repository: `/home/phthallo/Documents/aquamarine`, branch `main`, commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`. Documents drafted against the earlier Rails commit `ba92538` are being revised to this commit; a footer citing it is checked, one citing `ba92538` may be stale. Read only; never modify the source.
+- To run it: `cargo run -p aquamarine-server` after `cd clients/app && pnpm install && pnpm build`. The web app is at `/<workspace id>/app` on the server's address. The desktop app: `cd clients/app && pnpm install && pnpm tauri dev`. See the repository README for details.
 
 ## Reading order
 
@@ -45,20 +45,20 @@ These are settled by the foundations. Downstream documents link to them and must
 2. Double-click window: the "Double-click speed" preference, default 225 ms, range 150 to 800 ms. With "Double-click opens in a new tab" on (default), a plain left click on something that opens waits out the window, then opens in the current tab; a second click on the same target opens a new tab instead. With it off, clicks open at once and double clicks are free for the feature.
 3. Clicks with Ctrl, Cmd, Shift or Alt, keyboard activation, and clicks in menus, dialogs, list boxes or editable text open at once.
 4. Single-letter shortcuts and list keys act only when no text field, menu or dialog has the keyboard. List keys: Up/Down or K/J move, Home/End jump, Enter opens, Space or X checks off a task, F starts focus on it, Escape leaves the list.
-5. The palette opens with Alt+K on Linux and Windows, Cmd+K on macOS. The earlier chords Ctrl/Cmd+K, Ctrl/Cmd+P and Ctrl/Cmd+Shift+F also open it, except that inside the page editor Ctrl/Cmd+K is the editor's link command. The full shortcut table is owned by the [kit spec](../rewrite/kit-spec.md) §5.
+5. The palette opens with Alt+K on Linux and Windows, Cmd+K on macOS. Ctrl/Cmd+K, Ctrl/Cmd+P and Ctrl/Cmd+Shift+F no longer open it. The full shortcut table is owned by the [kit spec](../rewrite/kit-spec.md) §5.
 6. Menu items run after the menu has closed and returned focus, or after 400 ms if it never reports closing.
 7. Status notes: 2.5 s; errors and warnings 6 s; with a button such as Undo 8 s. One at a time; a new note replaces the old. A failure without a message shows "That didn't work. Try again."
 8. Confirmations: the action's button focused, plus Cancel; Escape and clicking outside mean Cancel.
 
 ### Records and sync ([records and sync](foundations/records-and-sync.md))
 
-9. Every write is applied on this device at once, queued in the outbox, and sent one at a time, oldest first. The outbox and this device's copy of the records survive restarts.
-10. Server unreachable: sending stops, the write stays queued; status "Offline · N waiting" and the note "Can't reach the server. Changes are kept on this device and sync when it's back."; "Back online." when it resumes.
+9. Every write is applied on this device at once, queued in the outbox, and sent one at a time, oldest first. The outbox (kept in IndexedDB) and this device's copy of the records survive restarts.
+10. Server unreachable: sending stops, the write stays queued; status "Offline · N waiting" and the note "Can't reach the server. Changes are saved on this device and sync once you're back online."; "Back online." when it resumes.
 11. Refused (any error other than unreachable or 401): the write is dropped, the record reverts to the server's version (a record created here disappears), an error note shows the server's message, later writes still go.
 12. A record with a write waiting keeps this device's version against the change feed and refreshes. An older answer never undoes a newer local edit.
 13. Only note body edits sent from the outbox are checked for conflicts. If the note on the server was updated in any way since this device read it (the check compares its updated time) and the server's body differs from the body being sent, the server's body becomes a new top-level note "<title> (conflict copy)" and this device's body goes on the original. Everything else is last write wins.
 14. Sync every 30 s and when the window becomes visible; sync sends the outbox, then reads the change feed. A copy older than 24 h is refetched in full on start; the feed is kept 90 days. The last 12 calendar ranges are kept for offline use.
-15. Sign-out and a 401 forget the token, records and outbox on this device. Switching or deleting a workspace also empties the outbox, without warning (suspected bug).
+15. Sign-out and a 401 forget the token and records on this device. The outbox is kept, under server, workspace and person, and goes out when the same person opens the same workspace again; so does switching workspace. Only deleting a workspace discards its outbox, without warning (suspected bug).
 16. A 403 "locked" refusal (encryption turned on elsewhere) reloads keys and retries the write once.
 17. Preference writes fold into the one still waiting and are laid over the server's values until sent.
 18. Not queued (they wait for the server): sign-in, onboarding steps, workspace create and delete, publishing, extension records, routine run actions (start, resume, Done, Skip, Later, Stop), autoplan, title parsing, and settings forms that call the server directly.
@@ -66,9 +66,9 @@ These are settled by the foundations. Downstream documents link to them and must
 ### Navigation ([navigation](foundations/navigation.md))
 
 19. Gate order: server, sign-in, profile, workspace, workspace folder (desktop only), onboarding, app.
-20. Ctrl+1 to Ctrl+5: Today, Tasks, Calendar, Routines, Pages. Unknown routes open Today. Old routes `inbox`, `projects`, `report`, `notifications` open their replacements.
+20. Ctrl/Cmd+1 to 4 on the desktop app and Alt+1 to 4 on the web app: Today, Calendar, Lists, Notes. Unknown routes open Today. Old routes `inbox`, `projects`, `report`, `notifications` open their replacements.
 21. Ctrl+T and "+" open a new tab on the start page; Ctrl+W, ×, middle click or Delete close a tab; closing the only tab leaves Today; Ctrl+Tab and Ctrl+Shift+Tab cycle and wrap. Opening a task list with a filter, when an open tab has the same route and a filter with the same keys, retargets that tab to the new filter and switches to it.
-22. The layout (tabs, active tab, panes) is the `layout` preference, saved 400 ms after the last change and synced. Preferences, the layout included, belong to the workspace and are shared by every member. A layout from another device replaces this one only when this device has no unsaved change and no divider drag in progress.
+22. The layout (tabs, active tab, panes) is the `layout` preference, saved 400 ms after the last change and synced. The layout belongs to the member and syncs to that member's other devices only (look, click and sidebar preferences are per member too; work hours and the like are workspace-wide). A layout from another device replaces this one only when this device has no unsaved change and no divider drag in progress.
 23. Leaving a screen closes it: text only on screen is lost; the page editor saves first; a never-typed-in new note is discarded.
 24. Narrow window: under 768 px wide; the sidebar is a drawer; panes are shown one at a time, picked with a switcher in the top bar.
 
@@ -77,7 +77,7 @@ These are settled by the foundations. Downstream documents link to them and must
 25. Page kinds: note, folder, section. Sections stay at the top level; folders never sit under a note; a page is never its own ancestor. Deleting a folder or section moves what it held up a level.
 26. Page title at most 200 characters (server). The client does not limit it.
 27. In an encrypted workspace, a page's title and body are sealed together; a title-only change sends the body too, and fails on a note this device cannot open.
-28. Wikilinks resolve by title or alias; renaming does not rewrite links.
+28. Wikilinks resolve by title or alias. Renaming a note, from the tree or from the editor title, rewrites the links in other notes to the new title; notes that are locked or cannot be loaded, and every note when the new title has `]`, `|` or `#`, are skipped with a status note.
 29. Daily notes are found by their ISO date title anywhere in the tree (any active note that is not a template); a new one is made in the "Daily notes" folder, and the "Daily note" template fills it.
 30. Workspace folder file names come from the title with `\ / : * ? " < > |` replaced by `-`; a file moves when its title or parent changes. Sections have no folder on disk.
 

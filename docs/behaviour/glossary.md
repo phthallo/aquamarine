@@ -50,7 +50,7 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Queued.** A write that is saved locally and waiting in this device's outbox to be sent. Shown in the sync status as "N waiting".
 
-**Outbox.** The ordered list of queued writes on this device. It is kept on this device across restarts. Writes are sent one at a time, oldest first.
+**Outbox.** The ordered list of queued writes on this device. It is kept on this device (in IndexedDB) across restarts, sign-out and a workspace switch, for the same person and workspace. Writes are sent one at a time, oldest first.
 
 **Sent.** A queued write the client is sending to the server right now.
 
@@ -74,7 +74,7 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Member, owner.** A person in a workspace. The owner created it and is the only one who can delete it.
 
-**Screen.** What one tab shows: Today, Tasks, Calendar, Routines, Pages, Focus, Search, Settings, a page, a tag, an extension view.
+**Screen.** What one tab shows: Today, Calendar, Lists, Notes, Routines, Focus, Search, Settings, a page, a tag, an extension view.
 
 **Tab.** One entry in the tab strip above the main view. Each tab shows one screen and keeps its own route.
 
@@ -116,7 +116,7 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Daily note.** The note for a date, titled with the ISO date. A new one is made in the "Daily notes" folder; an existing one is found by its title wherever it sits in the tree.
 
-**Favorite.** A mark on a page, set with "Add to favorites". It shows as a star on the Pages screen's tree rows. There is no favorites list. Spelled "favorite", as the UI spells it.
+**Favorite.** A mark on a page, set with "Add to favorites". It shows as a star on the tree rows, and favorite notes are listed in a "Favorite notes" group above the note tree in the sidebar. Spelled "favorite", as the UI spells it.
 
 **Template.** A note whose body is copied into new notes, with `{{date}}` and `{{title}}` filled in.
 
@@ -126,7 +126,7 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Calendar event.** A record with a start and an end shown on the calendar, made in the app or read from a connected calendar. Distinct from a task placed on the calendar.
 
-**Capture.** Text typed or sent quickly (Ctrl+N, the browser extension, an integration) that the server turns into one or more tasks, reading dates, lengths, tags and projects from each line. See [quick capture](shell/quick-capture.md) and [title parsing](tasks/title-parsing.md).
+**Capture.** Text typed or sent quickly (the capture chat on Ctrl+N or Alt+N, "Quick add" in the palette, the browser extension, an integration) that the server turns into one or more tasks, reading dates, lengths, tags and projects from each line. See [quick capture](shell/quick-capture.md) and [title parsing](tasks/title-parsing.md).
 
 **Focus session.** A timed period of work, usually on one task, that can be paused, extended and finished. See [focus sessions](focus/focus-sessions.md).
 

@@ -4,11 +4,13 @@
 
 The sync status is the button at the left of the footer bar along the bottom of the window. It shows where sync stands as a short line of text: "Synced 2 min ago · 3 waiting", "Offline · 3 waiting", "Syncing" or "Sync failed". Clicking it runs a sync at once instead of waiting for the next one. The mechanics of the outbox, the change feed and refusals belong to [records and sync](../foundations/records-and-sync.md); this document covers only what the button shows and does.
 
-A status note also tells the user when the connection is lost and when it comes back. Notes are described in [notifications](notifications.md#status-notes) and the timings in [actions and input](../foundations/actions-and-input.md).
+A status note also tells the user when the connection is lost and when it comes back. Notes are described in [notifications](notifications.md#status-notes) and the timings in [actions and input](../foundations/actions-and-input.md). Beside the status the footer also shows an "Update available" link to Settings > About when the server is newer than the app, and the running focus session.
+
+Unsent writes are kept in the browser's IndexedDB, apart from the record cache, and are kept through sign-out and a workspace switch ([records and sync](../foundations/records-and-sync.md)). If they cannot be saved there, the note "Couldn't save unsent changes on this device. Keep the app open until they sync." shows.
 
 ## The simple case
 
-The user works for a while. The footer reads "Synced 1 min ago". They complete a task; the line stays the same, since the write is sent at once and accepted. They turn off Wi-Fi and rename a note: after the next send attempt the line reads "Offline · 1 waiting" and a note says "Can't reach the server. Changes are kept on this device and sync when it's back." They turn Wi-Fi on. Within 30 seconds the line reads "Synced just now", and a note says "Back online."
+The user works for a while. The footer reads "Synced 1 min ago". They complete a task; the line stays the same, since the write is sent at once and accepted. They turn off Wi-Fi and rename a note: after the next send attempt the line reads "Offline · 1 waiting" and a note says "Can't reach the server. Changes are saved on this device and sync once you're back online." They turn Wi-Fi on. Within 30 seconds the line reads "Synced just now", and a note says "Back online."
 
 ## The interaction, event by event
 
@@ -125,4 +127,4 @@ When a sync finishes, the line shows "Synced just now". If the server could not 
 - **Not confirmed:** whether "Back online." shows when the app starts offline and later connects.
 - Kept tests: `clients/app/test/store.test.js` "keeps writes made while the server is down and sends them in order when it is back" covers the queue the line counts; it is listed by [records and sync](../foundations/records-and-sync.md#open-questions-and-verification). No kept test reads the footer text.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

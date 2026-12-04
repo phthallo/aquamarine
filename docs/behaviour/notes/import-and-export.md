@@ -4,15 +4,15 @@
 
 Export saves the workspace's data as a file. Import reads Markdown notes from a zip or from separate files and turns them into pages. Both are on the "Data" tab of Settings, in two groups, "Export" and "Import". There is no keyboard shortcut and no palette entry for either.
 
-Export offers two rows. "Everything as JSON" (hint: "Every page, task, project, event, focus session and routine in one file.") has a "Download" button. "Pages as Markdown" (hint: "A zip of Markdown files that opens in Obsidian, one folder per page with subpages.") has a "Download" button. Import has one row, "Markdown zip or files" (hint: "Folders become subpages and a note with the same name as a page updates it."), with a "Choose files" button.
+Export offers two rows. "Everything as JSON" has a "Download" button. "Pages as Markdown" (hint: "A zip that opens in Obsidian, one folder per page with subpages.") has a "Download" button. Import has one row, "Markdown zip or files" (hint: "Folders become subpages and a note with the same name as a page updates it."), with a "Choose files" button. After files are chosen, a dialog "Import notes" previews what the import would do before anything is written.
 
-Both run on the server and need it to be reachable, except in an encrypted workspace, where import runs on this device. Neither is queued: they wait for the server and are not part of the outbox ([records and sync](../foundations/records-and-sync.md)). The desktop app's continuous copy of the notes as files is a separate feature, the [workspace folder](../workspace-folder/workspace-folder.md).
+Both need the server to be reachable, except in an encrypted workspace, where the Markdown export and the import run on this device. Neither is queued: they wait for the server and are not part of the outbox ([records and sync](../foundations/records-and-sync.md)). The desktop app's continuous copy of the notes as files is a separate feature, the [workspace folder](../workspace-folder/workspace-folder.md).
 
 ## The simple case
 
 The user opens Settings, then "Data", and presses "Download" on "Pages as Markdown". The button reads "Preparing" for a moment. On the web, the browser saves a file named like "my-notes-2026-11-11.zip". In the desktop app, a save dialog titled "Save export" opens with that name; the user picks a place and confirms. A status note says "Saved my-notes-2026-11-11.zip". Opening the zip shows one Markdown file per note, in folders named after the note's parents.
 
-For import, the user presses "Choose files", picks that zip, and the button reads "Importing". A status note then says "12 pages added, 3 updated." The new notes are in the page tree.
+For import, the user presses "Choose files" and picks that zip. The button reads "Reading" while the app works out what each file would do, then the "Import notes" dialog opens with a summary such as "12 new notes, 3 overwritten, 2 unchanged." and a table of each file's path and result. A line "3 notes will have their text replaced." shows when any would be overwritten. The user presses "Import", the button reads "Importing", and a status note says "12 pages added, 3 updated." The new notes are in the page tree.
 
 ## The interaction, event by event
 
@@ -25,7 +25,11 @@ stateDiagram-v2
     Preparing --> Idle: server refuses (error note)
     Idle --> Choosing: Choose files pressed
     Choosing --> Idle: dialog cancelled
-    Choosing --> Importing: files chosen
+    Choosing --> Reading: files chosen
+    Reading --> Idle: no Markdown notes found (note)
+    Reading --> Preview: "Import notes" dialog
+    Preview --> Idle: Cancel or Escape (nothing written)
+    Preview --> Importing: Import
     Importing --> Idle: counts shown in a status note
     Importing --> Idle: refused (error note)
 ```
@@ -34,20 +38,20 @@ stateDiagram-v2
 
 The user presses a button on the "Data" tab. A plain click acts at once.
 
-Export asks the server for the file. Import opens the system file chooser. It accepts `.zip` and `.md` files and several at once.
+Export asks the server for the file, except the Markdown zip of an encrypted workspace, which this device builds. Import opens the system file chooser. It accepts `.zip` and `.md` files and several at once.
 
 ### Ending at once
 
-Cancelling the chooser does nothing: no request, no note. Cancelling the desktop save dialog after the export is ready discards the file and shows no note. Choosing no files does nothing.
+Cancelling the chooser does nothing: no request, no note. Cancelling the desktop save dialog after the export is ready discards the file and shows no note. Choosing no files does nothing. Pressing Cancel or Escape in the "Import notes" dialog writes nothing; the "Import" button is disabled when no file would create or overwrite a note.
 
 ### Becoming extended
 
 - **Export.** The pressed button reads "Preparing". Both Download buttons are disabled until it finishes.
-- **Import.** The "Choose files" button reads "Importing" and is disabled. On a workspace that is not encrypted, the files are sent to the server. On an encrypted workspace, they are read on this device.
+- **Import.** The "Choose files" button reads "Reading" and is disabled while this device reads the files, the zip included, and matches each one against the notes it holds. Nothing is sent. In an encrypted workspace it first waits for the device to open its encrypted notes. In the dialog, "Import" reads "Importing" while it works. A workspace that is not encrypted sends the files to the server then; an encrypted one writes through the outbox.
 
 ### While extended
 
-The user can use the rest of the app. There is no progress bar and no way to cancel. Leaving Settings does not stop the request; the result note still shows on whatever screen the user is on.
+The user can use the rest of the app. There is no progress bar and no way to cancel an import in progress; Cancel is disabled while it runs. Leaving Settings does not stop the request; the result note still shows on whatever screen the user is on.
 
 ### Finishing
 
@@ -141,12 +145,12 @@ After any of these the user is on the same screen. The button is back to its nor
 
 ## Open questions and verification
 
-- **Looks like a bug: updates count identical notes.** A note whose body is unchanged still counts as "updated" on the server path (`app/models/vault_import.rb`), so the counts overstate changes.
-- **Looks like a bug: unreadable files vanish silently.** A file that is not valid UTF-8 is skipped with no count and no message (`app/models/vault_import.rb`, `clients/app/src/vault_import.ts`).
+- **Looks like a bug: updates count identical notes.** A note whose body is unchanged still counts as "updated" in the result note, though the preview lists it as "Unchanged" (`crates/aquamarine-server/src/routes/pages/vault.rs`, `clients/app/src/store.ts` `importNotes`).
+- **Not confirmed: unreadable files.** The preview lists a file that is not UTF-8 as "Skipped: not UTF-8 text", but the result note does not count it.
 - **Looks like a bug: a failed encrypted import is partial.** The encrypted path writes through the outbox, so a refusal part way leaves earlier notes imported and later ones missing; the server path is all or nothing.
 - **Looks like a bug: image attachments are lost.** Export writes only `.md` files; import ignores everything else.
 - **Not confirmed.** Any role limit on import or export; whether the web app shows "Saved <name>" when the user cancels the browser's download; what happens to a very long import on a slow connection.
 - **Product call.** Whether there should be a JSON import, an export that includes attachments, a preview before an import overwrites notes, and progress or a cancel button.
-- Kept tests: `test/integration/api_settings_data_test.rb` "export downloads the workspace as json or the pages as a vault zip"; "import takes markdown files or a vault zip and answers the counts". `test/models/vault_test.rb` "import builds folders as parent pages and keeps frontmatter tags"; "importing the same note again updates it in place"; "zip import reads nested notes and rejects oversized ones"; "export round-trips through import"; "export is scoped to the account". The encrypted import ("imports a vault on this device and sends its notes only as ciphertext") is owned by [encrypt a collection](../encryption/encrypt-a-collection.md). No kept test covers the Data tab, the save dialog, the refusal of a Markdown export in an encrypted workspace, or the 5000-entry limit.
+- Kept tests: `crates/aquamarine-contract/tests/cases/settings.rs` cases `settings/import`, `settings/import-vault-zip`, `settings/export`, `settings/export-vault-zip` and `settings/export-zip-refuses-sealed-pages`. The encrypted import is owned by [encrypt a collection](../encryption/encrypt-a-collection.md). No kept test covers the preview dialog, the save dialog or the 5000-entry limit.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

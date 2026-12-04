@@ -95,6 +95,9 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 | 85 | The failed-token limit counts only `aqm_` tokens | low | fix | still present |
 | 86 | The docs pages and the OAuth page name "Settings, Devices", which no longer exists | low | fix | still present |
 | 87 | "Tasks from the journal" on the Assistant tab is editable by a member, whose save is refused | low | fix | still present |
+| 88 | Edit mode accepts only letters in a callout type and shows footnotes as text | low | fix | still present |
+| 89 | The drawn graph has no screen-reader text list | low | fix | still present |
+| 90 | Auto-extend can add 15 minutes twice from two devices | low | fix | still present |
 
 ## 1. Switching workspace discards queued writes
 
@@ -781,3 +784,24 @@ Each is low and not confirmed.
 - **Where the user meets it:** a member opens Settings, Assistant and changes "Tasks from the journal".
 - **What happens:** the control looks editable, and the server refuses the change.
 - **Raised by:** found while checking this table against main; no behaviour doc covers it.
+
+## 88. Edit mode accepts only letters in a callout type and shows footnotes as text
+
+- **Status:** still present on main 0bae97d3. `clients/app/src/editor/markdown_doc.ts` reads a callout kind only when it matches `/^[a-z]+$/i`, and the rich editor has no footnote node.
+- **Where the user meets it:** a note with `> [!my-note]` or `[^1]` is opened in edit mode.
+- **What happens:** `[!my-note]` and `[!faq|meta]` stay plain quotes, and `[^1]` shows as text. Read mode and published pages draw both correctly. The text round-trips unchanged.
+- **Raised by:** [page editor](notes/page-editor.md#open-questions-and-verification).
+
+## 89. The drawn graph has no screen-reader text list
+
+- **Status:** still present on main 0bae97d3. `clients/app/src/screens/link_graph_widget.tsx` labels each node and moves focus with the arrow keys, but lists the connections as text only in the narrow form.
+- **Where the user meets it:** a screen-reader user opens the note's link graph in the wide widget or the dialog.
+- **What happens:** nodes are announced one at a time, with no plain list of what links to what.
+- **Raised by:** [links and backlinks](notes/links-and-backlinks.md#open-questions-and-verification).
+
+## 90. Auto-extend can add 15 minutes twice from two devices
+
+- **Status:** still present on main 0bae97d3. 6283c3f5 runs auto-extend from each device's store (`clients/app/src/store.ts`, `stretchFocus`), and nothing makes the second device skip an extension the first one made.
+- **Where the user meets it:** a focus session with auto-extend on, with the app open on two devices.
+- **What happens:** each device adds 15 minutes when the time runs out, so one expiry can add 30.
+- **Raised by:** [focus sessions](focus/focus-sessions.md#open-questions-and-verification).

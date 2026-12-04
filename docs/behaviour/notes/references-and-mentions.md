@@ -71,7 +71,7 @@ Mentions: on a record's page, "Linked from" appears when the record opens and li
 | Encrypted workspace, key on this device | Same for the user. Mentions from sealed notes are found on this device. | No effect. |
 | Encrypted workspace, note locked on this device | A locked note's references are not shown and its body is not searched for mentions. | No effect. |
 | Member (not owner) | Same as owner. | No effect. |
-| Published note | A reference is not a link on the public page. How it renders there belongs to [publishing](publishing.md). Not confirmed. | No effect. |
+| Published note | A reference is not a link on the public page. It shows as grey text with the label saved in the note, so a record renamed later still shows its old label there ([publishing](publishing.md)). | No effect. |
 
 ## Cancel and interrupt
 
@@ -109,7 +109,7 @@ After any of these the user is on the same screen, with a pill that shows either
 
 **Workspace folder.** The reference is written in the file as the same Markdown, `[@Anna](aquamarine:people/<id>)`. Obsidian and other editors show it as a link that does not open. See [workspace folder](../workspace-folder/workspace-folder.md).
 
-**Publishing.** Not confirmed; see Modifiers.
+**Publishing.** A reference renders as grey text with its saved label; see Modifiers.
 
 **Extensions.** An extension declares what it lets people refer to under `references` in its manifest (one prefix, an optional keyword, a collection, a title field, a view) and what it shows as mentions under `links`. It can show "Linked from" on a record's page. Turning an extension off leaves the references in notes and makes them open nothing. See [extensions guide](../../extensions/guide.md).
 
@@ -133,8 +133,8 @@ After any of these the user is on the same screen, with a pill that shows either
 ## Open questions and verification
 
 - **Looks like a bug: labels go stale.** A renamed record leaves the old label in every note, in the workspace folder and on the public page; only the app's pill shows the new name.
-- **Not confirmed.** How a reference renders on a published page; whether a modifier key on a pill opens a new tab; whether AI and MCP can write references.
+- **Not confirmed.** Whether a modifier key on a pill opens a new tab; whether AI and MCP can write references.
 - **Product call.** Whether a rename of a record should rewrite saved labels in notes.
-- Kept tests: this document owns none. The tests that cover references are owned by [reference picker](../extensions/reference-picker.md) ("inserts the record picked after @, people: or task: and shows it as a pill with the claim's icon"), [locked records](../encryption/locked-records.md) ("shows a reference whose record cannot be read as not available"), [encrypt a collection](../encryption/encrypt-a-collection.md) ("finds mentions in encrypted bodies on this device and never sends which records a note refers to"; "saves the kind of record, not its name, when a plain note links an encrypted record"), [extension views and widgets](../extensions/extension-views-and-widgets.md) ("lists the notes, tasks, events and records that link a record in the extension's view without the extension reading them"), [extension records](../extensions/extension-records.md) (`test/integration/api_test.rb` "pages list the notes that refer to an extension's record") and [page editor](page-editor.md) ("keeps a record reference as one unit written back as it was"). No kept test covers opening a reference to an extension that is off or not installed.
+- Kept tests: this document owns none. The tests that cover references are owned by [reference picker](../extensions/reference-picker.md) ("inserts the record picked after @, people: or task: and shows it as a pill with the claim's icon"), [locked records](../encryption/locked-records.md) ("shows a reference whose record cannot be read as not available"), [encrypt a collection](../encryption/encrypt-a-collection.md) ("finds mentions in encrypted bodies on this device and never sends which records a note refers to"; "saves the kind of record, not its name, when a plain note links an encrypted record"), [extension views and widgets](../extensions/extension-views-and-widgets.md) ("lists the notes, tasks, events and records that link a record in the extension's view without the extension reading them"), [extension records](../extensions/extension-records.md) (`crates/aquamarine-contract/tests/cases/pages.rs` `pages/index-by-reference`) and [page editor](page-editor.md) ("keeps a record reference as one unit written back as it was"). No kept test covers opening a reference to an extension that is off or not installed.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

@@ -123,7 +123,7 @@ After any of these the user is on the same screen with the task in the state the
 
 ## Edge cases
 
-- **Completing twice.** Pressing the check button on a task that is already done on the server completes it again. For a repeating task this makes a second occurrence ([recurrence](recurrence.md)).
+- **Completing twice.** Completing a task that is already done on the server changes nothing. The server locks the row and returns the task as it is, so a repeating task gets no second occurrence ([recurrence](recurrence.md)).
 - **Quick toggling.** Complete then reopen then complete sends three writes in order.
 - **Subtasks have a check box only in the task editor and Focus,** not in lists ([subtasks](subtasks.md)).
 - **Kanban.** A done task is always in the "Done" column. Reopening from the check button moves it to "Doing".
@@ -132,10 +132,9 @@ After any of these the user is on the same screen with the task in the state the
 
 ## Open questions and verification
 
-- **Looks like a bug (medium): completing an already done repeating task makes another occurrence.** Two devices, or a stale card, can each complete the same task, giving duplicate next occurrences.
 - **Looks like a bug (low): reopening a repeating task leaves the occurrence made by completing it,** so the list then holds both. The AI's undo removes it; the check button does not.
 - **Looks like a bug (low): a reopened scheduled task is briefly counted as inbox** until the server answers.
 - **Product question:** should paused tasks be marked in task lists?
-- Kept tests: `test/models/task_test.rb` "complete and reopen". `test/integration/api_test.rb` "tasks pause, resume, unschedule, reorder and autoplan". `clients/app/test/task_editor.test.tsx` "asks before deleting and resolves once the task is gone". No kept test covers pausing in the client, the reopen-to-"Doing" rule in Kanban or the delete of a task that was never sent.
+- Kept tests: contract cases `tasks/complete-and-reopen`, `tasks/pause-and-resume`, `tasks/unschedule` and `tasks/reorder`. `clients/app/test/task_editor.test.tsx` "asks before deleting and resolves once the task is gone". No kept test covers pausing in the client, the reopen-to-"Doing" rule in Kanban or the delete of a task that was never sent.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

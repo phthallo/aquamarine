@@ -61,13 +61,13 @@ title with a `<` in it shows as text.
 
 ## 3. Load it
 
-1. Open Settings → Extensions and press Rescan folder.
-2. Reading list appears with "From the extensions folder". Enable it.
-3. Open the widget tray (▣ in the tab strip) and add "Reading list" to a
-   pane.
+1. Open Settings → Developer and press Rescan under "Extension sources".
+2. Open Settings → Extensions. Reading list appears under "Installed" with
+   "From the workspace folder". Turn its switch on and confirm.
+3. Open the widget tray (the "Widgets" button in the tab strip) and add
+   "Reading list" to a pane.
 
-After every change to `main.js` or the manifest, press Rescan folder
-again. If the code throws while loading, or a registration is invalid, the
+After every change to `main.js` or the manifest, press Rescan again. If the code throws while loading, or a registration is invalid, the
 error shows under the extension's name in Settings → Extensions. A folder
 whose manifest is invalid is listed as "Folder skipped" with the reason. A
 folder whose `id` is already installed is not loaded. Its error says the
@@ -95,7 +95,9 @@ extension cannot move the person around on its own.
 ## 5. Store records
 
 Declare a collection in the manifest. The server checks every record
-against its JSON Schema and stores it encrypted:
+against its JSON Schema. The person can encrypt a collection end to end,
+and the app then seals and opens its records on the device, so the code
+below does not change:
 
 ```json
 "collections": {
@@ -363,15 +365,15 @@ and rescan.
 
 A tool works on one collection and one action. A client can do only what
 `tools` lists. Leave out `delete` unless a client should be able to
-delete. The tools go away when the extension is uninstalled, and the
-records stay. The `scopes` array covers the extension's own code, not its
+delete. The tools go away when the extension is disabled or uninstalled,
+and the records stay. Enabling it again brings the tools back. The `scopes` array covers the extension's own code, not its
 tools.
 
 ## 10. Settings and events
 
 `aquamarine.settings.get()` and `settings.set(values)` keep up to 64 KB of
-JSON for the extension on this device only. Use records for anything that
-should sync.
+JSON for the extension on this device, separately for each workspace.
+Signing out removes them. Use records for anything that should sync.
 
 `aquamarine.events.on("change", fn)` runs `fn` when synced data changes.
 `events.on("view", fn)` runs when the active tab changes and needs
@@ -397,9 +399,16 @@ the app is `aquamarine`.
 | Ids (`kind`, view and command `id`) | Lowercase letters, digits and dashes, up to 40 characters |
 
 A method outside the extension's scopes rejects with an error whose
-`scope` property names the missing scope. Adding a scope in a new version
-stops the extension until the person disables and enables it again, so
-they see the new request.
+`scope` property names the missing scope. An update from the index lists
+the scopes and AI tools it adds before it installs, and choosing Update
+grants them. A version that adds a scope in any other way, such as a
+rescanned folder, stops the extension until the person presses "Allow
+access" in Settings → Extensions.
+
+An extension with `read:notes` cannot use `tasks.*`, `routines.start` or
+calendar writes while notes are end-to-end encrypted. A collection it
+declares also stays unsaved until the person encrypts it under Settings →
+Encryption; the error shows under the extension's name.
 
 ## Debugging
 

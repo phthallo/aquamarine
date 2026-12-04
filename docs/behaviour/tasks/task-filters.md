@@ -2,7 +2,7 @@
 
 ## Summary
 
-A filter decides which tasks a task view shows. It has seven parts: a text search, a status, a tag, a project, a lowest priority, and a first and last day. The filter bar sits above the views and is closed until the user opens it with the filter button. The project row in the header ([projects](projects.md)) edits the same filter.
+A filter decides which tasks a task view shows. It has eight parts: a text search, a status, a tag, a project, a lowest priority, a first and last day, and who made the task. The filter bar sits above the views and is closed until the user opens it with the filter button. The project row in the header ([projects](projects.md)) edits the same filter.
 
 There are two kinds of filter. The main Tasks tab uses the workspace's global filter, which is saved as a preference (it has no control in Settings) and follows the user to other devices. Any other task list (a pane widget, or a tab opened from a link such as Today's counts) keeps its own filter on that tab or widget and does not touch the global one. The default filter shows every task that is not done.
 
@@ -26,7 +26,7 @@ stateDiagram-v2
 
 ### Starting
 
-- **The filter button** in the header ("Filter") opens and closes the bar. In a pane widget the toggle reads "Filters", or "Filters · 2" when two parts differ from the default. The bar starts closed every time the screen opens, even when a filter is set; the button shows as on while a filter applies.
+- **The filter button** in the Lists header ("Filters") opens and closes the bar. In a pane widget the toggle reads "Filters", or "Filters · 2" when two parts differ from the default. The bar starts closed every time the screen opens, even when a filter is set; the button shows as on while a filter applies.
 - **The project row** above the views: "All", "Inbox" and each project's chip set the status and project parts at once ([projects](projects.md)).
 - **A link** that opens the task list with a filter: a tag or project chip, the inbox count (Today, Counts widget), the palette's "Inbox" and project rows, a project in search results, "New project", and Today's "Left today" and "Overdue" counts. These open a task list tab with that filter ([inbox](inbox.md), [navigation](../foundations/navigation.md)).
 
@@ -48,8 +48,9 @@ The parts and their choices:
 | Project | "Project" | "Any project" and each active project | The task is in that project |
 | Priority | "Priority" | "Any priority", "Low and up", "Medium and up", "High" | The task's priority is at least the choice |
 | Day range | "From" and "To" date fields | Any dates | The task's day (its due date, else the day it is scheduled on) is on or after "From" and on or before "To". A task with no day is left out whenever either date is set |
+| Made by | "Made by" | "Made by anyone", "Made by agents" | "Made by agents" keeps only tasks an agent token made |
 
-All the parts must match. "Clear" appears once any part differs from the default and resets all seven.
+All the parts must match. "Clear" appears once any part differs from the default and resets all eight.
 
 ### While extended
 
@@ -64,7 +65,7 @@ For the global filter, 400 ms after the last change the filter is written as the
 
 For a local filter, nothing is written to the preference. The tab or widget keeps the filter, and the layout saves it with the tab or widget 400 ms later ([navigation](../foundations/navigation.md)). Opening a task list with a filter, when an open tab has the same route and a filter with the same keys, retargets that tab to the new filter and switches to it ([tabs](../shell/tabs.md)).
 
-A stored filter with an unknown status, a missing part or a non-text value is repaired when it is read: an unknown status becomes "Open", and a missing part becomes empty. The server keeps only the seven known parts, each cut to 200 characters.
+A stored filter with an unknown status, a missing part or a non-text value is repaired when it is read: an unknown status becomes "Open", and a missing part becomes empty. The server keeps only the eight known parts, each cut to 200 characters.
 
 ## Modifiers
 
@@ -78,7 +79,7 @@ A stored filter with an unknown status, a missing part or a non-text value is re
 | Narrow window | Same; the bar wraps. | No effect. |
 | Offline | Same; the preference write waits ([records and sync](../foundations/records-and-sync.md)). | Same. |
 | Encrypted workspace | Same; tasks and preferences are not encrypted. | No effect. |
-| Member (not owner) | Same as owner. Not confirmed whether members share one saved filter. | No effect. |
+| Member (not owner) | Same as owner. The saved global filter is a per-member preference, so members do not share one. | No effect. |
 
 ## Cancel and interrupt
 
@@ -135,9 +136,9 @@ A stored filter with an unknown status, a missing part or a non-text value is re
 
 ## Open questions and verification
 
-- **Looks like a bug: a filter change made less than 400 ms before leaving the screen is lost.** Leaving the screen cancels the save timer without sending the write.
-- **Looks like a bug: the project row resets the status.** Choosing a project chip while the status is "Done" or "All" returns the status to "Open", hiding the done tasks the user was looking at. Not confirmed whether intended.
+- **Looks like a bug: a filter change made less than 400 ms before leaving the screen is lost.** Leaving the screen cancels the save timer without sending the write (`onCleanup(() => clearTimeout(saveTimer))` in `clients/app/src/screens/views.tsx`).
+- **Looks like a bug: the project row resets the status.** Choosing a project chip while the status is "Done" or "All" returns the status to "Open", hiding the done tasks the user was looking at (`pick` in `clients/app/src/screens/projects.tsx`). Not confirmed whether intended.
 - **Whether members share one global filter** or each has their own is not confirmed.
 - Kept tests in `clients/app/test/task_filters.test.tsx`: "hides done tasks by default and shows them on request"; "filters by tag, project, priority and date range"; "searches title, notes and tags"; "normalizes unknown values"; "reports every change with the whole filter and clears". In `clients/app/test/views_screen.test.tsx`: "saves the global filter as a preference and applies it to the main tab"; "keeps a local filter to its own screen". No kept test covers the location and category matches, the 200 character limit or the save timer being cancelled on leaving.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

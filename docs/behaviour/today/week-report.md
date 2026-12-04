@@ -2,13 +2,13 @@
 
 ## Summary
 
-The week report shows one week of work: focus time, flow sessions, tasks done, how much of the work hours were spent in flow, routines finished, and tables by day, by project and by routine run. It is the "This week" card on the Today dashboard, and the server can also send it as a weekly email. There is no separate report screen: the old route `report` opens Today.
+The week report shows one week of work: focus time, flow sessions, tasks done, how much of the work hours were spent in flow, routines finished, and tables by day, by project and by routine run. It is the "This week" card on the cards layout of Today and the "This week" pane widget, and the server can also send it as a weekly email to each member who turned it on. The default timeline layout of Today does not show it ([Today](today-dashboard.md)). There is no separate report screen: the old route `report` opens Today.
 
-The card reads the figures from the server, so it needs a connection. It shows the current week first and has buttons to step back and forward one week at a time. The "This week" button in Today's header adds the card to the dashboard if it is missing and scrolls to it ([today dashboard](today-dashboard.md)).
+The card reads the figures from the server, so it needs a connection. It shows the current week first and has buttons to step back and forward one week at a time. In the cards layout, the "This week" button in Today's header adds the card to the dashboard if it is missing and scrolls to it.
 
 ## The simple case
 
-The user clicks "This week" in Today's header. The week card is already on the dashboard, so the page scrolls to it. It reads "Week of 3 Nov" with ‹, "This week" and › buttons, then five figures: "2 h 40 min focused", "3 flow sessions (25 min+)", "11 tasks done", "18% of work hours in flow" and "2 routines finished". Bars show focus time for each day, with the busiest day highlighted. They click ‹ and the previous week loads.
+The user switches Today to "Cards" and clicks "This week" in its header. The week card is already on the dashboard, so the page scrolls to it. It reads "Week of 3 Nov" with ‹, "This week" and › buttons, then five figures: "2 h 40 min focused", "3 flow sessions (25 min+)", "11 tasks done", "18% of work hours in flow" and "2 routines finished". Bars show focus time for each day, with the busiest day highlighted. They click ‹ and the previous week loads.
 
 ## The interaction, event by event
 
@@ -27,7 +27,7 @@ The card reads the report when it is first shown, and again every time a sync fi
 
 ### Ending at once
 
-Clicking "This week" while already on the current week does nothing: the button is disabled then.
+The card's "This week" button is disabled while the card shows the current week as first opened. Clicking the header's "This week" when the card is on the dashboard only scrolls to it.
 
 ### Becoming extended
 
@@ -36,7 +36,7 @@ Clicking ‹ or › asks for the previous or next week. The figures on screen st
 ### While extended
 
 - "Week of <day> <month>" shows the first day of the week shown. The week starts on the day set in the "Week starts" preference (Monday or Sunday).
-- ‹ and › are disabled until the first answer has arrived.
+- "Previous week" and "Next week" (the ‹ and › buttons) are disabled until the first answer has arrived.
 - If answers arrive out of order, only the latest request is shown.
 - Stepping into a week with no data shows "Nothing recorded this week".
 
@@ -62,7 +62,7 @@ A failed request shows the server's message in place of "Loading" until the next
 
 ## Weekly email
 
-On Sundays, for each workspace that has "Email the weekly report on Sunday" on and has finished onboarding, the server sends each member an email once, in the hour starting at 18:00 in the workspace's timezone. The job runs every hour at minute 10. The subject is "Your week: <n> flow sessions, <n> tasks done". The body gives the week's first day, the flow session, focused minute and task counts, a line per project, and a link that opens Today.
+On Sundays, in each workspace that has finished onboarding, the server sends an email to each member who has "Weekly report, on Sunday" on (under "Email me" in settings; each member sets their own, and it is on by default). It is sent once, in the hour starting at 18:00 in the workspace's timezone. The job runs every hour at minute 10. The subject is "Your week: <n> flow sessions, <n> tasks done". The body gives the week's first day, the flow session, focused minute and task counts, a line per project, and a link that opens Today.
 
 The email covers the week that ends on the sending Sunday. With "Week starts" on Monday, that is the week containing the sending date; with Sunday, it is the week that ended the day before (`crates/aquamarine-server/src/reports.rs`, `ending_week_day`).
 
@@ -72,11 +72,12 @@ The email covers the week that ends on the sending Sunday. With "Week starts" on
 |---|---|---|
 | Week starts Monday or Sunday | Decides the first day and the bars. | Changing the preference changes the next read. |
 | Work days and hours | Decide the flow share. | Same. |
-| Current week or past week | "This week" is disabled on the current week. | Stepping changes it. |
+| Current week or past week | The card's "This week" button is disabled until the user steps. | Stepping changes it. |
+| Timeline or cards layout | The timeline layout of Today has no week card. | The "Layout" switch; a "This week" pane widget works in any pane. |
 | Offline | The card cannot read; it keeps the last figures on screen or shows "Loading" or the error. | The next read after reconnecting fills it. |
 | Narrow window or compact card | Same figures in the card's width. | Follows the tile. |
 | Encrypted workspace | Figures only; task titles are not shown. | No effect. |
-| Weekly email off (it is on by default) | No email. | No effect. |
+| Weekly email off for this member (on by default) | No email for them. | No effect. |
 
 ## Cancel and interrupt
 
@@ -102,13 +103,13 @@ The email covers the week that ends on the sending Sunday. With "Week starts" on
 
 **Offline and sync.** Not available offline; see Modifiers.
 
-**Other devices and members.** The figures are the whole workspace's, not one member's. Not confirmed whether focus sessions are per member. Every member gets the email.
+**Other devices and members.** The figures are the whole workspace's: focus sessions, done tasks and routine runs of every member are counted. Only members who turned the email on get it.
 
 **History and undo.** None.
 
 **Containers.** One workspace's data.
 
-**Archived and locked state.** Done tasks that were archived afterwards are not in the figures (not confirmed).
+**Archived and locked state.** The report does not filter on archived state. Not confirmed whether an archived done task can still be counted.
 
 **Workspace folder.** None.
 
@@ -118,9 +119,9 @@ The email covers the week that ends on the sending Sunday. With "Week starts" on
 
 **AI and MCP.** The same report is available through the API.
 
-**Notifications and webhooks.** No notification record is made for the weekly report, though the server accepts one of that kind ([notifications](../shell/notifications.md)). The daily email ("Email tomorrow's plan at the end of the workday") is sent in the hour that begins at the workday's end and lists tasks done and minutes in focus sessions for the day.
+**Notifications and webhooks.** No notification record is made for the weekly report, though the server accepts one of that kind ([notifications](../shell/notifications.md)). The daily email (the "Today's summary, at the end of the workday" setting, off by default, set per member) is sent at the first 15-minute run at or after the workday's end and lists the day's done tasks, minutes in focus sessions and tasks still open.
 
-**Preferences.** "Week starts", the "Workday" start, end and days, "Email the weekly report on Sunday", "Email tomorrow's plan at the end of the workday".
+**Preferences.** "Week starts", the "Workday" start, end and days, and the member's "Weekly report, on Sunday" and "Today's summary, at the end of the workday".
 
 ## Edge cases
 
@@ -131,8 +132,8 @@ The email covers the week that ends on the sending Sunday. With "Week starts" on
 
 ## Open questions and verification
 
-- The weekly email is on by default; the daily email is off by default (`app/models/account/preferences.rb:35-36`).
-- **Not confirmed:** whether sessions and tasks of all members or only the signed-in user's are counted.
-- Kept tests: server `test/integration/api_test.rb` "report sums the week's focus, tasks and routines". No kept client test covers the week card, the emails or the two report jobs.
+- The weekly email is on by default; the daily email is off by default (`crates/aquamarine-server/src/preferences.rs`, defaults). Both are member preferences.
+- **Looks like a bug:** after stepping back to the current week with the card's "Next week" button, "This week" stays enabled, because it is disabled only while no week is chosen. Pressing it reloads the same week.
+- Kept tests: contract cases `workspace/report-show`, `workspace/report-counts-week` and `settings/preferences-per-member` (a member turns the weekly email off without changing the owner's). The unit test `the_weekly_report_covers_the_week_ending_on_its_sunday` in `crates/aquamarine-server/src/reports.rs`. No client test covers the week card.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

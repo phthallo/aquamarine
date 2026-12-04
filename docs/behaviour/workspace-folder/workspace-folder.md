@@ -6,9 +6,9 @@ On the desktop app, every workspace has a folder on disk, the workspace folder. 
 
 The web app has no workspace folder: nothing in this document applies to it, and Settings shows no "Folder" row there.
 
-The folder is chosen before anything else in a desktop workspace (the "Workspace folder" screen, see [navigation](../foundations/navigation.md)). After that it works without being asked: a run happens after changes, and the user can see its state in Settings, "Workspace" tab, in the "Folder" row. Palette entry: "Open workspace folder" (aliases "files", "reveal") opens it in the system file manager.
+The folder is chosen before anything else in a desktop workspace (the "Workspace folder" screen, see [navigation](../foundations/navigation.md)). After that it works without being asked: a run happens after changes, and the user can see its state in Settings, "Workspace" tab, in the "Folder" row. Palette entry: "Open workspace folder" (aliases "files", "reveal") opens it in the system file manager; it is listed only on the desktop app.
 
-The "Folder" row shows the path (the home directory shortened to "~"), a status line, and the buttons "Open", "Change" and, only when the last run failed, "Retry". The status reads "Not mirrored yet", "Writing", "Mirrored <time ago>", or the error text.
+The "Folder" row shows the path (the home directory shortened to "~"), a status line, and the buttons "Open", "Change" and, only when the last run failed, "Try again". The status reads "Not mirrored yet", "Writing", "Mirrored <time ago>", or the error text.
 
 Each workspace needs its own folder. The Workspaces list in the sidebar menu shows each workspace's folder, or "No folder yet".
 
@@ -26,7 +26,7 @@ stateDiagram-v2
     Writing --> Idle: store written to files ("Mirrored <time>")
     Idle --> Reading: file changed on disk, or store changed
     Writing --> Error: read or write fails (status shows the error)
-    Error --> Reading: Retry, or the next change
+    Error --> Reading: Try again, or the next change
     Idle --> Reading: Change (another folder chosen)
 ```
 
@@ -37,9 +37,11 @@ A run starts in these ways:
 - Choosing the folder. "New folder" asks "Choose where to make the workspace folder" and makes `<picked>/<workspace name>` (with the characters `\ / : * ? " < > |` in the name replaced by `-`). "Use existing folder" asks "Choose the workspace folder" and uses the picked folder as is. Both are on the "Workspace folder" screen, which also offers "Sign out". "Change" in Settings asks "Move the workspace to another folder".
 - A change in the app's records, 300 ms after the last change in a burst, once a sync is not running.
 - A change to a file or folder inside the workspace folder, watched by the app (same 300 ms wait).
-- "Retry" in Settings.
+- "Try again" in Settings.
 
-A folder that another workspace already uses is refused with "That folder belongs to <workspace name>. Each workspace needs its own folder." The picked folder is created if missing.
+A folder that another workspace already uses is refused with "That folder belongs to <workspace name>. Each workspace needs its own folder." The check compares only the folder paths saved on this device for the user's workspaces, with trailing "/" removed; a folder used on another device, or inside another workspace's folder, is not detected ([bug triage](../bug-triage.md), #83). The picked folder is created if missing.
+
+If the system cannot watch the folder (for example a permission or file-watch limit), the "Folder" row shows "Can't watch the folder for changes: <reason>". The app then reads the folder at every run instead of only after a file change, and the watcher is tried again.
 
 ### Ending at once
 
@@ -57,11 +59,11 @@ The user can keep using the app and editing files. Changes during a run start an
 
 **Notes to files.** Every active note (archived notes are not written) gets one file. Its path is its parents' titles (folders and notes that have subpages; sections are not part of the path) then its title and ".md". `\ / : * ? " < > |` in a title become `-`, and a title that starts with a dot gets a `-` as its first character instead (".env notes" is written as "-env notes.md"); a blank title becomes "Untitled"; two notes with the same path get " (2)", " (3)" before ".md". The content is the note's body. A body without frontmatter gets frontmatter from the page's tags, icon, category, date and updated day. Folders and sections are not files: a folder is a directory. A file stays at its path until its note's title or parent changes; then the file moves.
 
-**Files to notes.** On each run, a note file that differs from what the app last wrote is read back. A changed file replaces the note's body and keeps the title, through the normal queue ([records and sync](../foundations/records-and-sync.md)); it goes through the usual conflict check ([conflict copies](../notes/conflict-copies.md)). A file with no known note becomes a new note titled by the file name without ".md" and without a trailing " (N)", placed under the page that its directory is named after (a folder or a note with that path) or at the top level when there is none. Hidden files and folders (names starting ".") and the three task list files are ignored. Only `.md` files are notes; other files are left alone.
+**Files to notes.** On each run, a note file that differs from what the app last wrote is read back. A changed file replaces the note's body and keeps the title, through the normal queue ([records and sync](../foundations/records-and-sync.md)); it goes through the usual conflict check ([conflict copies](../notes/conflict-copies.md)). A file with no known note becomes a new note titled by the file name without ".md" and without a trailing " (N)", placed under the page that its directory is named after (a folder or a note with that path). When a directory has no such page, the app makes a folder page for it, with its parent folders. A file that has moved or been renamed without other edits is found by its text, which still matches what the app last wrote: its note is renamed and moved to match (a note keeps its title when only the characters a file name cannot hold changed). A file that has been deleted puts its note in the trash (archived); it can be restored from the archive ([delete and restore a page](../notes/delete-and-restore-a-page.md)). When the folder holds no note files at all but the index lists notes (for example a disk that is not mounted), the run stops with "The workspace folder has no notes in it. Nothing was changed." and archives nothing. Hidden files and folders (names starting ".") and the three task list files are ignored. Only `.md` files are notes; other files are left alone.
 
 **Tasks.** `Tasks/Inbox.md`, `Tasks/Planned.md` and `Tasks/Done.md` hold one line per task in the Obsidian Tasks form: `- [ ] title #tag ⏫ ⏳ 2026-11-12 📅 2026-11-14 ✅ 2026-11-11`. Priority marks are 🔽, 🔼, ⏫. Lines the app can read are tasks; other lines (headings, notes) stay at the top of the file. An edit to a list updates the matching tasks, adds a task for each new line and deletes the task for each line that is gone. A line left as written is not touched; a line whose title is unchanged updates that task, even if it moved to another list; a line edited in place (same list, same position) updates the task at that position. A list file that is missing is written again. Task lists already in a folder that joins the workspace are copied under `.aquamarine/adopted/` and their tasks are added once. The tasks themselves belong to [tasks](../tasks/).
 
-**Settings files.** `.aquamarine/tasks.json` (every task as the server sends it), `layout.json`, `theme.css` (the workspace's custom CSS), `settings.json` (appearance and time preferences) and `sections.json` are written each run. Edits to them are not read back, except `sections.json`.
+**Settings files.** `.aquamarine/tasks.json` (every task as the server sends it), `layout.json` (the signed-in member's layout), `theme.css` (the member's custom CSS), `settings.json` (appearance and time preferences: theme, accent, font, density, panels, widget placement, theme tokens, theme style, themes, clock, week start and start page) and `sections.json` are written each run. Edits to them are not read back, except `sections.json`.
 
 **Sections.** A section has no directory. `.aquamarine/sections.json` lists each section with its name, id and the top-level folders and notes it groups, by path ("Work" for a folder, "Ideas.md" for a note). If the user edits it, the app renames sections, makes sections with no known id, archives sections left out of the list, and moves the listed top-level items into sections. Paths inside folders are skipped. A file that is not valid JSON, or not a list, changes nothing.
 
@@ -87,7 +89,7 @@ The user can keep using the app and editing files. Changes during a run start an
 | Desktop app | Everything here. | Same. |
 | Encrypted workspace, key on this device | Notes are written decrypted into the folder, as plain Markdown. Edits are sent sealed. | No effect. |
 | Encrypted workspace, note locked on this device | A locked note has no body on this device, so its file is not written. Not confirmed whether an old file stays. | No effect. |
-| Member (not owner) | Same as owner. Each member's device has its own folder. | No effect. |
+| Member (not owner) | Same as owner. Each member's device has its own folder, and the settings files hold that member's own look and layout. | No effect. |
 
 ## Cancel and interrupt
 
@@ -96,7 +98,7 @@ The user can keep using the app and editing files. Changes during a run start an
 | Escape | Closes the folder dialog; nothing changes. | Cannot cancel a run. |
 | Click outside | Closes the dialog or does nothing. | No effect. |
 | Navigate away | The run goes on in the background. | Same. |
-| Switch workspace | The mirror follows the new workspace's folder. A workspace with no folder shows the "Workspace folder" screen. | The run in progress stops before its next write. A file edit not yet read, or a read edit not yet sent, is lost with the outbox ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
+| Switch workspace | The mirror follows the new workspace's folder. A workspace with no folder shows the "Workspace folder" screen. | The run in progress stops before its next write. A file edit not yet read stays in the folder and is read when that workspace is open again. A read edit not yet sent stays in the outbox, which is kept for that workspace and sent when it is open again ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
 | Window hidden or closed | File edits stay on disk and are read at the next start. | A file half written may be incomplete. Not confirmed. |
 | Server unreachable | Files are written from what this device has. File edits are read and queued; they are sent when the server is back. Notes whose bodies this device never fetched keep their file and are fetched later. | Same. |
 | Signed out | The folder and its files are left as they are. The records on this device are forgotten. | Same. |
@@ -117,9 +119,9 @@ After any of these the folder holds the last complete write, plus any file edits
 
 **Other devices and members.** Each device writes its own folder. A note edited in the folder on one device reaches the others by sync.
 
-**History and undo.** No undo. Overwrite: a file edit replaces the note's body on this device. Deleting a file does not delete the note; see Edge cases.
+**History and undo.** No undo in the folder. A file edit replaces the note's body on this device. Deleting a file archives the note, which can be restored; see Edge cases.
 
-**Containers.** A folder page is a directory; a section is not. A new directory with notes in it does not make a folder page; the notes become pages at the top level unless the directory is named after an existing folder or note. Moving a note in the app moves its file.
+**Containers.** A folder page is a directory; a section is not. A new directory with notes in it makes a folder page, and its notes go under it, unless the directory is named after an existing folder or note, in which case they go under that page. Moving a note in the app moves its file, and moving a file moves its note.
 
 **Archived and locked state.** Archived notes' files are removed on the next run after sync. Restoring writes them again.
 
@@ -133,15 +135,15 @@ After any of these the folder holds the last complete write, plus any file edits
 
 **Notifications and webhooks.** A file edit that updates a note fires `page.updated` when it is sent.
 
-**Preferences.** The folder holds `settings.json` and `layout.json` as copies; the preferences are not read back from them.
+**Preferences.** The folder holds `settings.json`, `layout.json` and `theme.css` as copies of the signed-in member's preferences; the preferences are not read back from them.
 
 ## Edge cases
 
-- **Deleting a file does not delete the note.** The note stays in the app and its file is not written again until the note changes. Deleting a note in the app removes its file.
-- **Renaming a file creates a new note.** The file with the new name becomes a note titled by it; the original note stays in the app and its file is not written again until it changes. Moving a file to another directory creates a new note the same way.
+- **Deleting a file archives its note.** Deleting a note in the app removes its file. Deleting every note file leaves the notes alone (the empty-folder guard above).
+- **Renaming or moving a file renames or moves its note,** provided the file's text is still what the app last wrote. A file renamed and edited before the next run no longer matches: its old note is archived and the file becomes a new note, which does not keep the old note's id, publication or backlinks. The old note can be restored from the archive. The user is not told.
 - **Renaming a note in the app moves its file;** an edit made in the old file between the app's rename and the run is lost or becomes a duplicate. Not confirmed.
 - **Numbered copies.** A file named "Plan (2).md" becomes a note titled "Plan" (the " (2)" is dropped).
-- **A new directory** with notes in it creates no folder page.
+- **A new directory** with notes in it makes a folder page, with its parent folders.
 - **Frontmatter** of a file without it is not added to the file, unless the note changes; an adopted note keeps its text as is.
 - **The index deleted.** All notes in the folder are adopted again as new pages, so every note appears twice. Not confirmed.
 - **Hidden entries and other files** are ignored.
@@ -151,11 +153,10 @@ After any of these the folder holds the last complete write, plus any file edits
 
 ## Open questions and verification
 
-- **Looks like a bug: deleting a file in the folder does nothing in the app, and the file is not brought back.** The note stays, with no file, until it is edited (`clients/app/src/vault.ts` `mirror` and `put`).
-- **Looks like a bug: renaming a file duplicates the note.** The renamed file becomes a new note and the old note stays (`clients/app/src/vault.ts` `pull`).
-- **Looks like a bug: a new directory does not make a folder page.** Notes in a directory the app does not know become top-level pages, so the folder structure made on disk is not kept in the app (`clients/app/src/vault.ts` `parentFor`).
-- **Not confirmed.** What happens to a locked note's existing file; a window closed during a file write; what the status shows while a run waits for a sync.
-- **Product call.** Whether file deletion and rename should delete or rename the note, and whether to keep the plain text of an encrypted workspace on disk at all.
-- Kept tests, `clients/app/test/vault.test.js`: "mirrors notes, tasks and workspace settings into the folder"; "sends a note edited in the folder to the server and keeps a new one"; "takes edits to the task lists in the folder instead of overwriting them"; "applies an edited sections.json to the sections"; "removes the file of a page that is gone"; "adopts a folder that already has notes without overwriting or moving them"; "gives each workspace its own folder"; "keeps a note made in the folder while offline under the id the server gives it". The test "names files as the server's export does and fills in frontmatter" is owned by [rename a page](../notes/rename-a-page.md). No kept test covers the Settings row, the "Workspace folder" screen, a deleted or renamed file, or a new directory.
+- **Looks like a bug: a folder "owned" by another workspace is detected only from saved paths on this device** ([bug triage](../bug-triage.md), #83), and a path ending in `\` is not stripped (#73).
+- **Looks like a bug (low): a rename and an edit in one pass archive the note and make a new one** without telling the user (`clients/app/src/vault.ts` `pull`).
+- **Not confirmed.** What happens to a locked note's existing file; a window closed during a file write; what the status shows while a run waits for a sync; whether the desktop webview's file watcher works on every platform.
+- **Product call.** Whether to keep the plain text of an encrypted workspace on disk at all.
+- Kept tests, `clients/app/test/vault.test.js`: "mirrors notes, tasks and workspace settings into the folder"; "never writes a page over a task list"; "sends a note edited in the folder to the server and keeps a new one"; "takes edits to the task lists in the folder instead of overwriting them"; "applies an edited sections.json to the sections"; "renames and moves a note whose file was renamed or moved, making the folder it went into"; "puts the note of a deleted file in the trash, unless every note file is gone"; "removes the file of a page that is gone"; "leaves alone a file outside the folder that the index names"; "adopts a folder that already has notes without overwriting or moving them"; "gives each workspace its own folder"; "keeps a note made in the folder while offline under the id the server gives it". The test "names files as the server's export does and fills in frontmatter" is owned by [rename a page](../notes/rename-a-page.md). No kept test covers the Settings row, the "Workspace folder" screen or the file watcher's error status.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

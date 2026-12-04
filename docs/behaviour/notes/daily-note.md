@@ -4,20 +4,20 @@
 
 The daily note is the note for today's date. One action opens it, and makes it first if it does not exist. It is titled with the ISO date (for example "2026-11-11"), kept in a folder named "Daily notes", and started from the note titled "Daily note" if the workspace has one ([templates](templates.md)). There is no calendar of daily notes and no way to open another day's note from this action.
 
-The action is reached three ways: the "Daily note" button at the top of the sidebar, "Daily note" in the palette (aliases "journal" and "today's note"), and "Daily note" in the menu in the header of the Pages screen. There is no keyboard shortcut. Nothing shows that it is "active"; the user lands on the note.
+The action is reached three ways: the "Daily note" button beside the "Notes" heading in the sidebar, "Daily note" in the palette (aliases "journal" and "today's note"), and the "Today's note" button in the header of the Notes screen. There is no keyboard shortcut. Nothing shows that it is "active"; the user lands on the note, in edit mode.
 
 It works offline and in an encrypted workspace, with differences described below.
 
 ## The simple case
 
-The user clicks the "Daily note" button in the sidebar. The current tab shows a note titled "2026-11-11" in read mode. If the workspace has a note called "Daily note", the new note starts with its text, with `{{date}}` and `{{title}}` both replaced by "2026-11-11". The note is in a new folder, "Daily notes", at the top level of the page tree. The next time the user clicks the button that day, the same note opens.
+The user clicks the "Daily note" button in the sidebar. The current tab shows a note titled "2026-11-11" in edit mode. If the workspace has a note called "Daily note", the new note starts with its text, with `{{date}}` and `{{title}}` both replaced by "2026-11-11". The note is in a new folder, "Daily notes", at the top level of the page tree. The next time the user clicks the button that day, the same note opens.
 
 ## The interaction, event by event
 
 ```mermaid
 stateDiagram-v2
     [*] --> Idle
-    Idle --> Looking: click, palette entry or Pages menu item
+    Idle --> Looking: click, palette entry or Notes screen button
     Looking --> Open: a note titled today's date exists (open it)
     Looking --> Asking: none on this device, server reachable
     Asking --> Open: server found or made it
@@ -28,7 +28,7 @@ stateDiagram-v2
 
 ### Starting
 
-The user clicks the sidebar button, picks "Daily note" in the palette, or picks it in the Pages screen's header menu. A plain click opens at once. There is no double-click wait because the control is a button, not a link ([actions and input](../foundations/actions-and-input.md#starting)).
+The user clicks the sidebar button, picks "Daily note" in the palette, or presses "Today's note" in the Notes screen's header. A plain click opens at once. There is no double-click wait because the control is a button, not a link ([actions and input](../foundations/actions-and-input.md#starting)).
 
 ### Ending at once
 
@@ -51,7 +51,7 @@ If the server cannot be reached, this device makes the note itself, as below.
 
 ### Finishing
 
-The tab shows the note, in read mode, in the current tab. A new note is not opened for editing; the user presses the usual edit control to type. The server also tells the app whether it just made the note, and the app ignores that.
+The current tab shows the note in edit mode, as every note opens ([page editor](page-editor.md)). The server also tells the app whether it just made the note, and the app ignores that.
 
 **Made on this device.** When the server is unreachable (or the workspace is encrypted, see Encryption), this device finds a top-level folder titled "Daily notes" that is not a section or a template, or makes one, makes a note titled with today's date inside it, and fills it from the active note titled "Daily note" that is marked as a template, if this device has its body. A template whose body this device has never loaded gives an empty note. Both the folder and the note are queued writes like any other ([records and sync](../foundations/records-and-sync.md)); they reach the server later. An error note about being offline shows when the attempt to reach the server fails.
 
@@ -61,7 +61,7 @@ The tab shows the note, in read mode, in the current tab. A new note is not open
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Sidebar button, palette, or Pages menu | Same result. | No effect. |
+| Sidebar button, palette, or Notes screen button | Same result. | No effect. |
 | Ctrl, Cmd, Shift or Alt held | No effect; it opens in the current tab. | No effect. |
 | "Double-click opens in a new tab" | No effect. | No effect. |
 | Narrow window | Same, from the drawer; the drawer closes when the screen opens. | No effect. |
@@ -130,10 +130,11 @@ After any of these the user is on the daily note, or on the screen they were on 
 
 ## Open questions and verification
 
-- **Looks like a bug: duplicate daily notes.** Nothing prevents two devices, or two quick clicks, from each making today's note ([`app/models/page.rb`](../../../app/models/page.rb) `daily_note` finds then creates with no lock). Not confirmed in practice.
+- **Looks like a bug: duplicate daily notes.** Nothing prevents two devices, or two quick clicks, from each making today's note (`daily` in `crates/aquamarine-server/src/routes/pages.rs` finds then creates with no lock). Not confirmed in practice.
+- **Looks like a bug: the folder lookup also matches a note** titled "Daily notes" (bug triage #53). The device takes any page that is not a section, and the server takes a page or folder.
 - **Not confirmed.** What the screen shows when the user navigates away before the answer; whether a template note in a section matches; the effect of two "Daily note" templates.
-- The code finds today's note by title anywhere and uses the folder only when making one; [goal.md](../goal.md) fact 29 now says the same.
-- **Product call.** Whether the daily note should open in edit mode when it was just made (the server reports this and the app ignores it), and whether it should be a per-user note rather than a shared one.
-- Kept tests: `test/integration/api_test.rb` "daily finds or creates today's note"; `clients/app/test/store.test.js` "opens the daily note, a cached page and search from this device while the server is down"; `clients/app/test/extensions.test.tsx` "makes the daily note on this device, since the server cannot find it by its encrypted title". No kept test covers the sidebar button, the palette entry or the Pages menu item, the template being used on the server path, or an archived "Daily notes" folder.
+- The code finds today's note by title anywhere and uses the folder only when making one.
+- **Product call.** Whether the daily note should be a per-user note rather than a shared one.
+- Kept tests: `crates/aquamarine-contract/tests/cases/pages.rs` case `pages/daily`; `clients/app/test/store.test.js` "opens the daily note, a cached page and search from this device while the server is down"; `clients/app/test/extensions.test.tsx` "makes the daily note on this device, since the server cannot find it by its encrypted title". No kept test covers the sidebar button, the palette entry or the Notes screen button, the template being used on the server path, or an archived "Daily notes" folder.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

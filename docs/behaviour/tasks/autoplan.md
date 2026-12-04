@@ -95,7 +95,7 @@ Each placed task is a task change like any other. Connected calendars and task s
 | Calendar range changes | The dashed blocks are cleared; nothing is saved. | The request completes. |
 | Navigate away | Not applicable. | The request completes; the note shows on whatever screen is open. |
 | Switch workspace | Not applicable. | The request goes to the workspace it started in. The reload that follows is of the new workspace's data. Not confirmed. |
-| Window hidden or closed | Nothing sent. | The request may be cut. Tasks placed so far stay placed; they are saved one at a time, so a cut run can place some and not others. |
+| Window hidden or closed | Nothing sent. | The request may be cut. The server saves all the blocks in one transaction, so a cut run places all of them or none. The add button is disabled while the request runs, so a second press does not send it again. |
 | Server unreachable | The button is disabled when the app already knows it is offline. | The error message of the failure shows as a note; nothing is changed on screen. |
 | Signed out | The app returns to sign-in. | The result is lost; tasks may have been placed. |
 | Key unavailable | Cannot happen. Tasks are not encrypted. | Cannot happen. |
@@ -146,7 +146,7 @@ After any of these the user is on the same screen and no task is half-scheduled.
 
 ## Open questions and verification
 
-- **Looks like a bug (low): a failed run after some tasks were placed shows the error and not what was placed.** The tasks are placed one by one with no all-or-nothing step.
-- Kept tests: `test/models/planner_test.rb` "fills the free time around events, priority then due date, undated last"; "moves to the next day of the range when a day is full". The API call is covered by the test named in [complete, pause and reopen](complete-pause-and-reopen.md#open-questions-and-verification). No kept test covers the client buttons, the offline state or the notes.
+- **Not confirmed:** whether a task's due date should limit the day it is planned on. The server orders by due date but does not check it against the day chosen.
+- Kept tests: contract cases `tasks/autoplan`, `tasks/autoplan-preview`, `tasks/autoplan-apply-times` and `tasks/autoplan-limits`. No kept test covers the client buttons, the offline state or the notes.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

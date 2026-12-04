@@ -118,3 +118,8 @@ All questions were answered on 2026-11-11. Sync 1 and 2 are the owner's own answ
    **Answered:** regenerable, which makes the old code stop working.
 3. Should enabled extensions sync between a person's devices?
    **Answered:** yes.
+
+### Follow-ups, 2026-12-04
+
+- Extensions 2, decided 2026-12-04: a key rotation may make a new recovery code, and the old code then stops working. This adds to the answer above, which covers regenerating the code in Settings. A build agent is implementing it on branch `feat/new-recovery-code`; the docs describe main until it merges. That branch's author owns the text for it in `encryption/account-key.md` and `privacy-model.md`.
+- Extensions 3, decided 2026-12-04: a device turns on an extension by itself when the extension's code is installed on that device and the synced list of enabled extensions says it is enabled. The device mints its own extension token for it. A build agent is implementing it on branch `feat/ext-auto-enable`; until that merges, a device enables an extension by hand.

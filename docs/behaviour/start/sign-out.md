@@ -2,11 +2,11 @@
 
 ## Summary
 
-Sign out ends this device's session. The "Sign out" button on the Account tab of Settings and the palette entry "Sign out" ask "Sign out of this device?" first. On the profile ("What should we call you?"), workspace and workspace folder screens a "Sign out" button signs out at once. A 401 answer from the server signs out the same way, without asking. All of them forget the token and the workspace's data on this device.
+Sign out ends this device's session. The "Sign out" button on the Account tab of Settings and the palette entry "Sign out" ask "Sign out of this device?" first, or "N changes haven't synced yet" when writes are waiting. The "Sign out" buttons on the profile ("Name your workspace"), workspace, workspace folder and onboarding screens sign out at once, and ask only when writes are waiting. A 401 answer from the server signs out without asking. All of them forget the token and the workspace's data on this device. Writes that were still waiting are kept on this device and sent when the same person signs in to the same workspace again.
 
 ## The simple case
 
-The user presses "Sign out" on the Account tab of Settings, in the row "Signed in as <name>". A dialog asks "Sign out of this device?" with "Sign out" and "Cancel". They press "Sign out". The app forgets the token, records and keys, shows the sign-in screen, and then tells the server to end the session. The server address is kept.
+The user presses "Sign out" on the Account tab of Settings, in the row "Signed in as <name>". A dialog asks "Sign out of this device?" with "Sign out" and "Cancel". They press "Sign out". The app forgets the token, records and keys, shows the sign-in screen, and then tells the server to end the session. The server address is kept. On the web app the browser then goes to the server's sign-in page.
 
 ## The interaction, event by event
 
@@ -22,7 +22,7 @@ stateDiagram-v2
 
 ### Starting
 
-Four ways in: the "Sign out" button on the Account tab of Settings, the palette entry "Sign out" (also found by "log out"), the "Sign out" buttons on the profile, workspace and workspace folder screens, and a 401 on any request. The Settings button and the palette entry ask first.
+Four ways in: the "Sign out" button on the Account tab of Settings, the palette entry "Sign out" (also found by "log out"), the "Sign out" buttons on the profile, workspace, workspace folder and onboarding screens, and a 401 on any request. The Settings button and the palette entry always ask. The gate and onboarding buttons ask only when writes are waiting, with "N changes haven't synced yet" and the line "It syncs when you sign in again on this device." (or "They sync").
 
 ### Ending at once
 
@@ -30,7 +30,7 @@ Four ways in: the "Sign out" button on the Account tab of Settings, the palette 
 
 ### Becoming extended
 
-After confirmation the app stops sync and forgets this device's session and data first, then asks the server to end the session. A 401 forgets the same data and sends no request to end the session.
+After confirmation the app stops sync and saves the waiting writes (sealed where the workspace encrypts, and waiting at most a short time for that), then forgets this device's session and data, then asks the server to end the session. A 401 does the same without the request to end the session.
 
 ### While extended
 
@@ -38,17 +38,17 @@ The server call may fail; the sign-out has already happened on this device.
 
 ### Finishing
 
-This device forgets: the token, the chosen workspace, the change feed position, the copy of the workspace's records, the outbox (queued writes are lost, and the confirmation does not say so), the snapshot, the link index and the keys held in memory. Extension tokens for every workspace are removed from this device and each is sent a request to end its session. It keeps: the server address and sign-in method flags, the sidebar order, hidden items and width, and each workspace's folder path. The app shows sign-in. The session on the server is removed when the request reaches it.
+This device forgets: the token, the chosen workspace, the change feed position, the copy of the workspace's records, the snapshot, the link index and the keys held in memory. Extension tokens for every workspace are removed from this device and each is sent a request to end its session. It keeps: the server address and sign-in method flags, each workspace's folder path, and the outbox (the unsent writes, in the browser's IndexedDB, under the server, workspace and person). The sidebar order, hidden links and width are in the member's preferences on the server, so they come back after the next sign-in. The app shows sign-in, with "N changes weren't sent." when writes are held. The session on the server is removed when the request reaches it.
 
 ## Modifiers
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
 | Settings button or palette entry | Asks first. | No effect. |
-| Profile, workspace or folder screen button | No question. | No effect. |
+| Profile, workspace, folder or onboarding screen button | Asks only when writes are waiting. | No effect. |
 | 401 | No question, no message. | No effect. |
-| Writes waiting | Lost. | No effect. |
-| Web app | Ends the "Web app" device token; the browser's own session cookie stays, so reloading signs back in with a "Web app" device token. That reload clears the browser's local storage for the app, including the sidebar order, hidden items and width. | No effect. |
+| Writes waiting | Kept on this device; sent when the same person signs in to the same workspace again. A different person or workspace does not send them. | No effect. |
+| Web app | Ends the "Web app" device token and, with the page's CSRF token, `DELETE /session` ends the browser's own session. The browser then goes to `/session/new?return_to=<screen>` and comes back to the same screen after signing in. | No effect. |
 | Desktop | Folder files on disk are left as they are. | No effect. |
 
 ## Cancel and interrupt
@@ -75,7 +75,7 @@ The user is left on sign-in.
 
 **Encryption.** Keys held in memory are dropped; the user needs the key again after signing in ([account key](../encryption/account-key.md)).
 
-**Offline and sync.** Queued writes are lost ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)).
+**Offline and sync.** Queued writes are kept and sent after the same person signs in again ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). If the outbox cannot be saved, the note "Couldn't save unsent changes on this device. Keep the app open until they sync." shows.
 
 **Other devices and members.** Other devices stay signed in.
 
@@ -95,7 +95,7 @@ The user is left on sign-in.
 
 **Notifications and webhooks.** None.
 
-**Preferences.** Device-level choices stay; workspace preferences are fetched again on next sign-in.
+**Preferences.** Preferences are on the server and are fetched again on the next sign-in.
 
 ## Edge cases
 
@@ -104,9 +104,8 @@ The user is left on sign-in.
 
 ## Open questions and verification
 
-- **Looks like a bug:** web-app sign-out leaves the browser session, so a reload signs back in (`app/controllers/app_controller.rb`; `clients/app/src/store.ts` signOut; [bug triage](../bug-triage.md), #11).
-- **Looks like a bug:** the outbox is lost on sign-out and the confirmation does not mention it ([bug triage](../bug-triage.md), #1).
-- Product questions: should web sign-out end the browser session; should the profile, workspace and folder screen buttons confirm.
-- Kept tests: `clients/app/test/store.test.js` "sign out clears local state even when the server call fails"; "a 401 on a write signs out and forgets the workspace data". `clients/app/test/extensions.test.tsx` "keeps tokens per workspace and revokes all of them on sign-out". Further 401 tests are listed in [records and sync](../foundations/records-and-sync.md). Server: `test/integration/sign_in_flow_test.rb` "sign out ends the browser session" covers the server's own sign-out for the browser session, which the web app's "Sign out" does not use.
+- Fixed since the first draft: web-app sign-out ends the browser session ([bug triage](../bug-triage.md), #11), and sign-out no longer discards waiting writes ([bug triage](../bug-triage.md), #1, which still applies to deleting a workspace).
+- Not confirmed: whether the 401 path keeps writes when the keychain is locked; with the keychain locked a 401 is ignored (`store.fail`).
+- Kept tests: `clients/app/test/store.test.js` "sign out clears local state even when the server call fails"; "a 401 on a write signs out, keeps the unsent write and sends it once the same person signs in again"; "keeps unsent writes through sign-out for the same person only"; "in the web build, sign out also ends the browser session the app was opened from"; "drops the token on 401". `clients/app/test/app.test.tsx` "sends the web app to the server's sign-in page on sign-out, set to come back to the same screen". `clients/app/test/extensions.test.tsx` "keeps tokens and settings per workspace and drops all of them on sign-out". Further tests are listed in [records and sync](../foundations/records-and-sync.md).
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

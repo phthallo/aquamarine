@@ -4,7 +4,7 @@
 
 Three services can be connected to a workspace: Slack, Google Calendar and Todoist. Once connected, each exchanges data with Aquamarine without the user doing anything: Slack turns reacted messages into inbox tasks and posts the day's plan; Google Calendar shows events in the calendar and puts scheduled tasks on Google's calendar; Todoist mirrors tasks and projects both ways.
 
-Connecting, disconnecting and the settings rows are on the Settings screen, covered in [connections](../settings/connections.md). This document covers what happens afterwards, as the user meets it. A provider only appears as connectable if the server's owner has set its credentials; otherwise the row reads "Not set up on this server".
+Connecting, disconnecting and the settings rows are under Settings, Integrations, covered in [connections](../settings/connections.md). This document covers what happens afterwards, as the user meets it. A provider only appears as connectable if the server's owner has set its credentials; otherwise the row reads "Not set up on this server".
 
 ## The simple case
 
@@ -31,7 +31,7 @@ An exchange starts in one of four ways:
 - **A change made in Aquamarine.** Creating, editing, completing or deleting a task (and, for Todoist, a project; for Google Calendar, a task's schedule) queues a push to every connected provider that cares about it.
 - **A message from the provider.** Slack events and slash commands, Google Calendar notifications and Todoist webhooks are stored and processed in the background, once each.
 - **"Sync now"** in Settings. The app shows "Sync started"; the work runs in the background.
-- **The regular check.** Every 5 minutes the server syncs each connected provider whose last sync is older than the workspace's "Sync integrations every" setting (15 minutes by default, 5 to 120).
+- **The regular check.** Every 5 minutes the server syncs each connected provider whose last sync is older than the workspace's "Sync every" setting on the Integrations tab (15 minutes by default, 5 to 120).
 
 ### Ending at once
 
@@ -41,7 +41,7 @@ An exchange starts in one of four ways:
 
 ### Becoming extended
 
-A sync is a background job; the screen shows no progress. The row in Settings shows the status in brackets after the provider's name ("connected", "expired", "error"), the team name, "Synced <time>." or "Not synced yet." and the last error.
+A sync is a background job; the screen shows no progress. The provider's row in Settings, Integrations shows a status chip ("Connected", "Sync failed" or "Sign-in expired") and, in its hint, the team name, "Synced <time>." or "Not synced yet." and the last error. The calendar screen's "Calendars" dialog lists the calendar providers with "Sync now", and a line "Connect or disconnect a calendar under Settings, Integrations."
 
 ### While extended
 
@@ -70,7 +70,7 @@ A sync is a background job; the screen shows no progress. The row in Settings sh
 
 **Disconnecting.** The provider is told to revoke the login (an error there is ignored) and the connection is removed. Items already copied stay.
 
-**Errors.** When a regular sync fails, the connection's status becomes "error", the last error is kept, and a notification "<Provider> sync failed" is created, with a link to Settings, Connections ([notifications](../shell/notifications.md)). Later successful syncs clear the error.
+**Errors.** When a regular sync fails, the connection's status becomes "error", the last error is kept, and a notification "<Provider> sync failed" is created, with a link to Settings ([notifications](../shell/notifications.md)). Later successful syncs clear the error.
 
 ## Modifiers
 
@@ -83,7 +83,8 @@ A sync is a background job; the screen shows no progress. The row in Settings sh
 | Todoist "Send new tasks" off | New tasks stay in Aquamarine; tasks already linked still update. | Applies to the next new task. |
 | Server not on https | Google changes arrive by the regular check only. | No effect. |
 | Not configured by the server's owner | Row reads "Not set up on this server". | Not applicable. |
-| Web or desktop | The same. OAuth opens in the system browser on the desktop. | No effect. |
+| Web or desktop | The same. OAuth opens in the system browser on the desktop. The browser needs its own sign-in to the server (a cookie session): without one it goes to the sign-in page, and the person presses "Connect" again after signing in. This is a decision, not a gap: a start link that worked without the cookie could connect a provider account into someone else's workspace. | No effect. |
+| Member who is not an admin | The buttons are shown but disabled, under "Only the workspace owner and admins can change these." | Not applicable. |
 
 ## Cancel and interrupt
 
@@ -103,7 +104,7 @@ A sync is a background job; the screen shows no progress. The row in Settings sh
 
 ## Interactions with other systems
 
-**Permissions.** Any member can see connections. Who can connect or disconnect is not confirmed here. Provider events are accepted without a login but only with a valid signature or token for that provider.
+**Permissions.** Any member can see connections. Connect, changing a setting, "Sync now" and "Disconnect" need the workspace owner or an admin; the server refuses a member with "Only workspace admins can do that." The Integrations tab disables the controls for a member under "Only the workspace owner and admins can change these." The calendar's "Sync now" button for a calendar provider is not disabled for a member and gets the same refusal. Provider events are accepted without a login but only with a valid signature or token for that provider.
 
 **Encryption.** Titles and notes of tasks and events are sent to the provider as plain text. Encrypted pages are never sent. The provider's login tokens are stored encrypted on the server.
 
@@ -142,12 +143,11 @@ A sync is a background job; the screen shows no progress. The row in Settings sh
 
 ## Open questions and verification
 
-- **Product question:** who may connect or disconnect providers, owner only or any member? Not confirmed from the code read.
+- **Looks like a bug (low):** the "Sync now" button in the calendar's "Calendars" dialog is shown to members, who get "Only workspace admins can do that." after pressing it.
 - **Not confirmed:** conflict behaviour when both sides edit the same item, and Slack posting to a private channel.
 - **Not confirmed:** the daily plan's post time, given by the workspace's end of workday; the job also sends the report email ([email](email.md)).
-- Kept tests, `test/integrations/slack_test.rb`: "oauth callback exchanges the code and stores both tokens", "a callback with the wrong state is refused", "pull turns messages with the capture emoji into tasks, once", "pull honours the emoji chosen in settings", "completing a captured task replies in its thread", "the reply stays off when the setting is off", "the daily plan posts to the chosen channel", "events endpoint answers the url challenge and verifies signatures", "a reaction event captures the message for the matching workspace", "a slash command adds to the inbox", "a provider error during sync marks the connection and notifies".
-- `test/integrations/google_calendar_test.rb`: "oauth uses pkce and the callback stores the refresh token", "a declined consent screen leaves no connection", "an expired access token is refreshed before use", "pull creates events, applies cancellations and keeps the sync token", "an expired sync token falls back to a full pull", "pulled events do not get pushed back", "scheduling a task inserts an event, rescheduling patches it, finishing deletes it", "push stays off when the setting is off", "moving the event in google moves the task here", "push notifications are accepted only with the stored channel token".
-- `test/integrations/todoist_test.rb`: "oauth callback exchanges the code with the pkce verifier", "disconnect revokes the token with the provider", "pull mirrors projects and items, including completed and deleted ones", "an incremental pull uses the stored token and unchecks reopened items", "new tasks and projects are pushed with temp ids, later edits update by id", "a rejected command marks the connection and is retried", "rate limits surface the retry delay", "webhooks are verified with the client secret".
-- No kept test covers the regular 5-minute check or the connections screen.
+- **Not confirmed:** field mapping for Google Calendar and Todoist beyond what is listed above.
+- Kept tests, contract cases in `crates/aquamarine-contract/tests/cases/integrations.rs`: "integrations/oauth-start-and-callback", "integrations/slack-events", "integrations/slack-commands", "integrations/google-notifications", "integrations/todoist-webhooks-need-the-client-secret"; and in `settings.rs`: "settings/connections", "settings/connections-update-sync-and-destroy", "settings/connections-create-refusals".
+- No kept test covers the pull and push logic of the three providers, the regular 5-minute check, or the connections screen.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

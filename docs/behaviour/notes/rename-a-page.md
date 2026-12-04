@@ -4,9 +4,9 @@
 
 Renaming changes the title of a note, folder or section from the page tree, without opening it. The title turns into a text field in place, the user types, and Enter or clicking away saves it. The new title shows everywhere at once and is sent to the server in the background ([records and sync](../foundations/records-and-sync.md)).
 
-Rename works in both page trees: the one in the sidebar and the one on the Pages screen. Each tree has its own rename field; renaming in one does not open a field in the other, though both show the new title after it is saved. While a row is being renamed, its title is a text field with the whole title selected.
+Rename works in both page trees: the one in the sidebar and the one on the Notes screen. Each tree has its own rename field; renaming in one does not open a field in the other, though both show the new title after it is saved. While a row is being renamed, its title is a text field with the whole title selected.
 
-A note's title can also be changed in the page editor's title field; that belongs to the page editor document. This document covers renaming from the tree only.
+A note's title can also be changed in the page editor's title field. That field rewrites links the same way as the tree, once the title edit ends; the rest of its behaviour belongs to [the page editor](page-editor.md). This document covers renaming from the tree.
 
 ## The simple case
 
@@ -64,12 +64,13 @@ The first change to the text makes the field dirty. The row shows only the field
 
 On commit, spaces at both ends are removed. If the result is blank, or equal to the old title, nothing is sent. Otherwise:
 
-1. The title changes on this device at once: in both trees, the tab name, an open editor (unless the user is typing in it, see below), links and search on this device.
+1. The title changes on this device at once: in both trees, the tab name, an open editor (unless its title field has an edit of its own, see below), links and search on this device.
 2. One write is queued with the new title only, and sent in the background ([records and sync](../foundations/records-and-sync.md)).
-3. When the server accepts it, nothing visible changes.
-4. When the server refuses it, the title goes back to the server's version and an error note shows the reason for 6 seconds. The field does not reopen; the text the user typed is gone.
+3. For a note, the app then rewrites `[[Old title]]` to `[[New title]]` in every note that links to the old title, as a write per note. A link keeps its heading, alias and embed mark (`[[Old#Heading|text]]` becomes `[[New#Heading|text]]`). Links that reach the note by an alias are left alone, and so are links inside code and `%%` comments. The linking notes are found before the rename, from the notes this device holds. A linking note this device cannot read (locked) or cannot load is skipped, and a note shows "N notes still link to [[Old title]]: they're locked or couldn't be loaded." ("note still links" for one). If the new title contains `]`, `|` or `#`, no link can be rewritten, and the note says "the new title has ], | or #, which can't be in a link" instead.
+4. When the server accepts the rename, nothing else visible changes.
+5. When the server refuses it, the title goes back to the server's version and an error note shows the reason for 6 seconds. The field does not reopen; the text the user typed is gone. Links that were already rewritten on this device stay rewritten, and each of those writes is its own write.
 
-Folders and sections are renamed the same way. Renaming a folder changes nothing about the notes inside it, except where they are written in the workspace folder (below).
+Folders and sections are renamed the same way, with no link rewriting: only notes are link targets. Renaming a folder changes nothing about the notes inside it, except where they are written in the workspace folder (below).
 
 There is no undo for a rename. To go back, the user renames again.
 
@@ -80,11 +81,11 @@ There is no undo for a rename. To go back, the user renames again.
 | "Double-click opens in a new tab" on (default) | Double click on a note opens a new tab; use F2 or the context menu to rename it. Folders and sections still rename on double click. | No effect. |
 | "Double-click opens in a new tab" off | Double click on a note row renames it. The first click of the double click has already opened the note in the current tab. | No effect. |
 | Ctrl, Cmd, Shift or Alt with a double click | No effect on renaming. | No effect. |
-| Sidebar tree or Pages screen tree | Same behaviour; each has its own field. | No effect. |
+| Sidebar tree or Notes screen tree | Same behaviour; each has its own field. | No effect. |
 | Narrow window | Same, in the sidebar drawer. | No effect. |
 | Web app | Same. | No effect. |
 | Encrypted workspace, key on this device | Same for the user. The title is sent sealed together with the note's body. | No effect. |
-| Encrypted workspace, note locked on this device | The field opens. The commit is refused (see Cancel and interrupt). | No effect. |
+| Encrypted workspace, note locked on this device | The field does not open: F2 and double click do nothing, and the context menu's Rename is disabled and reads "No key on this device". The editor's title field is read-only. | No effect. |
 | Member (not owner) | Same as owner. | No effect. |
 | Published note | Same. The public page keeps its old title until the note is published again; the note shows "Changes not published". | No effect. |
 | A note queued for creation on this device | Same; the rename is sent after the create. | No effect. |
@@ -93,15 +94,15 @@ There is no undo for a rename. To go back, the user renames again.
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | Field closes, nothing sent. | Field closes and the typed text is discarded, nothing sent. Not confirmed on every desktop engine; see Open questions. |
+| Escape | Field closes, nothing sent. | Field closes and the typed text is discarded, nothing sent. Escape clears the rename state before the field is removed, so the blur that follows sends nothing. |
 | Click outside | Field closes, nothing sent. | Commits the typed text. |
-| Navigate away | By click: focus leaves first, as Click outside. By keyboard shortcut in the sidebar tree: the field stays open. On the Pages screen tree, the screen closes with the field; whether the text commits is not confirmed. | Same. |
-| Switch workspace | The tree is rebuilt; the field is gone. | The typed text is lost. A rename committed but still queued is also lost ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
+| Navigate away | By click: focus leaves first, as Click outside. By keyboard shortcut in the sidebar tree: the field stays open. On the Notes screen tree, the screen closes with the field; whether the text commits is not confirmed. | Same. |
+| Switch workspace | The tree is rebuilt; the field is gone. | The typed text is lost. A rename committed but still queued stays in this workspace's outbox and is sent when the user returns to the workspace ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
 | Window hidden or closed | Switching to another window takes focus from the field and closes it, nothing sent. Closing the window: field gone. | Switching to another window commits. Closing or reloading: the typed text is lost; a committed rename still queued is kept on this device and sent next time. |
 | Server unreachable | No effect. | Commit works; the write waits in the outbox and is sent when the server is back. |
-| Signed out | The app returns to sign-in; the field is gone. | The text is lost; a queued rename is lost. |
-| Key unavailable | The field opens with what the row shows. | Commit shows the new title, then the server refuses it: the title reverts and an error note shows. |
-| Changed elsewhere | If the title arrives changed from another device, the row shows the new title. | The row may be redrawn with the other device's title, replacing the user's text. Not confirmed. On commit, last write wins: there is no conflict check for titles. |
+| Signed out | The app returns to sign-in; the field is gone. | The text is lost. A queued rename is kept on this device, and the sign-in screen says "1 change wasn't sent." (or "N changes weren't sent."); it is sent when the same person signs in to the same workspace. |
+| Key unavailable | The note is locked: the field does not open (see Modifiers). | Not reachable: the field cannot open on a locked note. |
+| Changed elsewhere | If the title arrives changed from another device, the row shows the new title. | The row may be redrawn with the other device's title, replacing the user's text. Not confirmed. On commit, last write wins: there is no conflict check for titles. An open editor shows a title renamed elsewhere unless its own title field has an unsaved edit. |
 | Deleted elsewhere | The row disappears with the field. | Same; the text is lost. Not confirmed whether the field commits as it disappears. |
 | Input changes | No effect. | No effect: the field takes keyboard input only. |
 
@@ -111,7 +112,7 @@ After any of these the user is left on the same screen, with the same row focuse
 
 **Permissions.** Any member can rename any page in the workspace. An API token needs a scope that writes pages; without it the server refuses.
 
-**Encryption.** In an encrypted workspace the title is sealed together with the body, so renaming from the tree sends both. On a note this device cannot open, the rename is refused. The page editor's code says a locked note can still be renamed; it cannot. See Open questions.
+**Encryption.** In an encrypted workspace the title is sealed together with the body, so renaming from the tree sends both. A note this device cannot open cannot be renamed here or in the editor, because the new title could not be sealed without its body. Rewriting links in a locked note is skipped for the same reason.
 
 **Offline and sync.** A rename is saved locally and queued. Offline, it shows at once and is sent when the server is back.
 
@@ -137,22 +138,20 @@ After any of these the user is left on the same screen, with the same row focuse
 
 ## Edge cases
 
-- **Links by the old title.** Wikilinks are found by title or alias. Renaming does not rewrite `[[Old title]]` in other notes, so those links become links to a missing page, and the renamed note loses them as backlinks. An alias for the old title in the note's properties keeps them working.
-- **Titles longer than 200 characters** can be typed, show at once, and are then refused by the server: the title reverts and an error note shows.
+- **Links by the old title.** Wikilinks are found by title or alias. A rename rewrites `[[Old title]]` in the notes this device could read and load. A link in a note that was skipped becomes a link to a missing page, and the renamed note loses it as a backlink. An alias for the old title in the note's properties keeps such links working. Rewritten notes are ordinary edits: they change their "Edited" time, and a published one shows "Changes not published".
+- **Titles longer than 200 characters** can be typed, show at once, and are then refused by the server ("Title is too long (maximum is 200 characters)"): the title reverts and an error note shows. Neither the tree field nor the editor's title field has a length limit.
 - **Duplicate titles** are allowed. Two notes with the same title make `[[Title]]` ambiguous; which one it opens belongs to the links document.
 - **Daily notes** are found by their date title (for example `2026-11-11`) and the "Daily notes" folder by its name. Renaming today's daily note means opening the daily note makes a new one; renaming the "Daily notes" folder means a new folder is made next time. Renaming the "Daily note" template stops it being used for new daily notes.
 - **A new folder or section** that is never renamed keeps the title "New folder" or "New section". Several can exist with the same title.
-- **Enter followed by focus loss.** Enter closes the field; if the engine also reports focus leaving as the field is removed, the same rename may be sent twice. Harmless but not confirmed.
+- **Enter followed by focus loss.** Enter closes the field, and the blur as the field is removed does nothing, so one write is sent.
 - **Escape in a narrow window** may also close the sidebar drawer, since the drawer listens for Escape too.
 
 ## Open questions and verification
 
-- **Escape may commit.** Escape closes the field by removing it. If the desktop engine (WebKitGTK, WebView2, WKWebView) reports focus leaving a field as it is removed, the typed text is committed instead of discarded. The kept test runs in a test DOM and does not settle this. P1 on each platform.
-- **Looks like a bug: renaming a locked note is refused.** The page editor says a note this device cannot decrypt can still be renamed, but in an encrypted workspace the title is sealed with the body, which this device cannot read, so the server refuses the write. Expected either rename working or the Rename item being unavailable on locked notes.
-- **Looks like a bug: rename lost under an open editor.** If the same note is open in the page editor and the user is typing in it ("Editing") or it is saving, the rename from the tree is not applied to the editor, and the editor's next save sends its own (old) title, undoing the rename.
-- **Looks like a bug: no length limit in the field.** The server limit is 200 characters; the field accepts more and the rename is refused afterwards with the text lost.
+- **Escape may commit on some engines.** Escape closes the field by removing it, and the app guards against the blur that follows. Whether WebKitGTK, WebView2 and WKWebView all deliver that blur after the guard is cleared is Not confirmed; the test runs in a test DOM. P1 on each platform.
+- **Looks like a bug: no length limit in either title field.** The server limit is 200 characters (`crates/aquamarine-server/src/routes/pages.rs`); the field accepts more and the rename is refused afterwards with the text lost. Tracked in [bug triage](../bug-triage.md) #4.
 - **Changed elsewhere while typing** may replace the user's text. Not confirmed.
-- **Wikilinks are not updated on rename.** Product call: whether rename should rewrite links in other notes, as Obsidian offers.
-- Kept tests: `clients/app/test/pages.test.tsx` "renames a page with F2, and with a double click only when double-click opens a tab is off". No kept test covers the 200-character title limit (`app/models/page.rb`) or the refusal path for a rename. Workspace folder naming: `clients/app/test/vault.test.js` "names files as the server's export does and fills in frontmatter".
+- **Link rewriting reaches only notes this device has.** Notes it has not loaded are fetched for the rewrite; a note that fails to load is counted as skipped.
+- Kept tests: `clients/app/test/pages.test.tsx` "renames a page with F2, and with a double click only when double-click opens a tab is off, but never a locked one", "renaming a note rewrites links to its title in other notes, not links by an alias or in locked notes", "rewrites links to a note renamed from its title once the title field is left, not while it is typed" and "keeps a rename made elsewhere while the body has an unsaved edit". `clients/app/test/wikilink_rename.test.ts` covers the link rewrite itself. No kept test covers the 200-character limit or the refusal path for a rename. Workspace folder naming: `clients/app/test/vault.test.js` "names files as the server's export does and fills in frontmatter".
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

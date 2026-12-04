@@ -2,11 +2,13 @@
 
 ## Summary
 
-The AI bar is a panel over the current screen where the user asks the assistant a question or describes a change. It opens with Ctrl/Cmd+J, and text selected on screen goes with the question. The assistant reads the workspace on its own and proposes any change for the user to accept ([proposed actions](proposed-actions.md)). It uses the user's own model ([models and servers](models-and-servers.md)). Past conversations are in [AI history](ai-history.md). The bar exists only for a user who has turned AI on; the setting is the user's own, not the workspace's.
+The AI bar is where the user asks the assistant a question or describes a change. It has four layouts, chosen per device under Settings, "Assistant", "Layout": "Beside changes" (the default), "In place", "Command box" and "Docked panel". A narrow window uses the command box whatever was chosen. Ctrl/Cmd+J opens the AI (docked panel and command box) or puts the cursor in its field (the other two), and text selected on screen goes with the question. The assistant reads the workspace on its own and proposes any change for the user to accept ([proposed actions](proposed-actions.md)). It uses the user's own model ([models and servers](models-and-servers.md)). Past conversations are in [AI history](ai-history.md). The AI exists only for a user who has turned it on; the setting is the user's own, not the workspace's.
+
+This document describes the layouts through what they share: the field, the conversation, the answer, the queue and Stop. Where a layout differs, it says so.
 
 ## The simple case
 
-The user selects a sentence in a note, presses Ctrl+J, types "make this shorter" and presses Enter. The bar shows "Working…". A proposed rewrite appears with "Apply" and "Skip". The user clicks "Apply" and the note changes.
+The user selects a sentence in a note, presses Ctrl+J, types "make this shorter" and presses Enter. The panel shows "Working…". A proposed rewrite appears with "Apply edit" and "Dismiss". The user clicks "Apply edit" and the note changes.
 
 ## The interaction, event by event
 
@@ -14,11 +16,13 @@ The user selects a sentence in a note, presses Ctrl+J, types "make this shorter"
 stateDiagram-v2
     [*] --> Closed
     Closed --> Open: Ctrl/Cmd+J, palette "Ask AI"
-    Open --> Closed: Escape or close
+    Open --> Closed: Escape or Hide
     Open --> Running: Enter with text
+    Running --> Running: message typed meanwhile is queued
     Running --> Asking: assistant asks a question
     Asking --> Running: answer picked or typed
     Running --> Done: assistant finishes
+    Running --> Stopped: Stop
     Running --> Failed: error or stale
     Done --> Running: follow-up
     Done --> Open: New conversation
@@ -26,63 +30,80 @@ stateDiagram-v2
 
 ### Starting
 
-The bar opens on Ctrl/Cmd+J or from the palette entry "Ask AI". Ctrl/Cmd+Shift+J does the same as Ctrl/Cmd+J. For a user with AI off none of these open it. The input says "Ask, or describe a change".
+The AI opens on Ctrl/Cmd+J or from the palette entry "Ask AI" (also found as "assistant"). Shift makes no difference: Ctrl/Cmd+Shift+J does the same. For a user with AI off neither the shortcut nor the palette entry works. Pressing Ctrl/Cmd+J inside the panel folds it away.
 
-On open the screen is read for context: the screen's records marked on the page (their `data-ref`s) become the records the question is about, and the selected text is added. The bar shows "No selection" when there is neither.
+- **Docked panel**: a panel docked under the screen; the field reads "Ask, or describe a change".
+- **Command box**: a box over the screen with the same field. A click outside closes it.
+- **Beside changes**: a small pill with the field "Ask, or describe a change" is always on screen. Ctrl/Cmd+J puts the cursor in it. Each conversation is a card placed next to what it changed or was asked about. The pill's "+" button, and the "+" on a card, can be dragged onto any record or day to start a conversation about it; with the keyboard, Enter or Space on "+" starts one about what had focus.
+- **In place**: one line "Ask AI" in the status bar. Changes show only where they land, with "Accept all" beside the line. An answer opens above it only when it has something to read.
+
+On send, the screen is read for context: the tasks, events and notes on screen that the selection or focus touches, and the selected text, up to 8,000 characters. The docked panel and the command box list what the next message carries as chips labelled "Sent with the message", such as "Selection: 3 lines", "Note: Trip plan" or "2 tasks". A click on a chip switches that part off for the next message and back on. The chips reset after a send. A follow-up in the same conversation sends only the context that changed since the first run.
 
 ### Ending at once
 
-An empty input does nothing on Enter. Closing the bar without sending sends nothing.
+An empty input does nothing on Enter. Shift+Enter adds a line. Closing the panel without sending sends nothing.
 
 ### Becoming extended
 
-Enter sends the prompt, the selection and the records to the user's model provider through the server. The bar shows "Working…". The run is stored on the server as part of a conversation.
+Enter sends the prompt, the chosen context and the records to the user's model provider through the server. The panel shows "Working…" with a "Stop" button. The run is stored on the server as part of a conversation of at most 30 messages; past that the server refuses with "This conversation is long enough; start a new one." A prompt is cut to 8,000 characters.
 
 ### While extended
 
-- The screen asks the server for the run every 300 ms at first, then every second.
+- The reply streams in: the server saves the reply text every 250 ms and the screen asks for the run every 300 ms.
 - The assistant reads at once, with tools that only read: notes, tasks, calendar, web search if the user set one up, and read tools of remote servers.
 - Writes do not run. Each becomes a proposed action ([proposed actions](proposed-actions.md)) shown as soon as it exists.
-- The assistant can stop and ask a question. It asks only this way, never in its reply or inside a page it writes. The bar shows the question with up to four choice buttons and "Other", which moves to the input ("Or type an answer"); one click or a typed reply continues the same conversation.
-- A run is limited to 10 turns of the model.
-- The user can keep working elsewhere; the panel does not block the screen.
+- The assistant can stop and ask a question. It asks only this way, never in its reply or inside a page it writes. The panel shows the question with up to four choice buttons and "Other", which moves to the input ("Or type an answer"); one click or a typed reply continues the same conversation.
+- A message typed while a run works joins a queue, shown as "Queued" with a "Remove" link, and goes when the run ends. The field then reads "Queue a message".
+- "Stop" ends the run before its next request to the model; the run then reads "Stopped" and the queue moves on.
+- A run is limited to 10 turns of the model (3 for a quick question about a quote in a note).
+- The user can keep working elsewhere.
 
 ### Finishing
 
 The run ends when the assistant gives its answer. The answer is a list of blocks, shown in this order:
 
-- **Text**: the reply, one or two sentences. Past three lines it folds behind "More".
-- **Records**: tasks, events and notes the assistant looked up, under a heading such as "Next week · Nov 23–29". Tasks and events are rows with an icon, the title and the date or time; a done task is struck through. A list of only notes shows as chips. Clicking one opens the task, the note, or the calendar for an event. A list with nothing in it is one muted line, such as "Nothing scheduled". A title follows the record as it is now when this device has it; the assistant can only list records of this workspace.
+- **Text**: the reply. Past three lines or 280 characters it folds behind "More" ("Less" folds it again). Beside proposed changes it is cut to two lines.
+- **Records**: tasks, events and notes the assistant looked up, under a heading such as "Next week · Nov 23–29". Tasks and events are rows with an icon, the title and the date or time; a done task is struck through. A list of only notes shows as chips. Clicking one opens the task, the note, or the calendar for an event. A list with nothing in it is one muted line, such as "Nothing scheduled". A title follows the record as it is now when this device has it.
 - **Proposals**: the run's [proposed actions](proposed-actions.md), as one card.
+- **Added to today's note**: a line for a capture run that saved text in the daily note ([today dashboard](../today/today-dashboard.md)).
 - **Question**: what the assistant needs to know, with its choices and "Other", under the latest answer only.
 - **Next steps**: up to three buttons under the latest answer, such as "Add both". A click sends the button's prompt as the next message in the conversation, and leaves whatever is typed in the input.
 
-A block type the app does not know shows its text, if it has any. The answer column is at most 680 px wide. Tab moves through the record rows, the card's fields and buttons, the question's choices and "Other", then the next steps, then the input; Enter activates the focused button.
+A block type the app does not know shows its text, if it has any. Tab moves through the record rows, the card's fields and buttons, the question's choices and "Other", then the next steps, then the input; Enter activates the focused button.
 
-The input is free for a follow-up in the same conversation. "New conversation" starts a fresh one. A failed run shows its error. A run whose job never finished is marked failed 15 minutes after it started.
+The input is free for a follow-up in the same conversation. "New conversation" starts a fresh one. A failed run shows its error. A run whose job never finished is marked failed 15 minutes after it started. A reply from the model provider that sends no data for 60 seconds, or runs longer than 15 minutes, fails the run.
+
+After a reload the conversations are gone. The proposals still waiting, and changes applied in the last 24 hours that can be undone, come back from the server and show where they apply.
+
+### Capture runs
+
+The capture chat (Ctrl+N in the desktop app, Alt+N on the web, and the Today tray's "Write to today's note" box) sends what the user wrote about their day to the assistant as a capture run, after writing the text into today's daily note on this device. Unlike the panel, a capture run applies at once the changes that can be undone and are not a delete, archive, move, publish or remote-server call; the card shows them as applied with "Undo". Its replies use the same blocks, shortened. The chat starts a new conversation after 25 messages.
+
+In an encrypted workspace the daily note is sealed, but the assistant would read the text in plain. The chat therefore asks once per AI host before the assistant reads what is written: "Your notes are encrypted, so the assistant didn't read this. To let it, what you write here is sent without encryption to the server and to <provider> (<host>)." with "Allow" and "Not now". Until the user allows, the message goes into the note and nothing is sent. "Not now" asks again in the next session. A finished capture run in an encrypted workspace keeps no prompt in the run history; the reply stays.
 
 ## Modifiers
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
 | Ctrl/Cmd+J | The screen's records and the selected text. | No effect. |
+| Beside changes, dragging "+" onto a record | A conversation about that record. | Earlier messages stack behind the card; "Open in the chat" opens the full chat on that conversation. |
 | From an extension screen | The extension's records are context. | The assistant may ask with options. |
-| AI off | Bar does not open. | Turning off does not stop a running run. Not confirmed. |
+| AI off | The shortcut and palette entry do nothing. | Turning off does not stop a running run. Not confirmed. |
 | No model | The run fails with the server's message. Not confirmed text. | No effect. |
 | Encrypted workspace | Tools that would write sealed notes or events are not offered. | No effect. |
-| Narrow window | Same. | No effect. |
+| Narrow window | The command box. | No effect. |
 | Web app | Same. | No effect. |
 
 ## Cancel and interrupt
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | Closes the bar. | Not confirmed whether it closes while running. |
-| Click outside | Not confirmed. | Not confirmed. |
-| Navigate away | The bar stays over the new screen. Not confirmed. | The run continues on the server. |
-| Switch workspace | The bar's conversation belongs to the old workspace. Not confirmed. | Same. |
+| Escape | Docked panel and command box close. A card closes, or first leaves a field that holds a draft. In place leaves the line. | Same; the run goes on. |
+| Click outside | The command box and the in-place answer close. | Same. |
+| Navigate away | The panel stays over the new screen. | The run continues on the server. |
+| Switch workspace | The conversations are cleared. | The run continues on the server; the screen stops following it. |
 | Window hidden or closed | Nothing to keep. | The run continues on the server; its history stays ([AI history](ai-history.md)). |
-| Server unreachable | Sending fails with an error. | Polling stops; the run is not lost. |
+| Server unreachable | Sending fails with an error. | Polling stops with an error; the run is not lost. |
 | Signed out | Returns to sign-in. | Same. |
 | Key unavailable | Sealed-note tools are not offered. | Same. |
 | Changed elsewhere | Reads see the current records. | Same. |
@@ -99,7 +120,7 @@ The input is free for a follow-up in the same conversation. "New conversation" s
 
 **Other devices and members.** The conversation shows on the user's other devices in history.
 
-**History and undo.** [AI history](ai-history.md); changes undo from the bar ([proposed actions](proposed-actions.md)).
+**History and undo.** [AI history](ai-history.md); applied changes undo from the answer's card or from history ([proposed actions](proposed-actions.md)).
 
 **Containers.** Per workspace and user.
 
@@ -115,17 +136,19 @@ The input is free for a follow-up in the same conversation. "New conversation" s
 
 **Notifications and webhooks.** An accepted write fires the webhook for its record.
 
-**Preferences.** The "Use AI" switch in [models and servers](models-and-servers.md). The "Instructions" text under it goes into every request, followed by the body of the workspace's note titled "memory" (its first 2,000 characters). A workspace with more than one member sends no memory note, because any member could write it. Until the user saves their own instructions, the server's default ones are shown and sent. The default instructions ask for one next action when anything is open; the assistant offers it as a next-step button, not as text.
+**Preferences.** The "Use AI" switch and "Layout" in [models and servers](models-and-servers.md). The "Instructions" text under them goes into every request, followed by the body of the workspace's note titled "memory" (its first 2,000 characters). A workspace with more than one member sends no memory note, because any member could write it. Until the user saves their own instructions, the server's default ones are shown and sent. The default instructions ask for one next action when anything is open; the assistant offers it as a next-step button, not as text.
 
 ## Edge cases
 
 - Two kinds of "AI enabled" exist: the user's AI switch and Ask's workspace setting ([ask](../search/ask.md)). They are independent.
 - A model that returns something other than a reply fails the run instead of leaving it running.
 - A redirect from an Anthropic endpoint is not followed.
+- A message the server refuses stays at the front of the queue.
+- Only the latest answer shows the question's choices and next steps.
 
 ## Open questions and verification
 
-- Not confirmed: Escape, click outside, workspace switch and navigation behaviour of the open bar.
-- Kept tests: `clients/app/test/ai.test.tsx` "opens only for a user who turned it on, and sends the selected text and records with the question"; "answers the model's question with one click, in the same conversation, from an extension's screen"; `clients/app/test/ai_in_place.test.tsx` "answers with record lists, a card of proposals with an editable title, and next-step buttons"; contract case `ai/answer-blocks`. Server (`test/integration/ai_runs_test.rb`): "reads run at once, writes wait for the user, and an accepted change can be undone"; "an Anthropic run sends the selection, keeps assistant turns unchanged, and proposes the rewrite"; "on an extension's screen the model asks with options, the answer continues the conversation, and its extension write is proposed"; "another member of the workspace cannot see, accept or undo a user's AI changes"; "a user who has not turned AI on cannot start a run, and no request leaves the server"; "an endpoint that answers something other than a chat completion fails the run instead of leaving it running"; "a reply whose transcript cannot be saved still fails the run"; "an Anthropic endpoint that redirects is not followed"; "a run whose job never finished is failed once it is stale"; "a user's web search API is offered as a tool that runs without asking".
+- Not confirmed: whether turning AI off stops a running run, what the screen shows for a run with no model, and the switch-workspace behaviour of a running run.
+- Kept tests: `clients/app/test/ai.test.tsx` "opens only for a user who turned it on, and sends the selected text and records with the question"; "stops a running answer"; "queues messages typed while a run is going and sends them in order after it, leaving out removed ones"; "answers the model's question with one click, in the same conversation, from an extension's screen". `clients/app/test/ai_layouts.test.tsx` (one test per layout: beside changes, command box, in place). `clients/app/test/ai_in_place.test.tsx` "answers with record lists, a card of proposals with an editable title, and next-step buttons" and "shows proposals still waiting from before the app started". Contract cases `ai/runs`, `ai/answer-blocks`, `ai/streamed-reply`, `ai/run-refusals` and `ai/needs-ai-on` in `crates/aquamarine-contract/tests/cases/ai.rs`. Capture runs: `clients/app/test/capture.test.ts` "sends nothing to the AI until the person allows the host it names", "starts a new conversation after 25 messages" and "leaves a request out of today's note, and Keep puts it back at the time it was sent"; contract cases `ai/capture-tasks-link-their-entry` and `ai/capture-in-encrypted-notes-keeps-no-prompt`. No kept test covers the 60 second stream timeout, the 30-message limit or the context chips.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

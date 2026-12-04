@@ -127,10 +127,10 @@ After any of these the list matches the server, except where it was not read aga
 
 ## Open questions and verification
 
-- **Looks like a bug: bare domains.** The table always shows a `CNAME` row, which does not work for a bare domain; the guide says to use an `A` record (`app/controllers/api/v1/serializer.rb`, `app/views/docs/publishing.html.erb`).
+- **Looks like a bug: bare domains.** The table always shows a `CNAME` row, which does not work for a bare domain; the guide says to use an `A` record (`crates/aquamarine-server/src/routes/publishing_domains.rs`, `crates/aquamarine-server/src/routes/docs.rs`).
 - **Looks like a bug: rows do not refresh.** A domain that verifies in the background shows as "Waiting for DNS" until the user presses "Check now" or reopens Settings (`clients/app/src/screens/settings/domains.tsx`).
 - **Not confirmed.** What visitors of a removed domain's old links see (the host no longer serves pages); whether the app shows the `A` record instruction anywhere; what a visitor sees at an unverified host; any role limit.
 - **Product call.** Whether the app should poll while a row is waiting, and whether to show the `A` record for bare domains.
-- Kept tests, `test/integration/publishing_test.rb`: "a custom domain is verified by its TXT record and checks stop after a week"; "a page on a verified domain is served there and its old address redirects"; "removing a domain needs confirming and moves its pages to the main address". No kept test covers the Settings group, the "Check now" button or the confirmation text.
+- Kept tests, `crates/aquamarine-contract/tests/cases/pages.rs`: `pages/publishing-domains`, `pages/publishing-domain-check`, `pages/publishing-domain-refused` and `pages/publishing-domain-moves`. No kept test covers the Settings group, the "Check now" button or the confirmation text.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

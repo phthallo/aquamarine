@@ -2,13 +2,13 @@
 
 ## Summary
 
-An API token lets another program act in a workspace as the person who made it: the browser extension, a script calling the REST API, or an MCP client ([MCP server](mcp-server.md)). A token is made in the app under Settings, Devices, is shown once, and is pasted into the other program. It can be limited by scopes to some kinds of data and to reading or writing, and it works in one workspace.
+An API token lets another program act in a workspace as the person who made it: the browser extension, a script calling the REST API, or an MCP client ([MCP server](mcp-server.md)). A token is made in the app under Settings, Account, in the "Apps and tokens" group, is shown once, and is pasted into the other program. It can be limited by scopes to some kinds of data and to reading or writing, and it works in one workspace.
 
 This document covers the person's side: making, using and revoking a token, and what a client can do with each scope. The routes and payloads belong to the server's contract tests and are not described here ([README](../README.md)).
 
 ## The simple case
 
-The user opens Settings, Devices, types "Home server" in "Device name" and presses "Create". A row appears with the token and the hint "Paste it into the app or MCP client. It is shown once." They copy it and paste it into the other program. The program now acts as the user in this workspace, with full access. The device appears in the list as "Home server" and can be signed out later.
+The user opens Settings, Account, presses "Add device token", types "Home server" in "Device name" and presses "Create". A row "New token" appears with the token and the hint "It is shown once." They copy it and paste it into the other program. The program acts as the user in this workspace, with full access. The device appears in the "Apps and tokens" list as "Home server" and can be signed out later.
 
 ## The interaction, event by event
 
@@ -27,18 +27,19 @@ stateDiagram-v2
 
 ### Starting
 
-In Settings, Devices the user finds "New device token": a "Device name" field (up to 60 characters), a "Create" button and the hint "For another desktop, a phone or the browser extension." On the desktop app only, a second form, "New MCP token with keys", is shown when the workspace has an encrypted collection (see Encryption).
+In Settings, Account, the "Apps and tokens" group lists the device tokens (or "No device tokens") and ends with an "Add device token" button. It opens "New device token": a "Device name" field (up to 60 characters), "Create" and "Cancel". Under Settings, Developer, the "MCP clients" group shows "Add MCP token with keys" on the desktop app only, when the workspace has an encrypted collection that this device holds the key for (see Encryption).
 
 A token can also be made through the API itself, by a client that already holds a suitable token, with a name, optional scopes and an optional expiry. That is the only way to make a limited token from the app's own screens other than the key form below.
 
 ### Ending at once
 
-- "Create" with an empty name does nothing.
+- "Cancel" closes the form and creates nothing.
 - Leaving the screen with the form untouched creates nothing.
+- "Create" with an empty name is not stopped: the server names the token "Device".
 
 ### Becoming extended
 
-Pressing "Create" sends one request with the name only. The app's form has no scope choice, so the token it makes is full access: every scope of every family. The row shows the new token and the hint above. This is the only time the token can be read; the server keeps only a hash.
+Pressing "Create" sends one request with the name only. The app's form has no scope choice, so the token it makes is full access: every scope of every family. The "New token" row shows the new token and the hint above, and the form closes. This is the only time the token can be read; the server keeps only a hash.
 
 ### While extended
 
@@ -48,7 +49,7 @@ Pressing "Create" sends one request with the name only. The app's form has no sc
 
 ### Finishing
 
-**Using a token.** The other program sends it as `Authorization: Bearer <token>`, and names the workspace with `X-Aquamarine-Account` (or an `account_id` parameter) when the person has more than one. A token must never be put in a web address: a request whose address contains a token is refused with a 400. Cookies never sign in an API or MCP call.
+**Using a token.** The other program sends it as `Authorization: Bearer <token>`, and names the workspace with `X-Aquamarine-Account` (or an `account_id` parameter) when the person has more than one. A token with keys (it starts with `aqm_`) must never be put in a web address: a request whose query string contains `aqm_` is refused with a 400 "send the token in the Authorization header, not the URL". Cookies never sign in an API or MCP call.
 
 **What a scope allows.** Scopes are "read" or "write" for each family: notes, tasks, projects, routines, tags, calendar, focus, notifications, workspace, settings and extensions. There is one more, `publish:notes`, which allows publishing and taking down. Read lets a client list and get records of that family; write lets it create, change and delete them. A write scope does not include the matching read. The change feed and search answer only the families a token can read. The person's profile and workspace details need `read:workspace`; changing preferences needs `write:settings`.
 
@@ -60,9 +61,11 @@ Pressing "Create" sends one request with the name only. The app's form has no sc
 
 **Expiry.** A device token does not expire unless it was made with an expiry. A token with keys lasts at most 365 days; the form offers 7, 30, 90 and 365 days.
 
-**Failed checks.** More than 20 wrong tokens in 10 minutes from one address makes the server answer every further check from that address with a 429 "too many failed token checks; try again later".
+**Failed checks.** Only tokens that start with `aqm_` (tokens with keys) are counted. More than 20 wrong ones in 10 minutes from one address makes the server answer every further `aqm_` check from that address with a 429 "too many failed token checks; try again later". Wrong ordinary device tokens are not counted and never limited. The count is kept in memory and a server restart clears it.
 
-**Revoking.** In the list, "Sign out" on a device asks "Sign out <label>?" and ends that token at once. Any program using it then gets a 401. The current device cannot be signed out from this list: the server refuses with "This device is the one you are using. Sign out instead." "Revoke and re-key" is for a token with keys (see Encryption).
+**The list.** Each row's hint reads "added <when>", then "used <when> from <address>" once the token has been used, "expires <date>" when it has an expiry, "keys for <extension>/<collection>" for a token with keys, and "this one" for the device in use. Browser sessions are listed separately under "Browsers".
+
+**Revoking.** In the list, "Sign out" on a device asks "Sign out <label>?" and ends that token at once. Any program using it then gets a 401. The current device has no "Sign out" button in this list (the server also refuses it with "This device is the one you are using. Sign out instead."). "Revoke and re-key" is shown for a token with keys, on the desktop app only (see Encryption).
 
 ## Modifiers
 
@@ -73,7 +76,8 @@ Pressing "Create" sends one request with the name only. The app's form has no sc
 | Extension kind | A token tied to one installed extension and its records. | Not changeable. |
 | Token with keys | Only the chosen encrypted collections, read or read and write, plus expiry. | Not changeable; revoke it. |
 | Name over 60 characters | The field stops at 60. | Not applicable. |
-| Web or desktop app | The token forms work the same; the keys form is desktop only. | No effect. |
+| Web or desktop app | The device token form works the same; the keys form and "Revoke and re-key" are desktop only. | No effect. |
+| Browser extension GitHub sign-in | A token with five scopes (`read:workspace`, `read:tasks`, `write:tasks`, `read:calendar`, `read:routines`) in one workspace. Its session is kind "extension" and is not listed (see Open questions). | Not changeable. |
 
 ## Cancel and interrupt
 
@@ -121,21 +125,20 @@ Pressing "Create" sends one request with the name only. The app's form has no sc
 
 ## Edge cases
 
-- **Docs and the screen disagree.** The REST and MCP docs say to make a token under Settings, Devices and "give it only the scopes the client needs". The Devices screen has no scope choice; only the API and the keys form can make limited tokens.
+- **Docs and the screen disagree.** The REST and MCP docs say to "give it only the scopes the client needs". The device token form has no scope choice; only the API, the browser extension's GitHub sign-in and the keys form can make limited tokens.
 - **Lost token.** It cannot be shown again. Make a new one and sign out the old.
 - **Token in a web address** is refused and the 400 does not say which parameter. Use the header.
-- **Browser sessions** are listed separately, under "Browsers". They are not API tokens and expire after 30 days.
+- **Browser sessions** are listed separately, under "Browsers". They are not API tokens and expire after 30 days. The web app's own session is a device named "Web app".
 - **Several workspaces.** A full token works in every workspace of the person, chosen with the header; a scoped token only in its own.
 - **Name reuse.** Names need not be unique.
 
 ## Open questions and verification
 
-- **Looks like a bug (low): no scope choice on the Devices screen.** The docs promise one. `clients/app/src/screens/settings/devices.tsx` posts only the name. Product call: add a scope picker, or change the docs.
-- **Not confirmed:** whether removing a member revokes their tokens at once or only blocks them. P1 on a real server.
-- **Not confirmed:** whether a token made with an expiry shows its expiry in the list.
-- **Product question:** should a token's last use be shown, so the owner can find unused ones?
-- Kept tests, `test/integration/api_scopes_test.rb`: "a token without scopes is refused on every API route", "a token with every scope is refused on the AI and collection key routes", "a token with every scope is refused on no API route", "a read scope opens its family's reads and nothing else", "a scoped token cannot hand out a scope it lacks", "a scoped token works only in the workspace it was made in", "a full token hands out full tokens, scoped ones and extension tokens", "search and the change feed answer only the families the token reads", "me lists tag colours only to a token that reads tags".
-- `test/models/api_docs_test.rb` (the docs list matches the routes): "every /api/v1 route has a description", "every description belongs to a route".
-- `test/integration/api_settings_test.rb` "devices list every session, hand out a token once and refuse to drop the current one" is owned by [passkeys and devices](../settings/passkeys-and-devices.md); it covers the list and one-time display described here. No kept test covers the failed-check limit or the 365-day limit of a token with keys.
+- **Looks like a bug (low): no scope choice on the device token form.** The docs promise one. `clients/app/src/screens/settings/devices.tsx` posts only the name (bug-triage #40). Product call: add a scope picker, or change the docs.
+- **Looks like a bug (low): the failed-token limit covers only `aqm_` tokens.** `crates/aquamarine-server/src/auth.rs` counts failures only on that path, so guesses at ordinary device tokens are never limited.
+- **Looks like a bug (low): extension sessions are not listed.** The Devices list reads kinds "device" and "browser" only (bug-triage #77).
+- **Not confirmed:** whether removing a member revokes their tokens at once or only blocks them. Whether a role limits making tokens: the server checks only a session or `write:settings`.
+- Kept tests, contract cases in `crates/aquamarine-contract/tests/cases/auth.rs`: "auth/refuses-missing-and-unknown-tokens", "auth/refuses-key-tokens-in-the-query", "auth/read-scopes", "auth/write-scopes", "auth/scoped-token-stays-in-its-workspace", "auth/key-token-reaches-only-records", "auth/session-create-scoped".
+- `crates/aquamarine-contract/tests/cases/settings.rs` "settings/devices" and "settings/devices-refusals" cover the list, one-time display and the refusal to drop the current device; they are owned by [passkeys and devices](../settings/passkeys-and-devices.md). The docs list matches the served tools: `the_docs_reference_matches_the_served_tools` in `crates/aquamarine-server/src/routes/ai/endpoint.rs`. No kept test covers the failed-check limit or the 365-day limit of a token with keys.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.
