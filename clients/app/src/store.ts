@@ -15,6 +15,7 @@ import { anyFilter, passes, type SearchFilters } from "./search_filters";
 import type { PublishedText } from "./api";
 import { AiSession } from "./ai_session";
 import { CaptureChat } from "./capture";
+import { outboxDb, type OutboxDb } from "./outbox_db";
 
 const PREFS: Record<string, string> = { theme: "system", accent: "orange", font: "sans", density: "comfortable", panels: "flush", widget_placement: "panes", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "", journal_sweep: "18:00", journal_swept_on: "" };
 const SYNC_EVERY = 30000;
@@ -227,10 +228,21 @@ export class Store extends EventTarget {
   private _signingOut: Promise<void> | null = null;
   // Set while a 401 keeps the unsent writes before dropping the session.
   private _holding = false;
+  private _outboxDb: OutboxDb;
+  // Where the outbox in memory is kept, once what was kept there has been
+  // read into it; null before, when writing would replace that.
+  private _outboxKey: string | null = null;
+  private _outboxLoad: Promise<void> | null = null;
+  // The outbox as last kept, null for none, undefined when unknown.
+  private _outboxText: string | null | undefined = null;
+  private _outboxWrites: Promise<void> = Promise.resolve();
+  // The last write of the outbox failed, so unsent changes are only in memory.
+  outboxAtRisk = false;
 
   constructor(storage: Storage, { fetch: fetchFn, deviceName = "Desktop app" }: StoreOptions = {}) {
     super();
     this.storage = storage;
+    this._outboxDb = outboxDb(storage);
     this.fetchFn = fetchFn;
     this.deviceName = deviceName;
   }
@@ -350,9 +362,9 @@ export class Store extends EventTarget {
     await Promise.race([this._saving, new Promise((r) => setTimeout(r, HOLD_WAIT))]);
     if (!user || !account || this._savedSeq !== seq) return;
     try {
-      const data = JSON.parse(this._snapshot || "null");
+      const data = JSON.parse(this._outboxText || "null");
       if (!data?.outbox?.length) return;
-      this.heldStorage.setItem(HELD, JSON.stringify({ account, user, outbox: data.outbox, adopted: data.adopted || [] } satisfies HeldWrites));
+      this.heldStorage.setItem(HELD, JSON.stringify({ account, user, outbox: data.outbox, adopted: [...this.adopted] } satisfies HeldWrites));
     } catch (e) {
       console.warn("The unsent changes could not be kept", e);
     }
@@ -644,12 +656,20 @@ export class Store extends EventTarget {
     this.error = null;
     this.changed();
     try {
-      if (this.outbox.length) await this.flush();
-      if (this.stale(generation)) return;
       const api = this.api;
+      // Before the first sign-in sync, /me names the person whose kept
+      // writes to read. Its cursor serves below unless writes go out first.
+      let me: Me | null = this.me || this._outboxKey != null ? null : await api.me();
+      if (this.stale(generation)) return;
+      await this.loadOutbox(me?.user?.id);
+      if (this.outbox.length) {
+        await this.flush();
+        me = null;
+      }
+      if (this.stale(generation)) return;
       // The cursor is read before the lists, so a change committed while
       // they load comes again from the feed and is not skipped.
-      const me = await api.me();
+      me ??= await api.me();
       if (this.stale(generation)) return;
       const [today, tasks, projects, pages, routines, focusSessions, notifications] = await Promise.all([
         api.today(), api.tasks(), api.projects(), api.pages(), api.routines(), api.focusSessions(), api.notifications()
@@ -702,6 +722,8 @@ export class Store extends EventTarget {
     const generation = this._generation;
     this.syncing = true;
     try {
+      await this.loadOutbox();
+      if (this.stale(generation)) return;
       // A sync that sent and received nothing leaves the snapshot as it was.
       let received = this.outbox.length > 0;
       if (this.outbox.length) await this.flush();
@@ -827,6 +849,8 @@ export class Store extends EventTarget {
   async calendar(from: string, to: string, zone?: string): Promise<Calendar> {
     const generation = this._generation;
     const key = zone ? `${from}:${to}:${zone}` : `${from}:${to}`;
+    // The event writes waiting are laid over the answer.
+    await this.loadOutbox();
     try {
       // A write being sent lands before the range is read back.
       if (this._flushing) await this._flushing;
@@ -969,12 +993,14 @@ export class Store extends EventTarget {
   // Sends queued writes in order. Stops at the first the server cannot be
   // reached for and leaves it queued; drops one the server refused.
   flush(): Promise<void> {
-    this._flushing ??= this.runFlush().finally(() => { this._flushing = null; });
+    this._flushing ??= this.loadOutbox().then(() => this.runFlush()).finally(() => { this._flushing = null; });
     return this._flushing;
   }
 
   private async runFlush() {
     const generation = this._generation;
+    // Writes kept from before go first; until they are read, nothing is sent.
+    if (this._outboxKey == null) return;
     while (this.outbox.length && !this.stale(generation)) {
       const entry = this.outbox[0];
       // Restored sealed: it waits until this device can open it.
@@ -2234,9 +2260,9 @@ export class Store extends EventTarget {
       focusSessions: [...this.focusSessions.values()],
       notifications: [...this.notifications.values()],
       calendars: [...this.calendars],
-      outbox: [...this.outbox],
       adopted: [...this.adopted]
     };
+    const outbox = [...this.outbox];
     const sealing = () => {
       const keys = loadedKeys(this);
       return { pages: keys?.holds(CORE, "pages") ?? false, calendar_events: keys?.holds(CORE, "calendar_events") ?? false };
@@ -2255,25 +2281,97 @@ export class Store extends EventTarget {
     const waiting = !loadedKeys(this)?.loaded && this._sealedAtRest;
     if (!waiting && !sealing().pages && !sealing().calendar_events) {
       store(this.savedText(data, new Map()));
+      this.keepOutbox(outbox, this.savedText({ outbox }, new Map()));
       this._savedSeq = seq;
-      return Promise.resolve();
+      return this._outboxWrites;
     }
     this._saving = this._saving.then(async () => {
       if (waiting) await keysFor(this).ready().catch(() => {});
       if (seq !== this._saveSeq || this.stale(generation)) return;
-      const swaps = await this.sealedRecords(data, sealing());
+      const swaps = await this.sealedRecords({ ...data, outbox }, sealing());
       if (seq !== this._saveSeq || this.stale(generation)) return;
       store(this.savedText(data, swaps));
+      this.keepOutbox(outbox, this.savedText({ outbox }, swaps));
     }).catch(() => {
       // Nothing is written; the snapshot before stays until the next save.
     }).then(() => {
       if (seq === this._saveSeq) this._savedSeq = seq;
     });
-    return this._saving;
+    return this._saving.then(() => this._outboxWrites);
+  }
+
+  // Writes the outbox where it is kept, apart from the snapshot. A failed
+  // write is reported once, as the changes not yet sent would not survive
+  // a restart.
+  private keepOutbox(outbox: Entry[], text: string) {
+    const key = this._outboxKey;
+    if (key == null) return;
+    const value = outbox.length ? text : null;
+    if (value === this._outboxText) return;
+    this._outboxText = value;
+    this._outboxWrites = this._outboxWrites
+      .then(() => this._outboxDb.write(key, value))
+      .then(() => {
+        if (!this.outboxAtRisk) return;
+        this.outboxAtRisk = false;
+        this.changed();
+      }, (e) => {
+        console.warn("The unsent changes could not be saved", e);
+        // Written again by the next save.
+        if (this._outboxKey === key) this._outboxText = undefined;
+        if (this.outboxAtRisk) return;
+        this.outboxAtRisk = true;
+        this.dispatchEvent(new Event("outbox-at-risk"));
+        this.changed();
+      });
+  }
+
+  // Reads the outbox kept for this workspace and person into memory, in
+  // front of any writes queued since the store started. Nothing is sent or
+  // kept before it has been read.
+  loadOutbox(knownUser?: string): Promise<void> {
+    if (this._outboxKey != null || !this.signedIn || !this.hasWorkspace) return Promise.resolve();
+    if (this._outboxLoad) return this._outboxLoad;
+    const generation = this._generation;
+    const load: Promise<void> = (async () => {
+      // Unreachable, the read waits for the next sync.
+      const user = knownUser ?? this.me?.user?.id ?? (await this.api.me().catch(() => null))?.user?.id;
+      if (this.stale(generation) || !user) return;
+      const key = `${this.server}|${this.accountId}|${user}`;
+      let text: string | null;
+      try {
+        text = await this._outboxDb.read(key);
+      } catch (e) {
+        console.warn("The unsent changes could not be read", e);
+        if (!this.outboxAtRisk) {
+          this.outboxAtRisk = true;
+          this.dispatchEvent(new Event("outbox-at-risk"));
+          this.changed();
+        }
+        return;
+      }
+      if (this.stale(generation)) return;
+      this._outboxKey = key;
+      this._outboxText = text;
+      let kept: Entry[] = [];
+      try {
+        kept = JSON.parse(text || "null")?.outbox ?? [];
+      } catch {
+        // Unreadable: the next save replaces it.
+      }
+      if (kept.length) {
+        if (text!.includes('"sealed":{')) this._sealedAtRest = true;
+        this.outbox = [...kept, ...this.outbox];
+        this.changed();
+      }
+      if (this.outbox.length) void this.snapshot();
+    })().finally(() => { if (this._outboxLoad === load) this._outboxLoad = null; });
+    this._outboxLoad = load;
+    return load;
   }
 
   // A sealed save is still running, so closing now would lose the latest
-  // changes.
+  // changes. An outbox write already started finishes after the page goes.
   get unsaved() { return this._savedSeq !== this._saveSeq; }
 
   // Asks open editors for drafts still waiting on their timers ("save-drafts"
@@ -2281,7 +2379,7 @@ export class Store extends EventTarget {
   saveNow(): Promise<void> {
     this.dispatchEvent(new Event("save-drafts"));
     if (this._batching) this.snapshot();
-    return this._saving;
+    return this._saving.then(() => this._outboxWrites);
   }
 
   // The snapshot's JSON with each record in `swaps` written as its sealed
@@ -2373,7 +2471,6 @@ export class Store extends EventTarget {
       this.replaceRecords(this.focusSessions, data.focusSessions || []);
       this.replaceRecords(this.notifications, data.notifications || []);
       this.calendars = new Map(Array.isArray(data.calendars) ? data.calendars.map(([k, c]: [string, Calendar]) => [k, { ...c, days: days(c.days) }]) : []);
-      this.outbox = Array.isArray(data.outbox) ? data.outbox : [];
       this.adopted = new Map(Array.isArray(data.adopted) ? data.adopted : []);
       this.accounts = this.me?.accounts || [];
     } catch {
@@ -2452,6 +2549,13 @@ export class Store extends EventTarget {
     this.captureChat.clear();
     this.today = null;
     this.outbox = [];
+    if (this._outboxKey != null) {
+      const key = this._outboxKey;
+      this._outboxWrites = this._outboxWrites.then(() => this._outboxDb.write(key, null)).catch(() => {});
+    }
+    this._outboxKey = null;
+    this._outboxText = null;
+    this._outboxLoad = null;
     this.adopted.clear();
     this.subtasks.clear();
     this.calendars.clear();

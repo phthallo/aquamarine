@@ -396,8 +396,10 @@ describe("outbox", () => {
     expect(server.state.requests.filter((r) => r.method !== "GET").map((r) => r.path)).toEqual(["/tasks"]);
 
     // The outbox survives a restart.
+    await store.saveNow();
     const again = new Store(store.storage, { fetch: server.fetch });
     again.restore();
+    await again.loadOutbox();
     expect(again.pending).toBe(3);
     expect(again.tasks.get(made.id).title).toBe("Pack bags");
 
@@ -458,6 +460,39 @@ describe("outbox", () => {
     expect(store.openTasks.map((t) => t.title).sort()).toEqual(["Buy milk", "Call mum", "Pack"]);
   });
 
+  it("keeps the outbox apart from the snapshot, so it outlives a dropped snapshot", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    server.state.down = true;
+    await store.capture("Call mum");
+    await store.saveNow();
+    store.storage.removeItem("snapshot");
+    server.state.down = false;
+    const again = new Store(store.storage, { fetch: server.fetch });
+    await again.refresh();
+    expect(again.pending).toBe(0);
+    expect(server.state.tasks.map((t) => t.title)).toEqual(["Buy milk", "Call mum"]);
+  });
+
+  it("says unsent changes are at risk when the outbox cannot be saved", async () => {
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const setItem = storage.setItem;
+    storage.setItem = (k, v) => {
+      if (k.startsWith("outbox:")) throw new DOMException("full", "QuotaExceededError");
+      setItem(k, v);
+    };
+    const server = fakeServer();
+    const store = new Store(storage, { fetch: server.fetch });
+    await store.refresh();
+    const warnings = [];
+    store.addEventListener("outbox-at-risk", () => warnings.push(store.outboxAtRisk));
+    server.state.down = true;
+    await store.capture("Call mum");
+    await store.saveNow();
+    expect(warnings).toEqual([true]);
+    expect(store.unsaved).toBe(false);
+  });
+
   it("shows the calendar while the server is down, from the last fetch and the tasks on this device", async () => {
     const standup = { id: "e1", title: "Standup", starts_at: "2026-11-05T10:00:00", ends_at: "2026-11-05T10:30:00", all_day: false };
     const { store, server } = make({ events: [standup] }, { server: "https://s", token: "tok", account: "a1" });
@@ -498,6 +533,7 @@ describe("outbox", () => {
     expect(titles(offline, "2026-11-05")).toEqual([]);
     expect(titles(offline, "2026-11-06")).toEqual(["Standup"]);
 
+    await store.saveNow();
     const again = new Store(store.storage, { fetch: server.fetch });
     again.restore();
     expect(titles(await again.calendar("2026-11-02", "2026-11-08"), "2026-11-04")).toEqual(["Lunch"]);
@@ -597,6 +633,7 @@ describe("outbox", () => {
     expect(store.unreadCount).toBe(0);
     expect(store.pending).toBe(4);
 
+    await store.saveNow();
     const again = new Store(store.storage, { fetch: server.fetch });
     again.restore();
     server.state.down = false;
