@@ -1533,7 +1533,7 @@
           ],
           "path": "/ai/actions",
           "scope": "full",
-          "description": "The 100 latest changes MCP clients made for the signed-in user in this workspace, applied or undone, newest first. With `status=proposed`, the 100 latest changes the assistant proposed that are still waiting. Works with AI turned off."
+          "description": "The 100 latest changes MCP clients made for the signed-in user in this workspace, applied or undone, newest first. With `status=proposed`, the 100 latest changes the assistant proposed that are still waiting. With `status=undoable`, the changes the assistant made in the last 24 hours that can still be undone. Works with AI turned off."
         },
         {
           "verbs": [

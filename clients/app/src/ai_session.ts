@@ -279,8 +279,9 @@ export class AiSession {
     return true;
   }
 
-  // The proposals still waiting from before the app started, once per
-  // workspace; ones this session already has keep their newer state.
+  // The proposals still waiting from before the app started, and the
+  // changes of the last day that can still be undone, once per workspace;
+  // ones this session already has keep their newer state.
   async loadProposals() {
     if (this.loaded) return;
     this.loaded = true;
@@ -292,6 +293,9 @@ export class AiSession {
       // Best effort; the next workspace load asks again.
       return;
     }
+    // Undo is a convenience; a reload without it still shows the proposals.
+    const undoable = await this.store.api.aiUndoable().catch(() => [] as AiAction[]);
+    saved = [...saved, ...undoable];
     if (this.store.stale(generation)) return;
     const known = this.actions;
     this.actions = new Map([...saved.reverse().filter((a) => !known.has(a.id)).map((a) => [a.id, a] as const), ...known]);

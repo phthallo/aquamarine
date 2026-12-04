@@ -162,24 +162,31 @@ pub(super) async fn reload(conn: &mut PgConnection, id: Uuid) -> Result<Action, 
 /// `GET /ai/actions`: what MCP clients changed, newest first. With
 /// `status=proposed`, the changes the assistant proposed in this workspace
 /// that are still waiting, so the app can show them again after a reload.
+/// With `status=undoable`, the ones applied in the last `UNDO_KEPT` that
+/// can still be undone, so their Undo comes back too.
 async fn index(
     ctx: Ctx<ActionsController>,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Json<Vec<Value>>, ApiError> {
-    let filter = if params.get("status").and_then(Value::as_str) == Some("proposed") {
-        "a.ai_run_id IS NOT NULL AND a.status = 'proposed'"
-    } else {
-        "a.client IS NOT NULL AND a.status IN ('applied', 'undone')"
+    let status = params.get("status").and_then(Value::as_str);
+    let filter = match status {
+        Some("proposed") => "a.ai_run_id IS NOT NULL AND a.status = 'proposed'",
+        Some("undoable") => {
+            "a.ai_run_id IS NOT NULL AND a.status = 'applied' AND a.undo IS NOT NULL \
+             AND a.undo <> 'null'::jsonb AND a.applied_at > $3"
+        }
+        _ => "a.client IS NOT NULL AND a.status IN ('applied', 'undone')",
     };
-    let rows = sqlx::query(&format!(
+    let sql = format!(
         "SELECT {COLUMNS} FROM {FROM} WHERE a.user_id = $1 AND a.account_id = $2 \
          AND {filter} ORDER BY a.created_at DESC, a.id DESC LIMIT 100"
-    ))
-    .bind(ctx.user.id)
-    .bind(ctx.account.id)
-    .fetch_all(&state.pool)
-    .await?;
+    );
+    let mut query = sqlx::query(&sql).bind(ctx.user.id).bind(ctx.account.id);
+    if status == Some("undoable") {
+        query = query.bind(time::now() - UNDO_KEPT);
+    }
+    let rows = query.fetch_all(&state.pool).await?;
     let actions = rows
         .iter()
         .map(|row| Ok(Action::from(row)?.json(ctx.zone)))

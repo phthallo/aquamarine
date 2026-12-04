@@ -495,6 +495,8 @@ export class Api {
   }
   editAiAction(id: string, args: Record<string, unknown>) { return this.patch<AiAction>(`/ai/actions/${id}`, { arguments: args }); }
   aiProposals() { return this.get<AiAction[]>("/ai/actions?status=proposed"); }
+  // Changes applied in the last day that can still be undone.
+  aiUndoable() { return this.get<AiAction[]>("/ai/actions?status=undoable"); }
   rejectAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/reject`); }
   undoAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/undo`); }
   mcpChanges() { return this.get<AiAction[]>("/ai/actions"); }
