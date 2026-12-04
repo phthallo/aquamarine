@@ -28,9 +28,9 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 | 18 | Tag rename and delete leave the old tag in text | medium | product call | fixed |
 | 19 | Six or more plain lines in a capture create nothing | medium | fix | fixed |
 | 20 | Saving an existing task parses its title again | medium | fix | fixed |
-| 21 | A late completion makes an already overdue occurrence | medium | product call | fixed |
+| 21 | A late completion makes an already overdue occurrence | medium | product call | decided |
 | 22 | Completing a done repeating task makes another occurrence | medium | fix | fixed |
-| 23 | Autoplan ignores work days, the filter and due dates | medium | product call | fixed |
+| 23 | Autoplan ignores work days, the filter and due dates | medium | product call | partly fixed |
 | 24 | Deleting the selected project empties the views | medium | fix | fixed |
 | 25 | Workspace folder deletes, renames and new directories are not carried into the app | medium | fix | fixed |
 | 26 | Weekly email for a Sunday-start week is nearly empty | medium | fix if confirmed | fixed |
@@ -273,7 +273,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 
 ## 21. A late completion makes an already overdue occurrence
 
-- **Status:** fixed on main 0bae97d3. a632ee0a adds a "repeat from completion" option (`task_editor.tsx`, `routes/tasks.rs` `spawn_next_occurrence` counts from today when it is set). A task without the option still counts from its due date, so the default is unchanged.
+- **Status:** decided, checked on main ee49e089. The owner's answer (owner-questions.md, Tasks 2): only repeats set to count from completion move; fixed schedules stay on schedule. a632ee0a adds a "repeat from completion" option: `crates/aquamarine-server/src/routes/tasks.rs` `spawn_next_occurrence` takes `time::today(ws.zone)` as the base when `repeat_from_completion` is set. Left: a task without the option still counts from its due date, then its scheduled day, then today, so a late completion of such a task still makes an occurrence that is already overdue. That is the default and was kept on purpose; the option is the owner's answer to the product call. Monthly drift is a separate row (#62).
 - **What happens:** the next occurrence counts from the old due date, so a weekly task completed two weeks late is due a week ago.
 - **Cause:** `app/models/task.rb:141` (`base = due_on || scheduled_at || today`).
 - **Drafting status:** cause read in code.
@@ -289,7 +289,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 
 ## 23. Autoplan ignores work days, the filter and due dates
 
-- **Status:** fixed on main 0bae97d3. a999e8eb: `routes/tasks.rs` `plan` skips days outside the work days (`Unplaced::NoWorkDays`) and `open_day` reads the work hours; the commit also covers due dates and the Tasks filter, which were not read separately.
+- **Status:** partly fixed, checked on main ee49e089. a999e8eb: in `crates/aquamarine-server/src/routes/tasks.rs`, `plan` only builds a day when `preferences::work_day` is true (and returns `Unplaced::NoWorkDays` when none remain). The Tasks filter is honored: `store.ts` sends the filtered ids as `task_ids` to the preview and `plan` keeps only those tasks. Left: due dates only set the order (`ORDER BY priority DESC, due_on ASC`); nothing stops a task from being placed after its due date, which `docs/behaviour/tasks/autoplan.md` lists as not confirmed.
 - **What happens:** tasks are planned on days outside "Work days", without regard to the Tasks filter, and possibly after they are due.
 - **Cause:** `app/models/planner.rb:15-25` walks every day in range; `Account#work_day?` exists but the planner does not call it.
 - **Drafting status:** cause read in code (work days); filter and due date not confirmed.
@@ -367,7 +367,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 ## 33. Encryption settings copy says titles stay readable
 
 - **Status:** fixed on main 0bae97d3. f233b4d5: `clients/app/src/screens/settings/account_key.tsx` says "Titles and bodies are encrypted on this device" and lists what the server still sees.
-- **What happens:** the pages row says "titles stay readable to the server", but titles are sealed with the body.
+- **What happens:** the Notes row says "titles stay readable to the server", but titles are sealed with the body.
 - **Cause:** `clients/app/src/screens/settings/account_key.tsx:13`; `clients/app/src/sealing.ts`.
 - **Drafting status:** cause read in code.
 - **Raised by:** [account key](encryption/account-key.md).
@@ -448,7 +448,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 ## 44. The two page trees overwrite each other's expanded state
 
 - **Status:** still present on main 0bae97d3. `clients/app/src/screens/page_tree.tsx` loads the open map once per tree (`createSignal(loadOpen())`) and `toggle` writes that tree's whole map to `OPEN_KEY`.
-- **Cause:** the sidebar tree and the Pages screen tree each save their whole open and closed set on every toggle (`clients/app/src/screens/page_tree.tsx:45-58`).
+- **Cause:** the sidebar tree and the Notes screen tree each save their whole open and closed set on every toggle (`clients/app/src/screens/page_tree.tsx:45-58`).
 - **Drafting status:** not confirmed.
 - **Raised by:** [page tree](notes/page-tree.md).
 
