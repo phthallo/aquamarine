@@ -21,12 +21,15 @@ When this plan is done:
 ## Decisions
 
 - 2026-12-04, the owner: go on from the audit to fix plans, and graph view is in scope (planned separately in `docs/rewrite/graph-view.md`).
-- There are no users yet. Schema changes go straight into `crates/aquamarine-server/migrations/20261114110000_create_baseline.sql`, with no new migration, backfill or compatibility code.
+- Every schema change is a new file in `crates/aquamarine-server/migrations/`, registered in `src/migrate.rs`. Never edit the baseline: `migrate.rs` tracks versions only, so production and dev databases that already ran it would never get the change. There are no users, so no data backfill or compatibility code.
+- 2026-12-04, the owner: desktop OAuth connects (calendars, MCP servers) stay as they are. The person signs in to the server in the browser first. A start link with no cookie session would let someone connect a victim's provider account into another workspace.
 - The owner answered 44 questions on 2026-11-11 (`docs/behaviour/owner-questions.md`). Those answers are decisions. Phase 8 builds the ones not built yet.
 - Look, layout, click and custom CSS preferences now belong to each member (commit `ec01e524`, `crates/aquamarine-server/src/preferences.rs:8-28`). Custom CSS is therefore no longer an admin control.
 - A browser keeps Ctrl+N, T, W, R, P, Tab and the digit keys for itself (`clients/app/src/platform.ts:13`, `desktopKeys = inTauri`). The web app does not try to take them back. Phase 6 gives the web app other keys and fixes the docs.
 - 2026-12-04, the owner: capture chat in an encrypted workspace asks once before sending to AI, naming the AI host, as note suggestions do. Ignore the steps marked for option (b).
 - 2026-12-04, the owner: agents build this plan; merges into main stay local until the other sessions finish.
+
+Progress (2026-12-04): Phases 1, 2, 5 and 7 and the Phase 4 server step are merged into main (`41dca2db`, `14c2988e`). Phase 6 is merged except step 4 (not built, by decision) and step 5 (desktop passkey sign-in, left out; the reason is in `docs/behaviour/start/sign-in.md`).
 
 ## Consolidation first
 
@@ -126,21 +129,20 @@ Steps:
 1. Web keys: bind Alt+1 to 4 for the four screens, and Alt+N for capture, when `!desktopKeys()`. Show the key that applies on the current platform in the palette and in shortcuts.md.
 2. Add a `?` shortcut (outside text fields) that opens the shortcuts list. The starter page text at `onboarding.rs:404` then becomes true.
 3. Web sign-out or 401: in `screenFor` (`app.tsx:13-21`), on the web build, when `!store.signedIn`, send the browser to `/session/new?return_to=<current path>` instead of returning `"signin"`.
-4. Desktop OAuth: `/integrations/{provider}/start` accepts a short-lived one-time code minted from the device token (`POST /integrations/{provider}/start_code`). The desktop opens `…/start?code=…`, so no browser cookie session is needed. Apply the same to MCP OAuth (`/integrations/mcp/start`).
+4. Desktop OAuth: not built (owner, 2026-12-04, see Decisions). The connections screen says to sign in to the server in the browser first.
 5. Desktop passkey sign-in: adding a passkey on desktop already opens the browser (`clients/app/src/screens/settings/passkeys.tsx`, commit `150d4a12`). For sign-in, if WebKitGTK supports WebAuthn, add "Use a passkey" to `gate.tsx` with `/session/passkey/options` and `/session/passkey`. If it does not, leave it out and say so in the sign-in doc.
 6. A 401 still drops queued writes with no warning. The sign-out buttons were fixed in `e0bfb129`. On a 401 with `store.pending > 0`, keep the outbox and show the count on the sign-in screen, so signing in again sends it.
 
-Done when: a client test in a non-Tauri environment shows Alt+1 opening Today. A test of `screenFor` on the web build signed out returns a redirect, not "signin". A contract case connects a provider with a start code and no cookie.
-
+Done when: a client test in a non-Tauri environment shows Alt+1 opening Today. A test of `screenFor` on the web build signed out returns a redirect, not "signin".
 ### Phase 7: notifications for each member (should fix, 3 h)
 
 Finding: s4 "Notifications belong to the workspace, not to each member". Still true on main: the `notifications` table has `account_id` and one `read_at`, and no member column.
 
-Files: `crates/aquamarine-server/migrations/20261114110000_create_baseline.sql` (the `CREATE TABLE notifications` block), `crates/aquamarine-server/src/routes/notifications.rs`, and the code that inserts notifications (find it with `grep -rn 'INSERT INTO notifications' crates/aquamarine-server/src`).
+Done on main (merge `14c2988e`). Files: `crates/aquamarine-server/src/routes/notifications.rs`, and the code that inserts notifications (find it with `grep -rn 'INSERT INTO notifications' crates/aquamarine-server/src`).
 
 Steps:
 
-1. In the baseline, add `user_id uuid` (null means every member) and a table `notification_reads (notification_id, user_id, read_at)`. Drop `read_at` from `notifications`. Edit the baseline in place: there are no users.
+1. In new migrations (`20261204100000`, `20261204110000`), add `user_id uuid` (null means every member) and a table `notification_reads (notification_id, user_id, read_at)`. Drop `read_at` from `notifications`.
 2. `notifications.rs`: list rows where `user_id IS NULL OR user_id = me`, with `read_at` joined from `notification_reads` for me. Mark read and read all write to `notification_reads`.
 3. Inserters: a failing integration sync goes to every member (`NULL`). Anything tied to one person goes to that person.
 
