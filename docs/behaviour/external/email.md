@@ -64,7 +64,7 @@ The recipient has the email. A code is valid for 15 minutes and works once. The 
 | Mail server set | Emailed codes offered. | Not applicable. |
 | Mail server not set (production) | No code sign-in; no emails. | Not applicable. |
 | Development or test server | Codes work without a mail server. | Not applicable. |
-| GitHub set up too | The code sign-in is offered only when GitHub is not. | Not applicable. |
+| GitHub set up too | Both are offered: GitHub first, then the emailed code. | Not applicable. |
 | Daily report on | Sent at the first check at or after the end of the workday. | Turning it off before that check stops it. |
 | Weekly report off | Nothing sent to that member. | Same. |
 | Two members, different settings | Each gets what they chose. | Not applicable. |

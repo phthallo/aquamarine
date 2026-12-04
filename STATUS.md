@@ -82,7 +82,7 @@ update.
 - Other screens: tasks with nine views, calendar (day and week, drag to
   move, drag the bottom edge to resize, timezone picker, per-event timezone,
   event descriptions in Markdown, delete with Undo), notes with a block
-  editor (drag handles, columns, callouts) and templates, routines with
+  editor (drag handles, columns, callouts), routines with
   learned step durations and finish-by pacing, focus sessions, search, ask,
   autoplan. Tasks, projects and routine steps can each link a note, and a
   note lists what links to it. Task cards reorder by drag in Kanban and in
@@ -132,7 +132,7 @@ update.
   encryption tab and an account key view. The server stores ciphertext for
   sealed rows. A device pins encrypted collections so a server cannot turn
   encryption off.
-- Inline note suggestions: while a note is typed or dictated, the client
+- Inline note suggestions: while a note is typed, the client
   reads each paragraph on the device (`src/suggestions.ts`,
   `src/date_phrases.ts`, `src/note_context.ts`) and may call the server
   (`routes/ai/suggestions.rs`) for a model's reading. It underlines
@@ -279,7 +279,7 @@ the extension where the feature makes sense there.
 Done:
 - Notes: reading view, edit view, wikilinks with aliases and headings,
   embeds, backlinks, outline, tags, properties, callouts, daily notes,
-  page templates with date placeholders, import and export.
+  import and export.
 - Tasks: list with inbox and project filters, today, week calendar,
   per-project kanban, focus sessions, routines, search, command palette.
 - Task views from one module (`clients/app/src/views`): list, kanban, grid,
@@ -292,7 +292,7 @@ Done:
 - Focus follows the calendar block, as in aftertone.io: a session on a
   block under way ends with the block, and extending or shortening it
   moves the block's end. Complete, Complete now, Extend, Auto-extend, an
-  actions menu, subtasks, Pause and Move to inbox.
+  actions menu, subtasks, Pause and Remove time.
 - The API accepts every preference. Every preference is editable on web
   and desktop.
 - Notes show words, characters and backlinks, with a "Linked from" list.
@@ -315,6 +315,9 @@ Out of scope (reason):
 
 ## Not done
 
+- Note templates: the server fills template placeholders and the daily
+  note is made from a "Daily note" template, but the client has no way to
+  make a template or a note from one. Dictation is not built.
 - Nothing in this update was built or run. The last recorded check of the
   Rust side of the desktop app is `cargo check` on 2026-11-04. It has not
   been launched here, and extensions in the desktop app under the Tauri
