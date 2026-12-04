@@ -129,7 +129,10 @@ describe("manifest", () => {
 
 describe("install, enable, disable, uninstall", () => {
   it("installs the sample word-count extension from the index and runs it", async () => {
-    const { server, store, host } = await workspace();
+    const { server, store, host } = await workspace(undefined, { pages: [
+      { id: "00000000-0000-4000-8000-000000000001", title: "Home", body: "one two three", updated_at: "2026-11-01T10:00:00Z" },
+      { id: "00000000-0000-4000-8000-000000000002", title: "Trip", body: "four five", updated_at: "2026-11-01T09:00:00Z" }
+    ] });
     const entries = await host.index();
     expect(entries.map((e) => e.id)).toEqual(["word-count", "recipes", "people", "personal"]);
     await host.install(entries[0]);
@@ -149,6 +152,9 @@ describe("install, enable, disable, uninstall", () => {
     store.pages.set(page.id, { ...page, body: "one two three" });
     const html = await host.render("word-count", "count", { route: `page/${page.id}`, pageId: page.id });
     expect(html).toContain("<strong>3</strong> words");
+    expect(html).not.toContain("Every note");
+    await host.runCommand("word-count", "total");
+    expect(await host.render("word-count", "count", { route: `page/${page.id}`, pageId: page.id })).toContain("Every note: <strong>5</strong> words");
 
     await host.disable("word-count");
     expect(host.states()[0]).toMatchObject({ enabled: false, running: false });
@@ -258,12 +264,12 @@ describe("install, enable, disable, uninstall", () => {
     const again = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
     await again.load();
     const [update] = again.updates(entries);
-    expect(update).toMatchObject({ id: "word-count", version: "1.0.0" });
+    expect(update).toMatchObject({ id: "word-count", version: "1.0.1" });
 
     await again.install(update);
     await settle();
     expect(again.updates(entries)).toEqual([]);
-    expect(again.states()[0]).toMatchObject({ id: "word-count", enabled: true, running: true, manifest: { version: "1.0.0" } });
+    expect(again.states()[0]).toMatchObject({ id: "word-count", enabled: true, running: true, manifest: { version: "1.0.1" } });
   });
 
   it("holds an update that asks for more scopes until they are allowed", async () => {
