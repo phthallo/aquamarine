@@ -1,20 +1,25 @@
 # Privacy model
 
 What the server sees, who holds which keys, and what each token can reach, as
-the code at commit `dfc9e0e` does today. Changes to the Rust server and the
-Tauri/Solid client are checked against this document, so each row must stay
-true or change on purpose.
+the code at commit `0bae97d3c16e0db632af3cac9deafc063f4420d7` (main) does
+today. Changes to the Rust server and the Tauri/Solid client are checked
+against this document, so each row must stay true or change on purpose.
 
 Terms used in the tables:
 
 | Term | Meaning |
 | --- | --- |
 | sealed | Encrypted on a device with a collection key. The server stores ciphertext and cannot read it unless the request carries the key (see section 3). |
-| server-keyed | Encrypted at rest by Rails Active Record encryption. The server holds the key and reads the value in every request. |
+| server-keyed | Encrypted at rest by the Rust server with its own key (`crates/aquamarine-server/src/at_rest.rs`, `Key`). The key comes from `AQUAMARINE_ENCRYPTION_PRIMARY_KEY` and `AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT`; the server holds it and reads the value in every request that needs it. |
 | plaintext | Stored as typed. |
 | published | Copied as plaintext into `publications` when the person publishes a page. |
 
-Citations are `path:line`. A claim without one is marked as unverified.
+Citations are a file path with the function, constant or table name that
+settles the claim; line numbers are left out because they drift. Server paths
+are under `crates/aquamarine-server/`, client paths under `clients/app/`.
+`baseline` is `migrations/20261114110000_create_baseline.sql`; other
+migrations are named by file. A claim without a citation is marked
+unverified.
 
 ## 1. Fields by model
 
@@ -22,32 +27,41 @@ Citations are `path:line`. A claim without one is marked as unverified.
 
 Two core collections and every extension collection that a desktop has turned
 encryption on for. State lives in `extension_installs.encrypted_collections`
-(`db/schema.rb:187`), keyed by collection name to current key version
-(`app/models/extension_install.rb:61-67`). Pages and calendar events use the
-reserved install id `aquamarine` (`app/models/concerns/sealed.rb:13`,
-`app/models/extension_install.rb:92-110`).
+(baseline), keyed by collection name to current key version
+(`src/routes/sealed.rs`, `current_version`). Pages and calendar events use the
+reserved install id `aquamarine` (`src/routes/sealed.rs`, `CORE`;
+`src/routes/extension_encryptions.rs`, `PAGES` and `EVENTS`).
 
 A sealed row keeps its sealed columns blank and stores the fields as JSON in
 `ciphertext`, bound to the row by `record|account|extension|collection|id|key_version`
-(`app/models/concerns/sealed.rb:1-9`, `:66-68`, `app/models/collection_crypto.rb:63-65`).
+(`crates/aquamarine-core/src/messages.rs`, `record_aad`; `src/routes/sealed.rs`,
+`seal` and `open`).
 
 | Model | Field | Server sees | Notes |
 | --- | --- | --- | --- |
-| Page | `title`, `body` | sealed | `seals :pages, :title, :body` (`app/models/page.rb:7`). Rows sealed before titles joined keep a plaintext `title` until the collection moves to a new key (`app/models/concerns/sealed.rb:93-94`, `app/controllers/api/v1/serializer.rb:69-72`, `db/migrate/20261111210000_queue_rekey_for_plain_page_titles.rb:1-5`). |
-| Page | `link_titles`, `aliases` | cleared when sealed | Set to `[]` on sealing (`app/models/page.rb:166-170`). Links for a sealed page are rebuilt as empty on the server (`app/models/page.rb:204-208`); devices resolve links themselves. |
-| Page | `record_refs` | cleared when sealed | `app/models/page.rb:67-69`. |
-| Page | `category`, `note_date`, tags | plaintext | The device parses them from the body and sends them next to the ciphertext (`clients/app/src/sealing.ts:166-175`, `app/models/page.rb:172-179`). Tag names are plaintext rows in `tags` and `taggings` (`db/schema.rb:580-599`). |
-| Page | `kind`, `parent_id`, `position`, `icon`, `template`, `favorite`, `archived_at`, `created_at`, `updated_at` | plaintext | `db/schema.rb:335-359`. Folder structure and activity times are visible. |
-| Page | `ciphertext` length | visible | Ciphertext size tracks plaintext size (`docs/research/key-wrapped-tokens.md:154`). |
-| PageLink | `source_page_id`, `target_page_id` | plaintext | Rows exist for plain pages only (`app/models/page.rb:204-208`); rows made before a page was sealed are removed on its next save (same lines). Not checked against a database. |
-| CalendarEvent | `title`, `location`, `meeting_url`, `description`, `record_refs` | sealed | `app/models/calendar_event.rb:8-10`. `record_refs` is sealed as a comma-joined string. |
-| CalendarEvent | `starts_at`, `ends_at`, `all_day`, `recurrence`, `task_id`, `source`, `extension_id`, `record_id` | plaintext | `db/schema.rb:87-109`. |
-| CalendarEvent | all fields when `source != "aquamarine"` | plaintext | Events from Google are never sealed (`app/models/calendar_event.rb:62-68`). |
-| ExtensionRecord (encrypted collection) | whole record | sealed | `data` is nil, `ciphertext` holds the record (`app/models/extension_record.rb:1-8`, `:75-84`). |
-| ExtensionRecord | `id`, `extension_id`, `collection`, `created_at`, `updated_at`, `key_version` | plaintext | `db/schema.rb:192-202`. |
-| ExtensionRecord (any collection) | tags | plaintext | Workspace tags, as for pages: rows in `tags` and `taggings` with `taggable_type` `ExtensionRecord`, sent next to the ciphertext in sealed collections, so the server can count, rename and filter by them (`crates/aquamarine-server/src/routes/extension_records.rs`, `retag`). |
-| ExtensionFile | `ciphertext` | sealed in transit | The device encrypts the file under a per-file key and stores that key inside the extension record. The file is as private as its record: unreadable to the server only when the record's collection is sealed (`app/models/extension_file.rb:1-5`, `:28-30`). |
-| CollectionKey | `wrapped_key`, `ephemeral_public_key` | sealed to the holder | The server cannot open it (`app/models/collection_key.rb:1-6`). `extension_id`, `collection`, `key_version`, holder and signer ids are plaintext (`db/schema.rb:129-143`). |
+| Page | `title`, `body` | sealed | `PAGES.fields` in `src/routes/extension_encryptions.rs`. A page sealed before titles were sealed keeps its plaintext `title` until the collection moves to a new key; `src/routes/pages.rs` (`serialize_all`) still answers that title. |
+| Page | `link_titles`, `aliases` | cleared when sealed | Set to empty on sealing (`src/routes/pages.rs`, `assign_sealed` and the `sealing` branch of the save). `refresh_links` builds no links for a sealed page, so devices resolve links themselves. |
+| Page | `record_refs` | cleared when sealed | `src/routes/pages.rs`, save (`record_refs` is empty when `sealed()` or `sealing`). |
+| Page | `category`, `note_date`, tags | plaintext | The device parses them from the body and sends them next to the ciphertext (`clients/app/src/sealing.ts`, `page`; `src/routes/pages.rs`, `assign_sealed`). Tag names are plaintext rows in `tags` and `taggings` (baseline). |
+| Page | `kind`, `parent_id`, `position`, `icon`, `template`, `favorite`, `archived_at`, `created_at`, `updated_at` | plaintext | `pages` in baseline. Folder structure and activity times are visible. |
+| Page | `ciphertext` length | visible | Ciphertext size tracks plaintext size (`docs/research/key-wrapped-tokens.md`, not traced in code). |
+| PageLink | `source_page_id`, `target_page_id` | plaintext | Rows exist for plain pages only: `refresh_links` in `src/routes/pages.rs` deletes a sealed page's rows on its next save. Not checked against a database. |
+| CalendarEvent | `title`, `location`, `meeting_url`, `description`, `record_refs` | sealed | `SEALED_FIELDS` in `src/routes/calendar.rs`. `description` was added by migration `20261118230000`. `record_refs` is sealed as a comma-joined string. |
+| CalendarEvent | `starts_at`, `ends_at`, `all_day`, `timezone`, `recurrence`, `task_id`, `source`, `extension_id`, `record_id` | plaintext | `calendar_events` in baseline. `timezone` is the event's IANA zone name (migration `20261118120000`); it is not in `SEALED_FIELDS`, so the server sees which zone an event is in. |
+| CalendarEvent | all fields when `source != "aquamarine"` | plaintext | Events from Google are never sealed (`src/routes/calendar.rs`, `sealable`). |
+| ExtensionRecord (encrypted collection) | whole record | sealed | `data` is null and `ciphertext` holds the record (`src/routes/extension_records.rs`). |
+| ExtensionRecord | `id`, `extension_id`, `collection`, `created_at`, `updated_at`, `key_version` | plaintext | `extension_records` in baseline. |
+| ExtensionRecord (any collection) | tags | plaintext | Workspace tags, as for pages: rows in `tags` and `taggings` with `taggable_type` `ExtensionRecord`, sent next to the ciphertext in sealed collections, so the server can count, rename and filter by them (`src/routes/extension_records.rs`, `retag`). |
+| ExtensionFile | `ciphertext` | sealed in transit | The device encrypts the file under a per-file key and stores that key inside the extension record. The file is as private as its record: unreadable to the server only when the record's collection is sealed (`src/routes/extension_files.rs`, module comment). |
+| CollectionKey | `wrapped_key`, `ephemeral_public_key` | sealed to the holder | The server cannot open it. `extension_id`, `collection`, `key_version`, holder and signer ids are plaintext (`collection_keys` in baseline). |
+| SuggestionDecision | `data` (`{key, text}`: an id of the suggestion and up to 500 characters of the sentence or words it was about) | plaintext while pages are plain; sealed while pages are sealed | `src/routes/suggestion_decisions.rs` (`payload` refuses plain `data` once the pages collection is sealed); the device seals with the pages key (`clients/app/src/api.ts`, `createSuggestionDecision`). Table made by migration `20261116170000`; `check` kind added by `20261117070000`. |
+| SuggestionDecision | `kind`, `decision`, `page_id`, `user_id`, `created_at`, `updated_at`, `key_version` | plaintext | Which kind of suggestion (`link`, `task`, `event`, `note`, `person`, `check`) the person accepted, dismissed or undid on which note, and when, stays visible when `data` is sealed. Per-kind counts are computed from these columns (`GET /suggestion_decisions/counts`). The client writes them through `clients/app/src/suggest_decisions.ts` (`recordDecision`) and decides what to show with `clients/app/src/suggest_policy.ts`. |
+| PageAiComment | `data` (`{quote, question, answer, run_id, failed}`) | plaintext while pages are plain; sealed while pages are sealed | `src/routes/page_ai_comments.rs`; sealed by the device with the pages key (`clients/app/src/api.ts`, `saveAiComment`; `clients/app/src/note_comments.ts`). Table made by migration `20261116190000`. The run that produced the answer is separate (see section 5). |
+| PageAiComment | `page_id`, `user_id`, `created_at`, `updated_at`, `key_version` | plaintext | Which note a person asked about, and when. |
+
+SuggestionDecision and PageAiComment rows move to a new pages key together
+with the pages (`src/routes/extension_encryptions.rs`, `ATTACHED` and
+`core_attached`).
 
 ### 1.2 Plaintext or server-keyed models
 
@@ -55,120 +69,137 @@ None of these are sealed. The server reads them.
 
 | Model | Field | Server sees | Notes |
 | --- | --- | --- | --- |
-| Task | `title`, `notes`, `location`, `category`, `record_refs`, dates, status, priority | plaintext | `db/schema.rb:601-630`. Not a sealed model (`app/models/page.rb:5-7` and `app/models/calendar_event.rb:6-10` are the only `include Sealed`). |
-| Project | `name`, `keyword`, `color` | plaintext | `db/schema.rb:385-397`. |
-| Routine, RoutineStep | `name`, `icon`, `days`, times | plaintext | `db/schema.rb:506-536`. |
-| RoutineRun, StepRun, FocusSession | times, outcomes | plaintext | `db/schema.rb:204-216`, `:476-503`. |
-| Capture | `text` | plaintext | `db/schema.rb:111-118`. |
-| Notification | `title`, `body`, `path` | plaintext | `db/schema.rb:312-322`. |
-| Tag | `name` | plaintext | `db/schema.rb:592-599`. |
-| ExtensionRecord (plain collection) | `data` | server-keyed | `encrypts :data` (`app/models/extension_record.rb:22`). The server decrypts on every read and filters in Ruby. |
-| ExtensionInstall | `declaration`, `name`, `version` | plaintext | Manifest collections, schemas and tools (`db/schema.rb:179-190`). |
-| Account | `name`, `preferences` (JSON, includes theme and custom CSS) | plaintext | `db/schema.rb:18-27`. |
-| Account | `ai_api_key` | server-keyed | `app/models/account/preferences.rb:88`. |
-| User | `name`, `timezone`, `ai_enabled` | plaintext | `db/schema.rb:632-640`. |
-| User | `ai_instructions` | plaintext | Sent to the model provider with every AI request, with the first 2,000 characters of the note titled "memory" (`crates/aquamarine-server/src/routes/ai/agent.rs`). |
-| Identity | `email_address`, `github_id`, `github_login` | plaintext | `db/schema.rb:218-226`. |
-| Session | `token` | SHA-256 (hex) of the token | Device and browser bearer token. The server looks a session up by the digest of the presented token (`crates/aquamarine-server/src/auth.rs:575`, `:583`; `crates/aquamarine-server/migrations/20261117150000_digest_session_tokens.sql`). |
-| Session | `user_agent`, `ip_address`, `last_used_ip`, `last_used_at` | plaintext | `app/models/session.rb:73-77`, `:155-158`. |
-| Session (key token) | `secret_digest` | SHA-256 of the token secret | `app/models/session.rb:58`. |
-| Session (key token) | `encrypted_private_key` | encrypted under a key from the token secret | `app/models/key_ring.rb:31-37`. |
-| Passkey | `public_key`, `external_id`, `name` | plaintext | `db/schema.rb:361-371`. |
-| Webhook | `url`, `events` | plaintext | `app/models/webhook.rb:8`, `db/schema.rb:652-662`. |
-| Webhook | `secret` | server-keyed | Stored encrypted; the server decrypts it to sign each delivery. |
-| Emailed sign-in code | the code | server-keyed | Stored encrypted until it is used or expires. |
-| Connection (Google, Slack, Todoist) | `access_token`, `refresh_token`, `secondary_token` | server-keyed | `app/models/connection.rb:7`. |
-| AiProvider, WebSearchProvider | `api_key` | server-keyed | `app/models/ai_provider.rb:11`, `app/models/web_search_provider.rb:24`. |
-| User | `decision_api_key` | server-keyed | The user's decision model key (TypeSafe, a gateway or a Cloudflare API token). |
-| User | `decision_format`, `decision_base_url`, `decision_model` | plaintext | Once a key or base URL is saved, note suggestions send paragraph text and candidate titles to whatever endpoint the user set, which may be any public https host. For a sealed workspace only paragraph text goes, and only after the "Check with AI" opt-in that names this host; the device asks again when a host is added (`crates/aquamarine-server/src/routes/ai/decision.rs`, `clients/app/src/suggest_setting.ts`). |
-| RemoteMcpServer | `header_value`, OAuth client secret, client information, tokens, pending state | server-keyed | `app/models/remote_mcp_server.rb:14`. |
-| AiRun | `prompt`, `context`, `transcript`, `reply` | plaintext | `db/schema.rb:67-81`. Cleared for tools of a collection when it first becomes sealed (`app/models/extension_install.rb:69-85`). |
-| AiAction | `arguments`, `summary`, `result`, `undo` | plaintext | `db/schema.rb:29-47`. Same redaction on sealing. A calendar event the app seals on accept drops its text afterwards (`app/models/ai_action.rb:28-33`). |
-| (none stored) | Personal daily update request | plaintext in transit | With daily updates on in the Personal extension, the desktop app sends up to 40 notes changed since the last run, decrypted on the device, plus an index of Personal's pages and relationships, the text of the up to 8 of each the model picks from it, the briefing and People names to `POST /ai/personal_summary`. The server passes them to the user's AI provider and writes no row, cache entry or log line with their text. The app seals the answer when the collection is encrypted (`crates/aquamarine-server/src/routes/ai/personal_summary.rs`, `clients/app/src/extensions/host.ts` `dailySummary`). |
-| Change | `record_type`, `record_id`, `action`, time | plaintext | Change feed carries no record body (`app/models/change.rb:1-14`, `db/schema.rb:120-127`). |
+| Task | `title`, `notes`, `location`, `category`, `record_refs`, dates, status, priority, `repeat_from_completion`, `repeat_day` | plaintext | `tasks` in baseline; migrations `20261203120000` and `20261204120000`. Not a sealed model: only pages and calendar events are core sealed collections (`CORE` in `src/routes/sealed.rs`). |
+| Task | `source_anchor` | plaintext | The `HH:MM` (or `HH:MM:SS`) stamp of the journal entry a task came from, next to `page_id`, so the server sees which daily note and entry time a task came from (migration `20261127100000`; `src/routes/tasks.rs`, `valid_anchor`, written by `src/routes/captures.rs` and the AI `tasks_create` tool). |
+| Task | `created_by` | plaintext | The name of the scoped API token or MCP client that created the task (`"API client"` or `"MCP client"` when the token has no name). Null for tasks made by the person in the app and by the in-app assistant (migration `20261127110000`; `src/routes/tasks.rs`, `agent_name` call in the create route; `src/routes/ai/workspace.rs`, `tasks_create`). |
+| Project | `name`, `keyword`, `color` | plaintext | `projects` in baseline. |
+| Routine, RoutineStep | `name`, `icon`, `days`, times | plaintext | `routines` and `routine_steps` in baseline; migration `20261203100000` dropped `halfway_cue` and `sound`. |
+| RoutineRun, StepRun, FocusSession | times, outcomes | plaintext | `routine_runs`, `routine_step_runs`, `focus_sessions` in baseline. |
+| Capture | `text` | plaintext | `captures` in baseline. |
+| Notification | `title`, `body`, `path`, `kind`, `user_id` | plaintext | `user_id` names the member a notification is for; null means every member (migration `20261204100000`; `src/routes/notifications.rs`, `VISIBLE`). |
+| NotificationRead | `notification_id`, `user_id`, `read_at` | plaintext | One row per member who read a notification, so reading is per member (migration `20261204110000`). The clean-up job deletes a notification 30 days after every member it is for has read it, and every notification after 90 days (`src/jobs.rs`, `session_cleanup`). |
+| Tag | `name` | plaintext | `tags` in baseline. |
+| ExtensionRecord (plain collection) | `data` | server-keyed | `at_rest::Key::encrypt` on write, `decrypt` on every read (`src/routes/extension_records.rs`). Filtering happens after decryption in the server. |
+| ExtensionInstall | `declaration`, `name`, `version` | plaintext | Manifest collections, schemas and tools (`extension_installs` in baseline). |
+| Account | `name`, `preferences` (JSON, workspace-wide keys only) | plaintext | `accounts` in baseline. Keys that belong to a member are stored on the membership (next row); `src/preferences.rs` (`MEMBER_KEYS`, `merge`, `split`) decides which side a key goes to. |
+| Membership | `preferences` (JSON) | plaintext | Per-member settings: look (`theme`, `accent`, `font`, `density`, `theme_tokens`, `theme_style`, `themes`), layout and click behaviour (`panels`, `widget_placement`, `start_page`, `task_view`, `task_filter`, `layout`, `today_dashboard`, `sidebar`, `double_click_new_tab`, `double_click_ms`), custom CSS (`custom_css`, `custom_css_in_extensions`), `journal_swept_on` and the report email switches (`daily_report_email`, `weekly_report_email`). Migration `20261203110000`; `MEMBER_KEYS` in `src/preferences.rs`. A page published with custom CSS copies the publishing member's CSS and theme tokens into `publications.look`. |
+| Account | `ai_api_key` | server-keyed | `src/routes/settings_ask.rs`; read by `src/routes/ai/ask.rs`. |
+| User | `name`, `timezone`, `ai_enabled` | plaintext | `users` in baseline. |
+| User | `ai_instructions` | plaintext | Sent to the model provider with every AI request, with the first 2,000 characters of the note titled "memory" (`src/routes/ai/agent.rs`, `MEMORY_LIMIT`). Migration `20261115100000`. |
+| Identity | `email_address`, `github_id`, `github_login` | plaintext | `identities` in baseline. |
+| Session | `token` | SHA-256 (hex) of the token | Device and browser bearer token. The server looks a session up by the digest of the presented token (`src/auth.rs`, `token_digest` and `resume`; migration `20261117150000_digest_session_tokens.sql`, which also digested the existing rows). |
+| Session | `user_agent`, `ip_address`, `last_used_ip`, `last_used_at` | plaintext | `sessions` in baseline; `src/auth.rs`, `mark_used` writes the last two at most every ten minutes. |
+| Session (key token) | `secret_digest` | SHA-256 of the token secret | `src/auth.rs`, `resume_key_token`. |
+| Session (key token) | `encrypted_private_key` | encrypted under a key from the token secret | `crates/aquamarine-core/src/crypto.rs`, `token_key`; `src/key_ring.rs`, `Keys::load`. |
+| Session (web app device) | `browser_session_id` | plaintext | Ties the web app's device session to the browser session that loaded the page, and deletes it with that session (migration `20261117150000`). |
+| PendingSignIn | `code`, `device_name`, `ip_address`, `identity_id` | plaintext | The short-lived record of a GitHub sign-in handoff (`src/routes/sessions.rs`; `pending_sign_ins` in baseline and migrations `20261117150000`, `20261117160000`). The clean-up job deletes it a day after it expires (`src/jobs.rs`). |
+| Passkey | `public_key`, `external_id`, `name` | plaintext | `passkeys` in baseline. |
+| Webhook | `url`, `events` | plaintext | `webhooks` in baseline; `EVENTS` in `src/webhooks.rs`. |
+| Webhook | `secret` | server-keyed | `src/routes/settings_webhooks.rs` encrypts it; `src/webhooks.rs` decrypts it to sign each delivery. |
+| Emailed sign-in code | `magic_links.code` | server-keyed | Encrypted when made (`src/routes/sessions.rs`) and decrypted by the mail job (`src/mailer.rs`). The clean-up job deletes it a day after it expires (`src/jobs.rs`). |
+| Connection (Google, Slack, Todoist) | `access_token`, `refresh_token`, `secondary_token` | server-keyed | `src/routes/integrations/oauth.rs`; `src/routes/connections.rs`, `decrypt`. |
+| AiProvider, WebSearchProvider | `api_key` | server-keyed | `src/routes/ai/providers.rs`, `src/routes/ai/web_search.rs`. |
+| User | `decision_api_key` | server-keyed | The user's decision model key (TypeSafe, a gateway or a Cloudflare API token); `src/routes/ai/decision.rs`. Migrations `20261115130000` and `20261115140000`. |
+| User | `decision_format`, `decision_base_url`, `decision_model` | plaintext | Once a key or base URL is saved, note suggestions send paragraph text and candidate titles to whatever endpoint the user set, which may be any public https host. For a sealed workspace only paragraph text goes, and only after the "Check with AI" opt-in that names this host; the device asks again when a host is added (`src/routes/ai/decision.rs`; `clients/app/src/suggest_setting.ts`, `aiSuggestionsOn` and `hostsAgreed`). |
+| RemoteMcpServer | `header_value`, `oauth_client_secret`, `oauth_client_information`, `oauth_tokens`, `oauth_pending` | server-keyed | `src/routes/ai/servers.rs`, `src/routes/ai/oauth.rs`. |
+| AiRun | `prompt`, `context`, `transcript`, `reply`, `blocks` | plaintext | `ai_runs` in baseline; migration `20261116153000`. `prompt` and `context.selection` are cleared for finished capture and "Ask about this" runs while pages are sealed, and for every finished run when pages become sealed; the transcript stays (see section 5). Runs that used a collection's tools are redacted when it first becomes sealed (`src/routes/extension_encryptions.rs`, `redact_ai_history`). |
+| AiAction | `arguments`, `summary`, `result`, `undo` | plaintext | `ai_actions` in baseline. Same redaction on sealing. A calendar event the app seals on accept drops its text afterwards (`src/routes/ai/actions.rs`, `forget_sealed_text`). |
+| AiAction | `page_updated_at` | plaintext | The note's `updated_at` when a proposed edit of it was made or last shown again. Accepting the edit after the note changed shows it again instead of applying it. It holds a time only; the note's id is in `arguments`. Migration `20261204200000`; `src/routes/ai/actions.rs`, `changed_since`. |
+| (none stored) | Personal daily update request | plaintext in transit | With daily updates on in the Personal extension, the desktop app sends up to 40 notes changed since the last run, decrypted on the device, plus an index of Personal's pages and relationships, the text of the up to 8 of each the model picks from it, the briefing and People names to `POST /ai/personal_summary`. The server passes them to the user's AI provider and writes no row, cache entry or log line with their text. A scoped token cannot call it (`PersonalSummaryController` refuses both verbs). The app seals the answer when the collection is encrypted (`src/routes/ai/personal_summary.rs`; `clients/app/src/extensions/host.ts`, `dailySummary`; `clients/app/src/api.ts`). |
+| Change | `record_type`, `record_id`, `action`, time | plaintext | The change feed carries no record body (`changes` in baseline; `src/changes.rs`). |
 
 ### 1.3 Published
 
 | Model | Field | Server sees | Notes |
 | --- | --- | --- | --- |
-| Publication | `title`, `body` | published, plaintext | Copied from the page with Obsidian and HTML comments removed (`app/models/publication.rb:262-270`). Not encrypted at rest (`db/schema.rb:399-426`). A sealed page publishes only with the title and body the device decrypted and sends (`app/controllers/api/v1/publications_controller.rb:43-57`, `app/models/publication.rb:114-119`). |
-| Publication | `link_targets`, `linked_page_ids` | plaintext | Resolved on the device for sealed pages, by link text to page id (`app/controllers/api/v1/publications_controller.rb:43-60`). |
-| Publication | `author_name`, `slug`, `display`, `look`, `expires_at`, `published_at`, `edited_at` | plaintext | `db/schema.rb:399-426`. |
-| Publication | `password_digest` | bcrypt digest | `has_secure_password` (`app/models/publication.rb:68`). A password gates the page view only. The body stays plaintext in the row (see 5). |
-| PublishedSlug, PublishingDomain | `slug`, `host` | plaintext | Slugs are held 30 days after takedown (`app/models/publication.rb:8`). |
+| Publication | `title`, `body` | published, plaintext | Copied from the page with Obsidian (`%%`) and HTML comments removed (`src/routes/records.rs`, `strip_comments`; `src/routes/pages/publications.rs`, `take_snapshot`). Not encrypted at rest (`publications` in baseline). A sealed page publishes only with the title and body the device decrypted and sends; an MCP client cannot send them, so it cannot publish a sealed page (`src/routes/pages/publications.rs`, `publish`). |
+| Publication | `link_targets`, `linked_page_ids` | plaintext | Resolved on the device for sealed pages, by link text to page id (`src/routes/pages/publications.rs`, `take_snapshot`). |
+| Publication | `author_name`, `slug`, `display`, `look`, `use_custom_css`, `expires_at`, `published_at`, `edited_at` | plaintext | `publications` in baseline; `use_custom_css` from migration `20261203130000`. `look` includes the publishing member's theme tokens and, with `use_custom_css`, their CSS. |
+| Publication | `password_digest` | bcrypt digest | `bcrypt::hash` at the default cost (`src/routes/pages/publications.rs`). A password gates the page view only. The body stays plaintext in the row (see 5). |
+| PublishedSlug, PublishingDomain | `slug`, `host` | plaintext | Slugs are held 30 days after takedown (`HOLD` in `src/routes/pages/publications.rs`). |
 
-A published page is public by design. Unpublishing removes the snapshot from
-`publications`, and the daily clean-up removes it once the page expires.
-Archiving the note keeps it, so restoring the note puts the page back. Copies
-in backups and the write-ahead log are not covered
-(see 5).
+A published page is public by design. Unpublishing empties the snapshot's
+`title`, `body` and link columns (`take_down` and `clear_snapshot` in
+`src/routes/pages/publications.rs`), and the daily clean-up empties them for
+an expired page that is not archived (`clear_expired`). Archiving the note
+keeps the snapshot, so restoring the note puts the page back. Copies in
+backups and the write-ahead log are not covered (see 5).
 
 ## 2. Keys
 
 | Key | Generated | Stored | Who can unwrap or use it |
 | --- | --- | --- | --- |
-| Collection key | 32 random bytes on a device, one per account, extension, collection and key version (`clients/app/src-tauri/src/keys/crypto.rs:39-44`, `docs/research/key-wrapped-tokens.md:15`; that `crypto::random` is the call that makes collection keys was not traced) | Server: only wrapped copies in `collection_keys`, one per holder (`app/models/collection_key.rb:1-6`, `db/schema.rb:129-147`). Desktop: memory only, opened from grants on each load (`clients/app/src-tauri/src/keys/mod.rs:54`). Browser: in-memory map (`clients/app/src/account_keys.ts:211-216`). | Holders: a person's account key, or a key token. Wrapped with ECDH P-256, HKDF-SHA256, AES-256-GCM (`app/models/collection_crypto.rb:1-13`). A grant to an account key carries the granter's signature (`app/models/collection_key.rb:18`, `:39-41`). |
-| Account key (the server calls it identity key) | On a desktop, three P-256 pairs: encryption, signing, recovery (`app/models/identity_key.rb:1-7`, `docs/research/account-keys.md:20-26`) | Server: public halves and signatures in `identity_keys` (`db/schema.rb:251-265`); private halves wrapped to each approved device and to the recovery key in `identity_key_grants` (`app/models/identity_key_grant.rb:1-5`). Device: opened in Rust and kept in memory, not stored locally (`docs/research/account-keys.md:72`). | An approved device with its device key. A desktop gets both halves; a browser gets only the decrypting half (`docs/research/account-keys.md:29`, `app/models/identity_key.rb:154-157`). Anyone holding the recovery code. |
-| Device key | P-256 pair on the device (`clients/app/src-tauri/src/device_key.rs:57-69`) | Desktop: OS keychain under the app identifier `app.aquamarine.desktop`, entry name `collection_device_key`, with a `_dev` suffix in debug builds (`clients/app/src-tauri/src/keys/store.rs:56-59`, `:136-143`, `clients/app/src-tauri/src/device_key.rs:24`, `clients/app/src-tauri/tauri.conf.json:5`). A file only the user can read, only on a system with no keychain service, after a dialog (`clients/app/src-tauri/src/keys/store.rs:1-4`, `:61-69`). Browser: non-extractable CryptoKey in IndexedDB (`clients/app/src/device_key.ts:1-5`, `:75-80`). Public half in `sessions.public_key`, which cannot change once set (`app/models/session.rb:150-153`). | The device only. Code running as the same user can use it while it runs. |
-| Account key pin | Set when the key is made, approved or recovered | Keychain entry `identity_pin_<identity id>` (`clients/app/src-tauri/src/keys/mod.rs:133-135`) | The device. Every later trust decision derives from it (`docs/research/account-keys.md:53`). |
-| Recovery code | 160 bits, on the desktop that makes the first key (`docs/research/account-keys.md:28`) | Never stored. Shown once in a native dialog (`clients/app/src-tauri/src/keys/mod.rs:546`). Server holds `recovery_public_key`, a `recovery_check` and a wrapped recovery grant (`app/models/identity_key.rb:150-152`, `db/schema.rb:257-260`). | The person. Typed into a separate window and held zeroized in Rust (`clients/app/src-tauri/src/keys/mod.rs:73-115`). |
-| Key token secret | 32 random bytes on a desktop at token creation (`app/models/collection_crypto.rb:21`) | Shown once as `aqm_<session id>.<secret>`. Server keeps only SHA-256 of the secret (`app/models/session.rb:4-6`, `:58`). | The client that holds the token, and the server on every request that uses it (see 3.2). |
-| Key token private key | P-256 pair on the desktop at token creation | Server, encrypted under HKDF-SHA256 of the secret (`app/models/collection_crypto.rb:109-112`, `app/models/key_ring.rb:31-37`) | Whoever has the secret. Token lifetime is at most 365 days (`app/models/session.rb:7`, `:135-140`). |
-| Key token certificate | Signed by the account key over `key-token|account|public key` | `sessions.token_certificate` (`app/models/session.rb:143-148`) | Lets devices skip tokens the server added (`docs/research/account-keys.md:36`). |
-| Device or extension bearer token | Server | Server: SHA-256 (hex) in `sessions.token` (`crates/aquamarine-server/src/auth.rs:575`). Client: in the webview's `localStorage` under `token`, and `ext_token:<account>:<id>` for extensions (`clients/app/src/main.tsx:12`, `clients/app/src/store.ts:175-178`, `clients/app/src/extensions/host.ts:10`, `:364`). | Anyone with the string, within the token's scopes. |
-| Browser session cookie | Server | Signed, httponly, lax cookie; session row expires after 30 days (`app/controllers/concerns/authentication.rb:163-171`, `app/models/session.rb:3`, `:69-71`). | The browser. Cookie sessions never carry a key ring (see 3). |
-| Webhook secret | Server | Stored encrypted (server-keyed); HMAC-SHA256 signs each delivery (`app/models/webhook.rb:8`, `:19-21`) | The webhook owner and the server. |
-| Rails encryption keys | Server | Not in the repo; where they come from is unverified | The server. Every server-keyed field in 1.2 depends on them. |
+| Collection key | 32 random bytes on a device, one per account, extension, collection and key version (`clients/app/src-tauri/src/keys/crypto.rs`, `random`; `docs/research/key-wrapped-tokens.md`; that this `random` call is the one that makes collection keys was not traced) | Server: only wrapped copies in `collection_keys`, one per holder (baseline). Desktop: memory only, opened from grants on each load (`clients/app/src-tauri/src/keys/mod.rs`, `collection`). Browser: in-memory map (`clients/app/src/account_keys.ts`, `webBackend`). | Holders: a person's account key, or a key token. Wrapped with ECDH P-256, HKDF-SHA256, AES-256-GCM (`crates/aquamarine-core/src/crypto.rs`, `wrap`). A grant to an account key carries the granter's signature (`collection_keys.signer_id`, `signature` in baseline). |
+| Account key (the server calls it identity key) | On a desktop, three P-256 pairs: encryption, signing, recovery (`docs/research/account-keys.md`) | Server: public halves and signatures in `identity_keys` (baseline); private halves wrapped to each approved device and to the recovery key in `identity_key_grants` (baseline; `src/routes/keys.rs`). Device: opened in Rust and kept in memory, not stored locally (`docs/research/account-keys.md`). | An approved device with its device key. A desktop gets both halves; a browser gets only the decrypting half (`identity_key_grants.wrapped_signing_key` is null for a browser; `src/routes/keys.rs`, `full_grant`). Anyone holding the recovery code. |
+| Device key | P-256 pair on the device (`clients/app/src-tauri/src/device_key.rs`, `device_key_create`) | Desktop: OS keychain under the app identifier `app.aquamarine.desktop`, entry name `collection_device_key`, with a `_dev` suffix in debug builds (`clients/app/src-tauri/src/keys/store.rs`, `account`; `clients/app/src-tauri/src/device_key.rs`, `NAME`; `clients/app/src-tauri/tauri.conf.json`, `identifier`). A file only the user can read, only on a system with no keychain service, after a dialog (`clients/app/src-tauri/src/keys/store.rs`, module comment). Browser: non-extractable CryptoKey in IndexedDB (`clients/app/src/device_key.ts`). Public half in `sessions.public_key`, which cannot change once set (`src/routes/keys.rs`, `device`: a different key answers 409). | The device only. Code running as the same user can use it while it runs. |
+| Account key pin | Set when the key is made, approved or recovered | Keychain entry `identity_pin_<identity id>` (`clients/app/src-tauri/src/keys/mod.rs`, `pin_name`) | The device. Every later trust decision derives from it (`docs/research/account-keys.md`). |
+| Recovery code | 160 bits, on the desktop that makes the first key (`docs/research/account-keys.md`) | Never stored. Shown once in a native dialog (`clients/app/src-tauri/src/keys/mod.rs`, `keys_commit`). Server holds `recovery_public_key`, a `recovery_check` and a wrapped recovery grant, which is the `identity_key_grants` row with no `session_id` (`identity_keys` and `identity_key_grants` in baseline). | The person. Typed into a separate window and held zeroized in Rust (`clients/app/src-tauri/src/keys/mod.rs`, `ask_recovery_code`). |
+| Key token secret | 32 random bytes on a desktop at token creation (`clients/app/src-tauri/src/keys/mod.rs`, `keys_key_token`) | Shown once as `aqm_<session id>.<secret>`. Server keeps only SHA-256 of the secret (`src/auth.rs`, `resume_key_token`; `sessions.secret_digest`). | The client that holds the token, and the server on every request that uses it (see 3.2). |
+| Key token private key | P-256 pair on the desktop at token creation | Server, encrypted under HKDF-SHA256 of the secret (`crates/aquamarine-core/src/crypto.rs`, `token_key`; `src/routes/settings_devices.rs`, `create_key_token`) | Whoever has the secret. Token lifetime is at most 365 days: the server refuses an expiry past 366 days and requires one (`create_key_token`). |
+| Key token certificate | Signed by the account key over `key-token|account|public key` (`crates/aquamarine-core/src/messages.rs`, `key_token`) | `sessions.token_certificate` (baseline) | Lets devices skip tokens the server added (`docs/research/account-keys.md`). |
+| Device or extension bearer token | Server | Server: SHA-256 (hex) in `sessions.token` (`src/auth.rs`, `token_digest`). Client: the desktop app keeps the session token in the system keychain, falling back to the webview's `localStorage` under `token` when the keychain cannot be used; a browser keeps it in `localStorage`. Extension tokens are in `localStorage` as `ext_token:<account>:<id>` (`clients/app/src/store.ts`, `setToken` and `dropSession`; `clients/app/src-tauri/src/session_token.rs`; `clients/app/src/extensions/host.ts`, `TOKEN_KEYS`). | Anyone with the string, within the token's scopes. |
+| Browser session cookie | Server | Signed, HttpOnly, SameSite=Lax cookie `session_token` (the cookie itself lasts about 20 years); the session row expires after 30 days (`src/browser.rs`, `start_session`; `src/auth.rs`, `BROWSER_LIFETIME`). A separate encrypted cookie `_aquamarine_session` holds the Rails-format session data (`src/browser.rs`, `seal_session`). | The browser. Cookie sessions never carry a key ring (see 3). |
+| Webhook secret | Server | Stored encrypted (server-keyed); HMAC-SHA256 signs each delivery (`src/webhooks.rs`, `sign`) | The webhook owner and the server. |
+| Server encryption keys | Deployment | Not in the repo. The server reads `AQUAMARINE_ENCRYPTION_PRIMARY_KEY` and `AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT` and derives an AES-256-GCM key with PBKDF2-HMAC-SHA256 (`src/at_rest.rs`, `Key::from_env`, `Key::derive`). In production an unset or empty variable stops the server from starting; outside production (`AQUAMARINE_ENV` is not `production`) a fixed development key is used (`at_rest::fallback`). `SECRET_KEY_BASE` signs and encrypts cookies and this server's own signed tokens and is required in production the same way (`src/verifier.rs`, `check_secret_key_base`, `signing_key`). | The server. Every server-keyed field in 1.2 depends on the first two. |
 
 Operations on the keys happen only on a desktop with the whole account key:
 making or rotating the account key, turning encryption on, re-keying, passing
 keys on, and making a key token. The server refuses them from other sessions
-(`app/controllers/api/v1/extension_encryptions_controller.rb:56-58`,
-`app/controllers/api/v1/collection_keys_controller.rb:49-52`,
-`app/controllers/api/v1/settings/devices_controller.rb:34-37`).
+(`src/routes/extension_encryptions.rs`, "only a desktop device that holds the
+whole account key can change a collection's encryption";
+`src/routes/keys.rs`, "can pass on keys" and "can countersign";
+`src/routes/settings_devices.rs`, `create_key_token`).
 
 ## 3. Who can make the server decrypt
 
 ### 3.1 The key ring rule
 
-The server opens a sealed row only when `Current.key_ring` holds that
-collection's key (`app/models/concerns/sealed.rb:76-78`, `:88-104`). The key
-ring is set only on a request that authenticates with a key token
-(`app/models/session.rb:52-61`, `app/controllers/concerns/authentication.rb:121`).
+The server opens a sealed row only when `Keys` holds that collection's key
+(`src/key_ring.rs`, `Keys::load`, called through `sealed::keys` in
+`src/routes/sealed.rs`). The key ring is built only on a request that
+authenticates with a key token (`Session::token_secret` in `src/auth.rs`).
 Every other request has no key ring:
 
 | Request | Key ring | Reads sealed rows | Writes sealed fields |
 | --- | --- | --- | --- |
-| Browser cookie, device token, extension token, background job (webhooks, AI run, mail) | none | answers `ciphertext` and `key_version` with sealed fields null (`app/controllers/api/v1/serializer.rb:69-77`) | plain text is refused with `Locked` / 403 (`app/models/concerns/sealed.rb:106-112`); the device sends ciphertext (`app/controllers/api/v1/pages_controller.rb:78-83`) |
-| Key token (`aqm_...`) on the REST API or `/mcp` | the collections the token holds | server decrypts in memory and answers plaintext | server encrypts on save (`app/models/concerns/sealed.rb:125-134`); the request body carries plaintext |
+| Browser cookie, device token, extension token, background job (webhooks, AI run, mail) | none | answers `ciphertext` and `key_version` with sealed fields null (`src/routes/pages.rs`, `serialize_all`; `src/routes/calendar.rs`, `Event::json`, a private method of `Event`) | plain text is refused with `Locked` / 403 (`src/routes/pages.rs`, `locked`); the device sends ciphertext (`src/routes/sealed.rs`, `client_ciphertext`) |
+| Key token (`aqm_...`) on the REST controllers listed in 3.3 | the collections the token holds | server decrypts in memory and answers plaintext | server encrypts on save (`src/routes/sealed.rs`, `seal`); the request body carries plaintext |
+| Key token on `/mcp` | only for extension tools; see below | extension tools answer plaintext for held collections (`src/routes/ai/extension_tools.rs`, `Keys::load`) | extension tools seal what they write |
+
+The `/mcp` notes and events tools do not use the key ring. `notes_get`,
+`notes_list`, `events_list` and `search` read the plain columns, so a sealed
+page or event comes back as ciphertext or blank, and a write to sealed text
+through them is refused as locked (`src/routes/ai/workspace.rs`, `result`
+passes no keys to `save_page` or `records::by_ids`). See open question 17.
 
 A sealed row whose key the token lacks stays locked and does not fail a list
-(`app/models/concerns/sealed.rb:101-103`).
+(`src/key_ring.rs`, `Keys::load`: a grant that does not unwrap counts as not
+held).
 
 ### 3.2 What the server learns from a key token request
 
 | Item | Evidence |
 | --- | --- |
-| The token secret, on every request | `app/models/session.rb:52-61`; `docs/research/account-keys.md:16`, `:138` |
-| Plaintext of every field the token's key opens, for the request | `app/models/concerns/sealed.rb:88-100` |
-| Plaintext of any write made with the token | `app/models/concerns/sealed.rb:125-134` |
+| The token secret, on every request | `src/auth.rs`, `resume_key_token`; `docs/research/account-keys.md` |
+| Plaintext of every field the token's key opens, for the request | `src/key_ring.rs`, `Keys::open`; `src/routes/sealed.rs`, `open` |
+| Plaintext of any write made with the token | `src/routes/sealed.rs`, `seal`; `src/key_ring.rs`, `Keys::seal` |
 
 A modified server can log the secret and read everything the token was
 granted. This is inherent to bearer tokens and is already recorded in
-`docs/research/account-keys.md:138`.
+`docs/research/account-keys.md`.
 
 ### 3.3 Key token limits
 
 | Limit | Evidence |
 | --- | --- |
-| Kind `device`, with a digest, public key and encrypted private key; expiry required, at most 365 days | `app/models/session.rb:127-141` |
-| Scopes only from `read:extensions write:extensions read:notes write:notes read:calendar write:calendar`, with at least one `read:` | `app/models/session.rb:8`, `:129-131` |
-| REST controllers only `extension_records`, `pages`, `calendar_events`; others answer 403. `/mcp` is also reachable | `app/models/session.rb:10`, `app/controllers/api/v1/base_controller.rb:50-53`, `config/routes.rb:17` |
-| The token reaches only collections it holds a key for, plain ones included | `app/controllers/api/v1/extension_records_controller.rb:84-91`, `app/models/mcp_workspace.rb:298-304` |
-| Cannot publish: `publish:notes` is not an allowed key token scope | `app/models/session.rb:8` |
-| Only a desktop with the whole account key can make one, and it must carry a certificate | `app/controllers/api/v1/settings/devices_controller.rb:34-37`, `app/models/session.rb:143-148` |
-| Query string containing `aqm_` is refused; failures are throttled per address | `app/controllers/concerns/authentication.rb:103-108`, `:125-138` |
-| Bound to one workspace | `app/models/session.rb:14`, `:109-118` |
+| Kind `device`, with a digest, public key and encrypted private key; expiry required, at most 365 days | `src/routes/settings_devices.rs`, `create_key_token` |
+| Scopes only from `read:extensions write:extensions read:notes write:notes read:calendar write:calendar`, with at least one `read:` | `KEY_TOKEN_SCOPES` in `src/routes/settings_devices.rs` |
+| REST controllers only `pages`, `calendar_events`, `extension_records`, `extension_files`, `suggestion_decisions` and `ai_comments`; every other controller answers 403. `/mcp` is also reachable | `KEY_TOKENS` constants (`src/routes/pages.rs`, `calendar.rs`, `extension_records.rs`, `extension_files.rs`, `suggestion_decisions.rs`, `page_ai_comments.rs`); `src/auth.rs`, `require_scope` |
+| The token reaches only collections it holds a key for, plain ones included | `src/routes/extension_records.rs`; `src/routes/ai/extension_tools.rs` |
+| Cannot publish: `publish:notes` is not an allowed key token scope | `KEY_TOKEN_SCOPES` in `src/routes/settings_devices.rs` |
+| Only a desktop with the whole account key can make one, and it must carry a certificate that verifies against the account's signing key | `src/routes/settings_devices.rs`, `create_key_token` |
+| Query string containing `aqm_` is refused; 20 failed token checks per address in 10 minutes answer 429 (counted in memory, so a restart clears them) | `src/auth.rs`, `refuse_token_in_query`, `Throttle` |
+| Bound to one workspace | `sessions.account_id` set in `create_key_token` |
 
 ## 4. Tokens and scopes
 
@@ -176,105 +207,153 @@ granted. This is inherent to bearer tokens and is already recorded in
 
 | Kind | How made | Scopes | Carries keys | Evidence |
 | --- | --- | --- | --- | --- |
-| Browser session | Sign in (passkey, magic link, GitHub); cookie | none (full) | no | `app/models/session.rb:1-3`, `app/controllers/concerns/authentication.rb:163-171` |
-| Device token | Sign-in flow, or `POST /settings/devices` | `scopes: nil` means full; a list means only those scopes | no | `app/models/session.rb:85-88`, `app/models/api_scope.rb:1-5` |
-| Extension token | `POST /settings/devices` with `kind: extension`, minted by the app with the manifest's scopes | the manifest's scopes; reaches its own extension's records and files without a scope, and never another extension's | no | `app/controllers/api/v1/settings/devices_controller.rb:16-22`, `app/controllers/concerns/extension_data_access.rb:1-17`, `clients/app/src/extensions/host.ts:355-366` |
-| Key token | Desktop only, see 3.3 | limited set | yes | `app/models/session.rb:4-10` |
+| Browser session | Sign in (passkey, magic link, GitHub); cookie | none (full) | no | `src/browser.rs`, `start_session`; `src/auth.rs`, `BROWSER_LIFETIME` |
+| Device token | Sign-in flow, or `POST /settings/devices` | `scopes: nil` means full; a list means only those scopes | no | `src/auth.rs`, `Session::full`, `allows`; `src/routes/settings_devices.rs`, `create` |
+| MCP OAuth token | The consent page of `/oauth/authorize` | the MCP scopes in 4.3, plus `publish:notes` only when the person ticks it | no | `src/routes/mcp_oauth.rs`, `MCP_SCOPES`, `decide`, `create_token` |
+| Extension token | `POST /settings/devices` with `kind: extension`, minted by the app with the manifest's scopes | the manifest's scopes; reaches its own extension's records and files without a scope, and never another extension's | no | `src/routes/settings_devices.rs`, `inherit`; `src/routes/extension_records.rs`, `require_extension_data_scope`; `clients/app/src/extensions/host.ts` (token minted where `kind: "extension"` is sent) |
+| Key token | Desktop only, see 3.3 | limited set | yes | `src/routes/settings_devices.rs`, `create_key_token` |
 
-A token made by a scoped token can only hold scopes the maker holds, and is
-bound to the maker's workspace (`app/controllers/api/v1/settings/devices_controller.rb:12-15`,
-`:23`). A full token can make any token, including a full one.
+A token made by a scoped token can only hold scopes the maker holds, needs
+`write:settings`, and is bound to the maker's workspace
+(`src/routes/settings_devices.rs`, `create`). A scoped token cannot list or
+sign out devices (`DevicesController` refuses reads). A full token can make
+any token, including a full one.
 
 The extension host passes the app's sealing object to the extension's API
 client, so an extension with notes or calendar scopes reads and writes those
 rows decrypted by the app; the keys do not enter the sandbox
-(`clients/app/src/extensions/host.ts:431-433`).
+(`clients/app/src/extensions/host.ts`, `api.sealing = this.store.api.sealing`).
 
 ### 4.2 Scopes
 
-Defined in `app/models/api_scope.rb:7-24`. Each family has `read:` and `write:`;
-`publish:notes` is separate. A controller with no rule refuses every scoped
-token (`app/models/api_scope.rb:36-41`, `:86-91`).
+The 11 families in `ALL_SCOPES` (`src/auth.rs`) are notes, tasks, projects,
+routines, tags, calendar, focus, notifications, workspace, settings and
+extensions. Each has `read:` and `write:`; `publish:notes` is separate. A
+controller with `Rule::Refused` refuses every scoped token; `Rule::AnyRead`
+accepts any read scope; `Rule::Own` skips the scope check for extension data
+(`src/auth.rs`, `Rule`, `require_scope`).
 
 | Scope | Reaches | Plaintext the server holds for it |
 | --- | --- | --- |
-| `read:notes` | Pages (bodies only through the page endpoint, not the list), tags, links, publication state, search of notes; the Ask endpoint | Plain pages in full; sealed pages as ciphertext (key ring needed to open). `/asks` is gated by `read:notes` and sends page text to a language model (see 5) (`app/models/api_scope.rb:52-55`). |
-| `write:notes` | Create and update pages, import a vault | Plaintext writes are refused on sealed pages without a key ring (`app/models/concerns/sealed.rb:106-112`). `settings/imports` needs it (`app/models/api_scope.rb:70`). |
-| `publish:notes` | Publish and unpublish pages, custom domains | Publishing copies the title and body into `publications` as plaintext. `write:notes` alone cannot publish (`app/models/api_scope.rb:21-22`, `:53-54`). |
-| `read:tasks`, `write:tasks` | Tasks, subtasks, captures, the capture parser | Plaintext (1.2). `parses` needs `read:tasks` even for POST (`app/models/api_scope.rb:48-50`). |
+| `read:notes` | Pages (bodies only through the page endpoint, not the list), tags, links, publication state and publishing domains, suggestion decisions and AI comments of notes; the Ask endpoint | Plain pages in full; sealed pages as ciphertext (key ring needed to open). `POST /ask` is gated by `read:notes` and sends page text to a language model (see 5) (`AsksController` in `src/routes/ai/ask.rs`). |
+| `write:notes` | Create and update pages, import a vault, write suggestion decisions and AI comments | Plaintext writes are refused on sealed pages without a key ring (`src/routes/pages.rs`, `locked`). `settings/imports` needs it (`src/routes/export.rs`). |
+| `publish:notes` | Publish and unpublish pages, custom domains | Publishing copies the title and body into `publications` as plaintext. `write:notes` alone cannot publish (`PublicationsController`, `PublishingDomainsController`). |
+| `read:tasks`, `write:tasks` | Tasks, subtasks, captures, the capture parser | Plaintext (1.2). `POST /parses` needs `read:tasks` (`src/routes/captures.rs`). |
 | `read:projects`, `write:projects` | Projects | Plaintext. |
 | `read:routines`, `write:routines` | Routines, steps, runs | Plaintext. |
 | `read:tags`, `write:tags` | Workspace tags | Plaintext. |
-| `read:calendar`, `write:calendar` | Calendar events and the combined calendar | Sealed title, location, link; plaintext times (1.1). |
+| `read:calendar`, `write:calendar` | Calendar events (`/calendar_events`) | Sealed title, location, link, description; plaintext times and timezone (1.1). The combined `/calendar` needs `read:tasks` and `read:calendar`. |
 | `read:focus`, `write:focus` | Focus sessions | Plaintext. |
-| `read:notifications`, `write:notifications` | Notifications | Plaintext. |
-| `read:workspace` | Workspace name, member names, preferences, today, week report, change feed | Plaintext. Today, calendar and reports need several read scopes at once (`app/models/api_scope.rb:58-63`). |
-| `write:workspace` | Update workspace | Plaintext. |
-| `read:settings` | Preferences, devices (including each token's scopes, last IP and held key versions), passkeys, webhooks, members (including email addresses), connections, extensions list | Plaintext (`app/controllers/api/v1/serializer.rb:50-58`). |
-| `write:settings` | Everything above, plus making and deleting tokens, inviting members, setting webhooks, connections, Ask key | A holder of `write:settings` can mint tokens within its own scopes (`app/controllers/api/v1/settings/devices_controller.rb:12-15`). |
-| `read:extensions`, `write:extensions` | Every extension's records and files | Plain collections as plaintext; sealed ones as ciphertext, unless the request is a key token (`app/controllers/api/v1/extension_records_controller.rb`). |
-| any `read:` scope | Search, change feed (trimmed to the token's families) | `app/models/api_scope.rb:34`, `:46-47`, `:27-32`. |
-| all `read:` scopes | Workspace export | Export returns ciphertext for sealed rows it cannot open (`app/models/api_scope.rb:69`, `app/models/export.rb:26-29`). |
+| `read:notifications`, `write:notifications` | Notifications | Plaintext. A token sees the notifications for the member it signs in as (`src/routes/notifications.rs`, `VISIBLE`). |
+| `read:workspace` | `GET /me`: workspace name, member names, preferences (workspace keys and the signed-in member's own), onboarding state | Plaintext. `/today` needs `read:workspace`, `read:tasks`, `read:calendar` and `read:routines`; `/report` needs `read:workspace`, `read:tasks`, `read:focus` and `read:routines` (`src/routes/views.rs`). |
+| `write:workspace` | `POST /accounts` and `DELETE /accounts/:id` | Both also require an unrestricted session (`require_unrestricted` in `src/routes/accounts.rs`), so a scoped token cannot use them. `PATCH /me` needs `write:settings`. |
+| `read:settings` | Members (including email addresses), webhooks, connections, the Ask settings, extensions list | Plaintext (`src/routes/members.rs`, `src/routes/settings_webhooks.rs`, `src/routes/connections.rs`, `src/routes/settings_ask.rs`, `src/routes/extensions.rs`). Devices and passkeys are not listable by a scoped token. |
+| `write:settings` | Everything above, plus making tokens, inviting members, setting webhooks, connections, the Ask key, onboarding and `PATCH /me` | A holder of `write:settings` can mint tokens within its own scopes (`src/routes/settings_devices.rs`, `create`). |
+| `read:extensions`, `write:extensions` | Every extension's records and files | Plain collections as plaintext; sealed ones as ciphertext, unless the request is a key token (`src/routes/extension_records.rs`, `require_extension_data_scope`). |
+| any `read:` scope | Search, change feed (trimmed to the token's families) | `SearchesController`, `ChangesController` in `src/routes/views.rs`. |
+| all `read:` scopes | Workspace export | Export returns ciphertext for sealed rows it cannot open (`src/routes/export.rs`, `add_sealed`). |
 
-A full token (`scopes` nil) holds every scope above and every
-`settings/*` action (`app/models/session.rb:85-88`, `:102-104`).
+A full token (`scopes` nil) holds every scope above and every `settings/*`
+action (`src/auth.rs`, `Session::full`). Routes marked `Rule::Refused` for
+scoped tokens, such as `ai/runs`, `ai/actions`, `ai/providers`,
+`ai/servers`, `ai/personal_summary`, `identity_keys`, `collection_keys` and
+`extension_encryptions`, need a full session.
 
 ### 4.3 MCP
 
 `/mcp` accepts bearer tokens only, never cookies, and checks scopes before the
-message reaches the tool (`app/controllers/mcp_controller.rb:1-8`, `:21-30`,
-`:56-59`). Tool scopes are listed in `app/models/mcp_workspace.rb:36-69`.
-Extension tools use `read:extensions` or `write:extensions`
-(`app/models/mcp_workspace.rb:98-102`).
+message reaches the tool (`src/routes/ai/endpoint.rs`, `create`, `sign_in`,
+`denial`). A full token skips the scope check. Tool scopes are set in
+`tools()` in `src/routes/ai/workspace.rs`:
+
+| Tools | Scope |
+| --- | --- |
+| `notes_list`, `notes_get`, `notes_publication_get` | `read:notes` |
+| `notes_create`, `notes_update`, `notes_append`, `notes_replace_section`, `notes_archive` | `write:notes` |
+| `notes_publish`, `notes_unpublish` | `publish:notes` |
+| `tasks_list`, `tasks_get` | `read:tasks` |
+| `tasks_create`, `tasks_update`, `tasks_complete`, `tasks_reopen` | `write:tasks` |
+| `routines_list`, `routines_get` | `read:routines` |
+| `routines_start` | `write:routines` |
+| `events_list` | `read:calendar` |
+| `events_create`, `events_update`, `events_delete` | `write:calendar` |
+| `search` | any `read:` scope |
+
+The in-app assistant has more tools (`AI_TOOLS` in the same file: `notes_move`,
+`notes_restore`, `projects_*`, `tags_list`, `tasks_pause`, `tasks_resume`,
+`tasks_unschedule`, `routines_advance`, `routines_defer`, `routines_abandon`);
+MCP clients never see them. The resources `aquamarine://notes`,
+`aquamarine://tasks` and `aquamarine://routines` need `read:notes`,
+`read:tasks` and `read:routines` (`RESOURCES` in
+`src/routes/ai/endpoint.rs`). Extension tools use `read:extensions` or
+`write:extensions` (`src/routes/ai/extension_tools.rs`). Writes go through the
+change list so the person can see and undo them in the app, except in a sealed
+collection, where only the tool and the record's id are kept
+(`src/routes/ai/endpoint.rs`, `call`, `run_unlogged`), and a change that would
+lose sealed text for good needs `confirm: true` (`unconfirmed_loss`).
 
 An OAuth client can also sign in to `/mcp` without a token header
-(`crates/aquamarine-server/src/routes/mcp_oauth.rs`). The person signs in
-with the browser cookie and allows the client on a consent page. The client
-then gets a plain device token bound to the chosen workspace, with the MCP
-read and write scopes and `publish:notes` only when the person ticks it. The
-token carries no collection keys.
-`McpOauth` is the other direction: it signs a token that starts OAuth from
-the app to one of the person's own remote MCP servers
-(`app/models/mcp_oauth.rb:1-21`, `config/routes.rb:38-41`).
+(`src/routes/mcp_oauth.rs`). The person signs in with the browser cookie and
+allows the client on a consent page. The client then gets a plain device token
+bound to the chosen workspace, with `read:notes`, `write:notes`, `read:tasks`,
+`write:tasks`, `read:projects`, `read:routines`, `write:routines`,
+`read:calendar`, `write:calendar`, `read:extensions` and `write:extensions`
+(`MCP_SCOPES`), and `publish:notes` only when the person ticks it. The token
+does not expire, carries no collection keys and is listed in Settings,
+Devices.
+
+Outbound OAuth is separate: it signs the person in to one of their own remote
+MCP servers. `POST /ai/servers/:id/sign_in` answers a signed start link, and
+`/integrations/mcp/start` and `/integrations/mcp/callback` run the flow; the
+server keeps the pending sign-in and tokens encrypted
+(`src/routes/ai/servers.rs`, `sign_in`; `src/routes/ai/oauth.rs`).
 
 ## 5. Paths where plaintext reaches the server or a third party
 
 | Path | What leaves | Evidence |
 | --- | --- | --- |
-| Publishing | Title and body, as plaintext in `publications`; a sealed page's text comes from the device in the publish request | `app/models/publication.rb:262-270`, `app/controllers/api/v1/publications_controller.rb:43-57` |
-| Key token or MCP client | Decrypted text to the MCP client and its model provider; the server holds it in memory for the request | `app/models/concerns/sealed.rb:88-100`, `docs/research/key-wrapped-tokens.md:149` |
-| Ask (`NoteQuery`) | Up to 8 pages, 6000 characters each, to Anthropic with the workspace's own key. Sealed pages are blank because the request has no key ring and key tokens cannot reach `asks`; legacy plaintext titles still go | `app/models/note_query.rb:5-7`, `:43-52`, `app/models/session.rb:10`, `app/controllers/api/v1/serializer.rb:69-72` |
-| In-app AI assistant | The prompt, the selected text and selected records go to the person's model provider, and are stored in `ai_runs`. The `selection` string comes from the device, and may be text decrypted there. Tools of sealed collections are removed from the toolbox for a request with no key ring, except an extension's create tools: the model can propose a new record, and the app seals it on accept. Until it is decided, that proposal's text sits in `ai_actions.arguments`; accepting or skipping it leaves only the record id and a generic summary there. The run's transcript keeps the text the model wrote, as it keeps the rest of the conversation | `app/models/ai/agent.rb:10`, `:27`, `:176-177`, `:186-194`, `app/models/ai/toolbox.rb:58-61`, `:106-110`, `db/schema.rb:67-81`, `crates/aquamarine-server/src/routes/ai/toolbox.rs` `offered`, `crates/aquamarine-server/src/routes/ai/executor.rs` `apply_workspace`, `clients/app/src/extensions/host.ts` `sealProposedRecord` |
-| Capture chat and "Ask about this" in a workspace whose notes are sealed | The message, or the question and its quote, go to the model provider as an assistant run. Capture asks once per provider host first and keeps the message only in the daily note until then; "Ask about this" needs the "Check with AI" opt-in. When the run ends, its `prompt` and `context.selection` are cleared; the transcript and reply stay. Turning on encryption for pages clears `prompt` and `selection` on every finished run in the workspace. The event sheet does not send a sealed event's title to `/parse` | `clients/app/src/capture.ts` `mayRun`, `crates/aquamarine-server/src/routes/ai/agent.rs` `forget_sealed_text`, `crates/aquamarine-server/src/routes/extension_encryptions.rs` `redact_ai_history`, `clients/app/src/screens/calendar.tsx` `parseNow` |
-| Tasks made from sealed note text | Note suggestions, the journal sweep and capture runs make tasks from sentences of a sealed note. Tasks are never sealed, so the title is stored in plain, often with no click when tasks are set to Auto | `clients/app/src/screens/note_suggestions.tsx`, `clients/app/src/sweep.ts`, `clients/app/src/capture.ts` |
-| Remote MCP servers the assistant calls | Tool arguments go to a third-party server; arguments are stored in `ai_actions` | `app/models/ai/toolbox.rb:147`, `db/schema.rb:29-47` |
-| Webhooks | The full serialized record for tasks, pages, routine runs and focus sessions, posted to the webhook URL, in a job with no key ring. A sealed page goes as ciphertext (or a legacy plaintext title); tasks always go as plaintext | `app/models/webhook.rb:6`, `app/models/webhook_dispatcher.rb:6-14`, `app/jobs/deliver_webhook_job.rb:5-12`, `app/controllers/api/v1/serializer.rb:73-77` |
-| Server search | `ILIKE` and full-text over the plain `title` and `body` columns. Sealed pages are blank there and do not match. With a key token, `Page.matching` decrypts and searches in Ruby | `app/models/page.rb:49-62`, `:106-112`, `app/controllers/api/v1/searches_controller.rb:11` |
-| Integrations | Task titles and notes to Google Calendar and Todoist, task titles to Slack, using stored tokens | `app/models/integrations/google_calendar/sync.rb:105-111`, `app/models/integrations/todoist/sync.rb:119`, `app/models/integrations/slack/sync.rb:26` |
-| Email reports | Task titles and project names in daily and weekly mail | `app/views/report_mailer/daily.html.erb:6`, `:11`, `app/views/report_mailer/weekly.text.erb:5` |
-| Request logs | Parameter filter hides `passw`, `email`, `secret`, `token`, `_key`, `crypt` (matches `ciphertext`), `salt`, `certificate`, `otp`, `ssn`, `cvv`, `cvc`, `authorization`, `data`, `arguments` and any value containing `aqm_`. `title`, `body`, `notes`, `name`, `prompt`, `question`, `selection` and `text` are not filtered, so Rails logs them at the default `info` level for plain requests, key token writes and publish requests | `config/initializers/filter_parameter_logging.rb:6-14`, `config/environments/production.rb:39`, `:43`. Output not checked. |
-| Database copies | Dead tuples, write-ahead log and backups from before a collection was sealed still hold plaintext until vacuumed and rotated | `docs/research/key-wrapped-tokens.md:142` |
-| Device copies | While pages or events are sealed and this device holds their key, the client snapshot in `localStorage` keeps their title, body and event text, and the same text in queued writes, sealed with that key. A collection that is not sealed, or one this device has no key for yet, is kept as the server sent it. The snapshot also holds ids, tags, dates and other unsealed fields. The bearer token is in `localStorage` in a browser and in the system keychain in the desktop app (a file in its data folder on a system without one, as for the device key); the link index in `localStorage` holds the refs and labels of encrypted events and extension records unsealed; the workspace folder holds decrypted Markdown | `clients/app/src/api.ts:115`, `clients/app/src/store.ts:1754-1850`, `clients/app/src/link_index.ts`, `clients/app/src-tauri/src/session_token.rs`, `clients/app/src/vault.ts:1-25` |
-| Extension code | An extension with notes or calendar scopes reads decrypted text through the app; the sandbox never gets keys | `clients/app/src/extensions/host.ts:431-433` |
-| Metadata | Ids, sizes, update times, which collections are sealed, which tokens hold which key versions, last-used IPs, and the change feed | `docs/research/key-wrapped-tokens.md:154` |
+| Publishing | Title and body, as plaintext in `publications`; a sealed page's text comes from the device in the publish request | `src/routes/pages/publications.rs`, `publish`, `take_snapshot` |
+| Key token or MCP client | Decrypted text to the MCP client and its model provider; the server holds it in memory for the request. For `/mcp` this covers extension tools only (3.1) | `src/key_ring.rs`, `Keys::open`; `docs/research/key-wrapped-tokens.md` |
+| Ask (`POST /ask`) | Up to 8 pages, 6,000 characters each, to Anthropic with the workspace's own key. The search reads the plain `title` and `body` columns, so sealed pages are blank and never picked, and key tokens cannot reach `asks`. A legacy plaintext title on a sealed page can still match | `src/routes/ai/ask.rs` (`NOTE_LIMIT`, `NOTE_CHARS`, `pick`), `AsksController` |
+| In-app AI assistant | The prompt, the selected text and selected records go to the person's model provider, and are stored in `ai_runs`. The `selection` string comes from the device, and may be text decrypted there. Tools that read or change sealed collections are removed from the toolbox for a request with no key ring, except an extension's create tools: the model can propose a new record, and the app seals it on accept. Until it is decided, that proposal's text sits in `ai_actions.arguments`; accepting or skipping it leaves only the record id and a generic summary there. The run's transcript keeps the text the model wrote, as it keeps the rest of the conversation | `src/routes/ai/toolbox.rs` (`Toolbox::load`, `SEALED_TEXT_TOOLS`, `offered`), `src/routes/ai/executor.rs` (`apply_workspace`), `src/routes/ai/actions.rs` (`forget_sealed_record`, `forget_sealed_text`), `clients/app/src/extensions/host.ts` (`sealProposedRecord`) |
+| Capture chat in a workspace whose notes are sealed | The message is first written to the daily note, which is sealed with the pages. It goes to the model provider as an assistant run only after the person has agreed to that provider's host. The chat asks once per host: "Your notes are encrypted, so the assistant didn't read this. To let it, what you write here is sent without encryption to the server and to <provider> (<host>)", with Allow and Not now. Allow saves the host in `localStorage` (`aquamarine.capture-ai.<account>`) and does not send the message that raised the question. Not now asks again in the next session. Without agreement, or when the provider settings cannot be read or name no host, no AI run starts and the message stays in the daily note; lines written as `- [ ] task` still become tasks, with plain titles. When a capture run ends (finished, failed, cancelled or stopped by a restart), its `prompt` and `context.selection` are cleared. The transcript, which holds the prompt text sent to the model, and the reply stay in plain | `clients/app/src/capture.ts` (`CaptureChat.mayRun`, `handle`, `allowAi`, `declineAi`), `clients/app/src/screens/capture_consent.tsx`, `clients/app/src/suggest_setting.ts` (`captureAiAgreed`, `saveCaptureAiHost`, `notesSealed`), `src/routes/ai/agent.rs` (`forget_sealed_text`), `src/routes/ai/runs.rs` |
+| "Ask about this" in a workspace whose notes are sealed | The question and the quote go to the model provider as an assistant run (`light: true`), with up to 2,000 characters of the note on each side of the quote. It needs the "Check with AI" opt-in that names the host. When the run ends, `prompt` and `context.selection` are cleared; the transcript and reply stay in plain. The answer is kept beside the note in `page_ai_comments`, sealed with the pages key | `clients/app/src/note_comments.ts` (`askAbout`), `clients/app/src/screens/note_suggestions.tsx` (`aiSuggestionsOn` check before `askAbout`), `src/routes/ai/agent.rs` (`light`, `around`, `forget_sealed_text`) |
+| Turning on encryption for pages | Clears `prompt` and `context.selection` on every finished run in the workspace. A run still going clears its own when it ends | `src/routes/extension_encryptions.rs` (`redact_ai_history`) |
+| Event sheet in a workspace whose calendar events are sealed | The title is not sent to `/parse`, so the sentence parser does not fill in times, a location or tags from it, and the typed title is saved as written | `clients/app/src/screens/calendar.tsx` (`parseNow`) |
+| Tasks made from sealed note text | Note suggestions, the journal sweep and capture runs make tasks from sentences of a sealed note. Tasks are never sealed, so the title is stored in plain, often with no click when tasks are set to Auto. This is by decision, not a gap to close: tasks proposed from note sentences keep plain titles | `clients/app/src/screens/note_suggestions.tsx`, `clients/app/src/sweep.ts`, `clients/app/src/capture.ts`; `docs/rewrite/audit-fixes-2026-12-04.md` |
+| Check with AI (note suggestions) | Changed paragraphs and candidate titles go to the provider and the decision model endpoint. For a sealed workspace only after the opt-in that names each host | `src/routes/ai/suggestions.rs`, `src/routes/ai/decision.rs`, `clients/app/src/suggest_setting.ts` |
+| Personal extension summary | Up to 40 decrypted notes and the Personal wiki index, then the text of up to 8 pages and 8 relationships, to the user's AI provider; nothing is stored or logged | `src/routes/ai/personal_summary.rs` |
+| Remote MCP servers the assistant calls | Tool arguments go to a third-party server; arguments are stored in `ai_actions` | `src/routes/ai/toolbox.rs`, `ai_actions` in baseline |
+| Webhooks | The full serialized record for tasks, pages, routine runs and focus sessions, posted to the webhook URL, in a job with no key ring. A sealed page goes as ciphertext (or a legacy plaintext title); tasks always go as plaintext | `src/webhooks.rs` (`EVENTS`, `record_json`), `src/routes/pages.rs` (`webhook_record`) |
+| Server search | `ILIKE` over the plain `title` and `body` columns, in `GET /pages?q=`, `/search` and the MCP `notes_list` and `search` tools. Sealed pages are blank there and do not match, even for a key token | `src/routes/pages.rs`, `src/routes/views.rs` (`search`), `src/routes/ai/workspace.rs` (`matching`) |
+| Integrations | Task titles and notes to Google Calendar and Todoist, task titles to Slack (completions and the daily plan), using stored tokens. Google events are read back as plain calendar events | `src/integrations/google.rs` (`event_attributes`), `src/integrations/todoist.rs`, `src/integrations/slack.rs` |
+| Email reports | Task titles with project names in the daily mail; project names with task counts and minutes in the weekly mail. Each member chooses in their own preferences (`daily_report_email`, `weekly_report_email`) | `src/mailer.rs` (`daily`, `weekly`), `src/reports.rs` (`recipients`) |
+| Request logs | The request log line carries method, path and request id only. No query string, header or body is logged, and a sign-in link's code in the path is replaced with `[FILTERED]`. The prompt, transcript and provider key of an AI run are not logged, and the personal summary route logs no note text. Error logs name jobs and ids, not record text. Unchecked: the log level `AQUAMARINE_LOG` and the reverse proxy in front of the server | `src/lib.rs` (`TraceLayer`, `logged_path`), `src/routes/ai/agent.rs` (module comment), `src/routes/ai/personal_summary.rs` (module comment) |
+| Database copies | Dead tuples, write-ahead log and backups from before a collection was sealed still hold plaintext until vacuumed and rotated | `docs/research/key-wrapped-tokens.md` |
+| Device copies | While pages or events are sealed and this device holds their key, the client snapshot in `localStorage` keeps their title, body and event text sealed with that key, and the outbox of unsent writes (in IndexedDB database `aquamarine_outbox`) is sealed the same way. A collection that is not sealed, or one this device has no key for yet, is kept as the server sent it. The snapshot also holds ids, tags, dates and other unsealed fields. The outbox is kept across sign-out and workspace switch for the same person's next sign-in. The bearer token is in `localStorage` in a browser and in the system keychain in the desktop app (a file in its data folder on a system without one, as for the device key); the link index in `localStorage` holds the refs and labels of encrypted events and extension records unsealed; the workspace folder holds decrypted Markdown | `clients/app/src/store.ts` (`snapshot`, `keepOutbox`, `holdWrites`, `dropSession`), `clients/app/src/outbox_db.ts`, `clients/app/src/link_index.ts`, `clients/app/src-tauri/src/session_token.rs`, `clients/app/src/vault.ts` |
+| Extension code | An extension with notes or calendar scopes reads decrypted text through the app; the sandbox never gets keys | `clients/app/src/extensions/host.ts` (`api.sealing`) |
+| Metadata | Ids, sizes, update times, which collections are sealed, which tokens hold which key versions, last-used IPs, the change feed, and per-kind suggestion decisions and notification reads by member | `docs/research/key-wrapped-tokens.md`; sections 1.1 and 1.2 |
 
 ## 6. Open questions
 
 | # | Question |
 | --- | --- |
-| 1 | `docs/research/key-wrapped-tokens.md:126` and `:163` say page titles stay plain and only the body is sealed. `app/models/page.rb:7` seals `title` too, and a migration queues a re-key for old plain titles. The code is taken as current here; the doc needs updating. |
-| 2 | `docs/research/key-wrapped-tokens.md:60` and `:115` say a key token reaches only the extension records controller. `app/models/session.rb:10` also allows `pages` and `calendar_events`, plus `/mcp`. The code is taken as current. |
-| 3 | `docs/research/key-wrapped-tokens.md:50` and `:159` say turning encryption on is refused in a workspace with more than one member. `app/controllers/api/v1/extension_encryptions_controller.rb:67-69` wraps the key for every member instead. Not confirmed by a test whether a refusal remains elsewhere. |
-| 4 | Where do the Rails Active Record encryption keys come from in production? Nothing in `config/` sets them. The server can read all server-keyed fields either way. |
-| 5 | Parameter filter does not cover `title`, `body`, `notes`, `prompt`, `selection` or `text`. Is that accepted for non-sealed fields, and should a sealed workspace's publish request be filtered? The Rust backend's logger needs a rule. |
-| 6 | Tasks, projects, routines, captures, notifications and tags are never sealed, though pages, events and extension records are; a sealed record's tags are plaintext too. Intended, or planned? The plan's rule "no plaintext in logs" assumes this boundary. |
-| 7 | `pages.record_refs` is cleared on sealing, but `tasks.record_refs` stays plaintext (`db/schema.rb:625`). Intended? |
+| 1 | `docs/research/key-wrapped-tokens.md` (the "A sealed row has blank plain columns" bullet and the "Page titles, tags, links and aliases" risk row) says page titles stay plain and only the body is sealed. `PAGES.fields` in `src/routes/extension_encryptions.rs` seals `title` too. The code is taken as current here; the doc needs updating. |
+| 2 | `docs/research/key-wrapped-tokens.md` (the key token request steps and the "Key tokens only on the JSON API and `/mcp`" row) says a key token reaches only the extension records controller. Six controllers have `KEY_TOKENS = true` (3.3), plus `/mcp`. The code is taken as current. |
+| 3 | `docs/research/key-wrapped-tokens.md` (step 5 of the enable flow and the "Shared workspaces" row) says turning encryption on is refused in a workspace with more than one member. `everyone` in `src/routes/extension_encryptions.rs` wraps the key for every member's account key and refuses only when a member has no account key. The code is taken as current; the doc needs updating. |
+| 4 | Closed. The server-keyed fields use `AQUAMARINE_ENCRYPTION_PRIMARY_KEY` and `AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT` (section 2). Where production gets the values is a deployment choice outside the repo. The server can read all server-keyed fields either way. |
+| 5 | Closed for the Rust server: its request log has no parameters or bodies (section 5, Request logs). Whether the reverse proxy in front of it logs query strings or bodies is not checked. |
+| 6 | Tasks, projects, routines, captures, notifications and tags are never sealed, though pages, events and extension records are; a sealed record's tags are plaintext too. Intended, or planned? The plan's rule "no plaintext in logs" assumes this boundary. Decided for tasks proposed from note sentences on 2026-12-04: they keep plain titles. |
+| 7 | `pages.record_refs` is cleared on sealing, but `tasks.record_refs` stays plaintext (`tasks` in baseline). Intended? |
 | 8 | Webhooks send plaintext task data and the ciphertext of sealed pages. Should the webhook payload for a sealed page omit the ciphertext and legacy title? |
-| 9 | `sessions.token` is stored as plaintext. The Rust backend can keep this or store digests; the sessions lookup would change. |
+| 9 | Closed. `sessions.token` stores the SHA-256 digest of the token (migration `20261117150000_digest_session_tokens.sql`, `src/auth.rs` `token_digest`). |
 | 10 | Publication bodies are plaintext at rest and a password only gates the view. Is at-rest encryption of publications wanted? |
-| 11 | The plan's Phase 5 line "Also port MCP OAuth (`mcp_oauth.rb`)" refers to outbound OAuth to remote MCP servers only. There is no inbound OAuth server. Confirm the plan means that. |
-| 12 | Phase 4 imports the Tauri `localStorage` (extension tokens, installed extensions). The same storage holds the device bearer token and the snapshot (`clients/app/src/store.ts:1754-1850`). Whether the import should carry the bearer token or require sign-in again is undecided. |
-| 13 | `PageLink` rows made before a page was sealed: the code removes them on the page's next save (`app/models/page.rb:204-208`), but a page sealed by a bulk re-key may keep them until then. Not checked against data. |
+| 11 | Closed. Outbound OAuth to remote MCP servers is in `src/routes/ai/oauth.rs`. An inbound OAuth server for `/mcp` exists too: `src/routes/mcp_oauth.rs` (section 4.3). |
+| 12 | Phase 4 imports the Tauri `localStorage` (extension tokens, installed extensions). The same storage holds the browser's bearer token and the snapshot (`clients/app/src/store.ts`, `snapshot`, `dropSession`); the desktop app keeps its session token in the keychain when it can. Whether the import should carry the bearer token or require sign-in again is undecided. |
+| 13 | `PageLink` rows made before a page was sealed: `refresh_links` in `src/routes/pages.rs` removes them on the page's next save, but a page sealed by a bulk re-key may keep them until then. Not checked against data. |
 | 14 | Android storage of the device key is not in this repo yet. It needs a row in section 2 when built. |
-| 15 | The API and the export handle an unreadable sealed row differently: `app/controllers/api/v1/serializer.rb:73-75` returns the sealed fields from their plain columns (null when blank) plus the ciphertext, and `app/models/export.rb:28` adds only the ciphertext to the row it already built. Check which plain columns each one writes for a page sealed after its title was set, and make the core crate's rule the same for both. |
-| 16 | Search differs between REST and MCP: REST skips sealed pages, MCP decrypts them when the key ring holds the key (`app/models/mcp_workspace.rb:243-385`). Decide which one the contract suite asserts. |
+| 15 | The API and the export handle an unreadable sealed row differently: `serialize_all` in `src/routes/pages.rs` answers a blank sealed field as null plus the ciphertext, and `src/routes/export.rs` (`add_sealed`) adds only the ciphertext to the row it already built from the stored columns. Check which plain columns each one writes for a page sealed after its title was set, and make the core crate's rule the same for both. |
+| 16 | Closed for the Rust server. REST search and MCP search both read the plain columns and skip sealed pages (section 5, Server search); nothing decrypts in the server to search. If MCP search of sealed notes with a key token is wanted, see 17. |
+| 17 | The MCP notes and events tools pass no key ring (`src/routes/ai/workspace.rs`), so a key token cannot read or change sealed pages or events through `/mcp`, though it can through the REST controllers and the extension tools. The Rails-era docs and `docs/research/key-wrapped-tokens.md` say a key token opens rows for MCP. Intended, or a gap in the port? |
+| 18 | A finished capture or "Ask about this" run keeps its transcript in plain, and the transcript holds the text sent to the model (`opening` in `src/routes/ai/agent.rs`). Only `prompt` and `context.selection` are cleared. Is that enough while pages are sealed, or should the transcript be dropped as well? The client polls the transcript and replies continue from it, so dropping it changes how a conversation resumes. |
+| 19 | `tasks.source_anchor` and `page_id` tell the server which daily note and entry time a task came from, even when the note is sealed. Accepted with plain task titles, or to be removed? |
