@@ -478,6 +478,10 @@ describe("vault", () => {
     expect(vault.path).toBeNull();
     expect(vault.needsFolder).toBe(true);
     await expect(vault.open("/v/")).rejects.toThrow("belongs to Personal");
+    for (const nested of ["/v/Work", "/"]) await expect(vault.open(nested), nested).rejects.toThrow("inside the folder of Personal, or holds it");
+    expect(vault.path).toBeNull();
+    await vault.open("/v2");
+    expect(vault.path).toBe("/v2");
     store.stop();
   });
 

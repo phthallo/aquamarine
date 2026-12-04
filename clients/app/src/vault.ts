@@ -270,17 +270,27 @@ export class Vault extends EventTarget {
   // Desktop workspaces can't be used until they have a folder.
   get needsFolder() { return this.available && this.store.hasWorkspace && this.store.read(pathKey(this.store.accountId!)) == null; }
 
-  // The workspace whose folder `path` already is, other than this one.
+  // Another workspace on this device whose folder is `path`, holds it or
+  // is inside it: either mirror would read the other's notes as its own.
   ownerOf(path: string) {
-    const clean = path.replace(/\/+$/, "");
-    return this.store.accounts.find((a) => a.id !== this.store.accountId && this.store.read(pathKey(a.id))?.replace(/\/+$/, "") === clean) || null;
+    const trim = (p: string) => p.replace(/[\\/]+$/, "");
+    const within = (inner: string, outer: string) => inner === outer || inner.startsWith(outer + "/") || inner.startsWith(outer + "\\");
+    const chosen = trim(path);
+    for (const a of this.store.accounts) {
+      const saved = a.id === this.store.accountId ? null : this.store.read(pathKey(a.id));
+      if (saved == null) continue;
+      const other = trim(saved);
+      if (within(chosen, other) || within(other, chosen)) return { account: a, same: chosen === other };
+    }
+    return null;
   }
 
   // Makes `path` the current workspace's folder. Notes already in it are
   // kept and become pages.
   async open(path: string) {
     const owner = this.ownerOf(path);
-    if (owner) throw new Error(`That folder belongs to ${owner.name}. Each workspace needs its own folder.`);
+    if (owner?.same) throw new Error(`That folder belongs to ${owner.account.name}. Each workspace needs its own folder.`);
+    if (owner) throw new Error(`That folder is inside the folder of ${owner.account.name}, or holds it. Each workspace needs its own folder.`);
     this.follow();
     const old = this.path;
     await this.fs!.keepFolder?.(path);
