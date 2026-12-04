@@ -30,6 +30,11 @@ pub struct Task {
     /// The name of the agent that made the task, when one did.
     #[serde(default)]
     pub created_by: Option<String>,
+    /// How many of the task's subtasks are done, and how many it has.
+    #[serde(default)]
+    pub subtasks_done: i64,
+    #[serde(default)]
+    pub subtasks_total: i64,
     pub completed_at: Option<String>,
     pub paused_at: Option<String>,
     pub position: i64,

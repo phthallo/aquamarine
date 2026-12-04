@@ -328,6 +328,7 @@ function card(task: Task, ctx: Ctx, { showDay = true, compact = false }: CardOpt
     meta.push(<span class={late ? "late" : ""}>{dayLabel(day, ctx.today)}{task.scheduled_at ? ` ${fmtTime(task.scheduled_at, ctx.timeFormat, ctx.tz)}` : ""}</span>);
   }
   if (task.duration_minutes) meta.push(<span>{minutes(task.duration_minutes)}</span>);
+  if (task.subtasks_total) meta.push(<span title="Subtasks done">{task.subtasks_done ?? 0}/{task.subtasks_total}</span>);
   if (project && !compact) meta.push(<span class={`chip proj ${project.color ? `c-${project.color}` : ""}`.trim()} data-project={project.id}>{project.name}</span>);
   if (!compact) for (const tag of task.tags || []) meta.push(<span class={tagChipClass(ctx.tagColors[tag])} data-tag={tag}>{tag}</span>);
   const source = !compact && ctx.onSource ? journalLabel(task, ctx) : null;

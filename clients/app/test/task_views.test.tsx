@@ -153,6 +153,12 @@ describe("rendering", () => {
     expect([...node.querySelectorAll(".vcard")].map((card) => card.querySelector(".chip.agent")?.textContent ?? null)).toEqual(["Claude Code", null]);
   });
 
+  it("shows how many subtasks are done on a task that has them", () => {
+    const parents = [task({ id: "a", title: "Mow", subtasks_done: 1, subtasks_total: 3 }), task({ id: "b", title: "Rake" })];
+    const node = renderTaskView("kanban", parents, { today });
+    expect([...node.querySelectorAll(".vcard")].map((card) => card.querySelector("[title='Subtasks done']")?.textContent ?? null)).toEqual(["1/3", null]);
+  });
+
   it("adds a task placed where the click was, in every view", () => {
     const added: Partial<Task>[] = [];
     const render = (view: string, extra: ViewOptions = {}) => renderTaskView(view, tasks, { today, projects, onAdd: (p) => added.push(p), ...extra });

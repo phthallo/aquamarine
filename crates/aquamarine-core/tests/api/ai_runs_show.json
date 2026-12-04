@@ -77,7 +77,7 @@
           "status": "inbox",
           "page_id": null,
           "source_anchor": null,
-          "created_by": null,
+          "created_by": null, "subtasks_done": 0, "subtasks_total": 0,
           "repeat_from_completion": false,
           "category": null,
           "location": null,

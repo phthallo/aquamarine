@@ -55,6 +55,7 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
     const out: (string | { tag: string } | { due: string } | { id: string; color?: string | null; name: string })[] = [];
     if (props.showDue && t.due_on) out.push({ due: `due ${fmtDay(t.due_on, store().today?.date)}` });
     if (t.duration_minutes) out.push(fmtMinutes(t.duration_minutes));
+    if (t.subtasks_total) out.push(`${t.subtasks_done ?? 0}/${t.subtasks_total}`);
     const p = project();
     if (p) out.push({ id: p.id, color: p.color, name: p.name });
     for (const tag of t.tags || []) out.push({ tag });
