@@ -32,13 +32,7 @@ pub fn router() -> Router<AppState> {
         .route("/notifications/{id}", patch(update).put(update))
 }
 
-const KINDS: &[&str] = &[
-    "routine_due",
-    "task_due",
-    "sync_error",
-    "daily_report",
-    "weekly_report",
-];
+const KINDS: &[&str] = &["routine_due", "sync_error"];
 
 /// The notifications member `$2` of workspace `$1` sees, with their own
 /// `read_at`.
