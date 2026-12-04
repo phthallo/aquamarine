@@ -13,6 +13,7 @@ import { growSelection, scopes, shrinkSelection } from "./scopes";
 import { fillPill } from "../extensions/icons";
 import type { Pill } from "../links";
 import { isRawLabel, urlLabel } from "../link_label";
+import { namesFile } from "../markdown";
 
 // Commands, keys and input rules of the rich editor. Every command maps to
 // Markdown the serializer can write.
@@ -505,7 +506,8 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
       if (!(event.ctrlKey || event.metaKey)) return false;
       const el = (event.target as HTMLElement).closest<HTMLElement>("[data-wiki], [data-ref], a[href]");
       if (!el) return false;
-      if (el.dataset.wiki != null) options.onOpen({ wiki: el.dataset.wiki });
+      // A file such as ![[photo.png]] is not stored, and is not a note to make.
+      if (el.dataset.wiki != null) { if (el.dataset.embed == null || !namesFile(el.dataset.wiki)) options.onOpen({ wiki: el.dataset.wiki }); }
       else if (el.dataset.ref != null) options.onOpen({ href: `aquamarine:${el.dataset.ref}`, text: el.dataset.label || "" });
       else options.onOpen({ href: el.getAttribute("href") || "", text: el.textContent || "" });
       return true;

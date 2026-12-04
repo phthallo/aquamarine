@@ -1186,6 +1186,7 @@ button.sg-chip:hover { border-color: var(--sg-line); }
 .suggest-kind { display: contents; }
 .suggest-kind select { width: 100%; min-width: 0; }
 .doc .prose mark { background: var(--warn-bg); color: inherit; padding: 0 2px; border-radius: var(--radius-sm); }
+.prose .embed-off { display: block; margin: 0 0 12px; padding: 10px 12px; font-size: 13px; color: var(--ink-3); border: 1px dashed var(--line-strong); border-radius: var(--radius); }
 /* Rich editor: a callout's title line holds a type picker over the icon
    and the title as a text field. */
 .doc .rich .callout-title { margin-bottom: 6px; white-space: normal; }

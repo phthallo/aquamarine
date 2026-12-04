@@ -1,0 +1,85 @@
+[
+  {
+    "name": "highlight and wikilink in code",
+    "source": "`a == b && c == d` and `[[Page]]`\n\n```\nif a == b && c == d { [[Page]] }\n```\n\n==hot== [[Page]]",
+    "has": ["<code>a == b &amp;&amp; c == d</code>", "<code>[[Page]]</code>", "{ [[Page]] }", "<mark>hot</mark>", "class=\"wikilink\" data-wiki=\"Page\">Page</a>"],
+    "lacks": ["<mark> b &amp;&amp; c </mark>"]
+  },
+  {
+    "name": "comments hidden",
+    "source": "Kept %%hidden%% text\n\n%%\nblock\n%%\n\nafter <!-- gone -->",
+    "has": ["Kept", "text", "after"],
+    "lacks": ["hidden", "block", "gone", "%%"]
+  },
+  {
+    "name": "comments in code kept",
+    "source": "`%%shown%%`\n\n```\n%% shown too %%\n```",
+    "has": ["<code>%%shown%%</code>", "%% shown too %%"],
+    "lacks": []
+  },
+  {
+    "name": "footnotes",
+    "source": "One[^1] and two[^note] and one again[^1].\n\n[^1]: First note.\n[^note]: Second *note*.\n",
+    "has": [
+      "<sup class=\"footnote-ref\"><a href=\"#fn-1\" id=\"fnref-1\"",
+      "<a href=\"#fn-note\" id=\"fnref-note\"",
+      "<a href=\"#fn-1\" id=\"fnref-1-2\"",
+      "<section class=\"footnotes\"",
+      "<li id=\"fn-1\">",
+      "First note. <a href=\"#fnref-1\" class=\"footnote-backref\"",
+      "<a href=\"#fnref-1-2\" class=\"footnote-backref\"",
+      "<li id=\"fn-note\">",
+      "Second <em>note</em>."
+    ],
+    "lacks": ["[^1]", "[^note]"]
+  },
+  {
+    "name": "footnote without definition",
+    "source": "Nothing[^gone] here.",
+    "has": ["Nothing[^gone] here."],
+    "lacks": ["footnote"]
+  },
+  {
+    "name": "unused footnote definition",
+    "source": "Text.\n\n[^x]: Never used.",
+    "has": ["Text."],
+    "lacks": ["Never used", "footnotes"]
+  },
+  {
+    "name": "footnote reference in code",
+    "source": "`[^1]` text[^1]\n\n[^1]: Note.",
+    "has": ["<code>[^1]</code>", "<a href=\"#fn-1\" id=\"fnref-1\""],
+    "lacks": ["fnref-1-2"]
+  },
+  {
+    "name": "callouts of any type",
+    "source": "> [!TIP] Upper\n> body\n\n> [!my-type] Custom\n> body\n\n> [!Two Words]\n> body\n\n> [!faq]- Folded\n> body\n\n> [!info|wide] With metadata\n> body",
+    "has": [
+      "<div class=\"callout\" data-callout=\"tip\"><p class=\"callout-title\">Upper</p>",
+      "<div class=\"callout\" data-callout=\"my-type\"><p class=\"callout-title\">Custom</p>",
+      "<div class=\"callout\" data-callout=\"two-words\"><p class=\"callout-title\">Two-words</p>",
+      "<div class=\"callout\" data-callout=\"faq\"><p class=\"callout-title\">Folded</p>",
+      "<div class=\"callout\" data-callout=\"info\"><p class=\"callout-title\">With metadata</p>"
+    ],
+    "lacks": ["<blockquote>", "[!"]
+  },
+  {
+    "name": "callout without body",
+    "source": "> [!note] Only a title",
+    "has": ["<div class=\"callout\" data-callout=\"note\"><p class=\"callout-title\">Only a title</p></div>"],
+    "lacks": []
+  },
+  {
+    "name": "callout in code",
+    "source": "```\n> [!WARNING] Not a callout\n```",
+    "has": ["&gt; [!WARNING] Not a callout"],
+    "lacks": ["class=\"callout\""]
+  },
+  {
+    "name": "file embeds",
+    "published": true,
+    "source": "![[photo.png]] ![[scan.PDF]]",
+    "has": ["<span class=\"embed-off\">Image not available</span>", "<span class=\"embed-off\">File not available</span>"],
+    "lacks": ["data-wiki", "<img"]
+  }
+]

@@ -27,7 +27,9 @@ export function ExtensionWidget(props: WidgetProps) {
   const [error, setError] = createSignal<string | null>(null);
   const parts = () => props.config.kind.split(":");
   let generation = 0;
-  createEffect(on([store, () => props.view().route, () => props.view().pageId, props.size], () => {
+  // A command run from the widget may change what it shows.
+  const [commandsRun, setCommandsRun] = createSignal(0);
+  createEffect(on([store, () => props.view().route, () => props.view().pageId, props.size, commandsRun], () => {
     const host = hostFor(props.store);
     const [, extensionId, kind] = parts();
     const n = ++generation;
@@ -50,7 +52,7 @@ export function ExtensionWidget(props: WidgetProps) {
       connectFrame(frame, {
         note: (id) => { if (PAGE_ID.test(id)) props.nav.go(`page/${id}`); },
         url: (url) => openExtensionUrl(url),
-        command: (name) => { hostFor(props.store)?.runCommand(parts()[1], name).catch((err) => setError(err.message)); },
+        command: (name) => { hostFor(props.store)?.runCommand(parts()[1], name).then(() => setCommandsRun((n) => n + 1), (err) => setError(err.message)); },
         suggest: (kind, text, exclude) => suggestions(props.store, kind, text, exclude),
         height: (px) => { if (card && frame) frame.el.style.height = `${px}px`; }
       });

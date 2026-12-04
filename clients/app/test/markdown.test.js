@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from "vitest";
 import { render, properties, setProperties, outline, withoutFrontmatter, linkTargets, wordCount } from "../src/markdown";
+import parity from "../../../crates/aquamarine-core/tests/markdown/parity_corpus.json";
 
 describe("setProperties", () => {
   it("adds a frontmatter block to a bare body and removes it when every value is empty", () => {
@@ -92,6 +93,18 @@ describe("markdown", () => {
     const source = "---\ntags: [a, b]\n---\nSee [[Trip to Lisbon#Day 1|the trip]] and ![[Packing list]].";
     expect(wordCount(source)).toBe(6);
     expect([...linkTargets(source)]).toEqual(["trip to lisbon", "packing list"]);
+    expect([...linkTargets("`[[In code]]` %%[[Hidden]]%% [[Shown]]")]).toEqual(["shown"]);
+  });
+
+  // Shared with aquamarine-core's tests/markdown.rs, which renders the same
+  // cases for published pages.
+  it("renders the parity fixture as the published renderer does", () => {
+    const normalize = (html) => html.split(/\s+/).filter(Boolean).join(" ").replaceAll(" />", ">").replaceAll("> ", ">").replaceAll(" <", "<").replaceAll('=""', "");
+    for (const c of parity) {
+      const html = normalize(render(c.source));
+      for (const part of c.has) expect(html, c.name).toContain(normalize(part));
+      for (const part of c.lacks) expect(html, c.name).not.toContain(normalize(part));
+    }
   });
 
   it("lists headings outside code fences", () => {

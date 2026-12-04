@@ -11,12 +11,14 @@ import { refreshRichSuggestions, refreshSourceSuggestions, richSuggestions, sour
 import { noteSuggestions, type SuggestSource } from "./note_suggestions";
 import { render, splitFrontmatter } from "../markdown";
 import { parseReference, referenceHref, referenceLabel, referenceMarkdown } from "../references";
-import { referencePicker, type ReferenceSource } from "./reference_picker";
+import { referencePicker, WIKILINK_CLAIM, type ReferenceSource } from "./reference_picker";
 import "prosemirror-view/style/prosemirror.css";
 
 type Open = (link: { wiki?: string; href?: string; text?: string }) => void;
 
 const KEY_LABEL = Object.fromEntries(Object.entries(KEYS).map(([key, format]) => [format, key]));
+// A scheme, "www." or a dotted host: what the Link form treats as an address.
+const looksLikeAddress = (text: string) => /^([a-z][\w+.-]*:|www\.)|^[^\s/]+\.[a-z]{2,}(\/|$)/i.test(text);
 const firstLine = (text: string) => text.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
 const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
 const keyLabel = (key?: string) => key?.replace("Mod", isMac ? "⌘" : "Ctrl").replace("Alt", isMac ? "⌥" : "Alt").replace(/-/g, "+");
@@ -119,6 +121,11 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
 
   const picker = referencePicker(() => props.references ?? null, (from, to, claim, match) => {
     if (!view) return;
+    if (claim === WIKILINK_CLAIM) {
+      view.dispatch(markPulse(view.state.tr.replaceWith(from, to, schema.nodes.wikilink.create({ raw: `[[${match.title}]]` }))).scrollIntoView());
+      view.focus();
+      return;
+    }
     const label = referenceLabel(claim.prefix, match.saved ?? match.title);
     const raw = referenceMarkdown(claim.prefix, match.saved ?? match.title, claim.extensionId, match.id);
     const tr = view.state.tr.replaceWith(from, to, schema.nodes.reference.create({ raw, href: referenceHref(claim.extensionId, match.id), label }));
@@ -154,8 +161,48 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     setTick((n) => n + 1);
   }
 
+  // The Link form offers notes matching what is typed, then the typed text
+  // as an address when it looks like one, chosen first in that case.
+  const [linkTyped, setLinkTyped] = createSignal("");
+  const [linkIndex, setLinkIndex] = createSignal(0);
+  const linkNotes = () => props.references?.notes?.(linkTyped().trim()) ?? [];
+  const linkAddress = () => {
+    const typed = linkTyped().trim();
+    if (!looksLikeAddress(typed)) return null;
+    return /^[a-z][\w+.-]*:/i.test(typed) ? typed : `https://${typed}`;
+  };
+  function typeLink(text: string) {
+    setLinkTyped(text);
+    setLinkIndex(looksLikeAddress(text.trim()) ? linkNotes().length : 0);
+  }
+  const linkRows = () => linkNotes().length + (linkAddress() ? 1 : 0);
+
+  function pickLink(i: number) {
+    const note = linkNotes()[i];
+    const address = linkAddress();
+    if (note) applyNote(note.title);
+    else if (address) applyLink(address);
+    // An empty field removes the link the cursor is in.
+    else if (!linkTyped().trim()) applyLink("");
+  }
+
+  // The selected text, or the link the cursor is in, as a [[link]] to `title`.
+  function applyNote(title: string) {
+    if (!view) return;
+    const { state } = view;
+    const range = state.selection.empty ? markRange(state, schema.marks.link) : null;
+    const from = range?.from ?? state.selection.from;
+    const to = range?.to ?? state.selection.to;
+    const text = state.doc.textBetween(from, to, " ", "").trim();
+    const raw = text && text.toLowerCase() !== title.toLowerCase() && !/[[\]|]/.test(text) ? `[[${title}|${text}]]` : `[[${title}]]`;
+    view.dispatch(markPulse(state.tr.replaceWith(from, to, schema.nodes.wikilink.create({ raw }))));
+    setLinking(null);
+    view.focus();
+  }
+
   function openLink(v: RichView) {
     const range = markRange(v.state, schema.marks.link);
+    typeLink(range?.href ?? "");
     setLinking(range?.href ?? "");
     place(v);
     queueMicrotask(() => { linkInput?.focus(); linkInput?.select(); });
@@ -291,13 +338,22 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
               <Show
                 when={linking() == null}
                 fallback={
-                  <form class="link-form" onSubmit={(e) => { e.preventDefault(); applyLink(linkInput!.value); }}>
+                  <form class="link-form" onSubmit={(e) => { e.preventDefault(); pickLink(linkIndex()); }}>
                     <input
                       ref={linkInput}
-                      type="url"
+                      type="text"
                       value={linking() ?? ""}
-                      placeholder="Paste or type a link"
-                      onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); setLinking(null); view?.focus(); } }}
+                      placeholder="Note or link"
+                      aria-label="Note or link"
+                      role="combobox"
+                      aria-expanded={linkRows() > 0}
+                      onInput={(e) => typeLink(e.currentTarget.value)}
+                      onKeyDown={(e) => {
+                        const n = linkRows();
+                        if (e.key === "Escape") { e.preventDefault(); setLinking(null); view?.focus(); }
+                        else if (e.key === "ArrowDown" && n) { e.preventDefault(); setLinkIndex((linkIndex() + 1) % n); }
+                        else if (e.key === "ArrowUp" && n) { e.preventDefault(); setLinkIndex((linkIndex() - 1 + n) % n); }
+                      }}
                       onBlur={(e) => { if (!menuEl?.contains(e.relatedTarget as globalThis.Node)) setLinking(null); }}
                     />
                     <Show when={linking()}>
@@ -335,6 +391,20 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
               </Show>
               </Show>
             </div>
+            <Show when={linking() != null && linkRows() > 0}>
+              <div class="ref-picker" role="listbox" aria-label="Link to" style={{ top: `${at().top + 40}px`, left: `${at().left}px` }} onMouseDown={(e) => e.preventDefault()}>
+                <For each={linkNotes()}>{(n, i) => (
+                  <div role="option" class="ref-option" aria-selected={i() === linkIndex()} onMouseEnter={() => setLinkIndex(i())} onClick={() => pickLink(i())}>
+                    <span class="ref-title">{n.title}</span>
+                  </div>
+                )}</For>
+                <Show when={linkAddress()}>
+                  <div role="option" class="ref-option" aria-selected={linkIndex() === linkNotes().length} onMouseEnter={() => setLinkIndex(linkNotes().length)} onClick={() => pickLink(linkNotes().length)}>
+                    <span class="ref-title">Link to {linkAddress()}</span>
+                  </div>
+                </Show>
+              </div>
+            </Show>
           </Portal>
         )}
       </Show>
@@ -375,7 +445,7 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
   props.suggestRef?.(suggestions.openAtCaret);
   const picker = referencePicker(() => props.references ?? null, (from, to, claim, match) => {
     if (!view) return;
-    const insert = `${referenceMarkdown(claim.prefix, match.saved ?? match.title, claim.extensionId, match.id)} `;
+    const insert = claim === WIKILINK_CLAIM ? `[[${match.title}]]` : `${referenceMarkdown(claim.prefix, match.saved ?? match.title, claim.extensionId, match.id)} `;
     view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true, userEvent: "input.complete" });
     view.focus();
   });

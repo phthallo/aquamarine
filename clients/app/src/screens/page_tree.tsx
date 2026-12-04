@@ -11,38 +11,12 @@ import { fmtRelative } from "../format";
 import { tagChipClass } from "../views/task_views";
 import { pickIcon } from "./icon_picker";
 import { confirmArchive } from "./takedown";
-import { canLink, renameLinks } from "../wikilink_rename";
+import { renameNote, skippedLinksNote } from "../note_rename";
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger
 } from "~/ui/context-menu";
 
 const OPEN_KEY = "aquamarine.page-tree.open";
-
-// Renames note `page` and rewrites [[Old title]] in the notes whose links
-// went to it. Links by an alias still go to the note and are left alone.
-// Returns how many notes linking the old title were not rewritten: locked
-// or not loadable, or every one when the new title cannot be linked.
-async function renameNote(store: Store, page: Page, title: string) {
-  const old = page.title;
-  const key = old.trim().toLowerCase();
-  const linking = store.linkTarget(old)?.id === page.id
-    ? [...store.pages.values()].filter((p) => isNote(p) && store.linksOf(p).includes(key)).map((p) => p.id)
-    : [];
-  await store.updatePage(page.id, { title });
-  if (!canLink(title)) return linking.length;
-  let skipped = 0;
-  for (const id of linking) {
-    let from = store.pages.get(id);
-    if (from && from.body == null && !from.locked) from = await store.loadPage(id).catch(() => undefined);
-    if (!from || from.locked || from.body == null) {
-      skipped++;
-      continue;
-    }
-    const body = renameLinks(from.body, old, title);
-    if (body != null) await store.updatePage(id, { body });
-  }
-  return skipped;
-}
 
 type TreeNav = Pick<Nav, "page" | "newPage"> & Partial<Pick<Nav, "openTab">>;
 
@@ -120,9 +94,10 @@ export function PageTree(props: TreeProps) {
     const next = title.trim();
     if (!next || next === p.title) return;
     if (!isNote(p)) return void attempt(() => props.store.updatePage(p.id, { title: next }));
+    const old = p.title;
     attempt(async () => {
       const skipped = await renameNote(props.store, p, next);
-      if (skipped) note(`${skipped} ${skipped === 1 ? "note still links" : "notes still link"} to [[${p.title}]]: ${canLink(next) ? "they're locked or couldn't be loaded" : "the new title has ], | or #, which can't be in a link"}.`);
+      if (skipped) note(skippedLinksNote(skipped, old, next));
     });
   }
 

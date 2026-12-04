@@ -134,50 +134,66 @@ fn rendered_html_matches_the_client_except_where_documented() {
         normalize(&render_html(&c.source, &RenderOptions { link: &exists }))
             != normalize(c.client["html"].as_str().unwrap())
     });
-    let expected: [(&str, &str); 30] = [
-        // The client rewrites wikilinks and highlights inside code.
-        ("wikilink in code span", "client links in code"),
-        ("wikilink in fence", "client links in code"),
-        ("fence after paragraph", "client links in code"),
-        ("indented code", "client links in code"),
-        ("highlight in code", "client highlights in code"),
-        // The client reads a wikilink one line at a time; the server spans lines.
-        ("wikilink across lines", "multi-line link"),
-        ("wikilink across paragraphs", "multi-line link"),
-        // The editor's pattern, not the server's, decides the client's title.
-        ("bracket in title", "client pattern"),
-        // The server matches `[[` after a backslash; the backslash stays text.
-        ("escaped brackets", "escaped link"),
-        // The client shows comments; they are always dropped here.
-        ("nested list and quote", "client comments"),
-        ("wikilink running into code", "client comments"),
-        ("inline comments", "client comments"),
-        ("block comment", "client comments"),
-        ("unclosed comment", "client comments"),
-        ("comment in code span", "client comments"),
-        ("comment across fence", "client comments"),
-        ("comments in list and quote", "client comments"),
-        ("escaped percent", "client comments"),
-        ("unclosed HTML comment", "client comments"),
-        ("publishing test comments", "client comments"),
-        ("frontmatter", "client comments"),
-        ("comment in frontmatter", "client comments"),
-        ("nested ordered list", "client comments"),
-        ("unbalanced backticks", "client comments"),
-        ("fence in quote", "client comments"),
-        ("CRLF", "client comments"),
+    let expected: [(&str, &str); 6] = [
+        // The client finds code with @lezer/markdown, which reads a backtick
+        // after an escaped one as opening a code span.
+        ("publishing test comments", "lezer code spans"),
+        // The client shows a file embed as not available, as published pages
+        // do; `exists` here draws every wikilink as a link.
+        ("embeds", "file embeds"),
+        ("publishing test links", "file embeds"),
+        // The client labels a link written as its own address by its host.
+        ("markdown links", "address labels"),
         // The client sanitizes raw HTML and keeps it; here it is text.
         ("HTML block over blank lines", "raw HTML"),
         ("script", "raw HTML"),
-        ("alias with markup", "raw HTML"),
-        // A callout without a title is titled by its kind, its body kept.
-        ("callouts", "untitled callout"),
     ];
     let mut expected: Vec<&str> = expected.iter().map(|(name, _)| *name).collect();
     let mut differ: Vec<&str> = differ.iter().map(String::as_str).collect();
     expected.sort_unstable();
     differ.sort_unstable();
     assert_eq!(differ, expected);
+}
+
+/// `parity_corpus.json` is shared with the client's `markdown.test.js`:
+/// both renderers must write each `has` fragment and none of the `lacks`
+/// fragments. Fragments leave out valueless attributes, which the client's
+/// DOM writes as `=""`.
+#[test]
+fn renders_the_parity_fixture() {
+    let corpus: Vec<Value> =
+        serde_json::from_str(include_str!("markdown/parity_corpus.json")).unwrap();
+    for case in corpus {
+        let source = case["source"].as_str().unwrap();
+        let html = if case["published"].as_bool() == Some(true) {
+            publish::render(&publish::snapshot(source), |_| Target::Missing)
+        } else {
+            render_html(source, &RenderOptions { link: &exists })
+        };
+        let html = normalize(&html);
+        let fragments = |key: &str| -> Vec<String> {
+            case[key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| normalize(v.as_str().unwrap()))
+                .collect()
+        };
+        for part in fragments("has") {
+            assert!(
+                html.contains(&part),
+                "{}: {part} missing from {html}",
+                case["name"]
+            );
+        }
+        for part in fragments("lacks") {
+            assert!(
+                !html.contains(&part),
+                "{}: {part} found in {html}",
+                case["name"]
+            );
+        }
+    }
 }
 
 #[test]

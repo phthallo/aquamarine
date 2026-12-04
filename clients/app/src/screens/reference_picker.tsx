@@ -3,13 +3,21 @@ import { Portal } from "solid-js/web";
 import type { ReferenceEntry, ReferenceMatch } from "../extensions/host";
 import { typedReference } from "../references";
 import { iconElement } from "../extensions/icons";
+import { typedWikilink } from "../editor/note_titles";
 import type { Pill } from "../links";
+
+// What `[[` opens: the notes, to insert a [[wikilink]] to one.
+export const WIKILINK_CLAIM: ReferenceEntry = {
+  prefix: "[[", keyword: null, icon: "file", collection: "pages", title: "title", subtitle: null, view: "", extensionId: "aquamarine", extensionName: "Notes"
+};
 
 // What a note editor needs to offer references: the extensions' claims and
 // a search over one claim's records.
 export interface ReferenceSource {
   claims(): ReferenceEntry[];
   find(claim: ReferenceEntry, query: string): Promise<ReferenceMatch[]>;
+  // Notes whose title matches, for `[[`.
+  notes?(query: string): ReferenceMatch[];
   // The record's current name and icon, or null when it cannot be read.
   label(extensionId: string, recordId: string, saved: string): Promise<Pill | null>;
   // The pill to show from the saved label until `label` answers.
@@ -41,6 +49,7 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
 
   const claims = () => {
     const o = open();
+    if (o?.prefix === WIKILINK_CLAIM.prefix) return [WIKILINK_CLAIM];
     return o ? source()?.claims().filter((c) => c.prefix === o.prefix || (c.keyword && `${c.keyword}:` === o.prefix)) || [] : [];
   };
   const claim = () => (claims().length === 1 ? claims()[0] : chosen());
@@ -55,7 +64,7 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
     if (!c || query == null) { setResults([]); return; }
     setSearching(true);
     timer = setTimeout(async () => {
-      const found = await source()?.find(c, query).catch(() => []) ?? [];
+      const found = c === WIKILINK_CLAIM ? source()?.notes?.(query) ?? [] : await source()?.find(c, query).catch(() => []) ?? [];
       if (current !== request) return;
       setResults(found);
       setIndex(0);
@@ -74,7 +83,8 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
     const all = source()?.claims() || [];
     const prefixes = [...new Set(all.map((c) => c.prefix))];
     const keywords = [...new Set(all.flatMap((c) => (c.keyword ? [c.keyword] : [])))];
-    const found = typed ? typedReference(typed.before, prefixes, keywords) : null;
+    const wiki = typed && source()?.notes ? typedWikilink(typed.before) : null;
+    const found = wiki ? { trigger: WIKILINK_CLAIM.prefix, ...wiki } : typed ? typedReference(typed.before, prefixes, keywords) : null;
     const from = found ? typed!.from(found.length) : null;
     if (!found || from == null || from === dismissedAt) {
       if (from !== dismissedAt) dismissedAt = null;

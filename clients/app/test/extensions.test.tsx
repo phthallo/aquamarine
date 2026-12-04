@@ -129,7 +129,10 @@ describe("manifest", () => {
 
 describe("install, enable, disable, uninstall", () => {
   it("installs the sample word-count extension from the index and runs it", async () => {
-    const { server, store, host } = await workspace();
+    const { server, store, host } = await workspace(undefined, { pages: [
+      { id: "00000000-0000-4000-8000-000000000001", title: "Home", body: "one two three", updated_at: "2026-11-01T10:00:00Z" },
+      { id: "00000000-0000-4000-8000-000000000002", title: "Trip", body: "four five", updated_at: "2026-11-01T09:00:00Z" }
+    ] });
     const entries = await host.index();
     expect(entries.map((e) => e.id)).toEqual(["word-count", "recipes", "people", "personal"]);
     await host.install(entries[0]);
@@ -149,6 +152,9 @@ describe("install, enable, disable, uninstall", () => {
     store.pages.set(page.id, { ...page, body: "one two three" });
     const html = await host.render("word-count", "count", { route: `page/${page.id}`, pageId: page.id });
     expect(html).toContain("<strong>3</strong> words");
+    expect(html).not.toContain("Every note");
+    await host.runCommand("word-count", "total");
+    expect(await host.render("word-count", "count", { route: `page/${page.id}`, pageId: page.id })).toContain("Every note: <strong>5</strong> words");
 
     await host.disable("word-count");
     expect(host.states()[0]).toMatchObject({ enabled: false, running: false });
@@ -258,12 +264,12 @@ describe("install, enable, disable, uninstall", () => {
     const again = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
     await again.load();
     const [update] = again.updates(entries);
-    expect(update).toMatchObject({ id: "word-count", version: "1.0.0" });
+    expect(update).toMatchObject({ id: "word-count", version: "1.0.1" });
 
     await again.install(update);
     await settle();
     expect(again.updates(entries)).toEqual([]);
-    expect(again.states()[0]).toMatchObject({ id: "word-count", enabled: true, running: true, manifest: { version: "1.0.0" } });
+    expect(again.states()[0]).toMatchObject({ id: "word-count", enabled: true, running: true, manifest: { version: "1.0.1" } });
   });
 
   it("holds an update that asks for more scopes until they are allowed", async () => {
@@ -286,6 +292,42 @@ describe("install, enable, disable, uninstall", () => {
     await settle();
     expect(again.missingScopes("people")).toEqual([]);
     expect(again.states().find((s) => s.id === "people")).toMatchObject({ enabled: true, running: true });
+  });
+
+  it("takes a disabled extension's MCP tools away and keeps its records, and gives them back when it is enabled", async () => {
+    const { server, host } = await workspace();
+    await host.install((await host.index()).find((e) => e.id === "people")!);
+    await host.enable("people");
+    const registered = () => server.state.extensions.people as { tools: unknown[]; collections: Record<string, unknown> };
+    expect(registered().tools).not.toEqual([]);
+
+    await host.disable("people");
+    expect(registered().tools).toEqual([]);
+    expect(Object.keys(registered().collections)).not.toEqual([]);
+
+    await host.enable("people");
+    expect(registered().tools).not.toEqual([]);
+  });
+
+  it("keeps the installed version when the server refuses an update's data", async () => {
+    const { server, store, host } = await workspace();
+    const entries = await host.index();
+    const people = entries.find((e) => e.id === "people")!;
+    await host.install(people);
+    await host.enable("people");
+    const saved = JSON.parse(store.read("ext:people")!);
+    store.write("ext:people", JSON.stringify({ ...saved, manifest: { ...saved.manifest, version: "0.9.0" } }));
+    store.write("ext_registered:a1:people", "0.9.0");
+    const again = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    await again.load();
+    const accept = server.fetch;
+    server.fetch = (async (url: string, init: RequestInit = {}) => init.method === "PUT" && url.endsWith("/extensions/people")
+      ? new Response(JSON.stringify({ errors: ["a tool name is taken"] }), { status: 422, headers: { "Content-Type": "application/json" } })
+      : accept(url, init)) as typeof server.fetch;
+
+    await expect(again.install(people)).rejects.toThrow(/refused People/);
+    expect(again.states()[0]).toMatchObject({ id: "people", enabled: true, manifest: { version: "0.9.0" } });
+    expect(JSON.parse(store.read("ext:people")!).manifest.version).toBe("0.9.0");
   });
 
   it("refuses an index entry whose manifest claims another id", async () => {
