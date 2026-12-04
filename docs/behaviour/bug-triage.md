@@ -30,7 +30,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 | 20 | Saving an existing task parses its title again | medium | fix | fixed |
 | 21 | A late completion makes an already overdue occurrence | medium | product call | decided |
 | 22 | Completing a done repeating task makes another occurrence | medium | fix | fixed |
-| 23 | Autoplan ignores work days, the filter and due dates | medium | product call | partly fixed |
+| 23 | Autoplan ignores work days, the filter and due dates | medium | product call | fixed |
 | 24 | Deleting the selected project empties the views | medium | fix | fixed |
 | 25 | Workspace folder deletes, renames and new directories are not carried into the app | medium | fix | fixed |
 | 26 | Weekly email for a Sunday-start week is nearly empty | medium | fix if confirmed | fixed |
@@ -289,7 +289,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 
 ## 23. Autoplan ignores work days, the filter and due dates
 
-- **Status:** partly fixed, checked on main ee49e089. a999e8eb: in `crates/aquamarine-server/src/routes/tasks.rs`, `plan` only builds a day when `preferences::work_day` is true (and returns `Unplaced::NoWorkDays` when none remain). The Tasks filter is honored: `store.ts` sends the filtered ids as `task_ids` to the preview and `plan` keeps only those tasks. Left: due dates only set the order (`ORDER BY priority DESC, due_on ASC`); nothing stops a task from being placed after its due date, which `docs/behaviour/tasks/autoplan.md` lists as not confirmed.
+- **Status:** fixed on branch fix/known-issues-2. a999e8eb: in `crates/aquamarine-server/src/routes/tasks.rs`, `plan` only builds a day when `preferences::work_day` is true (and returns `Unplaced::NoWorkDays` when none remain). The Tasks filter is honored: `store.ts` sends the filtered ids as `task_ids` to the preview and `plan` keeps only those tasks. Due dates, per the owner's answer (owner-questions.md): the commit "fix(tasks): keep autoplan placements on or before the due date" makes `place` and `pin` skip days after `latest_day` (the due date, or today for an overdue task). A task with no gap on those days is answered as unplaced with `due_date`, and the client shows "N tasks didn't fit before their due date".
 - **What happens:** tasks are planned on days outside "Work days", without regard to the Tasks filter, and possibly after they are due.
 - **Cause:** `app/models/planner.rb:15-25` walks every day in range; `Account#work_day?` exists but the planner does not call it.
 - **Drafting status:** cause read in code (work days); filter and due date not confirmed.

@@ -42,7 +42,7 @@ If no open task is unscheduled, the note reads "Nothing left to plan." and nothi
 
 ### The preview
 
-The server works out the plan by the rules under Finishing and answers without saving anything. Each task it could not place is listed under "Left for later" with its length and a reason: "longer than work hours" when it is longer than the work window, or "no free gap that long" when the days asked for have no gap that size. In the dialog only the first three are shown, then "N more"; on the Calendar the list stays closed until "N left for later" is pressed.
+The server works out the plan by the rules under Finishing and answers without saving anything. Each task it could not place is listed under "Left for later" with its length and a reason: "longer than work hours" when it is longer than the work window, "no free gap that long" when the days asked for have no gap that size, or "no room before its due date" when no day up to its due date has a gap that size. When any task is left out for its due date, a warning note reads "1 task didn't fit before its due date" or "N tasks didn't fit before their due date". In the dialog only the first three are shown, then "N more"; on the Calendar the list stays closed until "N left for later" is pressed.
 
 On Today and Tasks the preview is a dialog with one checkbox per block. On the Calendar the blocks are dashed over the grid; each is a button that can be reached by Tab and toggled with Enter or Space. "Add N blocks" counts the blocks still kept and is disabled when none are. While the Calendar asks for a preview, its "Autoplan" button is disabled.
 
@@ -66,7 +66,8 @@ The rules, per request:
 4. For each task, in that order, the server tries the days from the first and takes the first day with a gap long enough. On a day, the gap is searched from a point that starts at the work start, or today at the current time rounded up to 5 minutes if that is later, and moves forward only. It skips over anything already on that day: scheduled tasks (done ones too) and calendar events that are not linked to a task. Routines do not block.
 5. After a task is placed, the point on that day moves to the end of the task plus 5 minutes. After a clash, it moves to the end of the clashing item plus 5 minutes.
 6. A task that fits on no day is left in the inbox, is not counted, and is listed under "Left for later". Tasks with the same priority, due date and position are taken in a fixed order, so the same data always gives the same plan.
-7. A placed task gets the scheduled time, becomes planned and keeps its due date. Its length is saved on it, so a task without a length now has the default length. The due date only sets the order: each task takes the earliest free gap, so an overdue task is planned in the first free gap.
+7. A placed task gets the scheduled time, becomes planned and keeps its due date. Its length is saved on it, so a task without a length now has the default length.
+8. A task with a due date is never placed on a day after it. An overdue task can only be placed today, when today is in the range. A task that has no gap on those days is left out with "no room before its due date".
 
 The work window is the "Work start" and "Work end" preferences in the workspace time zone (09:00 to 17:00 unless changed). Only the days in the preference "Work days" are planned: a Saturday is skipped unless it is a work day.
 
@@ -146,7 +147,6 @@ After any of these the user is on the same screen and no task is half-scheduled.
 
 ## Open questions and verification
 
-- **Not confirmed:** whether a task's due date should limit the day it is planned on. The server orders by due date but does not check it against the day chosen.
 - Kept tests: contract cases `tasks/autoplan`, `tasks/autoplan-preview`, `tasks/autoplan-apply-times` and `tasks/autoplan-limits`. No kept test covers the client buttons, the offline state or the notes.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

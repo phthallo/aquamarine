@@ -466,8 +466,7 @@ fn autoplan_apply_times(env: &Env) -> Outcome {
 }
 
 /// Only work days are planned, a task due before the first work day is
-/// still planned and goes first, and `task_ids` narrows the tasks
-/// considered.
+/// left out with `due_date`, and `task_ids` narrows the tasks considered.
 fn autoplan_limits(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let off = today() + chrono::Days::new(2);
@@ -490,17 +489,15 @@ fn autoplan_limits(env: &Env) -> Outcome {
         json!({ "from": off.to_string(), "to": on.to_string(), "preview": true,
             "task_ids": [undated, due] }),
     )?;
-    if preview.pluck("/placements", "id") != vec![json!(due), json!(undated)] {
+    if preview.pluck("/placements", "id") != vec![json!(undated)] {
         return Err(format!("placements: {}", preview.at("/placements")));
     }
-    for i in 0..2 {
-        let placed =
-            time_of(preview.at(&format!("/placements/{i}/scheduled_at"))).ok_or("no time")?;
-        if placed.date_naive() != on {
-            return Err(format!("placed on {placed}, the first work day is {on}"));
-        }
+    let placed = time_of(preview.at("/placements/0/scheduled_at")).ok_or("no time")?;
+    if placed.date_naive() != on {
+        return Err(format!("placed on {placed}, the first work day is {on}"));
     }
-    preview.same("/unplaced", json!([]))?;
+    preview.same("/unplaced/0/id", json!(due))?;
+    preview.same("/unplaced/0/reason", json!("due_date"))?;
 
     let closed = ws.post(
         "/tasks/autoplan",
