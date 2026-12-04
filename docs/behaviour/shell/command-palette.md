@@ -24,7 +24,7 @@ stateDiagram-v2
 
 ### Starting
 
-Open with the shortcut or the "Search and commands" button (in the sidebar header, tooltip "Search and commands (Alt+K)" or "(⌘K)" on macOS; on a narrow window, in the bar at the top). Ctrl/Cmd+K, Ctrl/Cmd+P and Ctrl/Cmd+Shift+F also open it, except when the page editor handles the key first: in the page editor Ctrl+K and Cmd+K run the editor's link command. Shift with Alt+K does not open it. No shortcut opens it while another dialog is open. The query is empty and the field is focused.
+Open with the shortcut or the "Search and commands" button (in the sidebar header, tooltip "Search and commands (Alt+K)" or "(⌘K)" on macOS; on a narrow window, in the bar at the top). In the page editor Ctrl+K and Cmd+K run the editor's link command. Shift with Alt+K does not open it. No shortcut opens it while another dialog is open. The query is empty and the field is focused.
 
 ### Ending at once
 
@@ -50,7 +50,7 @@ Enter or a click closes the palette, then runs the row. Rows that open a screen 
 |---|---|---|
 | Linux, Windows | Alt+K. | No effect. |
 | macOS | Cmd+K. | No effect. |
-| In the page editor | Ctrl+K and Cmd+K run the editor's link command, so on macOS the palette shortcut does not open it from the editor. Alt+K, Ctrl/Cmd+P and Ctrl/Cmd+Shift+F still open it. | No effect. |
+| In the page editor | Ctrl+K and Cmd+K run the editor's link command, so on macOS the palette shortcut does not open it from the editor. Alt+K still opens it on Windows and Linux. | No effect. |
 | On a page | Page actions are listed first. | No effect. |
 | Not on a page | No page actions. | No effect. |
 | AI turned on | An "Ask AI" row (Mod+J) is listed. | No effect. |
@@ -105,7 +105,7 @@ Enter or a click closes the palette, then runs the row. Rows that open a screen 
 
 - An empty query shows the first 20 rows in list order and no "Search everything" row.
 - Over 20 matches: only the top 20 show, then the "Search everything" row.
-- In the page editor Ctrl+K and Cmd+K belong to the editor; Ctrl/Cmd+P and Ctrl/Cmd+Shift+F still open the palette there.
+- In the page editor Ctrl+K and Cmd+K belong to the editor; on macOS the palette opens from the editor only with the search button.
 - Pressing a palette shortcut while the palette is open does nothing.
 
 ## Open questions and verification

@@ -311,7 +311,7 @@ describe("app", () => {
     await wait();
     expect(document.querySelector("[role=dialog]")).toBeNull();
 
-    fireEvent.keyDown(document, { key: "k", ctrlKey: true });
+    fireEvent.keyDown(document, { key: "k", altKey: true });
     await wait();
     const palette = document.querySelector(".palette");
     expect(palette).not.toBeNull();

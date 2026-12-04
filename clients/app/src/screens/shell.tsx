@@ -296,10 +296,6 @@ export function Shell(props: { store: Store }) {
     if (isPaletteKey(e)) {
       e.preventDefault();
       setPaletteOpen(true);
-    } else if (mod && !e.altKey && (e.key === "k" || (desktopKeys() && e.key === "p") || (e.shiftKey && e.key.toLowerCase() === "f"))) {
-      // The palette's earlier shortcuts, kept.
-      e.preventDefault();
-      setPaletteOpen(true);
     } else if (e.key === "?" && !mod && !e.altKey && screenKey(e)) {
       e.preventDefault();
       setKeysOpen(true);
