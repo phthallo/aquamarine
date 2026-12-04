@@ -24,6 +24,7 @@
 
 import { isNote, type Store } from "./store";
 import type { LocalFs } from "./platform";
+import { note, undoNote } from "./notify";
 import type { Page, Task } from "./types";
 
 const META = ".aquamarine";
@@ -35,6 +36,10 @@ const PRIORITY = ["", "🔽", "🔼", "⏫"];
 // Page bodies fetched at once on the first mirror of a workspace.
 const BODY_FETCHES = 6;
 const SCHEDULE_DELAY = 300;
+const RESTORED_FIELDS = [
+  "title", "position", "project_id", "page_id", "tags", "notes", "location", "category", "record_refs", "priority",
+  "due_on", "scheduled_at", "duration_minutes", "recurrence", "repeat_from_completion"
+] as const satisfies readonly (keyof Task)[];
 
 // `title` and `parent` are what the page had when its file was written; a
 // file stays at its path until one of them changes. `body` is the page body
@@ -51,6 +56,8 @@ interface TaskFile { hash: string; lines: { id: string; text: string }[]; head: 
 // hash of the sections.json last written.
 interface Index { pages: Record<string, IndexEntry>; account?: string; tasks?: boolean; taskFiles?: Record<string, TaskFile>; sections?: string }
 interface SectionEntry { id?: string; name?: string; items?: string[] }
+// A task deleted from a list file, with the tasks of the lines around it.
+interface Deleted { task: Task; prev: string | null; next: string | null }
 
 const pathKey = (account: string) => `vault_path:${account}`;
 
@@ -213,6 +220,8 @@ export class Vault extends EventTarget {
   fs: LocalFs | null;
   busy = false;
   error: string | null = null;
+  // A task list that read as cut off, kept past the runs its rewrite wakes.
+  notice: string | null = null;
   mirroredAt: Date | null = null;
   private queued = false;
   private unwatch: (() => void) | null = null;
@@ -284,6 +293,7 @@ export class Vault extends EventTarget {
   private reset() {
     this.cached = null;
     this.error = null;
+    this.notice = null;
     this.mirroredAt = null;
     this.dirty = true;
     this.written.clear();
@@ -602,27 +612,34 @@ export class Vault extends EventTarget {
   // Task lists edited in the folder. A line still as written is left alone;
   // one whose title matches a task that was in the lists updates that task,
   // even when it moved to another list; any other line is a new task, and a
-  // task whose line is gone is deleted. A list file that is missing is left
-  // for the mirror to write again.
+  // task whose line is gone is deleted, with Undo. A list file that is
+  // missing is left for the mirror to write again. A list left with no
+  // tasks reads as cut off: none of its tasks are deleted, and the mirror
+  // writes them back.
   async pullTasks(index: Index) {
     const files = index.taskFiles;
     if (!files) return;
     type Old = { id: string; text: string; rel: string; at: number; used?: boolean };
     const before: Old[] = [];
     const now: { line: TaskLine; text: string; rel: string; at: number }[] = [];
+    const cutOff: string[] = [];
     for (const rel of Object.values(TASK_FILES)) {
       const record = files[rel];
       const text = await this.readTaskFile(rel);
       if (!record || text == null || hash(text) === record.hash) continue;
       this.editedTasks.add(rel);
       before.push(...record.lines.map((l, at) => ({ ...l, rel, at })));
-      record.head = Vault.head(text);
-      for (const raw of text.split("\n")) {
+      const lines = text.split("\n").flatMap((raw) => {
         const line = parseTaskLine(raw);
-        if (line) now.push({ line, text: raw.trim(), rel, at: now.filter((n) => n.rel === rel).length });
-      }
+        return line ? [{ line, text: raw.trim(), rel }] : [];
+      });
+      if (record.lines.length && !lines.length) { cutOff.push(rel); continue; }
+      record.head = Vault.head(text);
+      now.push(...lines.map((l, at) => ({ ...l, at })));
     }
     if (!this.editedTasks.size) return;
+    this.notice = cutOff.length ? `${cutOff.join(", ")} ${cutOff.length > 1 ? "look" : "looks"} cut off. No tasks were deleted from ${cutOff.length > 1 ? "them" : "it"}.` : null;
+    if (this.notice) note(this.notice, "warning");
     const take = (match: (b: Old) => boolean) => {
       const found = before.find((b) => !b.used && match(b));
       if (found) found.used = true;
@@ -645,10 +662,42 @@ export class Vault extends EventTarget {
     const added = rest.map((n) => n.line);
     for (const { line, id } of changed) await this.updateTask(this.store.serverId(id), line);
     for (const line of added) await this.addTask(line);
-    for (const gone of before.filter((b) => !b.used)) {
-      const id = this.store.serverId(gone.id);
-      if (this.store.tasks.has(id)) await this.store.deleteTask(id);
+    const deleted: Deleted[] = [];
+    const from = new Set<string>();
+    for (const gone of before.filter((b) => !b.used && !cutOff.includes(b.rel))) {
+      const task = this.store.tasks.get(this.store.serverId(gone.id));
+      if (!task) continue;
+      const lines = files[gone.rel].lines;
+      deleted.push({ task, prev: lines[gone.at - 1]?.id ?? null, next: lines[gone.at + 1]?.id ?? null });
+      from.add(gone.rel);
+      await this.store.deleteTask(task.id);
     }
+    if (deleted.length) {
+      undoNote(`Deleted ${deleted.length} ${deleted.length === 1 ? "task" : "tasks"} from ${[...from].join(", ")}`, () => this.restoreTasks(deleted));
+    }
+  }
+
+  // Makes deleted tasks again with their fields, each next to the line it
+  // was beside, so the mirror writes their lines back where they were under
+  // the ids the new tasks get.
+  async restoreTasks(deleted: Deleted[]) {
+    const store = this.store;
+    const made = new Map<string, string>();
+    for (const { task } of deleted) {
+      const attrs: Partial<Task> = {};
+      for (const key of RESTORED_FIELDS) if (task[key] != null) (attrs as Record<string, unknown>)[key] = task[key];
+      const copy = await store.createTask({ ...attrs, status: task.status === "done" ? "inbox" : task.status });
+      if (task.status === "done") await store.completeTask(copy.id);
+      made.set(task.id, copy.id);
+    }
+    const now = (id: string | null) => (id ? made.get(id) ?? store.serverId(id) : null);
+    const order = [...store.tasks.values()].sort((a, b) => (a.position ?? 0) - (b.position ?? 0)).map((t) => t.id).filter((id) => ![...made.values()].includes(id));
+    for (const { task, prev, next } of deleted) {
+      const after = order.indexOf(now(prev)!);
+      const before = order.indexOf(now(next)!);
+      order.splice(after >= 0 ? after + 1 : before >= 0 ? before : order.length, 0, made.get(task.id)!);
+    }
+    await store.reorderTasks(order);
   }
 
   async updateTask(id: string, line: TaskLine) {

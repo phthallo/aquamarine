@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { Vault, pagePath, pageMarkdown, taskLine } from "../src/vault";
+import { undoLast } from "../src/notify";
 
 // A folder in memory with the shape of platform.js's localFs.
 function memoryFs() {
@@ -156,12 +157,10 @@ describe("vault", () => {
     const { store, fs, vault } = await setup();
     await vault.run();
     fs.files.set("/v/Tasks/Inbox.md", "# Today\n- [x] Buy oat milk #home ⏫ 📅 2026-11-04\n- [ ] Book dentist 🔼\n");
-    fs.files.set("/v/Tasks/Done.md", "");
     await vault.run();
     expect(vault.error).toBeNull();
 
     expect(store.tasks.get("t1")).toMatchObject({ title: "Buy oat milk", status: "done" });
-    expect(store.tasks.has("t2")).toBe(false);
     const dentist = [...store.tasks.values()].find((t) => t.title === "Book dentist");
     expect(dentist).toMatchObject({ status: "inbox", priority: 2 });
     // The heading stays; the done task moves to Done.md.
@@ -171,6 +170,40 @@ describe("vault", () => {
     const count = store.tasks.size;
     await vault.run();
     expect(store.tasks.size).toBe(count);
+  });
+
+  it("deletes a task whose line is gone with Undo, and nothing from an emptied list", async () => {
+    const { store, fs, vault } = await setup();
+    await vault.run();
+    const three = "- [ ] Buy milk #home ⏫ 📅 2026-11-04\n- [ ] Book dentist #health 📅 2026-12-10\n- [ ] Call vet\n";
+    fs.files.set("/v/Tasks/Inbox.md", three);
+    await vault.run();
+    await store.flush();
+    await vault.run();
+    const titles = () => [...store.tasks.values()].map((t) => t.title).sort();
+    const before = titles();
+
+    fs.files.set("/v/Tasks/Inbox.md", "- [ ] Buy milk #home ⏫ 📅 2026-11-04\n- [ ] Call vet\n");
+    await vault.run();
+    expect(titles()).not.toContain("Book dentist");
+    expect(document.getElementById("note").textContent).toBe("Deleted 1 task from Tasks/Inbox.mdUndo");
+
+    expect(await undoLast()).toBe(true);
+    expect([...store.tasks.values()].find((t) => t.title === "Book dentist")).toMatchObject({ tags: ["health"], due_on: "2026-12-10", status: "inbox" });
+    await vault.run();
+    expect(fs.files.get("/v/Tasks/Inbox.md")).toBe(three);
+    // The restored line maps to the new task: another read changes nothing.
+    await store.flush();
+    await vault.run();
+    await vault.run();
+    expect(titles()).toEqual(before);
+    expect(fs.files.get("/v/Tasks/Inbox.md")).toBe(three);
+
+    fs.files.set("/v/Tasks/Inbox.md", "");
+    await vault.run();
+    expect(titles()).toEqual(before);
+    expect(vault.notice).toBe("Tasks/Inbox.md looks cut off. No tasks were deleted from it.");
+    expect(fs.files.get("/v/Tasks/Inbox.md")).toBe(three);
   });
 
   it("applies an edited sections.json to the sections", async () => {
