@@ -54,7 +54,7 @@ The rest of Settings works. The list does not refresh by itself.
 
 **Remove.** Asks "Remove this webhook?" with the address as body and "Remove" and "Cancel". The row disappears when the server accepts. Removal cannot be undone and the secret is gone.
 
-**What is sent.** When the server accepts a change that matches an event for an enabled webhook, it queues a request. The request is a POST of JSON with the event name, the workspace id, the record type and id, the record, and the time sent. Headers `X-Aquamarine-Event` (the event) and `X-Aquamarine-Signature` (`sha256=` and the HMAC-SHA256 of the body with the secret). Events: "task.created" and "task.updated" for a task (a task changed to done sends "task.completed" instead of "task.updated"; a deleted task sends nothing); "page.updated" for a page change; "routine_run.finished" when a routine run finishes; "focus_session.finished" when a focus session ends. A request that times out or cannot connect is tried again, up to four attempts in all; an answer with an error status (such as 500) is not retried. Redirects are not followed. The server checks the host again at delivery and does not send to a private or loopback address. The last status is stored but not shown in the app.
+**What is sent.** When the server accepts a change that matches an event for an enabled webhook, it queues a request. The request is a POST of JSON with the event name, the workspace id, the record type and id, the record, and the time sent. Headers `X-Aquamarine-Event` (the event) and `X-Aquamarine-Signature` (`sha256=` and the HMAC-SHA256 of the body with the secret). Events: "task.created" and "task.updated" for a task (a task changed to done sends "task.completed" instead of "task.updated"; a deleted task sends nothing); "page.updated" for a page change; "routine_run.finished" when a routine run finishes; "focus_session.finished" when a focus session ends. A request that times out or cannot connect is tried again, up to four attempts in all; an answer with an error status (such as 500) is not retried. Redirects are not followed. The server checks the host again at delivery and does not send to a private or loopback address. When the receiving server answers, its status and the time are stored, and the row's hint adds them after the events, as in "task.created. Last answer 500, 2 h ago". A request that never got an answer stores nothing, so the hint keeps the previous answer.
 
 ## Modifiers
 
@@ -124,7 +124,6 @@ After any of these the user is left on the Developer tab. A secret that was show
 
 ## Open questions and verification
 
-- **Looks like a bug: last delivery is never shown.** `last_status` and `last_delivered_at` are stored by `crates/aquamarine-server/src/webhooks.rs` and not shown in `clients/app/src/screens/settings/webhooks.tsx`. A webhook refused at delivery looks active and never fires.
 - **README says this document covers testing.** There is no test action; the README line should change.
 - **Not confirmed:** what encrypted fields are sent.
 - Kept tests: client `clients/app/test/settings_sections.test.tsx` "shows a new webhook's secret once". Server: contract cases `settings/webhooks`, `settings/webhooks-refusals`, `settings/webhooks-delivery`; unit test `private_and_loopback_urls_are_refused_at_save` in `crates/aquamarine-server/src/routes/settings_webhooks.rs`.

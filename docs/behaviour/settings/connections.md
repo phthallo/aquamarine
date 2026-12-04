@@ -50,7 +50,7 @@ Pressing "Connect" and closing the browser tab without finishing leaves the list
 
 ### While extended
 
-The user is in the browser. In the app, nothing changes until the window regains focus once; then the list is read again. If the user comes back before finishing, the list is read and shows no connection; pressing "Connect" again starts again. The list is read again only for the first return to the window after "Connect", so a user who goes back to the app, then to the browser and finishes there must reopen the tab to see the connection.
+The user is in the browser. In the app, nothing changes until the window regains focus; then the list is read again. If the user comes back before finishing, the list is read and shows no connection. The list is read again on every later return to the window while the tab is open, so finishing in the browser after an early return still shows the connection when the user comes back.
 
 ### Finishing
 
@@ -83,7 +83,7 @@ A refusal shows an error note with the server's message for 6 seconds.
 |---|---|---|
 | Escape | A confirmation dialog treats it as Cancel. Otherwise no effect. | Does not stop the browser step. |
 | Click outside | A confirmation dialog treats it as Cancel. | No effect. |
-| Navigate away | The tab closes. | The pending return listener still reads the list once, but nothing shows. A connection finished in the browser still exists. |
+| Navigate away | The tab closes. | The list stops being read on return. A connection finished in the browser still exists and shows when the tab is opened again. |
 | Switch workspace | The list is read for the other workspace. | The connection finished in the browser lands in the workspace the start address was made for. |
 | Window hidden or closed | Nothing to keep. | The browser step can still finish; the connection exists next time the tab is opened. |
 | Server unreachable | Reading fails with "Failed to load" and "Try again". | The action fails with an error note; "Connect" does not open the browser. |
@@ -132,7 +132,6 @@ After any of these the user is left on the Integrations tab. Whether a connectio
 
 ## Open questions and verification
 
-- **Looks like a bug: the return is only detected once.** `clients/app/src/screens/settings/connections.tsx` adds a one-time focus listener, so a second trip through the browser is missed.
 - **Not confirmed:** whether synced calendar text is protected in an encrypted workspace; where the browser lands after a connect started from the desktop app (the code redirects to `/<workspace id>/app`).
 - Kept tests: contract cases `settings/connections`, `settings/connections-update-sync-and-destroy`, `settings/connections-create-refusals`, `settings/connections-settings-must-be-an-object` (`crates/aquamarine-contract/tests/cases/settings.rs`); client `clients/app/test/settings.test.tsx` "lists the calendar providers and syncs a connected one, then re-reads the list and the calendar" and "re-reads the integrations list after Sync now". No client test covers Connect or Disconnect.
 

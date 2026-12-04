@@ -300,4 +300,53 @@ describe("connections", () => {
     dispose();
     el.remove();
   });
+
+  it("re-reads the list each time the window gets focus back after Connect", async () => {
+    const slack = { provider: "slack", name: "Slack", summary: "", configured: true, settings: [], connection: null };
+    const server = fakeServer({ connections: [...connections(), slack] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    const el = document.body.appendChild(document.createElement("div"));
+    const dispose = render(() => <Connections store={store} />, el);
+    await tick();
+    [...el.querySelectorAll("button")].find((b) => b.textContent === "Connect")!.click();
+    await tick(); await tick();
+    window.dispatchEvent(new Event("focus"));
+    await tick();
+    window.dispatchEvent(new Event("focus"));
+    await tick();
+    expect(connectionRequests(server).filter((r) => r === "GET /settings/connections")).toHaveLength(3);
+    dispose();
+    window.dispatchEvent(new Event("focus"));
+    await tick();
+    expect(connectionRequests(server).filter((r) => r === "GET /settings/connections")).toHaveLength(3);
+    el.remove();
+  });
+});
+
+describe("settings lists", () => {
+  it("lists a browser extension's token with the device tokens, so it can be signed out", async () => {
+    const extension = { id: "d2", kind: "extension", name: null, user_agent: null, ip_address: null, last_used_at: null, created_at: "2026-11-02T10:00:00Z", current: false };
+    const { el, rowOf } = await open({}, "account", { devices: [{ id: "d1", kind: "device", name: "This desktop", user_agent: null, ip_address: null, last_used_at: null, created_at: "2026-11-01T10:00:00Z", current: true }, extension] });
+    await tick();
+    expect([...rowOf("Extension").querySelectorAll("button")].map((b) => b.textContent)).toContain("Sign out");
+    el.remove();
+  });
+
+  it("shows a webhook's last answer", async () => {
+    const webhook = { id: "w1", url: "https://hooks.test/a", events: ["task.created"], enabled: true, last_delivered_at: new Date().toISOString(), last_status: 500, created_at: "2026-11-01T10:00:00Z" };
+    const { el, rowOf } = await open({}, "developer", { webhooks: [webhook] });
+    await tick();
+    expect(rowOf("https://hooks.test/a").querySelector(".hint")!.textContent).toBe("task.created. Last answer 500, just now");
+    el.remove();
+  });
+
+  it("puts the old name back in the tag field when a rename is refused", async () => {
+    const { el } = await open({}, "tags", { tasks: [{ id: "t1", title: "Plan", status: "inbox", position: 1, tags: ["work"] }] });
+    await tick();
+    const field = el.querySelector<HTMLInputElement>('input[aria-label="Rename #work"]')!;
+    change(field, { value: "job" });
+    await tick(); await tick();
+    expect(field.value).toBe("work");
+    el.remove();
+  });
 });

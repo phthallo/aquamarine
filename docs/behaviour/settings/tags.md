@@ -46,7 +46,7 @@ Typing edits the field. Single-letter shortcuts do not act. Colour swatches move
 
 ### Finishing
 
-**Rename.** On Enter or when focus leaves, the name is trimmed and sent. When the server accepts, the row shows the server's name and every chip shows the new name in the old tag's colour, and the app syncs at once so the rewritten notes and tasks replace its copies. If the server refuses (for example the name is taken, "Name has already been taken"), an error note shows with the server's message and the field keeps what the user typed while the list still holds the old name.
+**Rename.** On Enter or when focus leaves, the name is trimmed and sent. When the server accepts, the row shows the server's name and every chip shows the new name in the old tag's colour, and the app syncs at once so the rewritten notes and tasks replace its copies. If the server refuses (for example the name is taken, "Name has already been taken"), an error note shows with the server's message and the field goes back to the old name.
 
 **Recolour.** Each click on a swatch is sent. When the server accepts, chips change colour.
 
@@ -121,7 +121,6 @@ After any of these the user is left on the Tags tab, with the list as the last a
 
 ## Open questions and verification
 
-- **Looks like a bug: a refused rename leaves the typed text.** The field keeps the refused name while the list holds the old one.
 - Kept tests: `crates/aquamarine-contract/tests/cases/settings.rs` cases "settings/tags" and "settings/tags-rename-and-refusals". No client test covers this tab; `clients/app/test/tag_menu.test.tsx` "recolours a tag inside an editor without marking the editor as edited" covers recolouring from a note.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

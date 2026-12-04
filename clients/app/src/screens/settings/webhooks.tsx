@@ -4,10 +4,15 @@ import type { Webhook } from "../../types";
 import { Button } from "~/ui/button";
 import { Switch, SwitchControl, SwitchThumb } from "~/ui/switch";
 import { attempt } from "../../notify";
+import { fmtRelative } from "../../format";
 import { AddForm, MoreMenu, removeItem, Row, Secret, SettingsList, useLoad } from "./row";
 
 // The server's Webhook::EVENTS.
 export const WEBHOOK_EVENTS = ["task.created", "task.updated", "task.completed", "page.updated", "routine_run.finished", "focus_session.finished"];
+
+// The server stores a status only when the receiving server answered.
+const hint = (w: Webhook) =>
+  w.last_status == null ? w.events.join(", ") : `${w.events.join(", ")}. Last answer ${w.last_status}, ${fmtRelative(w.last_delivered_at)}`;
 
 // Outgoing webhooks of the workspace. A new webhook's secret is shown once,
 // right after it is made.
@@ -51,7 +56,7 @@ export function Webhooks(props: { store: Store }) {
           if (!(await attempt(async () => replace(await api().updateWebhook(w.id, { enabled: on }))))) setEnabled(w.enabled);
         };
         return (
-          <Row label={w.url} hint={w.events.join(", ")}>
+          <Row label={w.url} hint={hint(w)}>
             <div class="row">
               <Switch checked={enabled()} onChange={toggle}><SwitchControl size="sm" label={`Send to ${w.url}`}><SwitchThumb /></SwitchControl></Switch>
               <MoreMenu label={`${w.url} actions`} actions={[{ label: "Remove", run: () => remove(w) }]} />

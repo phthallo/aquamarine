@@ -1,4 +1,4 @@
-import { For, Show, Switch, Match } from "solid-js";
+import { For, Show, Switch, Match, onCleanup } from "solid-js";
 import type { Store } from "../../store";
 import type { ConnectionSetting, Provider } from "../../types";
 import { Button } from "~/ui/button";
@@ -67,13 +67,17 @@ export function CalendarSources(props: { store: Store; onSynced?: () => void; on
 export function Connections(props: { store: Store }) {
   const { providers, error, load, replace } = useProviders(props.store);
 
-  // OAuth runs in the system browser; the list is re-read when the window
-  // gets focus again, which is when the person comes back from it.
+  // OAuth runs in the system browser; the list is re-read each time the
+  // window gets focus again after a connect, since the first return may
+  // come before the person has finished there.
+  let listening = false;
+  onCleanup(() => window.removeEventListener("focus", load));
   async function connect(p: Provider) {
     await attempt(async () => {
       const { url } = await props.store.api.connect(p.provider);
       await openExternal(url);
-      window.addEventListener("focus", load, { once: true });
+      if (!listening) window.addEventListener("focus", load);
+      listening = true;
     });
   }
   async function disconnect(p: Provider) {

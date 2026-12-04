@@ -37,9 +37,9 @@ stateDiagram-v2
 
 Opening the tab reads passkeys and devices. Each group shows "Loading" until its answer arrives. If a read fails, the group shows "Failed to load" with the error and "Try again".
 
-**Passkeys.** One row per passkey: a name field (at most 60 characters, labelled "Rename passkey <name>") with the hint "Added <time ago>", and "Remove". With none: "No passkeys". The last row is "Add a passkey" with the button "Add" in a web browser that supports passkeys, or "Open in browser" in the desktop app and in a browser without passkey support.
+**Passkeys.** One row per passkey: a name field (at most 80 characters, labelled "Rename passkey <name>") with the hint "Added <time ago>", and "Remove". With none: "No passkeys". The last row is "Add a passkey" with the button "Add" in a web browser that supports passkeys, or "Open in browser" in the desktop app and in a browser without passkey support.
 
-**Apps and tokens.** One row for each device token: its name (or "Device"), a hint listing "added <time>", "used <time> from <address>", "expires <date>", "keys for <collections>" for the collections it holds keys for, and "this one" for the session in use. Rows other than the current one have "Sign out". With none: "No device tokens". Below the list is the button "Add device token". It opens the row "New device token" with a name field (placeholder "Device name", at most 60 characters) and the buttons "Create" and "Cancel".
+**Apps and tokens.** One row for each device token and each extension token: its name (or "Device", or "Extension" for an unnamed extension token), a hint listing "added <time>", "used <time> from <address>", "expires <date>", "keys for <collections>" for the collections it holds keys for, and "this one" for the session in use. Rows other than the current one have "Sign out". With none: "No device tokens". Below the list is the button "Add device token". It opens the row "New device token" with a name field (placeholder "Device name", at most 60 characters) and the buttons "Create" and "Cancel".
 
 **Browsers.** Shown only when there is at least one. Each row is the browser name (cut to 60 characters, or "Browser"), with the address first in the hint, then the same details as above, and "Sign out" on those other than this one.
 
@@ -119,7 +119,7 @@ After any of these the user is left on the Account tab, with the lists as the se
 
 **Publishing.** No interaction.
 
-**Extensions.** The server creates sessions of kind "extension" for extensions. The app lists only kinds "device" and "browser", so extension sessions do not show here.
+**Extensions.** The server creates sessions of kind "extension" for extensions. They are listed under "Apps and tokens" and can be signed out there.
 
 **AI and MCP.** A device token pasted into an MCP client is how it signs in ([MCP server](../external/mcp-server.md)). A token that carries keys, made under "MCP clients" on the Developer tab, appears in "Apps and tokens".
 
@@ -130,15 +130,14 @@ After any of these the user is left on the Account tab, with the lists as the se
 ## Edge cases
 
 - **Signing out the desktop app itself** is done with "Sign out" at the top of the tab or from the sidebar, not from the list ([sign out](../start/sign-out.md)).
-- **Names.** A passkey name is limited to 60 characters here and 80 by the server.
+- **Names.** A passkey name is limited to 80 characters, here and by the server.
 - **An expired token** stays in the list until signed out.
 - **Browser name** is cut to 60 characters.
 
 ## Open questions and verification
 
 - **Not confirmed:** a full registration with a real authenticator; the client test stubs the browser's dialog. Whether the system browser opened from the desktop app is signed in to the server.
-- **Looks like a bug: extension sessions are not listed.** The client filters to kinds "device" and "browser" (`clients/app/src/screens/settings/devices.tsx`), so a session made for an extension cannot be seen or signed out here.
 - **Product question:** can a plain member really make tokens?
-- Kept tests: client `clients/app/test/settings_sections.test.tsx` "shows a new device token once and offers no sign out for the current device" and `clients/app/test/settings.test.tsx` "adds a passkey with the server's challenge and sends the credential base64url-encoded". Server contract cases `settings/devices`, `settings/devices-refusals`, `settings/scoped-tokens-cannot-manage-devices`, `settings/passkeys`, `settings/passkeys-registration`, `settings/passkeys-refusals`, `settings/passkeys-other-identity` (`crates/aquamarine-contract/tests/cases/settings.rs`).
+- Kept tests: client `clients/app/test/settings_sections.test.tsx` "shows a new device token once and offers no sign out for the current device" and `clients/app/test/settings.test.tsx` "adds a passkey with the server's challenge and sends the credential base64url-encoded" and "lists a browser extension's token with the device tokens, so it can be signed out". Server contract cases `settings/devices`, `settings/devices-refusals`, `settings/scoped-tokens-cannot-manage-devices`, `settings/passkeys`, `settings/passkeys-registration`, `settings/passkeys-refusals`, `settings/passkeys-other-identity` (`crates/aquamarine-contract/tests/cases/settings.rs`).
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.
