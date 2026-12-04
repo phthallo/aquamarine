@@ -1,12 +1,11 @@
 import { createSignal, onCleanup, Show, Switch, Match, For, type JSX } from "solid-js";
-import { render } from "solid-js/web";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import { secureAddress } from "../api";
 import type { GithubWebStart } from "../types";
 import { Button } from "~/ui/button";
 import { TextField, TextFieldInput, TextFieldLabel, TextFieldErrorMessage } from "~/ui/text-field";
-import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
+import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Logo } from "~/ui/logo";
 import { DuskField } from "~/ui/dusk_field";
 import { AppPreview, SAMPLE_DAY } from "~/ui/app_preview";
@@ -483,8 +482,8 @@ export function NewWorkspaceDialog(props: { store: Store; open: boolean; onOpenC
 // For screens not yet in Solid: opens the dialog on its own and unmounts it
 // once closed.
 export function newWorkspace(store: Store) {
-  const dispose = render(() => {
+  void openDialog((close) => {
     const [open, setOpen] = createSignal(true);
-    return <NewWorkspaceDialog store={store} open={open()} onOpenChange={(next) => { setOpen(next); if (!next) queueMicrotask(dispose); }} />;
-  }, document.createElement("div"));
+    return <NewWorkspaceDialog store={store} open={open()} onOpenChange={(next) => { setOpen(next); if (!next) close(); }} />;
+  });
 }

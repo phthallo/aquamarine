@@ -1,12 +1,11 @@
 import { createSignal, createEffect, createMemo, on, onCleanup, For, Show } from "solid-js";
-import { render } from "solid-js/web";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { AiAction, Autoplan, AutoplanPlacement, Calendar, CalendarDay, CalendarEvent, Parsed, Task } from "../types";
 import { movedEvent, pendingEvent } from "../ai_session";
 import { Decide, ProposalBar, marks } from "./ai_inline";
-import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
+import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { Chip } from "~/ui/chip";
 import { Stepper } from "~/ui/stepper";
@@ -679,27 +678,20 @@ export interface EventEditorOptions {
 
 // Edits one event, or makes one at `start`..`end`. Resolves true once the
 // event was saved or deleted, false when the dialog was dismissed.
-export function eventEditor(store: Store, options: EventEditorOptions): Promise<boolean> {
-  return new Promise((resolve) => {
-    const dispose = render(() => {
-      const close = (result: boolean) => {
-        queueMicrotask(dispose);
-        resolve(result);
-      };
-      const guard = unsavedGuard(() => close(false));
-      const asTask = (patch: Partial<Task>, parseTitle: boolean) => {
-        queueMicrotask(dispose);
-        taskEditor(store, { patch, parseTitle, onCreated: options.onCreated }).then((saved) => resolve(saved === true));
-      };
-      return (
-        <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
-          <DialogContent class="event-editor sheet max-w-xl" onInput={guard.touched} onChange={guard.touched}>
-            <EventEditor store={store} options={options} onClose={close} onTask={asTask} />
-          </DialogContent>
-        </Dialog>
-      );
-    }, document.createElement("div"));
+export async function eventEditor(store: Store, options: EventEditorOptions): Promise<boolean> {
+  const result = await openDialog<boolean | { patch: Partial<Task>; parseTitle: boolean }>((close) => {
+    const guard = unsavedGuard(() => close(false));
+    return (
+      <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
+        <DialogContent class="event-editor sheet max-w-xl" onInput={guard.touched} onChange={guard.touched}>
+          <EventEditor store={store} options={options} onClose={close} onTask={(patch, parseTitle) => close({ patch, parseTitle })} />
+        </DialogContent>
+      </Dialog>
+    );
   });
+  if (typeof result === "boolean") return result;
+  const saved = await taskEditor(store, { ...result, onCreated: options.onCreated });
+  return saved === true;
 }
 
 function EventEditor(props: { store: Store; options: EventEditorOptions; onClose: (result: boolean) => void; onTask: (patch: Partial<Task>, parseTitle: boolean) => void }) {
