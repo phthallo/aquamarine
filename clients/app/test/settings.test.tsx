@@ -18,12 +18,13 @@ async function open(preferences: Record<string, unknown>, tab?: string, options:
   const server = fakeServer({ preferences, ...options });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: fakeAi(server, []).fetch });
   await store.refresh();
-  const el = settingsScreen(store, tab).el;
+  const screen = settingsScreen(store, tab);
+  const el = screen.el;
   document.body.append(el);
   const show = (name: string) => [...el.querySelectorAll<HTMLElement>("[role=tab]")].find((t) => t.textContent === name)!.click();
   const button = (text: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
   const rowOf = (label: string) => [...el.querySelectorAll<HTMLElement>(".row")].find((r) => r.querySelector("label")?.textContent === label)!;
-  return { server, store, el, show, button, rowOf };
+  return { server, store, screen, el, show, button, rowOf };
 }
 
 const change = (input: HTMLInputElement, patch: Partial<HTMLInputElement>) => {
@@ -53,6 +54,35 @@ describe("settings", () => {
     const { el } = await open({}, "developer");
     expect(el.querySelector('[role=tab][aria-selected="true"]')!.textContent).toBe("Developer");
     expect(el.textContent).toContain("Webhooks");
+  });
+
+  it("reopens on the last section after the screen is closed", async () => {
+    const { store, screen, el } = await open({}, "workday");
+    screen.dispose!();
+    el.remove();
+    const again = settingsScreen(store).el;
+    expect(again.querySelector('[role=tab][aria-selected="true"]')!.textContent).toBe("Workday");
+  });
+
+  it("moves between sections with the arrow keys, up and down or left and right", async () => {
+    const { el } = await open({}, "workday");
+    const selected = () => el.querySelector<HTMLElement>('[role=tab][aria-selected="true"]')!;
+    const press = (key: string) => fireEvent.keyDown(selected(), { key });
+    selected().focus();
+    press("ArrowDown");
+    await tick();
+    expect(selected().textContent).toBe("Assistant");
+    expect(document.activeElement).toBe(selected());
+    expect(el.querySelector(`[role=tabpanel][aria-labelledby="${selected().id}"] .settings-title`)!.textContent).toBe("Assistant");
+    press("ArrowLeft");
+    await tick();
+    expect(selected().textContent).toBe("Workday");
+    press("ArrowRight");
+    await tick();
+    expect(selected().textContent).toBe("Assistant");
+    press("ArrowUp");
+    await tick();
+    expect(selected().textContent).toBe("Workday");
   });
 
   it("saves a change as soon as it is made", async () => {

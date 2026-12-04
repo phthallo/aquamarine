@@ -3,6 +3,7 @@ import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Screen } from "./shell";
 import { Button } from "~/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/ui/tabs";
 import { attempt } from "../notify";
 import { fmtRelative } from "../format";
 import { newWorkspace } from "./gate";
@@ -42,6 +43,9 @@ export const settingsTabSlug = (tab: string) => tab.toLowerCase().replace(/ /g, 
 
 // Module-level so the chosen tab survives leaving and reopening Settings.
 const [tab, setTab] = createSignal<SettingsTab>("General");
+// Kobalte moves the selection through the remaining tabs as they unmount;
+// the chosen tab must outlive the screen.
+let leaving = false;
 
 export async function confirmSignOut(store: Store) {
   const ok = store.pending ? await confirmLeave(store, "Sign out") : await confirm("Sign out of this device?", { action: "Sign out", danger: true });
@@ -219,37 +223,40 @@ function Encryption(props: { store: Store }) {
 
 export function Settings(props: { store: Store; extension?: string }) {
   const store = useStore(props.store);
+  // In narrow tiles the vertical list wraps into rows, so Left and Right
+  // step through the tabs too.
   function onKey(e: KeyboardEvent) {
+    const by = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (!by) return;
+    const list = e.currentTarget as HTMLElement;
     const i = SETTINGS_TABS.indexOf(tab());
-    if (e.key === "ArrowDown" || e.key === "ArrowRight") setTab(SETTINGS_TABS[(i + 1) % SETTINGS_TABS.length]);
-    else if (e.key === "ArrowUp" || e.key === "ArrowLeft") setTab(SETTINGS_TABS[(i + SETTINGS_TABS.length - 1) % SETTINGS_TABS.length]);
-    else return;
+    setTab(SETTINGS_TABS[(i + by + SETTINGS_TABS.length) % SETTINGS_TABS.length]);
     e.preventDefault();
-    (e.currentTarget as HTMLElement).querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+    list.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
   }
   return (
     <>
       <header><h1>Settings</h1></header>
-      <div class="settings-body">
-        <div class="settings-tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical" onKeyDown={onKey}>
+      <Tabs class="settings-body" orientation="vertical" value={tab()} onChange={(name) => { if (!leaving) setTab(name as SettingsTab); }}>
+        <TabsList class="settings-tabs" aria-label="Settings sections" onKeyDown={onKey}>
           <For each={SETTINGS_GROUPS}>{(group) => (
             <div class="settings-tab-group" role="presentation">
               <div class="settings-tab-heading" aria-hidden="true">{group.name}</div>
               <For each={group.tabs}>{(name) => (
-                <button
-                  type="button" role="tab" id={`settings-tab-${settingsTabSlug(name)}`} aria-controls="settings-panel"
-                  aria-selected={tab() === name} tabIndex={tab() === name ? 0 : -1} onClick={() => setTab(name)}
-                  ref={(el) => createEffect(() => {
+                <TabsTrigger
+                  value={name} id={`settings-tab-${settingsTabSlug(name)}`}
+                  ref={(el: HTMLElement) => createEffect(() => {
                     // At narrow widths the tabs scroll sideways; keep the chosen one in view.
                     if (tab() === name) requestAnimationFrame(() => el.scrollIntoView?.({ block: "nearest", inline: "nearest" }));
                   })}
-                >{name}</button>
+                >{name}</TabsTrigger>
               )}</For>
             </div>
           )}</For>
-        </div>
-        <div class="settings-panel" id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${settingsTabSlug(tab())}`}>
-          <h2 class="settings-title">{tab()}</h2>
+        </TabsList>
+        <For each={SETTINGS_TABS}>{(name) => (
+        <TabsContent value={name} class="settings-panel">
+          <h2 class="settings-title">{name}</h2>
           <Switch>
             <Match when={tab() === "General"}><General store={props.store} /></Match>
             <Match when={tab() === "Appearance"}>
@@ -306,8 +313,9 @@ export function Settings(props: { store: Store; extension?: string }) {
             </Match>
             <Match when={tab() === "About"}><About store={props.store} /></Match>
           </Switch>
-        </div>
-      </div>
+        </TabsContent>
+        )}</For>
+      </Tabs>
     </>
   );
 }
@@ -320,5 +328,12 @@ export function settingsScreen(store: Store, initial?: string): Screen {
   const match = slug && SETTINGS_TABS.find((t) => settingsTabSlug(t) === slug);
   if (match) setTab(match);
   const focus = match === "Extensions" && extension ? decodeURIComponent(extension) : undefined;
-  return mountScreen(() => <Settings store={store} extension={focus} />, "page settings");
+  const screen = mountScreen(() => <Settings store={store} extension={focus} />, "page settings");
+  return {
+    ...screen,
+    dispose: () => {
+      leaving = true;
+      try { screen.dispose(); } finally { leaving = false; }
+    },
+  };
 }
