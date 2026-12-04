@@ -8,13 +8,14 @@ export interface ConfirmOptions {
   danger?: boolean;
 }
 
-// Leaving a workspace forgets the writes it has not sent yet, so with any
-// waiting this asks first. Resolves true when there are none.
+// Writes not yet sent stay on this device and go once this person opens the
+// workspace again. Only signing out puts that off until the next sign-in,
+// so only it asks. Resolves true when there are none.
 export async function confirmLeave(store: { pending: number }, action: string): Promise<boolean> {
   const n = store.pending;
-  if (!n) return true;
+  if (!n || action !== "Sign out") return true;
   return confirm(`${n === 1 ? "1 change hasn't" : `${n} changes haven't`} synced yet`, {
-    body: `Leaving this workspace now discards ${n === 1 ? "it" : "them"}.`, action, danger: true
+    body: `${n === 1 ? "It syncs" : "They sync"} when you sign in again on this device.`, action
   });
 }
 

@@ -112,6 +112,51 @@ describe("sign-in", () => {
     }
   });
 
+  it("keeps unsent writes through sign-out for the same person only", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    try {
+      await store.refresh();
+      server.state.down = true;
+      await store.capture("Call mum");
+      await store.signOut();
+      expect(store.pending).toBe(0);
+      expect(store.heldWrites).toBe(1);
+      server.state.down = false;
+
+      server.me.user = { id: "u2", name: "Bo", ai_enabled: false };
+      await store.redeemCode("bo@example.com", "123456");
+      await vi.waitFor(() => expect(store.syncing).toBe(false));
+      expect(server.state.tasks.map((t) => t.title)).not.toContain("Call mum");
+      await store.signOut();
+
+      server.me.user = { id: "u1", name: "Ada", ai_enabled: false };
+      await store.redeemCode("ada@example.com", "123456");
+      await vi.waitFor(() => expect(server.state.tasks.map((t) => t.title)).toContain("Call mum"));
+      expect(store.heldWrites).toBe(0);
+    } finally {
+      store.stop();
+    }
+  });
+
+  it("keeps a workspace's unsent writes through a switch and sends them on the way back", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    try {
+      await store.refresh();
+      server.state.down = true;
+      await store.capture("Call mum");
+      await store.switchWorkspace("a2");
+      expect(store.pending).toBe(0);
+      server.state.down = false;
+      await vi.waitFor(() => expect(store.syncing).toBe(false));
+      await store.switchWorkspace("a1");
+      await vi.waitFor(() => expect(server.state.tasks.map((t) => t.title)).toContain("Call mum"));
+      const posted = server.state.requests.filter((r) => r.method === "POST" && r.body?.text === "Call mum");
+      expect([...new Set(posted.map((r) => r.headers["X-Aquamarine-Account"]))]).toEqual(["a1"]);
+    } finally {
+      store.stop();
+    }
+  });
+
   it("a refresh started before a workspace switch does not land in the new one", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     let release;
@@ -142,7 +187,7 @@ describe("sign-in", () => {
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
     await store.refresh();
     await store.createTask({ title: "Pack" });
-    store.switchWorkspace("a2");
+    await store.switchWorkspace("a2");
     await vi.waitFor(() => expect(store.syncedAt).not.toBeNull());
     release();
     await vi.waitFor(() => expect(server.state.tasks.map((t) => t.title)).toContain("Pack"));
@@ -198,6 +243,34 @@ describe("sign-in", () => {
       await again.signOut();
       expect(kept).toBeNull();
       expect((await Store.open(storage, { fetch: server.fetch })).signedIn).toBe(false);
+    } finally {
+      clearMocks();
+    }
+  });
+
+  it("in the desktop app, a locked keychain keeps the device signed in and syncs once it opens", async () => {
+    let locked = true;
+    mockIPC((cmd) => {
+      if (cmd !== "session_token_get") return null;
+      if (locked) throw { kind: "locked", message: "The keychain is locked." };
+      return "tok";
+    });
+    try {
+      const server = fakeServer();
+      const storage = memoryStorage({ server: "https://s", account: "a1" });
+      const store = await Store.open(storage, { fetch: server.fetch });
+      await tick();
+      expect(store.signedIn).toBe(true);
+      expect(store.error).toBe("Unlock your keychain to sync.");
+      expect(server.state.requests).toEqual([]);
+
+      locked = false;
+      await store.sync();
+      await vi.waitFor(() => expect(store.syncing).toBe(false));
+      expect(store.error).toBeNull();
+      expect(store.tasks.size).toBe(1);
+      expect(server.state.requests[0].headers.Authorization).toBe("Bearer tok");
+      store.stop();
     } finally {
       clearMocks();
     }

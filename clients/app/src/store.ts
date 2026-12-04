@@ -68,11 +68,11 @@ export interface StoreOptions {
 interface SavedSeal { id: string; ciphertext: string; key_version: number; loaded?: boolean }
 type Sealable = "pages" | "calendar_events";
 
-// Writes a 401 left unsent, kept for `user` signing in to `account` again.
-interface HeldWrites { account: string; user: string; outbox: Entry[]; adopted: [string, string][] }
-const HELD = "held_writes";
-// How long a 401 waits for a sealed snapshot save before signing out.
+// How long signing out waits for a sealed save of the outbox.
 const HOLD_WAIT = 3000;
+// How many times a locked keychain is asked for the session token at launch.
+const KEYCHAIN_TRIES = 3;
+const KEYCHAIN_LOCKED = "Unlock your keychain to sync.";
 
 // A write waiting for the server. Entries flush in order; an id that
 // starts with `local-` is a record made on this device and is replaced by
@@ -264,7 +264,7 @@ export class Store extends EventTarget {
   get cursor() { return Number(this.read("cursor") || 0); }
 
   get connected() { return this.server != null; }
-  get signedIn() { return this.token != null; }
+  get signedIn() { return this.token != null || this.keychainLocked; }
   get hasWorkspace() { return this.accountId != null; }
 
   // Signed in, but the identity has no name or workspace yet.
@@ -327,95 +327,77 @@ export class Store extends EventTarget {
     if (this.signedIn && this.hasWorkspace) {
       if (this._snapshot) void this.openSaved();
       this.start();
-      this.adoptHeld();
     }
   }
 
-  // Writes still queued when a 401 ended the session -------------------------
+  // How many writes a session that ended left unsent; they go once the same
+  // person signs in to the same workspace again.
+  get heldWrites() { return Number(this.read("held_writes") || 0); }
 
-  // The web build's localStorage is cleared when the server's page hands it
-  // a new token after sign-in, so there they wait in the tab's sessionStorage.
-  private get heldStorage(): Storage {
-    return !inTauri() && typeof sessionStorage !== "undefined" ? sessionStorage : this.storage;
+  // Saves the outbox, sealed where the workspace encrypts, before the
+  // session ends.
+  private holdWrites(): Promise<void> {
+    if (!this.outbox.length) return Promise.resolve();
+    this.write("held_writes", this.outbox.length);
+    return this.keepWrites();
   }
 
-  private held(): HeldWrites | null {
-    try {
-      return JSON.parse(this.heldStorage.getItem(HELD) || "null");
-    } catch {
-      return null;
-    }
-  }
-
-  // How many writes wait for the same person to sign in again.
-  get heldWrites() { return this.held()?.outbox.length ?? 0; }
-
-  dropHeld() { this.heldStorage.removeItem(HELD); }
-
-  // Keeps the queued writes as the stored snapshot has them, sealed where
-  // the workspace encrypts, once a sealed save in progress has finished. A
-  // snapshot behind the outbox is not kept: its writes could be in plain.
-  private async holdWrites() {
-    const user = this.me?.user?.id;
-    const account = this.accountId;
-    const seq = this._saveSeq;
-    await Promise.race([this._saving, new Promise((r) => setTimeout(r, HOLD_WAIT))]);
-    if (!user || !account || this._savedSeq !== seq) return;
-    try {
-      const data = JSON.parse(this._outboxText || "null");
-      if (!data?.outbox?.length) return;
-      this.heldStorage.setItem(HELD, JSON.stringify({ account, user, outbox: data.outbox, adopted: [...this.adopted] } satisfies HeldWrites));
-    } catch (e) {
-      console.warn("The unsent changes could not be kept", e);
-    }
-  }
-
-  // Puts held writes back in front of the outbox once the server says the
-  // same person is signed in to the same workspace; another person drops
-  // them. The workspace's records load first, as some writes read them.
-  private adoptHeld() {
-    const held = this.held();
-    if (!held) return;
-    const generation = this._generation;
-    void (async () => {
-      const me = await this.api.me();
-      if (this.stale(generation)) return;
-      if (me.user?.id !== held.user) {
-        this.dropHeld();
-        this.changed();
-        return;
-      }
-      if (held.account !== this.accountId) return;
-      await this.refresh();
-      if (this.stale(generation) || !this.held()) return;
-      this.dropHeld();
-      this.outbox = [...held.outbox, ...this.outbox];
-      for (const [local, id] of held.adopted) if (!this.adopted.has(local)) this.adopted.set(local, id);
-      void this.snapshot();
-      this.changed();
-      await this.flush();
-    })().catch(() => {});
+  // A sealed save that takes too long is not waited for.
+  private keepWrites(): Promise<void> {
+    return Promise.race([this.snapshot().then(() => this._outboxWrites), new Promise<void>((r) => setTimeout(r, HOLD_WAIT))]);
   }
 
   // Resolves once a sign-out in progress, if any, has finished.
   whenSignedOut() { return this._signingOut ?? Promise.resolve(); }
 
+  // The desktop keychain refused the token: the device stays signed in, but
+  // syncs nothing until the keychain opens.
+  keychainLocked = false;
+
   // Reads the token from the keychain, moving one an earlier version kept
   // in localStorage there. A keychain that cannot be used leaves the token
-  // in localStorage.
-  private async takeKeychainToken() {
+  // in localStorage. A locked one is asked again before giving up.
+  private async takeKeychainToken(tries = KEYCHAIN_TRIES) {
     const legacy = this.read("token");
-    try {
-      let token = await keychain<string | null>("session_token_get");
-      if (token == null && legacy) {
-        await keychain("session_token_set", { token: legacy });
-        token = legacy;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        let token = await keychain<string | null>("session_token_get");
+        if (token == null && legacy) {
+          await keychain("session_token_set", { token: legacy });
+          token = legacy;
+        }
+        this._keychainToken = token;
+        this.storage.removeItem("token");
+        if (this.keychainLocked) {
+          this.keychainLocked = false;
+          this._api = null;
+          if (this.error === KEYCHAIN_LOCKED) this.error = null;
+        }
+        return;
+      } catch (e) {
+        if ((e as { kind?: string } | null)?.kind !== "locked") {
+          this._keychainToken = undefined;
+          return;
+        }
+        if (attempt >= tries) break;
       }
-      this._keychainToken = token;
-      this.storage.removeItem("token");
-    } catch {
-      this._keychainToken = undefined;
     }
+    // An earlier version's token in localStorage still serves.
+    if (legacy) {
+      this._keychainToken = undefined;
+      return;
+    }
+    this._keychainToken = null;
+    this.keychainLocked = true;
+    this.error = KEYCHAIN_LOCKED;
+  }
+
+  // False while the keychain stays locked; each call asks it once more.
+  private async unlocked() {
+    if (!this.keychainLocked) return true;
+    await this.takeKeychainToken(1);
+    if (this.keychainLocked) this.changed();
+    return !this.keychainLocked;
   }
 
   // Desktop: kept in the keychain. A keychain that fails to store it keeps
@@ -521,6 +503,9 @@ export class Store extends EventTarget {
     if (!id) return;
     await this.api.deleteWorkspace(id, confirmTakedown);
     this.stop();
+    // Its writes have nowhere to go now.
+    const kept = this._outboxKey;
+    if (kept != null) this._outboxWrites = this._outboxWrites.then(() => this._outboxDb.write(kept, null)).catch(() => {});
     this.accounts = this.accounts.filter((a) => a.id !== id);
     this.me = null;
     this.write("account", null);
@@ -539,6 +524,8 @@ export class Store extends EventTarget {
     else this.changed();
   }
 
+  // The workspace left keeps its unsent writes on this device; they go once
+  // the same person opens it again.
   chooseWorkspace(id: string) {
     this.write("account", id);
     this.write("cursor", 0);
@@ -548,7 +535,6 @@ export class Store extends EventTarget {
     this.syncedAt = null;
     this.clearRecords();
     this.start();
-    this.adoptHeld();
   }
 
   // `_signingOut` is set before the first change goes out, so the web
@@ -561,7 +547,7 @@ export class Store extends EventTarget {
       this.stop();
       const api = this.api;
       const server = this.server;
-      this.dropHeld();
+      if (this.outbox.length) await this.holdWrites();
       this.dropSession();
       this.changed();
       try {
@@ -595,10 +581,12 @@ export class Store extends EventTarget {
     }
   }
 
-  // Forgets the token and the workspace data on this device.
+  // Forgets the token and the workspace data on this device. The outbox
+  // stays, for the same person's next sign-in.
   dropSession() {
     for (const key of ["token", "account", "cursor", "refreshed_at", "needs_profile", "link_index"]) this.write(key, null);
     if (this._keychainToken !== undefined) this._tokenDropped = this.setToken(null);
+    this.keychainLocked = false;
     this._api = null;
     this._generation++;
     this.syncing = false;
@@ -609,8 +597,9 @@ export class Store extends EventTarget {
     forgetLinkIndex(this);
   }
 
-  switchWorkspace(id: string) {
+  async switchWorkspace(id: string) {
     this.stop();
+    if (this.outbox.length) await this.keepWrites();
     this.chooseWorkspace(id);
   }
 
@@ -652,6 +641,12 @@ export class Store extends EventTarget {
       return;
     }
     const generation = this._generation;
+    if (this.keychainLocked && !(await this.unlocked())) return;
+    if (this.stale(generation)) return;
+    if (this.syncing) {
+      this._refreshAgain = true;
+      return;
+    }
     this.syncing = true;
     this.error = null;
     this.changed();
@@ -720,6 +715,11 @@ export class Store extends EventTarget {
   async sync({ resume = false } = {}) {
     if (this.syncing || !this.hasWorkspace) return;
     const generation = this._generation;
+    if (this.keychainLocked) {
+      if (!(await this.unlocked()) || this.stale(generation) || this.syncing) return;
+      // Nothing was fetched while the keychain stayed locked.
+      if (!this.cursor) return this.refresh();
+    }
     this.syncing = true;
     try {
       await this.loadOutbox();
@@ -819,9 +819,11 @@ export class Store extends EventTarget {
   }
 
   // Records a failed request. A 401 signs this device out; the Api calls
-  // this for every request, so writes do it too.
+  // this for every request, so writes do it too. Without the token, while
+  // the keychain is locked, a 401 says nothing about the session.
   fail(e: unknown) {
     if (!(e instanceof ApiError)) throw e;
+    if (this.keychainLocked) return;
     this.error = e.message;
     if (e.unreachable) this.offline = true;
     if (e.unauthenticated && this.signedIn && !this._holding) {
@@ -1000,7 +1002,7 @@ export class Store extends EventTarget {
   private async runFlush() {
     const generation = this._generation;
     // Writes kept from before go first; until they are read, nothing is sent.
-    if (this._outboxKey == null) return;
+    if (this._outboxKey == null || this.keychainLocked) return;
     while (this.outbox.length && !this.stale(generation)) {
       const entry = this.outbox[0];
       // Restored sealed: it waits until this device can open it.
@@ -2330,7 +2332,7 @@ export class Store extends EventTarget {
   // front of any writes queued since the store started. Nothing is sent or
   // kept before it has been read.
   loadOutbox(knownUser?: string): Promise<void> {
-    if (this._outboxKey != null || !this.signedIn || !this.hasWorkspace) return Promise.resolve();
+    if (this._outboxKey != null || !this.signedIn || this.keychainLocked || !this.hasWorkspace) return Promise.resolve();
     if (this._outboxLoad) return this._outboxLoad;
     const generation = this._generation;
     const load: Promise<void> = (async () => {
@@ -2353,6 +2355,7 @@ export class Store extends EventTarget {
       if (this.stale(generation)) return;
       this._outboxKey = key;
       this._outboxText = text;
+      this.write("held_writes", null);
       let kept: Entry[] = [];
       try {
         kept = JSON.parse(text || "null")?.outbox ?? [];
@@ -2544,15 +2547,12 @@ export class Store extends EventTarget {
     await this.snapshot();
   }
 
+  // Empties the records and the snapshot. The kept outbox stays where it is.
   clearRecords() {
     this.ai.clear();
     this.captureChat.clear();
     this.today = null;
     this.outbox = [];
-    if (this._outboxKey != null) {
-      const key = this._outboxKey;
-      this._outboxWrites = this._outboxWrites.then(() => this._outboxDb.write(key, null)).catch(() => {});
-    }
     this._outboxKey = null;
     this._outboxText = null;
     this._outboxLoad = null;
