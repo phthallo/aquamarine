@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { Store } from "../src/store";
-import { graphAround, MAX_NODES, type LocalGraph } from "../src/link_graph";
+import { graphAround, labelBox, layoutLocal, MAX_NODES, type GraphNode, type LocalGraph, type Orientation } from "../src/link_graph";
 import { memoryStorage } from "./fake_server.js";
 import type { Page, Task } from "../src/types";
 
@@ -82,5 +82,54 @@ describe("graphAround", () => {
       best = Math.min(best, performance.now() - start);
     }
     expect(best).toBeLessThan(5);
+  });
+});
+
+// A graph of `n` nodes: the centre, then first-step nodes split between
+// the sides, then (two steps out) second-step nodes hanging off them.
+function fixedGraph(n: number, twoSteps: boolean): LocalGraph {
+  const node = (i: number, side: "out" | "in", step: 1 | 2, parent: string | null): GraphNode =>
+    ({ id: `n${i}`, kind: "note", label: `A fairly long note title number ${i}`, side, step, parent });
+  const nodes: GraphNode[] = [{ id: "c", kind: "note", label: "The note in the middle of it all", side: "centre", step: 0, parent: null }];
+  const firstCount = twoSteps ? Math.ceil((n - 1) / 2) : n - 1;
+  for (let i = 1; i <= firstCount; i++) nodes.push(node(i, i % 3 === 0 ? "in" : "out", 1, null));
+  for (let i = firstCount + 1; i < n; i++) {
+    const parent = nodes[1 + ((i - firstCount - 1) % firstCount)];
+    nodes.push(node(i, parent.side as "out" | "in", 2, parent.id));
+  }
+  return { nodes, edges: nodes.slice(1).map((n) => ({ from: n.parent ?? "c", to: n.id })), out: 0, in: 0 };
+}
+
+const overlaps = (a: { left: number; right: number; top: number; bottom: number }, b: typeof a) =>
+  a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+describe("layoutLocal", () => {
+  const sizes: [number, number, Orientation][] = [[280, 300, "across"], [600, 500, "across"], [390, 420, "stacked"]];
+  it.each(sizes)("places 1 to 40 nodes at %i×%i (%s) with no node or label overlapping another", (width, height, orientation) => {
+    for (const twoSteps of [false, true]) for (let n = 1; n <= MAX_NODES; n++) {
+      const placed = layoutLocal(fixedGraph(n, twoSteps), width, height, orientation).nodes;
+      const where = `${n} nodes${twoSteps ? ", two steps" : ""}`;
+      expect(placed, where).toHaveLength(n);
+      const circles = placed.map((p) => ({ left: p.x - p.r, right: p.x + p.r, top: p.y - p.r, bottom: p.y + p.r }));
+      const labels = placed.flatMap((p) => (p.label ? [labelBox(p.label)] : []));
+      for (const c of circles) expect(c.left >= 0 && c.right <= width && c.top >= 0 && c.bottom <= height, where).toBe(true);
+      for (const l of labels) expect(l.left >= 0 && l.right <= width, where).toBe(true);
+      placed.forEach((a, i) => placed.slice(i + 1).forEach((b) => expect(Math.hypot(a.x - b.x, a.y - b.y), where).toBeGreaterThanOrEqual(a.r + b.r)));
+      labels.forEach((a, i) => {
+        labels.slice(i + 1).forEach((b) => expect(overlaps(a, b), where).toBe(false));
+        circles.forEach((c) => expect(overlaps(a, c), where).toBe(false));
+      });
+    }
+  });
+
+  it("puts links out right of the centre and links in left of it, or above and below when stacked, each labelled when there is room", () => {
+    const graph = fixedGraph(4, false);
+    const across = layoutLocal(graph, 600, 500).nodes;
+    for (const [w, h, o] of sizes) expect(layoutLocal(graph, w, h, o).nodes.map((p) => p.label?.text.length ?? 0).every((n) => n > 3), `${w}×${h}`).toBe(true);
+    expect(across.filter((p) => p.node.side === "out").every((p) => p.x > across[0].x)).toBe(true);
+    expect(across.filter((p) => p.node.side === "in").every((p) => p.x < across[0].x)).toBe(true);
+    const stacked = layoutLocal(graph, 390, 420, "stacked").nodes;
+    expect(stacked.filter((p) => p.node.side === "out").every((p) => p.y < stacked[0].y)).toBe(true);
+    expect(stacked.filter((p) => p.node.side === "in").every((p) => p.y > stacked[0].y)).toBe(true);
   });
 });
