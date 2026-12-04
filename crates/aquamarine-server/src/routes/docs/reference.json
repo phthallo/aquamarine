@@ -1496,7 +1496,7 @@
           ],
           "path": "/ai/runs/:id/cancel",
           "scope": "full",
-          "description": "Stops a running run before its next request to the model, with status `cancelled`. Changes it already proposed or saved stay. A run that has ended is answered as it is."
+          "description": "Stops a running run, with status `cancelled`. The run stops between pieces of the model's reply or before its next tool call. Changes it already proposed or saved stay. A run that has ended is answered as it is."
         }
       ]
     },

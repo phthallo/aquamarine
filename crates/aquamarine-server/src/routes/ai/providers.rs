@@ -1,6 +1,7 @@
 //! `/ai/providers` (`Api::V1::Ai::ProvidersController`): the model
 //! endpoints a user set up: Anthropic, or anything that speaks the OpenAI
 //! chat completions API. The key never leaves the server.
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use aquamarine_core::api::ai::{Provider, TestResult};
@@ -447,15 +448,15 @@ const SYSTEM: &str = "Reply with the single word OK.";
 const MAX_TOKENS: u32 = 16;
 const TIMEOUT: Duration = Duration::from_secs(120);
 const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
-/// A streamed reply can run to `agent::MAX_TOKENS`, so it fails when the
-/// provider sends nothing for this long, not after a fixed time.
-const STREAM_IDLE: Duration = Duration::from_secs(60);
 /// The time after which `runs::show` fails a run that is still going.
 const STREAM_LIMIT: Duration = Duration::from_secs(15 * 60);
 
+/// A streamed reply can run to `agent::MAX_TOKENS`, so it fails when the
+/// provider sends nothing for a while, not after a fixed time. Each read
+/// may wait as long as the first; `stream::read` holds later ones shorter.
 fn config_for(body: &Value) -> ureq::config::Config {
     if body.get("stream") == Some(&Value::Bool(true)) {
-        stream_http_config(STREAM_IDLE, STREAM_LIMIT, OPEN_TIMEOUT)
+        stream_http_config(stream::FIRST_PIECE, STREAM_LIMIT, OPEN_TIMEOUT)
     } else {
         http_config(TIMEOUT, OPEN_TIMEOUT)
     }
@@ -500,16 +501,17 @@ fn anthropic(provider: &Stored) -> Result<String, String> {
 /// 409, 429 or 5xx, and no redirects. Answers the parsed message or an
 /// `Ai::ProviderError` message.
 pub(super) fn anthropic_messages(provider: &Stored, body: &Value) -> Result<Value, String> {
-    anthropic_messages_streamed(provider, body, &mut |_| {})
+    anthropic_messages_streamed(provider, body, &mut |_| {}, &AtomicBool::new(false))
 }
 
 /// `anthropic_messages`, read as events when the body asks for a stream.
-/// `on_text` gets each new piece of reply text. The retry happens only
-/// before any of the answer is read.
+/// `on_text` gets each new piece of reply text; setting `stop` ends the
+/// read. The retry happens only before any of the answer is read.
 pub(super) fn anthropic_messages_streamed(
     provider: &Stored,
     body: &Value,
     on_text: &mut dyn FnMut(&str),
+    stop: &AtomicBool,
 ) -> Result<Value, String> {
     let name = provider.name();
     let model = provider.model();
@@ -557,7 +559,7 @@ pub(super) fn anthropic_messages_streamed(
         }
         status => return Err(format!("{name} returned an error ({status}).")),
     }
-    stream::read(reply, stream::Anthropic::new(name), name, on_text)
+    stream::read(reply, stream::Anthropic::new(name), name, on_text, stop)
 }
 
 /// `Ai::OpenaiClient#turn` for the test.
@@ -584,15 +586,17 @@ fn openai(provider: &Stored) -> Result<String, String> {
 /// One chat completions request with the key as a bearer token when one
 /// is set. Answers the parsed answer or an `Ai::ProviderError` message.
 pub(super) fn openai_chat(provider: &Stored, body: &Value) -> Result<Value, String> {
-    openai_chat_streamed(provider, body, &mut |_| {})
+    openai_chat_streamed(provider, body, &mut |_| {}, &AtomicBool::new(false))
 }
 
 /// `openai_chat`, read as events when the body asks for a stream and the
-/// endpoint sends one. `on_text` gets each new piece of reply text.
+/// endpoint sends one. `on_text` gets each new piece of reply text;
+/// setting `stop` ends the read.
 pub(super) fn openai_chat_streamed(
     provider: &Stored,
     body: &Value,
     on_text: &mut dyn FnMut(&str),
+    stop: &AtomicBool,
 ) -> Result<Value, String> {
     let name = provider.name();
     let model = provider.model();
@@ -624,5 +628,5 @@ pub(super) fn openai_chat_streamed(
         }
         status => return Err(format!("{name} returned an error ({status}).")),
     }
-    stream::read(reply, stream::OpenAi::new(name), name, on_text)
+    stream::read(reply, stream::OpenAi::new(name), name, on_text, stop)
 }

@@ -740,60 +740,139 @@ fn appended(body: &str, text: &str) -> String {
     }
 }
 
+/// `line` without the up to three spaces of indent a Markdown block may
+/// have; `None` when it is indented further, which makes it code.
+fn unindented(line: &str) -> Option<&str> {
+    let spaces = line.len() - line.trim_start_matches(' ').len();
+    (spaces <= 3 && !line[spaces..].starts_with('\t')).then(|| &line[spaces..])
+}
+
 /// The level and text of a Markdown ATX heading line.
 fn heading(line: &str) -> Option<(usize, &str)> {
+    let line = unindented(line)?;
     let level = line.chars().take_while(|c| *c == '#').count();
     let rest = &line[level..];
     ((1..=6).contains(&level) && (rest.is_empty() || rest.starts_with([' ', '\t'])))
         .then(|| (level, rest.trim().trim_end_matches('#').trim_end()))
 }
 
+/// The character and length of a code fence's opening line. A backtick
+/// fence's info string may not hold a backtick.
+fn fence_open(line: &str) -> Option<(char, usize)> {
+    let line = unindented(line)?;
+    let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let length = line.chars().take_while(|c| *c == mark).count();
+    let info = &line[length..];
+    (length >= 3 && !(mark == '`' && info.contains('`'))).then_some((mark, length))
+}
+
+/// Whether `line` closes a fence opened with `length` of `mark`.
+fn fence_closes(line: &str, mark: char, length: usize) -> bool {
+    let Some(line) = unindented(line) else {
+        return false;
+    };
+    let run = line.chars().take_while(|c| *c == mark).count();
+    run >= length && line[run..].trim().is_empty()
+}
+
+/// The lines a leading YAML frontmatter block takes, closing line included.
+fn frontmatter(lines: &[&str]) -> usize {
+    if lines.first().map(|l| l.trim_end()) != Some("---") {
+        return 0;
+    }
+    lines[1..]
+        .iter()
+        .position(|l| matches!(l.trim_end(), "---" | "..."))
+        .map_or(0, |at| at + 2)
+}
+
 /// The line index, level and text of each heading in `lines`. Lines inside
-/// code fences are not headings.
+/// code fences and frontmatter are not headings. A fence that never closes
+/// hides nothing, so that a section edit cannot run to the end of the note.
 fn headings<'a>(lines: &[&'a str]) -> Vec<(usize, usize, &'a str)> {
-    let mut fenced = false;
     let mut found = Vec::new();
-    for (i, line) in lines.iter().enumerate() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            fenced = !fenced;
-        } else if !fenced && let Some((level, title)) = heading(line) {
+    let mut i = frontmatter(lines);
+    while i < lines.len() {
+        if let Some((mark, length)) = fence_open(lines[i]) {
+            if let Some(close) = lines[i + 1..]
+                .iter()
+                .position(|l| fence_closes(l, mark, length))
+            {
+                i += close + 2;
+                continue;
+            }
+        } else if let Some((level, title)) = heading(lines[i]) {
             found.push((i, level, title));
         }
+        i += 1;
     }
     found
 }
 
+/// Why a heading name names no one section.
+#[derive(Debug, PartialEq)]
+enum NoSection {
+    Missing,
+    /// The headings that start with a name cut short by `outline`.
+    Ambiguous(Vec<String>),
+}
+
+impl NoSection {
+    fn message(&self, missing: &str) -> String {
+        match self {
+            Self::Missing => missing.to_string(),
+            Self::Ambiguous(titles) => format!(
+                "several headings start with that text; name one in full:\n{}",
+                titles.join("\n")
+            ),
+        }
+    }
+}
+
 /// The lines of the first section headed `name` (ignoring case): from its
 /// heading up to the next heading of the same or a higher level. A name
-/// ending in "…" is a heading `outline` cut short, so it matches as a prefix.
-fn section_lines(lines: &[&str], name: &str) -> Option<(usize, usize)> {
+/// that matches no heading but is `outline`'s cut of a longer one, ending
+/// in "…", matches the one heading that starts with it.
+fn section_lines(lines: &[&str], name: &str) -> Result<(usize, usize), NoSection> {
     let name = name.trim().trim_start_matches('#').trim();
-    let (name, cut) = match name.strip_suffix('…') {
-        Some(start) => (start.trim_end(), true),
-        None => (name, false),
-    };
     let all = headings(lines);
-    let at = all.iter().position(|(_, _, title)| {
-        if cut {
-            title
-                .get(..name.len())
-                .is_some_and(|start| start.eq_ignore_ascii_case(name))
-        } else {
-            title.eq_ignore_ascii_case(name)
+    let at = match all
+        .iter()
+        .position(|(_, _, title)| title.eq_ignore_ascii_case(name))
+    {
+        Some(at) => at,
+        None => {
+            let start = name
+                .strip_suffix('…')
+                .filter(|s| s.chars().count() == OUTLINE_TITLE_CHARS)
+                .ok_or(NoSection::Missing)?;
+            let starts = |title: &str| {
+                title
+                    .get(..start.len())
+                    .is_some_and(|t| t.eq_ignore_ascii_case(start))
+            };
+            let matches: Vec<usize> = (0..all.len()).filter(|&i| starts(all[i].2)).collect();
+            match matches[..] {
+                [] => return Err(NoSection::Missing),
+                [at] => at,
+                _ => {
+                    let titles = matches.iter().map(|&i| all[i].2.to_string()).collect();
+                    return Err(NoSection::Ambiguous(titles));
+                }
+            }
         }
-    })?;
+    };
     let (start, level, _) = all[at];
     let end = all[at + 1..]
         .iter()
         .find(|(_, l, _)| *l <= level)
         .map_or(lines.len(), |(i, _, _)| *i);
-    Some((start, end))
+    Ok((start, end))
 }
 
 /// `body` with the text under the first heading named `name` replaced by
-/// `text`, as `section_lines` bounds it; `None` when no heading has that name.
-fn with_section(body: &str, name: &str, text: &str) -> Option<String> {
+/// `text`, as `section_lines` bounds it.
+fn with_section(body: &str, name: &str, text: &str) -> Result<String, NoSection> {
     let lines: Vec<&str> = body.lines().collect();
     let (start, end) = section_lines(&lines, name)?;
     let mut out: Vec<&str> = lines[..=start].to_vec();
@@ -805,14 +884,14 @@ fn with_section(body: &str, name: &str, text: &str) -> Option<String> {
         out.push("");
         out.extend(&lines[end..]);
     }
-    Some(out.join("\n") + "\n")
+    Ok(out.join("\n") + "\n")
 }
 
 /// The first section of `body` headed `name`, heading line included.
-fn section(body: &str, name: &str) -> Option<String> {
+fn section(body: &str, name: &str) -> Result<String, NoSection> {
     let lines: Vec<&str> = body.lines().collect();
     let (start, end) = section_lines(&lines, name)?;
-    Some(lines[start..end].join("\n").trim_end().to_string() + "\n")
+    Ok(lines[start..end].join("\n").trim_end().to_string() + "\n")
 }
 
 const OUTLINE_HEADINGS: usize = 200;
@@ -858,15 +937,15 @@ fn note_answer(page: Value, heading: &str) -> Result<Value, ApiError> {
         _ => return Ok(Value::Object(fields)),
     };
     if !heading.is_empty() {
-        let Some(text) = section(&body, heading) else {
+        let text = section(&body, heading).map_err(|no| {
             let all = outline(&body);
-            let message = if all.is_empty() {
+            let missing = if all.is_empty() {
                 "the note has no headings".to_string()
             } else {
                 format!("the note has no heading with that text; its headings:\n{all}")
             };
-            return Err(refused(&message));
-        };
+            refused(&no.message(&missing))
+        })?;
         fields.remove("body");
         fields.insert("section".into(), json!(text));
         return Ok(Value::Object(fields));
@@ -1093,7 +1172,7 @@ async fn result(
                 appended(old, &added)
             } else {
                 with_section(old, &text(args, "heading"), &added)
-                    .ok_or_else(|| refused("the note has no heading with that text"))?
+                    .map_err(|no| refused(&no.message("the note has no heading with that text")))?
             };
             let mut attrs = Map::new();
             attrs.insert("body".into(), json!(body));
@@ -1490,16 +1569,75 @@ mod tests {
         let body = "# Trip\nintro\n## Packing\nsocks\n### Bags\none\n```\n# not a heading\n```\n## Route\nnorth\n";
         assert_eq!(
             with_section(body, "packing", "boots\nhat").as_deref(),
-            Some("# Trip\nintro\n## Packing\nboots\nhat\n\n## Route\nnorth\n")
+            Ok("# Trip\nintro\n## Packing\nboots\nhat\n\n## Route\nnorth\n")
         );
         assert_eq!(
             with_section(body, "## Route", "south\n").as_deref(),
-            Some(
+            Ok(
                 "# Trip\nintro\n## Packing\nsocks\n### Bags\none\n```\n# not a heading\n```\n## Route\nsouth\n"
             )
         );
-        assert_eq!(with_section(body, "not a heading", "x"), None);
-        assert_eq!(with_section(body, "Weather", "x"), None);
+        assert_eq!(
+            with_section(body, "not a heading", "x"),
+            Err(NoSection::Missing)
+        );
+        assert_eq!(with_section(body, "Weather", "x"), Err(NoSection::Missing));
+    }
+
+    #[test]
+    fn headings_follow_commonmark_fences_frontmatter_and_indent() {
+        let cases: &[(&str, &[&str])] = &[
+            ("```\n# in\n```\n# out", &["out"]),
+            ("~~~~\n# in\n~~~\n# in too\n~~~~\n# out", &["out"]),
+            ("```\n# in\n~~~\n# in too\n```\n# out", &["out"]),
+            ("````\n# in\n```\n# in too\n`````\n# out", &["out"]),
+            ("```\n# in\n``` x\n# in too\n```\n# out", &["out"]),
+            ("``` rust\n# in\n   ```  \n# out", &["out"]),
+            ("```a`b\n# shown\n```\n# out", &["shown", "out"]),
+            (
+                "```\n# after an unclosed fence\n## also",
+                &["after an unclosed fence", "also"],
+            ),
+            ("    ```\n# shown\n    ```", &["shown"]),
+            ("---\ntitle: x\n# yaml comment\n---\n# out", &["out"]),
+            ("---\n# yaml\n...\n# out", &["out"]),
+            ("---\n# no closing line", &["no closing line"]),
+            ("text\n---\n# shown\n---", &["shown"]),
+            (
+                "   # three spaces\n    # four spaces\n\t# tab",
+                &["three spaces"],
+            ),
+        ];
+        for (body, want) in cases {
+            let lines: Vec<&str> = body.lines().collect();
+            let got: Vec<&str> = headings(&lines).iter().map(|(_, _, t)| *t).collect();
+            assert_eq!(&got, want, "{body:?}");
+        }
+        assert_eq!(
+            section("# A\n```\nnever closed\n# B\nb\n", "A").as_deref(),
+            Ok("# A\n```\nnever closed\n")
+        );
+    }
+
+    #[test]
+    fn a_heading_cut_by_the_outline_matches_only_one_longer_heading() {
+        let start = "x".repeat(OUTLINE_TITLE_CHARS);
+        let cut = format!("{start}…");
+        let one = format!("# {start}yz\none\n");
+        assert_eq!(section(&one, &cut), Ok(one.clone()));
+        assert_eq!(section(&one, "xx…"), Err(NoSection::Missing));
+
+        let exact = format!("# {start}yz\none\n# {cut}\ntwo\n");
+        assert_eq!(section(&exact, &cut), Ok(format!("# {cut}\ntwo\n")));
+
+        let two = format!("# {start}yz\none\n# {start}w\ntwo\n");
+        assert_eq!(
+            section(&two, &cut),
+            Err(NoSection::Ambiguous(vec![
+                format!("{start}yz"),
+                format!("{start}w")
+            ]))
+        );
     }
 
     #[test]
@@ -1507,20 +1645,20 @@ mod tests {
         let body = "# Trip\nintro\n## Packing\nsocks\n### Bags\none\n```\n## Fake\n```\n## Route\nnorth\n\n";
         assert_eq!(
             section(body, "PACKING").as_deref(),
-            Some("## Packing\nsocks\n### Bags\none\n```\n## Fake\n```\n")
+            Ok("## Packing\nsocks\n### Bags\none\n```\n## Fake\n```\n")
         );
         assert_eq!(
             section(body, "Bags").as_deref(),
-            Some("### Bags\none\n```\n## Fake\n```\n")
+            Ok("### Bags\none\n```\n## Fake\n```\n")
         );
         assert_eq!(
             section(body, "## route").as_deref(),
-            Some("## Route\nnorth\n")
+            Ok("## Route\nnorth\n")
         );
-        assert_eq!(section(body, "Fake"), None);
+        assert_eq!(section(body, "Fake"), Err(NoSection::Missing));
         assert_eq!(
             section("## A\none\n## A\ntwo\n", "a").as_deref(),
-            Some("## A\none\n")
+            Ok("## A\none\n")
         );
     }
 
@@ -1536,7 +1674,7 @@ mod tests {
         let long = format!("# {}\ntext", "x".repeat(OUTLINE_TITLE_CHARS + 5));
         let shown = outline(&long);
         assert_eq!(shown, format!("# {}…", "x".repeat(OUTLINE_TITLE_CHARS)));
-        assert_eq!(section(&long, &shown), Some(format!("{long}\n")));
+        assert_eq!(section(&long, &shown), Ok(format!("{long}\n")));
 
         let many: String = (0..OUTLINE_HEADINGS + 3)
             .map(|i| format!("## H{i}\n"))
