@@ -32,7 +32,7 @@ Cancelling the system dialog returns to the screen with nothing saved.
 
 ### Becoming extended
 
-"New folder" opens a system dialog titled "Choose where to make the workspace folder"; the folder used is a new one inside the picked location, named after the workspace. "Use existing folder" opens a system dialog titled "Choose the workspace folder"; the picked folder itself is used. The app compares the path with the folder paths saved on this device for the user's other workspaces, and refuses the same folder, one inside another workspace's folder, or one that holds another workspace's folder. It does not read the folder for this check.
+"New folder" opens a system dialog titled "Choose where to make the workspace folder"; the folder used is a new one inside the picked location, named after the workspace. "Use existing folder" opens a system dialog titled "Choose the workspace folder"; the picked folder itself is used. The app compares the path with the folder paths saved on this device for the user's other workspaces, and refuses the same folder, one inside another workspace's folder, or one that holds another workspace's folder. It also reads the folder's `.aquamarine/index.json`, if there is one: a folder whose index names another of the user's workspaces (for example one synced from another device) is refused with "That folder belongs to <name>. Each workspace needs its own folder." An index naming a workspace the user no longer has is ignored, and the folder is taken over.
 
 ### While extended
 
@@ -50,7 +50,7 @@ The folder path is saved on this device for this workspace and the screen is rep
 | Web app | Never shown. | Cannot happen. |
 | New folder | The picked location is the parent; a folder named after the workspace is made inside it. If that folder already exists, it is used as it is. | No effect. |
 | Existing folder with notes | Adopted without overwriting. | No effect. |
-| Folder saved for another workspace on this device | Refused, as is a folder inside it or holding it. A folder used by another workspace on another device is not detected. | No effect. |
+| Folder saved for another workspace on this device | Refused, as is a folder inside it or holding it. A folder used by another workspace on another device is refused when its index names that workspace; a folder inside or holding such a folder is not detected. | No effect. |
 | Windows paths | The check strips trailing `/` and `\` and treats both as separators. The "New folder" path is joined by the desktop app itself. | No effect. |
 
 ## Cancel and interrupt
