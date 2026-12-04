@@ -363,19 +363,23 @@ describe("the aquamarine object", () => {
     expect([...root.querySelectorAll("span")].map((s) => s.innerHTML)).toEqual(["", "", ""]);
   });
 
-  it("keeps tokens per workspace and revokes all of them on sign-out", async () => {
-    const { host, store, server } = await running("", ["read:notes"]);
+  it("keeps tokens and settings per workspace and drops all of them on sign-out", async () => {
+    const { host, store, server, call } = await running("", ["read:notes"]);
     expect(host.states()[0]).toMatchObject({ enabled: true, running: true });
+    await call("settings.set", { city: "Lisbon" });
 
     store.switchWorkspace("a2");
     await settle();
     expect(host.states()[0]).toMatchObject({ enabled: false, running: false });
     await host.enable("probe");
     expect(store.read("ext_token:a2:probe")).not.toBeNull();
+    expect(await call("settings.get")).toEqual({});
+    await call("settings.set", { city: "Porto" });
 
     store.switchWorkspace("a1");
     await settle();
     expect(host.states()[0]).toMatchObject({ enabled: true, running: true });
+    expect(await call("settings.get")).toEqual({ city: "Lisbon" });
 
     const tokens = [store.read("ext_token:a1:probe"), store.read("ext_token:a2:probe")];
     await store.signOut();
@@ -384,6 +388,8 @@ describe("the aquamarine object", () => {
     expect(revoked).toEqual(expect.arrayContaining(tokens.map((t) => `Bearer ${t}`)));
     expect(store.read("ext_token:a1:probe")).toBeNull();
     expect(store.read("ext_token:a2:probe")).toBeNull();
+    expect(store.read("ext_settings:a1:probe")).toBeNull();
+    expect(store.read("ext_settings:a2:probe")).toBeNull();
   });
 
   it("only takes record ids where the API path takes one", async () => {
@@ -447,7 +453,7 @@ describe("the aquamarine object", () => {
     `;
     const { host, store } = await running(code, ["read:notes"]);
     await host.runCommand("probe", "try");
-    expect(JSON.parse(store.read("ext_settings:probe")!)).toEqual({ denied: "read:tasks", notes: store.pageList.length, version: 1 });
+    expect(JSON.parse(store.read("ext_settings:a1:probe")!)).toEqual({ denied: "read:tasks", notes: store.pageList.length, version: 1 });
   });
 
   it("records an extension that throws on load without stopping the others", async () => {
@@ -1116,7 +1122,7 @@ describe("extension tabs", () => {
     });
     const note = (id: string, at: number) => server.state.pages.push({ id, title: id, body: `Ran with Anna (${id})`, updated_at: new Date(at).toISOString(), tags: [], links: [] });
     const personal = (collection: string) => server.state.records.filter((r: any) => r.extension_id === "personal" && r.collection === collection).map((r: any) => r.data);
-    const settings = () => JSON.parse(store.read("ext_settings:personal") || "{}");
+    const settings = () => JSON.parse(store.read(`ext_settings:${store.accountId}:personal`) || "{}");
     server.state.records.push({ id: "anna-1", extension_id: "people", collection: "people", data: { name: "Anna" }, tags: [] });
     await host.install((await host.index()).find((e) => e.id === "people")!);
     await host.enable("people");
@@ -1181,7 +1187,7 @@ describe("extension tabs", () => {
     await mirror.host.enable("personal");
     await settle();
     mirror.store.setAiEnabled(true);
-    mirror.store.write("ext_settings:personal", JSON.stringify({ daily: true }));
+    mirror.store.write(`ext_settings:${mirror.store.accountId}:personal`, JSON.stringify({ daily: true }));
     await mirror.host.dailySummary();
     expect(sent).toHaveLength(3);
   });
@@ -1206,7 +1212,7 @@ describe("extension tabs", () => {
     }
     await store.refresh();
     store.setAiEnabled(true);
-    const settings = () => JSON.parse(store.read("ext_settings:personal") || "{}");
+    const settings = () => JSON.parse(store.read(`ext_settings:${store.accountId}:personal`) || "{}");
 
     await host.viewAction("personal", "personal", "daily_on", {}, "");
     await vi.waitFor(() => expect(settings().last).toBeTruthy());

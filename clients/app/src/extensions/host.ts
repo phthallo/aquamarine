@@ -5,9 +5,9 @@
 // with just its scopes, and the sandbox never sees the token.
 //
 // Storage: `ext_installed` (ids installed from an index), `ext:<id>` (that
-// extension's manifest and code), `ext_settings:<id>`, `ext_index_url`.
-// The server binds an extension's token to one workspace, so enabling is per
-// workspace: `ext_enabled:<account>`, `ext_token:<account>:<id>`,
+// extension's manifest and code), `ext_index_url`.
+// The server binds an extension's token to one workspace, so enabling and
+// settings are per workspace: `ext_settings:<account>:<id>`, `ext_enabled:<account>`, `ext_token:<account>:<id>`,
 // `ext_device:<account>:<id>`, `ext_scopes:<account>:<id>` (the scopes the
 // person granted), `ext_registered:<account>:<id>` (the manifest version
 // whose collections and tools the server last took).
@@ -366,7 +366,7 @@ export class ExtensionHost extends EventTarget {
     this.installed.delete(id);
     this.errors.delete(id);
     this.store.write(`ext:${id}`, null);
-    this.store.write(`ext_settings:${id}`, null);
+    for (const key of this.storedKeys("ext_settings:")) if (key.endsWith(`:${id}`)) this.store.write(key, null);
     this.setList("ext_installed", this.list("ext_installed").filter((i) => i !== id));
     this.changed();
   }
@@ -429,21 +429,26 @@ export class ExtensionHost extends EventTarget {
   }
 
   // Sign-out: every extension token on this device goes with the user's,
-  // in every workspace, running or not.
+  // in every workspace, running or not, and so do extension settings.
   private revokeAll() {
     for (const id of [...this.running.keys()]) this.stop(id);
-    const storage = this.store.storage as { length?: number; key?(i: number): string | null };
-    const keys: string[] = [];
-    for (let i = 0; i < (storage.length ?? 0); i++) {
-      const key = storage.key?.(i);
-      if (key?.startsWith("ext_token:")) keys.push(key);
-    }
-    for (const key of keys) {
+    for (const key of this.storedKeys("ext_token:")) {
       const token = this.store.read(key);
       if (token && this.store.server) new Api({ server: this.store.server, token, fetch: this.store.fetchFn }).delete("/session").catch(() => {});
       const rest = key.slice("ext_token:".length);
       for (const name of TOKEN_KEYS) this.store.write(`${name}:${rest}`, null);
     }
+    for (const key of this.storedKeys("ext_settings:")) this.store.write(key, null);
+  }
+
+  private storedKeys(prefix: string) {
+    const storage = this.store.storage as { length?: number; key?(i: number): string | null };
+    const keys: string[] = [];
+    for (let i = 0; i < (storage.length ?? 0); i++) {
+      const key = storage.key?.(i);
+      if (key?.startsWith(prefix)) keys.push(key);
+    }
+    return keys;
   }
 
   private key(name: string, id: string) { return `${name}:${this.store.accountId}:${id}`; }
@@ -723,7 +728,7 @@ export class ExtensionHost extends EventTarget {
     const ext = this.running.get(PERSONAL);
     // Before the first sync the pages are this device's snapshot.
     if (this.summarising || !ext || installed?.source !== "index" || !installed.official || !this.store.aiEnabled || !this.store.syncedAt) return;
-    const key = `ext_settings:${PERSONAL}`;
+    const key = this.key("ext_settings", PERSONAL);
     const settings = () => { try { return JSON.parse(this.store.read(key) || "{}") as Record<string, any>; } catch { return {}; } };
     const today = localDay(now);
     const start = settings();
@@ -1183,12 +1188,12 @@ const HANDLERS: Record<string, Handler> = {
     this.open?.(r);
   },
   "settings.get"(ext) {
-    try { return JSON.parse(this.store.read(`ext_settings:${ext.manifest.id}`) || "{}"); } catch { return {}; }
+    try { return JSON.parse(this.store.read(`ext_settings:${this.store.accountId}:${ext.manifest.id}`) || "{}"); } catch { return {}; }
   },
   "settings.set"(ext, [values]) {
     const json = JSON.stringify(obj(values, "settings"));
     if (json.length > SETTINGS_LIMIT) throw new Error(`settings are larger than ${SETTINGS_LIMIT / 1024} KB`);
-    this.store.write(`ext_settings:${ext.manifest.id}`, json);
+    this.store.write(`ext_settings:${this.store.accountId}:${ext.manifest.id}`, json);
     if (ext.manifest.id === PERSONAL) queueMicrotask(() => void this.dailySummary());
     return JSON.parse(json);
   },
