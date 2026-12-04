@@ -541,9 +541,9 @@ describe("app", () => {
   });
 
   it("puts extension tabs under their own heading and keeps each section's order apart", async () => {
-    const server = fakeServer();
+    const server = fakeServer({ preferences: { sidebar: { order: ["ext/people/people", "today", "ext/recipes/recipes", "tasks"] } } });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
-    store.write("sidebar_order", JSON.stringify(["ext/people/people", "today", "ext/recipes/recipes", "tasks"]));
+    await store.refresh();
     const items = [
       { route: "today", label: "Today", icon: "•" },
       { route: "tasks", label: "Tasks", icon: "•" },

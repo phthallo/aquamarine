@@ -27,6 +27,7 @@ const MEMBER_KEYS: &[&str] = &[
     "journal_swept_on",
     "daily_report_email",
     "weekly_report_email",
+    "sidebar",
 ];
 
 pub(crate) fn member_key(key: &str) -> bool {
@@ -98,12 +99,13 @@ const HASHES: &[(&str, Option<&[&str]>)] = &[
     ("today_dashboard", None),
     ("theme_tokens", None),
     ("themes", None),
+    ("sidebar", None),
 ];
 
 const JOURNAL_SWEEP: &[&str] = &["off", "17:00", "18:00", "19:00", "20:00", "21:00", "22:00"];
 
 /// `Account::Preferences::DEFAULTS`, in its order.
-fn defaults() -> [(&'static str, Value); 34] {
+fn defaults() -> [(&'static str, Value); 35] {
     [
         ("theme", json!("system")),
         ("accent", json!("orange")),
@@ -140,6 +142,8 @@ fn defaults() -> [(&'static str, Value); 34] {
         ("theme_tokens", json!({})),
         ("theme_style", json!("")),
         ("themes", json!({})),
+        // The sidebar's link order, hidden and shown links, and width.
+        ("sidebar", json!({})),
         // The hour the capture chat starts listing tasks the day's journal
         // mentions, and the last entry it listed them for.
         ("journal_sweep", json!("18:00")),
@@ -333,6 +337,7 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
         ("today_dashboard", 20_000),
         ("theme_tokens", 5_000),
         ("themes", 200_000),
+        ("sidebar", 10_000),
     ] {
         if prefs.get(key).map_or(0, json_bytes) > max {
             add(key, "is too large");
@@ -430,7 +435,7 @@ mod tests {
             "custom_css": null
         });
         let prefs = all(&stored);
-        assert_eq!(prefs.len(), 34);
+        assert_eq!(prefs.len(), 35);
         assert_eq!(prefs["theme"], "dark");
         assert_eq!(prefs["accent"], "orange");
         assert_eq!(prefs["focus_minutes"], 40);
