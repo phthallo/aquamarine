@@ -6,7 +6,7 @@ import type { Nav } from "./shell";
 import { useStore } from "../solid";
 import { render } from "../markdown";
 import { fmtDay, fmtTime, isoDate, parseTime } from "../format";
-import { acceptVerb, groupActions, itemLabel, pastOf, pastOfAll, pendingTask, type Group, type Thread, type Verb } from "../ai_session";
+import { acceptVerb, groupActions, itemLabel, mergeContext, pastOf, pastOfAll, pendingTask, type Group, type Thread, type Verb } from "../ai_session";
 import { BulkStatus, marks, showChange } from "./ai_inline";
 import { Button } from "~/ui/button";
 import { ProposalRow } from "~/ui/proposal-row";
@@ -64,12 +64,6 @@ export function describe(context: AiContext) {
 // before it is sent.
 export type ContextPart = "selection" | "page_id" | "task_ids" | "event_ids" | "page_ids";
 const PARTS: ContextPart[] = ["selection", "page_id", "task_ids", "event_ids", "page_ids"];
-
-export function withoutParts(context: AiContext, off: ReadonlySet<ContextPart>): AiContext {
-  const out = { ...context };
-  for (const part of off) delete out[part];
-  return out;
-}
 
 function partLabel(part: ContextPart, context: AiContext, store: Store): string | null {
   const count = (n: number | undefined, one: string) => (n ? `${n} ${one}${n === 1 ? "" : "s"}` : null);
@@ -506,7 +500,7 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
   async function send(text: string, typed = false) {
     text = text.trim();
     if (!text) return;
-    const sent = await props.store.ai.ask(text, withoutParts(context(), parts.off()), ai().id);
+    const sent = await props.store.ai.ask(text, context(), ai().id, parts.off());
     if (sent) parts.reset();
     if (sent && typed) setPrompt("");
     if (!typed) input.focus();
@@ -551,7 +545,8 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
         ref={(el) => { input = el; queueMicrotask(() => el.focus()); }}
       />
       <div class="ai-context">
-        <ContextChips store={props.store} context={context()} off={parts.off()} toggle={parts.toggle} />
+        {/* A branch's own context is listed too: it goes with every message. */}
+        <ContextChips store={props.store} context={mergeContext(ai().context, context())} off={parts.off()} toggle={parts.toggle} />
         <Show when={ai().busy}><Button variant="outline" size="sm" class="ai-stop" onClick={() => props.store.ai.cancel(ai().id)}>Stop</Button></Show>
         <Show when={runs().length && !ai().busy}><button type="button" class="link ai-link" data-tone="quiet" onClick={() => { props.store.ai.restart(ai().id); input.focus(); }}>New conversation</button></Show>
         <button type="button" class="link ai-link" data-tone="quiet" onClick={() => props.nav.go("settings/assistant")}>History</button>

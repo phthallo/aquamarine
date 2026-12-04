@@ -8,7 +8,7 @@ import type { Nav } from "./shell";
 import type { Thread } from "../ai_session";
 import { groupLabel, hasContent, pastOfAll } from "../ai_session";
 import { useStore } from "../solid";
-import { Answer, collectContext, ContextChips, describe, QueuedList, useContextParts, withoutParts } from "./ai_bar";
+import { Answer, collectContext, ContextChips, describe, QueuedList, useContextParts } from "./ai_bar";
 import { BulkStatus, ProposalBar } from "./ai_inline";
 import { attrIs, contextAt, type Pointed } from "../point_context";
 
@@ -498,7 +498,7 @@ export function CommandAi(props: Common & { open: boolean; onOpen: () => void; o
 
   const parts = useContextParts();
   const send = async (text: string) => {
-    const sent = await props.store.ai.ask(text, withoutParts(context(), parts.off()));
+    const sent = await props.store.ai.ask(text, context(), undefined, parts.off());
     if (sent) parts.reset();
     return sent;
   };

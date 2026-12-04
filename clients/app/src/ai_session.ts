@@ -30,9 +30,13 @@ export interface Thread {
   runs: AiRun[];
   busy: boolean;
   // Messages sent while a run was going, oldest first, each with the
-  // screen's context from when it was typed.
+  // context it was typed with.
   queued: Queued[];
   error: string | null;
+  // A run was asked for and its id hasn't come back; `stopAsked` is a Stop
+  // pressed meanwhile, done once the id comes.
+  starting?: boolean;
+  stopAsked?: boolean;
   context?: AiContext;
   label?: string;
   anchor?: string;
@@ -133,9 +137,12 @@ export class AiSession {
   // or not anything shows the thread. A branch sends what it was dropped
   // on along with the screen's own context. A message sent while the
   // thread is busy, or while earlier ones still wait, joins its queue and
-  // goes once the runs before it end.
-  async ask(prompt: string, context: AiContext, threadId?: string): Promise<boolean> {
+  // goes once the runs before it end. The parts in `off` were switched off
+  // and are sent from neither the screen nor the branch.
+  async ask(prompt: string, screen: AiContext, threadId?: string, off: ReadonlySet<keyof AiContext> = new Set()): Promise<boolean> {
     const thread = this.find(threadId) || this.thread;
+    const context = { ...mergeContext(thread.context, screen) };
+    for (const part of off) delete context[part];
     if (!thread.busy && !thread.queued.length) return this.start(thread, prompt, context);
     thread.queued.push({ id: `q${++queuedCount}`, prompt, context });
     this.store.changed();
@@ -147,12 +154,21 @@ export class AiSession {
   // the poll then ends and the queue moves on.
   async cancel(threadId?: string) {
     const thread = this.find(threadId) || this.thread;
+    if (thread.starting) { thread.stopAsked = true; return; }
     const run = thread.runs.at(-1);
     if (!run || run.status !== "running") return;
+    await this.stopRun(thread, run);
+  }
+
+  // The run as it stands after the request.
+  private async stopRun(thread: Thread, run: AiRun): Promise<AiRun> {
     try {
-      this.put(thread, await this.store.api.cancelAiRun(run.id));
+      const stopped = await this.store.api.cancelAiRun(run.id);
+      this.put(thread, stopped);
+      return stopped;
     } catch (e) {
       note((e as Error).message || "That didn't work. Try again.", "error");
+      return run;
     }
   }
 
@@ -178,19 +194,25 @@ export class AiSession {
     const generation = this.store.generation;
     thread.busy = true;
     thread.error = null;
+    thread.starting = true;
+    thread.stopAsked = false;
     this.store.changed();
     let run: AiRun;
     try {
-      run = await this.store.api.aiRun(prompt, mergeContext(thread.context, context), thread.runs.at(-1)?.conversation_id);
+      run = await this.store.api.aiRun(prompt, context, thread.runs.at(-1)?.conversation_id);
     } catch (e) {
+      thread.starting = thread.stopAsked = false;
       if (this.store.stale(generation)) return false;
       thread.busy = false;
       thread.error = (e as Error).message;
       this.store.changed();
       return false;
     }
+    const stop = thread.stopAsked;
+    thread.starting = thread.stopAsked = false;
     if (this.store.stale(generation)) return false;
     this.put(thread, run);
+    if (stop && run.status === "running") run = await this.stopRun(thread, run);
     void this.poll(thread, run, generation);
     return true;
   }
@@ -399,7 +421,7 @@ export class AiSession {
 
 // A branch's own context with the screen's laid over it: ids are joined,
 // and the screen's selection, if any, comes after what was dropped on.
-function mergeContext(base: AiContext | undefined, now: AiContext): AiContext {
+export function mergeContext(base: AiContext | undefined, now: AiContext): AiContext {
   if (!base) return now;
   const out: AiContext = { ...now, ...base };
   for (const key of ["task_ids", "event_ids", "page_ids"] as const) {
