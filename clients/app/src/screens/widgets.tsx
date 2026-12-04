@@ -474,18 +474,20 @@ function RoutineWidget(props: WidgetProps) {
     <div class="widget-body">
       <Show when={routine()} fallback={<Empty text="This routine was deleted." />}>{(r) => (
         <>
-          <ol class="steps">
+          <ul class="routine-steps">
             <For each={r().steps || []}>{(s) => (
               <li>
-                {s.icon ? `${s.icon} ` : ""}{s.name}
+                <span>{s.icon ? `${s.icon} ` : ""}{s.name}</span>
                 <Show when={s.estimated_seconds > 0}><span class="dur">{Math.ceil(s.estimated_seconds / 60)} min</span></Show>
               </li>
             )}</For>
-          </ol>
-          <Show when={r().predicted_seconds}>{(seconds) => (
-            <div class="muted">{fmtSecondsShort(seconds())} · {fmtDoneAround(seconds(), now(), store().timeFormat, store().timezone)}</div>
-          )}</Show>
-          <Button size="sm" onClick={() => props.nav.routine(r().id, true)}>Start</Button>
+          </ul>
+          <div class="routine-foot">
+            <Show when={r().predicted_seconds}>{(seconds) => (
+              <span class="muted">{fmtSecondsShort(seconds())} · {fmtDoneAround(seconds(), now(), store().timeFormat, store().timezone)}</span>
+            )}</Show>
+            <Button size="sm" onClick={() => props.nav.routine(r().id, true)}>Start</Button>
+          </div>
         </>
       )}</Show>
     </div>
