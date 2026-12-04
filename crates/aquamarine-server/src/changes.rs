@@ -103,6 +103,15 @@ impl Changes {
     pub async fn save(self, conn: &mut PgConnection) -> Result<Events, sqlx::Error> {
         let now = time::now();
         let mut events = Events::new(self.account_id);
+        if !self.entries.is_empty() {
+            // `GET /changes` reads `id > since`. Without the lock a later id
+            // can commit first, and a reader that moves past it never sees
+            // the earlier one. Held until the transaction ends.
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1::text))")
+                .bind(self.account_id)
+                .execute(&mut *conn)
+                .await?;
+        }
         for entry in self.entries {
             sqlx::query(
                 "INSERT INTO changes (account_id, record_type, record_id, action, created_at) \
