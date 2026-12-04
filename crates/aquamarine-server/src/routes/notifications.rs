@@ -1,5 +1,7 @@
 //! `/notifications` (`Api::V1::NotificationsController` and the
-//! `Notification` model).
+//! `Notification` model). A notification is for one member, or for every
+//! member when `user_id` is null; each member marks it read for themselves
+//! in `notification_reads`.
 use aquamarine_core::api::notifications::Notification;
 use axum::extract::{Path, State};
 use axum::routing::{get, patch, post};
@@ -38,7 +40,12 @@ const KINDS: &[&str] = &[
     "weekly_report",
 ];
 
-const COLUMNS: &str = "id, kind, title, body, path, read_at, created_at";
+/// The notifications member `$2` of workspace `$1` sees, with their own
+/// `read_at`.
+pub(crate) const VISIBLE: &str = "SELECT n.id, n.kind, n.title, n.body, n.path, r.read_at, \
+     n.created_at FROM notifications n LEFT JOIN notification_reads r \
+     ON r.notification_id = n.id AND r.user_id = $2 \
+     WHERE n.account_id = $1 AND (n.user_id IS NULL OR n.user_id = $2)";
 
 fn json(row: &PgRow, zone: Tz) -> Result<Notification, sqlx::Error> {
     Ok(Notification {
@@ -58,13 +65,14 @@ fn json(row: &PgRow, zone: Tz) -> Result<Notification, sqlx::Error> {
 async fn list(
     conn: &mut PgConnection,
     account: Uuid,
+    user: Uuid,
     zone: Tz,
 ) -> Result<Vec<Notification>, sqlx::Error> {
     sqlx::query(&format!(
-        "SELECT {COLUMNS} FROM notifications WHERE account_id = $1 \
-         ORDER BY read_at IS NULL DESC, created_at DESC LIMIT 50"
+        "{VISIBLE} ORDER BY r.read_at IS NULL DESC, n.created_at DESC LIMIT 50"
     ))
     .bind(account)
+    .bind(user)
     .fetch_all(&mut *conn)
     .await?
     .iter()
@@ -93,24 +101,42 @@ fn validate(row: &PgRow) -> Result<(), ApiError> {
     }
 }
 
-/// `update!(read_at:)`: `updated_at` moves only when `read_at` changed, and
-/// the update is logged either way.
+/// Marks `row` read or unread for `user`. The update is logged either way.
 async fn set_read_at(
     conn: &mut PgConnection,
     changes: &mut Changes,
     row: &PgRow,
+    user: Uuid,
     read_at: Option<NaiveDateTime>,
 ) -> Result<(), ApiError> {
     validate(row)?;
     let id: Uuid = row.try_get("id")?;
     changes.updated("Notification", id);
-    if row.try_get::<Option<NaiveDateTime>, _>("read_at")? != read_at {
-        sqlx::query("UPDATE notifications SET read_at = $2, updated_at = $3 WHERE id = $1")
+    if row.try_get::<Option<NaiveDateTime>, _>("read_at")? == read_at {
+        return Ok(());
+    }
+    match read_at {
+        Some(at) => {
+            sqlx::query(
+                "INSERT INTO notification_reads (notification_id, user_id, read_at) \
+                 VALUES ($1, $2, $3) ON CONFLICT (notification_id, user_id) \
+                 DO UPDATE SET read_at = EXCLUDED.read_at",
+            )
             .bind(id)
-            .bind(read_at)
-            .bind(time::now())
+            .bind(user)
+            .bind(at)
             .execute(&mut *conn)
             .await?;
+        }
+        None => {
+            sqlx::query(
+                "DELETE FROM notification_reads WHERE notification_id = $1 AND user_id = $2",
+            )
+            .bind(id)
+            .bind(user)
+            .execute(&mut *conn)
+            .await?;
+        }
     }
     Ok(())
 }
@@ -120,7 +146,23 @@ async fn index(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<Notification>>, ApiError> {
     let mut conn = state.pool.acquire().await?;
-    Ok(Json(list(&mut conn, ctx.account.id, ctx.zone).await?))
+    Ok(Json(
+        list(&mut conn, ctx.account.id, ctx.user.id, ctx.zone).await?,
+    ))
+}
+
+async fn find(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+    id: Uuid,
+) -> Result<Option<PgRow>, sqlx::Error> {
+    sqlx::query(&format!("{VISIBLE} AND n.id = $3"))
+        .bind(account)
+        .bind(user)
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await
 }
 
 /// `PATCH` and `PUT /notifications/:id`: marks it read, or unread again
@@ -133,14 +175,9 @@ async fn update(
 ) -> Result<Json<Notification>, ApiError> {
     let id = Uuid::parse_str(&id).map_err(|_| ApiError::not_found())?;
     let mut tx = state.pool.begin().await?;
-    let row = sqlx::query(&format!(
-        "SELECT {COLUMNS} FROM notifications WHERE account_id = $1 AND id = $2"
-    ))
-    .bind(ctx.account.id)
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(ApiError::not_found)?;
+    let row = find(&mut tx, ctx.account.id, ctx.user.id, id)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
     // `params.fetch(:read, true)`: a key sent as null reads as false.
     let read = params
         .get("read")
@@ -155,14 +192,11 @@ async fn update(
         None
     };
     let mut changes = Changes::new(ctx.account.id);
-    set_read_at(&mut tx, &mut changes, &row, read_at).await?;
+    set_read_at(&mut tx, &mut changes, &row, ctx.user.id, read_at).await?;
     let events = changes.save(&mut tx).await?;
-    let row = sqlx::query(&format!(
-        "SELECT {COLUMNS} FROM notifications WHERE id = $1"
-    ))
-    .bind(id)
-    .fetch_one(&mut *tx)
-    .await?;
+    let row = find(&mut tx, ctx.account.id, ctx.user.id, id)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
     let body = json(&row, ctx.zone)?;
     tx.commit().await?;
     events.send(&state.pool);
@@ -177,18 +211,17 @@ async fn read_all(
 ) -> Result<Json<Vec<Notification>>, ApiError> {
     let now = time::now();
     let mut tx = state.pool.begin().await?;
-    let unread = sqlx::query(&format!(
-        "SELECT {COLUMNS} FROM notifications WHERE account_id = $1 AND read_at IS NULL ORDER BY id"
-    ))
-    .bind(ctx.account.id)
-    .fetch_all(&mut *tx)
-    .await?;
+    let unread = sqlx::query(&format!("{VISIBLE} AND r.read_at IS NULL ORDER BY n.id"))
+        .bind(ctx.account.id)
+        .bind(ctx.user.id)
+        .fetch_all(&mut *tx)
+        .await?;
     let mut changes = Changes::new(ctx.account.id);
     for row in &unread {
-        set_read_at(&mut tx, &mut changes, row, Some(now)).await?;
+        set_read_at(&mut tx, &mut changes, row, ctx.user.id, Some(now)).await?;
     }
     let events = changes.save(&mut tx).await?;
-    let body = list(&mut tx, ctx.account.id, ctx.zone).await?;
+    let body = list(&mut tx, ctx.account.id, ctx.user.id, ctx.zone).await?;
     tx.commit().await?;
     events.send(&state.pool);
     Ok(Json(body))

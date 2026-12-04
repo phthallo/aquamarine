@@ -15,6 +15,10 @@ pub const CASES: &[Case] = &[
     case("keys/collection-keys", collection_keys),
     case("keys/collection-keys-refusals", collection_refusals),
     case("keys/encryption-pages", encryption_pages),
+    case(
+        "keys/encryption-pages-clears-ai-prompts",
+        encryption_clears_prompts,
+    ),
     case("keys/encryption-refusals", encryption_refusals),
 ];
 
@@ -742,6 +746,53 @@ fn encryption_pages(env: &Env) -> Outcome {
     }
     put(json!({ "key_version": 1, "records": [], "grants": [] }))?
         .refused(422, "key version must be 2")
+}
+
+/// Earlier AI runs held note text in their prompt and quoted selection;
+/// once the notes are encrypted neither is kept, and the run's flags stay.
+fn encryption_clears_prompts(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    for (prompt, context) in [
+        (
+            "Met Lee for lunch",
+            json!({ "capture": true, "screen": "capture" }),
+        ),
+        (
+            "What does this mean?",
+            json!({ "light": true, "selection": "Grow beans", "page_id": Uuid::new_v4().to_string() }),
+        ),
+    ] {
+        env.exec(
+            sqlx::query("INSERT INTO ai_runs (id, user_id, account_id, conversation_id, prompt, context, reply, status, created_at, updated_at) VALUES ($1, $2, $3, $1, $4, $5, 'Done.', 'done', now(), now())")
+                .bind(Uuid::new_v4())
+                .bind(ws.user_id)
+                .bind(ws.account_id)
+                .bind(prompt)
+                .bind(context),
+        )?;
+    }
+    encrypt_pages(env, &ws)?;
+    let left: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT COUNT(*) FROM ai_runs WHERE account_id = $1 AND (prompt <> '' OR context ? 'selection')",
+        )
+        .bind(ws.account_id),
+    )?;
+    if left != 0 {
+        return Err(format!("{left} runs still hold note text"));
+    }
+    let flags: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT COUNT(*) FROM ai_runs WHERE account_id = $1 AND (context ? 'capture' OR context ? 'light')",
+        )
+        .bind(ws.account_id),
+    )?;
+    if flags != 2 {
+        return Err(format!(
+            "expected both runs to keep their flags, {flags} did"
+        ));
+    }
+    Ok(())
 }
 
 fn encryption_refusals(env: &Env) -> Outcome {

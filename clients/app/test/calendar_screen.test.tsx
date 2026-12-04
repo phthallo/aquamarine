@@ -2,8 +2,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import { calendarScreen } from "../src/screens/calendar";
+import { calendarScreen, eventEditor } from "../src/screens/calendar";
 import type { Nav, Screen } from "../src/screens/shell";
+import { keysFor } from "../src/collection_keys";
 
 const wait = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 // The fake server's workspace date is 2026-11-03.
@@ -54,5 +55,25 @@ describe("calendar screen", () => {
     const { starts_at, ends_at } = patches()[0].body as { starts_at: string; ends_at: string };
     expect(new Date(starts_at).getDate()).toBe(4);
     expect(new Date(ends_at).getTime() - new Date(starts_at).getTime()).toBe(3600000);
+  });
+});
+
+describe("event sheet title", () => {
+  it.each([[false, 1], [true, 0]])("events encrypted: %s; the server parses the typed title %i times",async (encrypted, parses) => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const keys = keysFor(store);
+    keys.ready = async () => {};
+    keys.encrypted = (_extension: string, collection: string) => encrypted && collection === "calendar_events";
+    void eventEditor(store, { start: new Date("2026-11-20T10:00:00Z"), end: new Date("2026-11-20T11:00:00Z"), zone: "UTC" });
+    await vi.waitFor(() => expect(document.querySelector(".event-editor form")).not.toBeNull());
+    const title = document.querySelector<HTMLInputElement>(".event-editor #event-title")!;
+    title.value = "Lunch with Sam tomorrow at 1pm";
+    title.dispatchEvent(new Event("input", { bubbles: true }));
+    await wait(400);
+    expect(server.state.requests.filter((r: { path: string }) => r.path === "/parse")).toHaveLength(parses);
+    document.querySelector(".event-editor")?.remove();
+    store.stop();
   });
 });

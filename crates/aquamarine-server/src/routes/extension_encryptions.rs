@@ -921,6 +921,17 @@ async fn redact_ai_history(
     install: &Install,
     collection: &str,
 ) -> Result<(), ApiError> {
+    // A run still going clears its own when it ends (`agent::forget_sealed_text`);
+    // clearing it here would take the prompt from a run not yet started.
+    if install.core() && collection == PAGES.table {
+        sqlx::query(
+            "UPDATE ai_runs SET prompt = '', context = context - 'selection' \
+             WHERE account_id = $1 AND status <> 'running'",
+        )
+        .bind(account)
+        .execute(&mut *tx)
+        .await?;
+    }
     let names: Vec<String> = match core(collection).filter(|_| install.core()) {
         Some(core) => core.tools.iter().map(|t| (*t).to_string()).collect(),
         None if install.core() => Vec::new(),

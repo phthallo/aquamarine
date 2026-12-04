@@ -7,6 +7,7 @@ import { Answer } from "./ai_bar";
 import { Composer } from "../ui/composer";
 import { attempt } from "../notify";
 import { followBottom } from "../follow_bottom";
+import { CaptureConsent } from "./capture_consent";
 
 export function CaptureChat(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">; route: () => string; onClose: () => void }) {
   const store = useStore(props.store);
@@ -62,7 +63,7 @@ export function CaptureChat(props: { store: Store; nav: Pick<Nav, "go" | "task" 
                   <button type="button" class="link" onClick={() => props.store.captureChat.keep(message.id)}>Keep it there</button>
                 </Show>
                 <Show when={message.tasks}>{(n) => <span>{n() === 1 ? "Task added" : `${n()} tasks added`}</span>}</Show>
-                <Show when={!message.run && !message.chip && !message.tasks && (!store().aiEnabled || store().offline)}>
+                <Show when={message.plain && !message.chip && !message.tasks}>
                   <button type="button" class="link" onClick={() => props.store.captureChat.toTask(message.id)}>Make it a task</button>
                 </Show>
                 <Show when={message.error}>{(error) => <span class="error">{error()}</span>}</Show>
@@ -80,6 +81,7 @@ export function CaptureChat(props: { store: Store; nav: Pick<Nav, "go" | "task" 
         </Show>
       </div>
       <div class="capture-input">
+        <CaptureConsent store={props.store} />
         <Composer placeholder="Write about your day" ref={(el) => (input = el)} onSend={(value) => void props.store.captureChat.send(value)} />
       </div>
     </section>

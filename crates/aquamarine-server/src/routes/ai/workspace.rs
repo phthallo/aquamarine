@@ -750,7 +750,7 @@ pub(super) async fn serialized(
     record_type: &str,
     ids: &[Uuid],
 ) -> Result<Vec<Value>, ApiError> {
-    let mut found: HashMap<Uuid, Value> = records::by_ids(conn, ws, record_type, ids)
+    let mut found: HashMap<Uuid, Value> = records::by_ids(conn, ws, None, record_type, ids)
         .await?
         .unwrap_or_default();
     Ok(ids.iter().filter_map(|id| found.remove(id)).collect())

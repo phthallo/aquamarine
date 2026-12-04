@@ -184,7 +184,9 @@ async fn web_app_token(state: &AppState, b: &Browser) -> Result<String, ApiError
     sqlx::query(
         "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, \
          browser_session_id, expires_at, created_at, updated_at) \
-         VALUES ($1, $2, 'device', $3, $4, $5, $6, $7, $8, $8) ON CONFLICT (token) DO NOTHING",
+         VALUES ($1, $2, 'device', $3, $4, $5, $6, $7, $8, $8) \
+         ON CONFLICT (token) DO UPDATE SET expires_at = EXCLUDED.expires_at, \
+         updated_at = EXCLUDED.updated_at WHERE sessions.identity_id = EXCLUDED.identity_id",
     )
     .bind(signed_in.identity_id)
     .bind(auth::token_digest(&token))

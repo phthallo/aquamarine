@@ -58,7 +58,7 @@ pub(crate) const REF_LIMIT: usize = 20;
 pub(crate) const COLUMNS: &str = "id, project_id, parent_id, page_id, title, notes, status, priority, \
     duration_minutes, due_on, scheduled_at, recurrence, position, board_column, completed_at, \
     paused_at, created_at, updated_at, location, category, duration_before_focus, record_refs, \
-    source_anchor, created_by, repeat_from_completion";
+    source_anchor, created_by, repeat_from_completion, repeat_day";
 
 /// The workspace a request writes in, with what the task model reads from it.
 pub(crate) struct Ws {
@@ -101,6 +101,9 @@ pub(crate) struct Fields {
     /// The next occurrence counts from the day the task was completed
     /// rather than from its due date.
     pub(crate) repeat_from_completion: bool,
+    /// The day of the month a monthly repeat falls on, once a month too
+    /// short for it moved an occurrence earlier.
+    pub(crate) repeat_day: Option<i16>,
     pub(crate) position: i64,
     pub(crate) board_column: Option<i64>,
     pub(crate) completed_at: Option<NaiveDateTime>,
@@ -132,6 +135,7 @@ impl Default for Fields {
             scheduled_at: None,
             recurrence: None,
             repeat_from_completion: false,
+            repeat_day: None,
             position: 0,
             board_column: Some(0),
             completed_at: None,
@@ -180,6 +184,7 @@ impl Stored {
                 scheduled_at: row.try_get("scheduled_at")?,
                 recurrence: row.try_get("recurrence")?,
                 repeat_from_completion: row.try_get("repeat_from_completion")?,
+                repeat_day: row.try_get("repeat_day")?,
                 position: row.try_get::<i32, _>("position")?.into(),
                 board_column: int("board_column")?,
                 completed_at: row.try_get("completed_at")?,
@@ -551,8 +556,8 @@ pub(crate) async fn insert(
         "INSERT INTO tasks (account_id, project_id, parent_id, page_id, title, notes, status, priority, \
          duration_minutes, due_on, scheduled_at, recurrence, position, board_column, completed_at, \
          paused_at, location, category, duration_before_focus, record_refs, source_anchor, \
-         created_by, repeat_from_completion, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $24) \
+         created_by, repeat_from_completion, repeat_day, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $25) \
          RETURNING {COLUMNS}"
     ))
     .bind(ws.account_id)
@@ -578,6 +583,7 @@ pub(crate) async fn insert(
     .bind(&f.source_anchor)
     .bind(&f.created_by)
     .bind(f.repeat_from_completion)
+    .bind(f.repeat_day)
     .bind(now)
     .fetch_one(&mut *conn)
     .await?;
@@ -634,6 +640,10 @@ pub(crate) async fn save(
     }
     task.prepare();
     task.validate()?;
+    // A due date or repeat set by hand starts the monthly day over.
+    if task.f.due_on != before.f.due_on || task.f.recurrence != before.f.recurrence {
+        task.f.repeat_day = None;
+    }
     if task.f.parent_id != before.f.parent_id
         && let Some(parent) = task.f.parent_id
     {
@@ -674,7 +684,7 @@ pub(crate) async fn save(
          status = $7, priority = $8, duration_minutes = $9, due_on = $10, scheduled_at = $11, \
          recurrence = $12, position = $13, board_column = $14, completed_at = $15, paused_at = $16, \
          location = $17, category = $18, duration_before_focus = $19, record_refs = $20, \
-         source_anchor = $21, updated_at = $22, repeat_from_completion = $23 \
+         source_anchor = $21, updated_at = $22, repeat_from_completion = $23, repeat_day = $24 \
          WHERE id = $1 RETURNING {COLUMNS}"
     ))
     .bind(task.id)
@@ -700,6 +710,7 @@ pub(crate) async fn save(
     .bind(&f.source_anchor)
     .bind(time::now())
     .bind(f.repeat_from_completion)
+    .bind(f.repeat_day)
     .fetch_one(&mut *conn)
     .await?;
     Ok(Stored::from(&row)?)
@@ -767,7 +778,7 @@ async fn spawn_next_occurrence(
             .or(f.scheduled_at.map(|at| time::date_in(at, ws.zone)))
             .unwrap_or_else(|| time::today(ws.zone))
     };
-    let Some(next) = next_occurrence_date(f.recurrence.as_deref(), base) else {
+    let Some((next, repeat_day)) = next_occurrence(f, base) else {
         return Ok(());
     };
     let scheduled_at = f.scheduled_at.map(|at| {
@@ -792,6 +803,7 @@ async fn spawn_next_occurrence(
         duration_minutes: planned,
         recurrence: f.recurrence.clone(),
         repeat_from_completion: f.repeat_from_completion,
+        repeat_day,
         due_on: Some(next),
         scheduled_at,
         ..Fields::default()
@@ -800,8 +812,25 @@ async fn spawn_next_occurrence(
     Ok(())
 }
 
-/// `Task#next_occurrence_date`.
-fn next_occurrence_date(recurrence: Option<&str>, from: NaiveDate) -> Option<NaiveDate> {
+/// The next occurrence's due date counted from `base`, and the
+/// `repeat_day` it keeps.
+fn next_occurrence(f: &Fields, base: NaiveDate) -> Option<(NaiveDate, Option<i16>)> {
+    let day = match f.repeat_day {
+        Some(day) if !f.repeat_from_completion => u32::try_from(day).unwrap_or(base.day()),
+        _ => base.day(),
+    };
+    let next = next_occurrence_date(f.recurrence.as_deref(), base, day)?;
+    let repeat_day = (f.recurrence.as_deref() == Some("monthly")
+        && !f.repeat_from_completion
+        && next.day() != day)
+        .then(|| i16::try_from(day).ok())
+        .flatten();
+    Some((next, repeat_day))
+}
+
+/// `Task#next_occurrence_date`. A monthly repeat falls on `day` of the next
+/// month, or on its last day when the month is shorter.
+fn next_occurrence_date(recurrence: Option<&str>, from: NaiveDate, day: u32) -> Option<NaiveDate> {
     match recurrence? {
         "daily" => from.checked_add_days(Days::new(1)),
         "weekdays" => {
@@ -812,7 +841,11 @@ fn next_occurrence_date(recurrence: Option<&str>, from: NaiveDate) -> Option<Nai
             Some(date)
         }
         "weekly" => from.checked_add_days(Days::new(7)),
-        "monthly" => from.checked_add_months(Months::new(1)),
+        "monthly" => {
+            let first = from.with_day(1)?.checked_add_months(Months::new(1))?;
+            let last = first.checked_add_months(Months::new(1))?.pred_opt()?.day();
+            first.with_day(day.clamp(1, last))
+        }
         _ => None,
     }
 }
@@ -1085,7 +1118,10 @@ async fn act(
                 Action::Resume => task.f.paused_at = None,
                 _ => {
                     task.f.scheduled_at = None;
-                    task.f.status = "inbox".into();
+                    // A done task stays done, with its completion time.
+                    if !task.done() {
+                        task.f.status = "inbox".into();
+                    }
                 }
             }
             save(&mut tx, &mut changes, &ws, &before, task, None).await?
@@ -1787,14 +1823,69 @@ mod tests {
     fn recurrences_step_like_rails() {
         let d = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
         assert_eq!(
-            next_occurrence_date(Some("weekdays"), d(2026, 11, 13)),
+            next_occurrence_date(Some("weekdays"), d(2026, 11, 13), 13),
             Some(d(2026, 11, 16))
         );
+        assert_eq!(next_occurrence_date(Some("yearly"), d(2026, 1, 1), 1), None);
+    }
+
+    /// Each occurrence is made from the one before, as completing it does.
+    fn monthly_dates(start: NaiveDate, count: usize) -> Vec<NaiveDate> {
+        let mut f = Fields {
+            recurrence: Some("monthly".into()),
+            due_on: Some(start),
+            ..Fields::default()
+        };
+        let mut dates = vec![start];
+        for _ in 1..count {
+            let (next, repeat_day) = next_occurrence(&f, f.due_on.unwrap()).unwrap();
+            f.due_on = Some(next);
+            f.repeat_day = repeat_day;
+            dates.push(next);
+        }
+        dates
+    }
+
+    #[test]
+    fn a_monthly_repeat_returns_to_its_day_after_a_short_month() {
+        let d = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
         assert_eq!(
-            next_occurrence_date(Some("monthly"), d(2026, 1, 31)),
-            Some(d(2026, 2, 28))
+            monthly_dates(d(2026, 1, 31), 4),
+            [
+                d(2026, 1, 31),
+                d(2026, 2, 28),
+                d(2026, 3, 31),
+                d(2026, 4, 30)
+            ]
         );
-        assert_eq!(next_occurrence_date(Some("yearly"), d(2026, 1, 1)), None);
+        assert_eq!(
+            monthly_dates(d(2027, 12, 30), 4),
+            [
+                d(2027, 12, 30),
+                d(2028, 1, 30),
+                d(2028, 2, 29),
+                d(2028, 3, 30)
+            ]
+        );
+        assert_eq!(
+            monthly_dates(d(2026, 1, 29), 3),
+            [d(2026, 1, 29), d(2026, 2, 28), d(2026, 3, 29)]
+        );
+    }
+
+    #[test]
+    fn a_monthly_repeat_from_completion_counts_from_the_completion_day() {
+        let f = Fields {
+            recurrence: Some("monthly".into()),
+            repeat_from_completion: true,
+            repeat_day: Some(31),
+            ..Fields::default()
+        };
+        let d = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        assert_eq!(
+            next_occurrence(&f, d(2026, 3, 10)),
+            Some((d(2026, 4, 10), None))
+        );
     }
 
     #[test]

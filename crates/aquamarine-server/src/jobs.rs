@@ -51,8 +51,9 @@ pub(crate) async fn discarded(pool: &PgPool, kind: &str, args: &Value) {
     }
 }
 
-/// `SessionCleanupJob`, plus the queue's failed jobs after 30 days, read
-/// notifications after 30 days and every notification after 90.
+/// `SessionCleanupJob`, plus the queue's failed jobs after 30 days, a
+/// notification 30 days after every member it is for has read it, and
+/// every notification after 90.
 async fn session_cleanup(pool: &PgPool) -> Result<(), Failure> {
     let now = crate::time::now();
     let day = chrono::TimeDelta::days(1);
@@ -77,7 +78,10 @@ async fn session_cleanup(pool: &PgPool) -> Result<(), Failure> {
             now - day * 30,
         ),
         (
-            "DELETE FROM notifications WHERE read_at < $1",
+            "DELETE FROM notifications n WHERE NOT EXISTS (SELECT 1 FROM memberships m \
+             WHERE m.account_id = n.account_id AND (n.user_id IS NULL OR m.user_id = n.user_id) \
+             AND NOT EXISTS (SELECT 1 FROM notification_reads r WHERE r.notification_id = n.id \
+             AND r.user_id = m.user_id AND r.read_at < $1))",
             now - day * 30,
         ),
         (

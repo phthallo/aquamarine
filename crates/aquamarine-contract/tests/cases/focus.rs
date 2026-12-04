@@ -1,6 +1,6 @@
 //! /focus_sessions and /notifications.
 use aquamarine_contract::{Env, Outcome, Workspace};
-use serde_json::json;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{Case, case, today};
@@ -12,6 +12,7 @@ pub const CASES: &[Case] = &[
     case("focus/block-under-way", focus_block),
     case("focus/offline-times", focus_offline),
     case("focus/notifications", notifications),
+    case("focus/notifications-per-member", notifications_per_member),
     case("focus/finished-webhook", finished_webhook),
 ];
 
@@ -287,13 +288,97 @@ fn focus_show_index(env: &Env) -> Outcome {
 }
 
 fn notify(ws: &Workspace, kind: &str, title: &str, body: Option<&str>) -> Result<Uuid, String> {
+    notify_member(ws, None, kind, title, body)
+}
+
+/// A notification for `user`, or for every member without one.
+fn notify_member(
+    ws: &Workspace,
+    user: Option<Uuid>,
+    kind: &str,
+    title: &str,
+    body: Option<&str>,
+) -> Result<Uuid, String> {
     ws.env.insert(
-        sqlx::query("INSERT INTO notifications (account_id, kind, title, body, created_at, updated_at) VALUES ($1, $2, $3, $4, now(), now()) RETURNING id")
+        sqlx::query("INSERT INTO notifications (account_id, user_id, kind, title, body, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, now(), now()) RETURNING id")
             .bind(ws.account_id)
+            .bind(user)
             .bind(kind.to_string())
             .bind(title.to_string())
             .bind(body.map(str::to_string)),
     )
+}
+
+/// Each member reads a shared notification for themselves, and sees only
+/// the notifications meant for them.
+fn notifications_per_member(env: &Env) -> Outcome {
+    let kim = env.workspace()?;
+    let (identity, user, email, token) = env.identity("lee", Some("Lee"))?;
+    let user = user.ok_or("no user")?;
+    env.member(kim.account_id, user, 0)?;
+    let lee = Workspace {
+        env,
+        account_id: kim.account_id,
+        identity_id: identity,
+        user_id: user,
+        email,
+        token,
+    };
+    let shared = notify(&kim, "sync_error", "Todoist sync failed", None)?;
+    let only_lee = notify_member(&kim, Some(user), "task_due", "Call Sam is due", None)?;
+    let unread = |ws: &Workspace| -> Result<usize, String> {
+        let list = ws.get("/notifications")?;
+        Ok(list
+            .pluck("", "read_at")
+            .iter()
+            .filter(|v| v.is_null())
+            .count())
+    };
+    if unread(&kim)? != 1 || unread(&lee)? != 2 {
+        return Err("each member should see the shared one, and Lee her own".into());
+    }
+    kim.patch(&format!("/notifications/{shared}"), json!({ "read": true }))?
+        .ok()?;
+    if unread(&kim)? != 0 || unread(&lee)? != 2 {
+        return Err("Kim's read changed Lee's unread count".into());
+    }
+    // The change feed shows each member their own read state.
+    let feed_record = |ws: &Workspace, id: Uuid| -> Result<Value, String> {
+        let feed = ws.get("/changes?since=0")?;
+        feed.at("/changes")
+            .as_array()
+            .and_then(|all| {
+                all.iter()
+                    .rev()
+                    .find(|c| c["record_id"] == json!(id.to_string()))
+            })
+            .map(|c| c["record"].clone())
+            .ok_or_else(|| format!("no change for notification {id}"))
+    };
+    if !feed_record(&lee, shared)?["read_at"].is_null() {
+        return Err("Lee's change feed shows Kim's read".into());
+    }
+    kim.patch(
+        &format!("/notifications/{only_lee}"),
+        json!({ "read": true }),
+    )?
+    .refused(404, "not found")?;
+    lee.post("/notifications/read_all", json!({}))?.ok()?;
+    if unread(&lee)? != 0 {
+        return Err("read_all left one of Lee's unread".into());
+    }
+    if !feed_record(&kim, only_lee)?.is_null() {
+        return Err("Kim's change feed shows Lee's own notification".into());
+    }
+    kim.put(
+        &format!("/notifications/{shared}"),
+        json!({ "read": false }),
+    )?
+    .ok()?;
+    if unread(&kim)? != 1 || unread(&lee)? != 0 {
+        return Err("Kim marking it unread changed Lee's".into());
+    }
+    Ok(())
 }
 
 fn notifications(env: &Env) -> Outcome {

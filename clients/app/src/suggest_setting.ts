@@ -83,13 +83,19 @@ function hostOf(url: string | null | undefined) {
   try { return url ? new URL(url).host : null; } catch { return null; }
 }
 
+// The provider the server picks for assistant runs.
+export function providerEndpoint(s: AiSettings): AiEndpoint | null {
+  const provider = s.providers.find((p) => p.selected) ?? s.providers[0];
+  const model = hostOf(provider?.endpoint);
+  return provider && model ? { name: provider.name, host: model } : null;
+}
+
 // Every endpoint that receives paragraph text: the provider the server
 // picks, then the decision model when one is set.
 export function aiEndpoints(s: AiSettings): AiEndpoint[] {
   const list: AiEndpoint[] = [];
-  const provider = s.providers.find((p) => p.selected) ?? s.providers[0];
-  const model = hostOf(provider?.endpoint);
-  if (provider && model) list.push({ name: provider.name, host: model });
+  const provider = providerEndpoint(s);
+  if (provider) list.push(provider);
   if (s.decision_key_set || s.decision_base_url) {
     const decision = hostOf(s.decision_base_url ?? DECISION_URL[s.decision_format]);
     if (decision) list.push({ name: "your decision model", host: decision });
@@ -127,6 +133,21 @@ export function aiEndpointsChanged() {
 export function hostsAgreed(store: Store, endpoints: AiEndpoint[]) {
   const agreed = savedAiHosts(store);
   return endpoints.every((e) => agreed.includes(e.host));
+}
+
+// The capture chat's own opt-in for an encrypted workspace: the provider
+// hosts the person agreed to send journal text to.
+const CAPTURE_KEY = "aquamarine.capture-ai";
+
+export function captureAiAgreed(store: Store, endpoint: AiEndpoint) {
+  const hosts = readJson<{ hosts?: unknown }>(CAPTURE_KEY, store, {}).hosts;
+  return Array.isArray(hosts) && hosts.includes(endpoint.host);
+}
+
+export function saveCaptureAiHost(store: Store, endpoint: AiEndpoint) {
+  const hosts = readJson<{ hosts?: unknown }>(CAPTURE_KEY, store, {}).hosts;
+  const kept = Array.isArray(hosts) ? hosts.filter((h): h is string => typeof h === "string") : [];
+  writeJson(CAPTURE_KEY, store, { hosts: [...new Set([...kept, endpoint.host])] });
 }
 
 // Whether paragraphs may go to the model, and whether that needs the

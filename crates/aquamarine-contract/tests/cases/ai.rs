@@ -38,6 +38,10 @@ pub const CASES: &[Case] = &[
     case("ai/publish-is-proposed", publish_is_proposed),
     case("ai/answer-blocks", answer_blocks),
     case("ai/capture-tasks-link-their-entry", capture_links_entry),
+    case(
+        "ai/capture-in-encrypted-notes-keeps-no-prompt",
+        capture_sealed_prompt,
+    ),
     case("ai/instructions-and-memory", instructions_and_memory),
     case(
         "ai/find-tools-loads-other-services",
@@ -2210,6 +2214,37 @@ fn capture_links_entry(env: &Env) -> Outcome {
     if let Some(model) = model {
         let _ = model.join();
     }
+    result
+}
+
+/// A capture run made after the notes are encrypted keeps its prompt only
+/// while it runs.
+fn capture_sealed_prompt(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_in_turn(3988, requests.clone(), stop.clone(), REPLY)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        super::keys::encrypt_pages(env, &ws)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3988/v1", "model": "llama3" }),
+        )?;
+        let started = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "Met Lee for lunch", "context": { "capture": true } }),
+        )?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        let done = finished(&ws, &run)?;
+        done.same("/status", json!("done"))?;
+        done.same("/reply", json!("OK"))?;
+        done.same("/prompt", json!(""))
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
     result
 }
 

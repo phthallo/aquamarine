@@ -240,6 +240,7 @@ async fn show(
         .bind(time::now())
         .execute(&mut *conn)
         .await?;
+        agent::forget_sealed_text(&mut conn, run.id).await?;
         run.status = "failed".into();
         run.error = Some(error.into());
     }

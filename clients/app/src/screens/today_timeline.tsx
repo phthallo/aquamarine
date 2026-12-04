@@ -15,6 +15,7 @@ import { openRecord } from "./open_reference";
 import { Answer } from "./ai_bar";
 import { LoadState } from "./load_state";
 import { ZoneNotice } from "./zone_notice";
+import { CaptureConsent } from "./capture_consent";
 import { Button } from "../ui/button";
 import { Composer } from "../ui/composer";
 import { EmptyState } from "../ui/empty-state";
@@ -567,6 +568,7 @@ function NoteColumn(props: { store: Store; nav: Nav; date: string; offset: numbe
         {/* A reply to a button press has no entry of its own. */}
         <Show when={last()?.chip && reply()}>{(run) => replyFor(run)}</Show>
       </div>
+      <Show when={isToday()}><CaptureConsent store={props.store} /></Show>
       <Composer placeholder={placeholder()} label={isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`} ref={(el) => (input = el)} onSend={send} />
     </aside>
   );
@@ -575,7 +577,6 @@ function NoteColumn(props: { store: Store; nav: Nav; date: string; offset: numbe
 // One journal entry, on one line until opened. A message sent this session
 // also shows what became of it, with Undo.
 function Entry(props: { store: Store; anchor: string; text: string; message?: CaptureMessage; children?: JSX.Element }) {
-  const store = useStore(props.store);
   const [open, setOpen] = createSignal(false);
   const m = () => props.message;
   return (
@@ -584,7 +585,7 @@ function Entry(props: { store: Store; anchor: string; text: string; message?: Ca
       <button type="button" class="tray-said" aria-expanded={open()} onClick={() => setOpen(!open())}>{props.text}</button>
       <span class="tray-meta">
         <Show when={m()?.tasks}>{(n) => <span>{n() === 1 ? "Task added" : `${n()} tasks added`}</span>}</Show>
-        <Show when={m() && !m()!.run && !m()!.chip && !m()!.tasks && (!store().aiEnabled || store().offline)}>
+        <Show when={m()?.plain && !m()!.chip && !m()!.tasks}>
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.toTask(m()!.id)}>Make it a task</Button>
         </Show>
         <Show when={m()?.error}>{(error) => <span class="error">{error()}</span>}</Show>
