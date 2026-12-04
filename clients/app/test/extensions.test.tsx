@@ -1134,6 +1134,8 @@ describe("end-to-end encrypted note bodies", () => {
     const sent = server.state.requests.slice(from);
     expect(sent.map((r) => r.path)).not.toContain("/settings/import");
     expect(JSON.stringify(sent)).not.toMatch(/Fjords|Oslo|Trips|new text|hidden/);
+    // The same vault again changes nothing, so nothing counts as updated.
+    expect(await store.importNotes([new NodeFile([zip as Uint8Array<ArrayBuffer>], "vault.zip") as unknown as File])).toEqual({ created: 0, updated: 0, skipped: 0 });
   });
 
   it("keeps encrypting pages and hides plain ones after the server stops saying pages are encrypted", async () => {

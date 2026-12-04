@@ -607,8 +607,8 @@ pub async fn import_notes(
                     let mut save = Save::update(page.clone());
                     save.page.body = body;
                     page = save.run(conn, account, changes, None).await?;
+                    counts.updated += 1;
                 }
-                counts.updated += 1;
                 page
             }
             None => {

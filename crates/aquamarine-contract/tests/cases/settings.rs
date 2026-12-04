@@ -1200,6 +1200,12 @@ fn import_vault(env: &Env) -> Outcome {
         Body::Files(&[("vault", "vault.zip", &again)]),
     )?;
     resp.same("", json!({ "created": 0, "updated": 1, "skipped": 0 }))?;
+    let resp = ws.call(
+        "POST",
+        "/settings/import",
+        Body::Files(&[("vault", "vault.zip", &again)]),
+    )?;
+    resp.same("", json!({ "created": 0, "updated": 0, "skipped": 0 }))?;
     let pages = ws.get("/pages")?;
     let folder = pages.at("/0/id").clone();
     let shape: Vec<Value> = pages

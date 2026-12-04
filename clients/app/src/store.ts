@@ -1952,8 +1952,10 @@ export class Store extends EventTarget {
         const k = key(parent, note.title);
         const page = existing.get(k);
         if (page) {
-          if (page.body !== note.body) await this.updatePage(page.id, { body: note.body });
-          result.updated++;
+          if (page.body !== note.body) {
+            await this.updatePage(page.id, { body: note.body });
+            result.updated++;
+          }
         } else {
           const created = this.createPage(note.title, note.body, parent);
           existing.set(k, created);

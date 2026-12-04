@@ -61,7 +61,7 @@ The user can use the rest of the app. There is no progress bar and no way to can
 
 After a successful export, the web app shows "Saved <file name>" as soon as the browser has been told to download; it cannot tell if the user then cancels. The desktop app shows the same note only after the file is written.
 
-**Import.** For each `.md` file, hidden paths (any segment starting with ".") are skipped, and a file that is not valid UTF-8 is skipped without being counted. The title is the file name without ".md". Each folder in the path becomes a folder page, matched by name ignoring case under the same parent, or made if missing. If a note with the same title, ignoring case, already exists under the same parent, its body is replaced when different and it counts as "updated" (a note with an identical body also counts as updated, though nothing changes). Otherwise a new note is made and counts as "added". Titles and folder names are cut to 200 characters. Files over 2 MB are skipped and counted. A zip of more than 5000 entries is refused whole with "The archive has more than 5000 files.". The server's import runs in one step: if it fails part way, nothing is imported.
+**Import.** For each `.md` file, hidden paths (any segment starting with ".") are skipped, and a file that is not valid UTF-8 is skipped without being counted. The title is the file name without ".md". Each folder in the path becomes a folder page, matched by name ignoring case under the same parent, or made if missing. If a note with the same title, ignoring case, already exists under the same parent, its body is replaced when different and it counts as "updated"; a note with an identical body is left alone and not counted. Otherwise a new note is made and counts as "added". Titles and folder names are cut to 200 characters. Files over 2 MB are skipped and counted. A zip of more than 5000 entries is refused whole with "The archive has more than 5000 files.". The server's import runs in one step: if it fails part way, nothing is imported.
 
 The status note joins the counts: "N pages added" ("1 page added" for one), "N updated", "N skipped as too large", ending with a full stop. If there is nothing, it reads "No Markdown notes found.". After a result that added or updated anything, this device reloads its pages. The chosen files stay unchanged on disk.
 
@@ -141,11 +141,10 @@ After any of these the user is on the same screen. The button is back to its nor
 - **Files in the zip not ending ".md"** (images, attachments) are ignored. Images referenced by notes do not come across.
 - **A file name with only spaces before ".md"** has a blank title and is skipped without a count.
 - **Export of a very large workspace** builds the whole file in memory on the server before sending.
-- **Same file twice** in one chooser pick: counted twice, the second as updated.
+- **Same file twice** in one chooser pick: counted once as added; the second copy changes nothing and is not counted.
 
 ## Open questions and verification
 
-- **Looks like a bug: updates count identical notes.** A note whose body is unchanged still counts as "updated" in the result note, though the preview lists it as "Unchanged" (`crates/aquamarine-server/src/routes/pages/vault.rs`, `clients/app/src/store.ts` `importNotes`).
 - **Not confirmed: unreadable files.** The preview lists a file that is not UTF-8 as "Skipped: not UTF-8 text", but the result note does not count it.
 - **Looks like a bug: a failed encrypted import is partial.** The encrypted path writes through the outbox, so a refusal part way leaves earlier notes imported and later ones missing; the server path is all or nothing.
 - **Looks like a bug: image attachments are lost.** Export writes only `.md` files; import ignores everything else.
