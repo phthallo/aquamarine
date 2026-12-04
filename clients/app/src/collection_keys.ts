@@ -235,9 +235,7 @@ export class CollectionKeys {
   }
 
   version(extensionId: string, collection: string): number | null {
-    const server = this.installs?.get(extensionId)?.encrypted_collections?.[collection] ?? null;
-    const pinned = this.pins[`${extensionId}|${collection}`] ?? null;
-    return server == null ? pinned : pinned == null ? server : Math.max(server, pinned);
+    return versionIn(this.installs, this.pins, extensionId, collection);
   }
 
   encrypted(extensionId: string, collection: string) { return this.version(extensionId, collection) != null; }
@@ -276,11 +274,26 @@ export class CollectionKeys {
 
   // The body that creates or replaces record `id` in an encrypted collection.
   async seal(extensionId: string, collection: string, id: string, data: Record<string, unknown>) {
-    const version = this.version(extensionId, collection);
-    if (version == null) throw new Error(`${extensionId}'s ${collection} are not end-to-end encrypted`);
-    if (!this.holds(extensionId, collection, version)) throw this.missing(extensionId, collection);
-    const ciphertext = await this.backend.seal(this.accountId(), extensionId, collection, id, version, JSON.stringify(data));
-    return { id, ciphertext, key_version: version };
+    return this.sealer().seal(extensionId, collection, id, data);
+  }
+
+  // Seals with the open workspace's keys as they are now, also after the
+  // device moves to another workspace. Fails once the keys are forgotten.
+  sealer(): Sealer {
+    const account = this.accountId();
+    const { installs, pins, held, backend } = this;
+    const version = (extensionId: string, collection: string) => versionIn(installs, pins, extensionId, collection);
+    return {
+      version,
+      encrypted: (extensionId, collection) => version(extensionId, collection) != null,
+      seal: async (extensionId, collection, id, data) => {
+        const v = version(extensionId, collection);
+        if (v == null) throw new Error(`${extensionId}'s ${collection} are not end-to-end encrypted`);
+        if (!held.has(this.id(extensionId, collection, v))) throw this.missing(extensionId, collection);
+        const ciphertext = await backend.seal(account, extensionId, collection, id, v, JSON.stringify(data));
+        return { id, ciphertext, key_version: v };
+      }
+    };
   }
 
   // Every record of a collection as `api` sees it, newest first.
@@ -485,6 +498,20 @@ export function contains(value: unknown, wanted: unknown): boolean {
       Object.entries(wanted).every(([k, v]) => Object.hasOwn(value, k) && contains((value as Record<string, unknown>)[k], v));
   }
   return value === wanted;
+}
+
+export interface Sealer {
+  version(extensionId: string, collection: string): number | null;
+  encrypted(extensionId: string, collection: string): boolean;
+  seal(extensionId: string, collection: string, id: string, data: Record<string, unknown>): Promise<{ id: string; ciphertext: string; key_version: number }>;
+}
+
+// The newest key version of a collection, from the server's list or the
+// version pinned on this device, whichever is higher.
+function versionIn(installs: Map<string, Install> | null, pins: Record<string, number>, extensionId: string, collection: string): number | null {
+  const server = installs?.get(extensionId)?.encrypted_collections?.[collection] ?? null;
+  const pinned = pins[`${extensionId}|${collection}`] ?? null;
+  return server == null ? pinned : pinned == null ? server : Math.max(server, pinned);
 }
 
 const KEYCHAINS = new WeakMap<object, CollectionKeys>();

@@ -1,0 +1,272 @@
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
+import { Store } from "../src/store";
+import { keysFor } from "../src/collection_keys";
+import { fakeServer, memoryStorage } from "./fake_server.js";
+import { encryptPages } from "./account_key_fixture";
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const DAY = 24 * 60 * 60 * 1000;
+const signedIn = { server: "https://s", token: "tok", account: "a1" };
+
+afterEach(() => {
+  delete globalThis.indexedDB;
+  clearMocks();
+  // clearMocks leaves the object behind, which would still read as the desktop app.
+  delete window.__TAURI_INTERNALS__;
+});
+
+describe("kept outbox", () => {
+  it("sends and keeps writes in localStorage when IndexedDB cannot be opened", async () => {
+    // jsdom has no IndexedDB; this one fails every open, as a broken profile does.
+    globalThis.indexedDB = {
+      open() {
+        const req = {};
+        setTimeout(() => { req.error = new DOMException("broken", "UnknownError"); req.onerror?.(); });
+        return req;
+      }
+    };
+    const server = fakeServer();
+    const store = new Store(memoryStorage(signedIn), { fetch: server.fetch });
+    await store.refresh();
+    expect(store.outboxAtRisk).toBe(true);
+
+    server.state.down = true;
+    await store.capture("Call mum");
+    await store.saveNow();
+    expect(JSON.parse(store.read("outbox:https://s|a1|u1")).outbox.map((e) => e.text)).toEqual(["Call mum"]);
+
+    server.state.down = false;
+    await store.flush();
+    expect(server.state.tasks.map((t) => t.title)).toContain("Call mum");
+    expect(store.outboxAtRisk).toBe(true);
+  });
+
+  it("keeps writes made while the keychain is locked through a restart and sends them once it opens", async () => {
+    const server = fakeServer();
+    const storage = memoryStorage(signedIn);
+    const first = new Store(storage, { fetch: server.fetch });
+    await first.refresh();
+    storage.removeItem("token");
+
+    let locked = true;
+    mockIPC((cmd) => {
+      if (cmd !== "session_token_get") return null;
+      if (locked) throw { kind: "locked", message: "The keychain is locked." };
+      return "tok";
+    });
+    // This session ends before it reaches the server; only what it kept can.
+    const store = await Store.open(storage, { fetch: async () => { throw new TypeError("quit"); } });
+    expect(store.keychainLocked).toBe(true);
+    await store.capture("Call mum");
+    await store.saveNow();
+    expect(store.unsaved).toBe(false);
+    store.stop();
+    // Its own keychain retries end while the keychain is still locked.
+    for (let i = 0; i < 5; i++) await tick();
+    expect(store.keychainLocked).toBe(true);
+
+    locked = false;
+    const again = await Store.open(storage, { fetch: server.fetch });
+    await vi.waitFor(() => expect(server.state.tasks.map((t) => t.title)).toContain("Call mum"));
+    again.stop();
+  });
+
+  it("waits for the write being sent before a switch, so it is not sent again on the way back", async () => {
+    const server = fakeServer();
+    let release;
+    const held = new Promise((r) => { release = r; });
+    const fetch = async (url, init = {}) => {
+      if (new URL(url).pathname.endsWith("/tasks/t1/complete")) await held;
+      return server.fetch(url, init);
+    };
+    const store = new Store(memoryStorage(signedIn), { fetch });
+    try {
+      await store.refresh();
+      await store.completeTask("t1");
+      const switching = store.switchWorkspace("a2");
+      await tick();
+      release();
+      await switching;
+      await vi.waitFor(() => expect(store.syncing).toBe(false));
+      await store.switchWorkspace("a1");
+      await vi.waitFor(() => expect(store.syncedAt).not.toBeNull());
+      await store.sync();
+      expect(server.state.requests.filter((r) => r.path === "/tasks/t1/complete")).toHaveLength(1);
+    } finally {
+      store.stop();
+    }
+  });
+
+  it("drops a create, and the writes queued for it, when the server answers that the record was deleted", async () => {
+    const server = fakeServer();
+    const gone = new Set();
+    let lose = true;
+    const fetch = async (url, init = {}) => {
+      const create = init.method === "POST" && new URL(url).pathname.endsWith("/tasks");
+      const body = create ? JSON.parse(init.body) : null;
+      if (create && gone.has(body.id)) return new Response(JSON.stringify({ error: "the record with that id was deleted" }), { status: 410 });
+      if (create && lose) {
+        // The server saves it, the answer is lost, then another device deletes it.
+        lose = false;
+        gone.add(body.id);
+        throw new TypeError("timed out");
+      }
+      return server.fetch(url, init);
+    };
+    const store = new Store(memoryStorage(signedIn), { fetch });
+    const refusals = [];
+    store.addEventListener("refused", (e) => refusals.push(e.detail));
+    await store.refresh();
+    const task = await store.createTask({ title: "Pack" });
+    await store.flush();
+    await store.updateTask(task.id, { title: "Pack bags" });
+    store.error = null;
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(refusals).toEqual([]);
+    expect(store.error).toBeNull();
+    expect(store.tasks.has(task.id)).toBe(false);
+    expect(server.state.requests.filter((r) => r.method === "PATCH")).toEqual([]);
+  });
+
+  it("drops the delete queued behind a refused create instead of sending it", async () => {
+    const server = fakeServer();
+    let release;
+    const held = new Promise((r) => { release = r; });
+    const fetch = async (url, init = {}) => {
+      if (init.method === "POST" && new URL(url).pathname.endsWith("/tasks")) {
+        await held;
+        return new Response(JSON.stringify({ error: "Title is too long" }), { status: 422 });
+      }
+      return server.fetch(url, init);
+    };
+    const store = new Store(memoryStorage(signedIn), { fetch });
+    const refusals = [];
+    store.addEventListener("refused", (e) => refusals.push(e.detail));
+    await store.refresh();
+    const task = await store.createTask({ title: "Pack" });
+    await store.deleteTask(task.id);
+    release();
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(refusals).toEqual(["Title is too long"]);
+    expect(server.state.requests.filter((r) => r.method === "DELETE")).toEqual([]);
+  });
+
+  it("drops outboxes kept after a sign-out or switch once no one has written them for 30 days", async () => {
+    const kept = (savedAt) => JSON.stringify({ saved_at: savedAt, outbox: [{ kind: "capture", id: "local-1", uid: "u", text: "Call mum" }] });
+    const storage = memoryStorage({
+      ...signedIn,
+      "outbox:https://s|a1|u1": kept(Date.now() - 40 * DAY),
+      "outbox:https://s|a2|u1": kept(Date.now() - 31 * DAY),
+      "outbox:https://s|a3|u1": kept(Date.now() - 29 * DAY),
+      held_writes: JSON.stringify({ count: 1, key: "https://s|a2|u1", workspace: "Work" })
+    });
+    const server = fakeServer();
+    server.state.down = true;
+    const store = Store.load(storage, { fetch: server.fetch });
+    try {
+      await vi.waitFor(() => expect(storage.getItem("outbox:https://s|a2|u1")).toBeNull());
+      expect(storage.getItem("outbox:https://s|a3|u1")).not.toBeNull();
+      // The open workspace's own writes wait however long it takes.
+      expect(storage.getItem("outbox:https://s|a1|u1")).not.toBeNull();
+      expect(store.heldWrites).toBe(0);
+    } finally {
+      store.stop();
+    }
+  });
+
+  // An encrypted workspace's edit whose sealed save is still running when
+  // the session or workspace changes, as on a slow key fetch.
+  async function editDuringSealedSave(leave) {
+    const server = fakeServer();
+    const store = new Store(memoryStorage(signedIn), { fetch: server.fetch });
+    await store.refresh();
+    const { id } = await encryptPages(server, store, "Lunch with Anna");
+    await store.loadPage(id);
+    await store.saveNow();
+    server.state.down = true;
+    const keys = keysFor(store);
+    const sealer = keys.sealer.bind(keys);
+    let release;
+    const stalled = new Promise((r) => { release = r; });
+    vi.spyOn(keys, "sealer").mockImplementation(() => {
+      const s = sealer();
+      return { ...s, seal: async (...args) => { await stalled; return s.seal(...args); } };
+    });
+    await store.updatePage(id, { body: "Dinner with Carl" });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const leaving = leave(store);
+      await vi.advanceTimersByTimeAsync(13000);
+      await leaving;
+    } finally {
+      vi.useRealTimers();
+    }
+    release();
+    await store.saveNow();
+    vi.restoreAllMocks();
+    return { server, store, id, kept: store.read("outbox:https://s|a1|u1") };
+  }
+
+  it("seals an encrypted edit with its own workspace's keys when the save outlasts a switch, and sends it on the way back", async () => {
+    const { server, store, id, kept } = await editDuringSealedSave((s) => s.switchWorkspace("a2"));
+    try {
+      expect(kept).not.toContain("Dinner");
+      expect(JSON.parse(kept).outbox).toEqual([expect.objectContaining({ kind: "page.update", id, sealed: expect.any(Object) })]);
+
+      server.state.down = false;
+      await store.switchWorkspace("a1");
+      await vi.waitFor(() => expect(server.state.requests.some((r) => r.method === "PATCH" && r.path === `/pages/${id}`)).toBe(true));
+      await vi.waitFor(() => expect(store.pending).toBe(0));
+    } finally {
+      store.stop();
+    }
+  });
+
+  it("never writes an encrypted edit unsealed once sign-out took the keys, and warns on quit instead of counting it as held", async () => {
+    const { store, kept } = await editDuringSealedSave((s) => s.signOut());
+    expect(kept ?? "").not.toContain("Dinner");
+    expect(store.unsaved).toBe(true);
+    expect(store.heldWrites).toBe(0);
+  });
+
+  it("drops every person's kept writes for a workspace this person can no longer open", async () => {
+    const kept = JSON.stringify({ outbox: [{ kind: "capture", id: "local-1", uid: "u", text: "Call mum" }] });
+    const run = async (meAnswer) => {
+      const server = fakeServer();
+      const fetch = async (url, init = {}) => {
+        if (new URL(url).pathname.endsWith("/me")) {
+          const answer = meAnswer(init.headers?.["X-Aquamarine-Account"]);
+          if (answer) return new Response(JSON.stringify({ error: "Not found" }), { status: answer });
+        }
+        return server.fetch(url, init);
+      };
+      const storage = memoryStorage({ ...signedIn, account: "a9", "outbox:https://s|a9|u1": kept, "outbox:https://s|a9|u2": kept, "outbox:https://s|a1|u1": kept });
+      const store = new Store(storage, { fetch });
+      await store.refresh();
+      await store.saveNow();
+      return ["a9|u1", "a9|u2", "a1|u1"].filter((k) => storage.getItem(`outbox:https://s|${k}`) != null);
+    };
+    // Removed from a9: its /me is 404, and the list of their workspaces leaves it out.
+    expect(await run((account) => (account === "a9" ? 404 : null))).toEqual(["a1|u1"]);
+    // A proxy answering 404 for everything proves nothing.
+    expect(await run(() => 404)).toEqual(["a9|u1", "a9|u2", "a1|u1"]);
+  });
+
+  it("a refresh asked for during a sync resolves once the refresh it waits for has run", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage(signedIn), { fetch: server.fetch });
+    let release;
+    server.state.hold = new Promise((r) => { release = r; });
+    const first = store.refresh();
+    const second = store.refresh();
+    server.state.hold = null;
+    release();
+    await first;
+    await second;
+    expect(server.state.requests.filter((r) => r.path === "/tasks")).toHaveLength(2);
+    expect(store.syncing).toBe(false);
+  });
+});

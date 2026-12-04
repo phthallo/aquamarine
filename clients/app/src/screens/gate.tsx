@@ -76,6 +76,13 @@ const GithubMark = () => (
   </svg>
 );
 
+const held = (n: number, workspace: string) => {
+  const count = n === 1 ? "1 change" : `${n} changes`;
+  const them = n === 1 ? "it" : "them";
+  if (!workspace) return `${count} ${n === 1 ? "wasn't" : "weren't"} sent. Sign in as the same person to send ${them}.`;
+  return `${count} in ${workspace} ${n === 1 ? "wasn't" : "weren't"} sent. Sign in as the same person and open ${workspace} to send ${them}.`;
+};
+
 const host = (server: string | null) => {
   try {
     return new URL(server || "").host;
@@ -279,7 +286,7 @@ export function SignIn(props: { store: Store }) {
       <h1><Logo size={24} />Sign in</h1>
       <div class="brand">{host(store().server)}</div>
       <Show when={store().heldWrites}>{(n) => (
-        <p role="status">{n() === 1 ? "1 change wasn't sent." : `${n()} changes weren't sent.`} Sign in as the same person to send {n() === 1 ? "it" : "them"}.</p>
+        <p role="status">{held(n(), store().heldWorkspace)}</p>
       )}</Show>
       <div class="stack">
         <Switch>
