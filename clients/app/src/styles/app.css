@@ -619,7 +619,7 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .page > header .btn.icon.on { color: var(--accent-text); border-color: var(--accent); }
 .page > header .btn.icon[aria-pressed="true"] { background: var(--surface); }
 
-.section { margin-top: 28px; }
+.section { margin-bottom: calc(var(--space) * 4); margin-top: 28px; }
 .section > h2 {
   font-size: var(--text-sm);
   color: var(--ink-2);
@@ -629,12 +629,12 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
   align-items: center;
   gap: 8px;
 }
-.section > h2 .count { font-weight: 400; }
+.section > h2 .count { font-weight: 400; color: var(--ink-3); font-size: var(--text-sm); }
 
 .empty { color: var(--ink-3); font-size: var(--text-base); padding: 10px 0; }
 
 /* Task rows */
-.task { display: flex; align-items: center; gap: 10px; min-height: var(--row); padding: 4px 8px; margin: 0 -8px; border-radius: var(--radius); cursor: default; }
+.task { display: flex; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; min-height: var(--row); padding: 4px 8px; margin: 0 -8px; border-radius: var(--radius); border-bottom: 1px solid var(--line); cursor: default; }
 .task, .routine-pill, .page-row, .palette li { transition: background-color var(--t-state) var(--ease-out); }
 .task:hover { background: var(--state-hover); }
 /* Rows the arrow keys move between; see ROW in keys.ts. */
@@ -644,9 +644,9 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .task .body { flex: 1; min-width: 0; }
 /* A task's title is the button that opens it; the row's click handler does the opening. */
 .open-task { width: 100%; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.task .title { display: block; font-size: var(--text-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task .title { display: block; color: var(--ink); min-width: 0; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: var(--text-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task.done .title { color: var(--ink-3); text-decoration: line-through; }
-.task .meta { font-size: var(--text-xs); color: var(--ink-3); display: flex; gap: 8px; align-items: center; }
+.task .meta { font-size: var(--text-xs); color: var(--ink-3); display: flex; gap: 8px; align-items: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .task .flag { color: var(--warn); font-size: var(--text-xs); }
 .task.overdue .due { color: var(--danger); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
@@ -655,7 +655,7 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 /* Today */
 .next-up { border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 14px 16px; background: var(--surface); display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
 .next-up .title { font-size: var(--text-lg); font-weight: 500; }
-.routine-pill { display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin: 0 -8px; border-radius: var(--radius); cursor: pointer; border: 0; background: none; width: calc(100% + 16px); text-align: left; color: var(--ink); font-size: var(--text-base); }
+.routine-pill { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; margin: 0 -8px; border-radius: var(--radius); cursor: pointer; border: 0; background: none; width: calc(100% + 16px); text-align: left; color: var(--ink); font-size: var(--text-base); }
 .routine-pill:hover { background: var(--state-hover); }
 .routine-pill .icon { width: 24px; text-align: center; }
 .routine-pill .when { margin-left: auto; color: var(--ink-3); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
@@ -838,19 +838,15 @@ button.event:not(.block):hover { background: var(--state-hover); }
 /* Calendar: the week grid itself comes from the Rails stylesheet; here the
    blocks are buttons and an empty slot takes a press or a drag. */
 .week button.block { border: 0; font: inherit; text-align: left; cursor: pointer; }
-.week .col { cursor: cell; user-select: none; }
 .week .block.selecting { pointer-events: none; background: var(--accent-soft); outline: 1px solid var(--accent); z-index: var(--z-raised); }
 .week .now { position: absolute; left: 0; right: 0; height: 2px; margin-top: -1px; background: var(--danger); z-index: calc(var(--z-raised) + 1); pointer-events: none; }
 .week .now::before { content: ""; position: absolute; left: -5px; top: -4px; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); }
 .week .block.event:hover { background: color-mix(in srgb, var(--ink) 6%, var(--surface-2)); }
-/* Undo the Today list's .event row layout, which also matches these blocks. */
-.week .block.event { display: block; margin: 0; min-height: 0; padding: 2px 6px; font-size: var(--text-xs); }
 .week .allday button.block { width: 100%; }
 .week .block.tagged { background: color-mix(in srgb, var(--c) 22%, var(--bg)); color: var(--ink); }
 .week .block.tagged:hover { background: color-mix(in srgb, var(--c) 32%, var(--bg)); }
 /* Too short for two lines or too narrow for title and time: the title alone,
    the time stays in the block's title and label. */
-.week .block { container-type: inline-size; }
 .week .block.short { display: flex; align-items: center; padding-block: 0; line-height: 1.2; }
 .week .block.short .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .week .block.short .t { display: none; }
@@ -883,16 +879,16 @@ button.event:not(.block):hover { background: var(--state-hover); }
 .autoplan-sheet .form-actions { flex-wrap: wrap; margin-top: 4px; }
 
 /* Routine run */
-.focus { text-align: center; padding-top: 24px; }
-.focus .step-icon { font-size: var(--text-display-lg); }
+.focus { min-height: calc(100vh - 48px); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; padding: 24px; text-align: center; }
+.focus .step-icon { font-size: var(--text-display-lg); line-height: 1; }
 .focus .step-name { font-size: var(--text-page-title); font-weight: 600; margin: 8px 0 4px; letter-spacing: -0.01em; }
-.focus .clock { font-family: var(--font-mono); font-size: calc(var(--text-display-lg) + 8px); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; margin: 16px 0 4px; }
+.focus .clock { font-weight: 600; line-height: 1; font-family: var(--font-mono); font-size: calc(var(--text-display-lg) + 8px); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; margin: 16px 0 4px; }
 .focus .clock.over { color: var(--danger); }
 .focus .pace { color: var(--ink-3); font-size: var(--text-base); }
 .focus .pace.behind { color: var(--danger); }
 .focus .meter { --meter-h: 6px; margin: 20px auto; max-width: 360px; }
 .focus .meter-fill { transition: transform 1s linear; }
-.focus .controls { display: flex; justify-content: center; gap: 8px; margin: 12px 0 32px; }
+.focus .controls { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 12px 0 32px; }
 .focus .steps { text-align: left; max-width: 420px; margin: 0 auto; }
 .focus .steps .step { display: flex; align-items: center; gap: 10px; padding: 6px 8px; font-size: var(--text-base); color: var(--ink-2); border-radius: var(--radius); }
 .focus .steps .step.current { background: var(--surface-2); color: var(--ink); font-weight: 500; }
@@ -959,13 +955,14 @@ button.event:not(.block):hover { background: var(--state-hover); }
 
 /* Notifications */
 .notif { display: flex; align-items: baseline; gap: 12px; width: calc(100% + 16px); padding: 10px 8px; margin: 0 -8px; border: 0; background: none; border-radius: var(--radius); color: var(--ink-2); font-size: var(--text-base); text-align: left; cursor: pointer; }
+/* Before :hover, which takes over the unread background. */
+.notif.unread { background: var(--accent-soft); color: var(--ink); }
 .notif:hover { background: var(--state-hover); }
 .notif.plain { cursor: default; }
 .notif.plain:hover { background: none; }
 .notif .body { flex: 1; min-width: 0; }
-.notif.unread { color: var(--ink); }
 .notif.unread .title { font-weight: 500; }
-.notif .when { color: var(--ink-3); font-size: var(--text-xs); white-space: nowrap; }
+.notif .when { margin-left: auto; color: var(--ink-3); font-size: var(--text-xs); white-space: nowrap; }
 
 /* Routine cards */
 .routine-row { display: flex; align-items: center; gap: 12px; padding: 10px 8px; margin: 0 -8px; border-radius: var(--radius); }
@@ -1002,12 +999,12 @@ button.event:not(.block):hover { background: var(--state-hover); }
 .project-bar .chip.drop-before { box-shadow: -3px 0 0 var(--accent); }
 .project-bar .chip.drop-after { box-shadow: 3px 0 0 var(--accent); }
 .project-bar .project-tools { display: inline-flex; gap: 2px; margin-left: auto; }
-:is(.project-bar, .linked-chips) .chip.project .dot, .project-row .dot { background: var(--c); }
+:is(.project-bar, .linked-chips) .chip.project .dot { background: var(--c); }
 
 /* Tag screen */
 .tag-edit { margin: 0 0 12px; }
 .tag-edit input { flex: 0 1 240px; min-width: 0; }
-.project-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+.project-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .project-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
 .project-link { cursor: pointer; }
 .project-link .dot { background: var(--c, var(--ink-3)); }
@@ -1457,7 +1454,7 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .launcher > input, .launcher > textarea, .launcher .search-box { flex: none; min-width: 0; width: 100%; box-sizing: border-box; height: auto; min-height: 0; border: 0; padding: 12px 16px; font: inherit; font-size: var(--text-lg); line-height: 1.5; background: none; outline: none; color: var(--ink); border-radius: 0; box-shadow: none; resize: none; }
 .launcher > input, .launcher > textarea, .launcher .ask-form { border-bottom: 1px solid var(--line); }
 .launcher > :is(ul, .ai-result) { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
-.palette ul { list-style: none; margin: 0; padding: 6px; }
+.palette ul { max-height: 50vh; overflow: auto; list-style: none; margin: 0; padding: 6px; }
 .palette li { padding: 8px 10px; border-radius: var(--radius); display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: var(--text-base); }
 .palette li[aria-selected="true"] { background: var(--surface-2); }
 .palette li .glyph { width: 18px; display: inline-flex; justify-content: center; color: var(--ink-3); font-size: var(--text-sm); }
@@ -1945,7 +1942,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 #note.warning { background: var(--warn-bg); color: var(--warn); border: 1px solid currentColor; }
 #note[hidden] { display: none; opacity: 0; transform: translate(-50%, 8px); }
 
-.form-actions { display: flex; gap: 8px; margin-top: 12px; }
+.form-actions { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
 .form-actions .end { margin-left: auto; }
 .form-actions .danger { color: var(--danger); }
 .muted { color: var(--ink-3); }
@@ -2273,7 +2270,6 @@ span.ai-due { cursor: default; line-height: 22px; }
 .page > header { flex-wrap: wrap; row-gap: 10px; }
 .page > header .actions { flex-wrap: wrap; }
 .segment button { white-space: nowrap; }
-.week .block .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* The calendar fills its pane: the header stays and the hours scroll under
    the sticky day names. */
 .calendar-page { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; padding-bottom: 16px; }
