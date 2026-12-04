@@ -2,7 +2,7 @@
 
 Every suspected defect found while drafting or verifying, merged by root cause. Severity: **high** loses work, traps the user, or affects every feature; **medium** is wrong but recoverable; **low** is cosmetic. Decision: `fix` or `product call`. The narrative of each row, including its "Cause" line, is as drafted against the Rails-era commit ba92538, so paths such as `app/models/...` name code that no longer exists. **Drafting status** says whether the cause was read in the code at that time ("cause read in code") or only reported by a drafting agent ("not confirmed"). Nothing here has been confirmed against the running product.
 
-Each row also has a **Status** against main at commit 0bae97d3, checked by reading the code on main; nothing was run. Values: **fixed**, **partly fixed**, **not a bug** (the code was already correct when the row was written), **changed** (the code was rewritten, or an owner decision made the old behaviour intended) and **still present**. A fixed, partly fixed or changed row names the commit and the code that now behaves correctly. A still present row names the code that still shows it. Where reading did not settle a point, the line says "not confirmed".
+Each row also has a **Status** against main at commit 0bae97d3, checked by reading the code on main; nothing was run. The 2026-12-05 bug sweep (branches `fix/triage-tasks-2`, `fix/triage-notes-2`, `fix/triage-shell-2`) updated the Summary table only; each fix's commit names its row, and the behaviour doc the row points to describes the new behaviour. Values: **fixed**, **partly fixed**, **not a bug** (the code was already correct when the row was written), **changed** (the code was rewritten, or an owner decision made the old behaviour intended) and **still present**. A fixed, partly fixed or changed row names the commit and the code that now behaves correctly. A still present row names the code that still shows it. Where reading did not settle a point, the line says "not confirmed".
 
 ## Summary
 
@@ -11,7 +11,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 | 1 | Switching workspace discards queued writes | high | fix | fixed |
 | 2 | Renaming a locked note is refused | medium | fix | fixed |
 | 3 | Editor save undoes a rename made in the tree | medium | fix | fixed |
-| 4 | Rename field has no length limit | low | fix | still present |
+| 4 | Rename field has no length limit | low | fix | fixed |
 | 5 | Escape in a rename field may commit on desktop engines | medium | fix if confirmed | fixed |
 | 6 | Renaming does not update links to the old title | medium | product call | fixed |
 | 7 | The app loads at most 200 notes | high | fix | fixed |
@@ -36,8 +36,8 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 | 26 | Weekly email for a Sunday-start week is nearly empty | medium | fix if confirmed | fixed |
 | 27 | Task editor save overwrites fields changed on another device | medium | product call | fixed |
 | 28 | Daily report email: label, hour and recipients | low | fix | fixed |
-| 29 | A refused key drops a whole folded preference write; an emptied number sends 0 | low | fix | partly fixed |
-| 30 | Applying or importing a theme overwrites custom CSS | low | fix | still present |
+| 29 | A refused key drops a whole folded preference write; an emptied number sends 0 | low | fix | fixed |
+| 30 | Applying or importing a theme overwrites custom CSS | low | fix | fixed |
 | 31 | Auto-extend runs only while the Focus screen is open | low | fix | fixed |
 | 32 | Capture submits on Enter during IME composition | low | fix | fixed |
 | 33 | Encryption settings copy says titles stay readable | low | fix | fixed |
@@ -51,53 +51,53 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 | 41 | Browser extension: stale badge, silent failures, 401 handling, partial sync | low | fix | partly fixed |
 | 42 | The sign-in link signs in on a plain GET | low | fix if confirmed | fixed |
 | 43 | Routine reminder notification ignores the run | low | fix if confirmed | changed |
-| 44 | The two page trees overwrite each other's expanded state | low | fix | still present |
+| 44 | The two page trees overwrite each other's expanded state | low | fix | fixed |
 | 45 | Pages cannot be ordered by hand | low | product call | still present |
 | 46 | Archived pages cannot be erased | low | product call | fixed |
 | 47 | A refused create removes the typed text | low | fix | still present |
 | 48 | "Sync failed" stays after a successful refresh | low | fix | not a bug |
 | 49 | Notification kinds that are never created | low | fix | fixed |
-| 50 | Routine pace line counts optional steps | low | fix | not confirmed |
+| 50 | Routine pace line counts optional steps | low | fix | fixed |
 | 51 | Archive dialogs close when the write fails | low | fix | changed |
-| 52 | Template placeholders: replaced in any duplicate, two clocks | low | fix | still present |
-| 53 | Duplicate daily notes; the folder lookup matches a note | low | fix | still present |
+| 52 | Template placeholders: replaced in any duplicate, two clocks | low | fix | fixed |
+| 53 | Duplicate daily notes; the folder lookup matches a note | low | fix | fixed |
 | 54 | Import counts, skipped files, partial encrypted import, lost attachments | low | fix | partly fixed |
-| 55 | Custom domains: CNAME for bare domains, rows do not refresh | low | fix | still present |
+| 55 | Custom domains: CNAME for bare domains, rows do not refresh | low | fix | partly fixed |
 | 56 | Reference labels go stale after a rename | low | product call | changed |
 | 57 | Task reordering by drag has no UI | low | product call | fixed |
 | 58 | The browser-drag bridge may not clear | low | fix if confirmed | not a bug |
 | 59 | The sidebar has no Inbox drop, though the code comment says so | low | fix | not a bug |
-| 60 | Capture drops a heading line; an offline multi-line capture shows as one task | low | fix | still present |
-| 61 | Reopening a repeating task keeps its new occurrence; a reopened task shows as inbox briefly | low | fix | still present |
+| 60 | Capture drops a heading line; an offline multi-line capture shows as one task | low | fix | partly fixed |
+| 61 | Reopening a repeating task keeps its new occurrence; a reopened task shows as inbox briefly | low | fix | fixed |
 | 62 | Monthly recurrence drifts to the 28th | low | fix | fixed |
-| 63 | A day word is read inside a longer word | low | fix | still present |
-| 64 | Subtasks: a refused add stays listed; subtasks are not carried to the next occurrence | low | fix | partly fixed |
+| 63 | A day word is read inside a longer word | low | fix | fixed |
+| 64 | Subtasks: a refused add stays listed; subtasks are not carried to the next occurrence | low | fix | fixed |
 | 65 | Autoplan: double press, partial failure not shown | low | fix | fixed |
-| 66 | Task editor: no warning on dismiss; Scheduled uses the device time zone | low | fix if confirmed | partly fixed |
+| 66 | Task editor: no warning on dismiss; Scheduled uses the device time zone | low | fix if confirmed | fixed |
 | 67 | Stream hides undated open tasks; Kanban Done column empty by default | low | product call | fixed |
-| 68 | Task filter: a change just before leaving is lost; the project row resets the status | low | fix | still present |
-| 69 | Project keywords are not unique | low | fix | still present |
-| 70 | Sign-in code field shows a numeric keyboard | low | fix | still present |
+| 68 | Task filter: a change just before leaving is lost; the project row resets the status | low | fix | fixed |
+| 69 | Project keywords are not unique | low | fix | fixed |
+| 70 | Sign-in code field shows a numeric keyboard | low | fix | fixed |
 | 71 | Server address accepts http while the message says https | low | product call | partly fixed |
-| 72 | Onboarding sends `accent`, which the server does not permit | low | fix if confirmed | still present |
-| 73 | Windows trailing backslash when choosing a folder | low | fix if confirmed | still present |
+| 72 | Onboarding sends `accent`, which the server does not permit | low | fix if confirmed | fixed |
+| 73 | Windows trailing backslash when choosing a folder | low | fix if confirmed | fixed |
 | 74 | No length limit on profile and workspace names | low | fix | fixed |
 | 75 | No sign-out or Back on onboarding step 1 | low | fix | fixed |
 | 76 | A member sees "Delete workspace" and is refused after confirming | low | fix | fixed |
-| 77 | Smaller settings defects | low | fix | partly fixed |
+| 77 | Smaller settings defects | low | fix | fixed |
 | 78 | Onboarding stays on "Loading" when its state cannot be read | medium | fix | fixed |
-| 79 | A workspace deleted elsewhere leaves the user on it with "Sync failed" | medium | fix | still present |
-| 80 | Enter during a server check starts a second check | low | fix | still present |
-| 81 | A server with no sign-in method shows an email step that cannot work | low | fix | still present |
+| 79 | A workspace deleted elsewhere leaves the user on it with "Sync failed" | medium | fix | fixed |
+| 80 | Enter during a server check starts a second check | low | fix | fixed |
+| 81 | A server with no sign-in method shows an email step that cannot work | low | fix | fixed |
 | 82 | A sign-in code that was never valid is reported as expired | low | fix | fixed |
-| 83 | The "belongs to another workspace" folder check compares paths only | low | fix | still present |
+| 83 | The "belongs to another workspace" folder check compares paths only | low | fix | fixed |
 | 84 | On macOS the palette shortcut never opens the palette from the page editor | low | fix | still present |
 | 85 | The failed-token limit counts only `aqm_` tokens | low | fix | still present |
-| 86 | The docs pages and the OAuth page name "Settings, Devices", which no longer exists | low | fix | still present |
-| 87 | "Tasks from the journal" on the Assistant tab is editable by a member, whose save is refused | low | fix | still present |
+| 86 | The docs pages and the OAuth page name "Settings, Devices", which no longer exists | low | fix | fixed |
+| 87 | "Tasks from the journal" on the Assistant tab is editable by a member, whose save is refused | low | fix | fixed |
 | 88 | Edit mode accepts only letters in a callout type and shows footnotes as text | low | fix | fixed |
 | 89 | The drawn graph has no screen-reader text list | low | fix | fixed |
-| 90 | Auto-extend can add 15 minutes twice from two devices | low | fix | still present |
+| 90 | Auto-extend can add 15 minutes twice from two devices | low | fix | fixed |
 
 ## 1. Switching workspace discards queued writes
 
