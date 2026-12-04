@@ -42,7 +42,7 @@ Typing searches the picker. Clicking an icon commits it. Nothing is sent until t
 
 **Icon.** The icon shows in both trees, the tab and the page title at once. One write with the icon is queued ([records and sync](../foundations/records-and-sync.md)). Icons are also stored in the note's properties ([page properties](page-properties.md)). Removing the icon restores the default glyph.
 
-**Favorite.** The write marks the note, and the star shows on its Pages screen row. Favorites are not listed in a separate place. See Open questions.
+**Favorite.** The write marks the note, and the star shows on its Pages screen row. The sidebar lists favorite notes by title above the note tree, under "Notes"; a note leaves the list when it is unmarked or archived.
 
 **Duplicate.** The server makes a copy of the note titled like the original with " (copy)" added. Not confirmed. The copy is at the top level or beside the original, with the same text and tags, and shows after the server answers (not before). On a locked note duplicating is refused.
 
@@ -115,7 +115,6 @@ Typing searches the picker. Clicking an icon commits it. Nothing is sent until t
 
 ## Open questions and verification
 
-- There is no favorites list. A favorite shows as a star on the Pages screen row only ([glossary](../glossary.md#pages)). Whether favorites should get a list is an [owner question](../owner-questions.md).
 - The copy's title, place, and whether Duplicate is queued are not confirmed.
 - Kept tests: none cover icons, favorites or duplicates in the client. Server `test/models/page_test.rb` "templates duplicate with placeholders expanded" is listed in [templates](templates.md).
 

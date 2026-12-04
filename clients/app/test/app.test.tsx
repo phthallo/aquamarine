@@ -500,6 +500,23 @@ describe("app", () => {
     store.stop();
   });
 
+  it("lists favorite notes in the sidebar above the note tree", async () => {
+    const server = fakeServer({ pages: [
+      { id: "p1", kind: "page", title: "Home", favorite: false, updated_at: "2026-11-01T10:00:00Z" },
+      { id: "p2", kind: "page", title: "Reading", favorite: true, updated_at: "2026-11-01T10:00:00Z" }
+    ] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    const { container } = render(() => <App store={store} />);
+    await store.refresh();
+    await wait();
+    const favorites = () => [...container.querySelectorAll(".side .favorites a")].map((a) => [a.textContent, a.getAttribute("href")]);
+    expect(favorites()).toEqual([["Reading", "#/page/p2"]]);
+    await store.favoritePage("p2");
+    await wait();
+    expect(container.querySelector(".side .favorites")).toBeNull();
+    store.stop();
+  });
+
   it("keeps the sidebar order and hidden links the next time the app opens", async () => {
     const server = fakeServer();
     const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" });

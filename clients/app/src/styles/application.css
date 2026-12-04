@@ -532,6 +532,7 @@ button.chip[data-tone="neutral"]:not([aria-pressed="true"]):hover {background: c
 .vcol .vfold { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; border-radius: var(--radius-sm); }
 .vcol .vfold:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .vcol .vfold svg { color: var(--ink-3); align-self: center; }
+.side .favorites { padding-bottom: 4px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
 .vcol .vcards { display: flex; flex-direction: column; gap: 6px; min-height: 40px; flex: 1; }
 .vcol.over, .vcal-day.over { outline: 2px dashed var(--accent); outline-offset: -3px; }
 .vnone { min-height: 36px; border: 1px dashed var(--line); border-radius: var(--radius); }
