@@ -90,7 +90,7 @@
           ],
           "path": "/session/github/token",
           "scope": "none",
-          "description": "Polls the device flow with `device_code`. Answers 202 until the person approves on GitHub, then the device token. No sign-in needed."
+          "description": "Polls the device flow with `device_code`. Answers 202 until the person approves on GitHub, then the device token. Takes `device_name`, `scopes` and `account_id` as `POST /session` does. No sign-in needed."
         },
         {
           "verbs": [
@@ -122,7 +122,7 @@
           ],
           "path": "/session",
           "scope": "none",
-          "description": "Exchanges an emailed `code`, with the `email_address` it was sent to, for a device token. Takes an optional `device_name`. Answers the token, the user and their workspaces. No sign-in needed."
+          "description": "Exchanges an emailed `code`, with the `email_address` it was sent to, for a device token. Takes an optional `device_name`. With `scopes`, the token has only those scopes and works only in the workspace `account_id` names, or the oldest one. Answers the token, the user and their workspaces. No sign-in needed."
         }
       ]
     },

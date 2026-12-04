@@ -2,7 +2,7 @@
 use aquamarine_contract::{Body, Env, Outcome, Resp, id_of, mail};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -28,6 +28,7 @@ pub const CASES: &[Case] = &[
     case("auth/session-code", session_code),
     case("auth/session-code-mails-the-code", session_code_mail),
     case("auth/session-create", session_create),
+    case("auth/session-create-scoped", session_create_scoped),
     case("auth/session-github-web", github_web),
     case("auth/session-github-web-token", github_web_token),
     case("auth/session-destroy", session_destroy),
@@ -554,6 +555,53 @@ fn session_create(env: &Env) -> Outcome {
     // A code works once.
     env.call("POST", "/session", None, None, Body::Json(&body))?
         .refused(401, "That code has expired. Request a new one.")
+}
+
+/// A sign-in that names scopes gets a token limited to them, in the
+/// workspace it names.
+fn session_create_scoped(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let second = env.account("Second", ws.user_id)?.to_string();
+    let other = env.workspace()?.account();
+    let sign_in = |scopes: Value, account: &str| -> Result<Resp, String> {
+        let code: String = Uuid::new_v4().simple().to_string()[..8].to_uppercase();
+        env.exec(
+            sqlx::query("INSERT INTO magic_links (identity_id, code, expires_at, created_at, updated_at) VALUES ($1, $2, now() + interval '15 minutes', now(), now())")
+                .bind(ws.identity_id)
+                .bind(code.clone()),
+        )?;
+        let body = json!({ "code": code, "email_address": ws.email, "scopes": scopes, "account_id": account });
+        // A client address of its own keeps these sign-ins out of the other
+        // cases' sign-in limit.
+        env.call_out(
+            "POST",
+            "/api/v1/session",
+            &[
+                ("Accept", "application/json"),
+                ("Content-Type", "application/json"),
+                ("X-Forwarded-For", "203.0.113.60"),
+            ],
+            Some(body.to_string().as_bytes()),
+        )
+    };
+    sign_in(json!(["read:tasks", "read:everything"]), &second)?.status(422)?;
+    sign_in(json!(["read:tasks"]), &other)?.refused(404, "not found")?;
+
+    let resp = sign_in(json!(["read:tasks", "write:tasks"]), &second)?;
+    resp.status(201)?;
+    let token = resp.at("/token").as_str().ok_or("no token")?.to_string();
+    env.call("GET", "/tasks", Some(&token), None, Body::None)?
+        .status(200)?;
+    env.call("GET", "/projects", Some(&token), Some(&second), Body::None)?
+        .refused(403, "scope read:projects required")?;
+    env.call(
+        "GET",
+        "/tasks",
+        Some(&token),
+        Some(&ws.account()),
+        Body::None,
+    )?
+    .refused(404, "not found")
 }
 
 fn session_code_invalid(env: &Env) -> Outcome {

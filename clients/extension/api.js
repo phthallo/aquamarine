@@ -1,11 +1,15 @@
 // Shared by the popup, the options page and the background worker.
-// Settings live in extension storage: server, token, account.
+// Settings live in extension storage: server, token, account, and `scoped`
+// for a token from GitHub sign-in, which has only SCOPES in one workspace.
 const ext = globalThis.browser ?? globalThis.chrome;
+
+// Today, tasks, captures (which write:tasks covers) and reading preferences.
+const SCOPES = [ "read:workspace", "read:tasks", "write:tasks", "read:calendar", "read:routines" ];
 
 const AquamarineApi = {
   async settings() {
-    const { server = "", token = "", account = "" } = await ext.storage.local.get([ "server", "token", "account" ]);
-    return { server: server.replace(/\/+$/, ""), token, account };
+    const { server = "", token = "", account = "", scoped = false } = await ext.storage.local.get([ "server", "token", "account", "scoped" ]);
+    return { server: server.replace(/\/+$/, ""), token, account, scoped };
   },
 
   async save(values) {
@@ -54,7 +58,9 @@ const AquamarineApi = {
     return info;
   },
   githubDevice(server) { return this.unauthenticated(server, "POST", "/session/github/device", { device_name: "Browser extension" }); },
-  githubToken(server, deviceCode) { return this.unauthenticated(server, "POST", "/session/github/token", { device_code: deviceCode, device_name: "Browser extension" }); },
+  githubToken(server, deviceCode, account) {
+    return this.unauthenticated(server, "POST", "/session/github/token", { device_code: deviceCode, device_name: "Browser extension", scopes: SCOPES, account_id: account || undefined });
+  },
 
   me() { return this.request("GET", "/me"); },
   updatePreferences(preferences) { return this.request("PATCH", "/me", { preferences }); },

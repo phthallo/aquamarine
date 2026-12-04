@@ -26,7 +26,7 @@ async function init() {
     await showSignIn(server);
   });
 
-  $("github").addEventListener("click", startGithub);
+  $("github").addEventListener("click", () => startGithub());
   $("open-github").addEventListener("click", openGithub);
   $("disconnect").addEventListener("click", disconnect);
 
@@ -38,7 +38,7 @@ async function init() {
     setStatus("Connecting");
     try {
       if (!await allowServer(server)) return;
-      await AquamarineApi.save({ server, token, account: "" });
+      await AquamarineApi.save({ server, token, account: "", scoped: false });
       await finishSignIn();
     } catch (e) {
       setStatus(describe(e), "error");
@@ -81,10 +81,12 @@ async function showSignIn(server) {
   } catch {}
 }
 
-async function startGithub() {
+// The token GitHub sign-in asks for works in one workspace, `account` or the
+// person's oldest.
+async function startGithub(account = "") {
   const server = cleanServer();
   if (!server || !await allowServer(server)) return;
-  await AquamarineApi.save({ server, token: "", account: "" });
+  await AquamarineApi.save({ server, token: "", account: "", scoped: false });
   setStatus("");
   try {
     const device = await AquamarineApi.githubDevice(server);
@@ -96,7 +98,7 @@ async function startGithub() {
     // One second over GitHub's minimum; a poll that lands early gets a
     // slow_down, after which the token is withheld until the gap grows.
     pollInterval = ((device.interval || 5) + 1) * 1000;
-    poll = setTimeout(() => pollGithub(server, device.device_code), pollInterval);
+    poll = setTimeout(() => pollGithub(server, device.device_code, account), pollInterval);
   } catch (e) {
     setStatus(describe(e), "error");
   }
@@ -107,16 +109,16 @@ async function openGithub() {
   ext.tabs.create({ url: $("device").dataset.uri });
 }
 
-async function pollGithub(server, deviceCode) {
+async function pollGithub(server, deviceCode, account) {
   try {
-    const result = await AquamarineApi.githubToken(server, deviceCode);
+    const result = await AquamarineApi.githubToken(server, deviceCode, account);
     if (!result.token) {
       if (result.status === "slow_down") pollInterval += 5000;
-      poll = setTimeout(() => pollGithub(server, deviceCode), pollInterval);
+      poll = setTimeout(() => pollGithub(server, deviceCode, account), pollInterval);
       return;
     }
     stopPolling();
-    await AquamarineApi.save({ server, token: result.token, account: "" });
+    await AquamarineApi.save({ server, token: result.token, account: "", scoped: true });
     await finishSignIn();
   } catch (e) {
     stopPolling();
@@ -156,12 +158,28 @@ async function showConnected(selected) {
       return option;
     }));
     $("account-label").hidden = me.accounts.length < 2;
+    const { server, scoped } = await AquamarineApi.settings();
     select.onchange = async () => {
+      // A GitHub sign-in token works in one workspace only, so another
+      // workspace needs a sign-in of its own.
+      if (scoped) {
+        const account = select.value;
+        await disconnect();
+        await startGithub(account);
+        return;
+      }
       await AquamarineApi.save({ account: select.value });
       await ext.runtime.sendMessage({ type: "reschedule" });
       await showConnected(select.value);
     };
-    renderPreferences(me.account.preferences);
+    if (scoped) {
+      const link = el("a", "Change preferences in Aquamarine");
+      link.href = `${server}/${me.account.id}/app/settings`;
+      link.target = "_blank";
+      $("prefs").replaceChildren(link);
+    } else {
+      renderPreferences(me.account.preferences);
+    }
     $("connected").hidden = false;
   } catch (e) {
     const { server } = await AquamarineApi.settings();
@@ -172,7 +190,7 @@ async function showConnected(selected) {
 
 async function disconnect() {
   try { await AquamarineApi.request("DELETE", "/session"); } catch {}
-  await AquamarineApi.save({ token: "", account: "", me: null });
+  await AquamarineApi.save({ token: "", account: "", me: null, scoped: false });
   $("token").value = "";
   await showSignIn(cleanServer());
 }
