@@ -220,6 +220,45 @@ describe("rich editor Markdown", () => {
     expect(nodesOf(corpus("footnote reference in code").source, "footnote_ref")).toHaveLength(1);
     expect(nodesOf("```\n[^1]: not a note\n```\n", "footnote_def")).toHaveLength(0);
   });
+
+  // Each reference's number in the published HTML, by the label it was written with.
+  const published = (html: string[]) => html.flatMap((h) => [...h.matchAll(/id="fnref-([^"-]+)" data-footnote-ref>(\d+)</g)].map((m): [string, string] => [m[1], m[2]]));
+
+  it.each([["footnotes numbered in document order", "See"], ["footnote without definition", "Nothing"]])("numbers the references of %s as the published renderer does", (name, caret) => {
+    const { source, has } = corpus(name);
+    const { view } = viewAt(source, caret);
+    const shown = [...view.dom.querySelectorAll<HTMLElement>("sup.footnote-ref")].map((s): [string, string] => [s.dataset.footnote!.toLowerCase(), s.textContent!]);
+    expect(new Map(shown)).toEqual(new Map(published(has)));
+    view.destroy();
+  });
+
+  it("shows a reference whose definition is deleted as the text it was written as", () => {
+    const source = "a[^x]\n\n[^x]: Note.\n";
+    const { view, parsed } = viewAt(source, "Note.");
+    const def = find(view.state, "Note.").from - 2;
+    view.dispatch(view.state.tr.delete(def, def + view.state.doc.nodeAt(def)!.nodeSize));
+    expect(view.dom.querySelector("sup")).toBeNull();
+    expect(view.dom.textContent).toBe("a[^x]");
+    expect(toMarkdown(view.state.doc, parsed)).toBe("a[^x]\n");
+    view.destroy();
+  });
+
+  it("keeps indented paragraphs after a blank line in the footnote, as the published renderer does", () => {
+    const { source } = corpus("footnote continuation paragraphs");
+    const defs = (markdown: string) => nodesOf(markdown, "footnote_def").map((d) => [d.attrs.label, d.children.map((c) => c.textContent)]);
+    const expected = [
+      ["a", ["Alpha.", "Second para.", "Third after two blanks.\nlazy line"]],
+      ["c", ["Gamma"]],
+      ["e", ["Empty first line."]]
+    ];
+    expect(defs(source)).toEqual(expected);
+    expect(nodesOf(source, "code_block")).toHaveLength(0);
+    const parsed = fromMarkdown(source);
+    expect(toMarkdown(parsed.doc, parsed)).toBe(source);
+    const edited = format(source, "Second", "bold");
+    expect(edited).toContain("\n\n    **Second** para.\n");
+    expect(defs(edited)).toEqual(expected);
+  });
 });
 
 // Types into the view as the keyboard would, so input rules run.

@@ -56,20 +56,20 @@ const nodes = base.spec.nodes
       }
     }]
   })
-  // `[^label]`, shown as its label raised.
+  // `[^label]`. The editor shows it by its number (see footnotes.ts).
   .addToEnd("footnote_ref", {
     inline: true, group: "inline", atom: true, selectable: true,
     attrs: { label: {} },
     toDOM: (node) => ["sup", { class: "footnote-ref", "data-footnote": node.attrs.label }, node.attrs.label],
     parseDOM: [{ tag: "sup[data-footnote]", getAttrs: (dom) => footnoteLabel((dom as HTMLElement).dataset.footnote) }]
   })
-  // `[^label]: text`: the label, then the note's text.
+  // `[^label]: text`, with the blocks indented under it.
   .addToEnd("footnote_def", {
-    group: "block", content: "inline*", defining: true,
+    group: "block", content: "block+", defining: true,
     attrs: { label: {} },
     toDOM: (node) => ["div", { class: "footnote-def", "data-footnote": node.attrs.label },
-      ["span", { class: "footnote-label", contenteditable: "false" }, node.attrs.label], ["p", 0]],
-    parseDOM: [{ tag: "div.footnote-def", contentElement: "p", getAttrs: (dom) => footnoteLabel((dom as HTMLElement).dataset.footnote) }]
+      ["span", { class: "footnote-label", contenteditable: "false" }, node.attrs.label], ["div", { class: "footnote-body" }, 0]],
+    parseDOM: [{ tag: "div.footnote-def", contentElement: ".footnote-body", getAttrs: (dom) => footnoteLabel((dom as HTMLElement).dataset.footnote) }]
   })
   .addToEnd("raw", {
     group: "block", atom: true, selectable: true, defining: true,
@@ -200,10 +200,9 @@ function highlights(md: MarkdownIt) {
 }
 
 // Footnotes as aquamarine-core reads them: `[^label]` refers to a note and
-// `[^label]: text` at the start of a line defines one, ending at a blank
-// line or where another block starts. Indented paragraphs after a blank
-// line, which the core also counts as part of the note, stay blocks of
-// their own here.
+// `[^label]: text` at the start of a line defines one. The note holds the
+// blocks after the colon and those indented four columns under it, blank
+// lines between included, as a list item holds its blocks.
 const FOOTNOTE_REF = /^\[\^([^\]\s]+)\]/;
 const FOOTNOTE_DEF = /^\[\^([^\]\s]+)\]:/;
 
@@ -211,29 +210,41 @@ function footnotes(md: MarkdownIt) {
   md.block.ruler.before("reference", "footnote_def", (state: StateBlock, startLine: number, endLine: number, silent: boolean) => {
     if (state.sCount[startLine] - state.blkIndent >= 4) return false;
     const start = state.bMarks[startLine] + state.tShift[startLine];
-    const m = FOOTNOTE_DEF.exec(state.src.slice(start, state.eMarks[startLine]));
+    const max = state.eMarks[startLine];
+    const m = FOOTNOTE_DEF.exec(state.src.slice(start, max));
     if (!m) return false;
     if (silent) return true;
-    // The lines after it as a paragraph's, which another definition ends too.
-    const stops = state.md.block.ruler.getRules("paragraph");
-    const parentType = state.parentType;
-    state.parentType = "paragraph";
-    let next = startLine + 1;
-    for (; next < endLine && !state.isEmpty(next); next++) {
-      if (state.sCount[next] - state.blkIndent > 3 || state.sCount[next] < 0) continue;
-      if (stops.some((rule) => rule(state, next, endLine, true))) break;
-    }
-    state.parentType = parentType;
-    const rest = next > startLine + 1 ? `\n${state.getLines(startLine + 1, next, state.blkIndent, false)}` : "";
     const open = state.push("footnote_def_open", "", 1);
     open.meta = { label: m[1] };
-    open.map = [startLine, next];
-    const inline = state.push("inline", "", 0);
-    inline.content = (state.src.slice(start + m[0].length, state.eMarks[startLine]) + rest).trim();
-    inline.map = [startLine, next];
-    inline.children = [];
+    // The first line is read from after the colon, at the note's indent.
+    const saved = { bMark: state.bMarks[startLine], tShift: state.tShift[startLine], sCount: state.sCount[startLine], parentType: state.parentType };
+    const after = start + m[0].length;
+    const initial = state.sCount[startLine] + m[0].length;
+    let pos = after;
+    let offset = initial;
+    for (; pos < max; pos++) {
+      const ch = state.src[pos];
+      if (ch === "\t") offset += 4 - (offset % 4);
+      else if (ch === " ") offset++;
+      else break;
+    }
+    state.bMarks[startLine] = after;
+    state.tShift[startLine] = pos - after;
+    state.sCount[startLine] = offset - initial;
+    state.blkIndent += 4;
+    if (state.sCount[startLine] < state.blkIndent) state.sCount[startLine] += state.blkIndent;
+    state.parentType = "footnote" as StateBlock["parentType"];
+    state.md.block.tokenize(state, startLine, endLine);
+    state.blkIndent -= 4;
+    state.bMarks[startLine] = saved.bMark;
+    state.tShift[startLine] = saved.tShift;
+    state.sCount[startLine] = saved.sCount;
+    state.parentType = saved.parentType;
+    if (state.line <= startLine) state.line = startLine + 1;
+    let end = state.line;
+    while (end > startLine + 1 && state.isEmpty(end - 1)) end--;
+    open.map = [startLine, end];
     state.push("footnote_def_close", "", -1);
-    state.line = next;
     return true;
   }, { alt: ["paragraph", "reference"] });
   md.inline.ruler.before("link", "footnote_ref", (state: StateInline, silent: boolean) => {
@@ -429,9 +440,7 @@ const serializer = new MarkdownSerializer({
     state.write(`[^${node.attrs.label}]`);
   },
   footnote_def(state, node) {
-    state.write(`[^${node.attrs.label}]: `);
-    state.renderInline(node, false);
-    state.closeBlock(node);
+    state.wrapBlock("    ", `[^${node.attrs.label}]: `, node, () => state.renderContent(node));
   },
   reference(state, node) {
     state.write(node.attrs.raw);

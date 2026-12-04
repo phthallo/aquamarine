@@ -8,6 +8,7 @@ import { InputRule, inputRules, textblockTypeInputRule, wrappingInputRule, undoI
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
 import { schema } from "./markdown_doc";
 import { blockHandles, columnWidths } from "./blocks";
+import { footnotes } from "./footnotes";
 import { pulses } from "./pulse";
 import { growSelection, scopes, shrinkSelection } from "./scopes";
 import { fillPill } from "../extensions/icons";
@@ -226,13 +227,15 @@ function rules() {
         return state.tr.delete(start, end).setNodeMarkup($from.before($from.depth - 1), n.callout, { kind: match[1], fold: match[2], title: "" });
       }),
       // `[^label]` becomes a footnote reference, and one followed by `: ` at
-      // the start of a paragraph makes it the footnote's text.
+      // the start of a paragraph makes that paragraph the footnote's text.
       new InputRule(/\[\^([^\]\s]+)\]$/, (state, match, start, end) => state.tr.replaceWith(start, end, n.footnote_ref.create({ label: match[1] })), { inCodeMark: false }),
       new InputRule(/^￼:\s$/, (state, _match, start, end) => {
         const $from = state.selection.$from;
         const ref = $from.parent.firstChild;
         if ($from.parent.type !== n.paragraph || ref?.type !== n.footnote_ref) return null;
-        return state.tr.delete(start, end).setNodeMarkup($from.before(), n.footnote_def, { label: ref.attrs.label });
+        const tr = state.tr.delete(start, end);
+        const range = tr.doc.resolve(start).blockRange();
+        return range ? tr.wrap(range, [{ type: n.footnote_def, attrs: { label: ref.attrs.label } }]) : null;
       }),
       textblockTypeInputRule(/^```([\w-]*)\s$/, n.code_block, (match) => ({ params: match[1] || "" })),
       markRule(/(^|[^*])\*\*([^*\s](?:[^*]*[^*\s])?)\*\*$/, m.strong),
@@ -456,6 +459,7 @@ export function createState(doc: Node, options: Pick<RichOptions, "placeholder">
     plugins: [
       ...(options.plugins ?? []),
       urlLabels(),
+      footnotes(),
       columnWidths(),
       blockHandles(),
       rules(),

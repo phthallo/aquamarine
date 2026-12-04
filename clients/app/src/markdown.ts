@@ -377,21 +377,20 @@ function withFootnotes(tokens: Token[]) {
   const defs = new Map<string, FootnoteDef>();
   for (let i = tokens.length - 1; i >= 0; i--) {
     const t = tokens[i];
-    if (t.type !== "footnoteDef") continue;
-    tokens.splice(i, 1);
-    defs.set((t as FootnoteDef).label.toLowerCase(), t as FootnoteDef);
+    if (t.type === "footnoteDef") defs.set((t as FootnoteDef).label.toLowerCase(), t as FootnoteDef);
   }
   if (!defs.size) return tokens;
   const order: FootnoteDef[] = [];
-  const number = (list: Token[]) => marked.walkTokens(list, (t) => {
+  // References are numbered in document order, those in a definition where
+  // the definition stands.
+  marked.walkTokens(tokens, (t) => {
     if (t.type !== "footnoteRef") return;
     const def = defs.get((t as FootnoteRef).label.toLowerCase());
     if (!def) return;
     if (def.ix == null) { order.push(def); def.ix = order.length; }
     Object.assign(t, { label: def.label, ix: def.ix, refNum: ++def.refs });
   });
-  number(tokens);
-  for (let i = 0; i < order.length; i++) number(order[i].tokens);
+  for (let i = tokens.length - 1; i >= 0; i--) if (tokens[i].type === "footnoteDef") tokens.splice(i, 1);
   if (order.length) tokens.push({ type: "footnotes", raw: "", items: order } as Tokens.Generic);
   return tokens;
 }

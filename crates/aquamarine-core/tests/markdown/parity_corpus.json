@@ -81,5 +81,27 @@
     "source": "![[photo.png]] ![[scan.PDF]]",
     "has": ["<span class=\"embed-off\">Image not available</span>", "<span class=\"embed-off\">File not available</span>"],
     "lacks": ["data-wiki", "<img"]
+  },
+  {
+    "name": "footnotes numbered in document order",
+    "source": "[^a]: See[^b].\n[^b]: B.\n\nx[^A] y[^c]\n\n[^c]: C.\n",
+    "has": [
+      "<a href=\"#fn-b\" id=\"fnref-b\" data-footnote-ref>1</a>",
+      "<a href=\"#fn-a\" id=\"fnref-a\" data-footnote-ref>2</a>",
+      "<a href=\"#fn-c\" id=\"fnref-c\" data-footnote-ref>3</a>"
+    ],
+    "lacks": ["[^"]
+  },
+  {
+    "name": "footnote continuation paragraphs",
+    "source": "Text[^a] and[^c] and[^e].\n\n[^a]: Alpha.\n\n    Second para.\n\n\n\tThird after two blanks.\nlazy line\n\nNot in a.\n\n[^c]: Gamma\n\n  two-space after blank\n\n[^e]:\n    Empty first line.\n",
+    "has": [
+      "<li id=\"fn-a\"><p>Alpha.</p><p>Second para.</p><p>Third after two blanks. lazy line<a href=\"#fnref-a\"",
+      "<p>Not in a.</p>",
+      "<p>two-space after blank</p>",
+      "<li id=\"fn-c\"><p>Gamma<a href=\"#fnref-c\"",
+      "<li id=\"fn-e\"><p>Empty first line.<a href=\"#fnref-e\""
+    ],
+    "lacks": ["[^", "<pre>"]
   }
 ]

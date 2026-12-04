@@ -1047,7 +1047,10 @@ button.event:not(.block):hover { background: var(--state-hover); }
 .doc .rich sup.footnote-ref { color: var(--link); font-size: 0.75em; line-height: 0; }
 .doc .rich .footnote-def { display: flex; gap: 6px; align-items: baseline; font-size: var(--text-sm); color: var(--ink-2); margin: 0 0 8px; }
 .doc .rich .footnote-label { color: var(--link); font-size: 0.75em; flex: none; }
-.doc .rich .footnote-def > p { flex: 1; min-width: 0; margin: 0; }
+.doc .rich .footnote-label.footnote-unused { color: var(--ink-3); }
+.doc .rich .footnote-body { flex: 1; min-width: 0; }
+.doc .rich .footnote-body > * { margin: 0; }
+.doc .rich .footnote-body > * + * { margin-top: 6px; }
 .rich .url-raw { display: none; }
 .doc .rich li.todo { display: flex; gap: 8px; align-items: baseline; list-style: none; margin-left: -22px; }
 .doc .rich li.todo > div { flex: 1; min-width: 0; }
