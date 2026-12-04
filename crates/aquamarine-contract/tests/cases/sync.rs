@@ -5,10 +5,31 @@ use serde_json::json;
 
 use super::{Case, case};
 
-pub const CASES: &[Case] = &[case(
-    "sync/page-update-refuses-stale-base",
-    page_stale_base,
-)];
+pub const CASES: &[Case] = &[
+    case("sync/page-update-refuses-stale-base", page_stale_base),
+    case("sync/changes-reset-after-prune", changes_reset),
+];
+
+/// A cursor whose change was pruned answers `reset`; one still kept does not.
+fn changes_reset(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.create("/projects", json!({ "name": "Garden" }))?;
+    let cursor = ws.get("/me")?.at("/cursor").clone();
+    let kept = ws.get(&format!("/changes?since={cursor}"))?;
+    kept.same("/reset", json!(null))?;
+    let newest = ws.create("/projects", json!({ "name": "Taxes" }))?;
+    env.exec(
+        sqlx::query("DELETE FROM changes WHERE account_id = $1 AND id <= $2")
+            .bind(ws.account_id)
+            .bind(cursor.as_i64().unwrap_or_default()),
+    )?;
+    let resp = ws.get(&format!("/changes?since={cursor}"))?;
+    resp.same("/reset", json!(true))?;
+    resp.same("/changes", json!([]))?;
+    let after = ws.get("/changes?since=0")?;
+    after.same("/changes/0/record_id", json!(newest))?;
+    resp.same("/cursor", after.at("/cursor").clone())
+}
 
 fn page_stale_base(env: &Env) -> Outcome {
     let ws = env.workspace()?;

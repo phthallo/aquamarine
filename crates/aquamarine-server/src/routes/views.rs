@@ -139,6 +139,31 @@ async fn changes(
     };
     let ws = Ws::of(&ctx);
     let mut conn = state.pool.acquire().await?;
+    // Every cursor this route and `/me` hand out is one of the workspace's
+    // change ids. Once that row is gone, older rows were pruned and the
+    // deletions in them can no longer be sent, so the device starts over.
+    if since > 0 {
+        let kept: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM changes WHERE account_id = $1 AND id = $2)",
+        )
+        .bind(ws.account_id)
+        .bind(since)
+        .fetch_one(&mut *conn)
+        .await?;
+        if !kept {
+            let cursor: Option<i64> =
+                sqlx::query_scalar("SELECT max(id) FROM changes WHERE account_id = $1")
+                    .bind(ws.account_id)
+                    .fetch_one(&mut *conn)
+                    .await?;
+            return Ok(Json(json!({
+                "reset": true,
+                "cursor": cursor.unwrap_or(0),
+                "more": false,
+                "changes": [],
+            })));
+        }
+    }
     let rows = sqlx::query(
         "SELECT id, record_type, record_id, action, created_at FROM changes \
          WHERE account_id = $1 AND id > $2 ORDER BY id LIMIT $3",
