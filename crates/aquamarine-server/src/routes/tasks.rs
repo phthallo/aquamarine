@@ -775,7 +775,19 @@ pub(crate) async fn reopen_task(
     .into();
     task.f.completed_at = None;
     task.f.board_column = task.f.board_column.map(|c| c.min(2));
-    let task = save(conn, changes, ws, before, task, None).await?;
+    save(conn, changes, ws, before, task, None).await
+}
+
+/// `reopen_task` for a person's reopen, which also takes back the next
+/// occurrence. The AI's reopen leaves it: its undo restores the task's
+/// fields only, so the repeat would end with no occurrence.
+async fn reopen_by_hand(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    ws: &Ws,
+    before: &Stored,
+) -> Result<Stored, ApiError> {
+    let task = reopen_task(conn, changes, ws, before).await?;
     if before.done() {
         take_back_occurrence(conn, changes, before.id).await?;
     }
@@ -1246,7 +1258,7 @@ async fn act(
     let before = find(&mut tx, &ws, &id).await?;
     let task = match action {
         Action::Complete => complete_task(&mut tx, &mut changes, &ws, &before).await?,
-        Action::Reopen => reopen_task(&mut tx, &mut changes, &ws, &before).await?,
+        Action::Reopen => reopen_by_hand(&mut tx, &mut changes, &ws, &before).await?,
         Action::Pause | Action::Resume | Action::Unschedule => {
             let mut task = before.clone();
             match action {
@@ -1366,7 +1378,9 @@ async fn reorder(
             Some(DONE_COLUMN) if !current.done() => {
                 complete_task(&mut tx, &mut changes, &ws, &current).await?
             }
-            Some(_) if current.done() => reopen_task(&mut tx, &mut changes, &ws, &current).await?,
+            Some(_) if current.done() => {
+                reopen_by_hand(&mut tx, &mut changes, &ws, &current).await?
+            }
             _ => current,
         };
         let mut task = current.clone();
