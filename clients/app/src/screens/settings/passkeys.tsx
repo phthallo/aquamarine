@@ -69,7 +69,7 @@ export function Passkeys(props: { store: Store }) {
       <SettingsList items={loaded()} error={error()} retry={load} empty="No passkeys">{(p) => (
         <div class="row">
           <div>
-            <input type="text" value={p.name} maxLength={60} aria-label={`Rename passkey ${p.name}`} onChange={(e) => rename(p, e.currentTarget.value)} />
+            <input type="text" value={p.name} maxLength={80} aria-label={`Rename passkey ${p.name}`} onChange={(e) => rename(p, e.currentTarget.value)} />
             <div class="hint">Added {fmtRelative(p.created_at)}</div>
           </div>
           <Button size="sm" variant="outline" onClick={() => remove(p)}>Remove</Button>

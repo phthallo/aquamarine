@@ -156,7 +156,8 @@ export function Onboarding(props: { store: Store }) {
     );
   }
 
-  function saveLook(preferences: Record<string, unknown>) {
+  // The look step does not take `accent`, which a preset resets.
+  function saveLook({ accent: _accent, ...preferences }: Record<string, unknown>) {
     attempt(() => props.store.onboardingStep("look", { preferences }));
   }
 

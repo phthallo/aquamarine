@@ -389,7 +389,7 @@ export interface GithubWebStart {
 // A session of the signed-in identity. `token` comes with a new device only.
 export interface Device {
   id: string;
-  kind: "device" | "browser";
+  kind: "device" | "browser" | "extension";
   name: string | null;
   user_agent: string | null;
   ip_address: string | null;

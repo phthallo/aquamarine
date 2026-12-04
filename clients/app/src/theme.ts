@@ -281,9 +281,11 @@ export function snapshot(prefs: Record<string, unknown>): ThemeSnapshot {
   return { look, tokens: cleanSchemeTokens(prefs.theme_tokens), css: String(prefs.custom_css || ""), style: cleanStyle(prefs.theme_style) };
 }
 
-// The preferences that put a snapshot in place.
+// The preferences that put a snapshot in place. A snapshot without custom
+// CSS leaves the live custom CSS alone.
 export function snapshotPrefs(snap: ThemeSnapshot): Record<string, unknown> {
-  return { ...snap.look, theme_tokens: snap.tokens, custom_css: snap.css, theme_style: snap.style };
+  const css = snap.css.trim() ? { custom_css: snap.css } : {};
+  return { ...snap.look, theme_tokens: snap.tokens, ...css, theme_style: snap.style };
 }
 
 // A preset keeps the font, density and panels; it sets the base theme and replaces

@@ -16,9 +16,10 @@ The server offers emailed codes. The screen shows the "Email" field. The user ty
 stateDiagram-v2
     [*] --> Probe: sign-in methods not known
     [*] --> GitHub: server offers GitHub
-    [*] --> Email: server offers emailed code, or neither
+    [*] --> Email: server offers emailed code
+    [*] --> Probe: server offers neither (error)
     Probe --> GitHub: server offers GitHub
-    Probe --> Email: server offers emailed code, or neither
+    Probe --> Email: server offers emailed code
     GitHub --> GitHub: waiting (poll every 3 s)
     GitHub --> Device: "Use a code instead"
     Device --> Device: waiting (poll interval + 1 s, +5 s on slow down)
@@ -39,7 +40,8 @@ stateDiagram-v2
 The screen opens when the server is chosen and the device has no token. Under "Aquamarine" it shows the server's address. The sign-in methods saved by [choose a server](choose-a-server.md) decide the first step. Only when they are not saved on this device does the screen read them again first, showing "Connecting"; if that fails it shows the error with "Try again" and "Change server".
 
 - **GitHub offered:** the GitHub sign-in in the browser starts at once (below).
-- **Emailed code offered, or neither:** the "Email" field, focused, with "Send code" and "Change server".
+- **Emailed code offered:** the "Email" field, focused, with "Send code" and "Change server".
+- **Neither offered:** "This server has no sign-in method set up. Ask its administrator to set up email or GitHub sign-in." with "Try again" (which reads the methods again) and "Change server".
 - **Both offered** (a server never sends this): "Sign in with GitHub" and "Sign in with email", with "Change server".
 
 ### Ending at once
@@ -76,7 +78,7 @@ Sign-in does not go through the outbox ([records and sync](../foundations/record
 |---|---|---|
 | Server offers GitHub | The browser route starts at once; emailed codes are not offered. | No effect. |
 | Server offers only emailed code | "Email" and "Code" steps. | No effect. |
-| Server offers neither | The "Email" step shows; "Send code" fails with "Emailed codes are not set up on this server." | No effect. |
+| Server offers neither | An error says the server has no sign-in method set up, with "Try again" and "Change server". | No effect. |
 | GitHub device code | Chosen with "Use a code instead" from the browser route. | No way back to the browser route except "Change server" and choosing the server again. |
 | Existing identity | Goes to workspaces; a single workspace is chosen at once. | No effect. |
 | New identity | Goes to profile first. | No effect. |
@@ -134,14 +136,12 @@ The user is left on sign-in with no token, or signed in.
 
 - **GitHub account with a known email** attaches to that identity; an email already linked to another GitHub account is refused with "<email> is already linked to another GitHub account. Disconnect it in Settings > Profile first."
 - **A GitHub account without a verified primary email** is refused with "Your GitHub account needs a verified primary email address."
-- **The "Code" field has a numeric keyboard hint** although the code has letters.
 - **A code typed in lowercase or with spaces at the ends** is accepted: the server trims and uppercases it.
 - **An invited address** joins the inviting workspace on first sign-in ([profile and onboarding](profile-and-onboarding.md)).
 
 ## Open questions and verification
 
-- **Looks like a bug:** the code field uses `inputMode="numeric"` while codes are 8 uppercase letters and digits (`clients/app/src/screens/gate.tsx`, code step). On phones the numeric keyboard hides letters.
-- **Looks like a bug:** a server with neither method configured still gets the "Email" step, which can only fail ("Emailed codes are not set up on this server.").
+- Kept tests: `clients/app/test/gate.test.tsx` covers the server with no sign-in method and the code field's keyboard (no numeric hint, since codes have letters).
 - Product question: should email sign-in be offered alongside GitHub when both are available? The client's choice screen ("Sign in with GitHub", "Sign in with email") exists, but `GET /server` reports `email` only when mail is set up and GitHub is not (`crates/aquamarine-server/src/routes/sessions.rs`).
 - Not confirmed: whether the desktop webview (WebKitGTK on Linux) can run WebAuthn. Desktop passkey sign-in was left out in Phase 6 ([audit fixes](../../rewrite/audit-fixes-2026-12-04.md)); the desktop app signs in with GitHub or an emailed code. Adding a passkey in Settings opens the browser.
 - Kept tests: `clients/app/test/app.test.tsx` "walks from the server address through an email code to the workspace"; "signs a new user in through GitHub in the browser and asks for their name and the workspace's"; "falls back to GitHub's device code on request"; "sends the web app to the server's sign-in page on sign-out, set to come back to the same screen". `clients/app/test/store.test.js` "signs in with an email code and picks the only workspace"; "reports the GitHub device flow's pending and slow_down states"; "asks for a profile when GitHub sign-in made a new identity". Contract cases in `crates/aquamarine-contract/tests/cases/signin.rs`: "signin/pages-and-redirects", "signin/magic-link-profile-and-workspaces", "signin/github-without-credentials", "signin/passkey", "signin/return-to-the-web-app", "signin/csrf-is-checked".

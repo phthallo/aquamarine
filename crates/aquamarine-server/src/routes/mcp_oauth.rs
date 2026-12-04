@@ -4,7 +4,7 @@
 //! a consent page and the code exchange with S256 PKCE.
 //!
 //! The access token is a plain device token bound to one workspace, so it
-//! is listed and signed out in Settings, Devices. It does not expire, so
+//! is listed and signed out in Settings, Account. It does not expire, so
 //! there is no refresh grant.
 //!
 //! A client id is the signed registration itself, so nothing is stored per
@@ -243,7 +243,7 @@ fn allowed_redirect(uri: &str) -> bool {
         }
 }
 
-/// The name the token is listed under in Settings, Devices. The web app's
+/// The name the token is listed under in Settings, Account. The web app's
 /// own token is recognised by its name, so a client cannot take it.
 fn client_name(raw: Option<&str>) -> String {
     let name: String = raw
@@ -561,7 +561,7 @@ fn consent_page(b: &mut Browser, request: &Request, workspaces: &[(Uuid, String)
   <button name="decision" value="allow" type="submit" class="btn-primary">Allow</button>
   <button name="decision" value="deny" type="submit" class="btn">Cancel</button>
 </form>
-<p class="muted" style="margin-top:16px">You can sign it out at any time in Settings, Devices.</p>"#,
+<p class="muted" style="margin-top:16px">You can sign it out at any time in Settings, Account, under "Apps and tokens".</p>"#,
         name = esc(&request.client.name),
         host = esc(&host),
         csrf = b.csrf_field(),

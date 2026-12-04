@@ -96,6 +96,7 @@ export function Setup(props: { store: Store }) {
   const [busy, setBusy] = createSignal(false);
 
   async function save() {
+    if (busy()) return;
     const address = url().trim();
     if (!secureAddress(address)) {
       setError("Enter the address of your Aquamarine server, starting with https://");
@@ -166,11 +167,16 @@ export function SignIn(props: { store: Store }) {
   }
 
   // The first step after the server's methods are known. GitHub alone goes
-  // straight to the browser.
+  // straight to the browser. With neither, the probe step shows the error
+  // with "Try again" and "Change server".
   function begin() {
     if (store().githubSignIn && store().emailSignIn) set("start");
     else if (store().githubSignIn) startGithub();
-    else set("email");
+    else if (store().emailSignIn) set("email");
+    else {
+      set("probe");
+      setError("This server has no sign-in method set up. Ask its administrator to set up email or GitHub sign-in.");
+    }
   }
 
   function startGithub(kind: GithubPending["kind"] = mode()) {
@@ -365,7 +371,7 @@ export function SignIn(props: { store: Store }) {
             <p class="muted">Code sent to {email()}</p>
             <TextField class="field" value={code()} onChange={setCode}>
               <TextFieldLabel>Code</TextFieldLabel>
-              <TextFieldInput type="text" inputMode="numeric" autocomplete="one-time-code" spellcheck={false} ref={focusOnMount} onKeyDown={onEnter(redeem)} />
+              <TextFieldInput type="text" autocomplete="one-time-code" spellcheck={false} ref={focusOnMount} onKeyDown={onEnter(redeem)} />
             </TextField>
             <Button onClick={redeem} disabled={busy()}>{busy() ? "Signing in" : "Sign in"}</Button>
             {err()}

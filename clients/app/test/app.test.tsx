@@ -197,7 +197,8 @@ describe("app", () => {
     fireEvent.click(button(container, "Light"));
     await wait();
     const look = server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").at(-1)!.body;
-    expect(look.preferences).toEqual({ theme: "light", accent: "orange", theme_tokens: { light: PRESETS.find((p) => p.id === "catppuccin-latte")!.tokens }, theme_style: "" });
+    // No accent: the look step does not take it.
+    expect(look.preferences).toEqual({ theme: "light", theme_tokens: { light: PRESETS.find((p) => p.id === "catppuccin-latte")!.tokens }, theme_style: "" });
 
     fireEvent.click(button(container, "Next"));
     fireEvent.click(button(container, "Add project"));

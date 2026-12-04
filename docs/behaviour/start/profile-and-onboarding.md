@@ -116,7 +116,7 @@ The user is left on the same step, or past the gate.
 
 **Notifications and webhooks.** None.
 
-**Preferences.** Work start and end, work days, timezone, clock and week start are workspace preferences. Theme, theme tokens, theme style and font are the member's own. A preset on "Look" also sends an accent, which the server drops without an error.
+**Preferences.** Work start and end, work days, timezone, clock and week start are workspace preferences. Theme, theme tokens, theme style and font are the member's own. A preset on "Look" sends the theme, colours and style only; the accent stays as it was, since the look step does not take it.
 
 ## Edge cases
 
@@ -127,7 +127,7 @@ The user is left on the same step, or past the gate.
 
 ## Open questions and verification
 
-- **Looks like a bug:** `accent` is sent by the look step (`presetPrefs` in `clients/app/src/theme.ts`) but the server's look step reads only `theme`, `font`, `theme_style` and `theme_tokens` (`crates/aquamarine-server/src/routes/onboarding.rs`), so it is dropped ([bug triage](../bug-triage.md), #72).
+- The server's look step reads only `theme`, `font`, `theme_style` and `theme_tokens` (`crates/aquamarine-server/src/routes/onboarding.rs`; contract case in `crates/aquamarine-contract/tests/cases/workspace.rs`), so the client leaves `accent` out of a preset it saves there. Test: `clients/app/test/app.test.tsx` "walks a new workspace through onboarding before the shell".
 - Product question: should a person who already has a profile be told when they are added to a workspace? They are listed in the "Workspaces" dialog with "Join" and "Decline", but nothing tells them until they open it (the workspace button shows a dot).
 - Not confirmed: what happens when the workspace is deleted elsewhere during onboarding.
 - Kept tests: `clients/app/test/app.test.tsx` "resumes onboarding at the step another device reached, with its answers"; "shows an onboarding load failure with Try again instead of loading forever"; "walks a new workspace through onboarding before the shell"; "pre-fills onboarding from what the workspace is for and lands on Today with it"; "skips onboarding without creating anything"; "returns to the first step when its background save is refused". `clients/app/test/store.test.js` "asks for a profile when GitHub sign-in made a new identity" (listed in [sign in](sign-in.md)); "picks up a theme and onboarding finished on another device". Contract cases (`crates/aquamarine-contract/tests/cases/workspace.rs`): "workspace/onboarding-show", "workspace/onboarding-update", "workspace/onboarding-first-step", "workspace/onboarding-starter-follows-uses", "workspace/onboarding-validates"; and "signin/magic-link-profile-and-workspaces" (`signin.rs`) for the profile.

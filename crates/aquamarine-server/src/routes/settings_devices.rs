@@ -173,7 +173,7 @@ fn inherit(
 }
 
 /// When a token made by `parent` ends. A plain device token made by an
-/// unrestricted session, as Settings → Devices does, keeps no end; every
+/// unrestricted session, as Settings → Account does, keeps no end; every
 /// other child, such as an extension's token, ends no later than its parent.
 fn child_ends_at(
     parent_unrestricted: bool,

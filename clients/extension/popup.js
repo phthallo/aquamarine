@@ -49,6 +49,7 @@ async function refresh() {
     await AquamarineApi.save({ me, today });
     $("open").href = `${(await AquamarineApi.settings()).server}/${me.account.id}/app/today`;
     renderToday(today);
+    await AquamarineApi.showCount(today);
     setStatus("", "");
     if (await AquamarineApi.waiting()) ext.runtime.sendMessage({ type: "sync" }).catch(() => {});
   } catch (e) {
@@ -79,7 +80,10 @@ function renderToday(today) {
         box.checked = !box.checked;
         li.classList.toggle("done", box.checked);
         setStatus(describe(e), "error");
+        return;
       }
+      // Only the badge: redrawing the list would undo ticks still on their way.
+      AquamarineApi.today().then((today) => AquamarineApi.showCount(today)).catch(() => {});
     });
     const title = document.createElement("span");
     title.className = "title";
@@ -111,13 +115,6 @@ function setStatus(text, kind) {
   $("status").className = kind;
 }
 
-function describe(error) {
-  switch (error.message) {
-    case "unreachable": return "Can't reach the server";
-    case "unauthorized": return "The server rejected the token. Make a new one under Settings, Account.";
-    case "not_connected": return "Not connected";
-    default: return error.message;
-  }
-}
+const describe = (error) => AquamarineApi.describe(error);
 
 init();

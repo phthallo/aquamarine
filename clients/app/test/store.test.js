@@ -371,6 +371,22 @@ describe("sync", () => {
     expect(server.me.account.preferences.font).toBe("serif");
   });
 
+  it("keeps a member's own preference folded into a write the server refuses for a workspace key", async () => {
+    const { store, server } = make({ managedPrefs: ["timezone"], preferences: { timezone: "UTC" } }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    const refusals = [];
+    store.addEventListener("refused", (e) => refusals.push(e.detail));
+    store.updatePreferences({ accent: "teal" });
+    store.updatePreferences({ timezone: "Europe/Paris" });
+    store.updatePreferences({ font: "serif" });
+    await store.flush();
+    expect(server.me.account.preferences.font).toBe("serif");
+    expect(server.me.account.preferences.timezone).toBe("UTC");
+    expect(store.pref("font")).toBe("serif");
+    expect(store.pref("timezone")).toBe("UTC");
+    expect(refusals).toEqual(["Only workspace admins can do that."]);
+  });
+
   it("keeps a page body across list refreshes and feed updates", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();

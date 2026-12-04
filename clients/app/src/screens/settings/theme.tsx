@@ -118,11 +118,23 @@ export function ThemeEditor(props: { store: Store }) {
     if (await saveFile(file, bytes, "application/json")) note(`Saved ${file}`);
   }
 
+  const replacesCss = (snap: ThemeSnapshot) => {
+    const live = String(prefs().custom_css || "");
+    return !!snap.css.trim() && !!live.trim() && live !== snap.css;
+  };
+
+  async function apply(n: string) {
+    const snap = saved()[n];
+    if (replacesCss(snap) && !(await confirm(`Replace your custom CSS with the CSS of "${n}"?`, { action: "Apply" }))) return;
+    save(snapshotPrefs(snap));
+  }
+
   async function importFile(file: File | undefined) {
     if (!file) return;
     try {
       const { name: n, snapshot: snap } = importTheme(await readText(file));
-      const body = "Custom CSS can restyle or hide any part of the app, and load images or fonts from the web.";
+      const replaces = replacesCss(snap) ? " It replaces your custom CSS." : "";
+      const body = `Custom CSS can restyle or hide any part of the app, and load images or fonts from the web.${replaces}`;
       if (snap.css.trim() && !(await confirm(`Import "${n}" with its custom CSS?`, { action: "Import", body }))) return;
       if (await save({ ...snapshotPrefs(snap), themes: { ...saved(), [n]: snap } })) note(`Imported ${n}`);
     } catch (e) {
@@ -222,7 +234,7 @@ export function ThemeEditor(props: { store: Store }) {
       <For each={Object.keys(saved())}>{(n) => (
         <Row label={n} hint={describe(saved()[n])}>
           <div class="row">
-            <Button size="sm" variant="outline" onClick={() => save(snapshotPrefs(saved()[n]))}>Apply</Button>
+            <Button size="sm" variant="outline" onClick={() => apply(n)}>Apply</Button>
             <MoreMenu label={`${n} actions`} actions={[{ label: "Export…", run: () => exportSnapshot(n, saved()[n]) }, { label: "Delete", run: () => remove(n) }]} />
           </div>
         </Row>

@@ -10,7 +10,7 @@ import { AddForm, removeItem, Row, Secret, SettingsList, useLoad } from "./row";
 
 const EXPIRY_DAYS = [7, 30, 90, 365];
 
-const label = (d: Device) => d.kind === "device" ? d.name || "Device" : (d.user_agent || "Browser").slice(0, 60);
+const label = (d: Device) => d.kind === "browser" ? (d.user_agent || "Browser").slice(0, 60) : d.name || (d.kind === "extension" ? "Extension" : "Device");
 
 function meta(d: Device) {
   const parts = [`added ${fmtRelative(d.created_at)}`];
@@ -36,7 +36,7 @@ export function Devices(props: { store: Store }) {
   // needs the key list read.
   onMount(() => { keys().ready(true).catch(() => {}); });
 
-  const apps = () => devices().filter((d) => d.kind === "device");
+  const apps = () => devices().filter((d) => d.kind !== "browser");
   const browsers = () => devices().filter((d) => d.kind === "browser");
   async function add(e: SubmitEvent) {
     e.preventDefault();

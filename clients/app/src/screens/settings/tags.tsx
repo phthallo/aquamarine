@@ -20,9 +20,10 @@ export function Tags(props: { store: Store }) {
   const replace = (next: TagUse) => setTags((list) => (list || []).map((t) => (t.id === next.id ? next : t)));
   // The chips elsewhere read colours from the store, so every edit here is
   // mirrored into it.
-  async function rename(tag: TagUse, name: string) {
+  async function rename(tag: TagUse, input: HTMLInputElement) {
+    const name = input.value;
     if (name.trim() === tag.name || !name.trim()) return;
-    await attempt(async () => {
+    const ok = await attempt(async () => {
       const next = await props.store.api.updateTag(tag.id, { name: name.trim() });
       replace(next);
       props.store.setTagColor(tag.name, null);
@@ -31,6 +32,8 @@ export function Tags(props: { store: Store }) {
       // from here would bring the old tag back.
       void props.store.sync();
     });
+    // The list keeps the old name, so the field shows it again.
+    if (!ok) input.value = tag.name;
   }
   async function recolor(tag: TagUse, color: string) {
     await attempt(async () => {
@@ -48,7 +51,7 @@ export function Tags(props: { store: Store }) {
     <SettingsList items={tags()} error={error()} retry={load} empty="No tags yet. Type #name in a task or page to add one.">{(tag) => (
       <div class="row">
         <div>
-          <input type="text" maxlength={40} value={tag.name} aria-label={`Rename #${tag.name}`} onChange={(e) => rename(tag, e.currentTarget.value)} />
+          <input type="text" maxlength={40} value={tag.name} aria-label={`Rename #${tag.name}`} onChange={(e) => rename(tag, e.currentTarget)} />
           <div class="hint">{tag.uses} {tag.uses === 1 ? "use" : "uses"}</div>
         </div>
         <div class="row">
