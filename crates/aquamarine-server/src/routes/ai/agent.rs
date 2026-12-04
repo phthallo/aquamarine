@@ -1145,19 +1145,26 @@ async fn handle(
             replaced.join("; ")
         )
     };
+    let args = Value::Object(args);
+    let page = (tool.server.is_none() && actions::edits_body(&tool.action_tool(), &args))
+        .then(|| args.get("id").map(params::to_s))
+        .flatten()
+        .and_then(|id| Uuid::parse_str(&id).ok());
     let action: Uuid = sqlx::query_scalar(
         "INSERT INTO ai_actions (ai_run_id, user_id, account_id, remote_mcp_server_id, tool, \
-         arguments, summary, status, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'proposed', $8, $8) RETURNING id",
+         arguments, summary, status, created_at, updated_at, page_updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'proposed', $8, $8, \
+         (SELECT updated_at FROM pages WHERE account_id = $3 AND id = $9)) RETURNING id",
     )
     .bind(run.id)
     .bind(run.user_id)
     .bind(run.account_id)
     .bind(tool.server.as_ref().map(|s| s.id))
     .bind(tool.action_tool())
-    .bind(Value::Object(args))
+    .bind(args)
     .bind(&summary)
     .bind(now)
+    .bind(page)
     .fetch_one(&mut *conn)
     .await?;
     if let Some(pool) = save.filter(|_| saves_at_once(tool)) {

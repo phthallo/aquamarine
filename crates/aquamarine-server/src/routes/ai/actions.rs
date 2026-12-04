@@ -44,7 +44,7 @@ pub fn router() -> Router<AppState> {
 
 const COLUMNS: &str = "a.id, a.ai_run_id, a.user_id, a.remote_mcp_server_id, a.tool, a.arguments, \
     a.summary, a.status, a.result, a.undo, a.error, a.applied_at, a.client, a.created_at, \
-    s.name AS server_name";
+    a.page_updated_at, s.name AS server_name";
 const FROM: &str = "ai_actions a LEFT JOIN remote_mcp_servers s ON s.id = a.remote_mcp_server_id";
 
 pub(super) struct Action {
@@ -61,6 +61,7 @@ pub(super) struct Action {
     applied_at: Option<NaiveDateTime>,
     client: Option<String>,
     created_at: NaiveDateTime,
+    page_updated_at: Option<NaiveDateTime>,
     server_name: Option<String>,
 }
 
@@ -80,6 +81,7 @@ impl Action {
             applied_at: row.try_get("applied_at")?,
             client: row.try_get("client")?,
             created_at: row.try_get("created_at")?,
+            page_updated_at: row.try_get("page_updated_at")?,
             server_name: row.try_get("server_name")?,
         })
     }
@@ -290,6 +292,19 @@ async fn decide_one(
     let ws = Ws::of(ctx);
     let mut tx = state.pool.begin().await?;
     let action = locked(&mut tx, ctx.user.id, ctx.account.id, id).await?;
+    if matches!(step, Step::Apply(_))
+        && action.status == "proposed"
+        && let Some(now) = changed_since(&mut tx, &action, ctx.account.id).await?
+    {
+        sqlx::query("UPDATE ai_actions SET page_updated_at = $2 WHERE id = $1")
+            .bind(action.id)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+        let body = reload(&mut tx, action.id).await?.json(ctx.zone);
+        tx.commit().await?;
+        return Ok(Decided::Refused(STALE.into(), body));
+    }
     let outcome = match step {
         Step::Apply(sealed) => {
             let by = Publisher {
@@ -322,6 +337,51 @@ async fn decide_one(
             Ok(Decided::Refused(message, body))
         }
     }
+}
+
+const UNDO_KEPT: chrono::TimeDelta = chrono::TimeDelta::hours(24);
+
+const STALE: &str = "The note changed since this edit was proposed. Check the changes again.";
+
+/// Whether accepting `tool` with `args` replaces text of a note that the
+/// user may have changed since. An append only adds.
+pub(super) fn edits_body(tool: &str, args: &Value) -> bool {
+    match tool {
+        "notes_update" => args.get("body").is_some_and(|b| !b.is_null()),
+        "notes_replace_section" => true,
+        _ => false,
+    }
+}
+
+/// The note's `updated_at` when it was saved after the proposed edit was
+/// made or last shown.
+async fn changed_since(
+    conn: &mut PgConnection,
+    action: &Action,
+    account: Uuid,
+) -> Result<Option<NaiveDateTime>, ApiError> {
+    if !edits_body(&action.tool, &action.arguments) {
+        return Ok(None);
+    }
+    let Some(page) = action
+        .arguments
+        .get("id")
+        .and_then(|id| Uuid::parse_str(&params::to_s(id)).ok())
+    else {
+        return Ok(None);
+    };
+    let now: Option<NaiveDateTime> =
+        sqlx::query_scalar("SELECT updated_at FROM pages WHERE account_id = $1 AND id = $2")
+            .bind(account)
+            .bind(page)
+            .fetch_optional(&mut *conn)
+            .await?;
+    Ok(now.filter(|now| stale(action.page_updated_at, *now)))
+}
+
+/// A note saved after the edit's base, when the edit has one.
+fn stale(base: Option<NaiveDateTime>, now: NaiveDateTime) -> bool {
+    base.is_some_and(|base| now > base)
 }
 
 const BATCH_LIMIT: usize = 100;
@@ -546,4 +606,27 @@ pub(super) async fn forget_sealed_text(
     .execute(&mut *conn)
     .await?;
     saved(&done)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_edit_of_a_note_saved_since_it_was_proposed_is_shown_again() {
+        let at = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").unwrap();
+        let base = Some(at("2026-12-04 10:00:00"));
+        assert!(stale(base, at("2026-12-04 10:00:01")));
+        assert!(!stale(base, at("2026-12-04 10:00:00")));
+        assert!(!stale(None, at("2026-12-04 10:00:01")));
+
+        let body = json!({ "id": "p", "body": "new" });
+        assert!(edits_body("notes_update", &body));
+        assert!(!edits_body(
+            "notes_update",
+            &json!({ "id": "p", "title": "x" })
+        ));
+        assert!(edits_body("notes_replace_section", &json!({ "id": "p" })));
+        assert!(!edits_body("notes_append", &json!({ "id": "p" })));
+    }
 }

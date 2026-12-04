@@ -239,8 +239,13 @@ export class AiSession {
     try {
       this.set(await (verb === "apply" ? api.applyAiAction(action, await this.sealedRecord(action)) : verb === "reject" ? api.rejectAiAction(action.id) : api.undoAiAction(action.id)));
     } catch (e) {
-      // A change decided elsewhere comes back as it now stands.
-      if (e instanceof ApiError && e.status === 409 && e.data?.action) this.set(e.data.action);
+      // A change decided elsewhere comes back as it now stands. A note
+      // edited since the change was proposed is fetched again, so the
+      // change shows against what the note says now.
+      if (e instanceof ApiError && e.status === 409 && e.data?.action) {
+        this.set(e.data.action);
+        if (verb === "apply" && NOTE_EDITS.has(action.tool)) await this.reload([action]);
+      }
       note((e as Error).message || "That didn't work. Try again.", "error");
       return false;
     }
