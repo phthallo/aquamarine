@@ -115,7 +115,7 @@ The daily summary goes to each member who ticked it, at the first check at or af
 
 **"Integrations" tab.** The row "Sync every" (number, "min", 5 to 120, default 15) sets how long the server waits before polling a connected provider again ([connections](connections.md)). It is a workspace preference.
 
-**"Assistant" tab.** The row "Tasks from the journal" (drop-down: Off, 17:00, 18:00, 19:00, 20:00, 21:00, 22:00; default 18:00; hint "From this time, Capture lists to-dos in the day's journal that aren't tasks yet.") sits under "While writing". Capture reads it to list to-dos the day's journal mentions that are not tasks yet ([quick capture](../shell/quick-capture.md)). It is a workspace preference.
+**"Assistant" tab.** The row "Tasks from the journal" (drop-down: Off, 17:00, 18:00, 19:00, 20:00, 21:00, 22:00; default 18:00; hint "From this time, Capture lists to-dos in the day's journal that aren't tasks yet.") sits under "While writing". Capture reads it to list to-dos the day's journal mentions that are not tasks yet ([quick capture](../shell/quick-capture.md)). It is a workspace preference, so a plain member sees it greyed out under "Only the workspace owner and admins can change these."
 
 **"Models and tools" tab, "Search page answers" section.** "Answer questions typed on the Search page" (switch, default off), "Model" (text, default `claude-opus-5-5`; letters, digits, `.`, `_` and `-` only, at most 80 characters), then the key row in [ask key](ask-key.md). All three are workspace preferences. Ask works only when the switch is on and a key is saved ([ask](../search/ask.md)).
 
@@ -194,7 +194,6 @@ After any of these the user is left on the Settings screen, or the screen they w
 
 ## Open questions and verification
 
-- **Looks like a bug: "Tasks from the journal" is open to members.** The row is on the "Assistant" tab outside the greyed-out area, but it is a workspace preference, so the server refuses a plain member's change with "Only workspace admins can do that." and the control goes back.
 - **Not confirmed:** whether a field being typed in is redrawn by a change arriving from the feed; what the user sees when the workspace is deleted while Settings is open; whether the browser extension's options page still shows preferences (`clients/extension` has no copy of `preference_fields.js` now).
 - Nothing compares the option lists in `clients/app/src/preference_fields.js` with the lists in `crates/aquamarine-server/src/preferences.rs`.
 - Kept tests: `clients/app/test/settings.test.tsx` "gives every preference a control on some tab"; "opens on the tab named in the route"; "saves a change as soon as it is made"; "locks workspace settings for a plain member and lets the owner set roles". `clients/app/test/timezone_picker.test.tsx` "narrows the list by city words or offset, and Enter picks the highlighted zone". `clients/app/test/store.test.js` "folds a burst of preference changes into one write without flickering back" belongs to [records and sync](../foundations/records-and-sync.md). Server: `crates/aquamarine-contract/tests/cases/settings.rs` cases "settings/preferences-per-member" and "settings/workspace-settings-managed-by-admins-only"; the unit test `stored_values_are_cast_like_rails_and_missing_ones_default` in `crates/aquamarine-server/src/preferences.rs`.

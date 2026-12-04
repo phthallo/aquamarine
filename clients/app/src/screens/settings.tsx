@@ -1,4 +1,4 @@
-import { createEffect, createResource, createSignal, For, Show, Switch, Match, type JSX } from "solid-js";
+import { createEffect, createResource, createSignal, For, Show, Switch, Match } from "solid-js";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Screen } from "./shell";
@@ -11,7 +11,7 @@ import { shortList } from "./takedown";
 import { ApiError } from "../api";
 import { hostFor } from "../extensions/host";
 import { Row } from "./settings/row";
-import { Pref, PrefCheck, PrefRow } from "./settings/prefs";
+import { ManagersOnly, Pref, PrefCheck, PrefRow } from "./settings/prefs";
 import { Members } from "./settings/members";
 import { Devices, McpAccess } from "./settings/devices";
 import { AccountKey } from "./settings/account_key";
@@ -46,18 +46,6 @@ const [tab, setTab] = createSignal<SettingsTab>("General");
 export async function confirmSignOut(store: Store) {
   const ok = store.pending ? await confirmLeave(store, "Sign out") : await confirm("Sign out of this device?", { action: "Sign out", danger: true });
   if (ok) store.signOut();
-}
-
-// Every member sees workspace settings; the server lets only the owner and
-// admins change them.
-function ManagersOnly(props: { store: Store; children: JSX.Element }) {
-  const store = useStore(props.store);
-  return (
-    <>
-      <Show when={!store().manager}><div class="muted">Only the workspace owner and admins can change these.</div></Show>
-      <fieldset class="plain" disabled={!store().manager}>{props.children}</fieldset>
-    </>
-  );
 }
 
 function General(props: { store: Store }) {

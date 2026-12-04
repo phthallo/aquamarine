@@ -1,9 +1,22 @@
+import { Show, type JSX } from "solid-js";
 import { useStore } from "../../solid";
 import type { Store } from "../../store";
 import { attempt } from "../../notify";
 import { PREFERENCE_GROUPS } from "../../preference_fields.js";
 import { PreferenceControl, type PreferenceField } from "../preference_control";
 import { Row } from "./row";
+
+// Every member sees workspace settings; the server lets only the owner and
+// admins change them.
+export function ManagersOnly(props: { store: Store; children: JSX.Element }) {
+  const store = useStore(props.store);
+  return (
+    <>
+      <Show when={!store().manager}><div class="muted">Only the workspace owner and admins can change these.</div></Show>
+      <fieldset class="plain" disabled={!store().manager}>{props.children}</fieldset>
+    </>
+  );
+}
 
 const FIELDS = (PREFERENCE_GROUPS as { fields: PreferenceField[] }[]).flatMap((g) => g.fields);
 

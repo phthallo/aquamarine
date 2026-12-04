@@ -9,7 +9,7 @@ import { confirm } from "../confirm";
 import { keyLabel } from "../palette";
 import { AddForm, LoadState, MoreMenu, Row, useLoad } from "./row";
 import { AiHistory } from "./ai_history";
-import { PrefRow } from "./prefs";
+import { ManagersOnly, PrefRow } from "./prefs";
 import { aiEndpoints, aiEndpointsChanged, endpointsSentence, notesSealed, saveAiSuggestions, saveAutonomy, savedAiHosts, savedAiSuggestions, savedAutonomy, saveSuggestions, suggestionsOn, mistakeChecksOn, saveMistakeChecks, suggestionSaves, aiSuggestionsOn } from "../../suggest_setting";
 import { POLICY_KINDS, type Autonomy, type PolicyKind } from "../../suggest_policy";
 import { AI_LAYOUTS, saveAiLayout, savedAiLayout, type AiLayout } from "../../ai_layout";
@@ -91,7 +91,9 @@ export function AiSettingsPanel(props: { store: Store }) {
             </div>
           </Row>
           <SuggestionKinds store={props.store} />
-          <PrefRow store={props.store} name="journal_sweep" hint="From this time, Capture lists to-dos in the day's journal that aren't tasks yet." />
+          <ManagersOnly store={props.store}>
+            <PrefRow store={props.store} name="journal_sweep" hint="From this time, Capture lists to-dos in the day's journal that aren't tasks yet." />
+          </ManagersOnly>
         </div>
         <AiHistory store={props.store} />
       </>

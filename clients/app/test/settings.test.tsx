@@ -102,6 +102,9 @@ describe("settings", () => {
     expect(member.el.querySelector("#pref-double_click_ms")!.closest("fieldset")).toBeNull();
     member.show("Workday");
     expect(member.el.querySelector<HTMLInputElement>("#pref-focus_minutes")!.closest("fieldset")!.disabled).toBe(true);
+    member.show("Assistant");
+    await tick();
+    expect(member.el.querySelector<HTMLInputElement>("#pref-journal_sweep")!.closest("fieldset")!.disabled).toBe(true);
     member.el.remove();
 
     const bo = { id: "m2", role: "member", user_id: "u2", name: "Bo", email_address: "bo@example.com", you: false, created_at: "2026-11-02T10:00:00Z" };
