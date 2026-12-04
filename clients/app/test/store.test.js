@@ -313,6 +313,34 @@ describe("sync", () => {
     expect(todayCalls()).toBe(2);
   });
 
+  it("leaves a workspace deleted elsewhere only once the workspace list confirms it", async () => {
+    const server = fakeServer();
+    server.me.accounts.push({ id: "a2", name: "Work" }, { id: "a3", name: "Club" });
+    let gone = null;
+    const fetch = (url, init = {}) => {
+      const account = init.headers?.["X-Aquamarine-Account"];
+      if (account && account === gone) return Promise.resolve(new Response(JSON.stringify({ error: "not found" }), { status: 404 }));
+      return server.fetch(url, init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+
+    // A 404 from something in front of the server: the workspace is still listed.
+    gone = "a1";
+    await store.sync();
+    expect(store.accountId).toBe("a1");
+    expect(store.error).toBe("not found");
+
+    const told = [];
+    store.addEventListener("refused", (e) => told.push(e.detail));
+    server.me.accounts.shift();
+    await store.sync();
+    expect(store.accountId).toBe(null);
+    expect(store.accounts.map((a) => a.id)).toEqual(["a2", "a3"]);
+    expect(store.error).toBe(null);
+    expect(told).toEqual(["Personal was deleted, or you no longer have access to it."]);
+  });
+
   it("picks up a theme and onboarding finished on another device", async () => {
     const { store, server } = make({ onboarded: false }, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
