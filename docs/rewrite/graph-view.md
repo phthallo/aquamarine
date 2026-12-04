@@ -76,7 +76,7 @@ Widgets adapt to their tile (`useTileSize` in `clients/app/src/ui/responsive.ts`
 
 ## Keyboard and screen readers
 
-- The SVG has `role="img"` and an `aria-label`. A visually hidden list of the same notes, grouped "Links out" and "Linked from", is the accessible version.
+- The graph is a group named "Link graph of <note>: <counts>"; the SVG of edges is hidden from screen readers, since the nodes are focusable links with names. A visually hidden list of the drawn nodes, grouped "This note", "Links to this note" and "Linked from this note" with the second step under its own heading, comes after them and shows while a link in it has focus.
 - Each node is focusable (`tabindex` on one node at a time, roving). Arrow keys move to the nearest node in that direction, Enter opens it, and Escape returns focus to the note.
 - The focused node gets the theme's focus ring.
 

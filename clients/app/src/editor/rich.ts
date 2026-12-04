@@ -14,6 +14,7 @@ import { fillPill } from "../extensions/icons";
 import type { Pill } from "../links";
 import { isRawLabel, urlLabel } from "../link_label";
 import { namesFile } from "../markdown";
+import { calloutType } from "../callout";
 
 // Commands, keys and input rules of the rich editor. Every command maps to
 // Markdown the serializer can write.
@@ -218,11 +219,20 @@ function rules() {
         return tr.setNodeMarkup(pos, undefined, { ...item.attrs, checked: match[1] !== " " });
       }),
       // `[!note] ` at the start of a quote makes it a callout.
-      new InputRule(/^\[!([a-z]+)\]([+-]?)\s$/i, (state, match, start, end) => {
+      new InputRule(/^\[!([^\]\n]+)\]([+-]?)\s$/, (state, match, start, end) => {
         const $from = state.selection.$from;
         const quote = $from.node($from.depth - 1);
         if ($from.depth < 2 || quote.type !== n.blockquote || $from.index($from.depth - 1) !== 0) return null;
         return state.tr.delete(start, end).setNodeMarkup($from.before($from.depth - 1), n.callout, { kind: match[1], fold: match[2], title: "" });
+      }),
+      // `[^label]` becomes a footnote reference, and one followed by `: ` at
+      // the start of a paragraph makes it the footnote's text.
+      new InputRule(/\[\^([^\]\s]+)\]$/, (state, match, start, end) => state.tr.replaceWith(start, end, n.footnote_ref.create({ label: match[1] })), { inCodeMark: false }),
+      new InputRule(/^￼:\s$/, (state, _match, start, end) => {
+        const $from = state.selection.$from;
+        const ref = $from.parent.firstChild;
+        if ($from.parent.type !== n.paragraph || ref?.type !== n.footnote_ref) return null;
+        return state.tr.delete(start, end).setNodeMarkup($from.before(), n.footnote_def, { label: ref.attrs.label });
       }),
       textblockTypeInputRule(/^```([\w-]*)\s$/, n.code_block, (match) => ({ params: match[1] || "" })),
       markRule(/(^|[^*])\*\*([^*\s](?:[^*]*[^*\s])?)\*\*$/, m.strong),
@@ -370,7 +380,7 @@ class CalloutView implements NodeView {
     this.render(node);
   }
   render(node: Node) {
-    const kind = String(node.attrs.kind).toLowerCase();
+    const kind = calloutType(String(node.attrs.kind));
     this.dom.className = "callout";
     this.dom.dataset.callout = kind;
     const kinds = CALLOUT_KINDS.includes(kind) ? CALLOUT_KINDS : [...CALLOUT_KINDS, kind];

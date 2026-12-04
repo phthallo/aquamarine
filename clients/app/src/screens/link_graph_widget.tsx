@@ -132,7 +132,7 @@ export function LinkGraph(props: LinkGraphProps) {
   return (
     <Show when={!folded()} fallback={<FoldedList store={props.store} nav={props.nav} node={folded()!} onBack={() => setFoldedId(null)} onOpen={props.onOpen} />}>
       <Show when={layout()}>{(l) => (
-        <div class="link-graph-canvas" role="group" aria-label={`Links: ${linkCounts(graph()!.out, graph()!.in)}`} style={{ width: `${l().width}px`, height: `${l().height}px` }}>
+        <div class="link-graph-canvas" role="group" aria-label={`Link graph of ${graph()!.nodes[0].label}: ${linkCounts(graph()!.out, graph()!.in)}`} style={{ width: `${l().width}px`, height: `${l().height}px` }}>
           <svg width={l().width} height={l().height} aria-hidden="true">
             <defs>
               <marker id={arrow} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -163,9 +163,41 @@ export function LinkGraph(props: LinkGraphProps) {
               </a>
             );
           }}</For>
+          <GraphText nodes={l().nodes.map((p) => p.node)} activate={activate} onEscape={props.onEscape ?? focusNote} />
         </div>
       )}</Show>
     </Show>
+  );
+}
+
+// The drawn nodes as text for screen readers: the note, then what links to
+// it and what it links, one step out before two. Hidden until a link in it
+// has keyboard focus.
+function GraphText(props: { nodes: GraphNode[]; activate: (e: MouseEvent, node: GraphNode) => void; onEscape: () => void }) {
+  const entry = (node: GraphNode) =>
+    node.kind === "missing" ? `${node.label}, not created yet` : node.both ? `${node.label}, linked both ways` : node.label;
+  const groups = () => {
+    const of = (side: GraphNode["side"], step: number) => props.nodes.filter((n) => n.side === side && n.step === step);
+    const all: [string, GraphNode[]][] = [
+      ["This note", of("centre", 0)],
+      ["Links to this note", of("in", 1)],
+      ["Links to this note, 2 steps", of("in", 2)],
+      ["Linked from this note", of("out", 1)],
+      ["Linked from this note, 2 steps", of("out", 2)]
+    ];
+    return all.filter(([, nodes]) => nodes.length);
+  };
+  return (
+    <div class="link-graph-text" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); props.onEscape(); } }}>
+      <For each={groups()}>{([heading, nodes]) => (
+        <>
+          <h4>{heading}</h4>
+          <ul>
+            <For each={nodes}>{(node) => <li><a href="#" onClick={(e) => props.activate(e, node)}>{entry(node)}</a></li>}</For>
+          </ul>
+        </>
+      )}</For>
+    </div>
   );
 }
 

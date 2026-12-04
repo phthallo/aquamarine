@@ -283,19 +283,19 @@ describe("dragging a block inside a callout or quote", () => {
   });
 
   // Text the editor would write differently if it wrote the block again.
-  const ODD = "__bold__ and _it_\n[^1]: a footnote";
+  const ODD = "__bold__ and _it_\n2) not a list";
 
   it("keeps a block's text as written when it moves into a callout or a quote", () => {
     expect(drag(`> [!note] T\n> inside\n\n${ODD}\n`, para("bold"), { at: (doc) => after(doc, "paragraph", "inside") }))
-      .toBe("> [!note] T\n> inside\n>\n> __bold__ and _it_\n> [^1]: a footnote\n");
+      .toBe("> [!note] T\n> inside\n>\n> __bold__ and _it_\n> 2) not a list\n");
     expect(drag(`> inside\n\n${ODD}\n`, para("bold"), { at: para("inside") }))
-      .toBe("> __bold__ and _it_\n> [^1]: a footnote\n>\n> inside\n");
+      .toBe("> __bold__ and _it_\n> 2) not a list\n>\n> inside\n");
   });
 
   it("keeps a block's text as written when it moves out of a callout or a quote", () => {
-    expect(drag("> [!note] T\n> __bold__ and _it_\n> [^1]: a footnote\n>\n> stays\n\nend\n", para("bold"), { at: end }))
+    expect(drag("> [!note] T\n> __bold__ and _it_\n> 2) not a list\n>\n> stays\n\nend\n", para("bold"), { at: end }))
       .toBe(`> [!note] T\n> stays\n\nend\n\n${ODD}\n`);
-    expect(drag(">__bold__ and _it_\n>[^1]: a footnote\n>\n>stays\n\nend\n", para("bold"), { at: end }))
+    expect(drag(">__bold__ and _it_\n>2) not a list\n>\n>stays\n\nend\n", para("bold"), { at: end }))
       .toBe(`>stays\n\nend\n\n${ODD}\n`);
   });
 

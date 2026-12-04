@@ -1443,6 +1443,7 @@ async fn autoplan(
 
 /// One day's free time as `Planner#open_day` sees it.
 struct OpenDay {
+    date: NaiveDate,
     /// The earliest time a placement from a preview may keep: work start,
     /// or for today one 5-minute step before the plan's start, so a preview
     /// made just before a step boundary still applies as shown.
@@ -1468,6 +1469,8 @@ enum Unplaced {
     HoursOver,
     /// No day in the range is a work day.
     NoWorkDays,
+    /// No free gap on a day up to its due date, or today when it is overdue.
+    DueDate,
 }
 
 impl Unplaced {
@@ -1477,6 +1480,7 @@ impl Unplaced {
             Unplaced::NoRoom => "no_room",
             Unplaced::HoursOver => "hours_over",
             Unplaced::NoWorkDays => "no_work_days",
+            Unplaced::DueDate => "due_date",
         }
     }
 }
@@ -1493,7 +1497,8 @@ struct Proposal {
 
 /// `Planner#plan!` without the writes: highest priority first, nearest due
 /// date first, undated last; each task takes the earliest work day it fits,
-/// on or before its due date when there is room, days already past skipped. With `only`, the
+/// days already past skipped. A dated task is never placed after its due
+/// date; an overdue one can only go on today. With `only`, the
 /// other tasks are left out. With `fixed` times, only those tasks are
 /// planned: each keeps its time while it is free, the rest are placed after.
 async fn plan(
@@ -1546,8 +1551,11 @@ async fn plan(
         let mut rest = Vec::new();
         for task in tasks {
             let minutes = TimeDelta::minutes(task.effective_duration(ws));
+            let latest = latest_day(&task, today);
             match wanted(&task) {
-                Some(slot) if pin(&mut days, slot, minutes) => proposal.placed.push((task, slot)),
+                Some(slot) if pin(&mut days, slot, minutes, latest) => {
+                    proposal.placed.push((task, slot))
+                }
                 _ => {
                     proposal.moved.push(task.id);
                     rest.push(task);
@@ -1558,7 +1566,7 @@ async fn plan(
     }
     for task in tasks {
         let minutes = TimeDelta::minutes(task.effective_duration(ws));
-        match place(&mut days, minutes) {
+        match place(&mut days, minutes, latest_day(&task, today)) {
             Ok(slot) => proposal.placed.push((task, slot)),
             Err(reason) => proposal.unplaced.push((task, reason)),
         }
@@ -1566,11 +1574,25 @@ async fn plan(
     Ok(proposal)
 }
 
-/// Marks `minutes` from `at` busy when that time is inside a day's open
-/// hours and free.
-fn pin(days: &mut [OpenDay], at: NaiveDateTime, minutes: TimeDelta) -> bool {
+/// The last day `task` may be planned on: its due date, or today when that
+/// has passed.
+fn latest_day(task: &Stored, today: NaiveDate) -> Option<NaiveDate> {
+    task.f.due_on.map(|due| due.max(today))
+}
+
+/// Marks `minutes` from `at` busy when that time is inside the open hours
+/// of a day up to `latest` and free.
+fn pin(
+    days: &mut [OpenDay],
+    at: NaiveDateTime,
+    minutes: TimeDelta,
+    latest: Option<NaiveDate>,
+) -> bool {
     let finish = at + minutes;
-    let Some(day) = days.iter_mut().find(|d| d.open <= at && finish <= d.end) else {
+    let Some(day) = days
+        .iter_mut()
+        .find(|d| d.open <= at && finish <= d.end && latest.is_none_or(|last| d.date <= last))
+    else {
         return false;
     };
     if day.busy.iter().any(|(s, e)| *s < finish && *e > at) {
@@ -1580,21 +1602,29 @@ fn pin(days: &mut [OpenDay], at: NaiveDateTime, minutes: TimeDelta) -> bool {
     true
 }
 
-/// Takes the first free gap of `minutes` across `days` and marks it busy.
-/// Days run earliest first, so a task due in the range lands on or before
-/// its due date whenever there is room, and an overdue one comes first.
-fn place(days: &mut [OpenDay], minutes: TimeDelta) -> Result<NaiveDateTime, Unplaced> {
+/// Takes the first free gap of `minutes` across the `days` up to `latest`
+/// and marks it busy.
+fn place(
+    days: &mut [OpenDay],
+    minutes: TimeDelta,
+    latest: Option<NaiveDate>,
+) -> Result<NaiveDateTime, Unplaced> {
     if days.is_empty() {
         return Err(Unplaced::NoWorkDays);
     }
-    let found = days
-        .iter()
-        .enumerate()
-        .find_map(|(i, d)| free_slot(d.cursor, d.end, &d.busy, minutes).map(|slot| (i, slot)));
+    let allowed = |d: &OpenDay| latest.is_none_or(|last| d.date <= last);
+    let found = days.iter().enumerate().find_map(|(i, d)| {
+        allowed(d)
+            .then(|| free_slot(d.cursor, d.end, &d.busy, minutes))
+            .flatten()
+            .map(|slot| (i, slot))
+    });
     let Some((index, slot)) = found else {
         let fits = days.iter().any(|d| d.window >= minutes);
         return Err(if !fits {
             Unplaced::TooLong
+        } else if !days.iter().all(allowed) {
+            Unplaced::DueDate
         } else if days.iter().all(|d| d.open >= d.end) {
             Unplaced::HoursOver
         } else {
@@ -1707,6 +1737,7 @@ fn open_day(
         ));
     }
     OpenDay {
+        date,
         open,
         cursor,
         end,
@@ -1825,13 +1856,14 @@ mod tests {
         assert_eq!(previewed, at("2026-11-12 10:05"));
         let (open, cursor) = todays_start(work, at("2026-11-12 10:06"));
         let mut days = [OpenDay {
+            date: work.date(),
             open,
             cursor,
             end: at("2026-11-12 17:00"),
             window: TimeDelta::hours(8),
             busy: vec![(at("2026-11-12 11:00"), at("2026-11-12 12:00"))],
         }];
-        let mut pins = |t: NaiveDateTime| pin(&mut days, t, TimeDelta::minutes(30));
+        let mut pins = |t: NaiveDateTime| pin(&mut days, t, TimeDelta::minutes(30), None);
         assert!(pins(previewed));
         assert!(!pins(at("2026-11-12 10:00")), "two steps back");
         assert!(!pins(at("2026-11-12 10:20")), "overlaps the pin");
@@ -1846,6 +1878,7 @@ mod tests {
         let day = |now: &str, busy: Vec<(NaiveDateTime, NaiveDateTime)>| {
             let (open, cursor) = todays_start(work, at(now));
             OpenDay {
+                date: work.date(),
                 open,
                 cursor,
                 end,
@@ -1855,15 +1888,62 @@ mod tests {
         };
         let thirty = TimeDelta::minutes(30);
         let evening = || [day("2026-11-12 18:49", vec![])];
-        assert_eq!(place(&mut evening(), thirty), Err(Unplaced::HoursOver));
+        assert_eq!(
+            place(&mut evening(), thirty, None),
+            Err(Unplaced::HoursOver)
+        );
         let full = vec![(work, end)];
         assert_eq!(
-            place(&mut [day("2026-11-12 10:00", full)], thirty),
+            place(&mut [day("2026-11-12 10:00", full)], thirty, None),
             Err(Unplaced::NoRoom)
         );
         assert_eq!(
-            place(&mut evening(), TimeDelta::hours(9)),
+            place(&mut evening(), TimeDelta::hours(9), None),
             Err(Unplaced::TooLong)
+        );
+    }
+
+    #[test]
+    fn a_dated_task_is_never_placed_after_its_due_date() {
+        let day = |date: &str, full: bool| {
+            let start = at(&format!("{date} 09:00"));
+            let end = at(&format!("{date} 17:00"));
+            OpenDay {
+                date: start.date(),
+                open: start,
+                cursor: start,
+                end,
+                window: end - start,
+                busy: if full { vec![(start, end)] } else { vec![] },
+            }
+        };
+        let thirty = TimeDelta::minutes(30);
+        let date = |text: &str| NaiveDate::parse_from_str(text, "%Y-%m-%d").unwrap();
+        let today = date("2026-11-12");
+        let mut days = [
+            day("2026-11-12", true),
+            day("2026-11-13", false),
+            day("2026-11-14", false),
+        ];
+        assert_eq!(
+            place(&mut days, thirty, Some(date("2026-11-13"))),
+            Ok(at("2026-11-13 09:00"))
+        );
+        assert_eq!(
+            place(&mut days, thirty, Some(date("2026-11-12"))),
+            Err(Unplaced::DueDate)
+        );
+        let overdue = Some(today);
+        assert_eq!(place(&mut days, thirty, overdue), Err(Unplaced::DueDate));
+        let mut free_today = [day("2026-11-12", false), day("2026-11-13", false)];
+        assert_eq!(
+            place(&mut free_today, thirty, overdue),
+            Ok(at("2026-11-12 09:00"))
+        );
+        assert_eq!(
+            place(&mut [day("2026-11-13", false)], thirty, overdue),
+            Err(Unplaced::DueDate),
+            "today is not in the range"
         );
     }
 

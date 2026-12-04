@@ -30,7 +30,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 | 20 | Saving an existing task parses its title again | medium | fix | fixed |
 | 21 | A late completion makes an already overdue occurrence | medium | product call | decided |
 | 22 | Completing a done repeating task makes another occurrence | medium | fix | fixed |
-| 23 | Autoplan ignores work days, the filter and due dates | medium | product call | partly fixed |
+| 23 | Autoplan ignores work days, the filter and due dates | medium | product call | fixed |
 | 24 | Deleting the selected project empties the views | medium | fix | fixed |
 | 25 | Workspace folder deletes, renames and new directories are not carried into the app | medium | fix | fixed |
 | 26 | Weekly email for a Sunday-start week is nearly empty | medium | fix if confirmed | fixed |
@@ -95,8 +95,8 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 | 85 | The failed-token limit counts only `aqm_` tokens | low | fix | still present |
 | 86 | The docs pages and the OAuth page name "Settings, Devices", which no longer exists | low | fix | still present |
 | 87 | "Tasks from the journal" on the Assistant tab is editable by a member, whose save is refused | low | fix | still present |
-| 88 | Edit mode accepts only letters in a callout type and shows footnotes as text | low | fix | still present |
-| 89 | The drawn graph has no screen-reader text list | low | fix | still present |
+| 88 | Edit mode accepts only letters in a callout type and shows footnotes as text | low | fix | fixed |
+| 89 | The drawn graph has no screen-reader text list | low | fix | fixed |
 | 90 | Auto-extend can add 15 minutes twice from two devices | low | fix | still present |
 
 ## 1. Switching workspace discards queued writes
@@ -289,7 +289,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 
 ## 23. Autoplan ignores work days, the filter and due dates
 
-- **Status:** partly fixed, checked on main ee49e089. a999e8eb: in `crates/aquamarine-server/src/routes/tasks.rs`, `plan` only builds a day when `preferences::work_day` is true (and returns `Unplaced::NoWorkDays` when none remain). The Tasks filter is honored: `store.ts` sends the filtered ids as `task_ids` to the preview and `plan` keeps only those tasks. Left: due dates only set the order (`ORDER BY priority DESC, due_on ASC`); nothing stops a task from being placed after its due date, which `docs/behaviour/tasks/autoplan.md` lists as not confirmed.
+- **Status:** fixed on branch fix/known-issues-2. a999e8eb: in `crates/aquamarine-server/src/routes/tasks.rs`, `plan` only builds a day when `preferences::work_day` is true (and returns `Unplaced::NoWorkDays` when none remain). The Tasks filter is honored: `store.ts` sends the filtered ids as `task_ids` to the preview and `plan` keeps only those tasks. Due dates, per the owner's answer (owner-questions.md): the commit "fix(tasks): keep autoplan placements on or before the due date" makes `place` and `pin` skip days after `latest_day` (the due date, or today for an overdue task). A task with no gap on those days is answered as unplaced with `due_date`, and the client shows "N tasks didn't fit before their due date".
 - **What happens:** tasks are planned on days outside "Work days", without regard to the Tasks filter, and possibly after they are due.
 - **Cause:** `app/models/planner.rb:15-25` walks every day in range; `Account#work_day?` exists but the planner does not call it.
 - **Drafting status:** cause read in code (work days); filter and due date not confirmed.
@@ -787,14 +787,14 @@ Each is low and not confirmed.
 
 ## 88. Edit mode accepts only letters in a callout type and shows footnotes as text
 
-- **Status:** still present on main 0bae97d3. `clients/app/src/editor/markdown_doc.ts` reads a callout kind only when it matches `/^[a-z]+$/i`, and the rich editor has no footnote node.
+- **Status:** fixed on branch fix/known-issues-2, commit "fix(editor): read every core callout type and show footnotes in edit mode". `clients/app/src/callout.ts` reads a callout header by the core's rule, and `clients/app/src/editor/markdown_doc.ts` has `footnote_ref` and `footnote_def` nodes.
 - **Where the user meets it:** a note with `> [!my-note]` or `[^1]` is opened in edit mode.
 - **What happens:** `[!my-note]` and `[!faq|meta]` stay plain quotes, and `[^1]` shows as text. Read mode and published pages draw both correctly. The text round-trips unchanged.
 - **Raised by:** [page editor](notes/page-editor.md#open-questions-and-verification).
 
 ## 89. The drawn graph has no screen-reader text list
 
-- **Status:** still present on main 0bae97d3. `clients/app/src/screens/link_graph_widget.tsx` labels each node and moves focus with the arrow keys, but lists the connections as text only in the narrow form.
+- **Status:** fixed on branch fix/known-issues-2. `clients/app/src/screens/link_graph_widget.tsx` `GraphText` lists the drawn nodes as links by side and step, hidden until one of them has focus.
 - **Where the user meets it:** a screen-reader user opens the note's link graph in the wide widget or the dialog.
 - **What happens:** nodes are announced one at a time, with no plain list of what links to what.
 - **Raised by:** [links and backlinks](notes/links-and-backlinks.md#open-questions-and-verification).
