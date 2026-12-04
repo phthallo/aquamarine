@@ -1655,6 +1655,14 @@ export class Store extends EventTarget {
     return page;
   }
 
+  // Erases an archived page on the server. Not queued: it cannot be undone.
+  async deletePage(id: string) {
+    await this.api.delete(`/pages/${id}`);
+    this.pages.delete(id);
+    this.snapshot();
+    this.changed();
+  }
+
   async favoritePage(id: string) {
     const page = this.patchPage(id, { favorite: !this.pages.get(id)?.favorite });
     this.enqueue({ kind: "page.favorite", id });
@@ -2093,10 +2101,10 @@ export class Store extends EventTarget {
     const hit = (...fields: (string | null | undefined)[]) => open || (q !== "" && fields.some((f) => f?.toLowerCase().includes(q)));
     return {
       query: query.trim(),
-      pages: this.pageList.filter((p) => hit(p.title, p.body) && passes(filters, "pages", p)),
+      pages: [...this.pageList, ...this.archivedPages.filter(isNote)].filter((p) => hit(p.title, p.body) && passes(filters, "pages", p)),
       tasks: [...this.tasks.values()].filter((t) => hit(t.title, t.notes) && passes(filters, "tasks", t)),
-      projects: this.projectList.filter((p) => hit(p.name) && passes(filters, "projects", p)),
-      routines: this.routineList.filter((r) => hit(r.name) && passes(filters, "routines", r))
+      projects: [...this.projectList, ...this.archivedProjects].filter((p) => hit(p.name) && passes(filters, "projects", p)),
+      routines: [...this.routineList, ...this.archivedRoutines].filter((r) => hit(r.name) && passes(filters, "routines", r))
     };
   }
 

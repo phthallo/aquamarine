@@ -439,7 +439,21 @@ fn search_filters(env: &Env) -> Outcome {
     }
     ws.get("/search?q=garden&updated=year")?.status(400)?;
     ws.get("/search?q=garden&tag=home&not_tag=work")?
-        .status(400)
+        .status(400)?;
+
+    // Archived notes are found only with the archived filter, without tasks.
+    let old = ws.create("/pages", json!({ "title": "Old garden plan" }))?;
+    ws.post(&format!("/pages/{old}/archive"), json!({}))?.ok()?;
+    ws.get("/search?q=garden+plan")?.same("/pages", json!([]))?;
+    let archived = ws.get("/search?q=garden&archived=1")?;
+    archived.same("/tasks", json!([]))?;
+    if archived.pluck("/pages", "title") != vec![json!("Old garden plan")] {
+        return Err(format!(
+            "archived=1 found {:?}",
+            archived.pluck("/pages", "title")
+        ));
+    }
+    Ok(())
 }
 
 /// A blank query answers empty sections; a token that cannot read a family

@@ -411,6 +411,9 @@ struct SearchFilter {
     days: Option<u32>,
     /// Tasks done (`status=done`) or not (`status=open`).
     done: Option<bool>,
+    /// Only archived pages, projects and routines (`archived=1`); tasks
+    /// are never archived, so they are left out.
+    archived: bool,
 }
 
 impl SearchFilter {
@@ -446,22 +449,42 @@ impl SearchFilter {
             Some("open") => Some(false),
             Some(_) => return Err(params::bad_request()),
         };
+        let archived = match given("archived").as_deref() {
+            None | Some("0") => false,
+            Some("1") => true,
+            Some(_) => return Err(params::bad_request()),
+        };
         Ok(Self {
             kind,
             tag,
             days,
             done,
+            archived,
         })
     }
 
     fn any(&self) -> bool {
-        self.kind.is_some() || self.tag.is_some() || self.days.is_some() || self.done.is_some()
+        self.kind.is_some()
+            || self.tag.is_some()
+            || self.days.is_some()
+            || self.done.is_some()
+            || self.archived
     }
 
     fn wants(&self, family: &str, tagged: bool, has_status: bool) -> bool {
         self.kind.as_deref().is_none_or(|k| k == family)
             && (tagged || self.tag.is_none())
             && (has_status || self.done.is_none())
+            && !(self.archived && family == "tasks")
+    }
+
+    /// The archive state the families with one must be in.
+    fn archive_clause(&self) -> &'static str {
+        if self.archived {
+            "archived_at IS NOT NULL"
+        } else {
+            "archived_at IS NULL"
+        }
     }
 
     /// The SQL the filters add for a table, `taggable` naming its records in
@@ -514,9 +537,10 @@ async fn search(
     let mut pages = Vec::new();
     if can_read(&ctx, Some("notes")) && filter.wants("pages", true, false) {
         let sql = format!(
-            "SELECT {} FROM pages WHERE account_id = $1 AND archived_at IS NULL AND kind = 'page' \
+            "SELECT {} FROM pages WHERE account_id = $1 AND {} AND kind = 'page' \
              AND (title ILIKE $2 OR body ILIKE $2){} ORDER BY updated_at DESC LIMIT $3",
             records::PAGE_COLUMNS,
+            filter.archive_clause(),
             filter.clauses("pages", "Page")
         );
         let mut select = sqlx::query(&sql)
@@ -555,8 +579,9 @@ async fn search(
     let mut found_projects = Vec::new();
     if can_read(&ctx, Some("projects")) && filter.wants("projects", false, false) {
         let rows = sqlx::query(&format!(
-            "SELECT {} FROM projects WHERE account_id = $1 AND archived_at IS NULL AND name ILIKE $2{}",
+            "SELECT {} FROM projects WHERE account_id = $1 AND {} AND name ILIKE $2{}",
             projects::COLUMNS,
+            filter.archive_clause(),
             filter.clauses("projects", "Project")
         ))
         .bind(ws.account_id)
@@ -570,8 +595,9 @@ async fn search(
     let mut found_routines = Vec::new();
     if can_read(&ctx, Some("routines")) && filter.wants("routines", false, false) {
         let rows = sqlx::query(&format!(
-            "SELECT {} FROM routines WHERE account_id = $1 AND archived_at IS NULL AND name ILIKE $2{}",
+            "SELECT {} FROM routines WHERE account_id = $1 AND {} AND name ILIKE $2{}",
             routines::COLUMNS,
+            filter.archive_clause(),
             filter.clauses("routines", "Routine")
         ))
         .bind(ws.account_id)

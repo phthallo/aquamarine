@@ -50,7 +50,10 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/pages/daily", get(daily))
         .route("/pages", get(index).post(create))
-        .route("/pages/{id}", get(show).patch(update).put(update))
+        .route(
+            "/pages/{id}",
+            get(show).patch(update).put(update).delete(destroy),
+        )
         .route("/pages/{id}/archive", post(archive))
         .route("/pages/{id}/restore", post(restore))
         .route("/pages/{id}/favorite", post(favorite))
@@ -1274,6 +1277,52 @@ async fn archive(
     tx.commit().await?;
     events.send(&state.pool);
     Ok(json_response(StatusCode::OK, out))
+}
+
+/// `DELETE /pages/:id`: erases an archived page for good. Tasks that
+/// pointed at it keep their text and lose the link.
+async fn destroy(
+    ctx: PageCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let account = ctx.account.id;
+    let mut tx = state.pool.begin().await?;
+    let page = find(&mut tx, account, &id).await?;
+    if page.archived_at.is_none() {
+        return Err(params::invalid(&["Archive the page first".to_string()]));
+    }
+    let mut changes = Changes::new(account);
+    let children: Vec<Uuid> =
+        sqlx::query_scalar("UPDATE pages SET parent_id = NULL WHERE parent_id = $1 RETURNING id")
+            .bind(page.id)
+            .fetch_all(&mut *tx)
+            .await?;
+    for child in children {
+        changes.updated("Page", child);
+    }
+    let tasks: Vec<Uuid> =
+        sqlx::query_scalar("UPDATE tasks SET page_id = NULL WHERE page_id = $1 RETURNING id")
+            .bind(page.id)
+            .fetch_all(&mut *tx)
+            .await?;
+    for task in tasks {
+        changes.updated("Task", task);
+    }
+    sqlx::query("DELETE FROM page_links WHERE source_page_id = $1 OR target_page_id = $1")
+        .bind(page.id)
+        .execute(&mut *tx)
+        .await?;
+    tags::remove_all(&mut tx, "Page", page.id).await?;
+    sqlx::query("DELETE FROM pages WHERE id = $1")
+        .bind(page.id)
+        .execute(&mut *tx)
+        .await?;
+    changes.deleted("Page", page.id);
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// `Page#archive!`: what a folder or section held moves up to where it

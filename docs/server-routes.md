@@ -265,6 +265,7 @@ variants are in unit 20: until then a request carrying `ciphertext` answers
 - [x] GET /api/v1/pages/:id
 - [x] POST /api/v1/pages
 - [x] PATCH and PUT /api/v1/pages/:id
+- [x] DELETE /api/v1/pages/:id (archived pages only)
 - [x] POST /api/v1/pages/:id/archive
 - [x] POST /api/v1/pages/:id/restore
 - [x] POST /api/v1/pages/:id/favorite

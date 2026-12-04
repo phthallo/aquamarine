@@ -15,7 +15,10 @@ describe("search filters on this device", () => {
     ["status leaves out pages", { status: "done" }, "pages", { tags: [] }, false],
     ["changed today keeps this morning", { updated: "day" }, "tasks", task({}), true],
     ["changed today leaves out last week", { updated: "day" }, "tasks", task({ updated_at: "2026-11-26T09:00:00Z" }), false],
-    ["kind leaves out other families", { kind: "pages" }, "tasks", task({}), false]
+    ["kind leaves out other families", { kind: "pages" }, "tasks", task({}), false],
+    ["no filter leaves out archived notes", {}, "pages", { archived_at: "2026-12-01T09:00:00Z" }, false],
+    ["archived keeps archived notes", { archived: true }, "pages", { archived_at: "2026-12-01T09:00:00Z" }, true],
+    ["archived leaves out tasks", { archived: true }, "tasks", task({}), false]
   ])("%s", (_name, filters, family, record, expected) => {
     expect(passes(filters, family, record, now)).toBe(expected);
   });
