@@ -8,6 +8,10 @@ pub const CASES: &[Case] = &[
     case("workspace/me-show", me_show),
     case("workspace/me-tag-colors-need-read-tags", me_tag_colors),
     case("workspace/me-update", me_update),
+    case(
+        "workspace/me-extension-approvals-change-one-id",
+        me_extension_approvals,
+    ),
     case("workspace/onboarding-show", onboarding_show),
     case("workspace/onboarding-update", onboarding_update),
     case("workspace/onboarding-first-step", onboarding_first),
@@ -121,6 +125,41 @@ fn me_update(env: &Env) -> Outcome {
         422,
         "Journal sweep is not included in the list and Journal swept on is invalid",
     )
+}
+
+/// Two devices each send only the extension they changed, so neither
+/// overwrites the other's; the whole hash under `preferences` is ignored.
+/// The hash is null until first written and an empty map once everything
+/// is turned off, so a device can tell the two apart.
+fn me_extension_approvals(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.get("/me")?
+        .same("/account/preferences/extensions", serde_json::Value::Null)?;
+    let people = json!({ "scopes": ["read:notes"], "source": "official" });
+    let recipes = json!({ "scopes": [], "source": "official" });
+    ws.patch(
+        "/me",
+        json!({ "extension_approvals": { "people": people } }),
+    )?;
+    ws.patch(
+        "/me",
+        json!({ "extension_approvals": { "recipes": recipes } }),
+    )?
+    .same(
+        "/account/preferences/extensions",
+        json!({ "people": people, "recipes": recipes }),
+    )?;
+    ws.patch(
+        "/me",
+        json!({ "extension_approvals": { "people": null },
+            "preferences": { "extensions": { "other": recipes } } }),
+    )?;
+    ws.get("/me")?.same(
+        "/account/preferences/extensions",
+        json!({ "recipes": recipes }),
+    )?;
+    ws.patch("/me", json!({ "extension_approvals": { "recipes": null } }))?
+        .same("/account/preferences/extensions", json!({}))
 }
 
 fn onboarding_show(env: &Env) -> Outcome {

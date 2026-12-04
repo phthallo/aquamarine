@@ -11,12 +11,14 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::toolbox::RESULT_LIMIT;
+use crate::auth::Session;
 use crate::changes::Changes;
+use crate::key_ring::Keys;
 use crate::params::{self, Params};
 use crate::routes::pages::publications::{self, DISPLAY, Publisher};
 use crate::routes::pages::{archive_page, like_escape, restore_page, save_page};
 use crate::routes::tasks::{self, Ws};
-use crate::routes::{calendar, projects, records, routines};
+use crate::routes::{calendar, projects, records, routines, sealed};
 use crate::webhooks::Events;
 use crate::{ApiError, time};
 
@@ -463,15 +465,86 @@ pub(super) fn tools() -> Vec<Tool> {
 }
 
 /// Runs one tool. A refusal the API would answer with a 4xx status is the
-/// tool's failure; anything else is an error.
+/// tool's failure; anything else is an error. `session`: an MCP client's,
+/// whose aqm_ token may carry the keys of end-to-end encrypted notes and
+/// events, which the tool then reads and writes as the REST controllers do.
+/// Only callers that keep no copy of the text pass it.
 pub(super) async fn run(
     conn: &mut PgConnection,
     ws: &Ws,
+    session: Option<&Session>,
     writes: &mut Writes,
     name: &str,
     args: &Map<String, Value>,
 ) -> Result<Reply, ApiError> {
-    reply(result(conn, ws, writes, name, args).await)
+    let collection = if name.starts_with("notes_") {
+        Some("pages")
+    } else if name.starts_with("events_") {
+        Some("calendar_events")
+    } else {
+        None
+    };
+    let keys = match (session, collection) {
+        (Some(session), Some(collection)) => {
+            sealed::keys(conn, session, ws.account_id, collection).await?
+        }
+        _ => None,
+    };
+    reply(result(conn, ws, keys.as_ref(), writes, name, args).await)
+}
+
+/// A page as the API answers it, with its sealed title and body opened when
+/// `keys` hold its key, as `GET /pages/:id` answers a key token.
+pub(super) fn opened(mut page: Value, keys: Option<&Keys>) -> Value {
+    let id = page
+        .get("id")
+        .and_then(Value::as_str)
+        .and_then(|id| Uuid::parse_str(id).ok());
+    let version = page
+        .get("key_version")
+        .and_then(Value::as_i64)
+        .and_then(|v| i32::try_from(v).ok());
+    let ciphertext = page.get("ciphertext").and_then(Value::as_str);
+    let (Some(id), Some(ciphertext)) = (id, ciphertext) else {
+        return page;
+    };
+    let Some(open) = sealed::open(keys, id, version, Some(ciphertext)) else {
+        return page;
+    };
+    if let Some(fields) = page.as_object_mut() {
+        for name in ["title", "body"] {
+            if let Some(value) = sealed::field(&open, name) {
+                fields.insert(name.into(), Value::String(value));
+            }
+        }
+        fields.remove("ciphertext");
+        fields.remove("key_version");
+    }
+    page
+}
+
+/// [`one`] page, opened with `keys`.
+async fn opened_page(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    keys: Option<&Keys>,
+    id: Uuid,
+) -> Result<Value, ApiError> {
+    Ok(opened(one(conn, ws, "Page", id).await?, keys))
+}
+
+/// Pages among `ids` without their bodies, opened with `keys`.
+async fn listed(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    keys: Option<&Keys>,
+    ids: &[Uuid],
+) -> Result<Vec<Value>, ApiError> {
+    let pages = serialized(conn, ws, "Page", ids).await?;
+    Ok(pages
+        .into_iter()
+        .map(|p| without_body(opened(p, keys)))
+        .collect())
 }
 
 /// The publication tools, which run at once with the API's own code: a
@@ -1066,11 +1139,12 @@ fn without_body(mut page: Value) -> Value {
     page
 }
 
-/// `Page.matching` without a key ring: active pages whose title or body
-/// holds the query, newest first.
+/// `Page.matching` on the plain columns: active pages whose title or body
+/// holds the query, newest first. A sealed page's text is not searched.
 async fn matching(
     conn: &mut PgConnection,
     ws: &Ws,
+    keys: Option<&Keys>,
     query: &str,
     limit: i64,
 ) -> Result<Vec<Value>, ApiError> {
@@ -1084,13 +1158,13 @@ async fn matching(
     .bind(limit)
     .fetch_all(&mut *conn)
     .await?;
-    let pages = serialized(conn, ws, "Page", &ids).await?;
-    Ok(pages.into_iter().map(without_body).collect())
+    listed(conn, ws, keys, &ids).await
 }
 
 async fn result(
     conn: &mut PgConnection,
     ws: &Ws,
+    keys: Option<&Keys>,
     writes: &mut Writes,
     name: &str,
     args: &Map<String, Value>,
@@ -1102,7 +1176,7 @@ async fn result(
             let limit = arg(args, "limit").map_or(50, to_i).clamp(1, 200);
             let archived = args.get("archived") == Some(&Value::Bool(true));
             if present(args, "query") && !archived {
-                Value::Array(matching(conn, ws, &text(args, "query"), limit).await?)
+                Value::Array(matching(conn, ws, keys, &text(args, "query"), limit).await?)
             } else {
                 let pattern = present(args, "query")
                     .then(|| format!("%{}%", like_escape(params::strip(&text(args, "query")))));
@@ -1117,13 +1191,15 @@ async fn result(
                 .bind(pattern)
                 .fetch_all(&mut *conn)
                 .await?;
-                let pages = serialized(conn, ws, "Page", &ids).await?;
-                Value::Array(pages.into_iter().map(without_body).collect())
+                Value::Array(listed(conn, ws, keys, &ids).await?)
             }
         }
         "notes_get" => {
             let page = find_id(conn, "pages", account, &id).await?;
-            note_answer(one(conn, ws, "Page", page).await?, &text(args, "heading"))?
+            note_answer(
+                opened_page(conn, ws, keys, page).await?,
+                &text(args, "heading"),
+            )?
         }
         "notes_create" | "notes_update" => {
             let mut attrs = Map::new();
@@ -1148,16 +1224,16 @@ async fn result(
                 conn,
                 account,
                 &mut writes.changes,
-                None,
+                keys,
                 target.as_deref(),
                 &Params(attrs),
             )
             .await?;
-            one(conn, ws, "Page", page).await?
+            opened_page(conn, ws, keys, page).await?
         }
         "notes_append" | "notes_replace_section" => {
             let page = find_id(conn, "pages", account, &id).await?;
-            let current = one(conn, ws, "Page", page).await?;
+            let current = opened_page(conn, ws, keys, page).await?;
             let old = match current.get("body") {
                 Some(Value::String(body)) => body.as_str(),
                 _ if current.get("ciphertext").is_some() => {
@@ -1180,12 +1256,12 @@ async fn result(
                 conn,
                 account,
                 &mut writes.changes,
-                None,
+                keys,
                 Some(&page.to_string()),
                 &Params(attrs),
             )
             .await?;
-            one(conn, ws, "Page", page).await?
+            opened_page(conn, ws, keys, page).await?
         }
         "notes_move" => {
             let page = find_id(conn, "pages", account, &id).await?;
@@ -1210,28 +1286,28 @@ async fn result(
                 conn,
                 account,
                 &mut writes.changes,
-                None,
+                keys,
                 Some(&page.to_string()),
                 &Params(attrs),
             )
             .await?;
-            without_body(one(conn, ws, "Page", page).await?)
+            without_body(opened_page(conn, ws, keys, page).await?)
         }
         "notes_archive" => {
             let (page, taken_down) =
-                archive_page(conn, account, &mut writes.changes, None, &id, false).await?;
+                archive_page(conn, account, &mut writes.changes, keys, &id, false).await?;
             if taken_down {
                 writes.announce.push(page);
             }
-            without_body(one(conn, ws, "Page", page).await?)
+            without_body(opened_page(conn, ws, keys, page).await?)
         }
         "notes_restore" => {
             let (page, back_online) =
-                restore_page(conn, account, &mut writes.changes, None, &id).await?;
+                restore_page(conn, account, &mut writes.changes, keys, &id).await?;
             if back_online {
                 writes.announce.push(page);
             }
-            without_body(one(conn, ws, "Page", page).await?)
+            without_body(opened_page(conn, ws, keys, page).await?)
         }
         "projects_list" => {
             let archived = args.get("archived") == Some(&Value::Bool(true));
@@ -1313,20 +1389,21 @@ async fn result(
             };
             let start = time::local(ws.zone, from.and_time(NaiveTime::MIN));
             let end = time::local(ws.zone, (to + Days::new(1)).and_time(NaiveTime::MIN));
-            Value::Array(calendar::occurring_json(conn, account, start, end, ws.zone, 500).await?)
+            let found =
+                calendar::occurring_json(conn, account, (start, end), ws.zone, 500, keys).await?;
+            Value::Array(found)
         }
         "events_create" | "events_update" => {
             let params = event_params(ws, args)?;
+            let changes = &mut writes.changes;
             if name == "events_create" {
-                calendar::create_event(conn, &mut writes.changes, account, ws.zone, &params, None)
-                    .await?
+                calendar::create_event(conn, changes, account, ws.zone, &params, None, keys).await?
             } else {
-                calendar::update_event(conn, &mut writes.changes, account, ws.zone, &id, &params)
-                    .await?
+                calendar::update_event(conn, changes, account, ws.zone, &id, &params, keys).await?
             }
         }
         "events_delete" => {
-            calendar::destroy_event(conn, &mut writes.changes, account, ws.zone, &id).await?
+            calendar::destroy_event(conn, &mut writes.changes, account, ws.zone, &id, keys).await?
         }
         "tasks_list" => {
             let status = present(args, "status").then(|| text(args, "status"));
@@ -1503,7 +1580,7 @@ pub(super) async fn search(
 ) -> Result<Value, ApiError> {
     let account = ws.account_id;
     let pages = if reads("read:notes") {
-        matching(conn, ws, query, 20).await?
+        matching(conn, ws, None, query, 20).await?
     } else {
         Vec::new()
     };

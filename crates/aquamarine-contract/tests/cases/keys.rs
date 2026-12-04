@@ -762,8 +762,9 @@ fn encryption_pages(env: &Env) -> Outcome {
         .refused(422, "key version must be 2")
 }
 
-/// Earlier AI runs held note text in their prompt and quoted selection;
-/// once the notes are encrypted neither is kept, and the run's flags stay.
+/// Earlier AI runs held note text in their prompt, quoted selection and
+/// transcript; once the notes are encrypted none is kept, and the run's
+/// flags stay.
 fn encryption_clears_prompts(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     for (prompt, context) in [
@@ -777,18 +778,19 @@ fn encryption_clears_prompts(env: &Env) -> Outcome {
         ),
     ] {
         env.exec(
-            sqlx::query("INSERT INTO ai_runs (id, user_id, account_id, conversation_id, prompt, context, reply, status, created_at, updated_at) VALUES ($1, $2, $3, $1, $4, $5, 'Done.', 'done', now(), now())")
+            sqlx::query("INSERT INTO ai_runs (id, user_id, account_id, conversation_id, prompt, context, transcript, reply, status, created_at, updated_at) VALUES ($1, $2, $3, $1, $4, $5, $6, 'Done.', 'done', now(), now())")
                 .bind(Uuid::new_v4())
                 .bind(ws.user_id)
                 .bind(ws.account_id)
                 .bind(prompt)
-                .bind(context),
+                .bind(context)
+                .bind(json!([{ "role": "user", "content": prompt }])),
         )?;
     }
     encrypt_pages(env, &ws)?;
     let left: i64 = env.scalar(
         sqlx::query_scalar(
-            "SELECT COUNT(*) FROM ai_runs WHERE account_id = $1 AND (prompt <> '' OR context ? 'selection')",
+            "SELECT COUNT(*) FROM ai_runs WHERE account_id = $1 AND (prompt <> '' OR context ? 'selection' OR transcript <> '[]'::jsonb)",
         )
         .bind(ws.account_id),
     )?;

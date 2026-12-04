@@ -1,10 +1,12 @@
 import MarkdownIt from "markdown-it";
 import type Token from "markdown-it/lib/token.mjs";
 import type StateInline from "markdown-it/lib/rules_inline/state_inline.mjs";
+import type StateBlock from "markdown-it/lib/rules_block/state_block.mjs";
 import { Fragment, Schema, type Node, type NodeSpec } from "prosemirror-model";
 import { MarkdownParser, MarkdownSerializer, defaultMarkdownParser, defaultMarkdownSerializer, schema as base, type MarkdownSerializerState } from "prosemirror-markdown";
 import { parseReference } from "../references";
 import { BREAK, END, FENCE, START, marker, regions, type Marker } from "../columns";
+import { calloutHeader, calloutType, isCalloutKind } from "../callout";
 
 // Markdown to and from the rich editor's document. A page body is cut into
 // its blocks and each block remembers the text it came from; a block the
@@ -17,6 +19,8 @@ import { BREAK, END, FENCE, START, marker, regions, type Marker } from "../colum
 
 const isMarker = (line: string | undefined, kind: Marker["kind"]): line is string => !!line && !line.includes("\n") && marker(line)?.kind === kind;
 const isPlainLine = (line: string) => !marker(line) && !FENCE.test(line);
+// Pasted HTML can carry any label; only one a footnote can have is kept.
+const footnoteLabel = (label: string | undefined) => (label && /^[^\]\s]+$/.test(label) ? { label } : false);
 
 const nodes = base.spec.nodes
   .update("bullet_list", { ...base.spec.nodes.get("bullet_list")!, attrs: { tight: { default: false }, bullet: { default: "-" } } })
@@ -52,18 +56,33 @@ const nodes = base.spec.nodes
       }
     }]
   })
+  // `[^label]`. The editor shows it by its number (see footnotes.ts).
+  .addToEnd("footnote_ref", {
+    inline: true, group: "inline", atom: true, selectable: true,
+    attrs: { label: {} },
+    toDOM: (node) => ["sup", { class: "footnote-ref", "data-footnote": node.attrs.label }, node.attrs.label],
+    parseDOM: [{ tag: "sup[data-footnote]", getAttrs: (dom) => footnoteLabel((dom as HTMLElement).dataset.footnote) }]
+  })
+  // `[^label]: text`, with the blocks indented under it.
+  .addToEnd("footnote_def", {
+    group: "block", content: "block+", defining: true,
+    attrs: { label: {} },
+    toDOM: (node) => ["div", { class: "footnote-def", "data-footnote": node.attrs.label },
+      ["span", { class: "footnote-label", contenteditable: "false" }, node.attrs.label], ["div", { class: "footnote-body" }, 0]],
+    parseDOM: [{ tag: "div.footnote-def", contentElement: ".footnote-body", getAttrs: (dom) => footnoteLabel((dom as HTMLElement).dataset.footnote) }]
+  })
   .addToEnd("raw", {
     group: "block", atom: true, selectable: true, defining: true,
     attrs: { source: {} },
     toDOM: () => ["div", { class: "raw-block" }]
   })
-  // `> [!kind] title`. The kind is kept in the case it was written in and
-  // the title as its Markdown source.
+  // `> [!kind] title`. The kind is kept as written, `|metadata` included,
+  // and the title as its Markdown source.
   .addToEnd("callout", {
     group: "block", content: "block+", defining: true,
     attrs: { kind: { default: "note" }, fold: { default: "" }, title: { default: "" } },
     toDOM: (node) => ["div", {
-      class: "callout", "data-callout": String(node.attrs.kind).toLowerCase(),
+      class: "callout", "data-callout": calloutType(String(node.attrs.kind)),
       "data-kind": node.attrs.kind, "data-fold": node.attrs.fold, "data-title": node.attrs.title
     }, 0],
     parseDOM: [{
@@ -71,7 +90,7 @@ const nodes = base.spec.nodes
       getAttrs: (dom) => {
         const { kind, callout, fold, title } = (dom as HTMLElement).dataset;
         return {
-          kind: [kind, callout].find((k) => /^[a-z]+$/i.test(k || "")) ?? "note",
+          kind: [kind, callout].find((k) => isCalloutKind(k || "")) ?? "note",
           fold: fold === "+" || fold === "-" ? fold : "",
           title: (title ?? "").replace(/[\n\r]+/g, " ").trim()
         };
@@ -180,7 +199,64 @@ function highlights(md: MarkdownIt) {
   });
 }
 
-const tokenizer = MarkdownIt("commonmark", { html: false }).enable(["strikethrough", "table"]).use(wikilinks).use(references).use(highlights);
+// Footnotes as aquamarine-core reads them: `[^label]` refers to a note and
+// `[^label]: text` at the start of a line defines one. The note holds the
+// blocks after the colon and those indented four columns under it, blank
+// lines between included, as a list item holds its blocks.
+const FOOTNOTE_REF = /^\[\^([^\]\s]+)\]/;
+const FOOTNOTE_DEF = /^\[\^([^\]\s]+)\]:/;
+
+function footnotes(md: MarkdownIt) {
+  md.block.ruler.before("reference", "footnote_def", (state: StateBlock, startLine: number, endLine: number, silent: boolean) => {
+    if (state.sCount[startLine] - state.blkIndent >= 4) return false;
+    const start = state.bMarks[startLine] + state.tShift[startLine];
+    const max = state.eMarks[startLine];
+    const m = FOOTNOTE_DEF.exec(state.src.slice(start, max));
+    if (!m) return false;
+    if (silent) return true;
+    const open = state.push("footnote_def_open", "", 1);
+    open.meta = { label: m[1] };
+    // The first line is read from after the colon, at the note's indent.
+    const saved = { bMark: state.bMarks[startLine], tShift: state.tShift[startLine], sCount: state.sCount[startLine], parentType: state.parentType };
+    const after = start + m[0].length;
+    const initial = state.sCount[startLine] + m[0].length;
+    let pos = after;
+    let offset = initial;
+    for (; pos < max; pos++) {
+      const ch = state.src[pos];
+      if (ch === "\t") offset += 4 - (offset % 4);
+      else if (ch === " ") offset++;
+      else break;
+    }
+    state.bMarks[startLine] = after;
+    state.tShift[startLine] = pos - after;
+    state.sCount[startLine] = offset - initial;
+    state.blkIndent += 4;
+    if (state.sCount[startLine] < state.blkIndent) state.sCount[startLine] += state.blkIndent;
+    state.parentType = "footnote" as StateBlock["parentType"];
+    state.md.block.tokenize(state, startLine, endLine);
+    state.blkIndent -= 4;
+    state.bMarks[startLine] = saved.bMark;
+    state.tShift[startLine] = saved.tShift;
+    state.sCount[startLine] = saved.sCount;
+    state.parentType = saved.parentType;
+    if (state.line <= startLine) state.line = startLine + 1;
+    let end = state.line;
+    while (end > startLine + 1 && state.isEmpty(end - 1)) end--;
+    open.map = [startLine, end];
+    state.push("footnote_def_close", "", -1);
+    return true;
+  }, { alt: ["paragraph", "reference"] });
+  md.inline.ruler.before("link", "footnote_ref", (state: StateInline, silent: boolean) => {
+    const m = FOOTNOTE_REF.exec(state.src.slice(state.pos, state.posMax));
+    if (!m) return false;
+    if (!silent) state.push("footnote_ref", "", 0).meta = { label: m[1] };
+    state.pos += m[0].length;
+    return true;
+  });
+}
+
+const tokenizer = MarkdownIt("commonmark", { html: false }).enable(["strikethrough", "table"]).use(wikilinks).use(references).use(highlights).use(footnotes);
 
 const parser = new MarkdownParser(schema, tokenizer, {
   ...defaultMarkdownParser.tokens,
@@ -189,7 +265,9 @@ const parser = new MarkdownParser(schema, tokenizer, {
   s: { mark: "strike" },
   mark: { mark: "highlight" },
   wikilink: { node: "wikilink", noCloseToken: true, getAttrs: (tok: Token) => ({ raw: tok.content }) },
-  reference: { node: "reference", noCloseToken: true, getAttrs: (tok: Token) => ({ raw: tok.content, ...tok.meta }) }
+  reference: { node: "reference", noCloseToken: true, getAttrs: (tok: Token) => ({ raw: tok.content, ...tok.meta }) },
+  footnote_ref: { node: "footnote_ref", noCloseToken: true, getAttrs: (tok: Token) => ({ label: tok.meta.label }) },
+  footnote_def: { block: "footnote_def", getAttrs: (tok: Token) => ({ label: tok.meta.label }) }
 });
 // Line breaks inside a paragraph stay line breaks, so an edited paragraph
 // keeps its lines. The parser has no option for this; its default handler
@@ -241,8 +319,8 @@ function titleLine(node: Node): string {
   const { kind, fold, title } = node.attrs;
   for (const child of node.children) {
     const written = writing?.groups.get(child)?.parent?.title;
-    const m = written?.match(CALLOUT_LINE);
-    if (m && m[1] === kind && m[2] === fold && m[3].trim() === title) return written!;
+    const h = written ? calloutLine(written) : null;
+    if (h && h.kind === kind && h.fold === fold && h.title.trim() === title) return written!;
   }
   return `> [!${kind}]${fold}${title ? ` ${title}` : ""}`;
 }
@@ -358,6 +436,12 @@ const serializer = new MarkdownSerializer({
   wikilink(state, node) {
     state.write(node.attrs.raw);
   },
+  footnote_ref(state, node) {
+    state.write(`[^${node.attrs.label}]`);
+  },
+  footnote_def(state, node) {
+    state.wrapBlock("    ", `[^${node.attrs.label}]: `, node, () => state.renderContent(node));
+  },
   reference(state, node) {
     state.write(node.attrs.raw);
   },
@@ -443,9 +527,11 @@ interface Item {
 }
 interface Level { lines: string[]; items: Item[] }
 
-const REF = /^ {0,3}\[[^\]]+\]:\s*\S/;
-const CALLOUT_LINE = /^ {0,3}> ?\[!([a-z]+)\]([+-]?)[ \t]*(.*)$/i;
-const CALLOUT_TEXT = /^\[!([a-z]+)\]([+-]?)[ \t]*([^\n]*)/i;
+const REF = /^ {0,3}\[(?!\^)[^\]]+\]:\s*\S/;
+const calloutLine = (line: string) => {
+  const quote = /^ {0,3}> ?/.exec(line);
+  return quote ? calloutHeader(line.slice(quote[0].length)) : null;
+};
 
 // Reads the blocks of `source` and of the columns in it. Every link
 // definition lands in `env`, so a block can use one written anywhere. The
@@ -592,8 +678,8 @@ function quoteNodes(item: Item, lines: string[], parsed: Parsed, references: Ref
   const { tokens, at, base } = item.token!;
   if (tokens[at].type !== "blockquote_open") return null;
   const inline = tokens.slice(at + 1).find((t) => t.type === "inline");
-  const titled = !!inline && inline.level === 2 && /^\[![a-z]+\]/i.test(inline.content);
-  const title = titled ? lines[item.start].match(CALLOUT_LINE) : null;
+  const titled = !!inline && inline.level === 2 && !!calloutHeader(inline.content);
+  const title = titled ? calloutLine(lines[item.start]) : null;
   if (titled && !title) return null;
   const from = item.start + (title ? 1 : 0);
   const body = lines.slice(from, item.end);
@@ -616,7 +702,7 @@ function quoteNodes(item: Item, lines: string[], parsed: Parsed, references: Ref
   const blocks = build(inner, parsed, references, group, prefixes).flatMap((g) => g.nodes);
   if (title) {
     group.title = lines[item.start];
-    return [schema.nodes.callout.create({ kind: title[1], fold: title[2], title: title[3].trim() }, blocks.length ? blocks : [schema.nodes.paragraph.create()])];
+    return [schema.nodes.callout.create({ kind: title.kind, fold: title.fold, title: title.title.trim() }, blocks.length ? blocks : [schema.nodes.paragraph.create()])];
   }
   return blocks.length ? [schema.nodes.blockquote.create(null, blocks)] : null;
 }
@@ -630,10 +716,10 @@ function blockNodes({ tokens, at }: NonNullable<Item["token"]>, firstLine: strin
   if (tok.type === "blockquote_open") {
     // Level 2 is a paragraph of this quote, not of a quote inside it.
     const inline = tokens.slice(at + 1).find((t) => t.type === "inline");
-    if (inline && inline.level === 2 && /^\[![a-z]+\]/i.test(inline.content)) {
-      const m = firstLine.match(CALLOUT_LINE);
-      if (!m) return raw;
-      header = { kind: m[1], fold: m[2], title: m[3].trim() };
+    if (inline && inline.level === 2 && calloutHeader(inline.content)) {
+      const h = calloutLine(firstLine);
+      if (!h) return raw;
+      header = { ...h, title: h.title.trim() };
     }
   }
   const made: Node[] = [];
@@ -778,15 +864,15 @@ function toCallout(quote: Node, header: Node["attrs"] | null): Node | null {
   const first = quote.firstChild;
   if (!first || first.type !== schema.nodes.paragraph) return null;
   const text = first.textBetween(0, first.content.size, undefined, "￼");
-  const m = text.match(CALLOUT_TEXT);
-  if (!m) return null;
+  const h = calloutHeader(text);
+  if (!h) return null;
   const line = text.indexOf("\n");
   let attrs = header;
   if (!attrs) {
     let plain = true;
     first.content.cut(0, line < 0 ? first.content.size : line).forEach((c) => { if (!c.isText || c.marks.length) plain = false; });
     if (!plain) return null;
-    attrs = { kind: m[1], fold: m[2], title: escape(m[3].trim(), false) };
+    attrs = { kind: h.kind, fold: h.fold, title: escape(h.title.trim(), false) };
   }
   const body: Node[] = [];
   if (line >= 0 && line + 1 < first.content.size) body.push(first.copy(first.content.cut(line + 1)));

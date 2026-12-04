@@ -223,7 +223,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Writes any of the preferences under `preferences`: look, layout and click ones for the signed-in member only, the rest for the workspace. Answers the same shape as `GET /me`."
+          "description": "Writes any of the preferences under `preferences`: look, layout and click ones for the signed-in member only, the rest for the workspace. The `extensions` preference is changed one extension at a time through `extension_approvals`: `{ \"<id>\": { \"scopes\": [...], \"source\": \"...\" } }` sets that extension's approval and `{ \"<id>\": null }` removes it. `extensions` is null until it is first written. Answers the same shape as `GET /me`."
         }
       ]
     },
@@ -311,7 +311,7 @@
           "scope": [
             "write:tasks"
           ],
-          "description": "Schedules unscheduled open tasks into the free time of the work days `from` to `to` (default today; at most 31 days, past days and days outside the workspace's work days skipped), each into the earliest day it fits, on or before its due date when there is room there (an overdue task takes the first free time). Answers `placements` (`id`, `title`, `scheduled_at`, `duration_minutes`), `planned` (their count) and `unplaced` (`id`, `title`, `duration_minutes`, `reason`: `too_long` when longer than the work hours, `no_room` when no free gap is long enough, `hours_over` when the work hours of every day are over, `no_work_days` when no day asked for is a work day). With `task_ids`, only those tasks are considered. With `preview: true` nothing is saved. With `ids`, only those tasks' placements are saved and returned. The whole plan is still worked out, which puts them where a preview of the same state showed them. With `placements` (`id` and `scheduled_at` pairs from a preview), only those tasks are planned. Each keeps its time while that time is still free (on today, up to one 5-minute step before the current start) and is planned again otherwise. `moved` counts the ones planned again. `past` is true when every day asked for is before today, and nothing is planned or listed. Today's plan starts at the current time rounded up to 5 minutes. `date` is accepted in place of `from`."
+          "description": "Schedules unscheduled open tasks into the free time of the work days `from` to `to` (default today; at most 31 days, past days and days outside the workspace's work days skipped), each into the earliest day it fits, never after its due date (an overdue task only today). Answers `placements` (`id`, `title`, `scheduled_at`, `duration_minutes`), `planned` (their count) and `unplaced` (`id`, `title`, `duration_minutes`, `reason`: `too_long` when longer than the work hours, `no_room` when no free gap is long enough, `hours_over` when the work hours of every day are over, `no_work_days` when no day asked for is a work day, `due_date` when no free gap is long enough up to its due date, or today when it is overdue). With `task_ids`, only those tasks are considered. With `preview: true` nothing is saved. With `ids`, only those tasks' placements are saved and returned. The whole plan is still worked out, which puts them where a preview of the same state showed them. With `placements` (`id` and `scheduled_at` pairs from a preview), only those tasks are planned. Each keeps its time while that time is still free (on today, up to one 5-minute step before the current start) and is planned again otherwise. `moved` counts the ones planned again. `past` is true when every day asked for is before today, and nothing is planned or listed. Today's plan starts at the current time rounded up to 5 minutes. `date` is accepted in place of `from`."
         },
         {
           "verbs": [
@@ -971,7 +971,7 @@
           "scope": [
             "write:focus"
           ],
-          "description": "Extends or shortens the session by `delta` minutes."
+          "description": "Extends or shortens the session by `delta` minutes. With `if_planned_minutes`, the change applies only while the session still plans that many minutes; otherwise the session is answered unchanged, so two devices auto-extending the same session add the time once."
         }
       ]
     },

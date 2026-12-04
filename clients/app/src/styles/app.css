@@ -265,6 +265,12 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .link-graph-canvas a.gnode:is(.task, .event, .record, .more, .daily) { border-color: var(--line-strong); }
 .link-graph-canvas a.gnode:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .link-graph-canvas .gicon { display: flex; pointer-events: none; }
+.link-graph-text:not(:focus-within) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.link-graph-text:focus-within { position: absolute; inset: 0; z-index: 1; overflow: auto; padding: 8px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); font-size: var(--text-sm); }
+.link-graph-text h4 { margin: 8px 0 4px; color: var(--ink-3); font-size: var(--text-xs); font-weight: 500; }
+.link-graph-text h4:first-child { margin-top: 0; }
+.link-graph-text ul { margin: 0; padding: 0; list-style: none; }
+.link-graph-text a { color: var(--ink-2); }
 .link-graph-canvas .glabel { position: absolute; line-height: 14px; white-space: nowrap; overflow: hidden; color: var(--ink-2); }
 .link-graph-canvas a.gnode.centre .glabel { color: var(--ink); font-weight: 600; }
 .link-graph-canvas a.gnode.missing .glabel { color: var(--ink-3); }
@@ -1053,6 +1059,13 @@ button.event:not(.block):hover { background: var(--state-hover); }
 .doc .rich[data-empty]::before { content: attr(data-placeholder); position: absolute; color: var(--ink-3); pointer-events: none; }
 .doc .rich .wikilink { color: var(--link); background: var(--accent-soft); padding: 0 3px; border-radius: var(--radius-sm); }
 .doc .rich a { color: var(--accent-text); }
+.doc .rich sup.footnote-ref { color: var(--link); font-size: 0.75em; line-height: 0; }
+.doc .rich .footnote-def { display: flex; gap: 6px; align-items: baseline; font-size: var(--text-sm); color: var(--ink-2); margin: 0 0 8px; }
+.doc .rich .footnote-label { color: var(--link); font-size: 0.75em; flex: none; }
+.doc .rich .footnote-label.footnote-unused { color: var(--ink-3); }
+.doc .rich .footnote-body { flex: 1; min-width: 0; }
+.doc .rich .footnote-body > * { margin: 0; }
+.doc .rich .footnote-body > * + * { margin-top: 6px; }
 .rich .url-raw { display: none; }
 .doc .rich li.todo { display: flex; gap: 8px; align-items: baseline; list-style: none; margin-left: -22px; }
 .doc .rich li.todo > div { flex: 1; min-width: 0; }

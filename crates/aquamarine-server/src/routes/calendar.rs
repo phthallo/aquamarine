@@ -946,7 +946,8 @@ async fn destroy(
 }
 
 /// `account.calendar_events.create!(event_params)`, with the source and
-/// task a restored event keeps.
+/// task a restored event keeps; `keys` seal its text in an end-to-end
+/// encrypted calendar.
 pub(crate) async fn create_event(
     conn: &mut PgConnection,
     changes: &mut Changes,
@@ -954,6 +955,7 @@ pub(crate) async fn create_event(
     zone: Tz,
     params: &Params,
     kept: Option<(String, Option<Uuid>)>,
+    keys: Option<&Keys>,
 ) -> Result<Value, ApiError> {
     let mut event = Event::new();
     let tag_names = event.assign(params, zone);
@@ -961,7 +963,7 @@ pub(crate) async fn create_event(
         event.source = source;
         event.task_id = task_id;
     }
-    let event = save(conn, changes, account, None, None, event, false, tag_names).await?;
+    let event = save(conn, changes, account, keys, None, event, false, tag_names).await?;
     Ok(serialize(conn, &event, zone).await?)
 }
 
@@ -987,7 +989,8 @@ pub(crate) async fn create_sealed_event(
     Ok(serialize(conn, &event, zone).await?)
 }
 
-/// `account.calendar_events.find(id).update!(event_params)`.
+/// `account.calendar_events.find(id).update!(event_params)`, opening a
+/// sealed event with `keys` as the REST controller does.
 pub(crate) async fn update_event(
     conn: &mut PgConnection,
     changes: &mut Changes,
@@ -995,15 +998,17 @@ pub(crate) async fn update_event(
     zone: Tz,
     id: &str,
     params: &Params,
+    keys: Option<&Keys>,
 ) -> Result<Value, ApiError> {
-    let before = find_in(conn, account, id).await?;
+    let mut before = find_in(conn, account, id).await?;
+    before.open(keys);
     let mut event = before.clone();
     let tag_names = event.assign(params, zone);
     let event = save(
         conn,
         changes,
         account,
-        None,
+        keys,
         Some(&before),
         event,
         false,
@@ -1014,15 +1019,17 @@ pub(crate) async fn update_event(
 }
 
 /// `account.calendar_events.find(id).destroy!`: answers the event as it
-/// was.
+/// was, opened with `keys`.
 pub(crate) async fn destroy_event(
     conn: &mut PgConnection,
     changes: &mut Changes,
     account: Uuid,
     zone: Tz,
     id: &str,
+    keys: Option<&Keys>,
 ) -> Result<Value, ApiError> {
-    let event = find_in(conn, account, id).await?;
+    let mut event = find_in(conn, account, id).await?;
+    event.open(keys);
     let body = serialize(conn, &event, zone).await?;
     tags::remove_all(conn, "CalendarEvent", event.id).await?;
     sqlx::query("DELETE FROM calendar_events WHERE id = $1")
@@ -1046,17 +1053,19 @@ async fn find_in(conn: &mut PgConnection, account: Uuid, id: &str) -> Result<Eve
     Ok(Event::from_row(&row)?)
 }
 
-/// `occurring(from, to)` as the API answers it, at most `limit` events.
+/// `occurring(from, to)` as the API answers it, at most `limit` events,
+/// opened with `keys`.
 pub(crate) async fn occurring_json(
     conn: &mut PgConnection,
     account: Uuid,
-    from: NaiveDateTime,
-    to: NaiveDateTime,
+    (from, to): (NaiveDateTime, NaiveDateTime),
     zone: Tz,
     limit: usize,
+    keys: Option<&Keys>,
 ) -> Result<Vec<Value>, sqlx::Error> {
     let mut found = occurring(conn, account, from, to, zone).await?;
     found.truncate(limit);
+    found.iter_mut().for_each(|e| e.open(keys));
     serialize_all(conn, &found, zone).await
 }
 

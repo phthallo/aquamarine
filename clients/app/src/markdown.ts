@@ -3,6 +3,7 @@ import DOMPurify from "dompurify";
 import { parser, GFM } from "@lezer/markdown";
 import { parseReference } from "./references";
 import { isRawLabel, urlLabel } from "./link_label";
+import { calloutType } from "./callout";
 import { MARK, columnsHtml, markColumns, withoutMarkers } from "./columns";
 
 // Obsidian-flavoured Markdown: frontmatter, [[wikilinks]], ==highlights==,
@@ -318,8 +319,11 @@ function placeLinks(root: DocumentFragment, links: WikiMatch[], exists: (title: 
 // to are left out, and a reference to no note is text.
 const FOOTNOTE_REF = /^\[\^([^\]\s]+)\]/;
 const NONBLANK = "(?=[ \\t]*\\S)[^\\n]*";
-const NOT_DEF = "(?!\\[\\^[^\\]\\s]+\\]:)";
-const FOOTNOTE_DEF = new RegExp(`^\\[\\^([^\\]\\s]+)\\]:[ \\t]*([^\\n]*(?:\\n${NOT_DEF}${NONBLANK})*(?:\\n+(?: {4}|\\t)[^\\n]*(?:\\n${NOT_DEF}${NONBLANK})*)*)(?:\\n|$)`);
+// A line that continues the note's paragraph without indent: not another
+// note, nor a line that starts a block a paragraph cannot hold (heading,
+// quote, fence, rule, list item, HTML).
+const LAZY = "(?!\\[\\^[^\\]\\s]+\\]:)(?! {0,3}(?:#{1,6}(?:[ \\t]|$)|>|```|~~~|(?:[-*_][ \\t]*){3,}(?=\\n|$)|[-*+][ \\t]+\\S|1[.)][ \\t]+\\S|<))";
+const FOOTNOTE_DEF = new RegExp(`^\\[\\^([^\\]\\s]+)\\]:[ \\t]*([^\\n]*(?:\\n${LAZY}${NONBLANK})*(?:\\n+(?: {4}|\\t)[^\\n]*(?:\\n${LAZY}${NONBLANK})*)*)(?:\\n|$)`);
 
 interface FootnoteRef extends Tokens.Generic { label: string; ix?: number; refNum?: number }
 interface FootnoteDef extends Tokens.Generic { label: string; tokens: Token[]; ix?: number; refs: number }
@@ -373,32 +377,25 @@ const footnotes: TokenizerAndRendererExtension = {
 };
 
 function withFootnotes(tokens: Token[]) {
+  // Notes written in a quote or list count too; each renders as nothing where it stands.
   const defs = new Map<string, FootnoteDef>();
-  for (let i = tokens.length - 1; i >= 0; i--) {
-    const t = tokens[i];
-    if (t.type !== "footnoteDef") continue;
-    tokens.splice(i, 1);
-    defs.set((t as FootnoteDef).label.toLowerCase(), t as FootnoteDef);
-  }
+  marked.walkTokens(tokens, (t) => {
+    const key = t.type === "footnoteDef" ? (t as FootnoteDef).label.toLowerCase() : null;
+    if (key != null && !defs.has(key)) defs.set(key, t as FootnoteDef);
+  });
   if (!defs.size) return tokens;
   const order: FootnoteDef[] = [];
-  const number = (list: Token[]) => marked.walkTokens(list, (t) => {
+  // References are numbered in document order, those in a definition where
+  // the definition stands.
+  marked.walkTokens(tokens, (t) => {
     if (t.type !== "footnoteRef") return;
     const def = defs.get((t as FootnoteRef).label.toLowerCase());
     if (!def) return;
     if (def.ix == null) { order.push(def); def.ix = order.length; }
     Object.assign(t, { label: def.label, ix: def.ix, refNum: ++def.refs });
   });
-  number(tokens);
-  for (let i = 0; i < order.length; i++) number(order[i].tokens);
   if (order.length) tokens.push({ type: "footnotes", raw: "", items: order } as Tokens.Generic);
   return tokens;
-}
-
-// A callout's type as comrak reads it: the text before `|`, trimmed, in
-// lower case, with spaces as hyphens.
-function calloutKind(raw: string) {
-  return unescapeAttr(raw).split("|")[0].trim().toLowerCase().split(/\s+/).filter(Boolean).join("-");
 }
 
 marked.use({
@@ -417,9 +414,9 @@ marked.use({
       const html = this.parser.parse(tokens);
       // The title is the rest of the first line, with its markup.
       const callout = html.match(/^<p>\[!([^\]\n<]+)\][+-]?(?=[ \t\n]|<\/p>|<br>)[ \t]*((?:[^\n<]|<(?!\/p>|br>))*)/);
-      const kind = callout ? calloutKind(callout[1]) : "";
-      if (!callout || !kind) return `<blockquote>\n${html}</blockquote>\n`;
-      const title = callout[2].trim() || escapeAttr(kind[0].toUpperCase() + kind.slice(1));
+      if (!callout) return `<blockquote>\n${html}</blockquote>\n`;
+      const kind = calloutType(unescapeAttr(callout[1]));
+      const title = callout[2].trim() || escapeAttr(kind.charAt(0).toUpperCase() + kind.slice(1));
       const after = html.slice(callout[0].length);
       // The first paragraph goes on under the title unless the title ended it.
       const rest = after.startsWith("</p>") ? after.replace(/^<\/p>\s*/, "") : `<p>${after.replace(/^(<br>)?\n?/, "")}`;

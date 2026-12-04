@@ -7,6 +7,9 @@ import { createState, command, setLink, type Format } from "../src/editor/rich";
 import { PULSE_MS } from "../src/editor/pulse";
 import { growSelection, shrinkSelection } from "../src/editor/scopes";
 import { apply, toggleInline, setHeading, toggleBlock, insertLink } from "../src/editor/format";
+import type { Node } from "prosemirror-model";
+import { calloutType } from "../src/callout";
+import parity from "../../../crates/aquamarine-core/tests/markdown/parity_corpus.json";
 
 const PAGE = [
   "# Plan",
@@ -174,6 +177,93 @@ describe("rich editor Markdown", () => {
     expect(ref.attrs).toMatchObject({ href: "aquamarine:people/r1", label: "@Anna [A]" });
     expect(format(source, "today", "bold")).toBe("met [@Anna \\[A\\]](aquamarine:people/r1) **today**\n");
   });
+
+  // The callout and footnote cases of the fixture aquamarine-core renders.
+  const corpus = (name: string) => parity.find((c) => c.name === name)!;
+  const types = (html: string[]) => html.flatMap((h) => [...h.matchAll(/data-callout="([^"]*)"/g)].map((m) => m[1]));
+  const nodesOf = (source: string, name: string) => {
+    const found: Node[] = [];
+    fromMarkdown(source).doc.descendants((node) => { if (node.type.name === name) found.push(node); });
+    return found;
+  };
+
+  it.each(["callouts of any type", "callout without body", "callout in code"])("reads %s as the published renderer does", (name) => {
+    const { source, has } = corpus(name);
+    expect(nodesOf(source, "callout").map((c) => calloutType(c.attrs.kind))).toEqual(types(has));
+    const parsed = fromMarkdown(source);
+    expect(toMarkdown(parsed.doc, parsed)).toBe(source);
+  });
+
+  it.each<[string, number]>([
+    ["> [!note]x\n> body\n", 0],
+    [">  [!note] Two spaces\n> body\n", 0],
+    ["> [!|meta] Empty type\n> body\n", 1]
+  ])("makes a callout of %j only where the published renderer does", (source, count) => {
+    expect(nodesOf(source, "callout")).toHaveLength(count);
+  });
+
+  it("keeps a callout's written type and metadata when its body is edited", () => {
+    expect(format("> [!Two Words|wide]- Title\n> body text\n", "body", "bold")).toBe("> [!Two Words|wide]- Title\n> **body** text\n");
+  });
+
+  it("reads footnote references and definitions and writes an edited one back", () => {
+    const { source } = corpus("footnotes");
+    expect(nodesOf(source, "footnote_ref").map((r) => r.attrs.label)).toEqual(["1", "note", "1"]);
+    expect(nodesOf(source, "footnote_def").map((d) => [d.attrs.label, d.textContent])).toEqual([["1", "First note."], ["note", "Second note."]]);
+    // A rewritten block is set apart by a blank line, which a definition does not need.
+    const spaced = source.replace("\n[^note]", "\n\n[^note]");
+    expect(format(spaced, "Second", "bold")).toBe(spaced.replace("Second", "**Second**"));
+    expect(format(source, "One", "italic")).toBe(source.replace("One", "*One*"));
+  });
+
+  it("leaves footnote syntax in code as code", () => {
+    expect(nodesOf(corpus("footnote reference in code").source, "footnote_ref")).toHaveLength(1);
+    expect(nodesOf("```\n[^1]: not a note\n```\n", "footnote_def")).toHaveLength(0);
+  });
+
+  // Each reference's number in the published HTML, by the label it was written with.
+  const published = (html: string[]) => html.flatMap((h) => [...h.matchAll(/id="fnref-([^"-]+)" data-footnote-ref>(\d+)</g)].map((m): [string, string] => [m[1], m[2]]));
+
+  it.each([
+    ["footnotes numbered in document order", "See"],
+    ["footnote without definition", "Nothing"],
+    ["footnote definitions in a quote and a list", "item"],
+    ["heading after a footnote definition", "Heading"]
+  ])("numbers the references of %s as the published renderer does", (name, caret) => {
+    const { source, has } = corpus(name);
+    const { view } = viewAt(source, caret);
+    const shown = [...view.dom.querySelectorAll<HTMLElement>("sup.footnote-ref")].map((s): [string, string] => [s.dataset.footnote!.toLowerCase(), s.textContent!]);
+    expect(new Map(shown)).toEqual(new Map(published(has)));
+    view.destroy();
+  });
+
+  it("shows a reference whose definition is deleted as the text it was written as", () => {
+    const source = "a[^x]\n\n[^x]: Note.\n";
+    const { view, parsed } = viewAt(source, "Note.");
+    const def = find(view.state, "Note.").from - 2;
+    view.dispatch(view.state.tr.delete(def, def + view.state.doc.nodeAt(def)!.nodeSize));
+    expect(view.dom.querySelector("sup")).toBeNull();
+    expect(view.dom.textContent).toBe("a[^x]");
+    expect(toMarkdown(view.state.doc, parsed)).toBe("a[^x]\n");
+    view.destroy();
+  });
+
+  it("keeps indented paragraphs after a blank line in the footnote, as the published renderer does", () => {
+    const { source } = corpus("footnote continuation paragraphs");
+    const defs = (markdown: string) => nodesOf(markdown, "footnote_def").map((d) => [d.attrs.label, d.children.map((c) => c.textContent)]);
+    const expected = [
+      ["a", ["Alpha.", "Second para.", "Third after two blanks.\nlazy line"]],
+      ["c", ["Gamma"]],
+      ["e", ["Empty first line."]]
+    ];
+    expect(defs(source)).toEqual(expected);
+    expect(nodesOf(source, "code_block")).toHaveLength(0);
+    const parsed = fromMarkdown(source);
+    expect(toMarkdown(parsed.doc, parsed)).toBe(source);
+    const edited = format(source, "Second", "bold");
+    expect(edited).toContain("\n\n    **Second** para.\n");
+    expect(defs(edited)).toEqual(expected);
+  });
 });
 
 // Types into the view as the keyboard would, so input rules run.
@@ -216,6 +306,28 @@ describe("rich editor feedback", () => {
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.state.selection.to)));
     type(view, "**x**");
     expect(toMarkdown(view.state.doc, parsed)).toBe("`a**x**b`\n");
+    view.destroy();
+  });
+
+  it("turns a typed footnote reference and definition into footnotes", () => {
+    const { view, parsed } = viewAt("see\n\nend\n", "end");
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.state.selection.from)));
+    type(view, "[^1]: a note ");
+    const { from } = find(view.state, "see");
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, from + 3)));
+    type(view, " this[^1]");
+    expect(view.dom.querySelectorAll("sup.footnote-ref")).toHaveLength(1);
+    expect(view.dom.querySelector(".footnote-def .footnote-label")!.textContent).toBe("1");
+    expect(toMarkdown(view.state.doc, parsed)).toBe("see this[^1]\n\n[^1]: a note end\n");
+    view.destroy();
+  });
+
+  it("types a callout of any type", () => {
+    const { view, parsed } = viewAt("> quote\n", "quote");
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.state.selection.from)));
+    type(view, "[!My Type] ");
+    expect(view.dom.querySelector(".callout")!.getAttribute("data-callout")).toBe("my-type");
+    expect(toMarkdown(view.state.doc, parsed)).toBe("> [!My Type]\n> quote\n");
     view.destroy();
   });
 });

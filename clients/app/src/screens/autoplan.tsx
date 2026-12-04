@@ -10,7 +10,8 @@ const REASONS: Record<string, string> = {
   too_long: "longer than work hours",
   no_room: "no free gap that long",
   hours_over: "work hours are over",
-  no_work_days: "none of these days is a work day"
+  no_work_days: "none of these days is a work day",
+  due_date: "no room before its due date"
 };
 
 const nextDay = (date: string) => {
@@ -41,6 +42,8 @@ export async function previewPlan(store: Store, from?: string, to?: string, task
     note("Nothing left to plan.");
     return null;
   }
+  const late = plan.unplaced.filter((u) => u.reason === "due_date").length;
+  if (late) note(late === 1 ? "1 task didn't fit before its due date" : `${late} tasks didn't fit before their due date`, "warning");
   return plan;
 }
 

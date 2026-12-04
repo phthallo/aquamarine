@@ -687,7 +687,12 @@ async fn find_record(
     id: &str,
 ) -> Result<Value, ApiError> {
     let id = workspace::find_id(conn, table, caller.account.id, id).await?;
-    workspace::one(conn, &caller.ws(), record_type, id).await
+    let record = workspace::one(conn, &caller.ws(), record_type, id).await?;
+    if record_type != "Page" {
+        return Ok(record);
+    }
+    let keys = sealed::keys(conn, &caller.session, caller.account.id, "pages").await?;
+    Ok(workspace::opened(record, keys.as_ref()))
 }
 
 /// A tool the MCP server lists: one of `TOOLS`, or an extension's.
@@ -880,7 +885,8 @@ async fn call(
             let mut conn = pool.acquire().await?;
             // Reads only: whatever a read logs is dropped.
             let mut writes = Writes::new(ws.account_id);
-            return workspace::run(&mut conn, &ws, &mut writes, name, &args).await;
+            let session = Some(&caller.session);
+            return workspace::run(&mut conn, &ws, session, &mut writes, name, &args).await;
         }
         _ => {}
     }

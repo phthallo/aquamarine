@@ -139,7 +139,7 @@ pub(super) async fn run_unlogged(
         .execute(&mut *conn)
         .await?;
     let mut writes = Writes::new(ws.account_id);
-    let reply = run(conn, ws, Some(session), &mut writes, tool, args).await?;
+    let reply = run(conn, ws, Some(session), true, &mut writes, tool, args).await?;
     if reply.error {
         sqlx::query("ROLLBACK TO SAVEPOINT executor")
             .execute(&mut *conn)
@@ -156,11 +156,14 @@ pub(super) async fn run_unlogged(
     Ok((events, reply))
 }
 
-/// A workspace or extension tool run now.
+/// A workspace or extension tool run now. `unlogged`: nothing keeps a copy
+/// of what the tool reads, so a workspace tool may open sealed notes and
+/// events with the session's keys.
 async fn run(
     conn: &mut PgConnection,
     ws: &Ws,
     session: Option<&Session>,
+    unlogged: bool,
     writes: &mut Writes,
     tool: &Tool,
     args: &Map<String, Value>,
@@ -182,7 +185,10 @@ async fn run(
             )
             .await
         }
-        None => workspace::run(conn, ws, writes, &tool.name, args).await,
+        None => {
+            let keys_from = session.filter(|_| unlogged);
+            workspace::run(conn, ws, keys_from, writes, &tool.name, args).await
+        }
     }
 }
 
@@ -332,7 +338,7 @@ async fn run_workspace(
         (Some(sealed), None) => {
             workspace::create_sealed_event(conn, ws, writes, args, sealed).await?
         }
-        (None, _) => run(conn, ws, session, writes, tool, args).await?,
+        (None, _) => run(conn, ws, session, false, writes, tool, args).await?,
     };
     if reply.error {
         return Ok(Some((reply, None)));
@@ -893,11 +899,11 @@ async fn revert(
             projects::delete(conn, changes, project.id).await?;
         }
         Some("event") => {
-            calendar::update_event(conn, changes, account, ws.zone, &id, &event_params(&attrs))
-                .await?;
+            let params = event_params(&attrs);
+            calendar::update_event(conn, changes, account, ws.zone, &id, &params, None).await?;
         }
         Some("destroy_event") => {
-            calendar::destroy_event(conn, changes, account, ws.zone, &id).await?;
+            calendar::destroy_event(conn, changes, account, ws.zone, &id, None).await?;
         }
         Some("recreate_event") => recreate_event(conn, ws, changes, undo, &attrs).await?,
         _ => {
@@ -975,6 +981,7 @@ async fn recreate_event(
         ws.zone,
         &event_params(attrs),
         Some(kept),
+        None,
     )
     .await?;
     let event = event

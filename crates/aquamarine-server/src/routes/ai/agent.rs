@@ -47,8 +47,10 @@ fn capture(context: &Map<String, Value>) -> bool {
 /// A finished capture or "ask about this" run in a workspace whose notes are
 /// encrypted keeps no prompt or quote: that text is in a sealed note. It is
 /// cleared when the run ends, not when it is made, because the run reads
-/// both from its row. The transcript and reply stay, as the next message of
-/// the conversation and the client's polling read them.
+/// both from its row. The transcript goes too, as it holds the same text
+/// and what the tools read; the next message of the conversation then
+/// starts from the earlier replies (`opening`). The reply and the question
+/// the client shows stay.
 pub(crate) async fn forget_sealed_text(
     conn: &mut PgConnection,
     run: Uuid,
@@ -64,7 +66,9 @@ pub(crate) async fn forget_sealed_text(
         return Ok(());
     }
     sqlx::query(
-        "UPDATE ai_runs r SET prompt = '', context = r.context - 'selection' \
+        "UPDATE ai_runs r SET prompt = '', context = r.context - 'selection', \
+         transcript = '[]'::jsonb, question = CASE WHEN jsonb_typeof(r.question) = 'object' \
+         THEN r.question - 'results' - 'call_id' ELSE r.question END \
          WHERE r.id = $1 AND r.status <> 'running' AND EXISTS (SELECT 1 FROM extension_installs i \
          WHERE i.account_id = r.account_id AND i.extension_id = 'aquamarine' \
          AND COALESCE(i.encrypted_collections -> 'pages', 'null'::jsonb) <> 'null'::jsonb)",
@@ -871,7 +875,14 @@ async fn opening(
         return Ok(vec![user_message(user_text(conn, ws, run).await? + &now)]);
     };
     let kind: Option<String> = previous.try_get("provider_kind")?;
-    if kind.as_deref() != Some(provider.kind()) {
+    let mut transcript = previous
+        .try_get::<Value, _>("transcript")?
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    // A transcript cleared because the notes are sealed holds nothing to
+    // carry on, and its question's tool call is gone with it.
+    if kind.as_deref() != Some(provider.kind()) || transcript.is_empty() {
         let text = format!(
             "{}\n\n{}{now}",
             retold(conn, run).await?,
@@ -879,11 +890,6 @@ async fn opening(
         );
         return Ok(vec![user_message(text)]);
     }
-    let mut transcript = previous
-        .try_get::<Value, _>("transcript")?
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
     let before: Value = previous.try_get("context")?;
     let before_at: NaiveDateTime = previous.try_get("created_at")?;
     let page_changed = match open_page_id(&run.context) {
@@ -1033,7 +1039,7 @@ async fn changes_text(conn: &mut PgConnection, run: &Run) -> Result<String, sqlx
 }
 
 /// `retold`: the conversation so far as text, its last `SELECTION_LIMIT`
-/// characters.
+/// characters. A prompt cleared from a sealed workspace's run is left out.
 async fn retold(conn: &mut PgConnection, run: &Run) -> Result<String, sqlx::Error> {
     let rows = sqlx::query(
         "SELECT prompt, reply FROM ai_runs WHERE conversation_id = $1 AND user_id = $2 \
@@ -1046,7 +1052,10 @@ async fn retold(conn: &mut PgConnection, run: &Run) -> Result<String, sqlx::Erro
     .await?;
     let mut lines = Vec::new();
     for row in &rows {
-        lines.push(format!("User: {}", row.try_get::<String, _>("prompt")?));
+        let prompt: String = row.try_get("prompt")?;
+        if !prompt.is_empty() {
+            lines.push(format!("User: {prompt}"));
+        }
         lines.push(format!(
             "You: {}",
             row.try_get::<Option<String>, _>("reply")?
@@ -1315,6 +1324,7 @@ async fn note_read(
     let read = workspace::run(
         conn,
         ws,
+        None,
         &mut writes,
         "notes_get",
         &Map::from_iter([("id".into(), id)]),

@@ -175,14 +175,14 @@ describe("install, enable, disable, uninstall", () => {
     const dispose = render(() => <Extensions store={store} />, el);
     try {
       expect(el.textContent).toContain("Only the workspace owner and admins can change these.");
-      expect(el.querySelector<HTMLInputElement>('[aria-label="Word count enabled"]')!.disabled).toBe(true);
+      expect(el.querySelector<HTMLInputElement>('[aria-label="Word count on for all your devices"]')!.disabled).toBe(true);
       await vi.waitFor(() => expect([...el.querySelectorAll("button")].filter((b) => b.textContent === "Install").length).toBeGreaterThan(0));
       expect([...el.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent === "Install").every((b) => b.disabled)).toBe(true);
       const menu = el.querySelector<HTMLElement>('[aria-label="Word count actions"]')!;
       menu.focus();
       fireEvent.keyDown(menu, { key: "Enter" });
       await new Promise((r) => setTimeout(r, 20));
-      const uninstall = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent === "Uninstall")!;
+      const uninstall = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent === "Uninstall here")!;
       expect(uninstall.getAttribute("aria-disabled")).toBe("true");
     } finally {
       dispose();
@@ -463,6 +463,58 @@ describe("install, enable, disable, uninstall", () => {
     await b.store.flush();
     const sent = await b.store.api.me();
     expect(sent.account.preferences?.extensions).toEqual(approved);
+  });
+
+  it("keeps on, and approves, an extension enabled here before approvals synced", async () => {
+    const server = fakeServer();
+    const b = await secondDevice(server, async (h, store) => {
+      store.write("ext_token:a1:word-count", "tok-old");
+      store.write("ext_scopes:a1:word-count", JSON.stringify(["read:notes"]));
+      store.write("ext_enabled:a1", JSON.stringify(["word-count"]));
+      await h.install((await h.index()).find((e) => e.id === "word-count")!);
+    });
+    expect(b.host.states()[0]).toMatchObject({ id: "word-count", enabled: true, running: true });
+    await b.store.flush();
+    expect((await b.store.api.me()).account.preferences?.extensions).toEqual({ "word-count": { scopes: ["read:notes"], source: "official" } });
+  });
+
+  it("turns off an extension enabled only here once the synced list exists without it", async () => {
+    const { server, store, host } = await workspace();
+    const entry = (await host.index()).find((e) => e.id === "word-count")!;
+    await host.install(entry);
+    await host.enable("word-count");
+    await host.disable("word-count");
+    await store.flush();
+    expect((await store.api.me()).account.preferences?.extensions).toEqual({});
+
+    const b = await secondDevice(server, async (h, s) => {
+      s.write("ext_token:a1:word-count", "tok-old");
+      s.write("ext_scopes:a1:word-count", JSON.stringify(["read:notes"]));
+      s.write("ext_enabled:a1", JSON.stringify(["word-count"]));
+      await h.install(entry);
+    });
+    expect(b.host.states()[0]).toMatchObject({ id: "word-count", enabled: false, running: false });
+    await b.store.flush();
+    expect((await b.store.api.me()).account.preferences?.extensions).toEqual({});
+  });
+
+  it("uninstalls from one device only, leaving it on and registered on the others", async () => {
+    const { server, store, host } = await workspace();
+    const entry = (await host.index()).find((e) => e.id === "people")!;
+    await host.install(entry);
+    await host.enable("people");
+    await store.flush();
+    const b = await secondDevice(server, (h) => h.install(entry).then(() => {}));
+    expect(b.host.states()[0]).toMatchObject({ enabled: true, running: true });
+
+    await b.host.uninstall("people");
+    await b.store.flush();
+    await store.refresh();
+    for (let i = 0; i < 4; i++) await settle();
+    expect(b.host.states()).toEqual([]);
+    expect(host.states()[0]).toMatchObject({ enabled: true, running: true });
+    expect((await store.api.me()).account.preferences?.extensions).toHaveProperty("people");
+    expect((server.state.extensions.people as { tools: unknown[] }).tools).not.toEqual([]);
   });
 
   it("refuses an index entry whose manifest claims another id", async () => {
@@ -1238,6 +1290,7 @@ describe("extension tabs", () => {
     expect(server.state.records).toEqual([]);
     expect(server.state.files).toEqual([]);
 
+    await host.disable("recipes");
     await host.uninstall("recipes");
     expect(server.state.extensions.recipes).toBeUndefined();
     expect(store.read("ext_registered:a1:recipes")).toBeNull();
