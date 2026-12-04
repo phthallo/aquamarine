@@ -25,6 +25,7 @@ interface StepRun {
   step_id?: string | null;
   name: string;
   icon?: string | null;
+  optional?: boolean;
   outcome?: string | null;
   started_at?: string | null;
   predicted_seconds?: number;
@@ -308,7 +309,9 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go" | "page" |
     const left = predicted - elapsed;
     const over = predicted > 0 && left < 0;
     const fill = predicted > 0 ? Math.min(100, (elapsed / predicted) * 100) : 0;
-    const remaining = r.steps.filter((s) => !s.outcome && s.id !== r.current_step_run_id).reduce((sum, s) => sum + (s.predicted_seconds || 0), 0);
+    // As the server's predicted finish: optional steps not yet started are
+    // the first to drop when time is short.
+    const remaining = r.steps.filter((s) => !s.outcome && !s.optional && s.id !== r.current_step_run_id).reduce((sum, s) => sum + (s.predicted_seconds || 0), 0);
     const leftTotal = Math.max(0, left) + remaining;
     const eta = new Date(at + leftTotal * 1000).toISOString();
     const paceText = `Done around ${fmtTime(eta, store().timeFormat, store().pref("timezone") || undefined)} · ${fmtSecondsShort(leftTotal)} left`;

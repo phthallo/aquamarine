@@ -156,6 +156,37 @@ describe("task editor", () => {
     expect(request(server, "PATCH", "/tasks/t1").body).toEqual({ repeat_from_completion: true });
   });
 
+  it("shows and saves Scheduled on the workspace's clock, not the device's", async () => {
+    // +05:45 all year, unlike any zone a test machine is likely set to.
+    const tasks = [{ id: "t1", title: "Call", status: "planned", position: 1, tags: [], scheduled_at: "2026-11-20T04:15:00.000Z" }];
+    const { server, dialog } = await open({ id: "t1" }, { tasks, preferences: { timezone: "Asia/Kathmandu" } });
+    expect(q(dialog, "#task-scheduled_at").value).toBe("2026-11-20T10:00");
+    type(q(dialog, "#task-scheduled_at"), "2026-11-20T11:30");
+    submit(dialog);
+    await wait(10);
+    expect(request(server, "PATCH", "/tasks/t1").body).toEqual({ scheduled_at: "2026-11-20T05:45:00.000Z" });
+  });
+
+  it("drops a subtask the server refuses from the list", async () => {
+    const tasks = [
+      { id: "t1", title: "Pack", status: "inbox", position: 1, tags: [] },
+      { id: "t2", title: "Socks", status: "inbox", position: 2, tags: [], parent_id: "t1" }
+    ];
+    const { server, dialog, store, closed } = await open({ id: "t1" }, { tasks });
+    await wait(10);
+    const names = () => [...dialog.querySelectorAll<HTMLInputElement>(".subtasks .subtask-title")].map((n) => n.value);
+    server.state.refuse = true;
+    const add = q(dialog, "#task-subtask");
+    type(add, "Charger");
+    add.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true, bubbles: true }));
+    await store.flush();
+    await wait(10);
+    expect(names()).toEqual(["Socks"]);
+    server.state.refuse = false;
+    submit(dialog);
+    await closed;
+  });
+
   it("shows the subtasks last loaded while the server is unreachable, and says so when there are none on this device", async () => {
     const tasks = [
       { id: "t1", title: "Pack", status: "inbox", position: 1, tags: [] },

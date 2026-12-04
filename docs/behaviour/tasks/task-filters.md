@@ -73,7 +73,7 @@ A stored filter with an unknown status, a missing part or a non-text value is re
 |---|---|---|
 | Main Tasks tab | Uses and saves the global filter. | No effect. |
 | Another tab or a pane widget | Starts from the filter it was opened with; its changes stay on the tab or widget. | No effect. |
-| Project chip clicked | Sets the project, resets status to "Open", keeps the other parts. | A later change in the bar replaces it. |
+| Project chip clicked | Sets the project and keeps the other parts, the status included; an "Unscheduled" status becomes "Open". | A later change in the bar replaces it. |
 | "Unscheduled" chip clicked | Sets status to "Unscheduled", clears the project, keeps the other parts. | Same. |
 | "All" chip clicked | Resets status to "Open" and clears the project. | Same. |
 | Narrow window | Same; the bar wraps. | No effect. |
@@ -87,8 +87,8 @@ A stored filter with an unknown status, a missing part or a non-text value is re
 |---|---|---|
 | Escape | A focused search field keeps the key; no effect on the filter. | Same. Escape does not undo a change. |
 | Click outside | No effect. | The change already applies and is kept. |
-| Navigate away | The bar closes with the screen. | A global change made less than 400 ms earlier is dropped and never saved. The next visit shows the old saved filter. |
-| Switch workspace | The other workspace's filter loads. | The change and its timer are lost. |
+| Navigate away | The bar closes with the screen. | A global change made less than 400 ms earlier is saved at once. |
+| Switch workspace | The other workspace's filter loads. | A change still in its 400 ms is dropped, never sent to either workspace. |
 | Window hidden or closed | Nothing to keep. | A global change within the last 400 ms is lost. A saved change waits in the outbox and is kept ([records and sync](../foundations/records-and-sync.md)). |
 | Server unreachable | No effect. | The write is queued; the screen already shows the new filter. |
 | Signed out | The app returns to sign-in. | The change is lost. |
@@ -136,9 +136,7 @@ A stored filter with an unknown status, a missing part or a non-text value is re
 
 ## Open questions and verification
 
-- **Looks like a bug: a filter change made less than 400 ms before leaving the screen is lost.** Leaving the screen cancels the save timer without sending the write (`onCleanup(() => clearTimeout(saveTimer))` in `clients/app/src/screens/views.tsx`).
-- **Looks like a bug: the project row resets the status.** Choosing a project chip while the status is "Done" or "All" returns the status to "Open", hiding the done tasks the user was looking at (`pick` in `clients/app/src/screens/projects.tsx`). Not confirmed whether intended.
 - **Whether members share one global filter** or each has their own is not confirmed.
-- Kept tests in `clients/app/test/task_filters.test.tsx`: "hides done tasks by default and shows them on request"; "filters by tag, project, priority and date range"; "searches title, notes and tags"; "normalizes unknown values"; "reports every change with the whole filter and clears". In `clients/app/test/views_screen.test.tsx`: "saves the global filter as a preference and applies it to the main tab"; "keeps a local filter to its own screen". No kept test covers the location and category matches, the 200 character limit or the save timer being cancelled on leaving.
+- Kept tests in `clients/app/test/task_filters.test.tsx`: "hides done tasks by default and shows them on request"; "filters by tag, project, priority and date range"; "searches title, notes and tags"; "normalizes unknown values"; "reports every change with the whole filter and clears". In `clients/app/test/views_screen.test.tsx`: "saves the global filter as a preference and applies it to the main tab"; "keeps a local filter to its own screen"; "saves a global filter change made just before the screen closes"; "does not carry a filter change into the workspace switched to"; "keeps the … status when a project chip is picked, except the inbox's". No kept test covers the location and category matches or the 200 character limit.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

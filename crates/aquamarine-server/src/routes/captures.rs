@@ -219,11 +219,18 @@ fn parse_line(
     let number = |text: &str| text.parse::<u32>().unwrap_or(0);
 
     let title = remove(line, &p.every_weekday, |c| {
+        if possessive(line, c.get(0).expect("group 0").end()) {
+            return Ok(false);
+        }
         r.recurrence = Some("weekly");
         r.due_on = Some(next_weekday(today, &c[1].to_lowercase())?);
         Ok(true)
     })?;
+    let source = title.clone();
     let title = remove(&title, &p.repeat, |c| {
+        if possessive(&source, c.get(0).expect("group 0").end()) {
+            return Ok(false);
+        }
         let word = c.get(1).or(c.get(2)).map_or("", |m| m.as_str());
         r.recurrence = repeat(&word.to_lowercase());
         Ok(true)
@@ -295,7 +302,11 @@ fn parse_line(
         r.due_on = NaiveDate::parse_from_str(&c[1], "%Y-%m-%d").ok();
         Ok(true)
     })?;
+    let source = title.clone();
     let title = remove(&title, &p.relative_day, |c| {
+        if possessive(&source, c.get(0).expect("group 0").end()) {
+            return Ok(false);
+        }
         r.due_on = Some(if c[1].to_lowercase() == "today" {
             today
         } else {
@@ -303,11 +314,19 @@ fn parse_line(
         });
         Ok(true)
     })?;
+    let source = title.clone();
     let title = remove(&title, &p.weekday, |c| {
+        if possessive(&source, c.get(0).expect("group 0").end()) {
+            return Ok(false);
+        }
         r.due_on = Some(next_weekday(today, &c[1].to_lowercase())?);
         Ok(true)
     })?;
-    let title = remove(&title, &p.next_week, |_| {
+    let source = title.clone();
+    let title = remove(&title, &p.next_week, |c| {
+        if possessive(&source, c.get(0).expect("group 0").end()) {
+            return Ok(false);
+        }
         let monday = today - Days::new(today.weekday().num_days_from_monday().into());
         r.due_on = Some(monday + Days::new(7));
         Ok(true)
@@ -342,6 +361,13 @@ fn parse_line(
         trimmed.to_string()
     };
     Ok(r)
+}
+
+/// Whether the word ending at `at` goes on with an apostrophe and a letter,
+/// as in "tomorrow's": part of a longer word, so not a day.
+fn possessive(text: &str, at: usize) -> bool {
+    let mut rest = text[at..].chars();
+    matches!(rest.next(), Some('\'' | '’')) && rest.next().is_some_and(char::is_alphabetic)
 }
 
 /// The day the quick-add parser reads from `text`, if it names one.
@@ -723,6 +749,44 @@ mod tests {
             assert_eq!((r.title.as_str(), r.duration_minutes), (line, None));
         }
         assert_eq!(parsed("tomorrow").title, "tomorrow");
+    }
+
+    #[test]
+    fn a_day_word_inside_a_longer_word_stays_in_the_title() {
+        let kept = [
+            "Review tomorrow's plan",
+            "Review tomorrow’s plan",
+            "Fix today's build",
+            "Prep Friday's standup",
+            "Read next week's agenda",
+            "Prep every Friday's standup",
+            "Pay every month's rent",
+            "Ask about TODAY'S list",
+        ];
+        for line in kept {
+            let r = parsed(line);
+            assert_eq!(
+                (r.title.as_str(), r.due_on, r.recurrence),
+                (line, None, None),
+                "{line}"
+            );
+        }
+        let tomorrow = Some(date(2026, 11, 4));
+        let read = [
+            ("Call mum tomorrow.", tomorrow),
+            ("tomorrow, call mum", tomorrow),
+            ("Call mum (tomorrow)", tomorrow),
+            ("'call mum tomorrow'", tomorrow),
+            ("Call mum TODAY", Some(TUESDAY)),
+            ("Call mum tmrw", tomorrow),
+            ("Call mum tomorrow at 9:00", tomorrow),
+            ("Gym friday", Some(date(2026, 11, 6))),
+            ("'gym on friday' she said", Some(date(2026, 11, 6))),
+            ("Plan next week", Some(date(2026, 11, 9))),
+        ];
+        for (line, due_on) in read {
+            assert_eq!(parsed(line).due_on, due_on, "{line}");
+        }
     }
 
     #[test]

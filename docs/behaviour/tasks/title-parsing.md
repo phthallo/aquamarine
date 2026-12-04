@@ -134,21 +134,20 @@ Capture applies the same rules to each line ([unscheduled tasks](inbox.md)). The
 
 ## Edge cases
 
-- **A day word inside another word.** "tomorrow's" is read as "tomorrow", leaving "'s" in the title. A title that starts with a weekday ("Monday meeting notes") has the weekday read as a due date.
+- **A day word inside another word.** A day word followed by an apostrophe and a letter ("tomorrow's", "Friday’s", "next week's") is left in the title and sets no date. A closing quote after it ("'call mum tomorrow'") still counts. A title that starts with a weekday ("Monday meeting notes") has the weekday read as a due date.
 - **Abbreviations are not read.** "tue", "5 Nov", "11/5" and "in 3 days" are left in the title.
 - **Priority marks** need a space or the start before them. "Fix it!" is left alone, but "Fix it !" is priority 1.
 - **A project keyword in capitals** matches; a tag keeps the capitals typed.
 - **Two dates** in one title: the later rule in the table wins.
 - **Several clock times:** the last one read wins.
-- **Time zone of the clock time.** The server builds the time in the workspace time zone; the editor shows it on this device's clock. Not confirmed.
+- **Time zone of the clock time.** The server builds the time in the workspace time zone; the editor shows it on the workspace's clock too.
 - **A line that is only fragments** keeps its text as the title.
 
 ## Open questions and verification
 
-- **Looks like a bug (low): a day word is read inside a longer word.** "Review tomorrow's plan" becomes "Review 's plan".
 - **Looks like a bug (low): a title that is edited and still holds a day word is parsed.** A user who edits "Monday meeting notes" gets its due date set to the next Monday unless that field was set by hand in the dialog.
 - **Product question:** should deleting a word from the title clear the field it filled? Today it does not.
 - **Product question:** should an existing task's title edit replace its saved due date?
-- Kept tests: server unit tests in `crates/aquamarine-server/src/routes/captures.rs`: `one_line_gives_duration_priority_tags_project_and_date`; `weekday_names_go_to_the_next_such_day`; `a_clock_time_schedules_the_task_on_its_day`; `every_weekday_name_repeats_weekly_from_the_next_such_day`; `a_place_after_an_at_sign_runs_to_the_end_of_the_line`; `priority_words_bangs_and_tags`; `hours_become_minutes_and_the_title_survives`; `dates_by_number`. Contract case `tasks/parse`. `clients/app/test/task_editor.test.tsx` "fills fields from the parsed title and saves the cleaned title with the placement"; "parses the title before saving when Enter comes inside the debounce"; "keeps a field the person set by hand when the title parses later". The editor tests use a stand-in server that reads only "!high", "#tag", "@ place" and "tomorrow"; no kept test covers "next week", "by 15" or the ISO date.
+- Kept tests: server unit tests in `crates/aquamarine-server/src/routes/captures.rs`: `one_line_gives_duration_priority_tags_project_and_date`; `weekday_names_go_to_the_next_such_day`; `a_clock_time_schedules_the_task_on_its_day`; `every_weekday_name_repeats_weekly_from_the_next_such_day`; `a_place_after_an_at_sign_runs_to_the_end_of_the_line`; `priority_words_bangs_and_tags`; `hours_become_minutes_and_the_title_survives`; `a_day_word_inside_a_longer_word_stays_in_the_title`; `dates_by_number`. `clients/app/test/date_phrases.test.ts` "reads no day in a possessive" for the note parser. Contract case `tasks/parse`. `clients/app/test/task_editor.test.tsx` "fills fields from the parsed title and saves the cleaned title with the placement"; "parses the title before saving when Enter comes inside the debounce"; "keeps a field the person set by hand when the title parses later". The editor tests use a stand-in server that reads only "!high", "#tag", "@ place" and "tomorrow"; no kept test covers "next week", "by 15" or the ISO date.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

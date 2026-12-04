@@ -515,6 +515,19 @@ describe("sync", () => {
     await store.flush();
     expect(server.state.requests.at(-1)).toMatchObject({ method: "DELETE", path: `/tasks/${pack.id}` });
   });
+
+  it("shows a reopened task with a time as planned before the server answers", async () => {
+    const tasks = [
+      { id: "t1", title: "Call", status: "done", position: 1, tags: [], scheduled_at: "2026-11-20T10:00:00.000Z" },
+      { id: "t2", title: "Read", status: "done", position: 2, tags: [] }
+    ];
+    const { store, server } = make({ tasks }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    server.state.down = true;
+    await store.reopenTask("t1");
+    await store.reopenTask("t2");
+    expect([store.tasks.get("t1").status, store.tasks.get("t2").status]).toEqual(["planned", "inbox"]);
+  });
 });
 
 describe("outbox", () => {
@@ -609,6 +622,36 @@ describe("outbox", () => {
     await again.refresh();
     expect(again.pending).toBe(0);
     expect(server.state.tasks.map((t) => t.title)).toEqual(["Buy milk", "Call mum"]);
+  });
+
+  it("shows an unsent list capture as one task per line, and a line deleted before sending is deleted once it is", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    server.state.down = true;
+    const made = await store.capture("Shopping\n- milk\n- eggs\n- bread");
+    expect(store.openTasks.map((t) => t.title)).toEqual(["Buy milk", "milk", "eggs", "bread"]);
+    await store.deleteTask(made[1].id);
+    await store.completeTask(made[2].id);
+    await store.saveNow();
+    const again = new Store(store.storage, { fetch: server.fetch });
+    again.restore();
+    await again.loadOutbox();
+    server.state.down = false;
+    await again.sync();
+    expect(again.pending).toBe(0);
+    expect(server.state.tasks.map((t) => [t.title, t.status])).toEqual([["Buy milk", "inbox"], ["milk", "inbox"], ["bread", "done"]]);
+    expect([...again.tasks.keys()].some((id) => id.startsWith("local-"))).toBe(false);
+    expect(again.serverId(made[2].id)).toBe(server.state.tasks[2].id);
+  });
+
+  it("removes every line of a refused list capture", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    server.state.refuse = true;
+    await store.capture("milk\neggs");
+    await store.flush();
+    expect(store.openTasks.map((t) => t.title)).toEqual(["Buy milk"]);
+    expect(store.pending).toBe(0);
   });
 
   it("says unsent changes are at risk when the outbox cannot be saved", async () => {

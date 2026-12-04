@@ -40,6 +40,20 @@ export function instant(day: string, hour: number, minute: number, tz?: string) 
   return new Date(guess - (seen - guess));
 }
 
+// A datetime-local value on the wall clock in `tz`, or blank.
+export function toInput(d: Date | null | undefined, tz?: string): string {
+  if (!d || Number.isNaN(d.getTime())) return "";
+  const w = wallClock(d, tz);
+  return `${w.year}-${two(w.month)}-${two(w.day)}T${two(w.hour)}:${two(w.minute)}`;
+}
+
+// The instant a datetime-local value means on the wall clock in `tz`.
+export function fromInput(value: string, tz?: string): Date {
+  const [day, time = ""] = value.split("T");
+  const [hour, minute] = time.split(":").map(Number);
+  return day && !Number.isNaN(hour) && !Number.isNaN(minute) ? instant(day, hour, minute, tz) : new Date(NaN);
+}
+
 // Whether two zones show different wall clocks at `d`. Zones that differ in
 // name only, such as Sydney and Melbourne, agree.
 export function clocksDiffer(d: Date, a: string, b: string) {

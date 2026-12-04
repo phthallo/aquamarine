@@ -322,6 +322,8 @@ export function datePhrases(text: string, today = isoDate(new Date()), order: Da
       const from = m.index;
       const to = from + m[0].length;
       if (found.some((f) => from < f.to && to > f.from)) continue;
+      // "tomorrow's plan": part of a longer word, as the server reads it.
+      if (/^['’]\p{L}/u.test(text.slice(to))) continue;
       const read = rule.read(m, today, order);
       if (read) found.push({ from, to, ...read });
     }

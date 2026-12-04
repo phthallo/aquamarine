@@ -52,7 +52,7 @@ For the current step the screen shows:
 - The step's icon (or the routine's) and name.
 - A button with the title of the step's linked note, if it has one; it opens the note.
 - The clock. While time is left it counts down from the step's predicted time ("4:12"). Past the prediction it shows a negative time and turns the over style, and the bar fills fully in the over colour. A step with no prediction counts up.
-- The pace line: "Done around <time> · <duration> left". It adds the time left in this step (never below zero) to the predicted times of every step still waiting, including optional ones.
+- The pace line: "Done around <time> · <duration> left". It adds the time left in this step (never below zero) to the predicted times of every step still waiting, except optional ones, as the server's predicted finish does.
 - The bar, filling as the step's predicted time is used.
 - The four buttons below.
 - The list of all steps. The current one is marked, finished ones show the time they took, waiting ones show their predicted time.
@@ -80,7 +80,7 @@ A step's predicted time is its estimate until the routine has two finished runs 
 | Run already in progress | Resumed at its current step, with its own clock, however the routine was opened. | No effect. |
 | Opened from a Start button | The run starts at once, without the Start view. | No effect. |
 | Opened any other way, no run in progress | The Start view; the run starts on "Start". | No effect. |
-| Optional step | In the run list like any step. The pace line counts it. | "Skip" ends it. |
+| Optional step | In the run list like any step. The pace line counts it only while it is the current step. | "Skip" ends it. |
 | Step with a linked note | Shows a note button. | No effect. |
 | Step over its prediction | Clock negative and styled over. | Pressing "Done" ends it. |
 | Routine deleted | The screen reads "This routine was deleted." | Same. |
@@ -142,7 +142,7 @@ A step's predicted time is its estimate until the routine has two finished runs 
 
 ## Open questions and verification
 
-- **Looks like a bug (low): the pace line counts optional steps** that the server's own estimate leaves out (the `remaining` sum in `clients/app/src/screens/routines.tsx` against `run_value` in `crates/aquamarine-server/src/routes/routines.rs`, which counts an optional step only when it is the current one), so the two disagree on the finish time.
-- Kept tests: `clients/app/test/routines.test.tsx` "lists the steps and waits for Start, shows the estimated finish, then walks the steps to the end"; "starts at once when a Start button opened it, and resumes a run in progress without starting another"; "offers Start for a routine that arrives after the screen opened". Contract cases `routines/runs`, `routines/runs-finish` and `routines/predictions`.
+- The line before Start ("About <duration> · Done around <time>") uses the routine's predicted total, which still includes optional steps, so it can be later than the pace line once the run starts.
+- Kept tests: `clients/app/test/routines.test.tsx` "lists the steps and waits for Start, shows the estimated finish, then walks the steps to the end"; "leaves optional steps not yet started out of the time left, as the server's finish does"; "starts at once when a Start button opened it, and resumes a run in progress without starting another"; "offers Start for a routine that arrives after the screen opened". Contract cases `routines/runs`, `routines/runs-finish` and `routines/predictions`.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

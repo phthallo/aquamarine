@@ -92,7 +92,7 @@ The new task reaches the device with the next sync ([records and sync](../founda
 
 **Other devices and members.** All see the new task within 30 seconds of the completion being accepted.
 
-**History and undo.** No undo from the check button: the "Task done" note has no "Undo" for a repeating task, because reopening would leave the new occurrence behind. The AI's undo of a completion removes the occurrence it made ([proposed actions](../ai/proposed-actions.md)).
+**History and undo.** No undo from the check button: the "Task done" note has no "Undo" for a repeating task. Reopening it does take back the occurrence completing made, unless that one was edited (see Edge cases). The AI's undo of a completion removes the occurrence it made ([proposed actions](../ai/proposed-actions.md)).
 
 **Containers.** The new task stays in the same project.
 
@@ -115,7 +115,7 @@ The new task reaches the device with the next sync ([records and sync](../founda
 - **Month ends.** A task repeating monthly from 31 January is due 28 February (29 in a leap year), then 31 March. It keeps the 31st.
 - **A weekly task due on a day it cannot be done** is not skipped; the date moves strictly by the rule.
 - **Completing twice.** Completing a task that is already done changes nothing and makes no second occurrence: the server locks the row and returns the task as it is ([complete, pause and reopen](complete-pause-and-reopen.md)).
-- **Reopening** the completed task leaves the new occurrence in place, so both are open.
+- **Reopening** the completed task deletes the occurrence its completion made, with that occurrence's subtasks, as long as nobody has changed it since: it is still open, neither it nor a subtask was edited, and no subtask was added. Otherwise both stay open. A tag change alone does not count as an edit. Occurrences made before this rule (no `spawned_from_id`) always stay. A reopen by the AI or MCP tool `tasks_reopen` leaves the occurrence, because undoing that reopen restores only the task's own fields.
 - **Past dates.** A long-overdue weekly task makes an occurrence that is still overdue.
 - **Subtasks** are copied, open again ([subtasks](subtasks.md)).
 - **Kanban.** The new task starts in "Backlog".

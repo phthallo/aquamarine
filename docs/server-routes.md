@@ -171,7 +171,7 @@ uncovered list: Rust answers its two 403 refusals, then 501.
 
 Cases: `projects/index`, `projects/index-is-per-workspace`,
 `projects/show-and-destroy`, `projects/create`, `projects/update`,
-`projects/archive-and-restore`, `projects/reorder`. Writes record changes and
+`projects/keyword-is-unique`, `projects/archive-and-restore`, `projects/reorder`. Writes record changes and
 enqueue `Integrations::PushJob` when a provider is connected. No webhook event.
 
 - [x] GET /api/v1/projects

@@ -778,6 +778,59 @@ pub(crate) async fn reopen_task(
     save(conn, changes, ws, before, task, None).await
 }
 
+/// `reopen_task` for a person's reopen, which also takes back the next
+/// occurrence. The AI's reopen leaves it: its undo restores the task's
+/// fields only, so the repeat would end with no occurrence.
+async fn reopen_by_hand(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    ws: &Ws,
+    before: &Stored,
+) -> Result<Stored, ApiError> {
+    let task = reopen_task(conn, changes, ws, before).await?;
+    if before.done() {
+        take_back_occurrence(conn, changes, before.id).await?;
+    }
+    Ok(task)
+}
+
+/// Deletes the occurrence completing `id` made, while nobody has touched it
+/// or its subtasks since and no subtask was added to it. Anything else
+/// keeps it, so reopening never loses work.
+async fn take_back_occurrence(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    id: Uuid,
+) -> Result<(), sqlx::Error> {
+    let untouched: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT t.id FROM tasks t WHERE t.spawned_from_id = $1 AND t.status <> 'done' \
+         AND t.updated_at = t.created_at AND NOT EXISTS ( \
+           SELECT 1 FROM tasks s WHERE s.parent_id = t.id \
+           AND (s.spawned_from_id IS NULL OR s.updated_at <> s.created_at))",
+    )
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await?;
+    for occurrence in untouched {
+        destroy_task(conn, changes, occurrence).await?;
+    }
+    Ok(())
+}
+
+/// Marks `copy` as made from `source` by a completion.
+async fn mark_spawned(
+    conn: &mut PgConnection,
+    copy: Uuid,
+    source: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE tasks SET spawned_from_id = $2 WHERE id = $1")
+        .bind(copy)
+        .bind(source)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
 async fn spawn_next_occurrence(
     conn: &mut PgConnection,
     changes: &mut Changes,
@@ -823,6 +876,7 @@ async fn spawn_next_occurrence(
         ..Fields::default()
     };
     let next_task = insert(conn, changes, ws, next_task, Some(names)).await?;
+    mark_spawned(conn, next_task.id, task.id).await?;
     // The subtasks come along, open again.
     let subtasks = rows(
         &sqlx::query(&format!(
@@ -847,7 +901,8 @@ async fn spawn_next_occurrence(
             ..Fields::default()
         };
         let names = sub_names.remove(&sub.id).unwrap_or_default();
-        insert(conn, changes, ws, copy, Some(names)).await?;
+        let copy = insert(conn, changes, ws, copy, Some(names)).await?;
+        mark_spawned(conn, copy.id, sub.id).await?;
     }
     Ok(())
 }
@@ -1203,7 +1258,7 @@ async fn act(
     let before = find(&mut tx, &ws, &id).await?;
     let task = match action {
         Action::Complete => complete_task(&mut tx, &mut changes, &ws, &before).await?,
-        Action::Reopen => reopen_task(&mut tx, &mut changes, &ws, &before).await?,
+        Action::Reopen => reopen_by_hand(&mut tx, &mut changes, &ws, &before).await?,
         Action::Pause | Action::Resume | Action::Unschedule => {
             let mut task = before.clone();
             match action {
@@ -1312,13 +1367,20 @@ async fn reorder(
             continue;
         }
         // A repeated id is moved again, to its later place, so read the
-        // task as the earlier pass left it.
-        let current = find(&mut tx, &ws, id).await?;
+        // task as the earlier pass left it. Reopening an earlier task may
+        // have deleted this one, its untouched next occurrence.
+        let current = match find(&mut tx, &ws, id).await {
+            Ok(task) => task,
+            Err(e) if e.status() == StatusCode::NOT_FOUND => continue,
+            Err(e) => return Err(e),
+        };
         let current = match column {
             Some(DONE_COLUMN) if !current.done() => {
                 complete_task(&mut tx, &mut changes, &ws, &current).await?
             }
-            Some(_) if current.done() => reopen_task(&mut tx, &mut changes, &ws, &current).await?,
+            Some(_) if current.done() => {
+                reopen_by_hand(&mut tx, &mut changes, &ws, &current).await?
+            }
             _ => current,
         };
         let mut task = current.clone();

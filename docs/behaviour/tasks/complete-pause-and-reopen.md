@@ -51,7 +51,7 @@ In the confirmation, the "Delete" button has the keyboard. The text reads "Delet
 - if the task repeats, a new task for the next date exists; it reaches this device with the next sync ([recurrence](recurrence.md));
 - any waiting integration is told.
 
-**Reopen.** The task is marked open on this device at once. When the server accepts it, a task with a scheduled time becomes planned and one without becomes unscheduled ([unscheduled tasks](inbox.md)). Its completed time is cleared. In Kanban a task from "Done" returns to "Doing". Until the answer arrives the task shows as unscheduled, so a scheduled task can briefly count as unscheduled.
+**Reopen.** The task is marked open on this device at once. When the server accepts it, a task with a scheduled time becomes planned and one without becomes unscheduled ([unscheduled tasks](inbox.md)). Its completed time is cleared. In Kanban a task from "Done" returns to "Doing". This device makes the same planned-or-unscheduled choice at once, before the answer arrives. Reopening a repeating task also deletes the occurrence its completion made, unless that occurrence was changed since ([recurrence](recurrence.md)).
 
 **Pause and resume.** The task gets or loses a paused time. Nothing else about it changes: it stays in the same lists, with the same dates. The task has no marker in task lists. The task editor's button changes between "Pause" and "Resume", and the Focus screen says "Paused" for it and offers "Resume". A done task has no "Pause" button; completing a paused task clears the pause. Starting a focus session on a paused task resumes it.
 
@@ -59,7 +59,7 @@ In the confirmation, the "Delete" button has the keyboard. The text reads "Delet
 
 If the server refuses any of these, the task goes back to the server's version and an error note shows for 6 seconds ([records and sync](../foundations/records-and-sync.md#finishing)). A delete refused because the task is already gone from the server just leaves it gone.
 
-Completing a task with its check button or with "Done" in the task editor shows the note "Task done" with an "Undo" button for 8 seconds. "Undo" reopens the task, the same as "Reopen". A repeating task gets no "Undo", because completing it makes the next occurrence and reopening would leave that one behind ([recurrence](recurrence.md)). Subtask check boxes and dragging a card to the Done column show no note. Pause, resume and delete have no undo; to undo a delete, make the task again.
+Completing a task with its check button or with "Done" in the task editor shows the note "Task done" with an "Undo" button for 8 seconds. "Undo" reopens the task, the same as "Reopen". A repeating task gets no "Undo" ([recurrence](recurrence.md)). Subtask check boxes and dragging a card to the Done column show no note. Pause, resume and delete have no undo; to undo a delete, make the task again.
 
 ## Modifiers
 
@@ -67,7 +67,7 @@ Completing a task with its check button or with "Done" in the task editor shows 
 |---|---|---|
 | Check button vs Space or X | Same effect. | Not applicable. |
 | Task has subtasks | Completing the task does not complete its subtasks ([subtasks](subtasks.md)). Deleting deletes them. | No effect. |
-| Task repeats | Completing also makes the next occurrence. Reopening does not remove it. | No effect. |
+| Task repeats | Completing also makes the next occurrence. Reopening deletes it while it is unchanged. | No effect. |
 | Task is paused | Completing clears the pause. | No effect. |
 | Task created offline, not yet sent | Complete, reopen and pause are queued behind its create. Delete forgets it. | Same. |
 | Offline | Same; changes wait in the outbox. | Same. |
@@ -132,9 +132,7 @@ After any of these the user is on the same screen with the task in the state the
 
 ## Open questions and verification
 
-- **Looks like a bug (low): reopening a repeating task leaves the occurrence made by completing it,** so the list then holds both. The AI's undo removes it; the check button does not.
-- **Looks like a bug (low): a reopened scheduled task is briefly counted as unscheduled** until the server answers.
 - **Product question:** should paused tasks be marked in task lists?
-- Kept tests: contract cases `tasks/complete-and-reopen`, `tasks/pause-and-resume`, `tasks/unschedule` and `tasks/reorder`. `clients/app/test/task_editor.test.tsx` "asks before deleting and resolves once the task is gone". No kept test covers pausing in the client, the reopen-to-"Doing" rule in Kanban or the delete of a task that was never sent.
+- Kept tests: contract cases `tasks/complete-and-reopen`, `tasks/pause-and-resume`, `tasks/unschedule` and `tasks/reorder`. `clients/app/test/task_editor.test.tsx` "asks before deleting and resolves once the task is gone". `clients/app/test/store.test.js` "shows a reopened task with a time as planned before the server answers". No kept test covers pausing in the client, the reopen-to-"Doing" rule in Kanban or the delete of a task that was never sent.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

@@ -43,6 +43,18 @@ describe("routine run", () => {
     screen.dispose!();
   });
 
+  it("leaves optional steps not yet started out of the time left, as the server's finish does", async () => {
+    const steps = [{ name: "Stretch", predicted_seconds: 60 }, { name: "Read", predicted_seconds: 600, optional: true }, { name: "Coffee", predicted_seconds: 120 }];
+    const server = fakeServer({ routines: [{ id: "r1", name: "Morning", steps, predicted_seconds: 780 }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const screen = routineRunScreen(store, { go: vi.fn(), replace: vi.fn() } as unknown as Nav, "r1", true);
+    document.body.append(screen.el);
+    await wait(10);
+    expect(screen.el.querySelector(".pace")!.textContent).toMatch(/ · 3 min left$/);
+    screen.dispose!();
+  });
+
   it("starts at once when a Start button opened it, and resumes a run in progress without starting another", async () => {
     const server = fakeServer({ routines });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
