@@ -6,7 +6,7 @@ Encryption is turned on per collection, from Settings, Encryption: the "Notes an
 
 ## The simple case
 
-On the desktop, with an approved account key, the user opens "Notes and calendar" and chooses "Encrypt end to end" on the pages row. After a confirm, the app sends any waiting edits, makes a collection key, re-encrypts every note and shows "End-to-end encrypted, key 1". Notes open as before. A second device that is not approved shows them as locked.
+On the desktop, with an approved account key, the user opens "Notes and calendar" and chooses "Encrypt end to end" on the Notes row. After a confirm, the app sends any waiting edits, makes a collection key, re-encrypts every note and shows "End-to-end encrypted, key 1". Notes open as before. A second device that is not approved shows them as locked.
 
 ## The interaction, event by event
 
@@ -50,7 +50,7 @@ Search over encrypted records runs on this device. Linked records, mentions, the
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Pages | Title and body sealed together. | No effect. |
+| Notes | Title and body sealed together. | No effect. |
 | Calendar events | Text fields sealed; Google events stay plain. | No effect. |
 | Extension collection | Own row under "Extension data encryption". Disabling and enabling the extension keeps it encrypted. | No effect. |
 | Web app | Cannot turn on or move a key. | No effect. |

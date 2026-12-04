@@ -100,7 +100,7 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Section.** A page that groups folders and notes at the top of the tree. It is never inside another page.
 
-**Page tree.** The nested list of sections, folders and notes, shown in the sidebar and on the Pages screen.
+**Page tree.** The nested list of sections, folders and notes, shown in the sidebar and on the Notes screen.
 
 **Title.** The name of a page, task, project or routine. A page title is at most 200 characters.
 
