@@ -38,7 +38,7 @@ Typing in the field makes it dirty. Pressing "Continue" or Enter with a valid-lo
 ### While extended
 
 - The app waits for the server's answer for up to 20 seconds. The user can edit the field meanwhile, but the check runs with the address as it was when "Continue" was pressed.
-- Enter in the field is not disabled while the check runs: it starts a second check with the field's current text. Whichever check saves last wins.
+- Enter in the field does nothing while the check runs, like the disabled button.
 
 ### Finishing
 
@@ -60,7 +60,7 @@ The saved address survives closing the app and [signing out](sign-out.md). A dif
 | Address starting with `http://` | Accepted only for this computer (`localhost`, `127.x`, `::1`) and the local network (`10.x`, `172.16.x` to `172.31.x`, `192.168.x`, `169.254.x`, IPv6 `fc00::/7` and `fe80::/10`, `.local` names). Any other host shows the https message. | No effect. |
 | Server with GitHub configured | Saved: GitHub offered, emailed code not offered. | No effect. |
 | Server without GitHub but with mail | Saved: emailed code offered. | No effect. |
-| Server with neither | Saved: nothing offered; sign-in shows the email step, and sending a code fails with "Emailed codes are not set up on this server." | No effect. |
+| Server with neither | Saved: nothing offered; sign-in says the server has no sign-in method set up, with "Try again" and "Change server". | No effect. |
 | Narrow window | Same screen. | No effect. |
 
 ## Cancel and interrupt
@@ -118,8 +118,7 @@ After any of these the user is left on this screen with the address they typed, 
 
 ## Open questions and verification
 
-- **Looks like a bug:** Enter in the field is not disabled during a check (`clients/app/src/screens/gate.tsx`, Setup), so a second check can run alongside the first.
-- Kept tests: `clients/app/test/store.test.js` "records the server and its sign-in methods"; "rejects a server that is not Aquamarine". `clients/app/test/app.test.tsx` "walks from the server address through an email code to the workspace". Contract cases: "auth/server" (`crates/aquamarine-contract/tests/cases/auth.rs`), and "site/web-app" (`crates/aquamarine-contract/tests/cases/site.rs`), which covers the page that starts the web app signed in and so skips this screen.
+- Kept tests: `clients/app/test/gate.test.tsx` "checks the server once when Enter is pressed again during the check". `clients/app/test/store.test.js` "records the server and its sign-in methods"; "rejects a server that is not Aquamarine". `clients/app/test/app.test.tsx` "walks from the server address through an email code to the workspace". Contract cases: "auth/server" (`crates/aquamarine-contract/tests/cases/auth.rs`), and "site/web-app" (`crates/aquamarine-contract/tests/cases/site.rs`), which covers the page that starts the web app signed in and so skips this screen.
 - `setServer` has a second message, "Use the server's https:// address; plain http works only on this computer or the local network.", shown when the sign-in screen re-reads the saved address and it no longer passes the check.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.
