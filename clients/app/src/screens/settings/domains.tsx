@@ -88,7 +88,8 @@ export function Domains(props: { store: Store }) {
             </div>
           </Row>
           <Show when={d.status !== "verified"}>
-            <Row label="Add these DNS records" block>
+            <Row label="Add these DNS records" block
+              hint={d.records.some((r) => r.type === "ALIAS") ? "A bare domain can't use a CNAME. Use your DNS provider's ALIAS, ANAME or flattened CNAME." : null}>
               <table class="dns-records">
                 <thead><tr><th>Type</th><th>Name</th><th>Value</th></tr></thead>
                 <tbody>

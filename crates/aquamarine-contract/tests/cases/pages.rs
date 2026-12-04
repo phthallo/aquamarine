@@ -548,7 +548,14 @@ fn domains(env: &Env) -> Outcome {
         json!({ "confirm": true }),
     )?;
     env.expect(&gone, "publishing_domains_destroy")?;
-    ws.get("/publishing_domains")?.same("", json!([]))
+    ws.get("/publishing_domains")?.same("", json!([]))?;
+    // A bare domain cannot hold a CNAME. The contract server sets no
+    // public address, so it gets the ALIAS row.
+    let bare = format!("aq-{}.org", &Uuid::new_v4().simple().to_string()[..10]);
+    let created = ws.post("/publishing_domains", json!({ "host": bare }))?;
+    created.same("/records/0/type", json!("ALIAS"))?;
+    created.same("/records/0/name", json!(bare))?;
+    created.same("/records/1/type", json!("TXT"))
 }
 
 /// Looks up a TXT record under example.org, which has none.

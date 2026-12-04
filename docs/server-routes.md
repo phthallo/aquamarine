@@ -33,7 +33,9 @@ extension record data) use `AQUAMARINE_ENCRYPTION_PRIMARY_KEY` and
 generates fresh values each run with `openssl rand -hex 32`. Browser cookies
 and the OAuth start tokens use `SECRET_KEY_BASE`, which production must also
 set. Outside production the server falls back to fixed development keys.
-`AQUAMARINE_ENV` defaults to `development`.
+`AQUAMARINE_ENV` defaults to `development`. `AQUAMARINE_PUBLIC_IPV4` and
+`AQUAMARINE_PUBLIC_IPV6` are optional: the server's public addresses, shown
+as `A` and `AAAA` records for a custom domain without a subdomain.
 
 Run the suite once the server answers `GET /up`:
 

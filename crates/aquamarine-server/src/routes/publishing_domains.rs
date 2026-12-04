@@ -6,6 +6,7 @@
 //! every 10 minutes for a day after the domain is added, then hourly up to
 //! a week, until it is verified. `POST .../check` looks the record up at
 //! once.
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::LazyLock;
 
 use axum::Router;
@@ -26,7 +27,7 @@ use super::pages::{json_response, live};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params, boolean};
 use crate::queue::{self, Failure, Job};
-use crate::{ApiError, AppState, dns, jobs, time};
+use crate::{ApiError, AppState, dns, jobs, site, time};
 
 pub struct PublishingDomainsController;
 
@@ -107,6 +108,13 @@ impl Domain {
             }));
         }
         let at = |at: Option<NaiveDateTime>| at.map(|at| time::json(at, zone));
+        let mut records = address_records(
+            &self.host,
+            &app_host(),
+            site::public_ipv4(),
+            site::public_ipv6(),
+        );
+        records.push(json!({ "type": "TXT", "name": self.record_name(), "value": self.token }));
         Ok(json!({
             "id": self.id.to_string(),
             "host": self.host,
@@ -115,10 +123,7 @@ impl Domain {
             "checked_at": at(self.checked_at),
             "verified_at": at(self.verified_at),
             "created_at": time::json(self.created_at, zone),
-            "records": [
-                { "type": "CNAME", "name": self.host, "value": app_host() },
-                { "type": "TXT", "name": self.record_name(), "value": self.token },
-            ],
+            "records": records,
             "publications": listed,
         }))
     }
@@ -127,6 +132,48 @@ impl Domain {
 /// `Aquamarine.host`.
 fn app_host() -> String {
     std::env::var("AQUAMARINE_HOST").unwrap_or_else(|_| "localhost".into())
+}
+
+/// Second-level names that registries sell domains under, as in
+/// `example.co.uk`. There is no public suffix list here, so a bare domain
+/// under a suffix not listed reads as a subdomain.
+const SECOND_LEVEL: &[&str] = &["ac", "co", "com", "edu", "gov", "net", "org"];
+
+/// Whether `host` is a registered domain itself, which DNS does not let
+/// hold a CNAME.
+fn bare(host: &str) -> bool {
+    let labels: Vec<&str> = host.split('.').collect();
+    match labels.as_slice() {
+        [_, _] => true,
+        [_, second, tld] => tld.len() == 2 && SECOND_LEVEL.contains(second),
+        _ => false,
+    }
+}
+
+/// The records that send `host` to this server. A bare domain gets `A` and
+/// `AAAA` records for the addresses the server is configured with, or,
+/// with none, an `ALIAS` row: the provider's ALIAS, ANAME or flattened
+/// CNAME.
+fn address_records(
+    host: &str,
+    app: &str,
+    v4: Option<Ipv4Addr>,
+    v6: Option<Ipv6Addr>,
+) -> Vec<Value> {
+    if !bare(host) {
+        return vec![json!({ "type": "CNAME", "name": host, "value": app })];
+    }
+    let mut out = Vec::new();
+    if let Some(ip) = v4 {
+        out.push(json!({ "type": "A", "name": host, "value": ip.to_string() }));
+    }
+    if let Some(ip) = v6 {
+        out.push(json!({ "type": "AAAA", "name": host, "value": ip.to_string() }));
+    }
+    if out.is_empty() {
+        out.push(json!({ "type": "ALIAS", "name": host, "value": app }));
+    }
+    out
 }
 
 fn valid_host(host: &str) -> bool {
@@ -454,4 +501,38 @@ async fn destroy(
     events.send(&state.pool);
     let moved: Vec<Value> = moved.iter().map(Publication::link).collect();
     Ok(json_response(StatusCode::OK, json!({ "moved": moved })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn types(records: &[Value]) -> Vec<&str> {
+        records
+            .iter()
+            .map(|r| r["type"].as_str().unwrap())
+            .collect()
+    }
+
+    /// A host, the server's IPv4 and IPv6 addresses, and the record types.
+    type Case<'a> = (&'a str, Option<Ipv4Addr>, Option<Ipv6Addr>, &'a [&'a str]);
+
+    #[test]
+    fn a_bare_domain_never_gets_a_cname() {
+        let v4: Ipv4Addr = "203.0.113.7".parse().unwrap();
+        let v6: Ipv6Addr = "2001:db8::7".parse().unwrap();
+        let cases: &[Case] = &[
+            ("notes.example.com", Some(v4), Some(v6), &["CNAME"]),
+            ("a.b.example.co.uk", Some(v4), None, &["CNAME"]),
+            ("example.com", Some(v4), Some(v6), &["A", "AAAA"]),
+            ("example.co.uk", None, Some(v6), &["AAAA"]),
+            ("example.com", None, None, &["ALIAS"]),
+        ];
+        for (host, a, aaaa, want) in cases {
+            let got = address_records(host, "app.example.net", *a, *aaaa);
+            assert_eq!(types(&got), *want, "{host}");
+        }
+        let got = address_records("example.com", "app.example.net", Some(v4), None);
+        assert_eq!(got[0]["value"], json!("203.0.113.7"));
+    }
 }

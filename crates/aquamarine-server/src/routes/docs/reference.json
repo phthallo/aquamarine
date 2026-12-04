@@ -634,7 +634,7 @@
           "scope": [
             "read:notes"
           ],
-          "description": "The workspace's custom domains, with their status and the DNS records to add."
+          "description": "The workspace's custom domains, with their status and the DNS records to add: a `CNAME` and a `TXT`. A bare domain gets `A` and `AAAA` records when the server sets its public addresses, otherwise an `ALIAS` row for the DNS provider's ALIAS, ANAME or flattened CNAME."
         },
         {
           "verbs": [

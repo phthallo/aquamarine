@@ -64,7 +64,7 @@ The hint under a waiting row shows what was found and when: "No TXT record found
 | Narrow window, web app, desktop app | Same. | No effect. |
 | Host with capitals or a trailing dot | Stored in lowercase without the dot. | No effect. |
 | Subdomain host | Uses the `CNAME` row shown. | No effect. |
-| Bare domain (no subdomain) | A `CNAME` cannot be used. The server's guide says to use an `A` record at the server's address; the app still shows the `CNAME` row. | No effect. |
+| Bare domain (no subdomain) | A `CNAME` cannot be used. When the server sets `AQUAMARINE_PUBLIC_IPV4` or `AQUAMARINE_PUBLIC_IPV6`, the table shows an `A` or `AAAA` row (or both) with that address in place of the `CNAME`. With neither set it shows an `ALIAS` row with the app's host and the hint "A bare domain can't use a CNAME. Use your DNS provider's ALIAS, ANAME or flattened CNAME." A host of two labels (`example.com`), or three whose middle one is `ac`, `co`, `com`, `edu`, `gov`, `net` or `org` under a two-letter ending (`example.co.uk`), counts as bare; other bare domains under a two-part ending get the `CNAME` row. Only the `TXT` record is checked, so an `A` record verifies like a `CNAME`. | No effect. |
 | Encrypted workspace | No effect on domains. Publishing a sealed note on a domain works as in [publishing](publishing.md). | No effect. |
 | Member (not owner) | Same as owner. Not confirmed whether any role limit exists. | No effect. |
 | Published notes on the domain | The row shows how many. | Removing moves them. |
@@ -127,9 +127,7 @@ After any of these the list matches the server, except where it was not read aga
 
 ## Open questions and verification
 
-- **Looks like a bug: bare domains.** The table always shows a `CNAME` row, which does not work for a bare domain; the guide says to use an `A` record (`crates/aquamarine-server/src/routes/publishing_domains.rs`, `crates/aquamarine-server/src/routes/docs.rs`).
-- **Not confirmed.** What visitors of a removed domain's old links see (the host no longer serves pages); whether the app shows the `A` record instruction anywhere; what a visitor sees at an unverified host; any role limit.
-- **Product call.** Whether to show an `A` record for bare domains, and with what address: the server knows its host name, not the public address in front of it.
-- Kept tests, `crates/aquamarine-contract/tests/cases/pages.rs`: `pages/publishing-domains`, `pages/publishing-domain-check`, `pages/publishing-domain-refused` and `pages/publishing-domain-moves`. `clients/app/test/domains.test.tsx` "shows a domain the server verified in the background without Check now". No kept test covers the "Check now" button or the confirmation text.
+- **Not confirmed.** What visitors of a removed domain's old links see (the host no longer serves pages); what a visitor sees at an unverified host; any role limit.
+- Kept tests: `crates/aquamarine-server/src/routes/publishing_domains.rs` `a_bare_domain_never_gets_a_cname`. `crates/aquamarine-contract/tests/cases/pages.rs`: `pages/publishing-domains` (also the `ALIAS` row for a bare domain), `pages/publishing-domain-check`, `pages/publishing-domain-refused` and `pages/publishing-domain-moves`. `clients/app/test/domains.test.tsx` "shows a domain the server verified in the background without Check now". No kept test covers the "Check now" button or the confirmation text.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.
