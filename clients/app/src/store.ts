@@ -417,7 +417,7 @@ export class Store extends EventTarget {
   // methods it offers. Throws ApiError when it is not reachable.
   async setServer(url: string) {
     const clean = url.trim().replace(/\/+$/, "");
-    if (!secureAddress(clean)) throw new ApiError(0, "Use the server's https:// address; plain http works only for localhost.");
+    if (!secureAddress(clean)) throw new ApiError(0, "Use the server's https:// address; plain http works only on this computer or the local network.");
     const info = await new Api({ server: clean, fetch: this.fetchFn }).serverInfo();
     if (info?.name !== "Aquamarine") throw new ApiError(0, "That address is not an Aquamarine server.");
     const methods = info.sign_in || {};
