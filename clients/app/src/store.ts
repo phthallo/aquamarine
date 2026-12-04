@@ -86,8 +86,10 @@ type Entry = { sealed?: SavedSeal; tried?: boolean } & (
   | { kind: "task.reorder"; ids: string[] }
   | { kind: "capture"; id: string; uid: string; text: string; from?: JournalSource }
   | { kind: "page.create"; id: string; uid: string; title: string; body: string; parent_id?: string | null; page_kind?: PageKind }
-  // `base_body`: the body the edit started from, for a body edit.
-  | { kind: "page.update"; id: string; attrs: Partial<Page>; base_body?: string }
+  // `base_body`: the body the edit started from, for a body edit, and
+  // `base_updated_at` the server's updated_at for it, when known.
+  // `copy_uid`: the id of the conflict copy being made.
+  | { kind: "page.update"; id: string; attrs: Partial<Page>; base_body?: string; base_updated_at?: string; copy_uid?: string }
   | { kind: "page.archive"; id: string; confirm_takedown?: boolean }
   | { kind: "page.restore" | "page.favorite"; id: string }
   | { kind: "project.create"; id: string; uid: string; attrs: Partial<Project> }
@@ -1190,27 +1192,25 @@ export class Store extends EventTarget {
       case "page.create": {
         const page = await api.createPage(entry.title, entry.body, entry.parent_id, entry.page_kind, entry.uid);
         this.adopt(entry.id, page.id);
-        this.rebase(page.id, entry.body);
+        this.rebase(page.id, page.updated_at, entry.body);
         this.accept(this.pages, page);
         break;
       }
       case "page.update": {
-        // A body changed elsewhere since this edit began is kept as a
-        // copy; this device's version goes on the page. The edit is then
-        // based on that body, so a retry after a failed send makes no
-        // second copy.
-        if (entry.attrs.body != null && entry.base_body != null) {
-          const current = await api.page(entry.id);
-          if (current.body != null && current.body !== entry.base_body && current.body !== entry.attrs.body) {
-            const copy = await api.createPage(`${current.title}${CONFLICT_COPY}`, current.body);
-            this.pages.set(copy.id, copy);
-            entry.base_body = current.body;
-            this.snapshot();
-            this.changed();
+        const body = entry.attrs.body != null && entry.base_body != null;
+        // An edit whose base the server's clock never stamped reads it first.
+        if (body && entry.base_updated_at == null) await this.settleConflict(api, entry, await api.page(entry.id));
+        let page: Page | null = null;
+        for (let attempt = 0; !page; attempt++) {
+          try {
+            page = await api.updatePage(entry.id, entry.attrs, this.pages.get(entry.id)?.tags ?? [], body ? entry.base_updated_at : undefined);
+          } catch (e) {
+            // The page changed since base_updated_at; the answer has it as it is now.
+            if (!(e instanceof ApiError && e.status === 409 && e.data?.page) || attempt >= 2) throw e;
+            await this.settleConflict(api, entry, (await api.sealing?.open(e.data.page)) ?? e.data.page);
           }
         }
-        const page = await api.updatePage(entry.id, entry.attrs, this.pages.get(entry.id)?.tags ?? []);
-        if (entry.attrs.body != null) this.rebase(page.id, entry.attrs.body);
+        this.rebase(page.id, page.updated_at, entry.attrs.body);
         this.accept(this.pages, page);
         break;
       }
@@ -1218,6 +1218,7 @@ export class Store extends EventTarget {
       case "page.restore":
       case "page.favorite": {
         const page = await (entry.kind === "page.archive" ? api.archivePage(entry.id, entry.confirm_takedown) : entry.kind === "page.restore" ? api.restorePage(entry.id) : api.favoritePage(entry.id));
+        this.rebase(page.id, page.updated_at);
         this.accept(this.pages, page);
         break;
       }
@@ -1313,12 +1314,32 @@ export class Store extends EventTarget {
     }
   }
 
-  // Edits queued behind a page write were made on top of the body it
-  // sent, so that body is their base now, not a conflict.
-  private rebase(id: string, body: string) {
+  // Edits queued behind a page write were made on top of what it sent, so
+  // that body and the server's updated_at for it are their base now.
+  private rebase(id: string, updatedAt: string | undefined, body?: string) {
     for (const entry of this.outbox.slice(1)) {
-      if (entry.kind === "page.update" && entry.id === id && entry.base_body != null) entry.base_body = body;
+      if (entry.kind !== "page.update" || entry.id !== id || entry.base_body == null) continue;
+      if (body != null) entry.base_body = body;
+      entry.base_updated_at = updatedAt;
     }
+  }
+
+  // `current`: the page as the server has it now. A body changed elsewhere
+  // since the edit began is kept as a copy, and this device's version goes
+  // on the page. The edit is then based on the server's copy, so a retry
+  // after a failed send makes no second copy.
+  private async settleConflict(api: Api, entry: Extract<Entry, { kind: "page.update" }>, current: Page) {
+    if (current.body != null && current.body !== entry.base_body && current.body !== entry.attrs.body) {
+      entry.copy_uid ??= crypto.randomUUID();
+      this.snapshot();
+      const copy = await api.createPage(`${current.title}${CONFLICT_COPY}`, current.body, undefined, "page", entry.copy_uid);
+      this.pages.set(copy.id, copy);
+      delete entry.copy_uid;
+    }
+    if (current.body != null) entry.base_body = current.body;
+    entry.base_updated_at = current.updated_at;
+    this.snapshot();
+    this.changed();
   }
 
   // A local record got its server id: the maps and the waiting entries
@@ -1508,7 +1529,13 @@ export class Store extends EventTarget {
     const page = { ...(known || { id, title: "", tags: [], links: [] }), ...attrs, id, updated_at: new Date().toISOString() } as Page;
     this.pages.set(id, page);
     const baseBody = attrs.body != null ? base ?? known?.body : undefined;
-    this.enqueue({ kind: "page.update", id, attrs, ...(baseBody != null ? { base_body: baseBody } : {}) });
+    // The record's updated_at is the server's while no write to it waits;
+    // behind one, the write's answer sets it (`rebase`). An editor's own
+    // older base has no stamp here, so the send reads the server's.
+    const waiting = [...this.outbox].reverse().find((e) => e.kind.startsWith("page.") && "id" in e && e.id === id);
+    const stamp = base != null && base !== known?.body ? undefined
+      : waiting ? (waiting.kind === "page.update" ? waiting.base_updated_at : undefined) : known?.updated_at;
+    this.enqueue({ kind: "page.update", id, attrs, ...(baseBody != null ? { base_body: baseBody, ...(stamp ? { base_updated_at: stamp } : {}) } : {}) });
     return page;
   }
 

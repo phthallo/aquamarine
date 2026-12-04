@@ -357,9 +357,11 @@ export function fakeServer(options = {}) {
     }
     if (pageMatch && method === "PATCH") {
       const page = state.pages.find((p) => p.id === pageMatch[1]);
+      const { base_updated_at: base, ...attrs } = body;
+      if (base && base !== page.updated_at) return json({ error: "This page changed since base_updated_at.", page: page.ciphertext ? { ...page, body: null } : page }, 409);
       // An encrypted body replaces the plain one, as Sealed does.
-      if (body.ciphertext) delete page.body;
-      Object.assign(page, body);
+      if (attrs.ciphertext) delete page.body;
+      Object.assign(page, attrs, { updated_at: stamp() });
       return json(page.ciphertext ? { ...page, body: null } : page);
     }
     if (path === "/routines" && method === "GET") return json(state.routines);

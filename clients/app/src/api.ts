@@ -262,12 +262,15 @@ export class Api {
     return this.post<Page>("/pages", { ...(await this.sealing.page(sealedId, attrs, {})), id: sealedId });
   }
   // `tags`: the page's tags before this write, kept beside those parsed from an encrypted body.
-  async updatePage(id: string, attrs: Partial<Page>, tags: string[] = []) {
-    if (!this.sealing || !("title" in attrs || "body" in attrs) || !(await this.sealing.encrypts("pages"))) return this.patch<Page>(`/pages/${id}`, attrs);
+  // `baseUpdatedAt`: the updated_at the edit started from; the server
+  // answers 409 with the current page when the page has changed since.
+  async updatePage(id: string, attrs: Partial<Page>, tags: string[] = [], baseUpdatedAt?: string) {
+    const base = baseUpdatedAt ? { base_updated_at: baseUpdatedAt } : {};
+    if (!this.sealing || !("title" in attrs || "body" in attrs) || !(await this.sealing.encrypts("pages"))) return this.patch<Page>(`/pages/${id}`, { ...attrs, ...base });
     // An encrypted title and body are sent together, so the one this write
     // leaves out comes from the server's copy, not from a stale local one.
     const current = "title" in attrs && "body" in attrs ? {} : await this.page(id);
-    return this.patch<Page>(`/pages/${id}`, await this.sealing.page(id, attrs, current, tags));
+    return this.patch<Page>(`/pages/${id}`, { ...(await this.sealing.page(id, attrs, current, tags)), ...base });
   }
   suggestionDecisions(pageId: string) { return this.get<SuggestionDecision[]>(`/pages/${pageId}/suggestion_decisions`); }
   // The device picks the id, which a sealed decision's ciphertext is bound to.

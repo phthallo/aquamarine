@@ -740,6 +740,25 @@ describe("outbox", () => {
     expect(store.pageList.map((p) => p.title).sort()).toEqual(["Home", "Home (conflict copy)"]);
   });
 
+  it("keeps a note saved on another device just before this device's edit reaches the server", async () => {
+    const server = fakeServer();
+    let theirs = true;
+    const fetch = (url, init = {}) => {
+      if (theirs && init.method === "PATCH" && new URL(url).pathname.endsWith("/pages/p1")) {
+        theirs = false;
+        Object.assign(server.state.pages.find((p) => p.id === "p1"), { body: "theirs", updated_at: "2026-11-03T12:00:00Z" });
+      }
+      return server.fetch(url, init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    await store.loadPage("p1");
+    await store.updatePage("p1", { body: "mine" });
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(server.state.pages.map((p) => [p.title, p.body])).toEqual([["Home", "mine"], ["Home (conflict copy)", "theirs"]]);
+  });
+
   it("makes no conflict copy for edits that only this device made while offline", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
