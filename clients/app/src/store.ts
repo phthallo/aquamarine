@@ -1267,7 +1267,12 @@ export class Store extends EventTarget {
         this.projects.delete(entry.id);
         this.routines.delete(entry.id);
         this.focusSessions.delete(entry.id);
-        if (entry.kind === "capture") for (const more of entry.more ?? []) this.tasks.delete(more);
+        if (entry.kind === "capture") {
+          for (const more of entry.more ?? []) {
+            this.placeOnToday(more, null);
+            this.tasks.delete(more);
+          }
+        }
       } else if (entry.kind === "task.reorder") {
         this.replaceRecords(this.tasks, await api.tasks());
       } else if (entry.kind.startsWith("task.") && "id" in entry) {
