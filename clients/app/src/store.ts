@@ -78,7 +78,8 @@ const HOLD_WAIT = 3000;
 // the server's id once its create flushes. `sealed`: the entry's text, as
 // restored from the snapshot and not yet opened on this device. `uid`: the
 // id a create sends on every attempt, so a retry makes no duplicate.
-type Entry = { sealed?: SavedSeal } & (
+// `tried`: sent at least once, so the server may have it.
+type Entry = { sealed?: SavedSeal; tried?: boolean } & (
   | { kind: "task.create"; id: string; uid: string; attrs: Partial<Task> }
   | { kind: "task.update"; id: string; attrs: Partial<Task> }
   | { kind: "task.complete" | "task.reopen" | "task.delete" | "task.pause" | "task.resume" | "task.unschedule"; id: string }
@@ -109,6 +110,7 @@ type Entry = { sealed?: SavedSeal } & (
   | { kind: "prefs"; prefs: Record<string, unknown> });
 
 export const isLocal = (id: unknown): id is string => typeof id === "string" && id.startsWith("local-");
+const isCreate = (e: Entry): e is Extract<Entry, { uid: string }> => "uid" in e;
 const localId = () => `local-${crypto.randomUUID()}`;
 // Page#rendered_body on the server.
 const renderTemplate = (body: string, title: string, date = isoDate(new Date())) => body.replaceAll("{{date}}", date).replaceAll("{{title}}", title);
@@ -866,14 +868,21 @@ export class Store extends EventTarget {
 
   deleteEvent(id: string) {
     this.placeOnToday(id, null);
-    // An event the server never saw is just forgotten.
-    if (isLocal(id)) {
-      this.outbox = this.outbox.filter((e) => !("id" in e && e.id === id));
-      this.snapshot();
-      this.changed();
-      return;
-    }
-    this.enqueue({ kind: "event.delete", id });
+    this.enqueueDelete({ kind: "event.delete", id });
+  }
+
+  // Queues a delete. A record made on this device whose create was never
+  // sent is just forgotten; once sent, the server may have it, so the
+  // create stays and the delete follows it, moved to the server's id by
+  // `adopt`.
+  private enqueueDelete(entry: Entry & { kind: "task.delete" | "project.delete" | "routine.delete" | "event.delete"; id: string }) {
+    const id = entry.id;
+    if (!isLocal(id)) return this.enqueue(entry);
+    const create = this.outbox.find((e) => isCreate(e) && e.id === id);
+    this.outbox = this.outbox.filter((e) => (e === create && create.tried) || !("id" in e && e.id === id));
+    if (create?.tried) return this.enqueue(entry);
+    this.snapshot();
+    this.changed();
   }
 
   // Events of the days this device last fetched, each once.
@@ -970,6 +979,10 @@ export class Store extends EventTarget {
       if (entry.sealed) await this.openSaved();
       if (this.stale(generation)) return;
       if (entry.sealed) return;
+      if (isCreate(entry) && !entry.tried) {
+        entry.tried = true;
+        this.snapshot();
+      }
       try {
         await this.send(entry, generation);
         if (this.stale(generation)) return;
@@ -1283,7 +1296,8 @@ export class Store extends EventTarget {
         const event = await api.createEvent(entry.attrs, entry.uid);
         const local = entry.id;
         this.adopt(local, event.id);
-        this.settleEvent([local, event.id], event);
+        const deleted = this.outbox.slice(1).some((e) => e.kind === "event.delete" && e.id === event.id);
+        this.settleEvent([local, event.id], deleted ? null : event);
         break;
       }
       case "event.update":
@@ -1383,14 +1397,7 @@ export class Store extends EventTarget {
   async deleteTask(id: string) {
     this.tasks.delete(id);
     this.dropSubtask(id);
-    // A record the server never saw is just forgotten.
-    if (isLocal(id)) {
-      this.outbox = this.outbox.filter((e) => !("id" in e && e.id === id));
-      this.snapshot();
-      this.changed();
-      return;
-    }
-    this.enqueue({ kind: "task.delete", id });
+    this.enqueueDelete({ kind: "task.delete", id });
   }
 
   async pauseTask(id: string) {
@@ -1521,8 +1528,7 @@ export class Store extends EventTarget {
   // Drops a page nobody wrote in. One the server has not been sent yet is
   // forgotten; otherwise it is archived.
   discardPage(id: string) {
-    const sending = this._flushing ? this.outbox[0] : null;
-    const unsent = isLocal(id) && this.outbox.some((e) => e !== sending && e.kind === "page.create" && e.id === id);
+    const unsent = isLocal(id) && this.outbox.some((e) => e.kind === "page.create" && e.id === id && !e.tried);
     if (!unsent) return this.archivePage(id);
     this.pages.delete(id);
     this.outbox = this.outbox.filter((e) => !("id" in e && e.id === id));
@@ -1790,13 +1796,7 @@ export class Store extends EventTarget {
   async deleteProject(id: string) {
     this.projects.delete(id);
     for (const task of this.tasks.values()) if (task.project_id === id) this.tasks.set(task.id, { ...task, project_id: null });
-    if (isLocal(id)) {
-      this.outbox = this.outbox.filter((e) => !("id" in e && e.id === id));
-      this.snapshot();
-      this.changed();
-      return;
-    }
-    this.enqueue({ kind: "project.delete", id });
+    this.enqueueDelete({ kind: "project.delete", id });
   }
 
   // Puts the active projects in the order of `ids`.
@@ -1843,13 +1843,7 @@ export class Store extends EventTarget {
   // Its runs go with it.
   async deleteRoutine(id: string) {
     this.routines.delete(id);
-    if (isLocal(id)) {
-      this.outbox = this.outbox.filter((e) => !("id" in e && e.id === id));
-      this.snapshot();
-      this.changed();
-      return;
-    }
-    this.enqueue({ kind: "routine.delete", id });
+    this.enqueueDelete({ kind: "routine.delete", id });
   }
 
   private patchRoutine(id: string, attrs: Partial<Routine>): Routine {

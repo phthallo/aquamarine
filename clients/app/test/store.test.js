@@ -412,6 +412,29 @@ describe("outbox", () => {
     expect(again.openTasks.map((t) => t.title)).toEqual(["Pack bags"]);
   });
 
+  it("deletes a task and an event on the server when they are deleted while their create is out", async () => {
+    const server = fakeServer();
+    let release;
+    const held = new Promise((r) => { release = r; });
+    const fetch = async (url, init = {}) => {
+      if (init.method === "POST" && /\/(tasks|calendar_events)$/.test(new URL(url).pathname)) await held;
+      return server.fetch(url, init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const task = await store.createTask({ title: "Pack" });
+    const event = store.createEvent({ title: "Lunch", starts_at: "2026-11-03T12:00:00", ends_at: "2026-11-03T13:00:00" });
+    await store.deleteTask(task.id);
+    store.deleteEvent(event);
+    release();
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(server.state.tasks.map((t) => t.title)).toEqual(["Buy milk"]);
+    expect(server.state.events).toEqual([]);
+    expect([...store.tasks.values()].map((t) => t.title)).toEqual(["Buy milk"]);
+    expect(store.today.events).toEqual([]);
+  });
+
   it("sends a create that timed out after the server saved it with the same id, making no duplicate", async () => {
     const server = fakeServer();
     let dropAnswer = true;
