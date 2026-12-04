@@ -18,6 +18,7 @@ pub const CASES: &[Case] = &[
     case("sealed/ai-event-accepted-in-the-app", ai_event),
     case("sealed/key-token-create", key_token_create),
     case("sealed/key-token-opens-and-seals", key_token_ring),
+    case("sealed/key-token-opens-notes-through-mcp", key_token_mcp),
 ];
 
 const CORE: &str = "aquamarine";
@@ -528,6 +529,163 @@ fn key_token_create(env: &Env) -> Outcome {
         Body::None,
     )?
     .status(403)
+}
+
+/// `tools/call` on `/mcp` with `token`, answering the tool's text.
+fn mcp_tool(ws: &Workspace, token: &str, name: &str, arguments: Value) -> Result<String, String> {
+    let params = json!({ "name": name, "arguments": arguments });
+    mcp_text(ws, token, "tools/call", params, "/result/content/0/text")
+}
+
+/// The text at `pointer` in the answer to one `/mcp` request.
+fn mcp_text(
+    ws: &Workspace,
+    token: &str,
+    method: &str,
+    params: Value,
+    pointer: &str,
+) -> Result<String, String> {
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+    let bearer = format!("Bearer {token}");
+    let account = ws.account();
+    let headers = [
+        ("Content-Type", "application/json"),
+        ("Accept", "application/json, text/event-stream"),
+        ("Authorization", bearer.as_str()),
+        ("X-Aquamarine-Account", account.as_str()),
+    ];
+    let resp = ws
+        .env
+        .call_out("POST", "/mcp", &headers, Some(body.to_string().as_bytes()))?;
+    resp.status(200)?;
+    Ok(resp.at(pointer).as_str().unwrap_or_default().to_string())
+}
+
+/// The MCP notes and events tools open sealed rows for a token that holds
+/// their keys and seal what it writes, as the REST controllers do; a token
+/// without the keys reads no sealed text.
+fn key_token_mcp(env: &Env) -> Outcome {
+    let Sealed {
+        ws,
+        kim,
+        pages: pages_key,
+        events: events_key,
+    } = sealed_workspace(env)?;
+    let diary = Uuid::new_v4().to_string();
+    let ciphertext = seal(
+        &pages_key,
+        &ws,
+        "pages",
+        &diary,
+        json!({ "title": "Diary", "body": "Dear diary" }),
+    )?;
+    ws.post(
+        "/pages",
+        json!({ "id": diary, "ciphertext": ciphertext, "key_version": 1 }),
+    )?
+    .status(201)?;
+    let dinner = Uuid::new_v4().to_string();
+    let ciphertext = seal(
+        &events_key,
+        &ws,
+        "calendar_events",
+        &dinner,
+        json!({ "title": "Dinner", "location": "Home", "meeting_url": "", "record_refs": "" }),
+    )?;
+    let tomorrow = chrono::Utc::now().date_naive() + chrono::Days::new(1);
+    ws.post(
+        "/calendar_events",
+        json!({ "id": dinner, "ciphertext": ciphertext, "key_version": 1,
+                "starts_at": format!("{tomorrow}T18:00:00Z"), "ends_at": format!("{tomorrow}T19:00:00Z") }),
+    )?
+    .status(201)?;
+
+    let plain = ws.scoped(&["read:notes", "write:notes", "read:calendar"])?;
+    let read = mcp_tool(&ws, &plain, "notes_get", json!({ "id": diary }))?;
+    if read.contains("Diary") {
+        return Err(format!(
+            "a token without the key read the sealed note: {read}"
+        ));
+    }
+    let listed = mcp_tool(&ws, &plain, "events_list", json!({}))?;
+    if listed.contains("Dinner") {
+        return Err(format!(
+            "a token without the key read the sealed event: {listed}"
+        ));
+    }
+
+    let token = new_token(
+        &ws,
+        &kim,
+        &["read:notes", "write:notes", "read:calendar"],
+        &[
+            (CORE, "pages", pages_key.as_slice()),
+            (CORE, "calendar_events", events_key.as_slice()),
+        ],
+    );
+    let made = token.send(&ws)?;
+    made.status(201)?;
+    let header = token.header(&made)?;
+    let read = mcp_tool(&ws, &header, "notes_get", json!({ "id": diary }))?;
+    if !read.contains("Dear diary") || read.contains("ciphertext") {
+        return Err(format!("notes_get did not open the sealed note: {read}"));
+    }
+    let resource = json!({ "uri": format!("aquamarine://notes/{diary}") });
+    let read = mcp_text(
+        &ws,
+        &header,
+        "resources/read",
+        resource.clone(),
+        "/result/contents/0/text",
+    )?;
+    if !read.contains("Dear diary") {
+        return Err(format!(
+            "resources/read did not open the sealed note: {read}"
+        ));
+    }
+    let read = mcp_text(
+        &ws,
+        &plain,
+        "resources/read",
+        resource,
+        "/result/contents/0/text",
+    )?;
+    if read.contains("Dear diary") {
+        return Err(format!(
+            "a token without the key read the sealed resource: {read}"
+        ));
+    }
+    let listed = mcp_tool(&ws, &header, "notes_list", json!({}))?;
+    if !listed.contains("Diary") {
+        return Err(format!(
+            "notes_list did not open the sealed title: {listed}"
+        ));
+    }
+    let listed = mcp_tool(&ws, &header, "events_list", json!({}))?;
+    if !listed.contains("Dinner") {
+        return Err(format!(
+            "events_list did not open the sealed event: {listed}"
+        ));
+    }
+    let appended = mcp_tool(
+        &ws,
+        &header,
+        "notes_append",
+        json!({ "id": diary, "text": "Day two" }),
+    )?;
+    if !appended.contains("Day two") {
+        return Err(format!("notes_append failed: {appended}"));
+    }
+    let stored = ws.get(&format!("/pages/{diary}"))?;
+    stored.same("/body", Value::Null)?;
+    expect_open(
+        &pages_key,
+        &ws,
+        (CORE, "pages"),
+        &stored.body,
+        "body",
+        json!("Dear diary\n\nDay two\n"),
+    )
 }
 
 /// The token opens what devices sealed and seals what it writes, so a

@@ -120,7 +120,10 @@ pub async fn me(
 }
 
 /// `PATCH /me`: every preference the web settings edit. Hash preferences
-/// pass through whole and the cast trims them.
+/// pass through whole and the cast trims them, except `extensions`: each
+/// device changes it one id at a time through `extension_approvals`
+/// (`{ id: approval }` sets one, `{ id: null }` removes it), so two devices
+/// changing different extensions at once both keep their change.
 pub async fn update_me(
     ctx: Ctx<MeController>,
     State(state): State<AppState>,
@@ -132,6 +135,9 @@ pub async fn update_me(
     let before = onboarding::load(&mut tx, account, ctx.user.id).await?;
     let mut after = before.clone();
     for (key, shape) in preferences::shapes() {
+        if key == "extensions" {
+            continue;
+        }
         let Some(value) = raw.get(key) else { continue };
         let permitted = match shape {
             Shape::Scalar => onboarding::scalar(value),
@@ -143,6 +149,24 @@ pub async fn update_me(
         if permitted {
             preferences::write(&mut after.preferences, key, value.clone());
         }
+    }
+    if let Some(Value::Object(approvals)) = params.get("extension_approvals") {
+        let mut map = match preferences::get(&after.preferences, "extensions") {
+            Value::Object(map) => map,
+            _ => serde_json::Map::new(),
+        };
+        for (id, approval) in approvals {
+            match approval {
+                Value::Object(_) => {
+                    map.insert(id.clone(), approval.clone());
+                }
+                Value::Null => {
+                    map.remove(id);
+                }
+                _ => {}
+            }
+        }
+        preferences::write(&mut after.preferences, "extensions", Value::Object(map));
     }
     let mut changes = Changes::new(account);
     onboarding::save(&mut tx, &mut changes, account, &before, &after, true).await?;

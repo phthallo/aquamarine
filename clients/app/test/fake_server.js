@@ -113,7 +113,16 @@ export function fakeServer(options = {}) {
     }
     if (path === "/me" && method === "GET") return json({ ...me, cursor: state.cursor });
     if (path === "/me" && method === "PATCH") {
-      Object.assign(me.account.preferences, body.preferences);
+      const { extensions: _whole, ...prefs } = body.preferences || {};
+      Object.assign(me.account.preferences, prefs);
+      if (body.extension_approvals) {
+        const hash = { ...(me.account.preferences.extensions || {}) };
+        for (const [id, approval] of Object.entries(body.extension_approvals)) {
+          if (approval) hash[id] = approval;
+          else delete hash[id];
+        }
+        me.account.preferences.extensions = hash;
+      }
       return json({ ...me, cursor: state.cursor });
     }
     if (path === "/settings/import" && method === "POST") return json({ created: 0, updated: 0, skipped: 0 });

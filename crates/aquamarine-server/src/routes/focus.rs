@@ -334,7 +334,9 @@ async fn create(
 }
 
 /// `PATCH` and `PUT /focus_sessions/:id`: extend or shorten the session by
-/// `delta` minutes, and turn auto-extend on or off.
+/// `delta` minutes, and turn auto-extend on or off. With `if_planned_minutes`
+/// the delta applies only while the session still plans that many minutes,
+/// so two devices auto-extending the same session add the time once.
 async fn update(
     ctx: FocusCtx,
     State(state): State<AppState>,
@@ -343,9 +345,24 @@ async fn update(
 ) -> Result<Json<FocusSession>, ApiError> {
     let ws = Ws::new(&ctx.account, ctx.zone);
     let mut tx = state.pool.begin().await?;
+    if let Ok(uuid) = Uuid::parse_str(&id) {
+        sqlx::query("SELECT 1 FROM focus_sessions WHERE account_id = $1 AND id = $2 FOR UPDATE")
+            .bind(ws.account_id)
+            .bind(uuid)
+            .execute(&mut *tx)
+            .await?;
+    }
     let mut focus = find(&mut tx, &ws, &id).await?;
     let mut changes = Changes::new(ws.account_id);
-    if params.present("delta") {
+    let expected = if params.present("if_planned_minutes") {
+        Some(to_i(
+            params.get("if_planned_minutes"),
+            "If planned minutes",
+        )?)
+    } else {
+        None
+    };
+    if params.present("delta") && expected.is_none_or(|minutes| minutes == focus.planned_minutes) {
         // `FocusSession#stretch!`: the task's started block keeps the
         // session's end.
         let delta = to_i(params.get("delta"), "Delta")?;

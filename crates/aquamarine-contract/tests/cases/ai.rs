@@ -2222,8 +2222,9 @@ fn capture_links_entry(env: &Env) -> Outcome {
     result
 }
 
-/// A capture run made after the notes are encrypted keeps its prompt only
-/// while it runs.
+/// A capture run made after the notes are encrypted keeps its prompt, and
+/// the transcript holding it, only while it runs. A reply in the
+/// conversation then starts without the earlier text and still finishes.
 fn capture_sealed_prompt(env: &Env) -> Outcome {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -2246,7 +2247,26 @@ fn capture_sealed_prompt(env: &Env) -> Outcome {
         let done = finished(&ws, &run)?;
         done.same("/status", json!("done"))?;
         done.same("/reply", json!("OK"))?;
-        done.same("/prompt", json!(""))
+        done.same("/prompt", json!(""))?;
+        let id = Uuid::parse_str(&run).map_err(|e| e.to_string())?;
+        let transcript: String = env.scalar(
+            sqlx::query_scalar("SELECT transcript::text FROM ai_runs WHERE id = $1").bind(id),
+        )?;
+        if transcript.contains("Met Lee") {
+            return Err(format!("the transcript kept the prompt: {transcript}"));
+        }
+        let reply = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "And dinner with Sam", "conversation_id": run, "context": { "capture": true } }),
+        )?;
+        let reply = aquamarine_contract::id_of(&reply.body)?;
+        finished(&ws, &reply)?.same("/status", json!("done"))?;
+        let sent = requests.lock().map_err(|e| e.to_string())?;
+        let last = sent.last().ok_or("the reply reached no model")?;
+        if last.body.contains("Met Lee") || !last.body.contains("And dinner with Sam") {
+            return Err(format!("the reply's request: {}", last.body));
+        }
+        Ok(())
     })();
     stop.store(true, Ordering::Relaxed);
     let _ = listener.join();

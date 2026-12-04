@@ -10,6 +10,7 @@ pub const CASES: &[Case] = &[
     case("focus/show-and-index", focus_show_index),
     case("focus/one-running-and-clamped", focus_running),
     case("focus/block-under-way", focus_block),
+    case("focus/auto-extend-applies-once", focus_extend_once),
     case("focus/offline-times", focus_offline),
     case("focus/notifications", notifications),
     case("focus/notifications-per-member", notifications_per_member),
@@ -193,6 +194,33 @@ fn focus_block(env: &Env) -> Outcome {
         ));
     }
     Ok(())
+}
+
+/// Two devices auto-extending the same end: the second request finds the
+/// session already extended and changes neither it nor the task's block.
+fn focus_extend_once(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let started = (chrono::Utc::now() - chrono::TimeDelta::minutes(20))
+        .format("%Y-%m-%dT%H:%M:00Z")
+        .to_string();
+    let task = ws.create(
+        "/tasks",
+        json!({ "title": "Draft", "scheduled_at": started, "duration_minutes": 60 }),
+    )?;
+    let created = ws.post("/focus_sessions", json!({ "task_id": task }))?;
+    let id = aquamarine_contract::id_of(&created.body)?;
+    let planned = created
+        .at("/planned_minutes")
+        .as_i64()
+        .ok_or("no planned minutes")?;
+    let path = format!("/focus_sessions/{id}");
+    let extend = json!({ "delta": 15, "if_planned_minutes": planned });
+    ws.patch(&path, extend.clone())?
+        .same("/planned_minutes", json!(planned + 15))?;
+    ws.patch(&path, extend)?
+        .same("/planned_minutes", json!(planned + 15))?;
+    ws.get(&format!("/tasks/{task}"))?
+        .same("/duration_minutes", json!(75))
 }
 
 fn focus_offline(env: &Env) -> Outcome {

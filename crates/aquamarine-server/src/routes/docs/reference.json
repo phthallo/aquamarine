@@ -223,7 +223,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Writes any of the preferences under `preferences`: look, layout and click ones for the signed-in member only, the rest for the workspace. Answers the same shape as `GET /me`."
+          "description": "Writes any of the preferences under `preferences`: look, layout and click ones for the signed-in member only, the rest for the workspace. The `extensions` preference is changed one extension at a time through `extension_approvals`: `{ \"<id>\": { \"scopes\": [...], \"source\": \"...\" } }` sets that extension's approval and `{ \"<id>\": null }` removes it. `extensions` is null until it is first written. Answers the same shape as `GET /me`."
         }
       ]
     },
@@ -971,7 +971,7 @@
           "scope": [
             "write:focus"
           ],
-          "description": "Extends or shortens the session by `delta` minutes."
+          "description": "Extends or shortens the session by `delta` minutes. With `if_planned_minutes`, the change applies only while the session still plans that many minutes; otherwise the session is answered unchanged, so two devices auto-extending the same session add the time once."
         }
       ]
     },

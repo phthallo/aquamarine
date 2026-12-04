@@ -984,6 +984,18 @@ async fn redact_ai_history(
     .bind(time::now())
     .execute(&mut *tx)
     .await?;
+    // The prompts and quotes cleared above are in the transcripts too. After
+    // the statement above, so an answer that read notes still says so.
+    if install.core() && collection == PAGES.table {
+        sqlx::query(
+            "UPDATE ai_runs SET transcript = '[]'::jsonb, question = CASE \
+             WHEN jsonb_typeof(question) = 'object' THEN question - 'results' - 'call_id' \
+             ELSE question END WHERE account_id = $1 AND status <> 'running'",
+        )
+        .bind(account)
+        .execute(&mut *tx)
+        .await?;
+    }
     Ok(())
 }
 
