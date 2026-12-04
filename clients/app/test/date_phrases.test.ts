@@ -80,6 +80,19 @@ describe("date phrases", () => {
     expect(read("Pay 2026-02-30, late at 24:30, 13pm, Fridays-ish sundaymorning")).toEqual([]);
   });
 
+  it.each(["Review tomorrow's plan", "Review tomorrow’s plan", "Fix today's build", "Prep Friday's standup", "Read next week's agenda", "Ask about tmrw's list"])("reads no day in a possessive: %s", (line) => {
+    expect(read(line)).toEqual([]);
+  });
+
+  it.each([
+    ["Call mum tomorrow.", "tomorrow"],
+    ["Call mum (tomorrow)", "tomorrow"],
+    ["'call mum tomorrow'", "tomorrow"],
+    ["tomorrow, call mum", "tomorrow"]
+  ])("still reads a day before punctuation: %s", (line, text) => {
+    expect(read(line)).toEqual([{ text, date: "2026-11-04", time: null }]);
+  });
+
   it("keeps a day and a time apart when other words sit between them", () => {
     expect(read("Friday we meet, 3pm")).toEqual([
       { text: "Friday", date: "2026-11-06", time: null },
