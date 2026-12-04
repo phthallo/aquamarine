@@ -1,8 +1,5 @@
-// Every workspace preference with the control that edits it. The desktop
-// app and the extension build their settings forms from this list so that
-// no preference is editable on the web only. clients/extension/
-// preference_fields.js is a copy of this file, because an extension cannot
-// load files outside its own folder; a Rails test keeps the two identical.
+// Every workspace preference with the control that edits it. The app builds
+// its settings forms from this list.
 
 const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
   .map((day) => [day, day[0].toUpperCase() + day.slice(1, 3)]);

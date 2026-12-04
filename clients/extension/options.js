@@ -1,5 +1,3 @@
-import { PREFERENCE_GROUPS, timezoneOptions } from "./preference_fields.js";
-
 const $ = (id) => document.getElementById(id);
 let poll;
 let pollInterval = 6000;
@@ -172,14 +170,7 @@ async function showConnected(selected) {
       await ext.runtime.sendMessage({ type: "reschedule" });
       await showConnected(select.value);
     };
-    if (scoped) {
-      const link = el("a", "Change preferences in Aquamarine");
-      link.href = `${server}/${me.account.id}/app/settings`;
-      link.target = "_blank";
-      $("prefs").replaceChildren(link);
-    } else {
-      renderPreferences(me.account.preferences);
-    }
+    $("settings").href = `${server}/${me.account.id}/app/settings`;
     $("connected").hidden = false;
   } catch (e) {
     const { server } = await AquamarineApi.settings();
@@ -193,128 +184,6 @@ async function disconnect() {
   await AquamarineApi.save({ token: "", account: "", me: null, scoped: false });
   $("token").value = "";
   await showSignIn(cleanServer());
-}
-
-// The workspace preferences, one control each, saved as they change.
-function renderPreferences(preferences) {
-  const prefs = { ...preferences };
-  $("prefs").replaceChildren(...PREFERENCE_GROUPS.map((group) => {
-    const section = el("section");
-    section.append(el("h2", group.name), ...group.fields.map((field) => prefRow(field, prefs)));
-    return section;
-  }));
-
-  async function set(key, value) {
-    try {
-      const me = await AquamarineApi.updatePreferences({ [key]: value });
-      Object.assign(prefs, me.account.preferences);
-      await AquamarineApi.save({ me });
-      AquamarineApi.applyPreferences(document.documentElement, me.account.preferences);
-      setStatus("");
-    } catch (e) {
-      setStatus(describe(e), "error");
-    }
-  }
-
-  function prefRow(field, prefs) {
-    const current = prefs[field.key];
-    const label = el("div");
-    label.append(el("label", field.label));
-    if (field.hint) label.append(el("div", field.hint, "hint"));
-    const row = el("div", null, field.type === "css" ? "pref block" : "pref");
-    row.append(label, prefControl(field, current, set));
-    return row;
-  }
-}
-
-function prefControl(field, current, set) {
-  const input = (type, attrs, read) => {
-    const node = el("input");
-    node.type = type;
-    Object.assign(node, attrs);
-    node.addEventListener("change", () => set(field.key, read(node)));
-    return node;
-  };
-  switch (field.type) {
-    case "segment": {
-      const wrap = el("span", null, "segment");
-      for (const [value, label] of field.options) {
-        const button = el("button", label);
-        button.type = "button";
-        button.setAttribute("aria-pressed", String(current === value));
-        button.addEventListener("click", () => set(field.key, value));
-        wrap.append(button);
-      }
-      return wrap;
-    }
-    case "accent": {
-      const wrap = el("span", null, "swatches");
-      for (const [name, color] of field.options) {
-        const button = el("button", null, "swatch");
-        button.type = "button";
-        button.style.background = color;
-        button.title = name;
-        button.setAttribute("aria-label", name);
-        button.setAttribute("aria-pressed", String(current === name));
-        button.addEventListener("click", () => set(field.key, name));
-        wrap.append(button);
-      }
-      return wrap;
-    }
-    case "select":
-    case "timezone": {
-      const node = el("select");
-      for (const [value, label] of field.type === "timezone" ? timezoneOptions(current) : field.options) {
-        const option = el("option", label);
-        option.value = value;
-        option.selected = value === current;
-        node.append(option);
-      }
-      node.addEventListener("change", () => set(field.key, node.value));
-      return node;
-    }
-    case "checks": {
-      const chosen = Array.isArray(current) ? current : [];
-      const wrap = el("span", null, "checks");
-      for (const [value, label] of field.options) {
-        const box = el("input");
-        box.type = "checkbox";
-        box.checked = chosen.includes(value);
-        box.addEventListener("change", () => {
-          const next = box.checked ? [...chosen, value] : chosen.filter((v) => v !== value);
-          chosen.splice(0, chosen.length, ...next);
-          set(field.key, [...next]);
-        });
-        const item = el("label");
-        item.append(box, label);
-        wrap.append(item);
-      }
-      return wrap;
-    }
-    case "time": return input("time", { value: current || "" }, (n) => n.value);
-    case "number": {
-      const wrap = el("span", null, "unit");
-      wrap.append(input("number", { min: field.min, max: field.max, value: current ?? "" }, (n) => Number(n.value)), field.unit);
-      return wrap;
-    }
-    case "check": return input("checkbox", { checked: current === true }, (n) => n.checked);
-    case "css": {
-      const node = el("textarea");
-      node.rows = 4;
-      node.spellcheck = false;
-      node.value = current || "";
-      node.addEventListener("change", () => set(field.key, node.value));
-      return node;
-    }
-    default: return input("text", { value: current || "" }, (n) => n.value);
-  }
-}
-
-function el(tag, text, className) {
-  const node = document.createElement(tag);
-  if (text != null) node.textContent = text;
-  if (className) node.className = className;
-  return node;
 }
 
 function describe(e) {

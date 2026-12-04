@@ -2,7 +2,7 @@
 
 ## Summary
 
-The browser extension has to be connected to an Aquamarine server before it can capture anything. The connection is made on the extension's options page: the user enters the server address, allows the browser to reach it, and signs in with GitHub or pastes a device token. Once connected, the same page shows the workspace's preferences and lets the user change them. It also holds "Sign out".
+The browser extension has to be connected to an Aquamarine server before it can capture anything. The connection is made on the extension's options page: the user enters the server address, allows the browser to reach it, and signs in with GitHub or pastes a device token. Once connected, the same page holds "Open settings", which opens the workspace's settings in the web app, and "Sign out". Preferences are not edited in the extension.
 
 The extension signs in on its own; it does not borrow the app's session ([sign-in](../start/sign-in.md)). Email codes are not offered in the extension. What the extension does after connecting is described in [capture from the browser](capture-from-the-browser.md).
 
@@ -10,7 +10,7 @@ The options page opens inside the browser's extension settings, not in a tab of 
 
 ## The simple case
 
-The user installs the extension, clicks its toolbar button and presses "Set up". The options page opens. They type `https://notes.example.org` in "Server" and press Enter or move away. The browser asks for permission to reach that address, and they allow it. The page shows "Sign in with GitHub". They press it; the page shows an 8-character code and the button "Copy code and open GitHub". They press that, confirm the code on GitHub, and return. The page now reads "Signed in as <name>" and shows the preferences. The toolbar badge shows the inbox count.
+The user installs the extension, clicks its toolbar button and presses "Set up". The options page opens. They type `https://notes.example.org` in "Server" and press Enter or move away. The browser asks for permission to reach that address, and they allow it. The page shows "Sign in with GitHub". They press it; the page shows an 8-character code and the button "Copy code and open GitHub". They press that, confirm the code on GitHub, and return. The page now reads "Signed in as <name>". The toolbar badge shows the inbox count.
 
 ## The interaction, event by event
 
@@ -35,7 +35,7 @@ The user reaches the page from the popup's "Set up" button, or from the browser'
 - **Server**, an address field. Change it and leave the field (or press Enter) to save.
 - **Sign in with GitHub**, shown after a server is saved, unless the server does not offer GitHub.
 - **Use a device token instead**, a collapsed section with a "Device token" field (hidden characters), the hint "Make one in Aquamarine under Settings > Devices." and a "Connect" button.
-- After connecting: **Workspace** (only when the person has two or more), **Sign out**, and the preference groups.
+- After connecting: **Workspace** (only when the person has two or more), **Open settings** and **Sign out**.
 
 Nothing is stored until the user acts. The server address is kept in the browser's extension storage on this device only.
 
@@ -69,7 +69,7 @@ If that first question fails before the permission is granted, the page cannot t
 
 **Device token.** The user pastes a token made in the app under Settings, Devices, and presses "Connect". The extension uses it as it is; the token is checked by the profile request. A wrong token shows "Token rejected. Check Settings > Devices". The token field is cleared after a successful connection.
 
-**Preferences.** When connected, the page shows the workspace's preferences in the same groups and fields as the app's settings ([preferences](../settings/preferences.md)): Appearance, Preferences, Workday, Notifications and Ask. Each change is saved at once, one setting per request; a failed save shows the server's message. These are workspace settings, not extension settings: changing them here changes them for every member and device. The page itself and the popup use the theme, accent, font and density chosen.
+**Settings.** "Open settings" opens the workspace's settings in the web app in a new tab ([preferences](../settings/preferences.md)). The page itself and the popup use the workspace's theme, accent, font and density, read when the page opens.
 
 **Signing out.** "Sign out" tells the server to end this device's session (an error from the server is ignored), then clears the token, the workspace, the stored profile and the change cursor from this device. The page returns to the sign-in choices; the server address stays. The next captures show "Not connected".
 
@@ -97,23 +97,23 @@ If that first question fails before the permission is granted, the page cannot t
 | Server unreachable | The server step shows "Can't reach the server" or the probe error. | The wait ends with an error and the GitHub button returns. |
 | Signed out | Already signed out. | Cannot happen while signing in. After connecting, "Sign out" ends it. |
 | Key unavailable | Cannot happen. The extension holds no encryption key. | Cannot happen. |
-| Changed elsewhere | Preferences shown here are read when the page opens; a change made in the app shows after reopening. | The page does not refresh. A save sends one setting only, so it does not overwrite other settings. |
-| Deleted elsewhere | If the token was revoked in the app, the profile request fails with "Token rejected. Check Settings > Devices". | The next save fails the same way. |
+| Changed elsewhere | The theme, accent, font and density are read when the page opens; a change made in the app shows after reopening. | The page does not refresh. |
+| Deleted elsewhere | If the token was revoked in the app, the profile request fails with "Token rejected. Check Settings > Devices". | The next request fails the same way. |
 | Input changes | Not applicable. | Not applicable. |
 
 A rejected token (401) does not sign the extension out by itself. The stored token stays until the user signs out or signs in again.
 
 ## Interactions with other systems
 
-**Permissions.** The browser asks for access to the server's address once; this is the only permission the extension requests at run time. A device token made in the app is full access. A scoped token must include `read:workspace` for the profile and `write:settings` to save preferences ([API tokens](../external/api-tokens.md)). Any member can use the extension and change the workspace's preferences from it.
+**Permissions.** The browser asks for access to the server's address once; this is the only permission the extension requests at run time. A device token made in the app is full access. A scoped token must include `read:workspace` for the profile ([API tokens](../external/api-tokens.md)). Any member can use the extension.
 
 **Encryption.** The extension holds no encryption key. Signing in with it never unlocks encrypted content, and it never shows encrypted content.
 
 **Offline and sync.** None. The server address, token, workspace and profile are kept on this device in the browser's storage. Sign-in needs the server to be reachable. See [records and sync](../foundations/records-and-sync.md) for what the app does instead.
 
-**Other devices and members.** The sign-in creates a device session shown in the app under Settings, Devices, where it can be revoked. Preference changes reach the app's windows within 30 seconds.
+**Other devices and members.** The sign-in creates a device session shown in the app under Settings, Devices, where it can be revoked.
 
-**History and undo.** No undo. A preference is changed back by choosing the old value.
+**History and undo.** Not applicable.
 
 **Containers.** Not applicable.
 
@@ -125,11 +125,11 @@ A rejected token (401) does not sign the extension out by itself. The stored tok
 
 **Extensions.** The extension's own storage is separate from an app extension's ([manage extensions](../extensions/manage-extensions.md)).
 
-**AI and MCP.** The Ask group's "AI enabled" and model fields can be changed here, as in the app.
+**AI and MCP.** Not involved.
 
-**Notifications and webhooks.** None sent by sign-in. Changing preferences fires no webhook that this document knows of. Not confirmed.
+**Notifications and webhooks.** None sent by sign-in.
 
-**Preferences.** The fields shown are the shared preference fields; the extension keeps its own copy of the list, and a kept test checks it matches the app's. "Sync integrations every" here is also how often the toolbar badge refreshes (at least 1 minute for the badge, 5 for the setting).
+**Preferences.** The workspace's "Sync integrations every" is also how often the toolbar badge refreshes (at least 1 minute for the badge, 5 for the setting).
 
 ## Edge cases
 
@@ -145,7 +145,6 @@ A rejected token (401) does not sign the extension out by itself. The stored tok
 - **Product call: the app's token form makes full-access tokens only.** The extension is told to use "a device token", with no way to limit it from the app. See [API tokens](../external/api-tokens.md).
 - **Not confirmed:** whether the address is cleaned up on save, the behaviour when the address is changed while connected, and whether the browser keeps the optional access after the extension updates.
 - **Not confirmed:** whether a 401 should send the user back to sign-in; today the popup tells them to check Settings, Devices and nothing more.
-- **Looks like a bug (low): the daily report label.** The setting here reads "Email tomorrow's plan at the end of the workday", but the daily email sends what was done today. See [email](../external/email.md).
-- Kept tests: `test/clients/preference_fields_test.rb` "the extension carries the same preference fields as the shared module" is owned here. The other two tests in that file, "every preference has a field in the clients" and "the field options match the model's lists", belong to [preferences](../settings/preferences.md). No kept test covers the sign-in, the permission request or the sign-out; the extension has no suite of its own. The server's sign-in endpoints are covered by `test/integration/sign_in_flow_test.rb`, owned by [sign-in](../start/sign-in.md).
+- No kept test covers the sign-in, the permission request or the sign-out; the extension has no suite of its own. The server's sign-in endpoints are covered by `test/integration/sign_in_flow_test.rb`, owned by [sign-in](../start/sign-in.md).
 
 Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
