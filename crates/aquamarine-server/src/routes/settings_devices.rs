@@ -172,6 +172,22 @@ fn inherit(
     }
 }
 
+/// When a token made by `parent` ends. A plain device token made by an
+/// unrestricted session, as Settings → Devices does, keeps no end; every
+/// other child, such as an extension's token, ends no later than its parent.
+fn child_ends_at(
+    parent_unrestricted: bool,
+    parent_ends_at: Option<NaiveDateTime>,
+    kind: &str,
+    extension_id: Option<&str>,
+) -> Option<NaiveDateTime> {
+    if parent_unrestricted && kind == "device" && extension_id.is_none() {
+        None
+    } else {
+        parent_ends_at
+    }
+}
+
 fn earlier(a: Option<NaiveDateTime>, b: Option<NaiveDateTime>) -> Option<NaiveDateTime> {
     match (a, b) {
         (Some(a), Some(b)) => Some(a.min(b)),
@@ -239,7 +255,12 @@ async fn create(
         requested_kind,
         requested_extension,
     )?;
-    let expires_at = session.expires_at();
+    let expires_at = child_ends_at(
+        session.unrestricted(),
+        session.ends_at(),
+        kind,
+        extension_id.as_deref(),
+    );
     let account = match scopes {
         None => session.account_id(),
         Some(_) => Some(ctx.account.id),
@@ -453,7 +474,7 @@ async fn create_key_token(
     .bind(&secret_digest)
     .bind(&public_key)
     .bind(&encrypted_private_key)
-    .bind(earlier(expires_at, ctx.session.expires_at()))
+    .bind(earlier(expires_at, ctx.session.ends_at()))
     .bind(&certificate)
     .bind(signer_id)
     .bind(now)
@@ -574,7 +595,7 @@ mod tests {
     }
 
     #[test]
-    fn a_child_token_ends_no_later_than_its_parent() {
+    fn a_child_token_ends_with_its_parent_unless_made_in_settings() {
         let at = |day| {
             chrono::NaiveDate::from_ymd_opt(2026, 12, day)
                 .unwrap()
@@ -584,5 +605,20 @@ mod tests {
         assert_eq!(earlier(Some(at(20)), Some(at(10))), Some(at(10)));
         assert_eq!(earlier(Some(at(20)), None), Some(at(20)));
         assert_eq!(earlier(None, Some(at(10))), Some(at(10)));
+        let ext = Some("com.example.ext");
+        let parent = Some(at(10));
+        let cases = [
+            (false, "device", None, parent),
+            (true, "extension", ext, parent),
+            (true, "device", ext, parent),
+            (true, "device", None, None),
+        ];
+        for (unrestricted, kind, extension, want) in cases {
+            assert_eq!(
+                child_ends_at(unrestricted, parent, kind, extension),
+                want,
+                "{unrestricted} {kind} {extension:?}"
+            );
+        }
     }
 }

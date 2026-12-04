@@ -297,6 +297,7 @@ async fn create(
         .get("code")
         .filter(|v| params::present(v))
         .ok_or_else(|| refused(EXPIRED_CODE))?;
+    let requested = requested(&params)?;
     let mut tx = state.pool.begin().await?;
     let identity = redeem_magic_link(
         &mut tx,
@@ -307,7 +308,7 @@ async fn create(
     .await?
     .identity()
     .map_err(refused)?;
-    let response = issue_device_token(&mut tx, identity, &params, &visitor).await?;
+    let response = issue_device_token(&mut tx, identity, &params, requested, &visitor).await?;
     tx.commit().await?;
     Ok(response)
 }
@@ -318,23 +319,45 @@ async fn issue_device_token(
     conn: &mut PgConnection,
     identity: Uuid,
     params: &Params,
+    requested: Requested,
     visitor: &Visitor,
 ) -> Result<Response, ApiError> {
     let name = device_name(params).unwrap_or_else(|| "Device".into());
-    let limits = match requested_scopes(params)? {
-        Some(scopes) => Some(Limits {
-            account: bound_account(conn, identity, params).await?,
-            scopes,
-        }),
-        None => None,
+    let limits = if requested.scopes.is_some() || requested.account.is_some() {
+        Some(Limits {
+            account: bound_account(conn, identity, requested.account).await?,
+            scopes: requested.scopes,
+        })
+    } else {
+        None
     };
     device_token(conn, identity, &name, limits.as_ref(), visitor).await
 }
 
-/// What a device token asked for with `scopes` may do: those scopes, in one
-/// workspace.
+/// The `scopes` and `account_id` a sign-in asked for, checked before its
+/// code is spent.
+struct Requested {
+    scopes: Option<Vec<String>>,
+    account: Option<Uuid>,
+}
+
+fn requested(params: &Params) -> Result<Requested, ApiError> {
+    let account = match params.get("account_id").filter(|v| params::present(v)) {
+        Some(value) => {
+            Some(Uuid::parse_str(&params::to_s(value)).map_err(|_| ApiError::not_found())?)
+        }
+        None => None,
+    };
+    Ok(Requested {
+        scopes: requested_scopes(params)?,
+        account,
+    })
+}
+
+/// What a device token asked for with `scopes` or `account_id` may do:
+/// those scopes (every scope without them), in one workspace.
 struct Limits {
-    scopes: Vec<String>,
+    scopes: Option<Vec<String>>,
     account: Uuid,
 }
 
@@ -362,14 +385,8 @@ fn requested_scopes(params: &Params) -> Result<Option<Vec<String>>, ApiError> {
 async fn bound_account(
     conn: &mut PgConnection,
     identity: Uuid,
-    params: &Params,
+    requested: Option<Uuid>,
 ) -> Result<Uuid, ApiError> {
-    let requested = match params.get("account_id").filter(|v| params::present(v)) {
-        Some(value) => {
-            Some(Uuid::parse_str(&params::to_s(value)).map_err(|_| ApiError::not_found())?)
-        }
-        None => None,
-    };
     let account: Option<Uuid> = sqlx::query_scalar(
         "SELECT a.id FROM accounts a JOIN memberships m ON m.account_id = a.id \
          JOIN users u ON u.id = m.user_id \
@@ -409,7 +426,7 @@ async fn device_token(
     .bind(name)
     .bind(&visitor.user_agent)
     .bind(visitor.ip.map(|ip| ip.to_string()))
-    .bind(limits.map(|l| &l.scopes))
+    .bind(limits.and_then(|l| l.scopes.as_ref()))
     .bind(limits.map(|l| l.account))
     .bind(now)
     .execute(&mut *conn)
@@ -617,6 +634,7 @@ async fn github_token(
     }
     let params = params?;
     let device_code = params::to_s(params.require("device_code")?);
+    let requested = requested(&params)?;
     let unauthorized = |e: String| ApiError::new(StatusCode::UNAUTHORIZED, e);
     let token = match github::device_token(device_code)
         .await
@@ -631,7 +649,7 @@ async fn github_token(
     let identity = identity_for(&mut tx, &account)
         .await?
         .map_err(unauthorized)?;
-    let response = issue_device_token(&mut tx, identity, &params, &visitor).await?;
+    let response = issue_device_token(&mut tx, identity, &params, requested, &visitor).await?;
     tx.commit().await?;
     Ok(response)
 }
