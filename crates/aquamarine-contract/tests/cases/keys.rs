@@ -316,6 +316,7 @@ fn lifecycle(env: &Env) -> Outcome {
     }
     show.same("/members/0/signatures/0/subject_id", json!(lee.key.id))?;
 
+    // The rotation sets a new recovery key, so it needs a recovery check.
     let mut next = new_key(ws.identity_id, 2);
     next.key.rotation_signature = Some(crypto::sign(&kim.signing, &messages::rotation(&next.key)));
     let mut body = json!({
@@ -325,6 +326,19 @@ fn lifecycle(env: &Env) -> Outcome {
         "revoke_session_ids": [phone.id.to_string()],
         "signatures": [verification(&next, &lee.key)],
     });
+    call(
+        env,
+        &ws,
+        &desktop.token,
+        "PUT",
+        "/identity_key/rotate",
+        body.clone(),
+    )?
+    .refused(
+        422,
+        "Recovery check is required when the recovery key changes",
+    )?;
+    body["key"]["recovery_check"] = json!(blob()?);
     call(
         env,
         &ws,

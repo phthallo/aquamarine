@@ -30,7 +30,8 @@ fn self_signed(key: &IdentityKey) -> bool {
 // The keys from `start` (which must be trusted already) to the newest key
 // each rotation signature leads to, in version order. Stops at a version
 // that is missing, not self-signed, or not signed by the version before;
-// a new root (a reset) is never followed.
+// a new root (a reset) is never followed. A rotation may set a new recovery
+// key: the rotation signature covers `recovery_public_key`.
 pub fn chain<'a>(keys: &'a [IdentityKey], start: &IdentityKey) -> Vec<&'a IdentityKey> {
     let mut sorted: Vec<&IdentityKey> = keys.iter().filter(|k| k.identity_id == start.identity_id).collect();
     sorted.sort_by_key(|k| k.version);
@@ -44,7 +45,7 @@ pub fn chain<'a>(keys: &'a [IdentityKey], start: &IdentityKey) -> Vec<&'a Identi
     for next in sorted.iter().filter(|k| k.version > start.version) {
         let previous = out.last().expect("chain starts with one key");
         let Some(signature) = next.rotation_signature.as_deref() else { break };
-        if next.version != previous.version + 1 || next.recovery_check.is_some() || !self_signed(next) {
+        if next.version != previous.version + 1 || !self_signed(next) {
             break;
         }
         if !crypto::verify(&previous.signing_public_key, signature, &messages::rotation(next)) {

@@ -119,7 +119,8 @@ export interface KeyBackend {
   create(replace: boolean): Promise<CreateBody>;
   commit(key: IdentityKey): Promise<void>;
   approve(deviceId: string, full: boolean): Promise<IdentityGrant>;
-  rotate(revoke: string[]): Promise<RotateBody>;
+  // `newRecoveryCode`: the new version gets a new recovery code, shown once natively.
+  rotate(revoke: string[], newRecoveryCode: boolean): Promise<RotateBody>;
   verifyMember(identityId: string): Promise<{ subject_id: string; signature: string }>;
   safetyNumber(identityId: string): Promise<string>;
   // Asks for the recovery code in a window of its own.
@@ -156,7 +157,7 @@ export function desktopBackend(): KeyBackend {
     create: (replace) => invoke("keys_create", { replace }),
     commit: (key) => invoke("keys_commit", { key }),
     approve: (deviceId, full) => invoke("keys_approve", { deviceId, full }),
-    rotate: (revoke) => invoke("keys_rotate", { revoke }),
+    rotate: (revoke, newRecoveryCode) => invoke("keys_rotate", { revoke, newRecoveryCode }),
     verifyMember: (identityId) => invoke("keys_verify_member", { identityId }),
     safetyNumber: (identityId) => invoke("keys_safety_number", { identityId }),
     recover: () => invoke("keys_recover"),
@@ -199,7 +200,7 @@ export async function chain(keys: IdentityKey[], start: { version: number; signi
   const out = [first];
   for (const next of sorted.filter((k) => k.version > start.version)) {
     const previous = out[out.length - 1];
-    if (!next.rotation_signature || next.version !== previous.version + 1 || next.recovery_check || !(await selfSigned(next))) break;
+    if (!next.rotation_signature || next.version !== previous.version + 1 || !(await selfSigned(next))) break;
     if (!(await cc.verify(previous.signing_public_key, next.rotation_signature, messages.rotation(next)))) break;
     out.push(next);
   }

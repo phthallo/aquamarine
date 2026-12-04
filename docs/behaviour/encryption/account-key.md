@@ -28,6 +28,7 @@ stateDiagram-v2
     EnterCode --> Approve: code wrong or window closed
     Trust --> Approved: Codes match
     Approved --> Revoked: Revoke a device, confirm
+    Approved --> RecoveryCode: Make a new recovery code, confirm
 ```
 
 ### Starting
@@ -39,7 +40,7 @@ Opening the section loads the key state from the server and this device's key. T
 - **Approve this device**: the server has a key and this device is not approved. The group shows a pairing code and a "Check again" button. The user approves it from a desktop that holds the full key ([approve a device](approve-a-device.md)). On a desktop it also shows "Use the recovery code" ("Enter recovery code", typed into a separate window) and "Replace the account key" ("Replace", for when the key and its recovery code are both lost). Danger confirm "Replace the account key?": "Use this only if no device can open your account key and the recovery code is lost. Everything encrypted end to end becomes unreadable, and every device must be approved again."
 - **Trust the approval**: this device was approved and the approval is new. The group shows the code and "Codes match".
 - **Reset notice**: "Your account key was replaced since this device last trusted it. Continue only if you or your own device did this." It shows above "Trust the approval".
-- **Approved**: the group says "This device holds the whole key and can approve others." on a desktop that holds the full key, "This device can read and write encrypted collections. Approving devices needs one that holds the whole key." on a desktop with half, and "This browser can read and write encrypted collections. Approving devices and sharing keys needs the desktop app." in a browser. If the server sent keys that no trusted key signed, the group adds "<n> keys the server sent were not signed by a key this device trusts and were ignored." The device rows, the "Notes and calendar" rows and "Members' keys" show below.
+- **Approved**: the group says "This device holds the whole key and can approve others." on a desktop that holds the full key, "This device can read and write encrypted collections. Approving devices needs one that holds the whole key." on a desktop with half, and "This browser can read and write encrypted collections. Approving devices and sharing keys needs the desktop app." in a browser. If the server sent keys that no trusted key signed, the group adds "<n> keys the server sent were not signed by a key this device trusts and were ignored." The device rows, the "Notes and calendar" rows and "Members' keys" show below. On a desktop that holds the full key, a "Recovery code" row ("Make a new one if yours may have leaked.") has "Make a new recovery code", which opens the confirm "Make a new recovery code?": "The current code stops working. The account key is replaced and every encrypted collection moves to a new key."
 - **A lost device key**: "This session's key is not on this device. If you keep it in a password manager or keychain app, start or unlock it and reopen Aquamarine; otherwise sign in again to use encryption here."
 - With no system keychain the group says so: "This computer has no system keychain, so this device keeps its keys in a file in the app's data folder. Anyone with a copy of the disk can read them. Install a keychain such as GNOME Keyring or KWallet and reopen Aquamarine to move them there." If the keychain refuses, the error is "The system keychain did not give access to this device's key. Unlock it and try again."
 
@@ -59,8 +60,9 @@ The buttons are disabled while the call runs. A dialog is native and modal to th
 
 - **Set up:** the key is made on the device, the recovery code is shown once, the device is approved.
 - **Replace:** a new key is made from scratch with a new recovery code. Every other device must be approved again, and keys only the old key held are lost. The group shows "Replace" only on a desktop that cannot open the current key.
-- **Recover:** entering the recovery code in the window titled "Recovery code" restores the key. A wrong code gives "that recovery code does not match this account key". A declined window gives "No recovery code was entered."
-- **Revoke a device:** on an approved desktop that holds the full key, each other device row has "Approve", "Approve to read and write" or "Revoke". "Revoke" opens "Revoke <name>?": "Signs it out, replaces the account key and moves every encrypted collection to a new key. The keys it kept can't open anything written after this." Confirming rotates the account key and re-keys every collection this device holds.
+- **Recover:** entering the recovery code in the window titled "Recovery code" restores the key. A wrong code gives "that recovery code does not match this account key", and so does a code that a newer one replaced. A declined window gives "No recovery code was entered."
+- **Revoke a device:** on an approved desktop that holds the full key, each other device row has "Approve", "Approve to read and write" or "Revoke". "Revoke" opens "Revoke <name>?": "Signs it out, replaces the account key and moves every encrypted collection to a new key. The keys it kept can't open anything written after this." Under it is the checkbox "Also make a new recovery code", off by default. Confirming rotates the account key and re-keys every collection this device holds. With the box checked, the native "Replace the account key?" dialog adds "You also get a new recovery code, and the current one stops working.", and the new code is shown once in "Your recovery code".
+- **Make a new recovery code:** the same rotation and re-keying with no device removed. The new code is shown once in "Your recovery code", which adds "Your old recovery code no longer works." The new key version carries the new recovery key and is signed by the previous version, so other devices follow it without being approved again.
 - **Members:** "Members' keys" lists each member with "Safety number": twelve groups of five digits, six for each person's key, in the same order on both sides. Under it the text reads "Compare safety numbers in person or on a call before you verify. Only verified members get keys from you." "Verify" confirms it after comparing the digits; "Share keys" then gives the member the collection keys. A member who has no account key yet shows "No account key yet".
 
 ## Modifiers
@@ -122,12 +124,14 @@ The buttons are disabled while the call runs. A dialog is native and modal to th
 ## Edge cases
 
 - When a member leaves a workspace, the first desktop that holds the full key re-keys automatically and shows "A member left the workspace, so <collection> moved to a new key they do not have."
-- If the user closes the app between making the key and writing down the recovery code, the key exists and the code cannot be shown again. Not confirmed whether the code can be regenerated.
+- If the user closes the app between making the key and writing down the recovery code, the key exists and the code cannot be shown again. "Make a new recovery code" gives a new one.
+- A server that kept an old version's recovery grant can serve that version as current; the replaced code then opens that old version and the collection keys wrapped to it. Collections the desktop that made the new code held moved to new keys at the change, so records written to them afterwards stay out of reach.
 - A browser that kept an earlier unsigned key wrapped to it opens it but seals nothing new with it, and takes no unsigned key once it trusts an account key.
 
 ## Open questions and verification
 
-- Whether the recovery code can be shown again, and what happens if the app closes while the code window is open: Not confirmed.
+- What happens if the app closes while the code window is open: Not confirmed.
+- Kept tests, desktop: `clients/app/src-tauri/src/keys/tests.rs` "a rotation signed by the previous key can replace the recovery code". Server: `crates/aquamarine-server/src/routes/keys.rs` "a rotation changes the recovery key only with a check and the previous signature".
 - The native dialog texts are in `clients/app/src-tauri/src/keys/mod.rs`; the tests do not run them.
 - Kept tests, client: `clients/app/test/account_keys.test.ts` "signs the same device message as the server and checks its signatures", "shows the same pairing code as the desktop app", "opens only collection keys its own account key signed, after the person confirms the approval", "takes no unsigned key wrapped to this browser once it trusted an account key" and "does not trust a key the server swapped in"; `clients/app/test/collection_crypto.test.ts`; `clients/app/test/extensions.test.tsx` "moves a collection a member who left held to a new key" and "drops the keys it opened on sign-out".
 - Server, `crates/aquamarine-contract/tests/cases/keys.rs`: `keys/identity-key-lifecycle`, `keys/identity-key-refusals`, `keys/collection-keys`, `keys/collection-keys-refusals`, `keys/encryption-pages` and `keys/encryption-refusals`.
