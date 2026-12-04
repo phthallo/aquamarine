@@ -8,7 +8,7 @@ import type { Store } from "../../store";
 import { MoreMenu, Row } from "./row";
 import { attempt, note } from "../../notify";
 import { confirm } from "../confirm";
-import { hostFor, manifestChanges, type ExtensionState } from "../../extensions/host";
+import { hostFor, manifestChanges, type AutoEnable, type ExtensionHost, type ExtensionState } from "../../extensions/host";
 import type { IndexEntry, Manifest } from "../../extensions/manifest";
 
 // Scopes that reach beyond the family name suggests.
@@ -27,6 +27,38 @@ const MANAGERS_ONLY = "Only the workspace owner and admins can change these.";
 export function scopeLabel(scope: string) {
   const [verb, family] = scope.split(":");
   return LABELS[scope] || `${verb === "write" ? "Change" : "Read"} ${family}`;
+}
+
+// The prompt before enabling, listing the scopes the token gets.
+export async function confirmEnable(host: ExtensionHost, manifest: Manifest) {
+  const scopes = manifest.scopes;
+  const body = scopes.length ? `It asks to: ${scopes.map(scopeLabel).join(", ").toLowerCase()}. It gets a token with only these scopes.` : "It asks for no access to your data.";
+  if (await confirm(`Enable ${manifest.name}?`, { body, action: "Enable" })) await attempt(() => host.enable(manifest.id));
+}
+
+// Notes the extensions that turned on by themselves, with a way to turn
+// them off, or else one that waits for the enable prompt. The status line
+// holds one note, so the events of one load share it.
+export function watchAutoEnable(host: ExtensionHost) {
+  let waiting: AutoEnable[] = [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  host.addEventListener("auto-enable", (e) => {
+    waiting.push((e as CustomEvent<AutoEnable>).detail);
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      const shown = waiting;
+      waiting = [];
+      const on = shown.filter((d) => d.enabled);
+      if (on.length) {
+        const names = on.map((d) => d.name);
+        const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+        note(`${list} turned on from your other devices`, "", { label: "Turn off", run: () => { for (const d of on) void attempt(() => host.disable(d.id)); } });
+        return;
+      }
+      const manifest = host.installed.get(shown[0].id)?.manifest;
+      if (manifest) note(`Turn on ${manifest.name} here too?`, "", { label: "Review", run: () => void confirmEnable(host, manifest) });
+    }, 300);
+  });
 }
 
 // Marks an extension that ships with Aquamarine, from the server's own index.
@@ -94,11 +126,6 @@ export function Extensions(props: { store: Store; focus?: string }) {
   const updateFor = (id: string) => host()?.updates(index() || []).find((entry) => entry.id === id);
   let revealed = false;
 
-  async function enable(state: ExtensionState) {
-    const scopes = state.manifest.scopes;
-    const body = scopes.length ? `It asks to: ${scopes.map(scopeLabel).join(", ").toLowerCase()}. It gets a token with only these scopes.` : "It asks for no access to your data.";
-    if (await confirm(`Enable ${state.manifest.name}?`, { body, action: "Enable" })) await attempt(() => host()!.enable(state.id));
-  }
   // An update that asks for more access stays stopped until it is allowed.
   async function allowNewScopes(id: string, name: string) {
     const added = host()!.missingScopes(id);
@@ -143,7 +170,7 @@ export function Extensions(props: { store: Store; focus?: string }) {
               <Show when={replacementFor(state.id)}>{(entry) => <Button size="sm" variant="outline" disabled={!store().manager} onClick={() => replace(state, entry())}>Install from {indexHost(host()!.indexUrl)}</Button>}</Show>
               <Show when={state.enabled && host()!.missingScopes(state.id).length}><Button size="sm" disabled={!store().manager} onClick={() => allowNewScopes(state.id, state.manifest.name)}>Allow access</Button></Show>
               <input type="checkbox" role="switch" aria-label={`${state.manifest.name} enabled`} checked={state.enabled} disabled={!state.enabled && !store().manager}
-                onChange={(e) => { const input = e.currentTarget; input.checked = state.enabled; if (state.enabled) attempt(() => host()!.disable(state.id)); else enable(state); }} />
+                onChange={(e) => { const input = e.currentTarget; input.checked = state.enabled; if (state.enabled) attempt(() => host()!.disable(state.id)); else void confirmEnable(host()!, state.manifest); }} />
               <Show when={state.source === "index"}>
                 <MoreMenu label={`${state.manifest.name} actions`} actions={[{ label: "Uninstall", run: () => uninstall(state), disabled: !store().manager, title: store().manager ? undefined : MANAGERS_ONLY }]} />
               </Show>

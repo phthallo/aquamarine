@@ -34,6 +34,7 @@ const CLIENT_PREFERENCES: &[&str] = &[
     "/account/preferences/theme_tokens",
     "/account/preferences/themes",
     "/account/preferences/sidebar",
+    "/account/preferences/extensions",
     "/tag_colors",
 ];
 

@@ -8,6 +8,7 @@ import { inTauri, localFs } from "./platform";
 import { adoptPathRoute, showFlash } from "./web_boot";
 import { App } from "./app";
 import { ExtensionHost } from "./extensions/host";
+import { watchAutoEnable } from "./screens/settings/extensions";
 import { note } from "./notify";
 import { saveOnClose } from "./save_on_close";
 import { watchErrors } from "./diagnostics";
@@ -29,6 +30,7 @@ store.addEventListener("refused-locked", (e) =>
 store.addEventListener("outbox-at-risk", () => note("Couldn't save unsent changes on this device. Keep the app open until they sync.", "error"));
 // Extensions start once the store is signed in to a workspace.
 const extensions = new ExtensionHost(store, { fs: localFs() });
+watchAutoEnable(extensions);
 if (store.signedIn && store.hasWorkspace) extensions.load();
 
 if (!inTauri()) adoptPathRoute();
