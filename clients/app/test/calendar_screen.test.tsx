@@ -58,6 +58,28 @@ describe("calendar screen", () => {
   });
 });
 
+describe("event sheet delete", () => {
+  it("deletes an event without asking and makes it again on Undo", async () => {
+    const event = { id: "e1", title: "Standup", starts_at: at(3, 10), ends_at: at(3, 11), all_day: false, source: "aquamarine", location: "Room 2", tags: ["work"] };
+    const server = fakeServer({ events: [event] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const closed = eventEditor(store, { event });
+    await vi.waitFor(() => expect(document.querySelector(".event-editor form")).not.toBeNull());
+    [...document.querySelectorAll<HTMLButtonElement>(".event-editor button")].find((b) => b.textContent?.includes("Delete"))!.click();
+    expect(await closed).toBe(true);
+    expect(document.querySelector(".confirm")).toBeNull();
+    await store.flush();
+    expect(server.state.requests.some((r: { method: string; path: string }) => r.method === "DELETE" && r.path === "/calendar_events/e1")).toBe(true);
+
+    document.querySelector<HTMLButtonElement>("#note button")!.click();
+    await vi.waitFor(() => expect(server.state.requests.some((r: { method: string; path: string }) => r.method === "POST" && r.path === "/calendar_events")).toBe(true));
+    const made = server.state.requests.find((r: { method: string; path: string }) => r.method === "POST" && r.path === "/calendar_events")!.body as Record<string, unknown>;
+    expect(made).toMatchObject({ title: "Standup", starts_at: event.starts_at, ends_at: event.ends_at, location: "Room 2", tags: ["work"] });
+    store.stop();
+  });
+});
+
 describe("event sheet title", () => {
   it.each([[false, 1], [true, 0]])("events encrypted: %s; the server parses the typed title %i times",async (encrypted, parses) => {
     const server = fakeServer();

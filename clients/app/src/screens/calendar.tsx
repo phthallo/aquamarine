@@ -12,7 +12,7 @@ import { Stepper } from "~/ui/stepper";
 import { Segmented } from "~/ui/segmented";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { blockMinutes } from "../store";
-import { attempt } from "../notify";
+import { attempt, undoNote } from "../notify";
 import { moveTask } from "../task_drop";
 import { confirm, unsavedGuard } from "./confirm";
 import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
@@ -765,9 +765,17 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     return true;
   }
 
+  // Undo makes the event again, under a new id. A locked or extension event
+  // cannot be made again from this device, so it asks first instead.
   async function remove() {
-    if (!(await confirm(`Delete “${existing!.title}”?`, { action: "Delete", danger: true }))) return;
-    if (await attempt(() => props.store.deleteEvent(existing!.id))) props.onClose(true);
+    const event = existing!;
+    const remakeable = !event.locked && !event.extension_id;
+    if (!remakeable && !(await confirm(`Delete “${event.title}”?`, { action: "Delete", danger: true }))) return;
+    if (!(await attempt(() => props.store.deleteEvent(event.id)))) return;
+    props.onClose(true);
+    if (!remakeable) return;
+    const { title, starts_at, ends_at, timezone, all_day, location, meeting_url, description, record_refs, tags, recurrence } = event;
+    undoNote(`Deleted ${title || "event"}`, () => props.store.createEvent({ title, starts_at, ends_at, timezone, all_day, location, meeting_url, description, record_refs, tags, recurrence }));
   }
 
   // The same title and time, as a scheduled task instead.
