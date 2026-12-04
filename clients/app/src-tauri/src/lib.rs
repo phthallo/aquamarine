@@ -1,12 +1,13 @@
 // The app is the web frontend in a system webview. It talks to the
 // Aquamarine server over HTTPS directly, so the Rust side only opens the
-// window and the system browser, gives the local vault its folder, and
+// window and the system browser, gives the workspace folder its access, and
 // holds the keys for encrypted collections (the device key and the session
 // token in the OS keychain, the account and collection keys in this process).
 mod device_key;
 mod keys;
 mod memory;
 mod session_token;
+mod workspace_folders;
 
 use tauri::{plugin::TauriPlugin, Runtime, Url};
 use tauri_plugin_fs::FsExt;
@@ -57,16 +58,18 @@ pub fn run() {
         .plugin(navigation_guard())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
-        // Keeps the folders picked in a dialog allowed after a restart.
-        .plugin(tauri_plugin_persisted_scope::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            workspace_folders::init(app.handle());
             device_key::init(app.handle());
             keys::init(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             open_workspace_folder,
+            workspace_folders::create_workspace_folder,
+            workspace_folders::keep_workspace_folder,
+            workspace_folders::forget_workspace_folder,
             device_key::device_key_public,
             device_key::device_key_create,
             device_key::device_key_import,

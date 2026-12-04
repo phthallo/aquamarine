@@ -13,8 +13,9 @@
 //   <vault>/.aquamarine/theme.css     the workspace's custom CSS
 //   <vault>/.aquamarine/settings.json appearance preferences
 //   <vault>/.aquamarine/sections.json sidebar sections and the paths in each
-//   <vault>/.aquamarine/index.json    which file holds which page, and the
-//                                     hash of what was written to it
+//   <vault>/.aquamarine/index.json    which file holds which page, the hash
+//                                     of what was written to it, and the
+//                                     body it was written from
 //   <vault>/.aquamarine/adopted/      task lists that were in the folder
 //                                     before it joined the workspace
 //
@@ -23,6 +24,7 @@
 
 import { isNote, type Store } from "./store";
 import type { LocalFs } from "./platform";
+import { note, undoNote } from "./notify";
 import type { Page, Task } from "./types";
 
 const META = ".aquamarine";
@@ -34,10 +36,18 @@ const PRIORITY = ["", "🔽", "🔼", "⏫"];
 // Page bodies fetched at once on the first mirror of a workspace.
 const BODY_FETCHES = 6;
 const SCHEDULE_DELAY = 300;
+const RESTORED_FIELDS = [
+  "title", "position", "project_id", "page_id", "tags", "notes", "location", "category", "record_refs", "priority",
+  "due_on", "scheduled_at", "duration_minutes", "recurrence", "repeat_from_completion"
+] as const satisfies readonly (keyof Task)[];
 
 // `title` and `parent` are what the page had when its file was written; a
-// file stays at its path until one of them changes.
-interface IndexEntry { path: string; hash: string; updated_at?: string; title?: string; parent?: string | null }
+// file stays at its path until one of them changes. `body` is the page body
+// the file was last written from or read as: the base a folder edit is sent
+// on, so a change made elsewhere since then is kept as a conflict copy.
+// `plain`: the file holds `body` as read, with no frontmatter but the id
+// added by the mirror.
+interface IndexEntry { path: string; hash: string; updated_at?: string; title?: string; parent?: string | null; body?: string; plain?: boolean }
 // A task list as last written: its hash, which task each line is, and the
 // lines that aren't tasks (headings, notes), kept at the top.
 interface TaskFile { hash: string; lines: { id: string; text: string }[]; head: string[] }
@@ -46,6 +56,8 @@ interface TaskFile { hash: string; lines: { id: string; text: string }[]; head: 
 // hash of the sections.json last written.
 interface Index { pages: Record<string, IndexEntry>; account?: string; tasks?: boolean; taskFiles?: Record<string, TaskFile>; sections?: string }
 interface SectionEntry { id?: string; name?: string; items?: string[] }
+// A task deleted from a list file, with the tasks of the lines around it.
+interface Deleted { task: Task; prev: string | null; next: string | null }
 
 const pathKey = (account: string) => `vault_path:${account}`;
 
@@ -92,6 +104,36 @@ export function pageMarkdown(page: Page) {
   if (page.date) lines.push(`date: ${page.date}`);
   if (page.updated_at) lines.push(`updated: ${page.updated_at.slice(0, 10)}`);
   return lines.length ? `---\n${lines.join("\n")}\n---\n${body}` : body;
+}
+
+// A note file names its page with an `id` key in its frontmatter, so a file
+// renamed and rewritten in another app still finds its note. The key is the
+// folder's own: it is taken out before a body goes to the store.
+const ID_LINE = /^id:[ \t]*(\S*)[ \t]*$/;
+
+export function fileId(text: string) {
+  const block = FRONTMATTER.exec(text)?.[0];
+  for (const line of block?.split("\n") ?? []) {
+    const id = ID_LINE.exec(line)?.[1];
+    if (id) return id;
+  }
+  return null;
+}
+
+export function stripId(text: string) {
+  const block = FRONTMATTER.exec(text)?.[0];
+  if (!block) return text;
+  const lines = block.split("\n");
+  const kept = lines.filter((line) => !ID_LINE.test(line));
+  if (kept.length === lines.length) return text;
+  const rest = text.slice(block.length);
+  // A block that held only the id was the folder's.
+  return kept.slice(1).some((line) => line.trim() && !/^---[ \t]*$/.test(line)) ? kept.join("\n") + rest : rest;
+}
+
+export function withId(text: string, id: string) {
+  const plain = stripId(text);
+  return FRONTMATTER.test(plain) ? plain.replace(/^---[ \t]*\n/, (open) => `${open}id: ${id}\n`) : `---\nid: ${id}\n---\n${plain}`;
 }
 
 // Sidebar sections have no directory, so which top-level folders and notes
@@ -148,6 +190,23 @@ export function parseTaskLine(line: string): TaskLine | null {
   return { title, done: m[1] !== " ", tags, priority, due_on: due || null, scheduled_on: scheduled || null };
 }
 
+// The share of non-blank lines two texts have in common, out of the longer.
+function sharedLines(a: string, b: string) {
+  const lines = (text: string) => text.split("\n").map((l) => l.trim()).filter(Boolean);
+  const left = lines(a);
+  const right = lines(b);
+  const longer = Math.max(left.length, right.length);
+  if (!longer) return 0;
+  const counts = new Map<string, number>();
+  for (const line of left) counts.set(line, (counts.get(line) || 0) + 1);
+  let shared = 0;
+  for (const line of right) {
+    const n = counts.get(line) || 0;
+    if (n) { shared++; counts.set(line, n - 1); }
+  }
+  return shared / longer;
+}
+
 export function hash(text: string) {
   let h = 5381;
   for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
@@ -161,6 +220,8 @@ export class Vault extends EventTarget {
   fs: LocalFs | null;
   busy = false;
   error: string | null = null;
+  // A task list that read as cut off, kept past the runs its rewrite wakes.
+  notice: string | null = null;
   mirroredAt: Date | null = null;
   private queued = false;
   private unwatch: (() => void) | null = null;
@@ -218,8 +279,11 @@ export class Vault extends EventTarget {
     const owner = this.ownerOf(path);
     if (owner) throw new Error(`That folder belongs to ${owner.name}. Each workspace needs its own folder.`);
     this.follow();
+    const old = this.path;
+    await this.fs!.keepFolder?.(path);
     await this.fs!.mkdir(path);
     this.store.write(pathKey(this.account!), path);
+    if (old && old !== path) await this.fs!.forgetFolder?.(old).catch(() => {});
     this.reset();
     this.changed();
     await this.run();
@@ -229,6 +293,7 @@ export class Vault extends EventTarget {
   private reset() {
     this.cached = null;
     this.error = null;
+    this.notice = null;
     this.mirroredAt = null;
     this.dirty = true;
     this.written.clear();
@@ -272,7 +337,8 @@ export class Vault extends EventTarget {
     try {
       await this.adoptIds();
       // Without a watcher there is no telling when the folder changed.
-      if (this.dirty || !this.unwatch || this.watchError) {
+      const pulled = this.dirty || !this.unwatch || !!this.watchError;
+      if (pulled) {
         this.dirty = false;
         try {
           await this.pull();
@@ -282,7 +348,9 @@ export class Vault extends EventTarget {
         }
       }
       if (this.store.stale(generation)) return;
-      await this.mirror(generation);
+      // A task list's index record changes only in the mirror, so a second
+      // pull before it would add the list's new lines again.
+      await this.mirror(generation, pulled);
       this.mirroredAt = new Date();
     } catch (e) {
       this.error = (e as Error)?.message || String(e);
@@ -374,7 +442,8 @@ export class Vault extends EventTarget {
 
   // Store → folder ----------------------------------------------------------
 
-  async mirror(generation = this.store.generation) {
+  // `pulled`: the folder was read back during this mirror already.
+  async mirror(generation = this.store.generation, pulled = false): Promise<void> {
     const store = this.store;
     // A create may have flushed since the run started.
     await this.adoptIds();
@@ -411,6 +480,8 @@ export class Vault extends EventTarget {
     const taken = new Set([...kept.values(), ...TASK_PATHS].map((p) => p.toLowerCase()));
     const used = new Map<string, number>();
     const next: Record<string, IndexEntry> = {};
+    const writes: { path: string; text: string; old: IndexEntry | null }[] = [];
+    const removals: IndexEntry[] = [];
     for (const page of [...pages.values()].filter(isNote).sort((a, b) => a.title.localeCompare(b.title))) {
       if (page.body == null) {
         if (index.pages[page.id]) next[page.id] = index.pages[page.id];
@@ -422,24 +493,35 @@ export class Vault extends EventTarget {
         while (taken.has(path.toLowerCase())) path = pagePath(page, pages, used);
         taken.add(path.toLowerCase());
       }
-      const text = pageMarkdown(page);
       const old = index.pages[page.id];
-      if (old && old.path !== path) await this.fs!.remove(this.file(old.path));
-      // A file that already holds the page's body, as an adopted note does,
-      // is left without the frontmatter pageMarkdown would add.
-      const asIs = old?.path === path && page.body != null && old.hash === hash(page.body);
-      if (!asIs) await this.put(path, text, old?.path === path ? old : null);
-      next[page.id] = { path, hash: asIs ? old!.hash : hash(text), updated_at: page.updated_at, title: page.title, parent: page.parent_id ?? null };
+      if (old && old.path !== path) removals.push(old);
+      // A file read back as the page's body, as an adopted note is, gets
+      // only the id, not the rest of the frontmatter pageMarkdown adds.
+      const plain = old?.path === path && !!old.plain && old.body === page.body;
+      const text = withId(plain ? page.body : pageMarkdown(page), page.id);
+      if (old?.path !== path || old.hash !== hash(text)) writes.push({ path, text, old: old?.path === path ? old : null });
+      next[page.id] = { path, hash: hash(text), updated_at: page.updated_at, title: page.title, parent: page.parent_id ?? null, body: page.body, ...(plain ? { plain } : {}) };
     }
-    if (store.stale(generation)) return;
     // Until the workspace has synced, a page missing from the store may
     // only not be loaded yet; its file stays.
     const keptPaths = new Set(Object.values(next).map((e) => e.path));
     for (const [id, old] of Object.entries(index.pages)) {
       if (next[id] || keptPaths.has(old.path)) continue;
-      if (store.syncedAt) await this.fs!.remove(this.file(old.path));
+      if (store.syncedAt) removals.push(old);
       else next[id] = old;
     }
+    // The watcher reports a folder edit only after it settles, so a file
+    // about to be replaced or removed is read first; one edited since it was
+    // written is read back into its page before anything is written.
+    const replaced = writes.flatMap((w) => (w.old && w.old.hash !== hash(w.text) ? [w.old] : []));
+    if (!pulled && await this.editedOnDisk([...replaced, ...removals])) {
+      await this.pull();
+      if (store.stale(generation)) return;
+      return this.mirror(generation, true);
+    }
+    for (const old of removals) await this.fs!.remove(this.file(old.path));
+    for (const { path, text, old } of writes) await this.put(path, text, old);
+    if (store.stale(generation)) return;
     index.pages = next;
     const sections = JSON.stringify(sectionsFile(pages, next), null, 2);
     await this.put(`${META}/sections.json`, sections);
@@ -468,6 +550,17 @@ export class Vault extends EventTarget {
     await this.put(`${META}/theme.css`, String(prefs.custom_css || ""));
     await this.put(`${META}/settings.json`, JSON.stringify(Object.fromEntries(APPEARANCE.map((k) => [k, prefs[k]])), null, 2));
     await this.writeIndex(index);
+  }
+
+  // Whether any of these files differs from what the index says was written.
+  // A file that can't be read is not counted.
+  async editedOnDisk(entries: IndexEntry[]) {
+    for (const entry of entries) {
+      let text: string;
+      try { text = await this.fs!.readText(this.file(entry.path)); } catch { continue; }
+      if (hash(text) !== entry.hash) return true;
+    }
+    return false;
   }
 
   // Folder → store ----------------------------------------------------------
@@ -519,27 +612,34 @@ export class Vault extends EventTarget {
   // Task lists edited in the folder. A line still as written is left alone;
   // one whose title matches a task that was in the lists updates that task,
   // even when it moved to another list; any other line is a new task, and a
-  // task whose line is gone is deleted. A list file that is missing is left
-  // for the mirror to write again.
+  // task whose line is gone is deleted, with Undo. A list file that is
+  // missing is left for the mirror to write again. A list left with no
+  // tasks reads as cut off: none of its tasks are deleted, and the mirror
+  // writes them back.
   async pullTasks(index: Index) {
     const files = index.taskFiles;
     if (!files) return;
     type Old = { id: string; text: string; rel: string; at: number; used?: boolean };
     const before: Old[] = [];
     const now: { line: TaskLine; text: string; rel: string; at: number }[] = [];
+    const cutOff: string[] = [];
     for (const rel of Object.values(TASK_FILES)) {
       const record = files[rel];
       const text = await this.readTaskFile(rel);
       if (!record || text == null || hash(text) === record.hash) continue;
       this.editedTasks.add(rel);
       before.push(...record.lines.map((l, at) => ({ ...l, rel, at })));
-      record.head = Vault.head(text);
-      for (const raw of text.split("\n")) {
+      const lines = text.split("\n").flatMap((raw) => {
         const line = parseTaskLine(raw);
-        if (line) now.push({ line, text: raw.trim(), rel, at: now.filter((n) => n.rel === rel).length });
-      }
+        return line ? [{ line, text: raw.trim(), rel }] : [];
+      });
+      if (record.lines.length && !lines.length) { cutOff.push(rel); continue; }
+      record.head = Vault.head(text);
+      now.push(...lines.map((l, at) => ({ ...l, at })));
     }
     if (!this.editedTasks.size) return;
+    this.notice = cutOff.length ? `${cutOff.join(", ")} ${cutOff.length > 1 ? "look" : "looks"} cut off. No tasks were deleted from ${cutOff.length > 1 ? "them" : "it"}.` : null;
+    if (this.notice) note(this.notice, "warning");
     const take = (match: (b: Old) => boolean) => {
       const found = before.find((b) => !b.used && match(b));
       if (found) found.used = true;
@@ -562,10 +662,42 @@ export class Vault extends EventTarget {
     const added = rest.map((n) => n.line);
     for (const { line, id } of changed) await this.updateTask(this.store.serverId(id), line);
     for (const line of added) await this.addTask(line);
-    for (const gone of before.filter((b) => !b.used)) {
-      const id = this.store.serverId(gone.id);
-      if (this.store.tasks.has(id)) await this.store.deleteTask(id);
+    const deleted: Deleted[] = [];
+    const from = new Set<string>();
+    for (const gone of before.filter((b) => !b.used && !cutOff.includes(b.rel))) {
+      const task = this.store.tasks.get(this.store.serverId(gone.id));
+      if (!task) continue;
+      const lines = files[gone.rel].lines;
+      deleted.push({ task, prev: lines[gone.at - 1]?.id ?? null, next: lines[gone.at + 1]?.id ?? null });
+      from.add(gone.rel);
+      await this.store.deleteTask(task.id);
     }
+    if (deleted.length) {
+      undoNote(`Deleted ${deleted.length} ${deleted.length === 1 ? "task" : "tasks"} from ${[...from].join(", ")}`, () => this.restoreTasks(deleted));
+    }
+  }
+
+  // Makes deleted tasks again with their fields, each next to the line it
+  // was beside, so the mirror writes their lines back where they were under
+  // the ids the new tasks get.
+  async restoreTasks(deleted: Deleted[]) {
+    const store = this.store;
+    const made = new Map<string, string>();
+    for (const { task } of deleted) {
+      const attrs: Partial<Task> = {};
+      for (const key of RESTORED_FIELDS) if (task[key] != null) (attrs as Record<string, unknown>)[key] = task[key];
+      const copy = await store.createTask({ ...attrs, status: task.status === "done" ? "inbox" : task.status });
+      if (task.status === "done") await store.completeTask(copy.id);
+      made.set(task.id, copy.id);
+    }
+    const now = (id: string | null) => (id ? made.get(id) ?? store.serverId(id) : null);
+    const order = [...store.tasks.values()].sort((a, b) => (a.position ?? 0) - (b.position ?? 0)).map((t) => t.id).filter((id) => ![...made.values()].includes(id));
+    for (const { task, prev, next } of deleted) {
+      const after = order.indexOf(now(prev)!);
+      const before = order.indexOf(now(next)!);
+      order.splice(after >= 0 ? after + 1 : before >= 0 ? before : order.length, 0, made.get(task.id)!);
+    }
+    await store.reorderTasks(order);
   }
 
   async updateTask(id: string, line: TaskLine) {
@@ -607,8 +739,15 @@ export class Vault extends EventTarget {
     for (const rel of files) {
       if (known.has(rel)) continue;
       const text = await this.fs!.readText(this.file(rel));
-      // A moved file still holds what was last written to its old path.
-      const at = missing.findIndex((id) => index.pages[id].hash === hash(text));
+      // A moved file names its note in its frontmatter. One whose id line
+      // was deleted still holds what was last written to its old path, or
+      // was renamed and then edited before this read: it kept its directory
+      // or its name, and most of its lines. A second copy of a file finds
+      // its note taken and becomes a note of its own.
+      const named = fileId(text);
+      let at = named ? missing.indexOf(store.serverId(named)) : -1;
+      if (at < 0) at = missing.findIndex((m) => index.pages[m].hash === hash(text));
+      if (at < 0) at = this.renamedFrom(rel, text, missing, index);
       if (at < 0) { added.push([rel, text]); continue; }
       const [id] = missing.splice(at, 1);
       index.pages[id].path = rel;
@@ -638,20 +777,46 @@ export class Vault extends EventTarget {
     }
     for (const [rel, text] of added) {
       const parent = this.parentFor(dirOf(rel), dirs);
-      const page = store.createPage(titleFromPath(rel), text, parent);
-      index.pages[page.id] = { path: rel, hash: hash(text), updated_at: page.updated_at, title: page.title, parent };
+      const body = stripId(text);
+      const page = store.createPage(titleFromPath(rel), body, parent);
+      index.pages[page.id] = { path: rel, hash: hash(text), updated_at: page.updated_at, title: page.title, parent, body, plain: true };
       touched = true;
     }
     for (const [id, e] of Object.entries(index.pages)) {
-      if (!onDisk.has(e.path) || !store.pages.has(id)) continue;
+      const page = store.pages.get(id);
+      if (!onDisk.has(e.path) || !page) continue;
       const text = await this.fs!.readText(this.file(e.path));
       if (e.hash === hash(text)) continue;
-      const page = await store.updatePage(id, { body: text });
-      e.hash = hash(pageMarkdown(page));
+      e.hash = hash(text);
       touched = true;
+      // A file that differs only by its id line, or by the frontmatter the
+      // mirror made for it, has no edit to send.
+      const body = stripId(text);
+      if (e.body != null && (body === e.body || body === pageMarkdown({ ...page, body: e.body }))) continue;
+      await store.updatePage(id, { body }, e.body != null ? { base: e.body } : {});
+      e.body = body;
+      e.plain = true;
     }
     if (await this.pullSections(index)) touched = true;
     if (touched) await this.writeIndex(index);
+  }
+
+  // The position in `missing` of the page whose file `rel` most likely is:
+  // same directory or same name, and at least 60% of the non-blank lines
+  // shared with what was last written. -1 when none is.
+  renamedFrom(rel: string, text: string, missing: string[], index: Index) {
+    let best = -1;
+    let bestShare = 0.6;
+    missing.forEach((id, at) => {
+      const entry = index.pages[id];
+      if (dirOf(entry.path) !== dirOf(rel) && titleFromPath(entry.path) !== titleFromPath(rel)) return;
+      const page = this.store.pages.get(id);
+      const body = entry.body ?? page?.body;
+      if (body == null) return;
+      const share = sharedLines(page ? pageMarkdown({ ...page, body }) : body, stripId(text));
+      if (share >= bestShare) { best = at; bestShare = share; }
+    });
+    return best;
   }
 
   // Applies an edited sections.json: renames sections, makes the ones with

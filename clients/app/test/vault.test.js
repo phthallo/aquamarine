@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { Vault, pagePath, pageMarkdown, taskLine } from "../src/vault";
+import { undoLast } from "../src/notify";
 
 // A folder in memory with the shape of platform.js's localFs.
 function memoryFs() {
@@ -73,7 +74,9 @@ describe("vault", () => {
       "/v/.aquamarine/index.json", "/v/.aquamarine/layout.json", "/v/.aquamarine/sections.json", "/v/.aquamarine/settings.json", "/v/.aquamarine/tasks.json", "/v/.aquamarine/theme.css",
       "/v/A-B test-.md", "/v/Tasks/Done.md", "/v/Tasks/Inbox.md", "/v/Tasks/Planned.md", "/v/Trip.md", "/v/Trip/Packing.md"
     ]);
-    expect(fs.files.get("/v/Trip/Packing.md")).toBe(pages[1].body);
+    // Each note names its page in its frontmatter, beside the keys it has.
+    expect(fs.files.get("/v/Trip/Packing.md")).toBe("---\nid: p2\ntags: [list]\n---\n- socks\n");
+    expect(fs.files.get("/v/Trip.md")).toBe("---\nid: p1\ntags:\n  - travel\nupdated: 2026-11-01\n---\n# Plan\n");
     expect(fs.files.get("/v/Tasks/Inbox.md")).toBe("- [ ] Buy milk #home ⏫ 📅 2026-11-04\n");
     expect(fs.files.get("/v/.aquamarine/theme.css")).toBe("body { color: red }");
     expect(JSON.parse(fs.files.get("/v/.aquamarine/layout.json")).root).toEqual({ type: "main" });
@@ -110,7 +113,7 @@ describe("vault", () => {
     // nothing changes, and no file is rewritten, since each write would wake
     // the folder watcher.
     await vault.run();
-    expect(fs.files.get("/v/Trip/Hotels.md")).toBe("# Hotels\n");
+    expect(fs.files.get("/v/Trip/Hotels.md")).toBe(`---\nid: ${hotels.id}\n---\n# Hotels\n`);
     const writes = server.state.requests.length;
     const written = [];
     const writeText = fs.writeText;
@@ -120,16 +123,44 @@ describe("vault", () => {
     expect(written).toEqual([]);
   });
 
+  // The server's page changes after the mirror wrote its file, then the file
+  // is edited: the folder edit goes on the page, and the server's text is
+  // kept as a conflict copy instead of being overwritten.
+  async function remoteChangeThenFolderEdit({ watched }) {
+    const { server, store, fs, vault } = await setup();
+    if (watched) fs.watch = () => () => {};
+    vault.watch();
+    await vault.run();
+    Object.assign(server.state.pages.find((p) => p.id === "p2"), { body: "- boots\n", updated_at: "2026-11-05T10:00:00Z" });
+    await store.refresh();
+    fs.files.set("/v/Trip/Packing.md", "---\ntags: [list]\n---\n- socks\n- hat\n");
+    await vault.run();
+    await store.flush();
+    return { server, fs, vault };
+  }
+
+  it("keeps the server's text as a conflict copy when a folder edit meets a remote change", async () => {
+    const { server, vault } = await remoteChangeThenFolderEdit({ watched: false });
+    expect(vault.error).toBeNull();
+    expect(server.state.pages.find((p) => p.id === "p2").body).toBe("---\ntags: [list]\n---\n- socks\n- hat\n");
+    expect(server.state.pages.find((p) => p.title === "Packing (conflict copy)")?.body).toBe("- boots\n");
+  });
+
+  it("reads a file edited before the watcher reported it instead of overwriting it", async () => {
+    const { server, fs } = await remoteChangeThenFolderEdit({ watched: true });
+    expect(fs.files.get("/v/Trip/Packing.md")).toBe("---\nid: p2\ntags: [list]\n---\n- socks\n- hat\n");
+    expect(server.state.pages.find((p) => p.id === "p2").body).toBe("---\ntags: [list]\n---\n- socks\n- hat\n");
+    expect(server.state.pages.find((p) => p.title === "Packing (conflict copy)")?.body).toBe("- boots\n");
+  });
+
   it("takes edits to the task lists in the folder instead of overwriting them", async () => {
     const { store, fs, vault } = await setup();
     await vault.run();
     fs.files.set("/v/Tasks/Inbox.md", "# Today\n- [x] Buy oat milk #home ⏫ 📅 2026-11-04\n- [ ] Book dentist 🔼\n");
-    fs.files.set("/v/Tasks/Done.md", "");
     await vault.run();
     expect(vault.error).toBeNull();
 
     expect(store.tasks.get("t1")).toMatchObject({ title: "Buy oat milk", status: "done" });
-    expect(store.tasks.has("t2")).toBe(false);
     const dentist = [...store.tasks.values()].find((t) => t.title === "Book dentist");
     expect(dentist).toMatchObject({ status: "inbox", priority: 2 });
     // The heading stays; the done task moves to Done.md.
@@ -139,6 +170,40 @@ describe("vault", () => {
     const count = store.tasks.size;
     await vault.run();
     expect(store.tasks.size).toBe(count);
+  });
+
+  it("deletes a task whose line is gone with Undo, and nothing from an emptied list", async () => {
+    const { store, fs, vault } = await setup();
+    await vault.run();
+    const three = "- [ ] Buy milk #home ⏫ 📅 2026-11-04\n- [ ] Book dentist #health 📅 2026-12-10\n- [ ] Call vet\n";
+    fs.files.set("/v/Tasks/Inbox.md", three);
+    await vault.run();
+    await store.flush();
+    await vault.run();
+    const titles = () => [...store.tasks.values()].map((t) => t.title).sort();
+    const before = titles();
+
+    fs.files.set("/v/Tasks/Inbox.md", "- [ ] Buy milk #home ⏫ 📅 2026-11-04\n- [ ] Call vet\n");
+    await vault.run();
+    expect(titles()).not.toContain("Book dentist");
+    expect(document.getElementById("note").textContent).toBe("Deleted 1 task from Tasks/Inbox.mdUndo");
+
+    expect(await undoLast()).toBe(true);
+    expect([...store.tasks.values()].find((t) => t.title === "Book dentist")).toMatchObject({ tags: ["health"], due_on: "2026-12-10", status: "inbox" });
+    await vault.run();
+    expect(fs.files.get("/v/Tasks/Inbox.md")).toBe(three);
+    // The restored line maps to the new task: another read changes nothing.
+    await store.flush();
+    await vault.run();
+    await vault.run();
+    expect(titles()).toEqual(before);
+    expect(fs.files.get("/v/Tasks/Inbox.md")).toBe(three);
+
+    fs.files.set("/v/Tasks/Inbox.md", "");
+    await vault.run();
+    expect(titles()).toEqual(before);
+    expect(vault.notice).toBe("Tasks/Inbox.md looks cut off. No tasks were deleted from it.");
+    expect(fs.files.get("/v/Tasks/Inbox.md")).toBe(three);
   });
 
   it("applies an edited sections.json to the sections", async () => {
@@ -187,8 +252,57 @@ describe("vault", () => {
     expect(lists).toMatchObject({ title: "Lists", kind: "folder", parent_id: "f1" });
     // The note itself is not made again; only its new folder is added.
     expect(store.pages.size).toBe(pageCount + 1);
-    expect(fs.files.get("/v/Work/Lists/Kit.md")).toBe(pages[1].body);
+    expect(fs.files.get("/v/Work/Lists/Kit.md")).toBe("---\nid: p2\ntags: [list]\n---\n- socks\n");
     expect(fs.files.has("/v/Trip/Packing.md")).toBe(false);
+  });
+
+  // By the id in its frontmatter; with the id line deleted, by its directory
+  // and most of its lines.
+  it.each([
+    ["rewritten, id kept", "---\nid: p2\n---\n# Kit for the trip\n- boots\n- tent\n", "# Kit for the trip\n- boots\n- tent\n"],
+    ["lightly edited, id line deleted", "---\ntags: [list]\n---\n- socks\n- hat\n", "---\ntags: [list]\n---\n- socks\n- hat\n"]
+  ])("renames a note whose file was renamed and %s before it was read", async (_, text, body) => {
+    const { server, store, fs, vault } = await setup();
+    await vault.run();
+    const pageCount = store.pages.size;
+    fs.files.set("/v/Trip/Kit.md", text);
+    fs.files.delete("/v/Trip/Packing.md");
+    await vault.run();
+    expect(store.pages.get("p2")).toMatchObject({ title: "Kit", body, parent_id: "p1" });
+    expect(store.pages.get("p2").archived_at).toBeFalsy();
+    expect(store.pages.size).toBe(pageCount);
+    await store.flush();
+    expect(server.state.pages.find((p) => p.id === "p2").body).toBe(body);
+  });
+
+  it("makes a copied note file a note of its own with its own id", async () => {
+    const { store, fs, vault } = await setup();
+    await vault.run();
+    const pageCount = store.pages.size;
+    const original = fs.files.get("/v/Trip.md");
+    fs.files.set("/v/Trip copy.md", original);
+    await vault.run();
+    await store.flush();
+    await vault.run();
+    expect(store.pages.size).toBe(pageCount + 1);
+    const copy =[...store.pages.values()].find((p) => p.title === "Trip copy");
+    expect(copy.body).toBe("---\ntags:\n  - travel\nupdated: 2026-11-01\n---\n# Plan\n");
+    expect(fs.files.get("/v/Trip.md")).toBe(original);
+    expect(fs.files.get("/v/Trip copy.md")).toBe(`---\nid: ${copy.id}\ntags:\n  - travel\nupdated: 2026-11-01\n---\n# Plan\n`);
+  });
+
+  it("never sends the id line to the server", async () => {
+    const { server, store, fs, vault } = await setup();
+    await vault.run();
+    fs.files.set("/v/Trip/Packing.md", "---\nid: p2\ntags: [list]\n---\n- socks\n- hat\n");
+    await vault.run();
+    // A file that lost only its id line has nothing to send.
+    fs.files.set("/v/Trip.md", "---\ntags:\n  - travel\nupdated: 2026-11-01\n---\n# Plan\n");
+    await vault.run();
+    await store.flush();
+    const sent = server.state.requests.filter((r) => r.method === "PATCH" && r.path.startsWith("/pages/"));
+    expect(sent.map((r) => [r.path, r.body.body])).toEqual([["/pages/p2", "---\ntags: [list]\n---\n- socks\n- hat\n"]]);
+    expect(fs.files.get("/v/Trip.md")).toBe("---\nid: p1\ntags:\n  - travel\nupdated: 2026-11-01\n---\n# Plan\n");
   });
 
   it("puts the note of a deleted file in the trash, unless every note file is gone", async () => {
@@ -243,8 +357,9 @@ describe("vault", () => {
     await vault.run();
     expect(vault.error).toBeNull();
 
-    for (const path of ["/v/Trip.md", "/v/Notes/Ideas.md", "/v/Old.md"]) expect(fs.files.get(path)).toBe(before[path]);
-    expect(fs.files.get("/v/Trip (2).md")).toBe(pageMarkdown(pages[0]));
+    // An adopted note gets only the id line added.
+    for (const path of ["/v/Trip.md", "/v/Notes/Ideas.md", "/v/Old.md"]) expect(fs.files.get(path)).toMatch(new RegExp(`^---\\nid: \\S+\\n---\\n${before[path]}$`));
+    expect(fs.files.get("/v/Trip (2).md")).toBe("---\nid: p1\ntags:\n  - travel\nupdated: 2026-11-01\n---\n# Plan\n");
     const titles = [...store.pages.values()].map((p) => p.title);
     expect(titles.filter((t) => t === "Trip")).toHaveLength(2);
     expect(titles).toEqual(expect.arrayContaining(["Ideas", "Old"]));

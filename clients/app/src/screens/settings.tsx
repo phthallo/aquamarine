@@ -133,7 +133,7 @@ function Workspace(props: { store: Store }) {
   const vault = () => store().vault;
   const vaultStatus = () => {
     const v = vault();
-    return v.error ? v.error : v.busy ? "Writing" : v.mirroredAt ? `Mirrored ${fmtRelative(v.mirroredAt.toISOString())}` : "Not mirrored yet";
+    return v.error || v.notice || (v.busy ? "Writing" : v.mirroredAt ? `Mirrored ${fmtRelative(v.mirroredAt.toISOString())}` : "Not mirrored yet");
   };
   // The old folder keeps its files; the workspace mirrors into the new one.
   async function chooseVault() {

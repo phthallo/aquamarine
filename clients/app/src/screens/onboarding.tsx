@@ -41,10 +41,10 @@ export function WorkspaceFolder(props: { store: Store }) {
 
   async function choose(create: boolean) {
     const vault = props.store.vault;
-    const picked = await vault.fs.pickFolder(create ? "Choose where to make the workspace folder" : "Choose the workspace folder");
+    const picked = await vault.fs.pickFolder(create ? "Choose where to make the workspace folder" : "Choose the workspace folder", !create);
     if (!picked) return;
     setBusy(true);
-    await attempt(() => vault.open(create ? `${picked.replace(/\/+$/, "")}/${fileName(name())}` : picked));
+    await attempt(async () => vault.open(create ? await vault.fs.createFolder(picked, fileName(name())) : picked));
     setBusy(false);
   }
 
