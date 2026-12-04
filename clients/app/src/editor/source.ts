@@ -1,6 +1,7 @@
 import { EditorState, EditorSelection, Prec, RangeSetBuilder, StateField, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, keymap, placeholder, type DecorationSet, type KeyBinding, type ViewUpdate } from "@codemirror/view";
 import { regions } from "../columns";
+import { calloutHeader, calloutType } from "../callout";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { indentUnit, syntaxTree } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
@@ -50,8 +51,6 @@ const markerField = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field)
 });
 
-const CALLOUT_TITLE = /^> ?\[!([a-z]+)\][+-]?/i;
-
 // The first line of each quote on screen that is a callout's title. The
 // quotes come from the editor's own reading of the Markdown, so a later
 // line of a quote that looks like a title is not one.
@@ -65,10 +64,10 @@ function calloutTitles(view: EditorView) {
       enter(node) {
         if (node.name !== "Blockquote") return;
         const line = doc.lineAt(node.from);
-        const title = line.from > last && doc.sliceString(node.from, line.to).match(CALLOUT_TITLE);
-        if (!title) return;
+        const head = line.from > last && calloutHeader(doc.sliceString(node.from, line.to).replace(/^> ?/, ""));
+        if (!head) return;
         last = line.from;
-        found.add(line.from, line.from, Decoration.line({ class: "cm-callout-line", attributes: { "data-callout": title[1].toLowerCase() } }));
+        found.add(line.from, line.from, Decoration.line({ class: "cm-callout-line", attributes: { "data-callout": calloutType(head.kind) } }));
       }
     });
   }

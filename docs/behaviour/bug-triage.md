@@ -95,7 +95,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 | 85 | The failed-token limit counts only `aqm_` tokens | low | fix | still present |
 | 86 | The docs pages and the OAuth page name "Settings, Devices", which no longer exists | low | fix | still present |
 | 87 | "Tasks from the journal" on the Assistant tab is editable by a member, whose save is refused | low | fix | still present |
-| 88 | Edit mode accepts only letters in a callout type and shows footnotes as text | low | fix | still present |
+| 88 | Edit mode accepts only letters in a callout type and shows footnotes as text | low | fix | fixed |
 | 89 | The drawn graph has no screen-reader text list | low | fix | still present |
 | 90 | Auto-extend can add 15 minutes twice from two devices | low | fix | still present |
 
@@ -787,7 +787,7 @@ Each is low and not confirmed.
 
 ## 88. Edit mode accepts only letters in a callout type and shows footnotes as text
 
-- **Status:** still present on main 0bae97d3. `clients/app/src/editor/markdown_doc.ts` reads a callout kind only when it matches `/^[a-z]+$/i`, and the rich editor has no footnote node.
+- **Status:** fixed on branch fix/known-issues-2, commit "fix(editor): read every core callout type and show footnotes in edit mode". `clients/app/src/callout.ts` reads a callout header by the core's rule, and `clients/app/src/editor/markdown_doc.ts` has `footnote_ref` and `footnote_def` nodes.
 - **Where the user meets it:** a note with `> [!my-note]` or `[^1]` is opened in edit mode.
 - **What happens:** `[!my-note]` and `[!faq|meta]` stay plain quotes, and `[^1]` shows as text. Read mode and published pages draw both correctly. The text round-trips unchanged.
 - **Raised by:** [page editor](notes/page-editor.md#open-questions-and-verification).

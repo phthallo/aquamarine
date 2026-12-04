@@ -108,9 +108,9 @@ update.
   type, tables, task lists, footnotes. Wikilinks, highlights and comments
   are read only outside code. HTML is sanitised and remote images are
   blocked. Typing `[[` in the editor opens a note title picker, and
-  renaming a note from the editor title rewrites links to it. Open items:
-  edit mode accepts only `[a-z]+` callout types (`editor/markdown_doc.ts`)
-  and shows footnotes as text. Import (zip or .md files, folders as parent
+  renaming a note from the editor title rewrites links to it. Edit mode
+  reads callouts by the core's rule (`src/callout.ts`) and shows footnote
+  references and definitions as footnotes. Import (zip or .md files, folders as parent
   pages, frontmatter tags and aliases) and an export zip. Archived notes
   can be deleted for good and are searchable. Daily note from a "Daily
   note" template under a "Daily notes" folder, tags that list the notes
@@ -326,8 +326,7 @@ Out of scope (reason):
 - `docs/rewrite/solid-port.md`: every item is ticked. The tick for sending
   unsent writes holds for the sign-in gate's sign-out buttons, and a 401
   keeps the outbox on the device (`ed60b93b`).
-- Open items from the 2026-12-04 audit: edit mode accepts only `[a-z]+`
-  callout types and shows footnotes as text; the drawn graph has no
+- Open items from the 2026-12-04 audit: the drawn graph has no
   screen-reader text list; auto-extend runs from the client store, so
   two devices on the same session can each add 15 minutes.
 - AI residuals (not rechecked since 2026-11-07): replies are not streamed

@@ -3,6 +3,7 @@ import DOMPurify from "dompurify";
 import { parser, GFM } from "@lezer/markdown";
 import { parseReference } from "./references";
 import { isRawLabel, urlLabel } from "./link_label";
+import { calloutType } from "./callout";
 import { MARK, columnsHtml, markColumns, withoutMarkers } from "./columns";
 
 // Obsidian-flavoured Markdown: frontmatter, [[wikilinks]], ==highlights==,
@@ -395,12 +396,6 @@ function withFootnotes(tokens: Token[]) {
   return tokens;
 }
 
-// A callout's type as comrak reads it: the text before `|`, trimmed, in
-// lower case, with spaces as hyphens.
-function calloutKind(raw: string) {
-  return unescapeAttr(raw).split("|")[0].trim().toLowerCase().split(/\s+/).filter(Boolean).join("-");
-}
-
 marked.use({
   gfm: true,
   breaks: false,
@@ -417,9 +412,9 @@ marked.use({
       const html = this.parser.parse(tokens);
       // The title is the rest of the first line, with its markup.
       const callout = html.match(/^<p>\[!([^\]\n<]+)\][+-]?(?=[ \t\n]|<\/p>|<br>)[ \t]*((?:[^\n<]|<(?!\/p>|br>))*)/);
-      const kind = callout ? calloutKind(callout[1]) : "";
-      if (!callout || !kind) return `<blockquote>\n${html}</blockquote>\n`;
-      const title = callout[2].trim() || escapeAttr(kind[0].toUpperCase() + kind.slice(1));
+      if (!callout) return `<blockquote>\n${html}</blockquote>\n`;
+      const kind = calloutType(unescapeAttr(callout[1]));
+      const title = callout[2].trim() || escapeAttr(kind.charAt(0).toUpperCase() + kind.slice(1));
       const after = html.slice(callout[0].length);
       // The first paragraph goes on under the title unless the title ended it.
       const rest = after.startsWith("</p>") ? after.replace(/^<\/p>\s*/, "") : `<p>${after.replace(/^(<br>)?\n?/, "")}`;
