@@ -1,8 +1,8 @@
 import { isLocal, type Store } from "./store";
 import { isoDate } from "./format";
-import type { AiBlock, AiRun } from "./types";
+import type { AiBlock, AiRun, JournalSource } from "./types";
 import { aiNote, entryAnchor, journalEntry, withAddition, withJournalEntry, withoutJournalEntry } from "./journal";
-import { note } from "./notify";
+import { note, undoNote } from "./notify";
 import { RUN_POLL_MS } from "./ai_session";
 import type { SweepItem } from "./sweep";
 import { recordDecision } from "./suggest_decisions";
@@ -38,6 +38,8 @@ export interface CaptureMessage {
   plain: boolean;
   // Tasks added without the AI.
   tasks: number;
+  // The server ids of the tasks made from checkbox lines before the AI run.
+  quick: string[];
   error: string | null;
 }
 
@@ -202,7 +204,7 @@ export class CaptureChat {
     text = text.trim();
     if (!text) return this.queue;
     const generation = this.store.generation;
-    const message: CaptureMessage = { id: `c${++count}`, text, chip, pageId: null, written: null, leftOut: false, sent: new Date(), run: null, plain: false, tasks: 0, error: null };
+    const message: CaptureMessage = { id: `c${++count}`, text, chip, pageId: null, written: null, leftOut: false, sent: new Date(), run: null, plain: false, tasks: 0, quick: [], error: null };
     this.live.set(message.id, message);
     this.messages = [...this.messages, { ...message }];
     this.store.changed();
@@ -238,12 +240,24 @@ export class CaptureChat {
       return this.update(message);
     }
     const text = message.text;
+    const quick = await this.quickTasks(message, from);
     // The run links tasks by the note's server id, which a note made on
-    // this device has once its create is sent.
-    if (from && isLocal(store.serverId(from.pageId))) await store.flush();
+    // this device has once its create is sent, and updates the checkbox
+    // lines' tasks by theirs.
+    if ((from && isLocal(store.serverId(from.pageId))) || quick.length) await store.flush();
     if (store.stale(generation)) return;
+    const quickIds = quick.map((id) => store.serverId(id));
+    // A task still unsent would arrive beside the one the AI makes.
+    if (quickIds.some(isLocal)) {
+      message.plain = true;
+      return this.update(message);
+    }
+    message.quick = quickIds;
     const page = from && store.serverId(from.pageId);
-    const journal = page && !isLocal(page) ? { journal_page_id: page, ...(from.anchor && { journal_anchor: from.anchor }) } : {};
+    const journal = {
+      ...(page && !isLocal(page) ? { journal_page_id: page, ...(from.anchor && { journal_anchor: from.anchor }) } : {}),
+      ...(quickIds.length ? { quick_task_ids: quickIds } : {})
+    };
     const day = isoDate(message.sent);
     if (day !== this.conversationDay || this.conversationRuns >= RUNS_PER_CONVERSATION) {
       this.conversation = undefined;
@@ -267,6 +281,30 @@ export class CaptureChat {
       return this.update(message);
     }
     await this.settle(message, generation);
+  }
+
+  // With the AI on, checkbox lines become tasks before the AI reads the
+  // message, as the server's rule-based parser reads them; the run then
+  // updates those tasks rather than making them again. Not while notes are
+  // encrypted, where the AI alone makes them, as a draft's preview does.
+  private async quickTasks(message: CaptureMessage, from?: JournalSource) {
+    const lines = message.text.split("\n").flatMap((line) => line.match(TASK_LINE)?.[1].trim() || []);
+    if (!lines.length || await notesSealed(this.store)) return [];
+    const ids: string[] = [];
+    for (const line of lines) ids.push((await this.store.capture(line, from))[0].id);
+    message.tasks += ids.length;
+    this.update(message);
+    undoNote(ids.length === 1 ? "Added 1 task" : `Added ${ids.length} tasks`, () => this.removeQuick(message, ids));
+    return ids;
+  }
+
+  private async removeQuick(message: CaptureMessage, ids: string[]) {
+    // A create still being sent would otherwise be dropped from the queue
+    // here and saved on the server anyway.
+    if (ids.some((id) => isLocal(this.store.serverId(id)))) await this.store.flush();
+    for (const id of ids) await this.store.deleteTask(this.store.serverId(id));
+    message.tasks = Math.max(0, message.tasks - ids.length);
+    this.update(message);
   }
 
   // Takes the message's text back out of the daily note.
@@ -334,7 +372,8 @@ export class CaptureChat {
 
     const addition = run.blocks?.find((b): b is JournalBlock => b.type === "journal");
     const request = !!run.blocks?.some((b) => b.type === "not_journal");
-    if ((onlyATask(message.text, run) || request) && !addition) {
+    const oneCheckbox = message.quick.length === 1 && !message.text.trim().includes("\n");
+    if ((onlyATask(message.text, run) || oneCheckbox || request) && !addition) {
       const held = !!message.written;
       await this.unjournal(message.id);
       // An entry edited in the note stays there, so there's nothing to keep.

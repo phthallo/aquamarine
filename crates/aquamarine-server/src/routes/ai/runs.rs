@@ -62,7 +62,10 @@ const CONTEXT_SCALARS: &[&str] = &[
 // Kept from the conversation's first message, so that a reply cannot turn a
 // question into a capture run, which saves changes at once.
 const CONTEXT_OF_CONVERSATION: &[&str] = &["light", "capture", "timezone"];
-const CONTEXT_LISTS: &[&str] = &["task_ids", "event_ids", "page_ids"];
+// `quick_task_ids`: in a capture run, the tasks the app already made from
+// the message's checkbox lines; the run updates them instead of making them
+// again.
+const CONTEXT_LISTS: &[&str] = &["task_ids", "event_ids", "page_ids", "quick_task_ids"];
 
 const COLUMNS: &str =
     "id, conversation_id, prompt, reply, status, error, question, context, blocks, created_at";
@@ -380,6 +383,40 @@ async fn journal_entry(
     Ok(())
 }
 
+/// Keeps `quick_task_ids` only in a capture run, and only the workspace's
+/// own tasks, in the order sent.
+async fn quick_tasks(
+    conn: &mut PgConnection,
+    account: Uuid,
+    context: &mut Map<String, Value>,
+) -> Result<(), ApiError> {
+    let sent: Vec<Uuid> = context
+        .remove("quick_task_ids")
+        .and_then(|ids| ids.as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|id| Uuid::parse_str(&params::to_s(id)).ok())
+        .collect();
+    if sent.is_empty() || context.get("capture").and_then(params::boolean) != Some(true) {
+        return Ok(());
+    }
+    let known: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM tasks WHERE account_id = $1 AND id = ANY($2)")
+            .bind(account)
+            .bind(&sent)
+            .fetch_all(&mut *conn)
+            .await?;
+    let kept: Vec<String> = sent
+        .iter()
+        .filter(|id| known.contains(id))
+        .map(Uuid::to_string)
+        .collect();
+    if !kept.is_empty() {
+        context.insert("quick_task_ids".into(), json!(kept));
+    }
+    Ok(())
+}
+
 fn refused(message: &str) -> Response {
     (StatusCode::CONFLICT, Json(json!({ "error": message }))).into_response()
 }
@@ -432,6 +469,7 @@ async fn create(
         context = follow_up_context(&conversation.context, context);
     }
     journal_entry(&mut tx, ctx.account.id, &mut context).await?;
+    quick_tasks(&mut tx, ctx.account.id, &mut context).await?;
     if let Some(selection) = context.get("selection") {
         let cut: String = params::to_s(selection)
             .chars()

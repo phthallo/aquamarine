@@ -80,7 +80,12 @@ update.
   and only its task-marked lines become tasks. While the caret is on a
   `- [ ]` line in today's tray, a line under the box shows what the
   server's rule-based parser read from it (`src/quick_parse.ts`); not while
-  notes are encrypted.
+  notes are encrypted. With the AI on, a sent message's `- [ ]` lines become
+  tasks through that parser before the run starts, with Undo, and the run
+  gets their ids as `quick_task_ids`. The run's `tasks_create` for such a
+  line becomes a `tasks_update` of the saved task for the fields it read
+  differently, or nothing when they agree (`routes/ai/agent.rs`,
+  `quick_task`). Not while notes are encrypted.
 - Other screens: tasks with nine views, calendar (day and week, drag to
   move, drag the bottom edge to resize, timezone picker, per-event timezone,
   event descriptions in Markdown, delete with Undo), notes with a block

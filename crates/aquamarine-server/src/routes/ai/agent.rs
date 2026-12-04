@@ -387,7 +387,7 @@ async fn drive(
     // ends with an empty turn.
     let mut said = String::new();
     let mut stored: Option<String> = None;
-    let mut reads = NoteReads::default();
+    let mut seen = Seen::default();
     for _ in 0..if light { LIGHT_TURNS } else { MAX_TURNS } {
         still_running(pool, run.id).await?;
         let definitions = tools.definitions();
@@ -461,7 +461,7 @@ async fn drive(
                 results.push(result(&call.id, told, false));
             } else {
                 let now = capture.then_some(pool);
-                results.push(handle(&mut conn, &ws, run, &tools, &mut reads, call, now).await?);
+                results.push(handle(&mut conn, &ws, run, &tools, &mut seen, call, now).await?);
             }
         }
         for ask in asks.iter().skip(1) {
@@ -1093,6 +1093,191 @@ fn from_journal(context: &Map<String, Value>, args: &mut Map<String, Value>) {
     };
 }
 
+const QUICK_GONE: &str =
+    "The task the app saved from this checkbox line was removed. Don't make it again.";
+
+/// What a capture run's `tasks_create` does when the app already saved the
+/// message's checkbox lines as tasks (`quick_task_ids`).
+#[derive(Debug, PartialEq)]
+enum Quick {
+    /// No saved task is this one: make it.
+    Create,
+    /// The saved task already reads this way.
+    Same(Uuid),
+    /// `tasks_update` arguments for what the model read differently.
+    Update(Map<String, Value>),
+    /// The message holds only checkbox lines and their tasks are gone.
+    Gone,
+}
+
+/// A task the app saved from a checkbox line, as the model's reading is
+/// compared with it.
+struct QuickTask {
+    id: Uuid,
+    title: String,
+    due_on: Option<chrono::NaiveDate>,
+    scheduled_at: Option<NaiveDateTime>,
+    project_id: Option<Uuid>,
+    tags: Vec<String>,
+}
+
+async fn quick_task(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    run: &Run,
+    claimed: &mut Vec<Uuid>,
+    args: &Map<String, Value>,
+) -> Result<Quick, ApiError> {
+    let ids: Vec<Uuid> = run
+        .context
+        .get("quick_task_ids")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|id| Uuid::parse_str(&params::to_s(id)).ok())
+        .collect();
+    if ids.is_empty() {
+        return Ok(Quick::Create);
+    }
+    let mut tags = crate::tags::names(conn, "Task", &ids).await?;
+    let mut saved = Vec::new();
+    for id in ids {
+        let Ok(task) = crate::routes::tasks::find(conn, ws, &id.to_string()).await else {
+            continue;
+        };
+        saved.push(QuickTask {
+            id,
+            title: task.f.title.unwrap_or_default(),
+            due_on: task.f.due_on,
+            scheduled_at: task.f.scheduled_at,
+            project_id: task.f.project_id,
+            tags: tags.remove(&id).unwrap_or_default(),
+        });
+    }
+    let title = args.get("title").map(params::to_s).unwrap_or_default();
+    let only = only_checkbox_lines(&run.prompt);
+    let titles: Vec<&str> = saved.iter().map(|t| t.title.as_str()).collect();
+    let taken: Vec<bool> = saved.iter().map(|t| claimed.contains(&t.id)).collect();
+    let Some(at) = pair_quick(&titles, &taken, &title, only) else {
+        return Ok(if only { Quick::Gone } else { Quick::Create });
+    };
+    let task = &saved[at];
+    if taken[at] {
+        return Ok(Quick::Same(task.id));
+    }
+    claimed.push(task.id);
+    let changes = quick_changes(task, args, ws.zone);
+    Ok(if changes.len() > 1 {
+        Quick::Update(changes)
+    } else {
+        Quick::Same(task.id)
+    })
+}
+
+/// Whether every line of the message with text is a checkbox line, as the
+/// app reads one: "- [ ] call mum", "[ ] call mum".
+fn only_checkbox_lines(prompt: &str) -> bool {
+    let checkbox = |line: &str| {
+        let rest = line.trim_start();
+        let rest = rest.strip_prefix('-').map_or(rest, str::trim_start);
+        let rest = rest.strip_prefix("[ ]").or_else(|| rest.strip_prefix("[]"));
+        rest.is_some_and(|r| r.starts_with(char::is_whitespace) && !r.trim().is_empty())
+    };
+    let mut lines = prompt.lines().filter(|l| !l.trim().is_empty()).peekable();
+    lines.peek().is_some() && lines.all(checkbox)
+}
+
+/// Lowercase words of three letters or more.
+fn title_words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 3)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The saved task the model's title stands for: the one sharing the most
+/// words with it, a word counting when one is the start of the other
+/// ("cal" and "call"). With no shared word, a message of only checkbox
+/// lines still means one of them: the first not yet matched.
+fn pair_quick(saved: &[&str], taken: &[bool], title: &str, only: bool) -> Option<usize> {
+    let words = title_words(title);
+    let shared = |saved: &str| {
+        title_words(saved)
+            .iter()
+            .filter(|s| {
+                words
+                    .iter()
+                    .any(|w| w.starts_with(s.as_str()) || s.starts_with(w.as_str()))
+            })
+            .count()
+    };
+    let best = (0..saved.len())
+        .map(|i| (shared(saved[i]), !taken[i], std::cmp::Reverse(i)))
+        .enumerate()
+        .max_by_key(|(_, key)| *key)
+        .filter(|(_, (count, _, _))| *count > 0)
+        .map(|(i, _)| i);
+    if best.is_some() || !only {
+        return best;
+    }
+    (0..saved.len())
+        .find(|&i| !taken[i])
+        .or(if saved.is_empty() { None } else { Some(0) })
+}
+
+/// `tasks_update` arguments: the id, then each of title, due date,
+/// scheduled time, project and tags the model read differently from the
+/// saved task. A field the model left out or blank keeps what was saved;
+/// titles differing only in case or spacing are the same.
+fn quick_changes(task: &QuickTask, args: &Map<String, Value>, zone: Tz) -> Map<String, Value> {
+    let mut changes = Map::new();
+    changes.insert("id".into(), json!(task.id.to_string()));
+    let sent = |key: &str| args.get(key).filter(|v| params::present(v));
+    if let Some(title) = sent("title") {
+        let squeeze = |t: &str| {
+            t.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase()
+        };
+        if squeeze(&params::to_s(title)) != squeeze(&task.title) {
+            changes.insert("title".into(), title.clone());
+        }
+    }
+    if let Some(due) = sent("due_on")
+        && time::parse_date(&params::to_s(due)) != task.due_on
+    {
+        changes.insert("due_on".into(), due.clone());
+    }
+    if let Some(at) = sent("scheduled_at")
+        && time::parse_time(&params::to_s(at), zone) != task.scheduled_at
+    {
+        changes.insert("scheduled_at".into(), at.clone());
+    }
+    if let Some(project) = sent("project_id")
+        && Uuid::parse_str(&params::to_s(project)).ok() != task.project_id
+    {
+        changes.insert("project_id".into(), project.clone());
+    }
+    if let Some(Value::Array(tags)) = args.get("tags") {
+        let set = |names: &mut dyn Iterator<Item = String>| {
+            let mut names: Vec<String> = names
+                .map(|n| crate::tags::normalize(&n))
+                .filter(|n| !n.is_empty())
+                .collect();
+            names.sort();
+            names.dedup();
+            names
+        };
+        let read = set(&mut tags.iter().map(params::to_s));
+        if !read.is_empty() && read != set(&mut task.tags.iter().cloned()) {
+            changes.insert("tags".into(), Value::Array(tags.clone()));
+        }
+    }
+    changes
+}
+
 /// `handle`: a read runs now; a write becomes a proposed action. With
 /// `save` (a capture run), a write that can be undone is also applied now.
 async fn handle(
@@ -1100,7 +1285,7 @@ async fn handle(
     ws: &Ws,
     run: &Run,
     tools: &Toolbox,
-    reads: &mut NoteReads,
+    seen: &mut Seen,
     call: &Call,
     save: Option<&PgPool>,
 ) -> Result<Value, Stop> {
@@ -1132,16 +1317,35 @@ async fn handle(
     if !tool.write {
         let (text, error) = tools.call(conn, ws, tool, &input).await?;
         if !error && tool.server.is_none() && tool.name == "notes_get" {
-            reads.read(&input);
+            seen.notes.read(&input);
         }
         return Ok(result(&call.id, text, error));
     }
     let mut args = tool.sent_args(&input);
+    let mut tool = tool;
     if tool.action_tool() == "tasks_create" && tool.server.is_none() {
         from_journal(&run.context, &mut args);
+        match quick_task(conn, ws, run, &mut seen.quick, &args).await? {
+            Quick::Create => {}
+            Quick::Gone => return Ok(result(&call.id, QUICK_GONE, true)),
+            Quick::Same(id) => {
+                return Ok(result(
+                    &call.id,
+                    format!("Saved already as task {id}, as you read it. Nothing changed."),
+                    false,
+                ));
+            }
+            Quick::Update(update) => match tools.find("tasks_update") {
+                Some(update_tool) => {
+                    tool = update_tool;
+                    args = tool.sent_args(&Value::Object(update));
+                }
+                None => return Ok(result(&call.id, QUICK_GONE, true)),
+            },
+        }
     }
     if tool.server.is_none() && replaces_body(&tool.name, &args) {
-        if reads.only_sections(&args) {
+        if seen.notes.only_sections(&args) {
             return Ok(result(&call.id, SECTIONS_ONLY_REFUSED, true));
         }
         let read = note_read(conn, ws, &args).await?;
@@ -1286,6 +1490,14 @@ const SECTIONS_ONLY_REFUSED: &str = "You read only sections of this note, so a n
 #[derive(Default)]
 struct NoteReads(HashMap<String, bool>);
 
+/// What a run's earlier calls did that its later ones depend on: the notes
+/// read, and the saved checkbox tasks a `tasks_create` already matched.
+#[derive(Default)]
+struct Seen {
+    notes: NoteReads,
+    quick: Vec<Uuid>,
+}
+
 impl NoteReads {
     fn read(&mut self, input: &Value) {
         let Some(id) = input.get("id").map(note_key) else {
@@ -1369,6 +1581,8 @@ publishing still wait for the user. Make only the changes their words support, o
 - People they saw or talked to: when people tools are loaded, find the person and log the interaction. Add a person only
   when the name matches nobody.
 - A message that is only a task: create the task and nothing else.
+- A checkbox line (\"- [ ] call mum\") is saved as a task before you read it. Create it as usual with the title, date,
+  time, tags and project you read; the saved task changes to match instead of a second one being made.
 - A task for a named day (\"tomorrow\", \"on Friday\"): set due_on to that date, worked out from the current time.
 - Most messages need no reply: end without text, since the saved changes show themselves. Reply in one short sentence
   only when the user asked you something or a change needs explaining. Never list what you saved.
@@ -1712,6 +1926,99 @@ mod tests {
             let mut args = args.as_object().unwrap().clone();
             from_journal(context.as_object().unwrap(), &mut args);
             assert_eq!(Value::Object(args), expected, "context {context}");
+        }
+    }
+
+    #[test]
+    fn a_message_of_only_checkbox_lines_is_told_apart_from_a_mixed_one() {
+        let cases = [
+            ("- [ ] call mum", true),
+            ("[ ] call mum\n\n-[] buy milk", true),
+            ("  - [ ] tmrw arvo dentist", true),
+            ("- [ ] call mum\nfelt tired today", false),
+            ("call mum tomorrow", false),
+            ("- [ ]", false),
+            ("- [x] done already", false),
+            ("", false),
+        ];
+        for (prompt, only) in cases {
+            assert_eq!(only_checkbox_lines(prompt), only, "{prompt:?}");
+        }
+    }
+
+    #[test]
+    fn the_model_task_pairs_with_the_saved_task_it_stands_for() {
+        let saved = ["call mum tmrw arvo", "buy milk"];
+        let free = [false, false];
+        // (saved titles taken, model title, only checkbox lines, expected)
+        let cases: [(&[bool], &str, bool, Option<usize>); 9] = [
+            (&free, "Call Mum", true, Some(0)),
+            (&free, "Cal mum", true, Some(0)),
+            (&free, "Pick up milk", false, Some(1)),
+            (&free, "Ring my mother", true, Some(0)),
+            (&[true, false], "Phone the parents", true, Some(1)),
+            (&[true, true], "Phone the parents", true, Some(0)),
+            (&free, "Book physio", false, None),
+            (&[true, false], "Call mum", false, Some(0)),
+            (&free, "", true, Some(0)),
+        ];
+        for (taken, title, only, expected) in cases {
+            assert_eq!(
+                pair_quick(&saved, taken, title, only),
+                expected,
+                "{title:?}"
+            );
+        }
+        assert_eq!(pair_quick(&[], &[], "Call mum", true), None);
+        assert_eq!(pair_quick(&[], &[], "Call mum", false), None);
+    }
+
+    #[test]
+    fn only_what_the_model_read_differently_updates_the_saved_task() {
+        let zone: Tz = "Australia/Sydney".parse().unwrap();
+        let project = Uuid::from_u128(7);
+        let task = QuickTask {
+            id: Uuid::from_u128(1),
+            title: "call mum tmrw arvo".into(),
+            due_on: chrono::NaiveDate::from_ymd_opt(2026, 11, 4),
+            scheduled_at: None,
+            project_id: Some(project),
+            tags: vec!["family".into()],
+        };
+        let id = json!(task.id.to_string());
+        let cases = [
+            (
+                json!({ "title": "Call  Mum tmrw ARVO", "due_on": "2026-11-04", "tags": ["Family"] }),
+                json!({ "id": id }),
+            ),
+            (
+                json!({ "title": "Call mum", "page_id": "day", "source_anchor": "09:05" }),
+                json!({ "id": id, "title": "Call mum" }),
+            ),
+            (
+                json!({ "due_on": "", "scheduled_at": null, "tags": [] }),
+                json!({ "id": id }),
+            ),
+            (
+                json!({ "due_on": "2026-11-04", "scheduled_at": "2026-11-04T15:00" }),
+                json!({ "id": id, "scheduled_at": "2026-11-04T15:00" }),
+            ),
+            (
+                json!({ "due_on": "2026-11-05" }),
+                json!({ "id": id, "due_on": "2026-11-05" }),
+            ),
+            (
+                json!({ "project_id": project.to_string() }),
+                json!({ "id": id }),
+            ),
+            (
+                json!({ "tags": ["family", "calls"] }),
+                json!({ "id": id, "tags": ["family", "calls"] }),
+            ),
+        ];
+        for (args, expected) in cases {
+            let changes = quick_changes(&task, args.as_object().unwrap(), zone);
+            assert_eq!(Value::Object(changes), expected, "{args}");
         }
     }
 
