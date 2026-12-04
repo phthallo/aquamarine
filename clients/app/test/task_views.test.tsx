@@ -96,6 +96,47 @@ describe("moves", () => {
   });
 });
 
+describe("reordering", () => {
+  // jsdom has no layout: each card is 100px tall, stacked in the order shown.
+  const layOut = (node: HTMLElement) => node.querySelectorAll<HTMLElement>(".vcard").forEach((c) => {
+    const i = [...(c.parentElement?.children || [])].indexOf(c);
+    c.getBoundingClientRect = () => ({ top: i * 100, height: 100, bottom: i * 100 + 100, left: 0, right: 100, width: 100, x: 0, y: i * 100, toJSON() {} });
+  });
+  const drag = (from: HTMLElement, to: HTMLElement, y: number) => {
+    from.dispatchEvent(Object.assign(new Event("dragstart", { bubbles: true }), { dataTransfer: { setData() {}, effectAllowed: "" } }));
+    to.dispatchEvent(Object.assign(new Event("drop", { bubbles: true, cancelable: true }), { clientY: y }));
+  };
+  const column = [
+    task({ id: "x", title: "X", position: 0 }), task({ id: "y", title: "Y", position: 1 }), task({ id: "z", title: "Z", position: 2 }),
+    task({ id: "n", title: "N", board_column: 1 })
+  ];
+  const card = (node: HTMLElement, id: string) => q(node, `.vcard[data-id="${id}"]`);
+
+  it("puts a card dropped between two cards of a Kanban column there, and a card from another column too", () => {
+    const moves: [string, Partial<Task>][] = [];
+    const orders: string[][] = [];
+    const node = renderTaskView("kanban", column, { today, onMove: (t, p) => moves.push([t.id, p]), onReorder: (_t, ids) => orders.push(ids) });
+    layOut(node);
+    const backlog = node.querySelectorAll<HTMLElement>(".vcol")[0];
+    drag(card(node, "z"), backlog, 40);
+    drag(card(node, "n"), backlog, 160);
+    drag(card(node, "x"), backlog, 40);
+    expect(orders).toEqual([["z", "x", "y"], ["x", "y", "n", "z"]]);
+    expect(moves).toEqual([["n", { board_column: 0 }]]);
+  });
+
+  it("reorders a List group by drag and takes no cards from other groups", () => {
+    const orders: string[][] = [];
+    const tasks = [task({ id: "a", title: "A", due_on: today }), task({ id: "b", title: "B", due_on: today }), task({ id: "c", title: "C" })];
+    const node = renderTaskView("list", tasks, { today, onReorder: (_t, ids) => orders.push(ids) });
+    layOut(node);
+    const [todayGroup] = node.querySelectorAll<HTMLElement>(".vgroup");
+    drag(card(node, "b"), todayGroup, 10);
+    drag(card(node, "c"), todayGroup, 10);
+    expect(orders).toEqual([["b", "a"]]);
+  });
+});
+
 describe("rendering", () => {
   it("renders every view with every root task and no subtasks", () => {
     for (const view of VIEW_IDS) {

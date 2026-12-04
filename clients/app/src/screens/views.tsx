@@ -173,6 +173,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
         onOpen={(task) => props.nav.task(task.id)}
         onToggle={(task) => (task.status === "done" ? attempt(() => props.store.reopenTask(task.id)) : finishTask(props.store, task.id))}
         onMove={(task, patch) => attempt(() => move(task, patch))}
+        onReorder={(_task, ids) => attempt(() => props.store.reorderTasks(ids))}
         onAdd={(patch) => props.nav.newTask(patch)}
         onNavigate={setAnchor}
         cardExtra={(task) => <TaskChanges store={props.store} task={task} />}
