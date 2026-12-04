@@ -441,6 +441,8 @@ export function fakeServer(options = {}) {
     }
     if (path === "/changes") {
       const since = Number(u.searchParams.get("since"));
+      // Like the server once it has pruned the rows after `since`.
+      if (state.prunedBelow != null && since < state.prunedBelow) return json({ reset: true, cursor: state.cursor, more: false, changes: [] });
       return json({ cursor: state.cursor, changes: state.changes.filter((c) => c.id > since), more: false });
     }
     if (path === "/captures") {

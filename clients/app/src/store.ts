@@ -706,6 +706,12 @@ export class Store extends EventTarget {
       while (more) {
         const feed = await this.api.changes(this.cursor);
         if (this.stale(generation)) return;
+        // The server pruned the changes after this cursor, deletions among
+        // them: only a full refresh brings this device back in step.
+        if (feed.reset) {
+          this._refreshAgain = true;
+          return;
+        }
         if (feed.changes.length) received = true;
         for (const change of feed.changes) {
           if (change.type === "Account" || change.type === "Tag") meChanged = true;

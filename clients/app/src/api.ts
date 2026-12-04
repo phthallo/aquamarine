@@ -207,7 +207,8 @@ export class Api {
     if (only.id) query.id = only.id;
     return this.get<CalendarEvent[]>("/calendar_events", query);
   }
-  changes(since: number) { return this.get<{ cursor: number; changes: Change[]; more?: boolean }>("/changes", { since: String(since) }); }
+  // `reset`: the server no longer keeps the changes after `since`.
+  changes(since: number) { return this.get<{ cursor: number; changes: Change[]; more?: boolean; reset?: boolean }>("/changes", { since: String(since) }); }
   search(q: string, filters: SearchFilters = {}) { return this.get<SearchResults>("/search", { q, ...filterParams(filters) }); }
   // The week holding `date` (YYYY-MM-DD); this week without one.
   report(date?: string) { return this.get<Report>("/report", date ? { date } : undefined); }

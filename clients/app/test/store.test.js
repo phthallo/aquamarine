@@ -267,6 +267,18 @@ describe("sync", () => {
     expect(store.inbox.map((t) => t.id)).toContain("t9");
   });
 
+  it("refetches everything when the server no longer keeps the changes after the cursor", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    // Deleted while this device was away, and the change row since pruned.
+    server.state.tasks = [];
+    server.state.cursor = 40;
+    server.state.prunedBelow = 30;
+    await store.sync();
+    await vi.waitFor(() => expect(store.tasks.size).toBe(0));
+    expect(store.cursor).toBe(40);
+  });
+
   it("drops a kept page body on refresh when the page changed elsewhere", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
