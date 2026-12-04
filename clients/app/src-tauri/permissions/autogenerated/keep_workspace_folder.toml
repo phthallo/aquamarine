@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-keep-workspace-folder"
+description = "Enables the keep_workspace_folder command without any pre-configured scope."
+commands.allow = ["keep_workspace_folder"]
+
+[[permission]]
+identifier = "deny-keep-workspace-folder"
+description = "Denies the keep_workspace_folder command without any pre-configured scope."
+commands.deny = ["keep_workspace_folder"]

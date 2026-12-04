@@ -72,7 +72,14 @@ export interface LocalFs {
   // the watcher fails to start (it is retried) and null once it runs.
   // Returns the unwatch.
   watch?(path: string, fn: () => void, status?: (error: string | null) => void): () => void;
-  pickFolder?(title?: string): Promise<string | null>;
+  // `contents`: allow what is in the folder too, not only list it. A folder
+  // picked to make the workspace folder in needs only the list.
+  pickFolder?(title?: string, contents?: boolean): Promise<string | null>;
+  // Makes the folder `name` in a picked `parent` and allows only it.
+  createFolder?(parent: string, name: string): Promise<string>;
+  // Keeps a picked folder allowed after a restart, or stops doing so.
+  keepFolder?(path: string): Promise<void>;
+  forgetFolder?(path: string): Promise<void>;
   // Shows the folder in the system file manager.
   openFolder?(path: string): Promise<void>;
   homeDir?(): Promise<string>;
@@ -105,10 +112,23 @@ export function localFs(): LocalFs | null {
       start(0);
       return () => { gone = true; if (retry) clearTimeout(retry); stop?.(); };
     },
-    pickFolder: async (title = "Choose the workspace folder") => {
+    pickFolder: async (title = "Choose the workspace folder", contents = true) => {
       const { open } = await import("@tauri-apps/plugin-dialog");
-      // The pick grants the app this folder and everything in it; nothing else on disk.
-      return open({ directory: true, multiple: false, recursive: true, title });
+      // The pick grants the app this folder, and with `contents` everything
+      // in it, until the app quits; nothing else on disk.
+      return open({ directory: true, multiple: false, recursive: contents, title });
+    },
+    createFolder: async (parent, name) => {
+      const { invoke } = await import("@tauri-apps/api/core");
+      return invoke<string>("create_workspace_folder", { parent, name });
+    },
+    keepFolder: async (path) => {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("keep_workspace_folder", { path });
+    },
+    forgetFolder: async (path) => {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("forget_workspace_folder", { path });
     },
     openFolder: async (path) => {
       const { invoke } = await import("@tauri-apps/api/core");

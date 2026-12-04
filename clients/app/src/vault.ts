@@ -270,8 +270,11 @@ export class Vault extends EventTarget {
     const owner = this.ownerOf(path);
     if (owner) throw new Error(`That folder belongs to ${owner.name}. Each workspace needs its own folder.`);
     this.follow();
+    const old = this.path;
+    await this.fs!.keepFolder?.(path);
     await this.fs!.mkdir(path);
     this.store.write(pathKey(this.account!), path);
+    if (old && old !== path) await this.fs!.forgetFolder?.(old).catch(() => {});
     this.reset();
     this.changed();
     await this.run();
