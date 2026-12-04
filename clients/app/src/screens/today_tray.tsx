@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Index, type JSX, on, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Index, type JSX, on, onCleanup, onMount, Show } from "solid-js";
 import { Check, Plus, X } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
@@ -74,9 +74,17 @@ export function DayTray(props: {
   let log!: HTMLDivElement;
   // The newest entry is at the bottom.
   createEffect(on(() => [props.date, entries().length, reply()?.status, reply()?.reply?.length], () => queueMicrotask(() => { if (log) log.scrollTop = log.scrollHeight; })));
+  let tray!: HTMLElement;
+  // Docked, the tray hands focus back to what had it before it opened.
+  let before: Element | null = null;
   onMount(() => {
-    if (props.docked) input.focus();
+    if (props.docked) { before = document.activeElement; input.focus(); }
     if (isToday()) void props.store.captureChat.sweep();
+  });
+  onCleanup(() => {
+    const now = document.activeElement;
+    if (!(before instanceof HTMLElement) || !before.isConnected || tray.contains(before)) return;
+    if (!now || now === document.body || tray.contains(now)) before.focus();
   });
 
   async function writeTo(text: string) {
@@ -100,7 +108,7 @@ export function DayTray(props: {
   const openNote = () => attempt(async () => props.nav.page((isToday() ? await props.store.dailyPage() : props.store.dailyPageFor(props.date)).id));
 
   return (
-    <aside class="today-tray" classList={{ docked: props.docked }} aria-label={heading()} data-ai-ui={props.docked ? "" : undefined}
+    <aside class="today-tray" ref={tray} classList={{ docked: props.docked }} aria-label={heading()} data-ai-ui={props.docked ? "" : undefined} data-today={isToday() ? "" : undefined}
       onKeyDown={(e) => { if (props.docked && e.key === "Escape" && !e.defaultPrevented) props.onClose?.(); }}>
       <h2 class="tray-head">
         {heading()}
