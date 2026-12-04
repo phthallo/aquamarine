@@ -128,7 +128,7 @@ If the server refuses a write, the project returns to the server's version and a
 ## Edge cases
 
 - **Count.** A chip counts open top-level tasks in the project, not subtasks, not done tasks.
-- **Same keyword twice.** Nothing stops two projects having the same keyword; the first active one in order wins.
+- **Same keyword twice.** The server refuses a keyword another project of the workspace already has, archived projects included, with "Keyword has already been taken". The check ignores case and surrounding spaces, since keywords are saved trimmed and in lower case.
 - **Keyword and name.** "#garden" matches a project by keyword or by its name with spaces turned into hyphens.
 - **A project chip click keeps the status** filter ("Done", "All"); only "Unscheduled" becomes "Open" ([task filters](task-filters.md)).
 - **Clicking a project name on a task** opens a task list for that project instead of the task.
@@ -139,8 +139,7 @@ If the server refuses a write, the project returns to the server's version and a
 
 ## Open questions and verification
 
-- **Looks like a bug (low): the keyword is not checked for uniqueness,** so a second project with the same keyword can never be reached by "#keyword".
 - **Product question:** should archiving a project ask first, or move its open tasks?
-- Kept tests: `clients/app/test/store.test.js` "reorders and archives projects locally and sends the writes, with the new project's server id, once back online". `clients/app/test/task_screens.test.tsx` "open the Tasks list filtered to the inbox or to that project", "shows every open task after the project it was filtered to is deleted" and "restores an archived project from the project bar". Contract cases `projects/create`, `projects/update`, `projects/archive-and-restore`, `projects/reorder` and `projects/show-and-destroy`. No kept test covers chip drops or the keyword field.
+- Kept tests: `clients/app/test/store.test.js` "reorders and archives projects locally and sends the writes, with the new project's server id, once back online". `clients/app/test/task_screens.test.tsx` "open the Tasks list filtered to the inbox or to that project", "shows every open task after the project it was filtered to is deleted" and "restores an archived project from the project bar". Contract cases `projects/create`, `projects/update`, `projects/keyword-is-unique`, `projects/archive-and-restore`, `projects/reorder` and `projects/show-and-destroy`. No kept test covers chip drops or the keyword field.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

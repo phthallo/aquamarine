@@ -103,8 +103,27 @@ impl Stored {
         }
     }
 
-    /// `Project`'s validations, in order.
-    fn validate(&self) -> Result<(), ApiError> {
+    /// `Project`'s validations, in order. A keyword names one project of the
+    /// workspace, archived ones included, so "#keyword" and a restore never
+    /// meet two.
+    async fn validate(&self, conn: &mut PgConnection, account_id: Uuid) -> Result<(), ApiError> {
+        let taken: bool = match &self.keyword {
+            Some(keyword) => {
+                sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM projects WHERE account_id = $1 AND keyword = $2 AND id <> $3)",
+                )
+                .bind(account_id)
+                .bind(keyword)
+                .bind(self.id)
+                .fetch_one(&mut *conn)
+                .await?
+            }
+            None => false,
+        };
+        self.check(taken)
+    }
+
+    fn check(&self, keyword_taken: bool) -> Result<(), ApiError> {
         let mut errors = Vec::new();
         let name = self.name.as_deref().unwrap_or("");
         if params::blank(name) {
@@ -122,6 +141,9 @@ impl Stored {
             .is_some_and(|k| k.chars().count() > 40)
         {
             errors.push("Keyword is too long (maximum is 40 characters)".to_string());
+        }
+        if keyword_taken {
+            errors.push("Keyword has already been taken".to_string());
         }
         if errors.is_empty() {
             Ok(())
@@ -201,7 +223,15 @@ pub(crate) async fn save(
     before: &Stored,
     project: Stored,
 ) -> Result<Stored, ApiError> {
-    project.validate()?;
+    if project.keyword.is_some() && project.keyword != before.keyword {
+        let account_id = sqlx::query_scalar("SELECT account_id FROM projects WHERE id = $1")
+            .bind(project.id)
+            .fetch_one(&mut *conn)
+            .await?;
+        project.validate(conn, account_id).await?;
+    } else {
+        project.check(false)?;
+    }
     changes.updated("Project", project.id);
     if project.same(before) {
         return Ok(project);
@@ -328,7 +358,7 @@ async fn insert(
     account_id: Uuid,
     project: &Stored,
 ) -> Result<Stored, ApiError> {
-    project.validate()?;
+    project.validate(conn, account_id).await?;
     let row = sqlx::query(&format!(
         "INSERT INTO projects (id, account_id, name, color, keyword, page_id, position, created_at, updated_at) \
          VALUES ($8, $1, $2, $3, $4, $5, $6, $7, $7) RETURNING {COLUMNS}"

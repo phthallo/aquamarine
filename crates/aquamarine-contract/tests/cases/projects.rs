@@ -10,6 +10,7 @@ pub const CASES: &[Case] = &[
     case("projects/index-is-per-workspace", index_per_workspace),
     case("projects/create", create),
     case("projects/update", update),
+    case("projects/keyword-is-unique", keyword_unique),
     case("projects/archive-and-restore", archive),
     case("projects/reorder", reorder),
     case("projects/show-and-destroy", show_and_destroy),
@@ -111,6 +112,46 @@ fn update(env: &Env) -> Outcome {
     let their_page = page(&other, "Their notes")?.to_string();
     ws.patch(&format!("/projects/{id}"), json!({ "page_id": their_page }))?
         .refused(404, "not found")
+}
+
+/// "#keyword" in a capture names one project, so a workspace's keywords
+/// differ, archived projects included; other workspaces do not count.
+fn keyword_unique(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let garden = ws.create(
+        "/projects",
+        json!({ "name": "Garden", "keyword": "garden" }),
+    )?;
+    let taken = "Keyword has already been taken";
+    ws.post(
+        "/projects",
+        json!({ "name": "Yard", "keyword": " GARDEN " }),
+    )?
+    .refused(422, taken)?;
+    let taxes = ws.create("/projects", json!({ "name": "Taxes" }))?;
+    ws.patch(
+        &format!("/projects/{taxes}"),
+        json!({ "keyword": "garden" }),
+    )?
+    .refused(422, taken)?;
+    ws.patch(
+        &format!("/projects/{garden}"),
+        json!({ "name": "Garden 2026", "keyword": "garden" }),
+    )?
+    .same("/keyword", json!("garden"))?;
+    seed(&ws, "Old", 2, true)?;
+    ws.post(
+        "/projects",
+        json!({ "name": "Old again", "keyword": "old" }),
+    )?
+    .refused(422, taken)?;
+    let other = env.workspace()?;
+    other
+        .post(
+            "/projects",
+            json!({ "name": "Garden", "keyword": "garden" }),
+        )?
+        .same("/keyword", json!("garden"))
 }
 
 fn page(ws: &Workspace, title: &str) -> Result<Uuid, String> {
