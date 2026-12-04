@@ -242,8 +242,10 @@ Planned for this goal (not rechecked since 2026-11-03):
   larger radius, Jost for text.
 
 Out of scope (reason):
-- Graph view, canvas, Excalidraw drawings, Dataview queries, Templater
-  scripts (no plugin runtime, notes stay plain Markdown).
+- Canvas, Excalidraw drawings, Dataview queries, Templater scripts (no
+  plugin runtime, notes stay plain Markdown).
+- A graph of the whole workspace (planned as phase 5 of
+  `docs/rewrite/graph-view.md`; only the graph around one note is built).
 - Map view (a task's location is free text, not coordinates).
 - Voice capture and email forwarding (no inbound mail).
 
