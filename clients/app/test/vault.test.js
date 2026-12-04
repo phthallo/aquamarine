@@ -120,6 +120,36 @@ describe("vault", () => {
     expect(written).toEqual([]);
   });
 
+  // The server's page changes after the mirror wrote its file, then the file
+  // is edited: the folder edit goes on the page, and the server's text is
+  // kept as a conflict copy instead of being overwritten.
+  async function remoteChangeThenFolderEdit({ watched }) {
+    const { server, store, fs, vault } = await setup();
+    if (watched) fs.watch = () => () => {};
+    vault.watch();
+    await vault.run();
+    Object.assign(server.state.pages.find((p) => p.id === "p2"), { body: "- boots\n", updated_at: "2026-11-05T10:00:00Z" });
+    await store.refresh();
+    fs.files.set("/v/Trip/Packing.md", "---\ntags: [list]\n---\n- socks\n- hat\n");
+    await vault.run();
+    await store.flush();
+    return { server, fs, vault };
+  }
+
+  it("keeps the server's text as a conflict copy when a folder edit meets a remote change", async () => {
+    const { server, vault } = await remoteChangeThenFolderEdit({ watched: false });
+    expect(vault.error).toBeNull();
+    expect(server.state.pages.find((p) => p.id === "p2").body).toBe("---\ntags: [list]\n---\n- socks\n- hat\n");
+    expect(server.state.pages.find((p) => p.title === "Packing (conflict copy)")?.body).toBe("- boots\n");
+  });
+
+  it("reads a file edited before the watcher reported it instead of overwriting it", async () => {
+    const { server, fs } = await remoteChangeThenFolderEdit({ watched: true });
+    expect(fs.files.get("/v/Trip/Packing.md")).toBe("---\ntags: [list]\n---\n- socks\n- hat\n");
+    expect(server.state.pages.find((p) => p.id === "p2").body).toBe("---\ntags: [list]\n---\n- socks\n- hat\n");
+    expect(server.state.pages.find((p) => p.title === "Packing (conflict copy)")?.body).toBe("- boots\n");
+  });
+
   it("takes edits to the task lists in the folder instead of overwriting them", async () => {
     const { store, fs, vault } = await setup();
     await vault.run();

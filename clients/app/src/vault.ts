@@ -13,8 +13,9 @@
 //   <vault>/.aquamarine/theme.css     the workspace's custom CSS
 //   <vault>/.aquamarine/settings.json appearance preferences
 //   <vault>/.aquamarine/sections.json sidebar sections and the paths in each
-//   <vault>/.aquamarine/index.json    which file holds which page, and the
-//                                     hash of what was written to it
+//   <vault>/.aquamarine/index.json    which file holds which page, the hash
+//                                     of what was written to it, and the
+//                                     body it was written from
 //   <vault>/.aquamarine/adopted/      task lists that were in the folder
 //                                     before it joined the workspace
 //
@@ -36,8 +37,10 @@ const BODY_FETCHES = 6;
 const SCHEDULE_DELAY = 300;
 
 // `title` and `parent` are what the page had when its file was written; a
-// file stays at its path until one of them changes.
-interface IndexEntry { path: string; hash: string; updated_at?: string; title?: string; parent?: string | null }
+// file stays at its path until one of them changes. `body` is the page body
+// the file was last written from or read as: the base a folder edit is sent
+// on, so a change made elsewhere since then is kept as a conflict copy.
+interface IndexEntry { path: string; hash: string; updated_at?: string; title?: string; parent?: string | null; body?: string }
 // A task list as last written: its hash, which task each line is, and the
 // lines that aren't tasks (headings, notes), kept at the top.
 interface TaskFile { hash: string; lines: { id: string; text: string }[]; head: string[] }
@@ -272,7 +275,8 @@ export class Vault extends EventTarget {
     try {
       await this.adoptIds();
       // Without a watcher there is no telling when the folder changed.
-      if (this.dirty || !this.unwatch || this.watchError) {
+      const pulled = this.dirty || !this.unwatch || !!this.watchError;
+      if (pulled) {
         this.dirty = false;
         try {
           await this.pull();
@@ -282,7 +286,9 @@ export class Vault extends EventTarget {
         }
       }
       if (this.store.stale(generation)) return;
-      await this.mirror(generation);
+      // A task list's index record changes only in the mirror, so a second
+      // pull before it would add the list's new lines again.
+      await this.mirror(generation, pulled);
       this.mirroredAt = new Date();
     } catch (e) {
       this.error = (e as Error)?.message || String(e);
@@ -374,7 +380,8 @@ export class Vault extends EventTarget {
 
   // Store → folder ----------------------------------------------------------
 
-  async mirror(generation = this.store.generation) {
+  // `pulled`: the folder was read back during this mirror already.
+  async mirror(generation = this.store.generation, pulled = false): Promise<void> {
     const store = this.store;
     // A create may have flushed since the run started.
     await this.adoptIds();
@@ -411,6 +418,8 @@ export class Vault extends EventTarget {
     const taken = new Set([...kept.values(), ...TASK_PATHS].map((p) => p.toLowerCase()));
     const used = new Map<string, number>();
     const next: Record<string, IndexEntry> = {};
+    const writes: { path: string; text: string; old: IndexEntry | null }[] = [];
+    const removals: IndexEntry[] = [];
     for (const page of [...pages.values()].filter(isNote).sort((a, b) => a.title.localeCompare(b.title))) {
       if (page.body == null) {
         if (index.pages[page.id]) next[page.id] = index.pages[page.id];
@@ -424,22 +433,33 @@ export class Vault extends EventTarget {
       }
       const text = pageMarkdown(page);
       const old = index.pages[page.id];
-      if (old && old.path !== path) await this.fs!.remove(this.file(old.path));
+      if (old && old.path !== path) removals.push(old);
       // A file that already holds the page's body, as an adopted note does,
       // is left without the frontmatter pageMarkdown would add.
-      const asIs = old?.path === path && page.body != null && old.hash === hash(page.body);
-      if (!asIs) await this.put(path, text, old?.path === path ? old : null);
-      next[page.id] = { path, hash: asIs ? old!.hash : hash(text), updated_at: page.updated_at, title: page.title, parent: page.parent_id ?? null };
+      const asIs = old?.path === path && old.hash === hash(page.body);
+      if (!asIs) writes.push({ path, text, old: old?.path === path ? old : null });
+      next[page.id] = { path, hash: asIs ? old!.hash : hash(text), updated_at: page.updated_at, title: page.title, parent: page.parent_id ?? null, body: page.body };
     }
-    if (store.stale(generation)) return;
     // Until the workspace has synced, a page missing from the store may
     // only not be loaded yet; its file stays.
     const keptPaths = new Set(Object.values(next).map((e) => e.path));
     for (const [id, old] of Object.entries(index.pages)) {
       if (next[id] || keptPaths.has(old.path)) continue;
-      if (store.syncedAt) await this.fs!.remove(this.file(old.path));
+      if (store.syncedAt) removals.push(old);
       else next[id] = old;
     }
+    // The watcher reports a folder edit only after it settles, so a file
+    // about to be replaced or removed is read first; one edited since it was
+    // written is read back into its page before anything is written.
+    const replaced = writes.flatMap((w) => (w.old && w.old.hash !== hash(w.text) ? [w.old] : []));
+    if (!pulled && await this.editedOnDisk([...replaced, ...removals])) {
+      await this.pull();
+      if (store.stale(generation)) return;
+      return this.mirror(generation, true);
+    }
+    for (const old of removals) await this.fs!.remove(this.file(old.path));
+    for (const { path, text, old } of writes) await this.put(path, text, old);
+    if (store.stale(generation)) return;
     index.pages = next;
     const sections = JSON.stringify(sectionsFile(pages, next), null, 2);
     await this.put(`${META}/sections.json`, sections);
@@ -468,6 +488,17 @@ export class Vault extends EventTarget {
     await this.put(`${META}/theme.css`, String(prefs.custom_css || ""));
     await this.put(`${META}/settings.json`, JSON.stringify(Object.fromEntries(APPEARANCE.map((k) => [k, prefs[k]])), null, 2));
     await this.writeIndex(index);
+  }
+
+  // Whether any of these files differs from what the index says was written.
+  // A file that can't be read is not counted.
+  async editedOnDisk(entries: IndexEntry[]) {
+    for (const entry of entries) {
+      let text: string;
+      try { text = await this.fs!.readText(this.file(entry.path)); } catch { continue; }
+      if (hash(text) !== entry.hash) return true;
+    }
+    return false;
   }
 
   // Folder → store ----------------------------------------------------------
@@ -639,15 +670,16 @@ export class Vault extends EventTarget {
     for (const [rel, text] of added) {
       const parent = this.parentFor(dirOf(rel), dirs);
       const page = store.createPage(titleFromPath(rel), text, parent);
-      index.pages[page.id] = { path: rel, hash: hash(text), updated_at: page.updated_at, title: page.title, parent };
+      index.pages[page.id] = { path: rel, hash: hash(text), updated_at: page.updated_at, title: page.title, parent, body: text };
       touched = true;
     }
     for (const [id, e] of Object.entries(index.pages)) {
       if (!onDisk.has(e.path) || !store.pages.has(id)) continue;
       const text = await this.fs!.readText(this.file(e.path));
       if (e.hash === hash(text)) continue;
-      const page = await store.updatePage(id, { body: text });
-      e.hash = hash(pageMarkdown(page));
+      await store.updatePage(id, { body: text }, e.body != null ? { base: e.body } : {});
+      e.hash = hash(text);
+      e.body = text;
       touched = true;
     }
     if (await this.pullSections(index)) touched = true;
