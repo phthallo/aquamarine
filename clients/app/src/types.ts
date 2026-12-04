@@ -653,7 +653,7 @@ export interface AiRun {
   conversation_id: string;
   prompt: string;
   reply: string | null;
-  status: "running" | "done" | "failed";
+  status: "running" | "done" | "failed" | "cancelled";
   error: string | null;
   // A question the model asked; the next message in the conversation answers it.
   question: { text: string; options: string[] } | null;

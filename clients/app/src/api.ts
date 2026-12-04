@@ -456,15 +456,14 @@ export class Api {
   // The browser URL that starts the server's OAuth sign-in.
   aiServerSignIn(id: string) { return this.post<{ url: string }>(`/ai/servers/${id}/sign_in`); }
   // Starts the agent; the run comes back "running" and is polled with aiRunStatus.
-  // A reply passes the conversation it belongs to; the server keeps that
-  // conversation's context, apart from the journal entry each message has.
+  // A reply passes the conversation it belongs to and its own context; the
+  // server keeps the conversation's kind of run and time zone.
   aiRun(prompt: string, context: AiContext, conversationId?: string) {
-    if (!conversationId) return this.post<AiRun>("/ai/runs", { prompt, context });
-    const { journal_page_id, journal_anchor } = context;
-    const entry = journal_page_id ? { context: { journal_page_id, ...(journal_anchor && { journal_anchor }) } } : {};
-    return this.post<AiRun>("/ai/runs", { prompt, conversation_id: conversationId, ...entry });
+    return this.post<AiRun>("/ai/runs", { prompt, context, ...(conversationId && { conversation_id: conversationId }) });
   }
   aiRunStatus(id: string) { return this.get<AiRun>(`/ai/runs/${id}`); }
+  // Stops the run before its next request to the model.
+  cancelAiRun(id: string) { return this.post<AiRun>(`/ai/runs/${id}/cancel`); }
   aiConversations() { return this.get<AiConversation[]>("/ai/runs"); }
   aiConversation(id: string) { return this.get<AiRun[]>(`/ai/runs/${id}/conversation`); }
   deleteAiConversation(id: string) { return this.delete(`/ai/runs/${id}`); }

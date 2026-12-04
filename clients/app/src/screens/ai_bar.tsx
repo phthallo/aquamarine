@@ -60,6 +60,60 @@ export function describe(context: AiContext) {
   ].filter(Boolean).join(", ");
 }
 
+// What a message can carry from the screen; each can be switched off
+// before it is sent.
+export type ContextPart = "selection" | "page_id" | "task_ids" | "event_ids" | "page_ids";
+const PARTS: ContextPart[] = ["selection", "page_id", "task_ids", "event_ids", "page_ids"];
+
+export function withoutParts(context: AiContext, off: ReadonlySet<ContextPart>): AiContext {
+  const out = { ...context };
+  for (const part of off) delete out[part];
+  return out;
+}
+
+function partLabel(part: ContextPart, context: AiContext, store: Store): string | null {
+  const count = (n: number | undefined, one: string) => (n ? `${n} ${one}${n === 1 ? "" : "s"}` : null);
+  switch (part) {
+    case "selection": {
+      const lines = context.selection?.split("\n").filter((l) => l.trim()).length ?? 0;
+      return !lines ? null : lines > 1 ? `Selection: ${lines} lines` : `Selection: “${context.selection!.trim()}”`;
+    }
+    case "page_id": return context.page_id ? `Note: ${store.pages.get(context.page_id)?.title || "Untitled"}` : null;
+    case "task_ids": return count(context.task_ids?.length, "task");
+    case "event_ids": return count(context.event_ids?.length, "event");
+    case "page_ids": return count(context.page_ids?.length, "note");
+  }
+}
+
+// What the next message sends from the screen, as chips that switch each
+// part off or back on.
+export function ContextChips(props: { store: Store; context: AiContext; off: ReadonlySet<ContextPart>; toggle: (part: ContextPart) => void }) {
+  const store = useStore(props.store);
+  const parts = () => PARTS.flatMap((part) => {
+    const label = partLabel(part, props.context, store());
+    return label ? [{ part, label }] : [];
+  });
+  // The row stays when empty: it holds the space before the bar's links.
+  return (
+    <div class="ai-chips" role="group" aria-label="Sent with the message">
+      <For each={parts()}>{({ part, label }) => (
+        <Chip class="ai-part" pressed={!props.off.has(part)} title={label} onClick={() => props.toggle(part)}>{label}</Chip>
+      )}</For>
+    </div>
+  );
+}
+
+// The parts of the screen's context switched off for the next message.
+export function useContextParts() {
+  const [off, setOff] = createSignal<ReadonlySet<ContextPart>>(new Set());
+  const toggle = (part: ContextPart) => {
+    const next = new Set(off());
+    if (!next.delete(part)) next.add(part);
+    setOff(next);
+  };
+  return { off, toggle, reset: () => setOff(new Set<ContextPart>()) };
+}
+
 const STATUS: Record<AiAction["status"], string> = { proposed: "", applied: "Done", rejected: "Dismissed", failed: "Failed", undone: "Undone", replaced: "Replaced" };
 
 // One message of a past conversation: what the user asked, the reply, and
@@ -70,6 +124,7 @@ export function AiRunView(props: { run: AiRun }) {
       <p class="ai-prompt">{props.run.prompt}</p>
       <Show when={props.run.reply}>{(reply) => <div class="ai-reply prose" innerHTML={render(reply(), { remoteImages: "drop" })} />}</Show>
       <Show when={props.run.status === "failed" && props.run.error}><p class="ai-error" role="alert">{props.run.error}</p></Show>
+      <Show when={props.run.status === "cancelled"}><p class="muted">Stopped</p></Show>
       <Show when={props.run.actions.length}>
         <ul class="ai-actions">
           <For each={props.run.actions}>{(action) => (
@@ -443,10 +498,13 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
 
   // A typed message clears the input once sent; a button's leaves what is
   // typed there.
+  const parts = useContextParts();
   async function send(text: string, typed = false) {
     text = text.trim();
     if (!text) return;
-    if (await props.store.ai.ask(text, context(), ai().id) && typed) setPrompt("");
+    const sent = await props.store.ai.ask(text, withoutParts(context(), parts.off()), ai().id);
+    if (sent) parts.reset();
+    if (sent && typed) setPrompt("");
     if (!typed) input.focus();
   }
   const last = () => runs().at(-1);
@@ -473,6 +531,7 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
               <p class="ai-prompt" title={run.prompt}>{run.prompt}</p>
               <Answer store={props.store} nav={props.nav} route={props.route} run={run} latest={run === last() && run.status === "done" && !ai().busy} send={send} other={() => input.focus()} />
               <Show when={run.status === "failed" && run.error}><p class="ai-error" role="alert">{run.error}</p></Show>
+              <Show when={run.status === "cancelled"}><p class="muted">Stopped</p></Show>
             </div>
           )}</For>
           <QueuedList store={props.store} thread={ai()} />
@@ -488,8 +547,8 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
         ref={(el) => { input = el; queueMicrotask(() => el.focus()); }}
       />
       <div class="ai-context">
-        <span class="with" title={describe(context())}>{describe(context()) ? `With ${describe(context())}` : "No selection"}</span>
-        <Show when={ai().busy}><span class="ai-busy">Working…</span></Show>
+        <ContextChips store={props.store} context={context()} off={parts.off()} toggle={parts.toggle} />
+        <Show when={ai().busy}><Button variant="outline" size="sm" class="ai-stop" onClick={() => props.store.ai.cancel(ai().id)}>Stop</Button></Show>
         <Show when={runs().length && !ai().busy}><button type="button" class="link ai-link" data-tone="quiet" onClick={() => { props.store.ai.restart(ai().id); input.focus(); }}>New conversation</button></Show>
         <button type="button" class="link ai-link" data-tone="quiet" onClick={() => props.nav.go("settings/assistant")}>History</button>
         <button type="button" class="link ai-link" data-tone="quiet" title="Hide (Esc)" onClick={props.onClose}>Hide</button>

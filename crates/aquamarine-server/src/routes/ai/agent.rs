@@ -130,6 +130,8 @@ enum Stop {
     Provider(String),
     /// Anything else, answered with a fixed message.
     Broken(&'static str),
+    /// The user stopped the run, which `cancel` already marked.
+    Cancelled,
 }
 
 impl From<ApiError> for Stop {
@@ -270,6 +272,7 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
             tracing::error!(%id, reason, "an AI run failed");
             ("failed", None, None, Some(BROKEN.to_string()))
         }
+        Err(Stop::Cancelled) => return Ok(()),
     };
     sqlx::query(
         "UPDATE ai_runs SET transcript = $2, status = $3, reply = COALESCE($4, reply), \
@@ -377,6 +380,7 @@ async fn drive(
     let mut said = String::new();
     let mut stored: Option<String> = None;
     for _ in 0..if light { LIGHT_TURNS } else { MAX_TURNS } {
+        still_running(pool, run.id).await?;
         let definitions = tools.definitions();
         let turn = turn(
             pool,
@@ -388,6 +392,8 @@ async fn drive(
             &definitions,
         )
         .await?;
+        // A turn that ends after Stop makes none of the changes it asks for.
+        still_running(pool, run.id).await?;
         if turn.calls.is_empty() {
             // Anthropic refuses an empty assistant message when the next
             // reply sends the transcript back, so an empty last turn is
@@ -474,6 +480,19 @@ async fn drive(
         format!("I stopped after {steps} steps without finishing. Try a narrower request."),
         None,
     ))
+}
+
+/// Stops the run when the user cancelled it.
+async fn still_running(pool: &PgPool, id: Uuid) -> Result<(), Stop> {
+    let status: Option<String> = sqlx::query_scalar("SELECT status FROM ai_runs WHERE id = $1")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+    if status.as_deref() == Some("running") {
+        Ok(())
+    } else {
+        Err(Stop::Cancelled)
+    }
 }
 
 /// Stores the text and blocks of a turn that called tools, so a client
@@ -799,7 +818,8 @@ fn tool_result_messages(kind: &str, results: &[Value]) -> Vec<Value> {
 /// continues.
 async fn previous_run(conn: &mut PgConnection, run: &Run) -> Result<Option<PgRow>, sqlx::Error> {
     sqlx::query(
-        "SELECT r.transcript, r.question, r.loaded_tools, p.kind AS provider_kind FROM ai_runs r \
+        "SELECT r.transcript, r.question, r.loaded_tools, r.context, r.created_at, \
+         p.kind AS provider_kind FROM ai_runs r \
          LEFT JOIN ai_providers p ON p.id = r.ai_provider_id \
          WHERE r.conversation_id = $1 AND r.user_id = $2 AND r.status = 'done' AND r.created_at < $3 \
          ORDER BY r.created_at DESC, r.id DESC LIMIT 1",
@@ -839,6 +859,31 @@ async fn opening(
         .as_array()
         .cloned()
         .unwrap_or_default();
+    let before: Value = previous.try_get("context")?;
+    let before_at: NaiveDateTime = previous.try_get("created_at")?;
+    let page_changed = match open_page_id(&run.context) {
+        Some(page) => sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM pages WHERE account_id = $1 AND id = $2 AND updated_at > $3)",
+        )
+        .bind(ws.account_id)
+        .bind(page)
+        .bind(before_at)
+        .fetch_one(&mut *conn)
+        .await?,
+        None => false,
+    };
+    let empty = Map::new();
+    let repeat = repeated(
+        before.as_object().unwrap_or(&empty),
+        &run.context,
+        page_changed,
+    );
+    let attached = attached(conn, ws, run, repeat).await?;
+    let attached = if attached.is_empty() {
+        String::new()
+    } else {
+        format!("\n\n{}", attached.join("\n\n"))
+    };
     let changes = changes_text(conn, run).await?;
     match previous.try_get::<Option<Value>, _>("question")? {
         Some(question) if !question.is_null() => {
@@ -849,14 +894,43 @@ async fn opening(
                 .unwrap_or_default();
             results.push(result(
                 question.get("call_id").unwrap_or(&Value::Null),
-                format!("The user answered: {}{changes}{now}", run.prompt),
+                format!("The user answered: {}{attached}{changes}{now}", run.prompt),
                 false,
             ));
             transcript.extend(tool_result_messages(provider.kind(), &results));
         }
-        _ => transcript.push(user_message(format!("{}{changes}{now}", run.prompt))),
+        _ => transcript.push(user_message(format!(
+            "{}{attached}{changes}{now}",
+            run.prompt
+        ))),
     }
     Ok(transcript)
+}
+
+/// What a reply's context repeats of the message before it, which the
+/// transcript already holds.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+struct Repeat {
+    selection: bool,
+    records: bool,
+}
+
+const RECORD_KEYS: &[&str] = &[
+    "page_id",
+    "task_ids",
+    "event_ids",
+    "page_ids",
+    "screen",
+    "extension_id",
+];
+
+/// `page_changed`: the open page was saved after the message before.
+fn repeated(before: &Map<String, Value>, now: &Map<String, Value>, page_changed: bool) -> Repeat {
+    let same = |key: &str| before.get(key) == now.get(key);
+    Repeat {
+        selection: same("selection"),
+        records: !page_changed && RECORD_KEYS.iter().all(|key| same(key)),
+    }
 }
 
 /// The tools `find_tools` loaded in the run `opening` continues.
@@ -1256,6 +1330,19 @@ async fn memory(conn: &mut PgConnection, account: Uuid) -> Result<Option<String>
 /// `user_text`: the prompt, the selection and the records in context.
 async fn user_text(conn: &mut PgConnection, ws: &Ws, run: &Run) -> Result<String, Stop> {
     let mut parts = vec![run.prompt.clone()];
+    parts.extend(attached(conn, ws, run, Repeat::default()).await?);
+    Ok(parts.join("\n\n"))
+}
+
+/// The run's selection and the records in its context, less what `repeat`
+/// says the transcript already holds.
+async fn attached(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    run: &Run,
+    repeat: Repeat,
+) -> Result<Vec<String>, Stop> {
+    let mut parts = Vec::new();
     let selection: String = run
         .context
         .get("selection")
@@ -1264,17 +1351,26 @@ async fn user_text(conn: &mut PgConnection, ws: &Ws, run: &Run) -> Result<String
         .chars()
         .take(SELECTION_LIMIT)
         .collect();
-    if !params::blank(&selection) {
+    if !repeat.selection && !params::blank(&selection) {
         parts.push(format!("<selection>\n{selection}\n</selection>"));
     }
-    let records = context_records(conn, ws, &run.context).await?;
-    if !records.is_empty() {
-        parts.push(format!(
-            "<context>\n{}\n</context>",
-            workspace::compact(&Value::Object(records))
-        ));
+    if !repeat.records {
+        let records = context_records(conn, ws, &run.context).await?;
+        if !records.is_empty() {
+            parts.push(format!(
+                "<context>\n{}\n</context>",
+                workspace::compact(&Value::Object(records))
+            ));
+        }
     }
-    Ok(parts.join("\n\n"))
+    Ok(parts)
+}
+
+fn open_page_id(context: &Map<String, Value>) -> Option<Uuid> {
+    context
+        .get("page_id")
+        .map(params::to_s)
+        .and_then(|id| Uuid::parse_str(&id).ok())
 }
 
 /// The first `CONTEXT_RECORDS` ids of a context list that are uuids.
@@ -1295,11 +1391,7 @@ async fn context_records(
 ) -> Result<Map<String, Value>, Stop> {
     let account = ws.account_id;
     let mut records = Map::new();
-    let page_id = context
-        .get("page_id")
-        .map(params::to_s)
-        .and_then(|id| Uuid::parse_str(&id).ok());
-    if let Some(page_id) = page_id {
+    if let Some(page_id) = open_page_id(context) {
         let body: Option<Option<String>> = sqlx::query_scalar(
             "SELECT body FROM pages WHERE account_id = $1 AND id = $2 AND archived_at IS NULL",
         )
@@ -1433,6 +1525,61 @@ mod tests {
                 .as_deref(),
             Some("Local sent an empty answer.")
         );
+    }
+
+    #[test]
+    fn a_reply_sends_only_the_context_that_changed_since_the_last_message() {
+        let before = json!({ "selection": "loop", "page_id": "a", "screen": "page" });
+        let before = before.as_object().unwrap();
+        let cases = [
+            (
+                json!({ "selection": "loop", "page_id": "a", "screen": "page" }),
+                false,
+                Repeat {
+                    selection: true,
+                    records: true,
+                },
+            ),
+            (
+                json!({ "selection": "while", "page_id": "a", "screen": "page" }),
+                false,
+                Repeat {
+                    selection: false,
+                    records: true,
+                },
+            ),
+            (
+                json!({ "selection": "loop", "page_id": "b", "screen": "page" }),
+                false,
+                Repeat {
+                    selection: true,
+                    records: false,
+                },
+            ),
+            (
+                json!({ "selection": "loop", "page_id": "a", "screen": "page" }),
+                true,
+                Repeat {
+                    selection: true,
+                    records: false,
+                },
+            ),
+            (
+                json!({ "page_id": "a", "screen": "page", "task_ids": ["t"] }),
+                false,
+                Repeat {
+                    selection: false,
+                    records: false,
+                },
+            ),
+        ];
+        for (now, page_changed, expected) in cases {
+            assert_eq!(
+                repeated(before, now.as_object().unwrap(), page_changed),
+                expected,
+                "{now}"
+            );
+        }
     }
 
     #[test]

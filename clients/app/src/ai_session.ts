@@ -140,6 +140,19 @@ export class AiSession {
     return true;
   }
 
+  // Stops the thread's running run before its next request to the model;
+  // the poll then ends and the queue moves on.
+  async cancel(threadId?: string) {
+    const thread = this.find(threadId) || this.thread;
+    const run = thread.runs.at(-1);
+    if (!run || run.status !== "running") return;
+    try {
+      this.put(thread, await this.store.api.cancelAiRun(run.id));
+    } catch (e) {
+      note((e as Error).message || "That didn't work. Try again.", "error");
+    }
+  }
+
   unqueue(threadId: string, queuedId: string) {
     const thread = this.find(threadId);
     if (!thread) return;

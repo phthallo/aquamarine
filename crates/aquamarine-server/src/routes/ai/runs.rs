@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{NaiveDateTime, TimeDelta};
 use chrono_tz::Tz;
@@ -35,6 +35,7 @@ pub fn router() -> Router<AppState> {
         .route("/ai/runs", get(index).post(create))
         .route("/ai/runs/{id}", get(show).delete(destroy))
         .route("/ai/runs/{id}/conversation", get(conversation))
+        .route("/ai/runs/{id}/cancel", post(cancel))
 }
 
 const MAX_PER_CONVERSATION: i64 = 30;
@@ -58,8 +59,9 @@ const CONTEXT_SCALARS: &[&str] = &[
     "journal_page_id",
     "journal_anchor",
 ];
-// Sent with each message rather than kept from the conversation's first.
-const CONTEXT_PER_RUN: &[&str] = &["journal_page_id", "journal_anchor"];
+// Kept from the conversation's first message, so that a reply cannot turn a
+// question into a capture run, which saves changes at once.
+const CONTEXT_OF_CONVERSATION: &[&str] = &["light", "capture", "timezone"];
 const CONTEXT_LISTS: &[&str] = &["task_ids", "event_ids", "page_ids"];
 
 const COLUMNS: &str =
@@ -248,6 +250,33 @@ async fn show(
     Ok(Json(out.pop().unwrap_or_default()))
 }
 
+/// `POST /ai/runs/:id/cancel`: stops a running run before its next request
+/// to the model. Changes it already proposed or saved stay. A run that has
+/// ended is answered as it is.
+async fn cancel(
+    ctx: Ctx<RunsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let mut run = find(&mut tx, ctx.user.id, ctx.account.id, &id).await?;
+    let stopped = sqlx::query(
+        "UPDATE ai_runs SET status = 'cancelled', updated_at = $2 \
+         WHERE id = $1 AND status = 'running'",
+    )
+    .bind(run.id)
+    .bind(time::now())
+    .execute(&mut *tx)
+    .await?;
+    if stopped.rows_affected() > 0 {
+        agent::forget_sealed_text(&mut tx, run.id).await?;
+        run.status = "cancelled".into();
+    }
+    let mut out = with_actions(&mut tx, std::slice::from_ref(&run), ctx.zone).await?;
+    tx.commit().await?;
+    Ok(Json(out.pop().unwrap_or_default()))
+}
+
 /// `GET /ai/runs/:id/conversation`: every run of the conversation, oldest
 /// first.
 async fn conversation(
@@ -295,6 +324,21 @@ fn permitted(context: Option<&Value>) -> Map<String, Value> {
         }
     }
     kept
+}
+
+/// A reply's context: what the user has selected or open now, with the
+/// kind of run and its time zone from the conversation's first message.
+fn follow_up_context(first: &Value, sent: Map<String, Value>) -> Map<String, Value> {
+    let mut context: Map<String, Value> = sent
+        .into_iter()
+        .filter(|(key, _)| !CONTEXT_OF_CONVERSATION.contains(&key.as_str()))
+        .collect();
+    for key in CONTEXT_OF_CONVERSATION {
+        if let Some(value) = first.get(*key) {
+            context.insert((*key).into(), value.clone());
+        }
+    }
+    context
 }
 
 /// Drops a journal entry the run's tasks could not link to: a page that is
@@ -384,18 +428,7 @@ async fn create(
                 "This conversation is long enough; start a new one.",
             ));
         }
-        let mut kept = conversation
-            .context
-            .as_object()
-            .cloned()
-            .unwrap_or_default();
-        kept.retain(|key, _| !CONTEXT_PER_RUN.contains(&key.as_str()));
-        for key in CONTEXT_PER_RUN {
-            if let Some(value) = context.remove(*key) {
-                kept.insert((*key).into(), value);
-            }
-        }
-        context = kept;
+        context = follow_up_context(&conversation.context, context);
     }
     journal_entry(&mut tx, ctx.account.id, &mut context).await?;
     if let Some(selection) = context.get("selection") {
@@ -479,5 +512,27 @@ mod tests {
             json!({ "selection": "text", "page_id": null, "task_ids": ["a", 1] })
         );
         assert!(permitted(Some(&json!("text"))).is_empty());
+    }
+
+    #[test]
+    fn a_reply_carries_its_own_selection_but_keeps_the_kind_of_run() {
+        let first = json!({
+            "selection": "old", "page_id": "a", "task_ids": ["t1"], "capture": true,
+            "timezone": "Australia/Sydney",
+        });
+        let sent = permitted(Some(&json!({
+            "selection": "new", "page_id": "b", "capture": false, "light": true,
+            "timezone": "UTC", "journal_page_id": "p",
+        })));
+        assert_eq!(
+            Value::Object(follow_up_context(&first, sent)),
+            json!({
+                "selection": "new", "page_id": "b", "capture": true,
+                "timezone": "Australia/Sydney", "journal_page_id": "p",
+            })
+        );
+        let unselected = follow_up_context(&first, Map::new());
+        assert!(!unselected.contains_key("selection"));
+        assert!(!unselected.contains_key("task_ids"));
     }
 }

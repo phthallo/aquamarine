@@ -1469,7 +1469,10 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .ai-bar { display: flex; flex-direction: column; min-width: 0; max-height: 45vh; border-top: 1px solid var(--line); background: var(--surface-2); font-size: var(--text-sm); }
 .ai-bar > textarea { flex: none; width: 100%; box-sizing: border-box; min-height: 0; border: 0; padding: 8px 12px 4px; font: inherit; font-size: var(--text-base); line-height: 1.4; background: none; outline: none; color: var(--ink); resize: none; box-shadow: none; }
 .ai-bar .ai-context { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 2px 12px 6px; font-size: var(--text-xs); color: var(--ink-3); }
-.ai-bar .ai-context .with { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-context .ai-chips { flex: 1; display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.ai-chips .ai-part { display: inline-block; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-chips .ai-part[aria-pressed="false"] { color: var(--ink-3); text-decoration: line-through; }
+.ai-busy .ai-stop { margin-left: 6px; }
 .ai-bar .ai-error { color: var(--danger); font-size: var(--text-xs); margin: 0; padding: 4px 12px; overflow-wrap: anywhere; }
 .ai-bar .ai-thread { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 4px 12px 6px; border-bottom: 1px solid var(--line); }
 :is(.ai-bar, .ai-convo) .ai-run + .ai-run { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
