@@ -1163,9 +1163,11 @@ describe("end-to-end encrypted note bodies", () => {
   it("leaves a note it fails to seal out of the saved copy and fetches it again after a reload", async () => {
     const { store, id } = await encryptedPage("Lunch with Anna");
     await store.loadPage(id);
-    const seal = vi.spyOn(keysFor(store), "seal").mockRejectedValue(new Error("cannot seal"));
+    const keys = keysFor(store);
+    const sealer = keys.sealer.bind(keys);
+    const failing = vi.spyOn(keys, "sealer").mockImplementation(() => ({ ...sealer(), seal: () => Promise.reject(new Error("cannot seal")) }));
     await store.snapshot();
-    seal.mockRestore();
+    failing.mockRestore();
     expect(store.read("snapshot")).toContain(id);
     expect(store.read("snapshot")).not.toMatch(/Lunch|Diary/);
 

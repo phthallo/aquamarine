@@ -131,6 +131,8 @@ describe("sign-in", () => {
       await store.redeemCode("bo@example.com", "123456");
       await vi.waitFor(() => expect(store.syncing).toBe(false));
       expect(server.state.tasks.map((t) => t.title)).not.toContain("Call mum");
+      expect(store.heldWrites).toBe(1);
+      expect(store.heldWorkspace).toBe("Personal");
       await store.signOut();
 
       server.me.user = { id: "u1", name: "Ada", ai_enabled: false };
@@ -180,7 +182,9 @@ describe("sign-in", () => {
     store.stop();
   });
 
-  it("a write answered after a workspace switch does not land in the new one", async () => {
+  // A create repeats harmlessly by its client id; a stretch or a completion
+  // still unanswered after 10 s is sent again the same way, and repeats.
+  it("a write still unanswered 10 s into a workspace switch is sent again on the way back and its late answer stays out of the new one", async () => {
     const server = fakeServer();
     let release;
     const held = new Promise((r) => { release = r; });
@@ -191,13 +195,25 @@ describe("sign-in", () => {
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
     await store.refresh();
     await store.createTask({ title: "Pack" });
-    await store.switchWorkspace("a2");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const switching = store.switchWorkspace("a2");
+      await vi.advanceTimersByTimeAsync(10000);
+      await switching;
+    } finally {
+      vi.useRealTimers();
+    }
     await vi.waitFor(() => expect(store.syncedAt).not.toBeNull());
     release();
     await vi.waitFor(() => expect(server.state.tasks.map((t) => t.title)).toContain("Pack"));
     await tick();
     expect([...store.tasks.values()].map((t) => t.title)).not.toContain("Pack");
     expect(store.read("snapshot")).not.toContain("Pack");
+
+    await store.switchWorkspace("a1");
+    const creates = () => server.state.requests.filter((r) => r.method === "POST" && r.path === "/tasks");
+    await vi.waitFor(() => expect(creates()).toHaveLength(2));
+    expect(new Set(creates().map((r) => r.body.id)).size).toBe(1);
     store.stop();
   });
 

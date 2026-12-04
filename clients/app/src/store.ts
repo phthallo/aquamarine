@@ -4,7 +4,7 @@ import type { AutoplanPlacement, ImportResult, OnboardingStep, OnboardingUpdate,
 import { fmtTime, isoDate, setDateFormat } from "./format";
 import { addDays } from "./calendar";
 import { dayOf, validTimezone } from "./zone";
-import { CORE, forgetKeys, keysFor, loadedKeys } from "./collection_keys";
+import { CORE, forgetKeys, keysFor, loadedKeys, type Sealer } from "./collection_keys";
 import { forgetLinkIndex } from "./link_index";
 import { EVENT_FIELDS, PAGE_FIELDS, Sealing } from "./sealing";
 import { derivedFields, linkTargets } from "./markdown";
@@ -15,7 +15,7 @@ import { anyFilter, passes, type SearchFilters } from "./search_filters";
 import type { PublishedText } from "./api";
 import { AiSession } from "./ai_session";
 import { CaptureChat } from "./capture";
-import { outboxDb, type OutboxDb } from "./outbox_db";
+import { outboxDb, storageOutbox, type OutboxDb } from "./outbox_db";
 
 const PREFS: Record<string, string> = { theme: "system", accent: "orange", font: "sans", density: "comfortable", panels: "flush", widget_placement: "panes", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "", journal_sweep: "18:00", journal_swept_on: "" };
 const SYNC_EVERY = 30000;
@@ -70,6 +70,14 @@ type Sealable = "pages" | "calendar_events";
 
 // How long signing out waits for a sealed save of the outbox.
 const HOLD_WAIT = 3000;
+// How long a switch or sign-out waits for the answer to the write being
+// sent. A write still unanswered then is kept and sent again later, which
+// repeats a stretch or a completion the server did take.
+const SEND_WAIT = 10000;
+// A kept outbox no session has written for this long is dropped on start.
+const KEPT_FOR = 30 * 24 * 60 * 60 * 1000;
+// Marks a queued write that had to be sealed to be kept and could not be.
+const WITHHELD = Symbol("withheld");
 // How many times a locked keychain is asked for the session token at launch.
 const KEYCHAIN_TRIES = 3;
 const KEYCHAIN_LOCKED = "Unlock your keychain to sync.";
@@ -190,7 +198,11 @@ export class Store extends EventTarget {
   private _api: Api | null = null;
   private _timer: ReturnType<typeof setInterval> | null = null;
   private _flushing: Promise<void> | null = null;
-  private _refreshAgain = false;
+  // Set by a switch or sign-out: the flush stops after the write being sent.
+  private _flushHalted = false;
+  // A refresh asked for during a sync, run once it ends; `done` resolves
+  // after it.
+  private _refreshAgain: { promise: Promise<void>; done: () => void } | null = null;
   // Outbox writes already retried after a refusal for want of encryption.
   private _resealed = new WeakSet<Entry>();
   // The last load of encrypted pages, which gives this device their titles.
@@ -236,6 +248,15 @@ export class Store extends EventTarget {
   // The outbox as last kept, null for none, undefined when unknown.
   private _outboxText: string | null | undefined = null;
   private _outboxWrites: Promise<void> = Promise.resolve();
+  // `server|workspace|` of workspaces gone from this device this session.
+  private _forgotten = new Set<string>();
+  // IndexedDB could not be read, so writes kept there earlier are unread.
+  private _outboxUnread = false;
+  // Set while a switch or sign-out keeps the outbox, which then expires.
+  private _holdingOutbox = false;
+  // By outbox key: writes left out of it because they could not be sealed,
+  // held in memory until a session for that key takes them back.
+  private _unkept = new Map<string, Entry[]>();
   // The last write of the outbox failed, so unsent changes are only in memory.
   outboxAtRisk = false;
 
@@ -347,27 +368,88 @@ export class Store extends EventTarget {
 
   private begin() {
     this.restore();
+    void this.dropOldOutboxes();
     if (this.signedIn && this.hasWorkspace) {
       if (this._snapshot) void this.openSaved();
       this.start();
     }
   }
 
-  // How many writes a session that ended left unsent; they go once the same
-  // person signs in to the same workspace again.
-  get heldWrites() { return Number(this.read("held_writes") || 0); }
-
-  // Saves the outbox, sealed where the workspace encrypts, before the
-  // session ends.
-  private holdWrites(): Promise<void> {
-    if (!this.outbox.length) return Promise.resolve();
-    this.write("held_writes", this.outbox.length);
-    return this.keepWrites();
+  // Outboxes kept after a sign-out or switch that no session has written
+  // for KEPT_FOR. The open workspace's own are kept however old. One left
+  // without a time (a session that ended without keeping it) gets one now.
+  private async dropOldOutboxes() {
+    const open = this.signedIn && this.hasWorkspace ? `${this.server}|${this.accountId}|` : null;
+    try {
+      for (const key of await this._outboxDb.keys()) {
+        if (open && key.startsWith(open)) continue;
+        const text = await this._outboxDb.read(key);
+        let kept: { saved_at?: number } | null = null;
+        try {
+          kept = JSON.parse(text || "null");
+        } catch {
+          // Unreadable: no session could send it.
+          await this._outboxDb.write(key, null);
+        }
+        if (!kept) continue;
+        const savedAt = Number(kept.saved_at);
+        if (!savedAt) await this._outboxDb.write(key, JSON.stringify({ ...kept, saved_at: Date.now() }));
+        else if (Date.now() - savedAt > KEPT_FOR) await this.dropOutboxes(key);
+      }
+    } catch (e) {
+      console.warn("Old unsent changes could not be cleared", e);
+    }
   }
 
-  // A sealed save that takes too long is not waited for.
-  private keepWrites(): Promise<void> {
-    return Promise.race([this.snapshot().then(() => this._outboxWrites), new Promise<void>((r) => setTimeout(r, HOLD_WAIT))]);
+  // Drops the kept outboxes whose key starts with `prefix`: one person's, or
+  // with `server|workspace|`, every person's for a workspace.
+  private async dropOutboxes(prefix: string) {
+    const held = this.held;
+    if (held?.key.startsWith(prefix)) this.write("held_writes", null);
+    for (const key of this._unkept.keys()) if (key.startsWith(prefix)) this._unkept.delete(key);
+    for (const key of await this._outboxDb.keys()) if (key.startsWith(prefix)) await this._outboxDb.write(key, null);
+  }
+
+  // The writes a session that ended left unsent, and the workspace they go
+  // to once the same person opens it again.
+  private get held(): { count: number; key: string; workspace: string } | null {
+    try {
+      const held = JSON.parse(this.read("held_writes") || "null");
+      return held && typeof held.key === "string" ? held : null;
+    } catch {
+      return null;
+    }
+  }
+  get heldWrites() { return this.held?.count ?? 0; }
+  get heldWorkspace() { return this.held?.workspace ?? ""; }
+
+  // Saves the outbox, sealed where the workspace encrypts, before the
+  // session ends. Counted only where it has somewhere to be kept.
+  private async holdWrites(): Promise<void> {
+    if (!this.outbox.length) return;
+    await this.keepWrites();
+    const key = this._outboxKey;
+    const count = this.outbox.length - (key == null ? 0 : this._unkept.get(key)?.length ?? 0);
+    if (key == null || count <= 0) return;
+    this.write("held_writes", JSON.stringify({ count, key, workspace: this.workspaceName }));
+  }
+
+  // Before the session or workspace changes: the write being sent gets its
+  // answer, so it is not kept and sent twice, and the kept outbox is read in
+  // so the save covers it. A sealed save that takes too long is not waited
+  // for; it finishes for this outbox after the change.
+  private async keepWrites(): Promise<void> {
+    await this.settleSend();
+    if (!this.outbox.length) return;
+    this._holdingOutbox = true;
+    await within(this.loadOutbox().then(() => this.snapshot()), HOLD_WAIT);
+  }
+
+  // Stops the flush after the write being sent, and waits for its answer.
+  // No other flush starts before the change.
+  private async settleSend() {
+    this._flushHalted = true;
+    if (this._flushing) await within(this._flushing, SEND_WAIT);
   }
 
   // Resolves once a sign-out in progress, if any, has finished.
@@ -526,17 +608,14 @@ export class Store extends EventTarget {
     if (!id) return;
     await this.api.deleteWorkspace(id, confirmTakedown);
     this.stop();
-    // Its writes have nowhere to go now.
-    const kept = this._outboxKey;
-    if (kept != null) this._outboxWrites = this._outboxWrites.then(() => this._outboxDb.write(kept, null)).catch(() => {});
     this.accounts = this.accounts.filter((a) => a.id !== id);
     this.me = null;
     this.write("account", null);
     this.write("cursor", 0);
     this._api = null;
-    this._generation++;
-    this.syncing = false;
+    this.nextGeneration();
     this.clearRecords();
+    this.forgetWorkspace(id);
     if (this.accounts.length === 1) this.chooseWorkspace(this.accounts[0].id);
     else this.changed();
   }
@@ -553,8 +632,7 @@ export class Store extends EventTarget {
     this.write("account", id);
     this.write("cursor", 0);
     this._api = null;
-    this._generation++;
-    this.syncing = false;
+    this.nextGeneration();
     this.syncedAt = null;
     this.clearRecords();
     this.start();
@@ -611,8 +689,7 @@ export class Store extends EventTarget {
     if (this._keychainToken !== undefined) this._tokenDropped = this.setToken(null);
     this.keychainLocked = false;
     this._api = null;
-    this._generation++;
-    this.syncing = false;
+    this.nextGeneration();
     this.me = null;
     this.accounts = [];
     this.clearRecords();
@@ -639,6 +716,28 @@ export class Store extends EventTarget {
     globalThis.addEventListener?.("offline", this._onOffline);
   }
 
+  // A workspace or session change: work started before it is thrown away.
+  private nextGeneration() {
+    this._generation++;
+    this.syncing = false;
+    this._flushHalted = false;
+    this._holdingOutbox = false;
+    const again = this._refreshAgain;
+    this._refreshAgain = null;
+    again?.done();
+  }
+
+  // The workspace was deleted on this device or this person lost access to
+  // it: its kept writes, everyone's, have nowhere to go. A save for it
+  // still running writes nothing.
+  private forgetWorkspace(id: string) {
+    const prefix = `${this.server}|${id}|`;
+    this._forgotten.add(prefix);
+    this._outboxWrites = this._outboxWrites.then(() => this.dropOutboxes(prefix)).catch((e) => {
+      console.warn("Unsent changes for a removed workspace could not be cleared", e);
+    });
+  }
+
   // Changes with every workspace or session change.
   get generation() { return this._generation; }
   // True when the workspace or session changed since `generation` was read.
@@ -660,19 +759,14 @@ export class Store extends EventTarget {
   private _onOffline = () => { this.offline = true; this.changed(); };
 
   // Full fetch. Used on sign-in, workspace switch, and sync now. Asked for
-  // during a sync, it runs once that sync ends.
-  async refresh() {
-    if (this.syncing) {
-      this._refreshAgain = true;
-      return;
-    }
+  // during a sync, it runs once that sync ends, and the promise resolves
+  // after it.
+  async refresh(): Promise<void> {
+    if (this.syncing) return this.refreshLater();
     const generation = this._generation;
     if (this.keychainLocked && !(await this.unlocked())) return;
     if (this.stale(generation)) return;
-    if (this.syncing) {
-      this._refreshAgain = true;
-      return;
-    }
+    if (this.syncing) return this.refreshLater();
     this.syncing = true;
     this.error = null;
     this.changed();
@@ -680,7 +774,7 @@ export class Store extends EventTarget {
       const api = this.api;
       // Before the first sign-in sync, /me names the person whose kept
       // writes to read. Its cursor serves below unless writes go out first.
-      let me: Me | null = this.me || this._outboxKey != null ? null : await api.me();
+      let me: Me | null = this.me || this._outboxKey != null ? null : await this.meOf(api);
       if (this.stale(generation)) return;
       await this.loadOutbox(me?.user?.id);
       if (this.outbox.length) {
@@ -690,7 +784,7 @@ export class Store extends EventTarget {
       if (this.stale(generation)) return;
       // The cursor is read before the lists, so a change committed while
       // they load comes again from the feed and is not skipped.
-      me ??= await api.me();
+      me ??= await this.meOf(api);
       if (this.stale(generation)) return;
       const [today, tasks, projects, pages, routines, focusSessions, notifications] = await Promise.all([
         api.today(), api.tasks(), api.projects(), api.pages(), api.routines(), api.focusSessions(), api.notifications()
@@ -729,9 +823,39 @@ export class Store extends EventTarget {
   private endSync() {
     this.syncing = false;
     this.changed();
-    if (this._refreshAgain) {
-      this._refreshAgain = false;
-      this.refresh();
+    const again = this._refreshAgain;
+    if (again) {
+      this._refreshAgain = null;
+      this.refresh().finally(again.done);
+    }
+  }
+
+  private refreshLater(): Promise<void> {
+    if (!this._refreshAgain) {
+      let done!: () => void;
+      const promise = new Promise<void>((resolve) => { done = resolve; });
+      this._refreshAgain = { promise, done };
+    }
+    return this._refreshAgain.promise;
+  }
+
+  // /me, which answers 403 or 404 once this person can no longer open the
+  // workspace (deleted elsewhere, or they were removed from it). A proxy
+  // can answer 404 too, so the workspace list without it must confirm.
+  private async meOf(api: Api): Promise<Me> {
+    const account = this.accountId;
+    try {
+      return await api.me();
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 404 || (e.status === 403 && !e.data?.locked)) && account) {
+        const mine = await new Api({ server: this.server!, token: this.token, fetch: this.fetchFn }).me().catch(() => null);
+        if (mine && !mine.accounts.some((a) => a.id === account) && account === this.accountId) {
+          this.outbox = [];
+          this.forgetWorkspace(account);
+          this.changed();
+        }
+      }
+      throw e;
     }
   }
 
@@ -764,7 +888,7 @@ export class Store extends EventTarget {
         // The server pruned the changes after this cursor, deletions among
         // them: only a full refresh brings this device back in step.
         if (feed.reset) {
-          this._refreshAgain = true;
+          void this.refreshLater();
           return;
         }
         if (feed.changes.length) received = true;
@@ -778,7 +902,7 @@ export class Store extends EventTarget {
       const day = dayOf(new Date(), this.pref("timezone") || undefined);
       const newDay = this._syncedDay != null && this._syncedDay !== day;
       const [me, today] = await Promise.all([
-        meChanged || resume ? this.api.me() : null,
+        meChanged || resume ? this.meOf(this.api) : null,
         touched || resume || newDay || this.today == null ? this.api.today() : null
       ]);
       if (this.stale(generation)) return;
@@ -1029,7 +1153,7 @@ export class Store extends EventTarget {
     const generation = this._generation;
     // Writes kept from before go first; until they are read, nothing is sent.
     if (this._outboxKey == null || this.keychainLocked) return;
-    while (this.outbox.length && !this.stale(generation)) {
+    while (this.outbox.length && !this.stale(generation) && !this._flushHalted) {
       const entry = this.outbox[0];
       // Restored sealed: it waits until this device can open it.
       if (entry.sealed) await this.openSaved();
@@ -1053,6 +1177,13 @@ export class Store extends EventTarget {
           await this.api.sealing?.reload().catch(() => {});
           continue;
         }
+        // Another device deleted the record this create made, after an
+        // attempt whose answer was lost.
+        if (e.status === 410 && isCreate(entry)) {
+          this.dropCreate(entry);
+          await this.revert(entry, generation);
+          continue;
+        }
         // Published from another device after this one queued the archive.
         const refusal = e.status === 409 && entry.kind === "page.archive"
           ? new ApiError(409, "Not archived: this page was published from another device.") : e;
@@ -1064,7 +1195,8 @@ export class Store extends EventTarget {
           return;
         }
         this.dispatchEvent(new CustomEvent(refusal.data?.locked ? "refused-locked" : "refused", { detail: refusal.message }));
-        this.dequeue(entry);
+        if (isCreate(entry)) this.dropCreate(entry);
+        else this.dequeue(entry);
         // The typed text outlives the revert as a new note. A copy refused in
         // turn (one too large for the server, say) is dropped like any create.
         if (entry.kind === "page.update" && entry.attrs.body != null && !refusal.data?.locked) {
@@ -1085,6 +1217,14 @@ export class Store extends EventTarget {
   private dequeue(entry: Entry) {
     const at = this.outbox.indexOf(entry);
     if (at >= 0) this.outbox.splice(at, 1);
+  }
+
+  // A create the server will not take: the writes queued for the record
+  // would name a local id it never had, so they go with it.
+  private dropCreate(create: Extract<Entry, { uid: string }>) {
+    const id = create.id;
+    this.outbox = this.outbox.filter((e) => e !== create && !("id" in e && e.id === id));
+    for (const entry of this.outbox) if ("ids" in entry) entry.ids = entry.ids.filter((i) => i !== id);
   }
 
   // The server refused the write: the local record goes back to the
@@ -1392,8 +1532,10 @@ export class Store extends EventTarget {
     if (current.body != null && current.body !== entry.base_body && current.body !== entry.attrs.body) {
       entry.copy_uid ??= crypto.randomUUID();
       this.snapshot();
-      const copy = await api.createPage(`${current.title}${CONFLICT_COPY}`, current.body, undefined, "page", entry.copy_uid);
-      this.pages.set(copy.id, copy);
+      // 410: the copy was made by an attempt whose answer was lost, then deleted.
+      const copy = await api.createPage(`${current.title}${CONFLICT_COPY}`, current.body, undefined, "page", entry.copy_uid)
+        .catch((e) => { if (e instanceof ApiError && e.status === 410) return null; throw e; });
+      if (copy) this.pages.set(copy.id, copy);
       delete entry.copy_uid;
     }
     if (current.body != null) entry.base_body = current.body;
@@ -2299,10 +2441,14 @@ export class Store extends EventTarget {
       adopted: [...this.adopted]
     };
     const outbox = [...this.outbox];
-    const sealing = () => {
-      const keys = loadedKeys(this);
-      return { pages: keys?.holds(CORE, "pages") ?? false, calendar_events: keys?.holds(CORE, "calendar_events") ?? false };
-    };
+    // Where to keep it, fixed now: a switch or sign-out may come before a
+    // sealed save ends, and the save still has to land here.
+    const key = this._outboxKey;
+    const savedAt = this._holdingOutbox ? Date.now() : undefined;
+    // The open workspace's keys, which still seal this save after a switch.
+    const keys = loadedKeys(this);
+    let sealer = keys?.loaded && this.accountId ? keys.sealer() : null;
+    const encrypts = (s: Sealer | null) => ({ pages: s?.encrypted(CORE, "pages") ?? false, calendar_events: s?.encrypted(CORE, "calendar_events") ?? false });
     // A full localStorage must not stop the queued write from being sent.
     const store = (text: string) => {
       if (text === this._snapshot) return;
@@ -2314,20 +2460,29 @@ export class Store extends EventTarget {
     };
     // Until the workspace's keys load it is not known which text to seal;
     // a snapshot that held sealed text waits for them.
-    const waiting = !loadedKeys(this)?.loaded && this._sealedAtRest;
-    if (!waiting && !sealing().pages && !sealing().calendar_events) {
+    const waiting = !keys?.loaded && this._sealedAtRest;
+    if (!waiting && !encrypts(sealer).pages && !encrypts(sealer).calendar_events) {
       store(this.savedText(data, new Map()));
-      this.keepOutbox(outbox, this.savedText({ outbox }, new Map()));
+      this.keepOutbox(key, outbox, new Map(), savedAt);
       this._savedSeq = seq;
       return this._outboxWrites;
     }
     this._saving = this._saving.then(async () => {
-      if (waiting) await keysFor(this).ready().catch(() => {});
-      if (seq !== this._saveSeq || this.stale(generation)) return;
-      const swaps = await this.sealedRecords({ ...data, outbox }, sealing());
-      if (seq !== this._saveSeq || this.stale(generation)) return;
+      if (waiting) {
+        await keysFor(this).ready().catch(() => {});
+        const loaded = loadedKeys(this);
+        if (!this.stale(generation) && loaded?.loaded) sealer = loaded.sealer();
+      }
+      if (!this.stale(generation) && seq !== this._saveSeq) return;
+      // Keys that never loaded: text the snapshot held sealed is not written plain.
+      const sealing = sealer ? encrypts(sealer) : { pages: true, calendar_events: true };
+      // After a switch or sign-out only the outbox is still kept.
+      const records = this.stale(generation) ? { pages: [], today: null, calendars: [] } : data;
+      const swaps = await this.sealedRecords({ ...records, outbox }, sealing, sealer);
+      if (this.stale(generation)) return this.keepOutbox(key, outbox, swaps, savedAt);
+      if (seq !== this._saveSeq) return;
       store(this.savedText(data, swaps));
-      this.keepOutbox(outbox, this.savedText({ outbox }, swaps));
+      this.keepOutbox(key, outbox, swaps, savedAt);
     }).catch(() => {
       // Nothing is written; the snapshot before stays until the next save.
     }).then(() => {
@@ -2339,16 +2494,30 @@ export class Store extends EventTarget {
   // Writes the outbox where it is kept, apart from the snapshot. A failed
   // write is reported once, as the changes not yet sent would not survive
   // a restart.
-  private keepOutbox(outbox: Entry[], text: string) {
-    const key = this._outboxKey;
-    if (key == null) return;
-    const value = outbox.length ? text : null;
-    if (value === this._outboxText) return;
-    this._outboxText = value;
+  // `savedAt` marks an outbox kept as its session ends, which expires. A
+  // write that had to be sealed and could not be stays in memory with every
+  // write after it, so the kept ones still go in order.
+  private keepOutbox(key: string | null, outbox: Entry[], swaps: Map<object, unknown>, savedAt?: number) {
+    if (key == null || [...this._forgotten].some((prefix) => key.startsWith(prefix))) return;
+    const cut = outbox.findIndex((e) => swaps.get(e) === WITHHELD);
+    if (cut >= 0) {
+      this._unkept.set(key, outbox.slice(cut));
+      outbox = outbox.slice(0, cut);
+      const held = this.held;
+      if (held?.key === key) this.write("held_writes", outbox.length ? JSON.stringify({ ...held, count: outbox.length }) : null);
+    } else if (this._unkept.delete(key)) {
+      this.changed();
+    }
+    const value = outbox.length ? this.savedText({ saved_at: savedAt, outbox }, swaps) : null;
+    const current = key === this._outboxKey;
+    if (current && value === this._outboxText) return;
+    if (current) this._outboxText = value;
+    const db = this._outboxDb;
     this._outboxWrites = this._outboxWrites
-      .then(() => this._outboxDb.write(key, value))
+      .then(() => db.write(key, value))
       .then(() => {
-        if (!this.outboxAtRisk) return;
+        // Kept writes that could not be read stay at risk all session.
+        if (!this.outboxAtRisk || this._outboxUnread) return;
         this.outboxAtRisk = false;
         this.changed();
       }, (e) => {
@@ -2365,40 +2534,53 @@ export class Store extends EventTarget {
   // Reads the outbox kept for this workspace and person into memory, in
   // front of any writes queued since the store started. Nothing is sent or
   // kept before it has been read.
+  // While the keychain is locked the person is the one the snapshot names.
   loadOutbox(knownUser?: string): Promise<void> {
-    if (this._outboxKey != null || !this.signedIn || this.keychainLocked || !this.hasWorkspace) return Promise.resolve();
+    if (this._outboxKey != null || !this.signedIn || !this.hasWorkspace) return Promise.resolve();
     if (this._outboxLoad) return this._outboxLoad;
     const generation = this._generation;
     const load: Promise<void> = (async () => {
       // Unreachable, the read waits for the next sync.
-      const user = knownUser ?? this.me?.user?.id ?? (await this.api.me().catch(() => null))?.user?.id;
+      const user = knownUser ?? this.me?.user?.id ?? (this.keychainLocked ? null : (await this.api.me().catch(() => null))?.user?.id);
       if (this.stale(generation) || !user) return;
       const key = `${this.server}|${this.accountId}|${user}`;
+      // A save started before a switch away and back may still be writing
+      // it. One that hangs (keys that never load) is not waited for.
+      await within(this._saving.then(() => this._outboxWrites), HOLD_WAIT);
+      if (this.stale(generation)) return;
       let text: string | null;
       try {
         text = await this._outboxDb.read(key);
       } catch (e) {
+        // What IndexedDB holds stays there for a later session; this one
+        // keeps its writes in localStorage, which that session reads too.
         console.warn("The unsent changes could not be read", e);
+        this._outboxUnread = true;
+        this._outboxDb = storageOutbox(this.storage);
+        text = await this._outboxDb.read(key).catch(() => null);
         if (!this.outboxAtRisk) {
           this.outboxAtRisk = true;
           this.dispatchEvent(new Event("outbox-at-risk"));
           this.changed();
         }
-        return;
       }
       if (this.stale(generation)) return;
       this._outboxKey = key;
       this._outboxText = text;
-      this.write("held_writes", null);
+      this._forgotten.delete(`${this.server}|${this.accountId}|`);
+      if (this.held?.key === key) this.write("held_writes", null);
       let kept: Entry[] = [];
       try {
         kept = JSON.parse(text || "null")?.outbox ?? [];
       } catch {
         // Unreadable: the next save replaces it.
       }
-      if (kept.length) {
-        if (text!.includes('"sealed":{')) this._sealedAtRest = true;
-        this.outbox = [...kept, ...this.outbox];
+      // Writes an earlier session here could not keep sealed come after them.
+      const unkept = this._unkept.get(key) ?? [];
+      this._unkept.delete(key);
+      if (kept.length || unkept.length) {
+        if (text?.includes('"sealed":{')) this._sealedAtRest = true;
+        this.outbox = [...kept, ...unkept, ...this.outbox];
         this.changed();
       }
       if (this.outbox.length) void this.snapshot();
@@ -2409,14 +2591,17 @@ export class Store extends EventTarget {
 
   // A sealed save is still running, so closing now would lose the latest
   // changes. An outbox write already started finishes after the page goes.
-  get unsaved() { return this._savedSeq !== this._saveSeq; }
+  // Writes queued with nowhere yet to keep them count too, as do writes
+  // that could not be sealed for keeping.
+  get unsaved() { return this._savedSeq !== this._saveSeq || (this._outboxKey == null && this.outbox.length > 0) || this._unkept.size > 0; }
 
   // Asks open editors for drafts still waiting on their timers ("save-drafts"
   // event), then resolves once the newest state is in storage.
   saveNow(): Promise<void> {
     this.dispatchEvent(new Event("save-drafts"));
     if (this._batching) this.snapshot();
-    return this._saving.then(() => this._outboxWrites);
+    // A load of the kept outbox in progress saves it with the queued writes.
+    return (this._outboxLoad ?? Promise.resolve()).then(() => this._saving).then(() => this._outboxWrites);
   }
 
   // The snapshot's JSON with each record in `swaps` written as its sealed
@@ -2435,16 +2620,16 @@ export class Store extends EventTarget {
 
   // The sealed form of every page, event and queued write whose text the
   // workspace encrypts.
-  private async sealedRecords(data: { pages: Page[]; today: Today | null; calendars: [string, Calendar][]; outbox: Entry[] }, sealing: Record<Sealable, boolean>) {
+  private async sealedRecords(data: { pages: Page[]; today: Today | null; calendars: [string, Calendar][]; outbox: Entry[] }, sealing: Record<Sealable, boolean>, sealer: Sealer | null) {
     const swaps = new Map<object, unknown>();
     const work: Promise<void>[] = [];
-    // `unsealed`: what to save when sealing fails; undefined keeps the record plain.
-    const add = (record: object, collection: Sealable, id: string | null, text: Record<string, unknown>, saved: (form: SavedSeal) => unknown, unsealed?: unknown) => {
+    // `unsealed`: what to save when sealing fails.
+    const add = (record: object, collection: Sealable, id: string | null, text: Record<string, unknown>, saved: (form: SavedSeal) => unknown, unsealed: unknown) => {
       if (!sealing[collection] || this._unopened.has(record) || swaps.has(record)) return;
       swaps.set(record, null);
-      work.push(this.sealText(record, collection, id, text).then(
+      work.push(this.sealText(record, collection, id, text, sealer).then(
         (form) => { swaps.set(record, saved(form)); },
-        () => { if (unsealed === undefined) swaps.delete(record); else swaps.set(record, unsealed); }
+        () => { swaps.set(record, unsealed); }
       ));
     };
     // A page or event whose text fails to seal is saved without it, marked
@@ -2459,12 +2644,11 @@ export class Store extends EventTarget {
       if (event.locked || (event.source != null && event.source !== "aquamarine")) continue;
       add(event, "calendar_events", event.id, pick(event, EVENT_FIELDS), (form) => ({ ...withoutText(event, EVENT_FIELDS), sealed: form }), { ...withoutText(event, EVENT_FIELDS), text_dropped: true });
     }
-    // A queued write that fails to seal stays plain: leaving its text out
-    // would lose an edit the server does not have yet.
+    // A queued write that fails to seal is not kept at all (see keepOutbox).
     for (const entry of data.outbox) {
       if (entry.sealed) continue;
       const split = splitEntry(entry);
-      if (split) add(entry, split.collection, null, split.text, (form) => ({ ...split.rest, sealed: form }));
+      if (split) add(entry, split.collection, null, split.text, (form) => ({ ...split.rest, sealed: form }), WITHHELD);
     }
     await Promise.all(work);
     return swaps;
@@ -2472,12 +2656,12 @@ export class Store extends EventTarget {
 
   // Seals `text` for `record`, under `id` or, for a queued write, an id of
   // its own. The last form is reused while the text and key are unchanged.
-  private async sealText(record: object, collection: Sealable, id: string | null, text: Record<string, unknown>): Promise<SavedSeal> {
-    const keys = keysFor(this);
-    const plain = JSON.stringify([collection, id, keys.version(CORE, collection), text]);
+  private async sealText(record: object, collection: Sealable, id: string | null, text: Record<string, unknown>, sealer: Sealer | null): Promise<SavedSeal> {
+    if (!sealer) throw new Error("the workspace's keys are not loaded");
+    const plain = JSON.stringify([collection, id, sealer.version(CORE, collection), text]);
     const cached = this._sealCache.get(record);
     if (cached?.plain === plain) return cached.form;
-    const sealed = await keys.seal(CORE, collection, id ?? `outbox-${crypto.randomUUID()}`, text);
+    const sealed = await sealer.seal(CORE, collection, id ?? `outbox-${crypto.randomUUID()}`, text);
     const form = { id: sealed.id, ciphertext: sealed.ciphertext, key_version: sealed.key_version };
     this._sealCache.set(record, { plain, form });
     return form;
@@ -2607,6 +2791,13 @@ export class Store extends EventTarget {
     for (const record of records) map.set(record.id, record);
     for (const [id, record] of waiting) map.set(id, record);
   }
+}
+
+// Resolves when `promise` settles or after `ms`, whichever comes first.
+function within(promise: Promise<unknown>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); });
+  return Promise.race([promise.then(() => {}, () => {}), timeout]).finally(() => clearTimeout(timer));
 }
 
 // Adds an event to each day it overlaps, in start order.
