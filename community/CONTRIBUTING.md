@@ -2,7 +2,7 @@
 
 The community index is `index.json` in this folder. Every Aquamarine
 server serves its copy at `/extensions/index.json`, and the app can point
-at any other copy from Settings → Extensions → Change index.
+at any other copy from Settings → Developer → Extension sources → Index → Change.
 
 New to extensions? Start with [Writing extensions](../docs/extensions/guide.md),
 which builds one step by step.

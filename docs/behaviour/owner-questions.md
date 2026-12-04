@@ -23,7 +23,7 @@ All questions were answered on 2026-11-11. Sync 1 and 2 are the owner's own answ
    **Answered:** no. References show the current name when displayed.
 4. Should archived pages be erasable ("Delete forever"), and should the Archived list have a search?
    **Answered:** yes to both.
-5. Should favorites get a list (for example in the sidebar), or stay a star on the Pages screen only?
+5. Should favorites get a list (for example in the sidebar), or stay a star on the Notes screen only?
    **Answered:** a favorites list in the sidebar.
 6. Should pages inside a folder be orderable by hand, instead of always in title order?
    **Answered:** later, not part of the rewrite. Title order stays.

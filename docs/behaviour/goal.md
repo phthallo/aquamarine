@@ -88,7 +88,7 @@ Notes are the hardest area: one record (the page) is shown and changed by the tr
 | State | Where it lives | Owning document |
 |---|---|---|
 | Which folders and sections are expanded | This device only, per browser or app; sections open by default, folders closed | notes/page-tree |
-| The tree's rename field | Per tree (sidebar and Pages screen separately) | notes/rename-a-page |
+| The tree's rename field | Per tree (sidebar and Notes screen separately) | notes/rename-a-page |
 | A drag of a page or folder; nesting rules | During the drag; rules on server and client | notes/move-a-page |
 | A new note before its first save; blank-note discard; new folder or section titles | The open editor or tree | notes/create-a-page |
 | Archived state, the Archived list, restore, the take-down confirmation | The page record | notes/delete-and-restore-a-page |
