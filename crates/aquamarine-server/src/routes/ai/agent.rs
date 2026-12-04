@@ -1233,7 +1233,8 @@ async fn handle(
 
 const WHOLE_BODY_REFUSED: &str = "This note is longer than a read shows, so a new body would \
     drop the part you could not read. Use notes_append to add to the end, or \
-    notes_replace_section to change one section.";
+    notes_replace_section to change one section. To read one section, call notes_get \
+    with its `heading`; the note's `all_headings` lists them.";
 
 fn replaces_body(tool: &str, args: &Map<String, Value>) -> bool {
     tool == "notes_update" && args.get("body").is_some_and(|b| !b.is_null())

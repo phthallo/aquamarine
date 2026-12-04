@@ -225,7 +225,7 @@ signs it out in Settings, Devices.
 | Tool | Scope | Arguments | Description |
 | --- | --- | --- | --- |
 | `notes_list` | `read:notes` | `query?`, `limit?` | List active notes, newest first, without bodies. `query` searches titles and bodies. |
-| `notes_get` | `read:notes` | `id` | A note with its body, tags and links. |
+| `notes_get` | `read:notes` | `id`, `heading?` | A note with its body, tags and links. When the note is too long to read whole, `all_headings` lists its headings ahead of the body. With `heading`, only that section comes back, as `section`. |
 | `notes_create` | `write:notes` | `title`, `body?`, `parent_id?`, `tags?` | Create a note. |
 | `notes_update` | `write:notes` | `id`, `title?`, `body?`, `parent_id?`, `tags?`, `confirm?` | Change a note's title, body, parent or tags. A new body replaces the whole note. |
 | `notes_append` | `write:notes` | `id`, `text` | Add Markdown to the end of a note, keeping what it holds. |

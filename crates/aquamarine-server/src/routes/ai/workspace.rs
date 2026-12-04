@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::toolbox::RESULT_LIMIT;
 use crate::changes::Changes;
 use crate::params::{self, Params};
 use crate::routes::pages::publications::{self, DISPLAY, Publisher};
@@ -157,6 +158,8 @@ pub(super) fn tools() -> Vec<Tool> {
     }
     let only_id = json!({ "id": id });
     let body = json!({ "type": "string", "description": "Markdown" });
+    let heading =
+        json!({ "type": "string", "description": "The heading's text, without the leading #" });
     let confirm = json!({ "type": "boolean", "description": "Needed over MCP in an end-to-end encrypted workspace, where the change has no undo" });
     let tool = |name, scope, description, properties: Value, required: &[&str]| Tool {
         name,
@@ -181,8 +184,8 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_get",
             "read:notes",
-            "A note with its body, tags and links.",
-            only_id.clone(),
+            "A note with its body, tags and links. When the note is too long to read whole, `all_headings` lists its headings ahead of the body. With `heading`, only that section comes back, as `section`, up to the next heading of the same or a higher level.",
+            json!({ "id": id, "heading": heading }),
             &["id"],
         ),
         tool(
@@ -225,7 +228,7 @@ pub(super) fn tools() -> Vec<Tool> {
             "notes_replace_section",
             "write:notes",
             "Replace the text under one heading of a note, up to the next heading of the same or a higher level. The heading line stays.",
-            json!({ "id": id, "heading": { "type": "string", "description": "The heading's text, without the leading #" }, "text": body, "confirm": confirm }),
+            json!({ "id": id, "heading": heading, "text": body, "confirm": confirm }),
             &["id", "heading", "text"],
         ),
         tool(
@@ -745,35 +748,54 @@ fn heading(line: &str) -> Option<(usize, &str)> {
         .then(|| (level, rest.trim().trim_end_matches('#').trim_end()))
 }
 
-/// `body` with the text under the first heading named `name` (ignoring
-/// case) replaced by `text`, up to the next heading of the same or a
-/// higher level; `None` when no heading has that name. Lines inside code
-/// fences are not headings.
-fn with_section(body: &str, name: &str, text: &str) -> Option<String> {
-    let name = name.trim().trim_start_matches('#').trim();
-    let lines: Vec<&str> = body.lines().collect();
+/// The line index, level and text of each heading in `lines`. Lines inside
+/// code fences are not headings.
+fn headings<'a>(lines: &[&'a str]) -> Vec<(usize, usize, &'a str)> {
     let mut fenced = false;
-    let mut found: Option<(usize, usize)> = None;
-    let mut end = lines.len();
+    let mut found = Vec::new();
     for (i, line) in lines.iter().enumerate() {
         let trimmed = line.trim_start();
         if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
             fenced = !fenced;
-            continue;
-        }
-        let Some((level, title)) = (!fenced).then(|| heading(line)).flatten() else {
-            continue;
-        };
-        match found {
-            None if title.eq_ignore_ascii_case(name) => found = Some((i, level)),
-            Some((_, at)) if level <= at => {
-                end = i;
-                break;
-            }
-            _ => {}
+        } else if !fenced && let Some((level, title)) = heading(line) {
+            found.push((i, level, title));
         }
     }
-    let (start, _) = found?;
+    found
+}
+
+/// The lines of the first section headed `name` (ignoring case): from its
+/// heading up to the next heading of the same or a higher level. A name
+/// ending in "…" is a heading `outline` cut short, so it matches as a prefix.
+fn section_lines(lines: &[&str], name: &str) -> Option<(usize, usize)> {
+    let name = name.trim().trim_start_matches('#').trim();
+    let (name, cut) = match name.strip_suffix('…') {
+        Some(start) => (start.trim_end(), true),
+        None => (name, false),
+    };
+    let all = headings(lines);
+    let at = all.iter().position(|(_, _, title)| {
+        if cut {
+            title
+                .get(..name.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(name))
+        } else {
+            title.eq_ignore_ascii_case(name)
+        }
+    })?;
+    let (start, level, _) = all[at];
+    let end = all[at + 1..]
+        .iter()
+        .find(|(_, l, _)| *l <= level)
+        .map_or(lines.len(), |(i, _, _)| *i);
+    Some((start, end))
+}
+
+/// `body` with the text under the first heading named `name` replaced by
+/// `text`, as `section_lines` bounds it; `None` when no heading has that name.
+fn with_section(body: &str, name: &str, text: &str) -> Option<String> {
+    let lines: Vec<&str> = body.lines().collect();
+    let (start, end) = section_lines(&lines, name)?;
     let mut out: Vec<&str> = lines[..=start].to_vec();
     let text = text.trim_matches('\n');
     if !text.is_empty() {
@@ -784,6 +806,84 @@ fn with_section(body: &str, name: &str, text: &str) -> Option<String> {
         out.extend(&lines[end..]);
     }
     Some(out.join("\n") + "\n")
+}
+
+/// The first section of `body` headed `name`, heading line included.
+fn section(body: &str, name: &str) -> Option<String> {
+    let lines: Vec<&str> = body.lines().collect();
+    let (start, end) = section_lines(&lines, name)?;
+    Some(lines[start..end].join("\n").trim_end().to_string() + "\n")
+}
+
+const OUTLINE_HEADINGS: usize = 200;
+const OUTLINE_TITLE_CHARS: usize = 80;
+
+/// One line per heading of `body`, indented by level.
+fn outline(body: &str) -> String {
+    let lines: Vec<&str> = body.lines().collect();
+    let all = headings(&lines);
+    let mut out: Vec<String> = all
+        .iter()
+        .take(OUTLINE_HEADINGS)
+        .map(|(_, level, full)| {
+            let mut title: String = full.chars().take(OUTLINE_TITLE_CHARS).collect();
+            if title.len() < full.len() {
+                title.push('…');
+            }
+            format!("{}{} {title}", "  ".repeat(level - 1), "#".repeat(*level))
+        })
+        .collect();
+    if all.len() > OUTLINE_HEADINGS {
+        out.push(format!("+{} more", all.len() - OUTLINE_HEADINGS));
+    }
+    out.join("\n")
+}
+
+/// What `notes_get` answers for `page`. With `heading`, the section under
+/// it replaces the body, named apart from it so a new body is not taken
+/// for the whole note. A note too long for one read gets `all_headings`,
+/// which sorts ahead of `body`, so the read's cut leaves it whole.
+fn note_answer(page: Value, heading: &str) -> Result<Value, ApiError> {
+    let heading = heading.trim();
+    let Value::Object(mut fields) = page else {
+        return Ok(page);
+    };
+    let body = match fields.get("body") {
+        Some(Value::String(body)) => body.clone(),
+        _ if !heading.is_empty() && fields.get("ciphertext").is_some() => {
+            return Err(refused(
+                "this note is end-to-end encrypted; read it whole on a device that holds the key",
+            ));
+        }
+        _ => return Ok(Value::Object(fields)),
+    };
+    if !heading.is_empty() {
+        let Some(text) = section(&body, heading) else {
+            let all = outline(&body);
+            let message = if all.is_empty() {
+                "the note has no headings".to_string()
+            } else {
+                format!("the note has no heading with that text; its headings:\n{all}")
+            };
+            return Err(refused(&message));
+        };
+        fields.remove("body");
+        fields.insert("section".into(), json!(text));
+        return Ok(Value::Object(fields));
+    }
+    let page = Value::Object(fields);
+    if compact(&page).chars().count() <= RESULT_LIMIT {
+        return Ok(page);
+    }
+    let all = outline(&body);
+    if all.is_empty() {
+        return Ok(page);
+    }
+    let mut shaped = Map::from_iter([("all_headings".to_string(), json!(all))]);
+    if let Value::Object(fields) = page {
+        shaped.extend(fields);
+    }
+    Ok(Value::Object(shaped))
 }
 
 /// `Array(value)`.
@@ -944,7 +1044,7 @@ async fn result(
         }
         "notes_get" => {
             let page = find_id(conn, "pages", account, &id).await?;
-            one(conn, ws, "Page", page).await?
+            note_answer(one(conn, ws, "Page", page).await?, &text(args, "heading"))?
         }
         "notes_create" | "notes_update" => {
             let mut attrs = Map::new();
@@ -1400,6 +1500,92 @@ mod tests {
         );
         assert_eq!(with_section(body, "not a heading", "x"), None);
         assert_eq!(with_section(body, "Weather", "x"), None);
+    }
+
+    #[test]
+    fn a_section_is_read_up_to_the_next_heading_of_its_level() {
+        let body = "# Trip\nintro\n## Packing\nsocks\n### Bags\none\n```\n## Fake\n```\n## Route\nnorth\n\n";
+        assert_eq!(
+            section(body, "PACKING").as_deref(),
+            Some("## Packing\nsocks\n### Bags\none\n```\n## Fake\n```\n")
+        );
+        assert_eq!(
+            section(body, "Bags").as_deref(),
+            Some("### Bags\none\n```\n## Fake\n```\n")
+        );
+        assert_eq!(
+            section(body, "## route").as_deref(),
+            Some("## Route\nnorth\n")
+        );
+        assert_eq!(section(body, "Fake"), None);
+        assert_eq!(
+            section("## A\none\n## A\ntwo\n", "a").as_deref(),
+            Some("## A\none\n")
+        );
+    }
+
+    #[test]
+    fn the_outline_lists_headings_outside_fences_indented_by_level() {
+        let body = "# Trip\n## Packing\n```\n# not a heading\n```\n### Bags\n#hashtag\n## Route";
+        assert_eq!(
+            outline(body),
+            "# Trip\n  ## Packing\n    ### Bags\n  ## Route"
+        );
+        assert_eq!(outline("no headings"), "");
+
+        let long = format!("# {}\ntext", "x".repeat(OUTLINE_TITLE_CHARS + 5));
+        let shown = outline(&long);
+        assert_eq!(shown, format!("# {}…", "x".repeat(OUTLINE_TITLE_CHARS)));
+        assert_eq!(section(&long, &shown), Some(format!("{long}\n")));
+
+        let many: String = (0..OUTLINE_HEADINGS + 3)
+            .map(|i| format!("## H{i}\n"))
+            .collect();
+        let lines: Vec<String> = outline(&many).lines().map(str::to_string).collect();
+        assert_eq!(lines.len(), OUTLINE_HEADINGS + 1);
+        assert_eq!(
+            lines[OUTLINE_HEADINGS - 1],
+            format!("  ## H{}", OUTLINE_HEADINGS - 1)
+        );
+        assert_eq!(lines[OUTLINE_HEADINGS], "+3 more");
+    }
+
+    #[test]
+    fn a_note_too_long_for_one_read_lists_its_headings_ahead_of_the_body() {
+        let short = json!({ "id": "p", "title": "Trip", "body": "# Trip\n## Packing\nsocks\n" });
+        assert_eq!(note_answer(short.clone(), "").unwrap(), short);
+
+        let body = format!(
+            "# Trip\n{}\n```\n# fenced\n```\n## Route\nnorth\n",
+            "socks ".repeat(RESULT_LIMIT / 5)
+        );
+        let long = json!({ "id": "p", "title": "Trip", "body": body });
+        let read = compact(&note_answer(long, "").unwrap());
+        let headings = read
+            .find("\"all_headings\":\"# Trip\\n  ## Route\"")
+            .unwrap();
+        assert!(headings < read.find("\"body\"").unwrap());
+        assert!(read.chars().count() > RESULT_LIMIT);
+    }
+
+    #[test]
+    fn a_read_by_heading_answers_the_section_in_place_of_the_body() {
+        let page =
+            json!({ "id": "p", "body": "# Trip\nintro\n## Packing\nsocks\n## Route\nnorth\n" });
+        assert_eq!(
+            note_answer(page.clone(), " packing ").unwrap(),
+            json!({ "id": "p", "section": "## Packing\nsocks\n" })
+        );
+
+        let missing = note_answer(page, "Weather").unwrap_err();
+        assert_eq!(
+            missing.body()["error"],
+            "the note has no heading with that text; its headings:\n# Trip\n  ## Packing\n  ## Route"
+        );
+
+        let sealed = json!({ "id": "p", "ciphertext": "abc" });
+        assert!(note_answer(sealed.clone(), "Packing").is_err());
+        assert_eq!(note_answer(sealed.clone(), "").unwrap(), sealed);
     }
 
     #[test]

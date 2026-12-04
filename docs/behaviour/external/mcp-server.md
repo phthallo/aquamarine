@@ -60,6 +60,8 @@ Not applicable: no state is held between requests. A client that wants a step-by
 
 There is no tool to delete or archive a note, or to move one. Those two exist only for the app's own AI.
 
+**Long notes.** When a note read as JSON runs past 20,000 characters, the length the app's own AI reads, `notes_get` adds `all_headings` ahead of the body: one line per heading, indented by level, up to 200 headings and then "+N more". Lines inside code fences are not headings. With `heading`, `notes_get` returns that section as `section` in place of `body`: the first heading with that text, ignoring case, up to the next heading of the same or a higher level. A heading the note doesn't have fails with "the note has no heading with that text; its headings:" and the list. In an end-to-end encrypted note a section read fails, as the server can't read the body.
+
 **Resources.** A client can read `aquamarine://notes/{id}`, `aquamarine://tasks/{id}` and `aquamarine://routines/{id}`; each needs that family's read scope. The resource list shows the 200 most recent notes, and only with `read:notes`. An unknown address answers "no resource at <uri>".
 
 **What it says about itself.** The server describes itself as: Notes, tasks, routines and extension records of the Aquamarine workspace "<name>". Dates are in <timezone>. A client should send dates in that time zone.

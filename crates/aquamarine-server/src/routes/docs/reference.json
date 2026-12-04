@@ -1946,13 +1946,19 @@
     {
       "name": "notes_get",
       "scope": "read:notes",
-      "description": "A note with its body, tags and links.",
+      "description": "A note with its body, tags and links. When the note is too long to read whole, `all_headings` lists its headings ahead of the body. With `heading`, only that section comes back, as `section`, up to the next heading of the same or a higher level.",
       "arguments": [
         {
           "name": "id",
           "type": "string",
           "required": true,
           "description": "The record's id"
+        },
+        {
+          "name": "heading",
+          "type": "string",
+          "required": false,
+          "description": "The heading's text, without the leading #"
         }
       ]
     },
