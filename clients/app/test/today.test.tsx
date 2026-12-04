@@ -5,6 +5,7 @@ import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { todayScreen } from "../src/screens/today";
 import { normalizeDashboard } from "../src/today_dashboard";
 import type { Nav } from "../src/screens/shell";
+import { encryptPages } from "./account_key_fixture";
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const titles = (root: ParentNode) => [...root.querySelectorAll(".dashboard .card > header h2")].map((h) => h.textContent);
@@ -302,6 +303,86 @@ describe("today timeline", () => {
     await vi.waitFor(() => expect(entry()?.querySelector(".tray-reply")?.textContent).toContain("Both are on tomorrow's list."));
     expect(store.captureChat.messages[0].written).toBeNull();
     expect(entry()!.querySelector("time")!.textContent).toMatch(/^\d\d:\d\d$/);
+    screen.dispose!();
+    store.stop();
+  });
+});
+
+describe("today tray task preview", () => {
+  const preview = (root: ParentNode) => root.querySelector<HTMLElement>(".tray-preview")!;
+  const parses = (server: ReturnType<typeof fakeServer>) => server.state.requests.filter((r: { path: string }) => r.path === "/parse");
+  function type(root: ParentNode, value: string, caret = value.length) {
+    const box = root.querySelector<HTMLTextAreaElement>(".today-tray textarea")!;
+    box.value = value;
+    box.setSelectionRange(caret, caret);
+    box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  }
+
+  it.each([
+    ["- [ ] call mum tomorrow 3pm #family", "Task · call mum · tomorrow 15:00 · #family", "call mum tomorrow 3pm #family"],
+    ["[ ] buy milk !high", "Task · buy milk · High priority", "buy milk !high"],
+    ["-[] water plants @ the shed", "Task · water plants · @ the shed", "water plants @ the shed"],
+    ["went for a run\n- [ ] book physio tomorrow", "Task · book physio · tomorrow", "book physio tomorrow"]
+  ])("shows what the quick parser read from %j", async (typed, shown, sent) => {
+    const { server, store, screen } = await mount({ preferences: { timezone: "UTC" } }, "timeline");
+    type(screen.el, typed);
+    await vi.waitFor(() => expect(preview(screen.el).hidden).toBe(false));
+    expect(preview(screen.el).textContent).toBe(shown);
+    expect(parses(server).map((r: { body: { text: string } }) => r.body.text)).toEqual([sent]);
+    screen.dispose!();
+    store.stop();
+  });
+
+  it.each([
+    ["a plain line", "call mum tomorrow 3pm"],
+    ["the caret on a plain line under a task line", "- [ ] call mum\nhad a nap"]
+  ])("shows nothing and parses nothing for %s", async (_name, typed) => {
+    const { server, store, screen } = await mount({ preferences: { timezone: "UTC" } }, "timeline");
+    type(screen.el, typed);
+    await wait(250);
+    expect(preview(screen.el).hidden).toBe(true);
+    expect(parses(server)).toEqual([]);
+    screen.dispose!();
+    store.stop();
+  });
+
+  it("keeps the newest reading when an older answer arrives late, and clears on send", async () => {
+    const server = fakeServer({ preferences: { timezone: "UTC" } });
+    const fetch = server.fetch;
+    let releaseFirst = () => {};
+    const held = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    let first = true;
+    server.fetch = async (url: string, init?: RequestInit) => {
+      const late = String(url).endsWith("/parse") && first;
+      if (String(url).endsWith("/parse")) first = false;
+      const response = await fetch(url, init);
+      if (late) await held;
+      return response;
+    };
+    const { store, screen } = await mount(undefined, "timeline", undefined, server);
+    type(screen.el, "- [ ] call mum #family");
+    await vi.waitFor(() => expect(parses(server)).toHaveLength(1));
+    type(screen.el, "- [ ] call dad #home");
+    await vi.waitFor(() => expect(preview(screen.el).textContent).toBe("Task · call dad · #home"));
+    releaseFirst();
+    await wait(50);
+    expect(preview(screen.el).textContent).toBe("Task · call dad · #home");
+
+    screen.el.querySelector<HTMLTextAreaElement>(".today-tray textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await wait();
+    expect(preview(screen.el).hidden).toBe(true);
+    screen.dispose!();
+    store.stop();
+  });
+
+  it("sends no draft to be parsed while the workspace's notes are encrypted", async () => {
+    const server = fakeServer({ preferences: { timezone: "UTC" } });
+    const { store, screen } = await mount(undefined, "timeline", undefined, server);
+    await encryptPages(server, store, "sealed\n");
+    type(screen.el, "- [ ] call mum tomorrow 3pm");
+    await wait(250);
+    expect(preview(screen.el).hidden).toBe(true);
+    expect(parses(server)).toEqual([]);
     screen.dispose!();
     store.stop();
   });

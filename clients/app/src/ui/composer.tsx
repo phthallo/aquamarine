@@ -10,15 +10,19 @@ export function Composer(props: {
   placeholder: string
   label?: string
   onSend: (text: string) => void
+  // The text and caret position after each edit or caret move.
+  onChange?: (text: string, caret: number) => void
   ref?: (el: HTMLTextAreaElement) => void
   class?: string
 }) {
   const [text, setText] = createSignal("")
   let input!: HTMLTextAreaElement
+  const changed = () => props.onChange?.(input.value, input.selectionStart ?? input.value.length)
   function send() {
     const value = text()
     if (!value.trim()) return
     setText("")
+    props.onChange?.("", 0)
     props.onSend(value)
     input.focus()
   }
@@ -30,7 +34,9 @@ export function Composer(props: {
         value={text()}
         placeholder={props.placeholder}
         aria-label={props.label ?? props.placeholder}
-        onInput={(e) => setText(e.currentTarget.value)}
+        onInput={(e) => { setText(e.currentTarget.value); changed() }}
+        onKeyUp={(e) => { if (e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End") changed() }}
+        onClick={changed}
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send() } }}
       />
       <Button type="submit" size="icon" class="size-8 shrink-0 rounded-full" aria-label="Send" disabled={!text().trim()}><ArrowUp /></Button>

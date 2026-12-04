@@ -522,13 +522,17 @@ export function fakeServer(options = {}) {
       if (action === "unschedule") Object.assign(task, { scheduled_at: null, status: "inbox" });
       return json(task);
     }
-    // A stand-in for the server's parser: "!high", "#tag", "@ place" and "tomorrow".
+    // A stand-in for the server's parser: "!high", "#tag", "@ place",
+    // "tomorrow" and a clock time like "3pm", in UTC.
     if (path === "/parse") {
       let title = body.text;
       const out = { due_on: null, scheduled_at: null, duration_minutes: null, priority: 0, tags: [], project_id: null, recurrence: null, location: null };
+      let hour = null;
       title = title.replace(/\s!high\b/, () => { out.priority = 3; return ""; });
       title = title.replace(/\s#(\w+)/g, (_, t) => { out.tags.push(t); return ""; });
       title = title.replace(/\btomorrow\b/, () => { out.due_on = "2026-11-04"; return ""; });
+      title = title.replace(/\b(\d{1,2})(am|pm)\b/, (_, h, half) => { hour = (Number(h) % 12) + (half === "pm" ? 12 : 0); return ""; });
+      if (hour != null) out.scheduled_at = `${out.due_on || "2026-11-03"}T${String(hour).padStart(2, "0")}:00:00Z`;
       title = title.replace(/\s@\s?([^,]+)/, (_, p) => { out.location = p.trim(); return ""; });
       return json({ ...out, title: title.replace(/\s+/g, " ").trim() });
     }

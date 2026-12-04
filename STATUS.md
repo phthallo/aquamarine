@@ -77,8 +77,10 @@ update.
   encrypted, the chat asks once before it sends a message to the AI
   provider, naming the AI host (`src/screens/capture_consent.tsx`). Without
   that consent no AI run starts: the message still goes to the daily note,
-  and only its task-marked lines become tasks. The Quick add dialog is
-  reached from the palette.
+  and only its task-marked lines become tasks. While the caret is on a
+  `- [ ]` line in today's tray, a line under the box shows what the
+  server's rule-based parser read from it (`src/quick_parse.ts`); not while
+  notes are encrypted.
 - Other screens: tasks with nine views, calendar (day and week, drag to
   move, drag the bottom edge to resize, timezone picker, per-event timezone,
   event descriptions in Markdown, delete with Undo), notes with a block

@@ -14,6 +14,8 @@ import { Chip } from "../ui/chip";
 import { Composer } from "../ui/composer";
 import { IconButton } from "../ui/icon-button";
 import { journalEntries, journalEntry, entryAnchor, withJournalEntry } from "../journal";
+import { describeParsed, taskAtCaret } from "../quick_parse";
+import { notesSealed } from "../suggest_setting";
 
 const noon = (date: string) => new Date(`${date}T12:00:00`);
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -72,6 +74,8 @@ export function DayTray(props: {
     : `Add to ${props.offset === 1 ? "tomorrow's" : "this day's"} note`;
   let input!: HTMLTextAreaElement;
   let log!: HTMLDivElement;
+  const preview = taskPreview(props.store, isToday);
+  createEffect(on(() => props.date, () => preview.change("", 0), { defer: true }));
   // The newest entry is at the bottom.
   createEffect(on(() => [props.date, entries().length, reply()?.status, reply()?.reply?.length], () => queueMicrotask(() => { if (log) log.scrollTop = log.scrollHeight; })));
   let tray!: HTMLElement;
@@ -130,9 +134,39 @@ export function DayTray(props: {
       </div>
       {props.children}
       <Show when={isToday()}><CaptureConsent store={props.store} /></Show>
-      <Composer placeholder={placeholder()} label={isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`} ref={(el) => (input = el)} onSend={send} />
+      <Composer placeholder={placeholder()} label={isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`} ref={(el) => (input = el)} onSend={send} onChange={preview.change} />
+      <p class="tray-preview" aria-live="polite" hidden={!preview.parts()}>{preview.parts()?.join(" · ")}</p>
     </aside>
   );
+}
+
+const PREVIEW_DELAY = 150;
+
+// The rule-based parser's reading of the task line the caret is on. Only
+// today's messages become tasks. While notes are encrypted a draft is not
+// sent to the server to be read.
+function taskPreview(store: Store, enabled: () => boolean) {
+  const [parts, setParts] = createSignal<string[] | null>(null);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let asked = 0;
+  let last: string | null = null;
+  onCleanup(() => clearTimeout(timer));
+  function change(text: string, caret: number) {
+    const line = enabled() && !store.offline ? taskAtCaret(text, caret) : null;
+    if (line === last) return;
+    last = line;
+    const ask = ++asked;
+    clearTimeout(timer);
+    if (!line) { setParts(null); return; }
+    timer = setTimeout(async () => {
+      let shown: string[] | null = null;
+      try {
+        if (!(await notesSealed(store))) shown = describeParsed(store, await store.api.parse(line));
+      } catch { /* offline, or the server refused: no preview */ }
+      if (ask === asked) setParts(shown);
+    }, PREVIEW_DELAY);
+  }
+  return { parts, change };
 }
 
 // Tasks the end-of-day sweep found in the journal, each added or dismissed.

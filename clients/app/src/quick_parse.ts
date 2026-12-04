@@ -1,0 +1,31 @@
+import type { Store } from "./store";
+import type { Parsed } from "./types";
+import { fmtDay, fmtMinutes } from "./format";
+import { PRIORITIES, REPEATS } from "./screens/task_editor";
+import { TASK_LINE } from "./capture";
+
+// The task text of the line the caret is on, or null when that line is
+// not a task line.
+export function taskAtCaret(text: string, caret: number) {
+  const start = caret === 0 ? 0 : text.lastIndexOf("\n", caret - 1) + 1;
+  const end = text.indexOf("\n", caret);
+  const line = text.slice(start, end < 0 ? text.length : end);
+  return line.match(TASK_LINE)?.[1].trim() || null;
+}
+
+// What the rule-based parser read from a task line, as the parts of one line:
+// "Task", the title, then the time and the other fields it found.
+export function describeParsed(store: Store, parsed: Parsed) {
+  const today = store.today?.date || "";
+  const parts = ["Task", parsed.title];
+  if (parsed.scheduled_at) parts.push(`${fmtDay(parsed.due_on || today, today)} ${store.clock(parsed.scheduled_at)}`);
+  else if (parsed.due_on) parts.push(fmtDay(parsed.due_on, today));
+  if (parsed.duration_minutes) parts.push(fmtMinutes(parsed.duration_minutes));
+  if (parsed.recurrence) parts.push(REPEATS.find(([value]) => value === parsed.recurrence)?.[1] || parsed.recurrence);
+  if (parsed.location) parts.push(`@ ${parsed.location}`);
+  parts.push(...parsed.tags.map((t) => `#${t}`));
+  const project = parsed.project_id ? store.projects.get(parsed.project_id) : undefined;
+  if (project) parts.push(project.name);
+  if (parsed.priority > 0 && PRIORITIES[parsed.priority]) parts.push(PRIORITIES[parsed.priority][1]);
+  return parts;
+}

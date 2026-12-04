@@ -16,7 +16,7 @@ const sweeper = () => import("./sweep");
 export interface SweepFound extends SweepItem { added: string | null }
 
 // A task line typed without the AI: "- [ ] call mum", "[ ] call mum".
-const TASK_LINE = /^\s*(?:-\s*)?\[\s?\]\s+(.+)$/;
+export const TASK_LINE = /^\s*(?:-\s*)?\[\s?\]\s+(.+)$/;
 
 type JournalBlock = Extract<AiBlock, { type: "journal" }>;
 
