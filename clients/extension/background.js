@@ -44,10 +44,10 @@ async function captureFromTab(tab, selection, link) {
   try {
     const made = await AquamarineApi.createTask({ title: selection ? selection.trim().slice(0, 300) : title.slice(0, 300), notes: [ selection ? title : null, url ].filter(Boolean).join("\n") });
     // Grey when the capture waits for the server.
-    await setBadge("+1", made ? "#1f7a4d" : "#6b7280");
+    await AquamarineApi.badge("+1", made ? "#1f7a4d" : "#6b7280", "Aquamarine");
     setTimeout(() => sync(), 1500);
   } catch (e) {
-    await setBadge("!", "#b4232c");
+    await AquamarineApi.showFailure(e);
   }
 }
 
@@ -76,14 +76,9 @@ async function syncOnce() {
     await AquamarineApi.flush();
     const today = await AquamarineApi.today();
     await AquamarineApi.save({ today, syncedAt: Date.now(), error: null });
-    await setBadge(today.inbox_count ? String(today.inbox_count) : "", "#e66c27");
+    await AquamarineApi.showCount(today);
   } catch (e) {
     await AquamarineApi.save({ error: e.message });
-    if (e.message !== "not_connected") await setBadge("!", "#b4232c");
+    if (e.message !== "not_connected") await AquamarineApi.showFailure(e);
   }
-}
-
-async function setBadge(text, color) {
-  await ext.action.setBadgeBackgroundColor({ color });
-  await ext.action.setBadgeText({ text });
 }

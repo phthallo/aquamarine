@@ -118,6 +118,29 @@ const AquamarineApi = {
     root.dataset.accent = preferences.accent || "orange";
     root.dataset.font = preferences.font || "sans";
     root.dataset.density = preferences.density || "comfortable";
+  },
+
+  describe(error) {
+    switch (error.message) {
+      case "unreachable": return "Can't reach the server";
+      case "unauthorized": return "The server rejected the token. Make a new one under Settings, Account.";
+      case "not_connected": return "Not connected";
+      default: return error.message;
+    }
+  },
+
+  // The toolbar badge: the unscheduled count, or a red "!" whose reason
+  // shows when the pointer rests on the button.
+  async showCount(today) {
+    await this.badge(today.inbox_count ? String(today.inbox_count) : "", "#e66c27", "Aquamarine");
+  },
+  async showFailure(error) {
+    await this.badge("!", "#b4232c", `Aquamarine: ${this.describe(error)}`);
+  },
+  async badge(text, color, title) {
+    await ext.action.setBadgeBackgroundColor({ color });
+    await ext.action.setBadgeText({ text });
+    await ext.action.setTitle({ title });
   }
 };
 

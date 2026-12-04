@@ -25,7 +25,7 @@ stateDiagram-v2
     Idle --> BackgroundSend: menu item or Alt+Shift+A
     BackgroundSend --> Idle: green +1 badge, back to the count after 1.5 s
     BackgroundSend --> Idle: grey +1 badge (waits for the server)
-    BackgroundSend --> Idle: red ! badge (no message)
+    BackgroundSend --> Idle: red ! badge (cause in the tooltip)
 ```
 
 ### Starting
@@ -65,7 +65,9 @@ There is no extended state for the menu item and the shortcut. For the popup, th
 - The title is the selected text, trimmed and cut to 300 characters. Without a selection it is the tab's title, cut to 300 characters; a tab with no title falls back to the link address, then to "Untitled". The link's own text is never used.
 - The notes are the address of the link, or of the page when no link was clicked. When there is a selection, the tab's title comes first, then a new line, then the address.
 - On success the badge shows a green "+1" and, 1.5 seconds later, the extension refreshes the unscheduled count. When the server could not be reached and the capture waits in the extension, the "+1" is grey.
-- On failure the badge shows a red "!". No message explains why. The popup does not show the cause either.
+- On failure the badge shows a red "!", and the toolbar button's tooltip names the cause, such as "Aquamarine: The server rejected the token. Make a new one under Settings, Account." or "Aquamarine: Not connected". The tooltip goes back to "Aquamarine" with the next successful refresh.
+
+After "Add", "Save this page" or ticking a task in the popup, the badge shows the new unscheduled count as soon as the server answers.
 
 A task made by any of these ways is an unscheduled task with no date, like any other captured task ([unscheduled tasks](../tasks/inbox.md)). It shows up in the app within 30 seconds, or when the app's window becomes visible ([records and sync](../foundations/records-and-sync.md#the-change-feed)).
 
@@ -136,9 +138,8 @@ Other status messages: "Not connected" (no server or token stored), "Can't reach
 
 ## Edge cases
 
-- **Badge goes stale.** After "Add", "Save this page" or ticking a task in the popup, the badge is not refreshed. It shows the old count until the next background refresh.
-- **Failed background capture shows only "!".** The badge stays red until the next successful refresh. The user cannot tell an unreachable server from a rejected token.
-- **Not connected.** The popup shows "Connect to Aquamarine", "Add your server address, then sign in." and a "Set up" button that opens the options. The menu item and shortcut then fail with the red "!" badge.
+- **Failed background capture.** The badge stays red, with the cause in its tooltip, until the next successful refresh.
+- **Not connected.** The popup shows "Connect to Aquamarine", "Add your server address, then sign in." and a "Set up" button that opens the options. The menu item and shortcut then fail with the red "!" badge and the tooltip "Aquamarine: Not connected".
 - **Very long selections.** Titles are cut at 300 characters with no notice; the rest is lost, since the notes hold only the page title and address.
 - **Double press.** Pressing "Add" twice quickly sends the text twice and makes two tasks.
 - **Text with several lines.** One "Add" can make up to several tasks, and the status says how many.
@@ -146,11 +147,9 @@ Other status messages: "Not connected" (no server or token stored), "Can't reach
 
 ## Open questions and verification
 
-- **Looks like a bug: stale badge after a popup capture.** Only the menu item and shortcut schedule a refresh after 1.5 seconds.
-- **Looks like a bug: no reason for a failed background capture.** Only a red "!" shows.
 - **Product call: on a 401 the extension keeps the token.** The app forgets it and returns to sign-in.
 - **Not confirmed:** private windows, a popup closed during a request, Firefox popup sizing, and ticking a task of an archived project.
 - **Text captured from the browser never reaches the journal.** The popup's "Add" posts to the server's capture endpoint with source "extension", which makes tasks. The app's own capture writes the raw words to the daily note ([capture chat](../shell/quick-capture.md)). The two clients differ on purpose or by omission; Not confirmed which.
-- Kept tests: none cover the extension. `clients/extension` has no test suite, and no test under `clients/app/test` or `crates/*/tests` imports its files. A test for `clients/extension/background.js`, `api.js` (the waiting-captures outbox) and `popup.js` is missing. The server side of a capture is covered by the task and title-parsing documents' tests.
+- Kept tests: `clients/app/test/extension_outbox.test.js` covers the waiting captures in `api.js`; `clients/app/test/extension_popup.test.js` covers the badge after a popup "Add" and the tooltip after a failed menu capture. The server side of a capture is covered by the task and title-parsing documents' tests.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.
