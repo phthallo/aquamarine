@@ -1,4 +1,8 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { render, cleanup, fireEvent } from "@solidjs/testing-library";
+import { LinkGraphWidget } from "../src/screens/link_graph_widget";
+import type { Nav } from "../src/screens/shell";
+import type { Widget } from "../src/layout";
 import { Store } from "../src/store";
 import { graphAround, labelBox, layoutLocal, MAX_NODES, type GraphNode, type LocalGraph, type Orientation } from "../src/link_graph";
 import { memoryStorage } from "./fake_server.js";
@@ -131,5 +135,52 @@ describe("layoutLocal", () => {
     const stacked = layoutLocal(graph, 390, 420, "stacked").nodes;
     expect(stacked.filter((p) => p.node.side === "out").every((p) => p.y < stacked[0].y)).toBe(true);
     expect(stacked.filter((p) => p.node.side === "in").every((p) => p.y > stacked[0].y)).toBe(true);
+  });
+});
+
+describe("Links widget", () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+  // jsdom has no layout: every observed element reports `width` × `height`.
+  function sizedTo(width: number, height: number) {
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private cb: () => void) {}
+      observe(el: HTMLElement) { el.getBoundingClientRect = () => ({ width, height }) as DOMRect; queueMicrotask(this.cb); }
+      disconnect() {}
+    });
+  }
+
+  function mount(width: number, height: number) {
+    sizedTo(width, height);
+    const store = workspace([
+      { id: "trip", title: "Trip", body: "See [[Packing]] and [[Visa]]" },
+      { id: "packing", title: "Packing", body: "[[Gear]]" },
+      { id: "gear", title: "Gear" }
+    ]);
+    const nav = { page: vi.fn(), newPage: vi.fn(), openTab: vi.fn() } as unknown as Nav;
+    const config: Widget = { kind: "links" };
+    const save = vi.fn();
+    const view = render(() => LinkGraphWidget({ store, nav, page: () => store.pages.get("trip")!, config, tools: { save } }));
+    return { view, nav, config, save };
+  }
+
+  it("draws the graph in a wide tile, opens a note on click and keeps two steps in the widget's config", async () => {
+    const { view, nav, config, save } = mount(600, 500);
+    await view.findByText("2 out · 0 in");
+    fireEvent.click(view.getByLabelText("Packing, linked from this note"));
+    expect(nav.page).toHaveBeenCalledWith("packing");
+    fireEvent.click(view.getByLabelText("Visa, not created yet"), { ctrlKey: true });
+    expect(nav.newPage).toHaveBeenCalledWith("Visa");
+    expect(view.queryByLabelText(/^Gear/)).toBeNull();
+    fireEvent.click(view.getByRole("button", { name: "2 steps" }));
+    expect(config.depth).toBe(2);
+    expect(save).toHaveBeenCalled();
+    expect(view.getByLabelText("Gear, linked from this note")).toBeTruthy();
+  });
+
+  it("shows the lists in a narrow tile", async () => {
+    const { view } = mount(200, 500);
+    await view.findByText("Links out 2");
+    expect(view.getByText("Linked from 0")).toBeTruthy();
   });
 });

@@ -94,8 +94,13 @@ export function graphAround(store: Store, pageId: string, depth: 1 | 2 = 1): Loc
     leaves.push({ id: ref, kind: core ? core.kind : "record", label: label || ref, side: "out", step: 1, parent: null });
   }
   const resolve = store.linkResolver();
+  const written = new Map<string, string>();
+  for (const m of (centre.body ?? "").matchAll(/\[\[([^\]|#^\n]+)/g)) {
+    const name = m[1].trim();
+    if (!written.has(name.toLowerCase())) written.set(name.toLowerCase(), name);
+  }
   for (const name of store.linksOf(centre)) {
-    if (!resolve(name)) leaves.push({ id: `missing:${name}`, kind: "missing", label: name, side: "out", step: 1, parent: null });
+    if (!resolve(name)) leaves.push({ id: `missing:${name}`, kind: "missing", label: written.get(name) ?? name, side: "out", step: 1, parent: null });
   }
 
   const self = coreRef("note", centre.id);

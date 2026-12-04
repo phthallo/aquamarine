@@ -26,6 +26,7 @@ import { IconButton } from "~/ui/icon-button";
 import { glideTo } from "~/lib/glide";
 import { Stepper } from "~/ui/stepper";
 import { CheckButton } from "~/ui/check-button";
+import { LinkGraphWidget } from "./link_graph_widget";
 import type { TileSize } from "~/ui/responsive";
 
 // What the active tab shows, for widgets that follow the open note.
@@ -192,23 +193,8 @@ function TocWidget(props: WidgetProps) {
 }
 
 function LinksWidget(props: WidgetProps) {
-  const { store, page } = useActivePage(props);
-  const out = () => store().linksOf(page()!);
-  const back = () => store().backlinksOf(page()!) as Page[];
-  const target = createMemo(() => store().linkResolver());
-  const Link = (p: { label: string; target: Page | null }) => (
-    <a href="#" class={p.target ? "" : "missing"} onClick={(e) => { e.preventDefault(); p.target ? props.nav.page(p.target.id) : props.nav.newPage(p.label); }} {...(p.target ? draggable({ type: "page", page_id: p.target.id }, p.target.title) : {})}>{p.target?.title || p.label}</a>
-  );
-  return (
-    <div class="widget-body">
-      <Show when={page()} fallback={<Empty text="No note open" />}>
-        <h3>Links out {out().length}</h3>
-        <For each={out()} fallback={<Empty text="None" />}>{(t) => <Link label={t} target={target()(t) as Page | null} />}</For>
-        <h3>Linked from {back().length}</h3>
-        <For each={back()} fallback={<Empty text="None" />}>{(p) => <Link label={p.title} target={p} />}</For>
-      </Show>
-    </div>
-  );
+  const { page } = useActivePage(props);
+  return <LinkGraphWidget store={props.store} nav={props.nav} page={page} config={props.config} tools={props.tools} />;
 }
 
 function TagsWidget(props: WidgetProps) {
