@@ -94,8 +94,10 @@ describe("account keys in the web app", () => {
     served.keys = [{ ...mine, retired_at: "2026-11-10" }, swapped];
     expect((await backend.load(ACCOUNT, served, { keys: [] })).state).toBe("reset");
 
-    // A rotation the old key signed is followed.
-    const rotated = await identityKey(server, 2, me);
+    // A rotation the old key signed is followed, also when it sets a new
+    // recovery code.
+    const rotated = { ...(await identityKey(server, 2, me)), recovery_check: "check" };
+    expect(rotated.recovery_public_key).not.toBe(mine.recovery_public_key);
     const next = await index(server, rotated, device.publicKey, []);
     next.keys = [{ ...mine, retired_at: "2026-11-10" }, rotated];
     expect((await backend.load(ACCOUNT, next, { keys: [] })).state).toBe("approved");

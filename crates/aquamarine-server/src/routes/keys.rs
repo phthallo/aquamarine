@@ -425,12 +425,13 @@ struct NewKey {
     self_signature: Option<String>,
     recovery_check: Option<String>,
     rotation_signature: Option<String>,
+    rotation: bool,
 }
 
 impl NewKey {
-    /// `params.require(:key)` sliced to the key fields. `rotation` keeps
-    /// the rotation signature and drops the recovery check; a first key
-    /// does the opposite.
+    /// `params.require(:key)` sliced to the key fields. A first key or a
+    /// reset drops the rotation signature; a rotation keeps both, since it
+    /// may set a new recovery key.
     fn from(
         params: &Params,
         identity: Uuid,
@@ -449,16 +450,13 @@ impl NewKey {
             signing_public_key: field("signing_public_key"),
             recovery_public_key: field("recovery_public_key"),
             self_signature: field("self_signature"),
-            recovery_check: if rotation {
-                None
-            } else {
-                field("recovery_check")
-            },
+            recovery_check: field("recovery_check"),
             rotation_signature: if rotation {
                 field("rotation_signature")
             } else {
                 None
             },
+            rotation,
         })
     }
 
@@ -496,19 +494,32 @@ impl NewKey {
         if !verifies(signing, self.self_signature.as_deref(), &message) {
             errors.push("Self signature does not verify".into());
         }
-        if !blank(self.recovery_check.as_deref()) {
-            if !blank(self.rotation_signature.as_deref()) {
-                errors.push("Rotation signature belongs only on a rotated key".into());
-            }
-        } else if self.version == 1 {
-            errors.push("Recovery check is required on a first key".into());
-        } else {
-            let rotation = format!("rotate|{message}");
-            if !previous.is_some_and(|p| p.signed(self.rotation_signature.as_deref(), &rotation)) {
+        let checked = !blank(self.recovery_check.as_deref());
+        if !self.rotation {
+            if !checked && self.version == 1 {
+                errors.push("Recovery check is required on a first key".into());
+            } else if !checked {
                 errors.push(
                     "Rotation signature does not verify with the previous version's key".into(),
                 );
             }
+            return errors;
+        }
+        let rotation = format!("rotate|{message}");
+        if !previous.is_some_and(|p| p.signed(self.rotation_signature.as_deref(), &rotation)) {
+            errors
+                .push("Rotation signature does not verify with the previous version's key".into());
+        }
+        // Recovery finds the code's check on the newest version that has
+        // one, so a check goes exactly where the recovery key changes.
+        let replaces = previous.is_some_and(|p| {
+            self.recovery_public_key.as_deref() != Some(p.recovery_public_key.as_str())
+        });
+        if replaces && !checked {
+            errors.push("Recovery check is required when the recovery key changes".into());
+        } else if !replaces && checked {
+            errors
+                .push("Recovery check belongs only on a key that changes the recovery key".into());
         }
         errors
     }
@@ -1930,4 +1941,98 @@ async fn countersign(
     }
     tx.commit().await?;
     Ok(Json(signed).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aquamarine_core::keys;
+    use p256::SecretKey;
+    use p256::elliptic_curve::Generate;
+
+    fn public() -> String {
+        crypto::public_key_of(&SecretKey::generate())
+    }
+
+    fn stored(key: &IdentityKey) -> Key {
+        Key {
+            id: Uuid::new_v4(),
+            identity_id: Uuid::parse_str(&key.identity_id).unwrap(),
+            version: i32::try_from(key.version).unwrap(),
+            encryption_public_key: key.encryption_public_key.clone(),
+            signing_public_key: key.signing_public_key.clone(),
+            recovery_public_key: key.recovery_public_key.clone(),
+            self_signature: key.self_signature.clone(),
+            rotation_signature: key.rotation_signature.clone(),
+            recovery_check: key.recovery_check.clone(),
+            retired_at: None,
+        }
+    }
+
+    /// Version 2 after `previous`, with `recovery` as its recovery key and
+    /// its rotation signed by `signer`, as PUT /identity_key/rotate gets it.
+    fn rotation(
+        previous: &IdentityKey,
+        signer: &SecretKey,
+        recovery: String,
+        check: bool,
+    ) -> NewKey {
+        let mut key = keys::new_key(
+            &previous.identity_id,
+            2,
+            &SecretKey::generate(),
+            &SecretKey::generate(),
+            recovery,
+        );
+        key.rotation_signature = Some(crypto::sign(signer, &messages::rotation(&key)));
+        NewKey {
+            identity_id: Uuid::parse_str(&key.identity_id).unwrap(),
+            version: 2,
+            encryption_public_key: Some(key.encryption_public_key),
+            signing_public_key: Some(key.signing_public_key),
+            recovery_public_key: Some(key.recovery_public_key),
+            self_signature: Some(key.self_signature),
+            recovery_check: check.then(|| "check".to_string()),
+            rotation_signature: key.rotation_signature,
+            rotation: true,
+        }
+    }
+
+    #[test]
+    fn a_rotation_changes_the_recovery_key_only_with_a_check_and_the_previous_signature() {
+        let signing = SecretKey::generate();
+        let v1 = keys::new_key(
+            &Uuid::new_v4().to_string(),
+            1,
+            &SecretKey::generate(),
+            &signing,
+            public(),
+        );
+        let previous = stored(&v1);
+        let errors = |key: NewKey| key.errors(Some(&previous));
+        let kept = || v1.recovery_public_key.clone();
+
+        assert!(errors(rotation(&v1, &signing, public(), true)).is_empty());
+        assert!(errors(rotation(&v1, &signing, kept(), false)).is_empty());
+        assert_eq!(
+            errors(rotation(&v1, &SecretKey::generate(), public(), true)),
+            ["Rotation signature does not verify with the previous version's key"]
+        );
+        assert_eq!(
+            errors(rotation(&v1, &signing, public(), false)),
+            ["Recovery check is required when the recovery key changes"]
+        );
+        assert_eq!(
+            errors(rotation(&v1, &signing, kept(), true)),
+            ["Recovery check belongs only on a key that changes the recovery key"]
+        );
+
+        let mut unsigned = rotation(&v1, &signing, public(), true);
+        unsigned.rotation_signature = None;
+        assert_eq!(
+            errors(unsigned),
+            ["Rotation signature does not verify with the previous version's key"],
+            "a check does not make a rotation a new root"
+        );
+    }
 }

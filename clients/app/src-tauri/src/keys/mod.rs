@@ -245,6 +245,48 @@ fn new_key(identity_id: &str, version: u32, encryption: &SecretKey, signing: &Se
     key
 }
 
+// The version after `old`, signed by `old_signing`. With `code` it sets the
+// recovery key that code makes, and a recovery check only the code's holder
+// can make; without, it keeps the old recovery key.
+fn rotated_key(old: &IdentityKey, old_signing: &SecretKey, encryption: &SecretKey, signing: &SecretKey, code: Option<&str>) -> Result<IdentityKey> {
+    let recovery = code.map(crypto::recovery_keys).transpose()?;
+    let recovery_public_key = recovery.as_ref().map_or_else(|| old.recovery_public_key.clone(), |(secret, _)| crypto::public_key_of(secret));
+    let version = old.version.checked_add(1).ok_or_else(|| Error::other("the account key version is out of range"))?;
+    let mut key = new_key(&old.identity_id, version, encryption, signing, recovery_public_key);
+    if let Some((_, check)) = recovery {
+        key.recovery_check = Some(crypto::hmac(check.as_ref(), &messages::identity_key(&key)));
+    }
+    key.rotation_signature = Some(crypto::sign(old_signing, &messages::rotation(&key)));
+    Ok(key)
+}
+
+// The newest version up to `current` with a recovery check (the first key,
+// a reset, or a rotation that set a new code) must hold this code's
+// recovery key and check, and `current` must still hold that recovery key,
+// so a code that a later rotation replaced no longer opens the key.
+// Rotation signatures must lead from the newest root through that version
+// to `current`.
+fn check_recovery(keys: &[IdentityKey], current: &IdentityKey, recovery_public_key: &str, check: &[u8]) -> Result<()> {
+    let checked: Vec<&IdentityKey> = keys.iter().filter(|k| k.version <= current.version && k.recovery_check.is_some()).collect();
+    let root = checked
+        .iter()
+        .filter(|k| k.rotation_signature.is_none())
+        .max_by_key(|k| k.version)
+        .ok_or_else(|| Error::untrusted("the account key has no root"))?;
+    let setter = checked.iter().max_by_key(|k| k.version).expect("the root has a recovery check");
+    let matches = setter.recovery_public_key == recovery_public_key
+        && current.recovery_public_key == recovery_public_key
+        && crypto::hmac_matches(check, &messages::identity_key(setter), setter.recovery_check.as_deref().unwrap_or_default());
+    if !matches {
+        return Err(Error::other("that recovery code does not match this account key"));
+    }
+    let chain = trust::chain(keys, root);
+    if !chain.last().is_some_and(|k| k.id == current.id) || !chain.iter().any(|k| k.id == setter.id) {
+        return Err(Error::untrusted("the current account key does not follow from the one the recovery code made"));
+    }
+    Ok(())
+}
+
 fn signer_of(inner: &Inner) -> Result<(&Unlocked, &SecretKey)> {
     let unlocked = inner.unlocked.as_ref().ok_or_else(|| Error::other("this device does not hold the account key"))?;
     let signing = unlocked
@@ -540,10 +582,11 @@ pub fn keys_commit(app: AppHandle, state: State<Keys>, key: IdentityKey) -> Resu
     write_pin(&app, &key)?;
     let pending = lock(&state)?.pending.take().ok_or_else(|| Error::other("no new account key is waiting"))?;
     if let Some(code) = pending.recovery_code.as_ref() {
+        let replaced = if pending.key.rotation_signature.is_some() { " Your old recovery code no longer works." } else { "" };
         tell(
             &app,
             "Your recovery code",
-            format!("Write this code down and keep it somewhere safe. It is the only way back into your encrypted data if you lose every device, and it is not shown again.\n\n{}", code.as_str()),
+            format!("Write this code down and keep it somewhere safe. It is the only way back into your encrypted data if you lose every device, and it is not shown again.{replaced}\n\n{}", code.as_str()),
         );
     }
     let mut inner = lock(&state)?;
@@ -592,9 +635,11 @@ pub struct RotateBody {
 }
 
 // A new version of the account key for PUT /identity_key/rotate, granted to
-// every approved device except `revoke`. Kept aside until keys_commit.
+// every approved device except `revoke`. With `new_recovery_code` the new
+// version gets a new recovery code, shown once by keys_commit. Kept aside
+// until keys_commit.
 #[tauri::command(async)]
-pub fn keys_rotate(app: AppHandle, state: State<Keys>, revoke: Vec<String>) -> Result<RotateBody> {
+pub fn keys_rotate(app: AppHandle, state: State<Keys>, revoke: Vec<String>, new_recovery_code: bool) -> Result<RotateBody> {
     let names: Vec<String> = {
         let inner = lock(&state)?;
         let devices = &index(&inner)?.devices;
@@ -605,10 +650,12 @@ pub fn keys_rotate(app: AppHandle, state: State<Keys>, revoke: Vec<String>) -> R
     } else {
         format!("These devices are removed and lose access to your encrypted data:\n\n{}", names.join("\n"))
     };
+    // The webview chooses `new_recovery_code`, so the native dialog says it.
+    let recovery = if new_recovery_code { "\n\nYou also get a new recovery code, and the current one stops working." } else { "" };
     ask(
         &app,
         "Replace the account key?",
-        format!("This makes a new account key for your encrypted data. {removed}\n\nIf you did not ask for this, cancel."),
+        format!("This makes a new account key for your encrypted data. {removed}{recovery}\n\nIf you did not ask for this, cancel."),
         "Replace",
     )?;
     let device_public_key = crypto::public_key_of(&device(&app)?);
@@ -618,8 +665,8 @@ pub fn keys_rotate(app: AppHandle, state: State<Keys>, revoke: Vec<String>) -> R
     let index = index(&inner)?;
     let encryption = SecretKey::generate();
     let signing = SecretKey::generate();
-    let mut key = new_key(&old.identity_id, old.version + 1, &encryption, &signing, old.recovery_public_key.clone());
-    key.rotation_signature = Some(crypto::sign(old_signing, &messages::rotation(&key)));
+    let code = new_recovery_code.then(crypto::recovery_code);
+    let key = rotated_key(old, old_signing, &encryption, &signing, code.as_deref().map(String::as_str))?;
 
     let mut grants = vec![];
     for d in index.devices.iter().filter(|d| d.approved && !revoke.contains(&d.id)) {
@@ -650,7 +697,7 @@ pub fn keys_rotate(app: AppHandle, state: State<Keys>, revoke: Vec<String>) -> R
         .filter(|k| k.identity_id != old.identity_id && k.retired_at.is_none())
         .map(|k| Signature { subject_id: k.id.clone(), signature: crypto::sign(&signing, &messages::verification(k)) })
         .collect();
-    inner.pending = Some(Pending { key: key.clone(), encryption, signing, recovery_code: None });
+    inner.pending = Some(Pending { key: key.clone(), encryption, signing, recovery_code: code });
     Ok(RotateBody { key, grants, recovery_grant, collection_keys, signatures, revoke_session_ids: revoke })
 }
 
@@ -690,7 +737,7 @@ pub fn keys_safety_number(state: State<Keys>, identity_id: String) -> Result<Str
 }
 
 // Opens the account key with the recovery code, asked for in its own
-// window: checks the code against the key's root, then answers a grant for
+// window: checks the code with check_recovery, then answers a grant for
 // this device for POST /identity_key/grants.
 #[tauri::command(async)]
 pub fn keys_recover(app: AppHandle, state: State<Keys>) -> Result<IdentityGrant> {
@@ -702,23 +749,7 @@ pub fn keys_recover(app: AppHandle, state: State<Keys>) -> Result<IdentityGrant>
     let index = index(&inner)?;
     let current = index.current().cloned().ok_or_else(|| Error::other("there is no account key to recover"))?;
     let session_id = inner.session_id.clone().ok_or_else(|| Error::other("this session is not a registered device"))?;
-    // The newest root at or before the current key, and the chain from it.
-    let root = index
-        .keys
-        .iter()
-        .filter(|k| k.version <= current.version && k.recovery_check.is_some())
-        .max_by_key(|k| k.version)
-        .ok_or_else(|| Error::untrusted("the account key has no root"))?;
-    let reaches = trust::chain(&index.keys, root).last().is_some_and(|k| k.id == current.id);
-    let matches = root.recovery_public_key == recovery_public_key
-        && current.recovery_public_key == recovery_public_key
-        && crypto::hmac_matches(check.as_ref(), &messages::identity_key(root), root.recovery_check.as_deref().unwrap_or_default());
-    if !matches {
-        return Err(Error::other("that recovery code does not match this account key"));
-    }
-    if !reaches {
-        return Err(Error::untrusted("the current account key does not follow from the one the recovery code made"));
-    }
+    check_recovery(&index.keys, &current, &recovery_public_key, check.as_ref())?;
     let grant = index.recovery_grant.as_ref().ok_or_else(|| Error::other("the server has no recovery copy of the account key"))?;
     let (encryption, signing) = open_identity_grant(grant, &recovery, &current)?;
     let signing = signing.ok_or_else(|| Error::untrusted("the recovery copy lacks the signing key"))?;

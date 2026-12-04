@@ -114,6 +114,54 @@ fn follows_signed_rotations_and_stops_at_anything_else() {
     assert!(trust::own(&index(swapped), &pin).is_empty(), "a pin trusts only the key it names");
 }
 
+// A first key made from `code`, the way keys_create makes one.
+fn root_from(person: &Person, code: &str) -> IdentityKey {
+    let (recovery, check) = crypto::recovery_keys(code).unwrap();
+    let mut key = new_key("me", 1, &person.encryption, &person.signing, crypto::public_key_of(&recovery));
+    key.recovery_check = Some(crypto::hmac(check.as_ref(), &messages::identity_key(&key)));
+    key.id = "me-v1".into();
+    key
+}
+
+fn rotate(old: &IdentityKey, old_signing: &SecretKey, next: &Person, code: Option<&str>) -> IdentityKey {
+    let mut key = rotated_key(old, old_signing, &next.encryption, &next.signing, code).unwrap();
+    key.id = format!("me-v{}", key.version);
+    key
+}
+
+fn recovers(keys: &[IdentityKey], code: &str) -> Result<()> {
+    let (recovery, check) = crypto::recovery_keys(code).unwrap();
+    check_recovery(keys, keys.last().unwrap(), &crypto::public_key_of(&recovery), check.as_ref())
+}
+
+#[test]
+fn a_rotation_signed_by_the_previous_key_can_replace_the_recovery_code() {
+    let (a, b, c, d) = (Person::new(), Person::new(), Person::new(), Person::new());
+    let (old_code, new_code) = (crypto::recovery_code(), crypto::recovery_code());
+    let v1 = root_from(&a, &old_code);
+    let v2 = rotate(&v1, &a.signing, &b, None);
+    let v3 = rotate(&v2, &b.signing, &c, Some(&new_code));
+    let v4 = rotate(&v3, &c.signing, &d, None);
+    assert_ne!(v3.recovery_public_key, v1.recovery_public_key);
+    let keys = vec![v1.clone(), v2.clone(), v3.clone(), v4];
+    assert_eq!(ids(&trust::chain(&keys, &v1)), vec![1, 2, 3, 4]);
+
+    assert!(recovers(&keys[..2], &old_code).is_ok());
+    assert!(recovers(&keys, &new_code).is_ok());
+    assert_eq!(recovers(&keys, &old_code).unwrap_err().kind, "other", "the replaced code no longer matches");
+
+    // The server drops the check from the version that set the new code.
+    let mut stripped = keys.clone();
+    stripped[2].recovery_check = None;
+    assert!(recovers(&stripped, &old_code).is_err());
+    assert!(recovers(&stripped, &new_code).is_err());
+
+    // A new recovery key signed by a key the chain never held.
+    let forged = vec![v1.clone(), v2.clone(), rotate(&v2, &d.signing, &c, Some(&new_code))];
+    assert_eq!(ids(&trust::chain(&forged, &v1)), vec![1, 2]);
+    assert_eq!(recovers(&forged, &new_code).unwrap_err().kind, "untrusted");
+}
+
 fn member(identity_id: &str, keys: Vec<IdentityKey>, signatures: Vec<KeySignature>) -> Member {
     Member { identity_id: identity_id.into(), name: None, email_address: None, keys, signatures }
 }

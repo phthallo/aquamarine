@@ -6,6 +6,8 @@ export interface ConfirmOptions {
   body?: string;
   action?: string;
   danger?: boolean;
+  // A checkbox under the body; `checked` holds its state when the dialog closes.
+  check?: { label: string; checked: boolean };
 }
 
 // Writes not yet sent stay on this device and go once this person opens the
@@ -54,6 +56,11 @@ export function confirm(title: string, options: ConfirmOptions = {}): Promise<bo
         <DialogContent class="confirm" closeButton={false} onOpenAutoFocus={focus}>
           <DialogTitle>{title}</DialogTitle>
           <Show when={options.body}><DialogDescription>{options.body}</DialogDescription></Show>
+          <Show when={options.check}>{(check) => (
+            <label class="row">
+              <input type="checkbox" checked={check().checked} onChange={(e) => { check().checked = e.currentTarget.checked; }} /> {check().label}
+            </label>
+          )}</Show>
           <div class="form-actions">
             <Button ref={action} variant={options.danger ? "destructive" : "default"} onClick={() => close(true)}>{options.action || "OK"}</Button>
             <Button ref={cancel} variant="outline" onClick={() => close(false)}>Cancel</Button>

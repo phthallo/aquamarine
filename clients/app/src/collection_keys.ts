@@ -391,9 +391,19 @@ export class CollectionKeys {
   // Signs the device out and replaces the account key, then moves every
   // encrypted collection this device holds to a new key, so the keys the
   // revoked device kept open nothing written later.
-  async revokeDevice(deviceId: string) {
+  revokeDevice(deviceId: string, newRecoveryCode = false) {
+    return this.replaceAccountKey([deviceId], newRecoveryCode);
+  }
+
+  // The same for a recovery code that may have leaked: once the old code's
+  // key version is replaced, it opens nothing written later.
+  newRecoveryCode() {
+    return this.replaceAccountKey([], true);
+  }
+
+  private async replaceAccountKey(revoke: string[], newRecoveryCode: boolean) {
     await this.ensureApproved();
-    const body = await this.backend.rotate([deviceId]);
+    const body = await this.backend.rotate(revoke, newRecoveryCode);
     await this.backend.commit(await this.api.put<IdentityKey>("/identity_key/rotate", body));
     await this.ready(true);
     for (const [extensionId, collection] of this.encryptedCollections()) {

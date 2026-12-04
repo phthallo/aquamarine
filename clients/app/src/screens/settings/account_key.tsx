@@ -51,11 +51,20 @@ export function AccountKey(props: { store: Store }) {
   }
 
   async function revoke(d: KeyDevice) {
+    const check = { label: "Also make a new recovery code", checked: false };
     const ok = await confirm(`Revoke ${label(d)}?`, {
       body: "Signs it out, replaces the account key and moves every encrypted collection to a new key. The keys it kept can't open anything written after this.",
-      action: "Revoke", danger: true
+      action: "Revoke", danger: true, check
     });
-    if (ok) run(() => keys().revokeDevice(d.id));
+    if (ok) run(() => keys().revokeDevice(d.id, check.checked));
+  }
+
+  async function newRecoveryCode() {
+    const ok = await confirm("Make a new recovery code?", {
+      body: "The current code stops working. The account key is replaced and every encrypted collection moves to a new key.",
+      action: "Make a new code"
+    });
+    if (ok) run(() => keys().newRecoveryCode());
   }
 
   async function showNumber(m: Member) {
@@ -157,6 +166,11 @@ export function AccountKey(props: { store: Store }) {
               ? "This device can read and write encrypted collections. Approving devices needs one that holds the whole key."
               : "This browser can read and write encrypted collections. Approving devices and sharing keys needs the desktop app."}
           </p>
+          <Show when={full()}>
+            <Row label="Recovery code" hint="Make a new one if yours may have leaked.">
+              <Button size="sm" variant="outline" onClick={newRecoveryCode}>Make a new recovery code</Button>
+            </Row>
+          </Show>
           <Show when={(status()?.skipped || 0) > 0}>
             <p class="muted">{status()!.skipped} keys the server sent were not signed by a key this device trusts and were ignored.</p>
           </Show>
