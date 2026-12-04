@@ -112,6 +112,51 @@ describe("sign-in", () => {
     }
   });
 
+  it("keeps unsent writes through sign-out for the same person only", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    try {
+      await store.refresh();
+      server.state.down = true;
+      await store.capture("Call mum");
+      await store.signOut();
+      expect(store.pending).toBe(0);
+      expect(store.heldWrites).toBe(1);
+      server.state.down = false;
+
+      server.me.user = { id: "u2", name: "Bo", ai_enabled: false };
+      await store.redeemCode("bo@example.com", "123456");
+      await vi.waitFor(() => expect(store.syncing).toBe(false));
+      expect(server.state.tasks.map((t) => t.title)).not.toContain("Call mum");
+      await store.signOut();
+
+      server.me.user = { id: "u1", name: "Ada", ai_enabled: false };
+      await store.redeemCode("ada@example.com", "123456");
+      await vi.waitFor(() => expect(server.state.tasks.map((t) => t.title)).toContain("Call mum"));
+      expect(store.heldWrites).toBe(0);
+    } finally {
+      store.stop();
+    }
+  });
+
+  it("keeps a workspace's unsent writes through a switch and sends them on the way back", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    try {
+      await store.refresh();
+      server.state.down = true;
+      await store.capture("Call mum");
+      await store.switchWorkspace("a2");
+      expect(store.pending).toBe(0);
+      server.state.down = false;
+      await vi.waitFor(() => expect(store.syncing).toBe(false));
+      await store.switchWorkspace("a1");
+      await vi.waitFor(() => expect(server.state.tasks.map((t) => t.title)).toContain("Call mum"));
+      const posted = server.state.requests.filter((r) => r.method === "POST" && r.body?.text === "Call mum");
+      expect([...new Set(posted.map((r) => r.headers["X-Aquamarine-Account"]))]).toEqual(["a1"]);
+    } finally {
+      store.stop();
+    }
+  });
+
   it("a refresh started before a workspace switch does not land in the new one", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     let release;
@@ -128,6 +173,27 @@ describe("sign-in", () => {
     expect(store.read("cursor")).toBe("3");
     expect(store.syncing).toBe(false);
     expect(store.tasks.size).toBe(1);
+    store.stop();
+  });
+
+  it("a write answered after a workspace switch does not land in the new one", async () => {
+    const server = fakeServer();
+    let release;
+    const held = new Promise((r) => { release = r; });
+    const fetch = async (url, init = {}) => {
+      if (init.method === "POST" && new URL(url).pathname.endsWith("/tasks")) await held;
+      return server.fetch(url, init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    await store.createTask({ title: "Pack" });
+    await store.switchWorkspace("a2");
+    await vi.waitFor(() => expect(store.syncedAt).not.toBeNull());
+    release();
+    await vi.waitFor(() => expect(server.state.tasks.map((t) => t.title)).toContain("Pack"));
+    await tick();
+    expect([...store.tasks.values()].map((t) => t.title)).not.toContain("Pack");
+    expect(store.read("snapshot")).not.toContain("Pack");
     store.stop();
   });
 
@@ -177,6 +243,34 @@ describe("sign-in", () => {
       await again.signOut();
       expect(kept).toBeNull();
       expect((await Store.open(storage, { fetch: server.fetch })).signedIn).toBe(false);
+    } finally {
+      clearMocks();
+    }
+  });
+
+  it("in the desktop app, a locked keychain keeps the device signed in and syncs once it opens", async () => {
+    let locked = true;
+    mockIPC((cmd) => {
+      if (cmd !== "session_token_get") return null;
+      if (locked) throw { kind: "locked", message: "The keychain is locked." };
+      return "tok";
+    });
+    try {
+      const server = fakeServer();
+      const storage = memoryStorage({ server: "https://s", account: "a1" });
+      const store = await Store.open(storage, { fetch: server.fetch });
+      await tick();
+      expect(store.signedIn).toBe(true);
+      expect(store.error).toBe("Unlock your keychain to sync.");
+      expect(server.state.requests).toEqual([]);
+
+      locked = false;
+      await store.sync();
+      await vi.waitFor(() => expect(store.syncing).toBe(false));
+      expect(store.error).toBeNull();
+      expect(store.tasks.size).toBe(1);
+      expect(server.state.requests[0].headers.Authorization).toBe("Bearer tok");
+      store.stop();
     } finally {
       clearMocks();
     }
@@ -240,6 +334,53 @@ describe("sync", () => {
     await store.sync();
     expect(store.pages.get("p1").title).toBe("Renamed");
     expect(store.pages.get("p1").body).toContain("[[Other]]");
+  });
+
+  it("gets a change committed while a refresh loads the lists from the next sync", async () => {
+    const server = fakeServer();
+    let listed = null;
+    const fetch = async (url, init = {}) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/me")) {
+        await tick();
+        await listed;
+      }
+      const response = server.fetch(url, init);
+      if (path.endsWith("/tasks") && init.method === "GET") {
+        listed = response.then(() => {
+          const task = { id: "t9", title: "New", status: "inbox", position: 0, tags: [] };
+          server.state.tasks.push(task);
+          server.change("Task", task, "created");
+        });
+      }
+      return response;
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    await store.sync();
+    expect(store.inbox.map((t) => t.id)).toContain("t9");
+  });
+
+  it("refetches everything when the server no longer keeps the changes after the cursor", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    // Deleted while this device was away, and the change row since pruned.
+    server.state.tasks = [];
+    server.state.cursor = 40;
+    server.state.prunedBelow = 30;
+    await store.sync();
+    await vi.waitFor(() => expect(store.tasks.size).toBe(0));
+    expect(store.cursor).toBe(40);
+  });
+
+  it("drops a kept page body on refresh when the page changed elsewhere", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    await store.loadPage("p1");
+    Object.assign(server.state.pages.find((p) => p.id === "p1"), { body: "theirs", updated_at: "2026-11-03T12:00:00Z" });
+    await store.refresh();
+    expect(store.pages.get("p1").body).toBeUndefined();
+    expect((await store.loadPage("p1")).body).toBe("theirs");
   });
 
   it("loads every note when the server answers them a page at a time", async () => {
@@ -328,8 +469,10 @@ describe("outbox", () => {
     expect(server.state.requests.filter((r) => r.method !== "GET").map((r) => r.path)).toEqual(["/tasks"]);
 
     // The outbox survives a restart.
+    await store.saveNow();
     const again = new Store(store.storage, { fetch: server.fetch });
     again.restore();
+    await again.loadOutbox();
     expect(again.pending).toBe(3);
     expect(again.tasks.get(made.id).title).toBe("Pack bags");
 
@@ -338,8 +481,89 @@ describe("outbox", () => {
     expect(again.pending).toBe(0);
     expect(again.offline).toBe(false);
     const sent = server.state.requests.filter((r) => r.method !== "GET").map((r) => `${r.method} ${r.path}`);
-    expect(sent.slice(1)).toEqual(["POST /tasks", "PATCH /tasks/t2", "POST /tasks/t1/complete"]);
+    const id = again.serverId(made.id);
+    expect(sent.slice(1)).toEqual(["POST /tasks", `PATCH /tasks/${id}`, "POST /tasks/t1/complete"]);
+    expect(server.state.requests.filter((r) => r.method === "POST" && r.path === "/tasks").map((r) => r.body.id)).toEqual([id, id]);
     expect(again.openTasks.map((t) => t.title)).toEqual(["Pack bags"]);
+  });
+
+  it("deletes a task and an event on the server when they are deleted while their create is out", async () => {
+    const server = fakeServer();
+    let release;
+    const held = new Promise((r) => { release = r; });
+    const fetch = async (url, init = {}) => {
+      if (init.method === "POST" && /\/(tasks|calendar_events)$/.test(new URL(url).pathname)) await held;
+      return server.fetch(url, init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const task = await store.createTask({ title: "Pack" });
+    const event = store.createEvent({ title: "Lunch", starts_at: "2026-11-03T12:00:00", ends_at: "2026-11-03T13:00:00" });
+    await store.deleteTask(task.id);
+    store.deleteEvent(event);
+    release();
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(server.state.tasks.map((t) => t.title)).toEqual(["Buy milk"]);
+    expect(server.state.events).toEqual([]);
+    expect([...store.tasks.values()].map((t) => t.title)).toEqual(["Buy milk"]);
+    expect(store.today.events).toEqual([]);
+  });
+
+  it("sends a create that timed out after the server saved it with the same id, making no duplicate", async () => {
+    const server = fakeServer();
+    let dropAnswer = true;
+    const fetch = async (url, init = {}) => {
+      const response = await server.fetch(url, init);
+      if (dropAnswer && init.method === "POST") {
+        dropAnswer = false;
+        throw new TypeError("timed out");
+      }
+      return response;
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    await store.capture("Call mum");
+    await store.createTask({ title: "Pack" });
+    await store.flush();
+    expect(store.pending).toBe(2);
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(server.state.tasks.map((t) => t.title)).toEqual(["Buy milk", "Call mum", "Pack"]);
+    expect(store.openTasks.map((t) => t.title).sort()).toEqual(["Buy milk", "Call mum", "Pack"]);
+  });
+
+  it("keeps the outbox apart from the snapshot, so it outlives a dropped snapshot", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    server.state.down = true;
+    await store.capture("Call mum");
+    await store.saveNow();
+    store.storage.removeItem("snapshot");
+    server.state.down = false;
+    const again = new Store(store.storage, { fetch: server.fetch });
+    await again.refresh();
+    expect(again.pending).toBe(0);
+    expect(server.state.tasks.map((t) => t.title)).toEqual(["Buy milk", "Call mum"]);
+  });
+
+  it("says unsent changes are at risk when the outbox cannot be saved", async () => {
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const setItem = storage.setItem;
+    storage.setItem = (k, v) => {
+      if (k.startsWith("outbox:")) throw new DOMException("full", "QuotaExceededError");
+      setItem(k, v);
+    };
+    const server = fakeServer();
+    const store = new Store(storage, { fetch: server.fetch });
+    await store.refresh();
+    const warnings = [];
+    store.addEventListener("outbox-at-risk", () => warnings.push(store.outboxAtRisk));
+    server.state.down = true;
+    await store.capture("Call mum");
+    await store.saveNow();
+    expect(warnings).toEqual([true]);
+    expect(store.unsaved).toBe(false);
   });
 
   it("shows the calendar while the server is down, from the last fetch and the tasks on this device", async () => {
@@ -382,6 +606,7 @@ describe("outbox", () => {
     expect(titles(offline, "2026-11-05")).toEqual([]);
     expect(titles(offline, "2026-11-06")).toEqual(["Standup"]);
 
+    await store.saveNow();
     const again = new Store(store.storage, { fetch: server.fetch });
     again.restore();
     expect(titles(await again.calendar("2026-11-02", "2026-11-08"), "2026-11-04")).toEqual(["Lunch"]);
@@ -413,8 +638,9 @@ describe("outbox", () => {
     expect(store.pending).toBe(0);
     const sent = server.state.requests.filter((r) => r.method !== "GET").map((r) => `${r.method} ${r.path}`);
     expect(sent.slice(1)).toEqual(["POST /projects", "POST /projects/reorder", "POST /projects/pr1/archive"]);
-    expect(server.state.requests.find((r) => r.path === "/projects/reorder").body.ids).toEqual(["pr3", "pr2", "pr1"]);
-    expect(store.projectList.map((p) => p.id)).toEqual(["pr3", "pr2"]);
+    const id = store.serverId(made.id);
+    expect(server.state.requests.find((r) => r.path === "/projects/reorder").body.ids).toEqual([id, "pr2", "pr1"]);
+    expect(store.projectList.map((p) => p.id)).toEqual([id, "pr2"]);
   });
 
   it("queues routine, page and task actions offline and sends them in order, with a new task's server id in the reorder", async () => {
@@ -447,13 +673,14 @@ describe("outbox", () => {
     await store.sync();
     expect(store.pending).toBe(0);
     const sent = server.state.requests.slice(attemptsWhileDown).filter((r) => r.method !== "GET").map((r) => `${r.method} ${r.path}`);
+    const routineId = store.serverId(made.id);
     expect(sent).toEqual([
-      "POST /routines", "PATCH /routines/r1", "POST /routines/r2/archive", "POST /pages/p1/favorite", "POST /pages/p1/archive",
+      "POST /routines", "PATCH /routines/r1", `POST /routines/${routineId}/archive`, "POST /pages/p1/favorite", "POST /pages/p1/archive",
       "POST /tasks", "POST /tasks/t1/pause", "POST /tasks/reorder"
     ]);
-    expect(server.state.requests.find((r) => r.path === "/tasks/reorder").body.ids).toEqual(["t2", "t1"]);
+    expect(server.state.requests.find((r) => r.path === "/tasks/reorder").body.ids).toEqual([store.serverId(task.id), "t1"]);
     expect(store.routines.get("r1").steps.map((s) => s.name)).toEqual(["Stretch", "Coffee"]);
-    expect(store.archivedRoutines.map((r) => r.id)).toEqual(["r2"]);
+    expect(store.archivedRoutines.map((r) => r.id)).toEqual([routineId]);
   });
 
   it("plans a focus session with no task length for the Focus length preference", async () => {
@@ -479,6 +706,7 @@ describe("outbox", () => {
     expect(store.unreadCount).toBe(0);
     expect(store.pending).toBe(4);
 
+    await store.saveNow();
     const again = new Store(store.storage, { fetch: server.fetch });
     again.restore();
     server.state.down = false;
@@ -554,6 +782,21 @@ describe("outbox", () => {
     expect(store.error).toBe("Title is too long");
   });
 
+  it("keeps the text of a refused note edit as a conflict copy before putting the note back", async () => {
+    const server = fakeServer();
+    const fetch = (url, init = {}) => init.method === "PATCH" && new URL(url).pathname.endsWith("/pages/p1")
+      ? Promise.resolve(new Response(JSON.stringify({ error: "Body is too long" }), { status: 422 }))
+      : server.fetch(url, init);
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    await store.loadPage("p1");
+    await store.updatePage("p1", { body: "mine" });
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(store.pages.get("p1").body).toBe("# Hello\n\nSee [[Other]]");
+    expect(server.state.pages.map((p) => [p.title, p.body])).toEqual([["Home", undefined], ["Home (conflict copy)", "mine"]]);
+  });
+
   it("keeps a write queued when the server answers with a rate limit", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
@@ -620,6 +863,25 @@ describe("outbox", () => {
     await store.flush();
     expect(server.state.pages.map((p) => [p.title, p.body])).toEqual([["Home", "mine"], ["Home (conflict copy)", "theirs"]]);
     expect(store.pageList.map((p) => p.title).sort()).toEqual(["Home", "Home (conflict copy)"]);
+  });
+
+  it("keeps a note saved on another device just before this device's edit reaches the server", async () => {
+    const server = fakeServer();
+    let theirs = true;
+    const fetch = (url, init = {}) => {
+      if (theirs && init.method === "PATCH" && new URL(url).pathname.endsWith("/pages/p1")) {
+        theirs = false;
+        Object.assign(server.state.pages.find((p) => p.id === "p1"), { body: "theirs", updated_at: "2026-11-03T12:00:00Z" });
+      }
+      return server.fetch(url, init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    await store.loadPage("p1");
+    await store.updatePage("p1", { body: "mine" });
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(server.state.pages.map((p) => [p.title, p.body])).toEqual([["Home", "mine"], ["Home (conflict copy)", "theirs"]]);
   });
 
   it("makes no conflict copy for edits that only this device made while offline", async () => {

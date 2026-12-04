@@ -50,6 +50,10 @@ export function fakeServer(options = {}) {
   };
 
   const json = (body, status = 200) => new Response(body === null ? null : JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  // Like the server's create routes: a client id already taken answers that
+  // record with 200 and makes nothing.
+  const repeat = (list, body) => (body.id ? list.find((r) => r.id === body.id) : null);
+  const captures = new Map();
 
   // A distinct updated_at per write, as the server's would be.
   let clock = 0;
@@ -203,6 +207,8 @@ export function fakeServer(options = {}) {
       return json(sealed.filter((e) => ids.includes(e.id)).map((e) => ({ id: e.id, updated_at: e.updated_at, ciphertext: e.ciphertext, key_version: e.key_version })));
     }
     if (path === "/calendar_events" && method === "POST") {
+      const known = repeat(state.events, body);
+      if (known) return json(known);
       const event = { ...body, id: body.id || `e${state.events.length + 1}`, source: "aquamarine", updated_at: stamp() };
       state.events.push(event);
       return json(event, 201);
@@ -224,6 +230,8 @@ export function fakeServer(options = {}) {
     }
     if (path === "/projects" && method === "GET") return json(u.searchParams.get("archived") ? state.projects : state.projects.filter((p) => !p.archived_at));
     if (path === "/projects" && method === "POST") {
+      const known = repeat(state.projects, body);
+      if (known) return json(known);
       const project = { id: `pr${state.projects.length + 1}`, color: "gray", keyword: null, archived_at: null, position: state.projects.length, ...body };
       state.projects.push(project);
       return json(project, 201);
@@ -335,8 +343,10 @@ export function fakeServer(options = {}) {
     }
     if (path === "/pages" && method === "POST") {
       // A sealed page keeps the id its ciphertext was bound to, and answers its text null.
-      const sealed = body.ciphertext ? { id: body.id, ciphertext: body.ciphertext, key_version: body.key_version, title: null, body: null } : {};
-      const page = { id: `p${state.pages.length + 1}`, kind: body.kind || "page", title: body.title, body: body.body || "", parent_id: body.parent_id || null, updated_at: "2026-11-03T10:00:00Z", ...sealed };
+      const known = repeat(state.pages, body);
+      if (known) return json(known.ciphertext ? { ...known, body: null } : known);
+      const sealed = body.ciphertext ? { ciphertext: body.ciphertext, key_version: body.key_version, title: null, body: null } : {};
+      const page = { id: body.id || `p${state.pages.length + 1}`, kind: body.kind || "page", title: body.title, body: body.body || "", parent_id: body.parent_id || null, updated_at: "2026-11-03T10:00:00Z", ...sealed };
       state.pages.push(page);
       return json(page, 201);
     }
@@ -347,14 +357,18 @@ export function fakeServer(options = {}) {
     }
     if (pageMatch && method === "PATCH") {
       const page = state.pages.find((p) => p.id === pageMatch[1]);
+      const { base_updated_at: base, ...attrs } = body;
+      if (base && base !== page.updated_at) return json({ error: "This page changed since base_updated_at.", page: page.ciphertext ? { ...page, body: null } : page }, 409);
       // An encrypted body replaces the plain one, as Sealed does.
-      if (body.ciphertext) delete page.body;
-      Object.assign(page, body);
+      if (attrs.ciphertext) delete page.body;
+      Object.assign(page, attrs, { updated_at: stamp() });
       return json(page.ciphertext ? { ...page, body: null } : page);
     }
     if (path === "/routines" && method === "GET") return json(state.routines);
     if (path === "/routines" && method === "POST") {
-      const routine = routineRecord(`r${state.routines.length + 1}`, { color: "blue", days: [], archived_at: null, position: state.routines.length }, body);
+      const known = repeat(state.routines, body);
+      if (known) return json(known);
+      const routine = routineRecord(body.id || `r${state.routines.length + 1}`, { color: "blue", days: [], archived_at: null, position: state.routines.length }, body);
       state.routines.push(routine);
       return json(routine, 201);
     }
@@ -441,12 +455,16 @@ export function fakeServer(options = {}) {
     }
     if (path === "/changes") {
       const since = Number(u.searchParams.get("since"));
+      // Like the server once it has pruned the rows after `since`.
+      if (state.prunedBelow != null && since < state.prunedBelow) return json({ reset: true, cursor: state.cursor, more: false, changes: [] });
       return json({ cursor: state.cursor, changes: state.changes.filter((c) => c.id > since), more: false });
     }
     if (path === "/captures") {
       if (body.page_id && !state.pages.some((p) => p.id === body.page_id)) return json({ error: "not found" }, 404);
+      if (body.id && captures.has(body.id)) return json({ tasks: captures.get(body.id) });
       const task = { id: `t${state.tasks.length + 1}`, title: body.text, status: "inbox", position: 99, tags: [], page_id: body.page_id ?? null, source_anchor: body.source_anchor ?? null };
       state.tasks.push(task);
+      if (body.id) captures.set(body.id, [task]);
       return json({ tasks: [task] }, 201);
     }
     if (path === "/tasks/reorder") {
@@ -506,6 +524,8 @@ export function fakeServer(options = {}) {
       return json({ ...out, title: title.replace(/\s+/g, " ").trim() });
     }
     if (path === "/tasks" && method === "POST") {
+      const known = repeat(state.tasks, body);
+      if (known) return json(known);
       const task = { id: `t${state.tasks.length + 1}`, status: "inbox", position: 99, tags: [], priority: 0, ...body };
       state.tasks.push(task);
       return json(task, 201);

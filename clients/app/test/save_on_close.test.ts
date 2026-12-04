@@ -20,6 +20,10 @@ async function sealedWorkspace() {
   return { store, id };
 }
 
+// Where a store without IndexedDB keeps the outbox of "https://s", workspace a1, person u1.
+const keptOutbox = (text: string | null | undefined) => JSON.parse(text ?? "null")?.outbox;
+const OUTBOX = "outbox:https://s|a1|u1";
+
 const leave = () => {
   const e = new Event("beforeunload", { cancelable: true });
   window.dispatchEvent(e);
@@ -46,9 +50,10 @@ describe("saving on close", () => {
 
     await store.saveNow();
     expect(store.unsaved).toBe(false);
-    const saved = store.read("snapshot")!;
-    expect(saved).not.toMatch(/Dinner|Lunch|Diary/);
-    expect(JSON.parse(saved).outbox).toEqual([expect.objectContaining({ kind: "page.update", id, sealed: expect.any(Object) })]);
+    expect(store.read("snapshot")).not.toMatch(/Dinner|Lunch|Diary/);
+    const kept = store.read(OUTBOX)!;
+    expect(kept).not.toMatch(/Dinner|Lunch|Diary/);
+    expect(keptOutbox(kept)).toEqual([expect.objectContaining({ kind: "page.update", id, sealed: expect.any(Object) })]);
   });
 
   it("asks the browser to hold the page only while a sealed save is running", async () => {
@@ -70,21 +75,22 @@ describe("saving on close", () => {
     stop = await saveOnClose(store);
     await store.createPage("Plain", "Typed offline", null);
     expect(leave()).toBe(false);
-    expect(JSON.parse(store.read("snapshot")!).outbox).toEqual([expect.objectContaining({ kind: "page.create" })]);
+    await store.saveNow();
+    expect(keptOutbox(store.read(OUTBOX))).toEqual([expect.objectContaining({ kind: "page.create" })]);
   });
 
   it("closes the desktop window after the edit is stored sealed", async () => {
     const { store, id } = await sealedWorkspace();
     let closedWith: string | null | undefined;
     mockWindows("main");
-    mockIPC((cmd) => { if (cmd === "plugin:window|destroy") closedWith = store.read("snapshot"); }, { shouldMockEvents: true });
+    mockIPC((cmd) => { if (cmd === "plugin:window|destroy") closedWith = store.read(OUTBOX); }, { shouldMockEvents: true });
     stop = await saveOnClose(store);
 
     await store.updatePage(id, { body: "Dinner with Bob" });
     await emit("tauri://close-requested");
     await vi.waitFor(() => expect(closedWith).toBeDefined());
     expect(store.unsaved).toBe(false);
-    expect(JSON.parse(closedWith!).outbox).toEqual([expect.objectContaining({ kind: "page.update", id, sealed: expect.any(Object) })]);
+    expect(keptOutbox(closedWith)).toEqual([expect.objectContaining({ kind: "page.update", id, sealed: expect.any(Object) })]);
   });
 
   it("closes the desktop window after three seconds when sealing hangs", async () => {

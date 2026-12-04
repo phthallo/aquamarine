@@ -15,6 +15,8 @@ describe("Markdown export", () => {
     await encryptPages(server, store, "---\nmood: calm\n---\nLunch with Anna");
     store.createPage("Oslo", "", store.createPage("Trips", "", null, "folder").id);
     store.createPage("bob", "", null);
+    // Sealed under a key this device does not hold.
+    store.pages.set("px", { id: "px", kind: "page", title: "", tags: [], links: [], locked: true });
     const from = server.state.requests.length;
 
     const file = await markdownExport(store);
@@ -28,6 +30,7 @@ describe("Markdown export", () => {
       "bob (2).md": fresh,
       "Trips/Oslo.md": fresh
     });
+    expect(file.skipped).toBe(1);
     expect(server.state.requests.slice(from).map((r) => r.path)).not.toContain("/settings/export");
   });
 });

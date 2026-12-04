@@ -26,6 +26,7 @@ store.addEventListener("refused", (e) => note((e as CustomEvent<string>).detail,
 // Refused for want of an encryption key: point at where the device is approved.
 store.addEventListener("refused-locked", (e) =>
   note((e as CustomEvent<string>).detail, "error", { label: "Open settings", run: () => { window.location.hash = "#/settings/encryption"; } }));
+store.addEventListener("outbox-at-risk", () => note("Couldn't save unsent changes on this device. Keep the app open until they sync.", "error"));
 // Extensions start once the store is signed in to a workspace.
 const extensions = new ExtensionHost(store, { fs: localFs() });
 if (store.signedIn && store.hasWorkspace) extensions.load();
