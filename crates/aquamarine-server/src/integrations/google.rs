@@ -405,6 +405,7 @@ async fn apply_remote(
                     ws.account_id,
                     ws.zone,
                     &id.to_string(),
+                    None,
                 )
                 .await?;
                 Link::destroy_for(&mut tx, "CalendarEvent", *id).await?;
@@ -489,6 +490,7 @@ async fn apply_remote(
                         ws.zone,
                         &id.to_string(),
                         &params,
+                        None,
                     )
                     .await?
                 }
@@ -500,6 +502,7 @@ async fn apply_remote(
                         ws.zone,
                         &params,
                         Some(("google".into(), None)),
+                        None,
                     )
                     .await?
                 }
