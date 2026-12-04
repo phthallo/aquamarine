@@ -4,8 +4,8 @@ const ext = globalThis.browser ?? globalThis.chrome;
 
 const AquamarineApi = {
   async settings() {
-    const { server = "", token = "", account = "", cursor = 0 } = await ext.storage.local.get([ "server", "token", "account", "cursor" ]);
-    return { server: server.replace(/\/+$/, ""), token, account, cursor };
+    const { server = "", token = "", account = "" } = await ext.storage.local.get([ "server", "token", "account" ]);
+    return { server: server.replace(/\/+$/, ""), token, account };
   },
 
   async save(values) {
@@ -63,7 +63,6 @@ const AquamarineApi = {
   createTask(attrs) { return this.request("POST", "/tasks", attrs); },
   complete(id) { return this.request("POST", `/tasks/${id}/complete`); },
   reopen(id) { return this.request("POST", `/tasks/${id}/reopen`); },
-  changes(since) { return this.request("GET", `/changes?since=${since}`); },
 
   // Applies the workspace's theme and accent so the popup matches the web app.
   applyPreferences(root, preferences) {

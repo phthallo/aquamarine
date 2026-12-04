@@ -21,7 +21,7 @@ async function init() {
     if (saved.server === server) return;
     stopPolling();
     // The token belongs to the old server and must not be sent to this one.
-    await AquamarineApi.save({ server, token: "", account: "", cursor: 0 });
+    await AquamarineApi.save({ server, token: "", account: "" });
     $("token").value = "";
     await showSignIn(server);
   });
@@ -38,7 +38,7 @@ async function init() {
     setStatus("Connecting");
     try {
       if (!await allowServer(server)) return;
-      await AquamarineApi.save({ server, token, account: "", cursor: 0 });
+      await AquamarineApi.save({ server, token, account: "" });
       await finishSignIn();
     } catch (e) {
       setStatus(describe(e), "error");
@@ -116,7 +116,7 @@ async function pollGithub(server, deviceCode) {
       return;
     }
     stopPolling();
-    await AquamarineApi.save({ server, token: result.token, account: "", cursor: 0 });
+    await AquamarineApi.save({ server, token: result.token, account: "" });
     await finishSignIn();
   } catch (e) {
     stopPolling();
@@ -157,7 +157,7 @@ async function showConnected(selected) {
     }));
     $("account-label").hidden = me.accounts.length < 2;
     select.onchange = async () => {
-      await AquamarineApi.save({ account: select.value, cursor: 0 });
+      await AquamarineApi.save({ account: select.value });
       await ext.runtime.sendMessage({ type: "reschedule" });
       await showConnected(select.value);
     };
@@ -172,7 +172,7 @@ async function showConnected(selected) {
 
 async function disconnect() {
   try { await AquamarineApi.request("DELETE", "/session"); } catch {}
-  await AquamarineApi.save({ token: "", account: "", cursor: 0, me: null });
+  await AquamarineApi.save({ token: "", account: "", me: null });
   $("token").value = "";
   await showSignIn(cleanServer());
 }
