@@ -3,7 +3,10 @@
 //! reports the turn's text so far as it grows.
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
@@ -42,20 +45,30 @@ pub(super) fn reply(
     Some(Reply::Whole(status, text))
 }
 
+/// How long a stream may wait for its first bytes, which can follow a long
+/// think, and then between pieces.
+pub(super) const FIRST_PIECE: Duration = Duration::from_secs(180);
+const IDLE: Duration = Duration::from_secs(60);
+/// How often a waiting read looks at `stop`.
+const STOP_POLL: Duration = Duration::from_millis(500);
+
+pub(super) const STOPPED: &str = "The run was stopped.";
+
 /// Reads the answer with `accumulator`, passing each new piece of reply
-/// text to `on_text`.
+/// text to `on_text`. Gives up with `STOPPED` once `stop` is set.
 pub(super) fn read<A: Accumulator>(
     reply: Reply,
     mut accumulator: A,
     name: &str,
     on_text: &mut dyn FnMut(&str),
+    stop: &AtomicBool,
 ) -> Result<Value, String> {
     match reply {
         Reply::Whole(_, text) => serde_json::from_str(&text)
             .map_err(|_| format!("{name} sent an answer that is not JSON.")),
         Reply::Events(_, reader) => {
-            events(
-                reader,
+            let read = events(
+                Watched::new(reader, FIRST_PIECE, IDLE, stop),
                 |data| {
                     let done = accumulator.feed(data)?;
                     let piece = accumulator.take_text();
@@ -65,9 +78,88 @@ pub(super) fn read<A: Accumulator>(
                     Ok(done)
                 },
                 || format!("The connection to {name} closed before the answer finished."),
-            )?;
+            );
+            if stop.load(Ordering::Relaxed) {
+                return Err(STOPPED.into());
+            }
+            read?;
             accumulator.finish()
         }
+    }
+}
+
+/// A reader that reads `inner` on its own thread, so that each wait has a
+/// bound: `first` for the first bytes, then `idle` between pieces, and
+/// none at all once `stop` is set. A thread given up on ends at its
+/// transport's own read timeout or its next piece.
+struct Watched<'a> {
+    pieces: mpsc::Receiver<io::Result<Vec<u8>>>,
+    piece: Vec<u8>,
+    at: usize,
+    wait: Duration,
+    idle: Duration,
+    stop: &'a AtomicBool,
+}
+
+impl<'a> Watched<'a> {
+    fn new(
+        mut inner: impl Read + Send + 'static,
+        first: Duration,
+        idle: Duration,
+        stop: &'a AtomicBool,
+    ) -> Self {
+        let (sender, pieces) = mpsc::sync_channel(8);
+        std::thread::spawn(move || {
+            let mut buffer = vec![0; 16 * 1024];
+            loop {
+                let piece = inner.read(&mut buffer).map(|n| buffer[..n].to_vec());
+                let last = !matches!(&piece, Ok(p) if !p.is_empty());
+                if sender.send(piece).is_err() || last {
+                    return;
+                }
+            }
+        });
+        Self {
+            pieces,
+            piece: Vec::new(),
+            at: 0,
+            wait: first,
+            idle,
+            stop,
+        }
+    }
+}
+
+impl Read for Watched<'_> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if self.at == self.piece.len() {
+            let deadline = Instant::now() + self.wait;
+            loop {
+                if self.stop.load(Ordering::Relaxed) {
+                    return Err(io::Error::other(STOPPED));
+                }
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                match self.pieces.recv_timeout(left.min(STOP_POLL)) {
+                    Ok(Ok(piece)) if piece.is_empty() => return Ok(0),
+                    Ok(Ok(piece)) => {
+                        self.piece = piece;
+                        self.at = 0;
+                        self.wait = self.idle;
+                        break;
+                    }
+                    Ok(Err(error)) => return Err(error),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(0),
+                }
+            }
+        }
+        let n = out.len().min(self.piece.len() - self.at);
+        out[..n].copy_from_slice(&self.piece[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
     }
 }
 
@@ -390,6 +482,47 @@ impl Accumulator for OpenAi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Sends `first`, then blocks until the test ends.
+    struct Stalls(Option<&'static [u8]>, mpsc::Receiver<()>);
+
+    impl Read for Stalls {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            if let Some(first) = self.0.take() {
+                out[..first.len()].copy_from_slice(first);
+                return Ok(first.len());
+            }
+            let _ = self.1.recv();
+            Ok(0)
+        }
+    }
+
+    #[test]
+    fn a_stalled_stream_stops_at_the_idle_bound_or_when_stopped() {
+        let ms = Duration::from_millis;
+        let cases = [
+            // (first piece, first wait, stopped, error kind)
+            (None, ms(100), false, io::ErrorKind::TimedOut),
+            (
+                Some(&b"data: 1\n\n"[..]),
+                ms(10_000),
+                false,
+                io::ErrorKind::TimedOut,
+            ),
+            (None, ms(10_000), true, io::ErrorKind::Other),
+        ];
+        for (first, wait, stopped, kind) in cases {
+            let (_hold, blocked) = mpsc::channel();
+            let stop = AtomicBool::new(stopped);
+            let started = Instant::now();
+            let mut reader = Watched::new(Stalls(first, blocked), wait, ms(100), &stop);
+            let mut got = Vec::new();
+            let error = reader.read_to_end(&mut got).unwrap_err();
+            assert_eq!(error.kind(), kind, "{first:?} {stopped}");
+            assert_eq!(got, first.unwrap_or_default());
+            assert!(started.elapsed() < ms(5_000), "{first:?} {stopped}");
+        }
+    }
 
     /// Runs `body` through the event reader into `accumulator`, as `read`
     /// does, and answers the rebuilt value and the text pieces joined.

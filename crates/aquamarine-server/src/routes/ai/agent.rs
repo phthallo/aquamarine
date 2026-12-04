@@ -3,6 +3,9 @@
 //! every write becomes a proposed action and the model is told it waits for
 //! the user. A reply continues the conversation's last finished transcript.
 //! The prompt, the transcript and the provider key are never logged.
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use chrono::{NaiveDateTime, TimeZone};
@@ -380,6 +383,7 @@ async fn drive(
     // ends with an empty turn.
     let mut said = String::new();
     let mut stored: Option<String> = None;
+    let mut reads = NoteReads::default();
     for _ in 0..if light { LIGHT_TURNS } else { MAX_TURNS } {
         still_running(pool, run.id).await?;
         let definitions = tools.definitions();
@@ -423,6 +427,7 @@ async fn drive(
         let mut conn = pool.acquire().await?;
         let mut results = Vec::new();
         for call in calls {
+            still_running(pool, run.id).await?;
             if call.name == FIND_TOOLS {
                 let (text, error) = tools.find_tools(&call.input);
                 *loaded = tools.loaded().to_vec();
@@ -452,7 +457,7 @@ async fn drive(
                 results.push(result(&call.id, told, false));
             } else {
                 let now = capture.then_some(pool);
-                results.push(handle(&mut conn, &ws, run, &tools, call, now).await?);
+                results.push(handle(&mut conn, &ws, run, &tools, &mut reads, call, now).await?);
             }
         }
         for ask in asks.iter().skip(1) {
@@ -539,22 +544,28 @@ async fn turn(
     let (sender, receiver) = watch::channel(String::new());
     let (ended, end) = oneshot::channel();
     let writer = tokio::spawn(write_partial(pool.clone(), run, receiver, end));
+    let stop = Arc::new(AtomicBool::new(false));
+    let watcher = tokio::spawn(watch_cancel(pool.clone(), run, stop.clone()));
+    let stopped = stop.clone();
     let answer = tokio::task::spawn_blocking(move || {
         let mut on_text = |piece: &str| sender.send_modify(|text| text.push_str(piece));
         if anthropic {
-            anthropic_messages_streamed(&provider, &body, &mut on_text).and_then(anthropic_turn)
+            anthropic_messages_streamed(&provider, &body, &mut on_text, &stop)
+                .and_then(anthropic_turn)
         } else {
-            openai_chat_streamed(&provider, &body, &mut on_text)
+            openai_chat_streamed(&provider, &body, &mut on_text, &stop)
                 .and_then(|answer| openai_turn(provider.name(), &answer))
         }
     })
     .await;
+    watcher.abort();
     // The writer is awaited, not aborted, so that none of its writes can
     // land after the ones below.
     let _ = ended.send(());
     let _ = writer.await;
     let answer = match answer {
         Ok(Ok(turn)) => return Ok(turn),
+        Ok(Err(_)) if stopped.load(Ordering::Relaxed) => return Err(Stop::Cancelled),
         Ok(Err(message)) => Stop::Provider(message),
         Err(_) => Stop::Broken("the provider call panicked"),
     };
@@ -570,6 +581,19 @@ async fn turn(
 
 /// How often the reply text of a streaming turn is stored.
 const PARTIAL_EVERY: Duration = Duration::from_millis(250);
+/// How often a streaming turn looks for a Stop.
+const CANCEL_EVERY: Duration = Duration::from_secs(2);
+
+/// Sets `stop` once the run is no longer running. A failed read is skipped.
+async fn watch_cancel(pool: PgPool, run: Uuid, stop: Arc<AtomicBool>) {
+    loop {
+        tokio::time::sleep(CANCEL_EVERY).await;
+        if let Err(Stop::Cancelled) = still_running(&pool, run).await {
+            stop.store(true, Ordering::Relaxed);
+            return;
+        }
+    }
+}
 
 /// Stores the turn's reply text so far until `end` fires. A failed write is
 /// skipped: the next one, or the run's final update, replaces it.
@@ -1067,6 +1091,7 @@ async fn handle(
     ws: &Ws,
     run: &Run,
     tools: &Toolbox,
+    reads: &mut NoteReads,
     call: &Call,
     save: Option<&PgPool>,
 ) -> Result<Value, Stop> {
@@ -1097,6 +1122,9 @@ async fn handle(
     }
     if !tool.write {
         let (text, error) = tools.call(conn, ws, tool, &input).await?;
+        if !error && tool.server.is_none() && tool.name == "notes_get" {
+            reads.read(&input);
+        }
         return Ok(result(&call.id, text, error));
     }
     let mut args = tool.sent_args(&input);
@@ -1104,6 +1132,9 @@ async fn handle(
         from_journal(&run.context, &mut args);
     }
     if tool.server.is_none() && replaces_body(&tool.name, &args) {
+        if reads.only_sections(&args) {
+            return Ok(result(&call.id, SECTIONS_ONLY_REFUSED, true));
+        }
         let read = note_read(conn, ws, &args).await?;
         if cut(&read) {
             return Ok(result(&call.id, WHOLE_BODY_REFUSED, true));
@@ -1154,7 +1185,8 @@ async fn handle(
         "INSERT INTO ai_actions (ai_run_id, user_id, account_id, remote_mcp_server_id, tool, \
          arguments, summary, status, created_at, updated_at, page_updated_at) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, 'proposed', $8, $8, \
-         (SELECT updated_at FROM pages WHERE account_id = $3 AND id = $9)) RETURNING id",
+         (SELECT LEAST(p.updated_at, r.created_at) FROM pages p, ai_runs r \
+          WHERE p.account_id = $3 AND p.id = $9 AND r.id = $1)) RETURNING id",
     )
     .bind(run.id)
     .bind(run.user_id)
@@ -1235,6 +1267,37 @@ const WHOLE_BODY_REFUSED: &str = "This note is longer than a read shows, so a ne
     drop the part you could not read. Use notes_append to add to the end, or \
     notes_replace_section to change one section. To read one section, call notes_get \
     with its `heading`; the note's `all_headings` lists them.";
+
+const SECTIONS_ONLY_REFUSED: &str = "You read only sections of this note, so a new body would \
+    drop the parts you did not read. Use notes_replace_section to change one section, or \
+    notes_append to add to the end.";
+
+/// The notes a run read with `notes_get`, and whether any read was of the
+/// whole note rather than one `heading`.
+#[derive(Default)]
+struct NoteReads(HashMap<String, bool>);
+
+impl NoteReads {
+    fn read(&mut self, input: &Value) {
+        let Some(id) = input.get("id").map(note_key) else {
+            return;
+        };
+        let whole = input
+            .get("heading")
+            .is_none_or(|h| params::blank(&params::to_s(h)));
+        *self.0.entry(id).or_default() |= whole;
+    }
+
+    fn only_sections(&self, args: &Map<String, Value>) -> bool {
+        args.get("id")
+            .and_then(|id| self.0.get(&note_key(id)))
+            .is_some_and(|whole| !whole)
+    }
+}
+
+fn note_key(id: &Value) -> String {
+    params::to_s(id).trim().to_lowercase()
+}
 
 fn replaces_body(tool: &str, args: &Map<String, Value>) -> bool {
     tool == "notes_update" && args.get("body").is_some_and(|b| !b.is_null())
@@ -1583,6 +1646,24 @@ mod tests {
         let whole = "é".repeat(toolbox::RESULT_LIMIT);
         assert!(!cut(&whole));
         assert!(cut(&format!("{whole}x")));
+    }
+
+    #[test]
+    fn a_new_body_is_refused_for_a_note_read_only_in_sections() {
+        let update = json!({ "id": "P", "body": "new" });
+        let update = update.as_object().unwrap();
+        let section = json!({ "id": "p", "heading": "Plan" });
+        let whole = [json!({ "id": "p" }), json!({ "id": "p", "heading": " " })];
+        let mut reads = NoteReads::default();
+        assert!(!reads.only_sections(update), "not read");
+        reads.read(&section);
+        assert!(reads.only_sections(update), "one section read");
+        for read in whole {
+            let mut reads = NoteReads::default();
+            reads.read(&section);
+            reads.read(&read);
+            assert!(!reads.only_sections(update), "{read}");
+        }
     }
 
     #[test]

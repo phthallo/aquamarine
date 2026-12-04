@@ -122,7 +122,7 @@
           ],
           "path": "/session",
           "scope": "none",
-          "description": "Exchanges an emailed `code`, with the `email_address` it was sent to, for a device token. Takes an optional `device_name`. With `scopes`, the token has only those scopes and works only in the workspace `account_id` names, or the oldest one. Answers the token, the user and their workspaces. No sign-in needed."
+          "description": "Exchanges an emailed `code`, with the `email_address` it was sent to, for a device token. Takes an optional `device_name`. With `scopes`, the token has only those scopes and works only in the workspace `account_id` names, or the oldest one. With `account_id` alone, it has every scope in that workspace only. Bad `scopes` or `account_id` are refused before the code is used up. Answers the token, the user and their workspaces. No sign-in needed."
         }
       ]
     },
@@ -644,7 +644,7 @@
           "scope": [
             "publish:notes"
           ],
-          "description": "Adds `host`. It is checked straight away, every 10 minutes for a day, then hourly for a week. A workspace can have at most 5 domains waiting for their TXT record."
+          "description": "Adds `host`. It is checked straight away, every 10 minutes for a day, then hourly for a week. A workspace can have at most 5 unverified domains added in the last week."
         },
         {
           "verbs": [
@@ -1496,7 +1496,7 @@
           ],
           "path": "/ai/runs/:id/cancel",
           "scope": "full",
-          "description": "Stops a running run before its next request to the model, with status `cancelled`. Changes it already proposed or saved stay. A run that has ended is answered as it is."
+          "description": "Stops a running run, with status `cancelled`. The run stops between pieces of the model's reply or before its next tool call. Changes it already proposed or saved stay. A run that has ended is answered as it is."
         }
       ]
     },
@@ -1638,7 +1638,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Makes a token from `name`, `scopes`, `kind` (device or extension) and `extension_id`. The token is in this response only. A scoped token cannot grant scopes it lacks. With `key_token` (`secret_digest`, `public_key`, `encrypted_private_key`, `expires_at`, `grants`, and `certificate`, a signature of `key-token|<workspace id>|<public_key>` by the current account key `signer_id`) it makes a token that carries collection keys. The device builds that token as `aqm_<id>.<secret>` and the response has no token."
+          "description": "Makes a token from `name`, `scopes`, `kind` (device or extension) and `extension_id`. The token is in this response only. A scoped token cannot grant scopes it lacks. A token made by an extension's token is an extension token for that extension. A device token without `extension_id` made by a token with every scope in every workspace, as Settings → Devices does, has no expiry; any other new token expires when the token that made it does. With `key_token` (`secret_digest`, `public_key`, `encrypted_private_key`, `expires_at`, `grants`, and `certificate`, a signature of `key-token|<workspace id>|<public_key>` by the current account key `signer_id`) it makes a token that carries collection keys, which expires at `expires_at` or when the token that made it does, whichever is first. The device builds that token as `aqm_<id>.<secret>` and the response has no token."
         },
         {
           "verbs": [

@@ -250,9 +250,10 @@ async fn show(
     Ok(Json(out.pop().unwrap_or_default()))
 }
 
-/// `POST /ai/runs/:id/cancel`: stops a running run before its next request
-/// to the model. Changes it already proposed or saved stay. A run that has
-/// ended is answered as it is.
+/// `POST /ai/runs/:id/cancel`: stops a running run. The agent notices
+/// between pieces of the model's reply or before its next tool call, not
+/// while it waits for the reply to start. Changes it
+/// already proposed or saved stay. A run that has ended is answered as it is.
 async fn cancel(
     ctx: Ctx<RunsController>,
     State(state): State<AppState>,

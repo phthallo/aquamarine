@@ -322,7 +322,15 @@ async fn decide_one(
                 zone: ctx.zone,
                 full_session: ctx.session.full(),
             };
-            executor::apply(&mut tx, &action, &ws, sealed?, &by).await
+            let before = match page_of(&action) {
+                Some(page) => page_updated_at(&mut tx, ctx.account.id, page).await?,
+                None => None,
+            };
+            let applied = executor::apply(&mut tx, &action, &ws, sealed?, &by).await;
+            if applied.is_ok() {
+                carry_siblings(&mut tx, &action, ctx.account.id, before).await?;
+            }
+            applied
         }
         Step::Undo => executor::undo(&mut tx, &action, &ws).await,
         Step::Reject => reject_action(&mut tx, &action, ctx.account.id)
@@ -370,20 +378,68 @@ async fn changed_since(
     if !edits_body(&action.tool, &action.arguments) {
         return Ok(None);
     }
-    let Some(page) = action
+    let Some(page) = page_of(action) else {
+        return Ok(None);
+    };
+    let now = page_updated_at(conn, account, page).await?;
+    Ok(now.filter(|now| stale(action.page_updated_at, *now)))
+}
+
+/// The note an action's `id` argument names.
+fn page_of(action: &Action) -> Option<Uuid> {
+    action
         .arguments
         .get("id")
         .and_then(|id| Uuid::parse_str(&params::to_s(id)).ok())
-    else {
-        return Ok(None);
+}
+
+async fn page_updated_at(
+    conn: &mut PgConnection,
+    account: Uuid,
+    page: Uuid,
+) -> Result<Option<NaiveDateTime>, sqlx::Error> {
+    sqlx::query_scalar("SELECT updated_at FROM pages WHERE account_id = $1 AND id = $2")
+        .bind(account)
+        .bind(page)
+        .fetch_optional(&mut *conn)
+        .await
+}
+
+/// After `applied` saved its note, the other edits its run proposed for
+/// that note were made against the note as it was before, so their base
+/// moves to the save. A base that was already older than the note stays,
+/// as does that of a whole-body `notes_update`, which would undo the save.
+async fn carry_siblings(
+    conn: &mut PgConnection,
+    applied: &Action,
+    account: Uuid,
+    before: Option<NaiveDateTime>,
+) -> Result<(), sqlx::Error> {
+    let Some(page) = page_of(applied) else {
+        return Ok(());
     };
-    let now: Option<NaiveDateTime> =
-        sqlx::query_scalar("SELECT updated_at FROM pages WHERE account_id = $1 AND id = $2")
-            .bind(account)
-            .bind(page)
-            .fetch_optional(&mut *conn)
-            .await?;
-    Ok(now.filter(|now| stale(action.page_updated_at, *now)))
+    let (Some(before), Some(after)) = (before, page_updated_at(conn, account, page).await?) else {
+        return Ok(());
+    };
+    if after <= before {
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE ai_actions SET page_updated_at = $4 \
+         WHERE ai_run_id = (SELECT ai_run_id FROM ai_actions WHERE id = $1) \
+         AND id <> $1 AND account_id = $2 AND status = 'proposed' \
+         AND lower(arguments->>'id') = $3 AND page_updated_at >= $5 \
+         AND NOT (tool = 'notes_update' \
+                  AND COALESCE(arguments->'body', 'null'::jsonb) <> 'null'::jsonb)",
+    )
+    .bind(applied.id)
+    .bind(account)
+    .bind(page.to_string())
+    .bind(after)
+    .bind(before)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 /// A note saved after the edit's base, when the edit has one.

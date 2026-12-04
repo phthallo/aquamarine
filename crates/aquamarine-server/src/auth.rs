@@ -261,11 +261,6 @@ impl Session {
         self.extension_id.as_deref()
     }
 
-    /// The expiry stored on the row; a browser session's lifetime is not in it.
-    pub(crate) fn expires_at(&self) -> Option<NaiveDateTime> {
-        self.expires_at
-    }
-
     fn expired(&self, now: NaiveDateTime) -> bool {
         self.expires_at.is_some_and(|at| at <= now)
             || (self.kind == "browser" && self.created_at < now - BROWSER_LIFETIME)

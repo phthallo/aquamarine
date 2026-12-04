@@ -1,9 +1,7 @@
 //! `/tasks` (`Api::V1::TasksController` and the `Task` model it drives).
 //! Writes log changes; the webhooks and provider push Rails enqueues from
 //! the same callbacks are not ported yet (see docs/server-routes.md).
-use std::collections::HashMap;
-use std::future::Future;
-use std::pin::Pin;
+use std::collections::{HashMap, HashSet};
 
 use aquamarine_core::api::tasks::{Task, TaskDetail};
 use axum::extract::{Path, State};
@@ -659,13 +657,13 @@ pub(crate) async fn save(
     if task.f.parent_id != before.f.parent_id
         && let Some(parent) = task.f.parent_id
     {
-        // A task under itself would never be listed, and deleting it would
-        // recurse without end.
+        // A task under itself would never be listed. CYCLE ends the walk on
+        // a loop already in the table.
         let inside: bool = sqlx::query_scalar(
-            "WITH RECURSIVE up(id, parent_id, depth) AS ( \
-               SELECT id, parent_id, 1 FROM tasks WHERE id = $1 \
-               UNION ALL SELECT t.id, t.parent_id, up.depth + 1 FROM tasks t \
-               JOIN up ON t.id = up.parent_id WHERE up.depth < 50) \
+            "WITH RECURSIVE up(id, parent_id) AS ( \
+               SELECT id, parent_id FROM tasks WHERE id = $1 \
+               UNION ALL SELECT t.id, t.parent_id FROM tasks t JOIN up ON t.id = up.parent_id) \
+               CYCLE id SET is_cycle USING path \
              SELECT EXISTS (SELECT 1 FROM up WHERE id = $2)",
         )
         .bind(parent)
@@ -895,25 +893,27 @@ fn next_occurrence_date(recurrence: Option<&str>, from: NaiveDate, day: u32) -> 
 /// Destroys a task the way `dependent:` options do: its taggings and
 /// subtasks (recursively) and calendar events go, focus sessions keep
 /// their times without it.
-pub(crate) fn destroy_task<'a>(
-    conn: &'a mut PgConnection,
-    changes: &'a mut Changes,
+pub(crate) async fn destroy_task(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
     id: Uuid,
-) -> Pin<Box<dyn Future<Output = Result<(), sqlx::Error>> + Send + 'a>> {
-    Box::pin(async move {
-        tags::remove_all(conn, "Task", id).await?;
-        let subtasks: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM tasks WHERE parent_id = $1 ORDER BY position, created_at",
-        )
-        .bind(id)
-        .fetch_all(&mut *conn)
-        .await?;
-        for subtask in subtasks {
-            destroy_task(conn, changes, subtask).await?;
-        }
+) -> Result<(), sqlx::Error> {
+    let below: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "WITH RECURSIVE down(id, parent_id, position, created_at) AS ( \
+           SELECT id, parent_id, position, created_at FROM tasks WHERE parent_id = $1 \
+           UNION ALL SELECT t.id, t.parent_id, t.position, t.created_at FROM tasks t \
+           JOIN down ON t.parent_id = down.id) \
+           CYCLE id SET is_cycle USING path \
+         SELECT id, parent_id FROM down WHERE NOT is_cycle ORDER BY position, created_at",
+    )
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await?;
+    for task in subtasks_first(id, &below) {
+        tags::remove_all(conn, "Task", task).await?;
         let events: Vec<Uuid> =
             sqlx::query_scalar("SELECT id FROM calendar_events WHERE task_id = $1")
-                .bind(id)
+                .bind(task)
                 .fetch_all(&mut *conn)
                 .await?;
         for event in events {
@@ -925,16 +925,42 @@ pub(crate) fn destroy_task<'a>(
             changes.deleted("CalendarEvent", event);
         }
         sqlx::query("UPDATE focus_sessions SET task_id = NULL WHERE task_id = $1")
-            .bind(id)
+            .bind(task)
             .execute(&mut *conn)
             .await?;
         sqlx::query("DELETE FROM tasks WHERE id = $1")
-            .bind(id)
+            .bind(task)
             .execute(&mut *conn)
             .await?;
-        changes.deleted("Task", id);
-        Ok(())
-    })
+        changes.deleted("Task", task);
+    }
+    Ok(())
+}
+
+/// `root` and every task under it in `below` (id, parent id, in sibling
+/// order), each subtask before its parent. A loop in the parents is
+/// walked once.
+fn subtasks_first(root: Uuid, below: &[(Uuid, Uuid)]) -> Vec<Uuid> {
+    let mut children: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
+    for (id, parent) in below {
+        children.entry(*parent).or_default().push(*id);
+    }
+    let mut order = Vec::new();
+    let mut seen = HashSet::from([root]);
+    let mut stack = vec![(root, 0)];
+    while let Some((id, next)) = stack.pop() {
+        let kids = children.get(&id).map(Vec::as_slice).unwrap_or_default();
+        match kids[next..].iter().position(|k| !seen.contains(k)) {
+            Some(skip) => {
+                let kid = kids[next + skip];
+                seen.insert(kid);
+                stack.push((id, next + skip + 1));
+                stack.push((kid, 0));
+            }
+            None => order.push(id),
+        }
+    }
+    order
 }
 
 /// The tasks as the API answers them, each with its tags and subtask counts.
@@ -1797,6 +1823,22 @@ fn round_up(at: NaiveDateTime, step: TimeDelta) -> NaiveDateTime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deleting_a_task_removes_every_subtask_first_once_even_in_a_loop() {
+        let chain: Vec<Uuid> = (0..=60).map(|_| Uuid::new_v4()).collect();
+        let below: Vec<(Uuid, Uuid)> = chain.windows(2).map(|w| (w[1], w[0])).collect();
+        let deepest_first: Vec<Uuid> = chain.iter().rev().copied().collect();
+        assert_eq!(subtasks_first(chain[0], &below), deepest_first);
+
+        let mut looped = below.clone();
+        looped.push((chain[0], chain[60]));
+        assert_eq!(subtasks_first(chain[0], &looped), deepest_first);
+
+        let (root, a, b, a1) = (chain[0], chain[1], chain[2], chain[3]);
+        let siblings = [(a, root), (b, root), (a1, a)];
+        assert_eq!(subtasks_first(root, &siblings), [a1, a, b, root]);
+    }
 
     fn at(text: &str) -> NaiveDateTime {
         NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").unwrap()

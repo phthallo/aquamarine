@@ -216,16 +216,19 @@ async fn create(
     if added {
         errors.push("Host is already added".into());
     }
+    // A 'failed' domain keeps being checked until CHECKS_FOR runs out.
     let pending: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM publishing_domains WHERE account_id = $1 AND status = 'pending'",
+        "SELECT count(*) FROM publishing_domains \
+         WHERE account_id = $1 AND status <> 'verified' AND created_at > $2",
     )
     .bind(ctx.account.id)
+    .bind(time::now() - CHECKS_FOR)
     .fetch_one(&mut *tx)
     .await?;
     if pending >= MAX_PENDING {
         errors.push(format!(
-            "This workspace already has {MAX_PENDING} domains waiting for their TXT record. \
-             Verify or remove one first."
+            "This workspace already has {MAX_PENDING} unverified domains added in the last \
+             7 days. Verify or remove one first."
         ));
     }
     let app = app_host();
