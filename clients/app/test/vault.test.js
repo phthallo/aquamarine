@@ -75,8 +75,8 @@ describe("vault", () => {
       "/v/A-B test-.md", "/v/Tasks/Done.md", "/v/Tasks/Inbox.md", "/v/Tasks/Planned.md", "/v/Trip.md", "/v/Trip/Packing.md"
     ]);
     // Each note names its page in its frontmatter, beside the keys it has.
-    expect(fs.files.get("/v/Trip/Packing.md")).toBe("---\nid: p2\ntags: [list]\n---\n- socks\n");
-    expect(fs.files.get("/v/Trip.md")).toBe("---\nid: p1\ntags:\n  - travel\nupdated: 2026-11-01\n---\n# Plan\n");
+    expect(fs.files.get("/v/Trip/Packing.md")).toBe("---\naquamarine-id: p2\ntags: [list]\n---\n- socks\n");
+    expect(fs.files.get("/v/Trip.md")).toBe("---\naquamarine-id: p1\ntags:\n  - travel\nupdated: 2026-11-01\n---\n# Plan\n");
     expect(fs.files.get("/v/Tasks/Inbox.md")).toBe("- [ ] Buy milk #home ⏫ 📅 2026-11-04\n");
     expect(fs.files.get("/v/.aquamarine/theme.css")).toBe("body { color: red }");
     expect(JSON.parse(fs.files.get("/v/.aquamarine/layout.json")).root).toEqual({ type: "main" });
@@ -113,7 +113,7 @@ describe("vault", () => {
     // nothing changes, and no file is rewritten, since each write would wake
     // the folder watcher.
     await vault.run();
-    expect(fs.files.get("/v/Trip/Hotels.md")).toBe(`---\nid: ${hotels.id}\n---\n# Hotels\n`);
+    expect(fs.files.get("/v/Trip/Hotels.md")).toBe(`---\naquamarine-id: ${hotels.id}\n---\n# Hotels\n`);
     const writes = server.state.requests.length;
     const written = [];
     const writeText = fs.writeText;
@@ -148,7 +148,7 @@ describe("vault", () => {
 
   it("reads a file edited before the watcher reported it instead of overwriting it", async () => {
     const { server, fs } = await remoteChangeThenFolderEdit({ watched: true });
-    expect(fs.files.get("/v/Trip/Packing.md")).toBe("---\nid: p2\ntags: [list]\n---\n- socks\n- hat\n");
+    expect(fs.files.get("/v/Trip/Packing.md")).toBe("---\naquamarine-id: p2\ntags: [list]\n---\n- socks\n- hat\n");
     expect(server.state.pages.find((p) => p.id === "p2").body).toBe("---\ntags: [list]\n---\n- socks\n- hat\n");
     expect(server.state.pages.find((p) => p.title === "Packing (conflict copy)")?.body).toBe("- boots\n");
   });
@@ -206,6 +206,40 @@ describe("vault", () => {
     expect(fs.files.get("/v/Tasks/Inbox.md")).toBe(three);
   });
 
+  it("deletes the only task of a list that keeps its heading, and Undo brings it back with its subtask", async () => {
+    const { server, store, fs, vault } = await setup();
+    Object.assign(server.state.tasks.find((t) => t.id === "t1"), { subtasks_total: 1 });
+    server.state.tasks.push({ id: "x1", title: "Plan week", status: "planned", position: 3, tags: [], priority: 0 });
+    await store.refresh();
+    // Added after the sync, as the server's task list leaves subtasks out.
+    // The ids are ones the fake server's next creates won't take.
+    server.state.tasks.push({ id: "x9", title: "Oat", status: "inbox", position: 1, tags: [], priority: 0, parent_id: "t1" });
+    await vault.run();
+    fs.files.set("/v/Tasks/Inbox.md", "# Inbox\n");
+    await vault.run();
+    expect(store.tasks.has("t1")).toBe(false);
+    expect(vault.notice).toBeNull();
+    expect(document.getElementById("note").textContent).toBe("Deleted 1 task from Tasks/Inbox.mdUndo");
+    await store.flush();
+
+    expect(await undoLast()).toBe(true);
+    await store.flush();
+    const milk = server.state.tasks.find((t) => t.title === "Buy milk");
+    expect(server.state.tasks.find((t) => t.title === "Oat")).toMatchObject({ parent_id: milk.id });
+    await vault.run();
+    expect(fs.files.get("/v/Tasks/Inbox.md")).toBe("# Inbox\n- [ ] Buy milk #home ⏫ 📅 2026-11-04\n");
+  });
+
+  it("doesn't warn when the only task of a list moves to another list", async () => {
+    const { store, fs, vault } = await setup();
+    await vault.run();
+    fs.files.set("/v/Tasks/Inbox.md", "");
+    fs.files.set("/v/Tasks/Planned.md", "- [ ] Buy milk #home ⏫ 📅 2026-11-04\n");
+    await vault.run();
+    expect(vault.notice).toBeNull();
+    expect(store.tasks.has("t1")).toBe(true);
+  });
+
   it("applies an edited sections.json to the sections", async () => {
     const { server, store, fs, vault } = await setup();
     await vault.run();
@@ -252,27 +286,61 @@ describe("vault", () => {
     expect(lists).toMatchObject({ title: "Lists", kind: "folder", parent_id: "f1" });
     // The note itself is not made again; only its new folder is added.
     expect(store.pages.size).toBe(pageCount + 1);
-    expect(fs.files.get("/v/Work/Lists/Kit.md")).toBe("---\nid: p2\ntags: [list]\n---\n- socks\n");
+    expect(fs.files.get("/v/Work/Lists/Kit.md")).toBe("---\naquamarine-id: p2\ntags: [list]\n---\n- socks\n");
     expect(fs.files.has("/v/Trip/Packing.md")).toBe(false);
   });
 
-  // By the id in its frontmatter; with the id line deleted, by its directory
-  // and most of its lines.
+  // By the id in its frontmatter; with the id line deleted, by its name and
+  // most of its lines.
   it.each([
-    ["rewritten, id kept", "---\nid: p2\n---\n# Kit for the trip\n- boots\n- tent\n", "# Kit for the trip\n- boots\n- tent\n"],
-    ["lightly edited, id line deleted", "---\ntags: [list]\n---\n- socks\n- hat\n", "---\ntags: [list]\n---\n- socks\n- hat\n"]
-  ])("renames a note whose file was renamed and %s before it was read", async (_, text, body) => {
+    ["renamed and rewritten, id kept", "/v/Trip/Kit.md", "Kit", "p1", "---\naquamarine-id: p2\n---\n# Kit for the trip\n- boots\n- tent\n", "# Kit for the trip\n- boots\n- tent\n"],
+    ["moved and lightly edited, id line deleted", "/v/Work/Packing.md", "Packing", "f1", "---\ntags: [list]\n---\n- socks\n- hat\n", "---\ntags: [list]\n---\n- socks\n- hat\n"]
+  ])("keeps the note of a file %s before it was read", async (_, path, title, parent, text, body) => {
     const { server, store, fs, vault } = await setup();
     await vault.run();
     const pageCount = store.pages.size;
-    fs.files.set("/v/Trip/Kit.md", text);
+    fs.files.set(path, text);
     fs.files.delete("/v/Trip/Packing.md");
     await vault.run();
-    expect(store.pages.get("p2")).toMatchObject({ title: "Kit", body, parent_id: "p1" });
+    expect(store.pages.get("p2")).toMatchObject({ title, body, parent_id: parent });
     expect(store.pages.get("p2").archived_at).toBeFalsy();
     expect(store.pages.size).toBe(pageCount);
     await store.flush();
     expect(server.state.pages.find((p) => p.id === "p2").body).toBe(body);
+  });
+
+  it("takes a daily note made from the same template as a new note, not a rename", async () => {
+    const { store, fs, vault } = await setup();
+    await vault.run();
+    const template = "## Morning\n## Tasks\n## Meetings\n## Food\n## Exercise\n## Mood\n## Gratitude\n## Notes\n";
+    fs.files.set("/v/Trip/2026-12-01.md", template);
+    await vault.run();
+    await store.flush();
+    await vault.run();
+    const first = [...store.pages.values()].find((p) => p.title === "2026-12-01");
+    fs.files.delete("/v/Trip/2026-12-01.md");
+    fs.files.set("/v/Trip/2026-12-02.md", `${template}- rain\n`);
+    await vault.run();
+    expect(store.pages.get(first.id)).toMatchObject({ title: "2026-12-01" });
+    expect(store.pages.get(first.id).archived_at).toBeTruthy();
+    expect([...store.pages.values()].find((p) => p.title === "2026-12-02")?.body).toBe(`${template}- rain\n`);
+  });
+
+  it("keeps a note's own id key and adds the folder's beside it", async () => {
+    const { server, store, fs, vault } = await setup();
+    await vault.run();
+    const zettel = "---\nid: 202612011200\n---\n# Idea\n";
+    fs.files.set("/v/Idea.md", zettel);
+    await vault.run();
+    await store.flush();
+    await vault.run();
+    const page = server.state.pages.find((p) => p.title === "Idea");
+    expect(page.body).toBe(zettel);
+    expect(fs.files.get("/v/Idea.md")).toBe(`---\naquamarine-id: ${page.id}\nid: 202612011200\n---\n# Idea\n`);
+    fs.files.set("/v/Idea.md", `---\naquamarine-id: ${page.id}\nid: 202612011200\n---\n# Idea\n- more\n`);
+    await vault.run();
+    await store.flush();
+    expect(server.state.pages.find((p) => p.id === page.id).body).toBe(`${zettel}- more\n`);
   });
 
   it("makes a copied note file a note of its own with its own id", async () => {
@@ -288,13 +356,13 @@ describe("vault", () => {
     const copy =[...store.pages.values()].find((p) => p.title === "Trip copy");
     expect(copy.body).toBe("---\ntags:\n  - travel\nupdated: 2026-11-01\n---\n# Plan\n");
     expect(fs.files.get("/v/Trip.md")).toBe(original);
-    expect(fs.files.get("/v/Trip copy.md")).toBe(`---\nid: ${copy.id}\ntags:\n  - travel\nupdated: 2026-11-01\n---\n# Plan\n`);
+    expect(fs.files.get("/v/Trip copy.md")).toBe(`---\naquamarine-id: ${copy.id}\ntags:\n  - travel\nupdated: 2026-11-01\n---\n# Plan\n`);
   });
 
   it("never sends the id line to the server", async () => {
     const { server, store, fs, vault } = await setup();
     await vault.run();
-    fs.files.set("/v/Trip/Packing.md", "---\nid: p2\ntags: [list]\n---\n- socks\n- hat\n");
+    fs.files.set("/v/Trip/Packing.md", "---\naquamarine-id: p2\ntags: [list]\n---\n- socks\n- hat\n");
     await vault.run();
     // A file that lost only its id line has nothing to send.
     fs.files.set("/v/Trip.md", "---\ntags:\n  - travel\nupdated: 2026-11-01\n---\n# Plan\n");
@@ -302,7 +370,7 @@ describe("vault", () => {
     await store.flush();
     const sent = server.state.requests.filter((r) => r.method === "PATCH" && r.path.startsWith("/pages/"));
     expect(sent.map((r) => [r.path, r.body.body])).toEqual([["/pages/p2", "---\ntags: [list]\n---\n- socks\n- hat\n"]]);
-    expect(fs.files.get("/v/Trip.md")).toBe("---\nid: p1\ntags:\n  - travel\nupdated: 2026-11-01\n---\n# Plan\n");
+    expect(fs.files.get("/v/Trip.md")).toBe("---\naquamarine-id: p1\ntags:\n  - travel\nupdated: 2026-11-01\n---\n# Plan\n");
   });
 
   it("puts the note of a deleted file in the trash, unless every note file is gone", async () => {
@@ -358,8 +426,8 @@ describe("vault", () => {
     expect(vault.error).toBeNull();
 
     // An adopted note gets only the id line added.
-    for (const path of ["/v/Trip.md", "/v/Notes/Ideas.md", "/v/Old.md"]) expect(fs.files.get(path)).toMatch(new RegExp(`^---\\nid: \\S+\\n---\\n${before[path]}$`));
-    expect(fs.files.get("/v/Trip (2).md")).toBe("---\nid: p1\ntags:\n  - travel\nupdated: 2026-11-01\n---\n# Plan\n");
+    for (const path of ["/v/Trip.md", "/v/Notes/Ideas.md", "/v/Old.md"]) expect(fs.files.get(path)).toMatch(new RegExp(`^---\\naquamarine-id: \\S+\\n---\\n${before[path]}$`));
+    expect(fs.files.get("/v/Trip (2).md")).toBe("---\naquamarine-id: p1\ntags:\n  - travel\nupdated: 2026-11-01\n---\n# Plan\n");
     const titles = [...store.pages.values()].map((p) => p.title);
     expect(titles.filter((t) => t === "Trip")).toHaveLength(2);
     expect(titles).toEqual(expect.arrayContaining(["Ideas", "Old"]));
