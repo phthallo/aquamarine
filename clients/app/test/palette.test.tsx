@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { render, cleanup, fireEvent } from "@solidjs/testing-library";
+import { render, cleanup, fireEvent, waitFor } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { App } from "../src/app";
@@ -115,11 +115,12 @@ describe("command palette", () => {
     await run("reader");
     expect(reader()?.textContent?.trim()).toBe("Hello");
     await run("edit mode");
+    // The editor is lazy-loaded, so slow runners need longer than run()'s fixed wait.
+    await waitFor(() => expect(document.querySelector(".props-editor")).not.toBeNull());
     expect(reader()).toBeNull();
-    expect(document.querySelector(".props-editor")).not.toBeNull();
 
     await run("publish page");
-    expect(document.querySelector(".publish-panel")?.textContent).toContain("Not published");
+    await waitFor(() => expect(document.querySelector(".publish-panel")?.textContent).toContain("Not published"));
   });
 
   it("asks before archiving a published page and archives once confirmed", async () => {
