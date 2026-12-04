@@ -1355,8 +1355,13 @@ async fn reorder(
             continue;
         }
         // A repeated id is moved again, to its later place, so read the
-        // task as the earlier pass left it.
-        let current = find(&mut tx, &ws, id).await?;
+        // task as the earlier pass left it. Reopening an earlier task may
+        // have deleted this one, its untouched next occurrence.
+        let current = match find(&mut tx, &ws, id).await {
+            Ok(task) => task,
+            Err(e) if e.status() == StatusCode::NOT_FOUND => continue,
+            Err(e) => return Err(e),
+        };
         let current = match column {
             Some(DONE_COLUMN) if !current.done() => {
                 complete_task(&mut tx, &mut changes, &ws, &current).await?
