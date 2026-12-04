@@ -219,11 +219,18 @@ fn parse_line(
     let number = |text: &str| text.parse::<u32>().unwrap_or(0);
 
     let title = remove(line, &p.every_weekday, |c| {
+        if possessive(line, c.get(0).expect("group 0").end()) {
+            return Ok(false);
+        }
         r.recurrence = Some("weekly");
         r.due_on = Some(next_weekday(today, &c[1].to_lowercase())?);
         Ok(true)
     })?;
+    let source = title.clone();
     let title = remove(&title, &p.repeat, |c| {
+        if possessive(&source, c.get(0).expect("group 0").end()) {
+            return Ok(false);
+        }
         let word = c.get(1).or(c.get(2)).map_or("", |m| m.as_str());
         r.recurrence = repeat(&word.to_lowercase());
         Ok(true)
@@ -752,11 +759,17 @@ mod tests {
             "Fix today's build",
             "Prep Friday's standup",
             "Read next week's agenda",
+            "Prep every Friday's standup",
+            "Pay every month's rent",
             "Ask about TODAY'S list",
         ];
         for line in kept {
             let r = parsed(line);
-            assert_eq!((r.title.as_str(), r.due_on), (line, None), "{line}");
+            assert_eq!(
+                (r.title.as_str(), r.due_on, r.recurrence),
+                (line, None, None),
+                "{line}"
+            );
         }
         let tomorrow = Some(date(2026, 11, 4));
         let read = [
