@@ -216,6 +216,8 @@ describe("settings", () => {
     expect(store.preferences.theme).toBe("light");
     expect(store.preferences.accent).toBe("rose");
     expect(store.preferences.theme_tokens).toEqual({ light: { radius: "12px" } });
+    // A theme without custom CSS keeps the user's own.
+    expect(store.preferences.custom_css).toBe(".a { }");
     expect(Object.keys(store.preferences.themes as object).sort()).toEqual(["Night", "Shared"]);
 
     // A theme that brings custom CSS asks first, and a refusal changes nothing.
@@ -235,6 +237,21 @@ describe("settings", () => {
     await answer("Import");
     expect(store.preferences.custom_css).toBe(styled.custom_css);
     expect(store.preferences.theme).toBe("dark");
+
+    // Applying a theme whose CSS differs from the user's asks first.
+    const apply = async (action: string) => {
+      rowOf("Night").querySelector<HTMLButtonElement>("button")!.click();
+      await tick();
+      const ask = document.querySelector<HTMLElement>(".confirm")!;
+      expect(ask.textContent).toContain('Replace your custom CSS with the CSS of "Night"?');
+      [...ask.querySelectorAll("button")].find((b) => b.textContent === action)!.click();
+      await tick();
+      await tick();
+    };
+    await apply("Cancel");
+    expect(store.preferences.custom_css).toBe(styled.custom_css);
+    await apply("Apply");
+    expect(store.preferences.custom_css).toBe(".a { }");
   });
 });
 

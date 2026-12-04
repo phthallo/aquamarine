@@ -22,7 +22,7 @@ stateDiagram-v2
     Previewing --> Shown: picker closes (commit)
     Shown --> Dirty: type in a colour or radius field
     Dirty --> Shown: focus leaves or Enter (commit)
-    Shown --> Confirming: Import with custom CSS, or Delete
+    Shown --> Confirming: Import with custom CSS, Apply that replaces custom CSS, or Delete
     Confirming --> Shown: confirm or cancel
     Shown --> Reverted: server refuses
     Reverted --> Shown: error note, theme goes back
@@ -60,11 +60,11 @@ When the server refuses the write, the theme goes back to the server's version a
 
 **Save current.** Stores the preset, accent, font, density, panels, colours and custom CSS under the typed name and clears the field. A name already used is replaced without asking.
 
-**Apply** on a saved theme replaces the live theme with the saved one: preset, accent, font, density, panels, colours and custom CSS. The custom CSS is replaced even when the saved theme's CSS is empty, so any custom CSS typed in the live theme is lost with no prompt.
+**Apply** on a saved theme replaces the live theme with the saved one: preset, accent, font, density, panels, colours and custom CSS. A saved theme without custom CSS leaves the live custom CSS as it is. When both have custom CSS and they differ, it asks first: `Replace your custom CSS with the CSS of "<name>"?` with "Apply" and "Cancel"; "Cancel" changes nothing.
 
 **Export** ("Export current theme…" uses the typed name, and "Export…" on a row uses that row's name) saves a file named `<name>.theme.json` ("Theme.theme.json" if the name field is blank), with the name's characters `\ / : * ? " < > |` replaced by `-`. The note "Saved <file>" shows. The file holds the format name `aquamarine-theme`, version 1, the name, the look, the colours, the CSS and the style.
 
-**Import** opens a file picker for `.json`. A theme with custom CSS asks first: the title is `Import "<name>" with its custom CSS?`, the body is "Custom CSS can restyle or hide any part of the app, and load images or fonts from the web.", the buttons are "Import" and "Cancel". On accepting, or when the file has no CSS, the theme is applied and added to the saved themes, and the note "Imported <name>" shows. A file that is not a theme shows an error note with the reason and changes nothing. Importing applies the theme at once, replacing the live theme including its custom CSS.
+**Import** opens a file picker for `.json`. A theme with custom CSS asks first: the title is `Import "<name>" with its custom CSS?`, the body is "Custom CSS can restyle or hide any part of the app, and load images or fonts from the web." (followed by "It replaces your custom CSS." when the live custom CSS is set and differs), the buttons are "Import" and "Cancel". On accepting, or when the file has no CSS, the theme is applied and added to the saved themes, and the note "Imported <name>" shows. A file that is not a theme shows an error note with the reason and changes nothing. Importing applies the theme at once, as Apply does: a file without custom CSS leaves the live custom CSS as it is.
 
 **Delete** (in the row's menu) asks `Delete the theme "<name>"?` with "Delete" and "Cancel"; it removes only the saved copy.
 
@@ -143,7 +143,6 @@ After any of these the user is left on the Appearance tab or the screen they cho
 
 ## Open questions and verification
 
-- **Looks like a bug: Apply and Import overwrite custom CSS.** Applying a saved theme or importing a file replaces `custom_css` even when the theme has none, with no warning (`clients/app/src/theme.ts` `snapshotPrefs`). Expected: keep or ask.
 - **Looks like a bug: there is no accent control.** The accent preference can only be changed by a preset (which resets it to orange) or by the Accent colour override.
 - **Not confirmed:** the effect of Escape on the colour picker's preview; what happens to the previewed colour on navigation; whether a field being typed in is redrawn by a change from another device.
 - Kept tests, `clients/app/test/settings.test.tsx`: "applies a preset, then overrides and resets one of its tokens"; "picks a preset family in the current scheme, then switches its variant"; "saves the look under a name, brings it back, exports it and imports a file". `clients/app/test/theme.test.ts`: "keeps only known tokens with well-formed values"; "writes one block per scheme, with the system theme following the OS"; "puts the look on the document, with preset CSS between the tokens and custom CSS"; "resolves the system theme from the OS"; "applies a preset to its own scheme and recognises it afterwards"; "switches preset CSS with the preset and leaves custom CSS alone"; "round-trips a theme through its file and rejects other files". Server: `crates/aquamarine-contract/tests/cases/settings.rs` case "settings/preferences-per-member".
