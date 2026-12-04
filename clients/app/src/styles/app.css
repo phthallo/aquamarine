@@ -576,6 +576,8 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .page-tree .tree-menu:hover { background: var(--state-hover); color: var(--ink); }
 .page-tree [data-menu-trigger][data-expanded] { background: var(--surface); color: var(--ink); }
 .page-tree [data-menu-trigger][data-expanded] .tree-menu { opacity: 1; }
+/* iOS sends no contextmenu on a long press, so this button is the only way in. */
+@media (hover: none) { .page-tree .tree-menu { width: 44px; height: 44px; margin-block: -8px; opacity: 1; } }
 .icon-picker { max-width: 420px; }
 .icon-grid { display: grid; grid-template-columns: repeat(10, 1fr); gap: 2px; }
 .icon-grid button { aspect-ratio: 1; border: 0; border-radius: var(--radius); background: none; font-size: var(--text-xl); cursor: pointer; }
@@ -674,6 +676,10 @@ button.event:not(.block):hover { background: var(--state-hover); }
 .tl-head .day-nav { display: flex; gap: 2px; align-self: center; }
 :is(.tl-head .day-nav, .page > header .title-group .stepper) .icon-btn { width: 28px; height: 28px; }
 .tl-head .tl-head-menu { margin-left: auto; }
+@media (pointer: coarse) {
+  :is(.tl-head .day-nav, .page > header .title-group .stepper) .icon-btn { width: 44px; height: 44px; }
+  .tl-head :is(.overflow-more, .q-chip) { min-width: 44px; min-height: 44px; }
+}
 .q-chip { align-self: center; padding: 2px 10px; border: 1px solid color-mix(in srgb, var(--warn) 55%, transparent); border-radius: 999px; background: none; color: var(--warn); font: inherit; font-size: var(--text-xs); cursor: pointer; white-space: nowrap; }
 .q-chip:hover, .q-chip[aria-expanded="true"] { background: color-mix(in srgb, var(--warn) 12%, transparent); }
 .q-pop { display: flex; flex-direction: column; gap: 6px; }
