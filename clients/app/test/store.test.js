@@ -131,6 +131,27 @@ describe("sign-in", () => {
     store.stop();
   });
 
+  it("a write answered after a workspace switch does not land in the new one", async () => {
+    const server = fakeServer();
+    let release;
+    const held = new Promise((r) => { release = r; });
+    const fetch = async (url, init = {}) => {
+      if (init.method === "POST" && new URL(url).pathname.endsWith("/tasks")) await held;
+      return server.fetch(url, init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    await store.createTask({ title: "Pack" });
+    store.switchWorkspace("a2");
+    await vi.waitFor(() => expect(store.syncedAt).not.toBeNull());
+    release();
+    await vi.waitFor(() => expect(server.state.tasks.map((t) => t.title)).toContain("Pack"));
+    await tick();
+    expect([...store.tasks.values()].map((t) => t.title)).not.toContain("Pack");
+    expect(store.read("snapshot")).not.toContain("Pack");
+    store.stop();
+  });
+
   it("sign out clears local state even when the server call fails", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1", snapshot: "{}" });
     server.state.unauthorized = true;

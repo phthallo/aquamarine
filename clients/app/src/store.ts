@@ -968,7 +968,7 @@ export class Store extends EventTarget {
       if (this.stale(generation)) return;
       if (entry.sealed) return;
       try {
-        await this.send(entry);
+        await this.send(entry, generation);
         if (this.stale(generation)) return;
         this.offline = false;
       } catch (e) {
@@ -993,7 +993,7 @@ export class Store extends EventTarget {
         }
         this.dispatchEvent(new CustomEvent(refusal.data?.locked ? "refused-locked" : "refused", { detail: refusal.message }));
         this.dequeue(entry);
-        await this.revert(entry);
+        await this.revert(entry, generation);
         continue;
       }
       this.dequeue(entry);
@@ -1011,7 +1011,8 @@ export class Store extends EventTarget {
 
   // The server refused the write: the local record goes back to the
   // server's version, and a record it never had is dropped.
-  private async revert(entry: Entry) {
+  private async revert(entry: Entry, generation: number) {
+    const api = this.liveApi(generation);
     try {
       if ("id" in entry && isLocal(entry.id)) {
         this.placeOnToday(entry.id, null);
@@ -1021,28 +1022,29 @@ export class Store extends EventTarget {
         this.routines.delete(entry.id);
         this.focusSessions.delete(entry.id);
       } else if (entry.kind === "task.reorder") {
-        this.replaceRecords(this.tasks, await this.api.tasks());
+        this.replaceRecords(this.tasks, await api.tasks());
       } else if (entry.kind.startsWith("task.") && "id" in entry) {
-        const task = await this.api.task(entry.id);
+        const task = await api.task(entry.id);
         if (task.parent_id == null) this.tasks.set(task.id, task);
       } else if (entry.kind.startsWith("page.") && "id" in entry) {
-        this.pages.set(entry.id, await this.api.page(entry.id));
+        this.pages.set(entry.id, await api.page(entry.id));
       } else if (entry.kind === "project.reorder") {
-        this.replaceRecords(this.projects, await this.api.projects());
+        this.replaceRecords(this.projects, await api.projects());
       } else if (entry.kind.startsWith("project.") && "id" in entry) {
-        this.projects.set(entry.id, await this.api.project(entry.id));
+        this.projects.set(entry.id, await api.project(entry.id));
       } else if (entry.kind.startsWith("routine.") && "id" in entry) {
-        this.routines.set(entry.id, await this.api.routine(entry.id));
+        this.routines.set(entry.id, await api.routine(entry.id));
       } else if (entry.kind.startsWith("focus.") && "id" in entry) {
-        this.focusSessions.set(entry.id, await this.api.focusSession(entry.id));
+        this.focusSessions.set(entry.id, await api.focusSession(entry.id));
       } else if (entry.kind.startsWith("notification.")) {
-        this.replaceRecords(this.notifications, await this.api.notifications());
+        this.replaceRecords(this.notifications, await api.notifications());
       } else if (entry.kind === "prefs") {
-        this.takeMe(await this.api.me());
+        this.takeMe(await api.me());
       } else if (entry.kind.startsWith("event.")) {
-        this.today = await this.api.today();
+        this.today = await api.today();
       }
     } catch (e) {
+      if (this.stale(generation)) return;
       // A deleted record answers 404; the next refresh settles it.
       if (!(e instanceof ApiError)) throw e;
       if (e.status === 404 && "id" in entry) {
@@ -1051,9 +1053,28 @@ export class Store extends EventTarget {
         this.routines.delete(entry.id);
       }
     } finally {
-      this.snapshot();
-      this.changed();
+      if (!this.stale(generation)) {
+        this.snapshot();
+        this.changed();
+      }
     }
+  }
+
+  // The Api, with each answer thrown away once the workspace or session
+  // changed while it was awaited, so it never reaches the new one's records.
+  private liveApi(generation: number): Api {
+    const api = this.api;
+    return new Proxy(api, {
+      get: (target, key) => {
+        const value = Reflect.get(target, key);
+        if (typeof value !== "function") return value;
+        return async (...args: unknown[]) => {
+          const result = await value.apply(target, args);
+          if (this.stale(generation)) throw new Error("The workspace changed while this request was out.");
+          return result;
+        };
+      }
+    });
   }
 
   // The id a record has on the server, for one made on this device.
@@ -1107,8 +1128,8 @@ export class Store extends EventTarget {
     return this.subtasks.get(parentId) ?? (isLocal(parentId) ? [] : null);
   }
 
-  private async send(entry: Entry) {
-    const api = this.api;
+  private async send(entry: Entry, generation: number) {
+    const api = this.liveApi(generation);
     switch (entry.kind) {
       case "task.create": {
         const task = await api.createTask(entry.attrs);
