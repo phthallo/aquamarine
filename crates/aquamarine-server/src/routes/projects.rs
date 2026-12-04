@@ -13,6 +13,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
+use super::client_ids;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params};
@@ -259,14 +260,25 @@ async fn show(
 }
 
 /// `POST /projects`: placed after every other project, archived ones too.
+/// A repeat of a create with the same client `id` answers the project it
+/// made with 200.
 async fn create(
     ctx: Ctx<ProjectsController>,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<(StatusCode, Json<Project>), ApiError> {
+    let account = ctx.account.id;
+    let id = client_ids::requested(&params)?;
     let mut tx = state.pool.begin().await?;
-    let mut changes = Changes::new(ctx.account.id);
-    let project = create_from(&mut tx, &mut changes, ctx.account.id, &params).await?;
+    if let Some(id) = id
+        && client_ids::made(&mut tx, "projects", account, id).await?
+    {
+        let project = find(&mut tx, account, &id.to_string()).await?;
+        return Ok((StatusCode::OK, Json(project.json(ctx.zone))));
+    }
+    let mut changes = Changes::new(account);
+    let id = id.unwrap_or_else(Uuid::new_v4);
+    let project = build(&mut tx, &mut changes, account, id, &params).await?;
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
     events.send(&state.pool);
@@ -281,12 +293,22 @@ pub(crate) async fn create_from(
     account_id: Uuid,
     params: &Params,
 ) -> Result<Stored, ApiError> {
+    build(conn, changes, account_id, Uuid::new_v4(), params).await
+}
+
+async fn build(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    account_id: Uuid,
+    id: Uuid,
+    params: &Params,
+) -> Result<Stored, ApiError> {
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM projects WHERE account_id = $1")
         .bind(account_id)
         .fetch_one(&mut *conn)
         .await?;
     let mut project = Stored {
-        id: Uuid::nil(),
+        id,
         name: None,
         color: Some("blue".into()),
         keyword: None,
@@ -308,8 +330,8 @@ async fn insert(
 ) -> Result<Stored, ApiError> {
     project.validate()?;
     let row = sqlx::query(&format!(
-        "INSERT INTO projects (account_id, name, color, keyword, page_id, position, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING {COLUMNS}"
+        "INSERT INTO projects (id, account_id, name, color, keyword, page_id, position, created_at, updated_at) \
+         VALUES ($8, $1, $2, $3, $4, $5, $6, $7, $7) RETURNING {COLUMNS}"
     ))
     .bind(account_id)
     .bind(&project.name)
@@ -318,6 +340,7 @@ async fn insert(
     .bind(project.page_id)
     .bind(project.position)
     .bind(time::now())
+    .bind(project.id)
     .fetch_one(&mut *conn)
     .await?;
     let project = Stored::from(&row)?;
@@ -334,7 +357,7 @@ pub(crate) async fn create_named(
     position: i32,
 ) -> Result<(), ApiError> {
     let project = Stored {
-        id: Uuid::nil(),
+        id: Uuid::new_v4(),
         name: Some(name.into()),
         color: Some("blue".into()),
         keyword: None,

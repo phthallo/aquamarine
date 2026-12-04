@@ -13,9 +13,11 @@ use chrono::{Datelike, Days, Months, NaiveDate, NaiveDateTime, NaiveTime};
 use chrono_tz::Tz;
 use regex::{Captures, Regex};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
+use super::client_ids;
 use super::tasks::{self, Fields, Stored, Ws};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
@@ -416,13 +418,14 @@ fn candidates(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// `POST /captures`: `Capture.run!`. The capture and each task commit on
-/// their own, so a task that fails validation leaves the ones before it.
+/// `POST /captures`: `Capture.run!`. A repeat of a create with the same
+/// client `id` answers the tasks the capture made with 200.
 async fn create(
     ctx: Ctx<CapturesController>,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let id = client_ids::requested(&params)?;
     let text = match params.get("text") {
         Some(value) if params::present(value) => params::to_s(value),
         _ => return Err(params::bad_request()),
@@ -443,10 +446,15 @@ async fn create(
         }
         None => None,
     };
-    let made = run(&state.pool, &ws, &text, source, entry).await?;
+    let (made, repeat) = capture(&state.pool, &ws, &text, source, entry, id).await?;
     let mut conn = state.pool.acquire().await?;
     let body: Vec<Task> = tasks::serialize(&mut conn, &ws, &made).await?;
-    Ok((StatusCode::CREATED, Json(json!({ "tasks": body }))))
+    let status = if repeat {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
+    Ok((status, Json(json!({ "tasks": body }))))
 }
 
 /// `Capture.run!`: also used by the Slack slash command.
@@ -457,27 +465,35 @@ pub(crate) async fn run(
     source: &str,
     entry: Option<(Uuid, Option<String>)>,
 ) -> Result<Vec<Stored>, ApiError> {
+    Ok(capture(pool, ws, text, source, entry, None).await?.0)
+}
+
+/// `run` under the capture id a device picked, answering whether the
+/// capture was already made. The capture and its tasks commit together, so
+/// a repeat finds either both or neither.
+async fn capture(
+    pool: &PgPool,
+    ws: &Ws,
+    text: &str,
+    source: &str,
+    entry: Option<(Uuid, Option<String>)>,
+    id: Option<Uuid>,
+) -> Result<(Vec<Stored>, bool), ApiError> {
     if text.chars().count() > MAX_TEXT {
         return Err(params::invalid(&[format!(
             "Text is too long (maximum is {MAX_TEXT} characters)"
         )]));
     }
-    let mut conn = pool.acquire().await?;
-    let now = time::now();
-    let capture: Uuid = sqlx::query_scalar(
-        "INSERT INTO captures (account_id, text, source, task_count, created_at, updated_at) \
-         VALUES ($1, $2, $3, 0, $4, $4) RETURNING id",
-    )
-    .bind(ws.account_id)
-    .bind(text)
-    .bind(source)
-    .bind(now)
-    .fetch_one(&mut *conn)
-    .await?;
-
+    let mut tx = pool.begin().await?;
+    if let Some(id) = id
+        && client_ids::made(&mut tx, "captures", ws.account_id, id).await?
+    {
+        return Ok((made_by(&mut tx, ws.account_id, id).await?, true));
+    }
+    let capture = id.unwrap_or_else(Uuid::new_v4);
     let lines = candidates(text);
     let projects = if lines.iter().any(|l| l.contains('#')) {
-        active_projects(&mut conn, ws.account_id).await?
+        active_projects(&mut tx, ws.account_id).await?
     } else {
         Vec::new()
     };
@@ -485,11 +501,11 @@ pub(crate) async fn run(
     // One transaction: a line that is refused saves none of the lines, so a
     // retry does not make the earlier ones twice.
     let mut made = Vec::with_capacity(lines.len());
-    let mut tx = pool.begin().await?;
     let mut changes = Changes::new(ws.account_id);
-    for line in &lines {
+    for (index, line) in lines.iter().enumerate() {
         let parsed = parse_line(line, today, ws.zone, &projects)?;
         let mut task = Stored::new();
+        task.id = task_id(capture, index);
         task.f = Fields {
             title: Some(parsed.title),
             project_id: parsed.project_id,
@@ -506,16 +522,59 @@ pub(crate) async fn run(
         let names = tags::split(&parsed.tags.join(","));
         made.push(tasks::insert(&mut tx, &mut changes, ws, task, Some(names)).await?);
     }
+    sqlx::query(
+        "INSERT INTO captures (id, account_id, text, source, task_count, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $6)",
+    )
+    .bind(capture)
+    .bind(ws.account_id)
+    .bind(text)
+    .bind(source)
+    .bind(i32::try_from(made.len()).unwrap_or(i32::MAX))
+    .bind(time::now())
+    .execute(&mut *tx)
+    .await?;
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
     events.send(pool);
-    sqlx::query("UPDATE captures SET task_count = $2, updated_at = $3 WHERE id = $1")
-        .bind(capture)
-        .bind(made.len() as i32)
-        .bind(time::now())
-        .execute(&mut *conn)
+    Ok((made, false))
+}
+
+/// The id of the `index`th task a capture makes, which lets a repeat of the
+/// capture find its tasks without a column linking them.
+fn task_id(capture: Uuid, index: usize) -> Uuid {
+    let digest = Sha256::new()
+        .chain_update(capture.as_bytes())
+        .chain_update((index as u64).to_be_bytes())
+        .finalize();
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    uuid::Builder::from_random_bytes(bytes).into_uuid()
+}
+
+/// The tasks capture `id` made that still exist, in the order it made them.
+async fn made_by(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: Uuid,
+) -> Result<Vec<Stored>, ApiError> {
+    let count: i32 = sqlx::query_scalar("SELECT task_count FROM captures WHERE id = $1")
+        .bind(id)
+        .fetch_one(&mut *conn)
         .await?;
-    Ok(made)
+    let ids: Vec<Uuid> = (0..usize::try_from(count).unwrap_or(0))
+        .map(|index| task_id(id, index))
+        .collect();
+    let rows = sqlx::query(&format!(
+        "SELECT {} FROM tasks WHERE account_id = $1 AND id = ANY($2) \
+         ORDER BY array_position($2, id)",
+        tasks::COLUMNS
+    ))
+    .bind(account)
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(rows.iter().map(Stored::from).collect::<Result<_, _>>()?)
 }
 
 /// `POST /parse`: what capture would read from one line, without saving.
@@ -569,6 +628,15 @@ mod tests {
 
     fn at(y: i32, m: u32, d: u32, h: u32, min: u32) -> Option<NaiveDateTime> {
         date(y, m, d).and_hms_opt(h, min, 0)
+    }
+
+    /// A repeated capture finds its tasks by these ids.
+    #[test]
+    fn a_capture_gives_its_tasks_the_same_ids_every_time() {
+        let capture = Uuid::from_u128(7);
+        assert_eq!(task_id(capture, 0), task_id(capture, 0));
+        assert_ne!(task_id(capture, 0), task_id(capture, 1));
+        assert_ne!(task_id(capture, 0), task_id(Uuid::from_u128(8), 0));
     }
 
     #[test]

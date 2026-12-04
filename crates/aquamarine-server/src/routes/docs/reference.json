@@ -236,7 +236,7 @@
           ],
           "path": "/changes",
           "scope": "any_read",
-          "description": "Records changed since the `since` cursor, up to 500 at a time. Deleted records come back with `record` null. `more` is true when another page waits."
+          "description": "Records changed since the `since` cursor, up to 500 at a time. Deleted records come back with `record` null. `more` is true when another page waits. When `since` names a change that has since been pruned (changes are kept 90 days), the answer is `reset: true` with no changes: reload everything, then read on from `cursor`."
         }
       ]
     },
@@ -331,7 +331,7 @@
           "scope": [
             "write:tasks"
           ],
-          "description": "Creates a task. Fields include `title`, `notes`, `project_id`, `parent_id`, `page_id`, `priority`, `duration_minutes`, `due_on`, `scheduled_at`, `recurrence`, `repeat_from_completion` (the next occurrence counts from the day the task is completed instead of its due date), `board_column`, `location`, `tags` and `record_refs` (up to 20 `<extension>/<record id>` links)."
+          "description": "Creates a task. Fields include `title`, `notes`, `project_id`, `parent_id`, `page_id`, `priority`, `duration_minutes`, `due_on`, `scheduled_at`, `recurrence`, `repeat_from_completion` (the next occurrence counts from the day the task is completed instead of its due date), `board_column`, `location`, `tags` and `record_refs` (up to 20 `<extension>/<record id>` links). An optional `id` (a UUID the client picks) makes retries safe: a repeat answers the task it made with 200, and an `id` another workspace holds is refused with 409."
         },
         {
           "verbs": [
@@ -417,7 +417,7 @@
           "scope": [
             "write:projects"
           ],
-          "description": "Creates a project from `name`, `color` and `keyword`."
+          "description": "Creates a project from `name`, `color` and `keyword`. Takes an optional client `id` as `POST /tasks` does."
         },
         {
           "verbs": [
@@ -523,7 +523,7 @@
           "scope": [
             "write:notes"
           ],
-          "description": "Creates a page from `title`, `body`, `icon`, `parent_id`, `position`, `template`, `favorite` and `tag_names`. `kind` (page, folder or section) is fixed at creation."
+          "description": "Creates a page from `title`, `body`, `icon`, `parent_id`, `position`, `template`, `favorite` and `tag_names`. `kind` (page, folder or section) is fixed at creation. Takes an optional client `id` as `POST /tasks` does."
         },
         {
           "verbs": [
@@ -544,7 +544,7 @@
           "scope": [
             "write:notes"
           ],
-          "description": "Changes a page. Takes the same fields as create, except `kind`."
+          "description": "Changes a page. Takes the same fields as create, except `kind`. With `base_updated_at` (the `updated_at` the device last read), a page saved since then is refused with 409, and the body's `page` is the page as it is now."
         }
       ]
     },
@@ -679,7 +679,7 @@
           "scope": [
             "write:tasks"
           ],
-          "description": "Turns `text` into tasks the way quick capture does, reading durations, priority, tags, projects and dates from the text."
+          "description": "Turns `text` into tasks the way quick capture does, reading durations, priority, tags, projects and dates from the text. Takes an optional client `id` for the capture as `POST /tasks` does; a repeat answers the tasks it made."
         }
       ]
     },
@@ -739,7 +739,7 @@
           "scope": [
             "write:routines"
           ],
-          "description": "Creates a routine from `name`, `icon`, `color`, `finish_by`, `days` and `steps_attributes`."
+          "description": "Creates a routine from `name`, `icon`, `color`, `finish_by`, `days` and `steps_attributes`. Takes an optional client `id` as `POST /tasks` does."
         },
         {
           "verbs": [
@@ -884,7 +884,7 @@
           "scope": [
             "write:calendar"
           ],
-          "description": "Creates an event from `title`, `starts_at`, `ends_at`, `all_day`, `location`, `meeting_url`, `tags`, `record_refs` (up to 20 `<extension>/<record id>` links) and `recurrence` (`yearly` or empty). `timezone` (an IANA name, default the workspace's) is the zone times without an offset are read in. `extension_id` and `record_id` link it to an extension's record. An extension's own token always makes its own events."
+          "description": "Creates an event from `title`, `starts_at`, `ends_at`, `all_day`, `location`, `meeting_url`, `tags`, `record_refs` (up to 20 `<extension>/<record id>` links) and `recurrence` (`yearly` or empty). `timezone` (an IANA name, default the workspace's) is the zone times without an offset are read in. `extension_id` and `record_id` link it to an extension's record. An extension's own token always makes its own events. Takes an optional client `id` as `POST /tasks` does."
         },
         {
           "verbs": [

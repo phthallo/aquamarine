@@ -16,6 +16,7 @@ pub mod accounts;
 pub mod ai;
 pub mod calendar;
 pub mod captures;
+pub(crate) mod client_ids;
 pub mod community;
 pub mod connections;
 pub mod docs;

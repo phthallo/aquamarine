@@ -19,6 +19,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
+use super::client_ids;
 use super::projects::{COLORS, page_of};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
@@ -511,9 +512,9 @@ async fn save(
     let id = match before {
         None => {
             let id: Uuid = sqlx::query_scalar(
-                "INSERT INTO routines (account_id, name, icon, color, finish_by, days, position, \
-                 created_at, updated_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8) RETURNING id",
+                "INSERT INTO routines (id, account_id, name, icon, color, finish_by, days, \
+                 position, created_at, updated_at) \
+                 VALUES ($9, $1, $2, $3, $4, $5, $6, $7, $8, $8) RETURNING id",
             )
             .bind(account_id)
             .bind(&routine.name)
@@ -523,6 +524,7 @@ async fn save(
             .bind(&routine.days)
             .bind(routine.position)
             .bind(stamp)
+            .bind(routine.id)
             .fetch_one(&mut *conn)
             .await?;
             changes.created("Routine", id);
@@ -623,7 +625,7 @@ pub(crate) async fn create_routine(
         steps,
     } = new;
     let routine = Routine {
-        id: Uuid::nil(),
+        id: Uuid::new_v4(),
         name: Some(name.into()),
         icon: Some(icon.into()),
         color: Some(color.into()),
@@ -842,19 +844,31 @@ async fn show(
 }
 
 /// `POST /routines`: placed after every other routine, archived ones too.
+/// A repeat of a create with the same client `id` answers the routine it
+/// made with 200.
 async fn create(
     ctx: Ctx<RoutinesController>,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<(StatusCode, Json<RoutineJson>), ApiError> {
+    let id = client_ids::requested(&params)?;
     let mut tx = state.pool.begin().await?;
+    if let Some(id) = id
+        && client_ids::made(&mut tx, "routines", ctx.account.id, id).await?
+    {
+        let routine = find(&mut tx, ctx.account.id, &id.to_string()).await?;
+        return Ok((
+            StatusCode::OK,
+            Json(one(&mut tx, ctx.zone, &routine).await?),
+        ));
+    }
     let inputs = step_params(&params, &mut tx, ctx.account.id).await?;
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM routines WHERE account_id = $1")
         .bind(ctx.account.id)
         .fetch_one(&mut *tx)
         .await?;
     let mut routine = Routine {
-        id: Uuid::nil(),
+        id: id.unwrap_or_else(Uuid::new_v4),
         name: None,
         icon: None,
         color: Some("blue".into()),

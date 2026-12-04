@@ -17,6 +17,7 @@ mod sealed;
 mod settings;
 mod signin;
 mod site;
+mod sync;
 mod tasks;
 mod workspace;
 
@@ -52,6 +53,7 @@ pub fn all() -> Vec<Case> {
         keys::CASES,
         sealed::CASES,
         mcp::CASES,
+        sync::CASES,
     ]
     .into_iter()
     .flat_map(|cases| cases.iter().copied())
