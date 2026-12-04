@@ -42,8 +42,9 @@ async function captureFromTab(tab, selection, link) {
   const title = (tab?.title || link || "Untitled").trim();
   const url = link || tab?.url || "";
   try {
-    await AquamarineApi.createTask({ title: selection ? selection.trim().slice(0, 300) : title.slice(0, 300), notes: [ selection ? title : null, url ].filter(Boolean).join("\n") });
-    await setBadge("+1", "#1f7a4d");
+    const made = await AquamarineApi.createTask({ title: selection ? selection.trim().slice(0, 300) : title.slice(0, 300), notes: [ selection ? title : null, url ].filter(Boolean).join("\n") });
+    // Grey when the capture waits for the server.
+    await setBadge("+1", made ? "#1f7a4d" : "#6b7280");
     setTimeout(() => sync(), 1500);
   } catch (e) {
     await setBadge("!", "#b4232c");
@@ -62,9 +63,17 @@ async function scheduleSync() {
   await sync();
 }
 
-// Keeps today's plan and shows the inbox count on the badge.
-async function sync() {
+// Sends waiting captures, keeps today's plan and shows the inbox count on
+// the badge. One runs at a time, so a waiting capture is not sent twice.
+let syncing = null;
+function sync() {
+  syncing ??= syncOnce().finally(() => { syncing = null; });
+  return syncing;
+}
+
+async function syncOnce() {
   try {
+    await AquamarineApi.flush();
     const today = await AquamarineApi.today();
     await AquamarineApi.save({ today, syncedAt: Date.now(), error: null });
     await setBadge(today.inbox_count ? String(today.inbox_count) : "", "#e66c27");

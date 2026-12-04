@@ -2087,6 +2087,19 @@
       ]
     },
     {
+      "name": "notes_archive",
+      "scope": "write:notes",
+      "description": "Archive a page or folder. A folder's pages move up to where the folder was.",
+      "arguments": [
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "description": "The record's id"
+        }
+      ]
+    },
+    {
       "name": "notes_publication_get",
       "scope": "read:notes",
       "description": "A note's publication, or null, and the links that would not work for visitors if it were published now.",

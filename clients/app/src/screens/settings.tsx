@@ -102,13 +102,13 @@ function Workday(props: { store: Store }) {
         <PrefRow store={props.store} name="work_days" />
         <PrefRow store={props.store} name="focus_minutes" label="Focus length" />
         <PrefRow store={props.store} name="default_task_minutes" />
-        <Row label="Email">
-          <div class="check-list">
-            <PrefCheck store={props.store} name="daily_report_email" label="Tomorrow's plan, at the end of the workday" />
-            <PrefCheck store={props.store} name="weekly_report_email" label="Weekly report, on Sunday" />
-          </div>
-        </Row>
       </ManagersOnly>
+      <Row label="Email me">
+        <div class="check-list">
+          <PrefCheck store={props.store} name="daily_report_email" label="Today's summary, at the end of the workday" />
+          <PrefCheck store={props.store} name="weekly_report_email" label="Weekly report, on Sunday" />
+        </div>
+      </Row>
     </div>
   );
 }

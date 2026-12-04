@@ -46,7 +46,7 @@ Accepting calls the server, which runs the same tool the assistant asked for. Th
 
 ### Finishing
 
-On success the line shows "Added" or the past tense of its verb. On refusal it shows "Failed" with the reason. "Undo" appears on an applied action only. It restores the record to what was stored before, unless the record changed since: then undo is refused, to avoid overwriting newer edits. Actions from a remote server cannot be undone, because the server's change is outside Aquamarine. Undo exists only in the live AI bar, not in history.
+On success the line shows "Added" or the past tense of its verb. On refusal it shows "Failed" with the reason. "Undo" appears on an applied action only. It restores the record to what was stored before, unless the record changed since: then undo is refused, to avoid overwriting newer edits. Actions from a remote server cannot be undone, because the server's change is outside Aquamarine. Undo is in the live AI bar and in [AI history](ai-history.md).
 
 ## Modifiers
 

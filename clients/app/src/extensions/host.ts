@@ -336,7 +336,7 @@ export class ExtensionHost extends EventTarget {
 
   setIndexUrl(url: string) {
     const trimmed = url.trim();
-    if (trimmed && !secureAddress(trimmed)) throw new Error("The index address must start with https:// (http:// only for localhost)");
+    if (trimmed && !secureAddress(trimmed)) throw new Error("The index address must start with https:// (http:// only on this computer or the local network)");
     this.store.write("ext_index_url", trimmed || null);
     this.changed();
   }
@@ -378,7 +378,7 @@ export class ExtensionHost extends EventTarget {
 
   private entryBase(entry: IndexEntry) {
     const base = new URL(entry.url.endsWith("/") ? entry.url : `${entry.url}/`, this.indexUrl);
-    if (!secureAddress(base.href)) throw new Error("Extensions install over https only (http only from localhost)");
+    if (!secureAddress(base.href)) throw new Error("Extensions install over https only (http only from this computer or the local network)");
     return base;
   }
 
@@ -1316,10 +1316,11 @@ const HANDLERS: Record<string, Handler> = {
   async "records.create"(ext, [name, data, options]) {
     const path = recordsPath(ext, name);
     const tags = tagOption(options);
+    const wanted = options == null || obj(options, "options").id === undefined ? null : id(obj(options, "options").id);
     const keys = await this.collectionKeys(ext, name);
-    if (!keys) return ext.api.post(path, { data: obj(data, "data"), ...tags });
+    if (!keys) return ext.api.post(path, { data: obj(data, "data"), ...tags, ...(wanted && { id: wanted }) });
     const values = obj(data, "data");
-    const row = await ext.api.post<StoredRecord>(path, { ...await keys.seal(ext.manifest.id, String(name), crypto.randomUUID(), values), ...tags });
+    const row = await ext.api.post<StoredRecord>(path, { ...await keys.seal(ext.manifest.id, String(name), wanted ?? crypto.randomUUID(), values), ...tags });
     return withData(row, values);
   },
   async "records.update"(ext, [name, recordId, data, options]) {

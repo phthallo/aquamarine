@@ -1,6 +1,7 @@
 //! `/tasks` (`Api::V1::TasksController` and the `Task` model it drives).
 //! Writes log changes; the webhooks and provider push Rails enqueues from
 //! the same callbacks are not ported yet (see docs/server-routes.md).
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 
@@ -226,7 +227,12 @@ impl Stored {
             .map(|s| s + TimeDelta::minutes(self.effective_duration(ws)))
     }
 
-    fn json(&self, ws: &Ws, tags: Vec<String>) -> Task {
+    fn json(
+        &self,
+        ws: &Ws,
+        tags: Vec<String>,
+        (subtasks_done, subtasks_total): (i64, i64),
+    ) -> Task {
         let at = |t: Option<NaiveDateTime>| t.map(|t| time::json(t, ws.zone));
         let id = |id: Option<Uuid>| id.map(|id| id.to_string());
         let f = &self.f;
@@ -250,6 +256,8 @@ impl Stored {
             page_id: id(f.page_id),
             source_anchor: f.source_anchor.clone(),
             created_by: f.created_by.clone(),
+            subtasks_done,
+            subtasks_total,
             completed_at: at(f.completed_at),
             paused_at: at(f.paused_at),
             position: f.position,
@@ -591,6 +599,9 @@ pub(crate) async fn insert(
     let saved = Stored::from(&row)?;
     tags::replace(conn, ws.account_id, "Task", saved.id, &tag_ids).await?;
     changes.created("Task", saved.id);
+    if let Some(parent) = saved.f.parent_id {
+        changes.updated("Task", parent);
+    }
     Ok(saved)
 }
 
@@ -675,6 +686,10 @@ pub(crate) async fn save(
     }
     if task.f.status != before.f.status {
         changes.status_changed("Task", task.id);
+        // The parent's subtask count changed.
+        if let Some(parent) = task.f.parent_id {
+            changes.updated("Task", parent);
+        }
     }
     if task.f == before.f {
         return Ok(task);
@@ -809,7 +824,33 @@ async fn spawn_next_occurrence(
         scheduled_at,
         ..Fields::default()
     };
-    insert(conn, changes, ws, next_task, Some(names)).await?;
+    let next_task = insert(conn, changes, ws, next_task, Some(names)).await?;
+    // The subtasks come along, open again.
+    let subtasks = rows(
+        &sqlx::query(&format!(
+            "SELECT {COLUMNS} FROM tasks WHERE parent_id = $1 ORDER BY position, created_at"
+        ))
+        .bind(task.id)
+        .fetch_all(&mut *conn)
+        .await?,
+    )?;
+    let ids: Vec<Uuid> = subtasks.iter().map(|s| s.id).collect();
+    let mut sub_names = tags::names(conn, "Task", &ids).await?;
+    for sub in subtasks {
+        let mut copy = Stored::new();
+        copy.f = Fields {
+            parent_id: Some(next_task.id),
+            project_id: sub.f.project_id,
+            title: sub.f.title.clone(),
+            notes: sub.f.notes.clone(),
+            priority: sub.f.priority,
+            duration_minutes: sub.f.duration_minutes,
+            position: sub.f.position,
+            ..Fields::default()
+        };
+        let names = sub_names.remove(&sub.id).unwrap_or_default();
+        insert(conn, changes, ws, copy, Some(names)).await?;
+    }
     Ok(())
 }
 
@@ -896,7 +937,7 @@ pub(crate) fn destroy_task<'a>(
     })
 }
 
-/// The tasks as the API answers them, each with its tags.
+/// The tasks as the API answers them, each with its tags and subtask counts.
 pub(crate) async fn serialize(
     conn: &mut PgConnection,
     ws: &Ws,
@@ -904,9 +945,22 @@ pub(crate) async fn serialize(
 ) -> Result<Vec<Task>, sqlx::Error> {
     let ids: Vec<Uuid> = tasks.iter().map(|t| t.id).collect();
     let mut names = tags::names(conn, "Task", &ids).await?;
+    let counts: HashMap<Uuid, (i64, i64)> = sqlx::query_as::<_, (Uuid, i64, i64)>(
+        "SELECT parent_id, count(*) FILTER (WHERE status = 'done'), count(*) FROM tasks \
+         WHERE parent_id = ANY($1) GROUP BY parent_id",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .map(|(id, done, total)| (id, (done, total)))
+    .collect();
     Ok(tasks
         .iter()
-        .map(|t| t.json(ws, names.remove(&t.id).unwrap_or_default()))
+        .map(|t| {
+            let count = counts.get(&t.id).copied().unwrap_or((0, 0));
+            t.json(ws, names.remove(&t.id).unwrap_or_default(), count)
+        })
         .collect())
 }
 

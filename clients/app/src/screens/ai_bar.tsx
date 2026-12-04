@@ -117,8 +117,9 @@ export function useContextParts() {
 const STATUS: Record<AiAction["status"], string> = { proposed: "", applied: "Done", rejected: "Dismissed", failed: "Failed", undone: "Undone", replaced: "Replaced" };
 
 // One message of a past conversation: what the user asked, the reply, and
-// what became of the changes it proposed.
-export function AiRunView(props: { run: AiRun }) {
+// what became of the changes it proposed. With `onUndo`, an applied change
+// that can be undone gets an Undo button.
+export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => void }) {
   return (
     <div class="ai-run">
       <p class="ai-prompt">{props.run.prompt}</p>
@@ -142,6 +143,9 @@ export function AiRunView(props: { run: AiRun }) {
               </Show>
               <Show when={action.error}><span class="hint">{action.error}</span></Show>
               <span class="muted">{STATUS[action.status] || "Dismissed"}</span>
+              <Show when={props.onUndo && action.status === "applied" && action.undoable}>
+                <Button variant="ghost" size="sm" onClick={() => props.onUndo!(action)}>Undo</Button>
+              </Show>
             </li>
           )}</For>
         </ul>

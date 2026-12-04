@@ -23,6 +23,7 @@ async function init() {
     await withStatus("Adding", async () => {
       const result = await AquamarineApi.capture(text);
       $("text").value = "";
+      if (!result) return QUEUED;
       const n = result.tasks.length;
       return n === 1 ? "Added" : `Added ${n}`;
     });
@@ -33,12 +34,13 @@ async function init() {
     const [ tab ] = await ext.tabs.query({ active: true, currentWindow: true });
     if (!tab?.url) return;
     await withStatus("Saving", async () => {
-      await AquamarineApi.createTask({ title: (tab.title || tab.url).slice(0, 300), notes: tab.url });
-      return "Saved";
+      return (await AquamarineApi.createTask({ title: (tab.title || tab.url).slice(0, 300), notes: tab.url })) ? "Saved" : QUEUED;
     });
     refresh();
   });
 }
+
+const QUEUED = "The server is not answering. Saved here; it sends when the server is back.";
 
 async function refresh() {
   try {
@@ -48,8 +50,10 @@ async function refresh() {
     $("open").href = `${(await AquamarineApi.settings()).server}/${me.account.id}/today`;
     renderToday(today);
     setStatus("", "");
+    if (await AquamarineApi.waiting()) ext.runtime.sendMessage({ type: "sync" }).catch(() => {});
   } catch (e) {
-    setStatus(describe(e), "error");
+    const waiting = await AquamarineApi.waiting();
+    setStatus(waiting ? `${describe(e)}. ${waiting === 1 ? "1 capture waits" : `${waiting} captures wait`} to be sent.` : describe(e), "error");
   }
 }
 

@@ -27,12 +27,16 @@ describe("connection", () => {
     expect(store.connected).toBe(false);
   });
 
-  it("refuses plain http except to this machine", async () => {
+  it("refuses plain http except to this machine or the local network", async () => {
     const { store } = make({ signIn: { email: true } });
-    await expect(store.setServer("http://notes.example")).rejects.toThrow("https://");
+    for (const address of ["http://notes.example", "http://172.32.0.5", "http://8.8.8.8", "http://[2001:db8::1]", "http://local.example.com"]) {
+      await expect(store.setServer(address), address).rejects.toThrow("https://");
+    }
     expect(store.server).toBeFalsy();
-    await store.setServer("http://localhost:3000");
-    expect(store.server).toBe("http://localhost:3000");
+    for (const address of ["http://localhost:3000", "http://192.168.1.20:3000", "http://10.0.0.7", "http://172.16.4.2", "http://nas.local", "http://[fd12:3456::1]"]) {
+      await store.setServer(address);
+      expect(store.server).toBe(address);
+    }
   });
 });
 
@@ -687,6 +691,28 @@ describe("outbox", () => {
     const { store } = make({ preferences: { focus_minutes: 40 } }, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
     expect((await store.startFocus(null)).planned_minutes).toBe(40);
+  });
+
+  it("extends a session with auto-extend each time its time runs out, with no screen open", async () => {
+    const { store } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    vi.useFakeTimers({ now: Date.now(), toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const session = await store.startFocus(null, 20);
+      await store.autoExtendFocus(session.id, true);
+      vi.advanceTimersByTime(19 * 60000);
+      expect(store.runningFocus.planned_minutes).toBe(20);
+      vi.advanceTimersByTime(60000);
+      expect(store.runningFocus.planned_minutes).toBe(35);
+      vi.advanceTimersByTime(15 * 60000);
+      expect(store.runningFocus.planned_minutes).toBe(50);
+      await store.autoExtendFocus(session.id, false);
+      vi.advanceTimersByTime(30 * 60000);
+      expect(store.runningFocus.planned_minutes).toBe(50);
+    } finally {
+      vi.useRealTimers();
+      store.stop();
+    }
   });
 
   it("runs a focus session and marks notifications offline, sending the session with its own times once back", async () => {

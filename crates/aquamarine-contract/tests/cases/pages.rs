@@ -361,7 +361,17 @@ fn favorite_archive_restore(env: &Env) -> Outcome {
     }
     let restored = ws.post(&format!("/pages/{id}/restore"), json!({}))?;
     env.expect_unsealed(&restored, "pages_restore")?;
-    restored.same("/archived_at", Value::Null)
+    restored.same("/archived_at", Value::Null)?;
+    // Only an archived page can be deleted for good; a task linked to it
+    // stays and loses the link.
+    let task = ws.create("/tasks", json!({ "title": "Sort ideas", "page_id": id }))?;
+    ws.delete(&format!("/pages/{id}"))?
+        .refused(422, "Archive the page first")?;
+    ws.post(&format!("/pages/{id}/archive"), json!({}))?.ok()?;
+    ws.delete(&format!("/pages/{id}"))?.status(204)?;
+    ws.get(&format!("/pages/{id}"))?.status(404)?;
+    ws.get(&format!("/tasks/{task}"))?
+        .same("/page_id", Value::Null)
 }
 
 fn archive_folder(env: &Env) -> Outcome {

@@ -12,7 +12,7 @@ import { Stepper } from "~/ui/stepper";
 import { Segmented } from "~/ui/segmented";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { blockMinutes } from "../store";
-import { attempt } from "../notify";
+import { attempt, undoNote } from "../notify";
 import { moveTask } from "../task_drop";
 import { confirm, unsavedGuard } from "./confirm";
 import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
@@ -382,6 +382,50 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
   const dropLabel = (d: { start: Date; minutes: number }) =>
     `${timeOf(d.start)} – ${timeOf(new Date(d.start.getTime() + d.minutes * 60000))}`;
 
+  // Dragging an event's bottom edge moves its end to the end of the quarter
+  // hour under the pointer, at least 15 minutes after its start. The drop
+  // preview shows the new range while the drag is under way.
+  const onResizeDown = (e: PointerEvent, event: CalendarEvent, ymd: string) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const col = (e.currentTarget as HTMLElement).closest<HTMLElement>(".col")!;
+    const block = (e.currentTarget as HTMLElement).closest<HTMLElement>(".block")!;
+    const start = parseTime(event.starts_at)!;
+    const minutesAt = (ev: PointerEvent) => {
+      const quarter = slotAt(ymd, Math.max(0, ev.clientY - col.getBoundingClientRect().top), firstHour(), hourHeight(), zone());
+      return Math.max(15, Math.round((quarter.getTime() + 15 * 60000 - start.getTime()) / 60000));
+    };
+    const move = (ev: PointerEvent) => setDropAt({ date: ymd, start, minutes: minutesAt(ev) });
+    // A release over the event makes the browser click it, which must not
+    // open the event.
+    const swallow = (c: MouseEvent) => {
+      if (block.contains(c.target as Node)) { c.stopPropagation(); c.preventDefault(); }
+    };
+    const finish = (ev: Event) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      window.removeEventListener("keydown", escape);
+      window.addEventListener("click", swallow, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener("click", swallow, true));
+      const d = dropAt();
+      setDropAt(null);
+      if (!d || ev.type !== "pointerup") return;
+      attempt(async () => {
+        const problem = await props.store.writeBlocked("calendar_events");
+        if (problem) throw new Error(`Not changed. ${problem}`);
+        props.store.updateEvent(event.id, { ends_at: new Date(start.getTime() + d.minutes * 60000).toISOString() });
+        reload();
+      });
+    };
+    const escape = (ev: KeyboardEvent) => { if (ev.key === "Escape") finish(ev); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
+    window.addEventListener("keydown", escape);
+  };
+
   // Starts on the block under way, else opens Focus to pick a task.
   const focusNow = () => attempt(async () => {
     const task = props.store.currentBlockTask;
@@ -593,6 +637,9 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
                   >
                     <span class="n">{block.item.kind === "event" ? block.item.event.title : block.item.task.title}</span>
                     <span class="t">{timeOf(block.start)}</span>
+                    <Show when={block.item.kind === "event" && movable(block.item.event) && block.item.event}>{(event) => (
+                      <span class="resize" aria-hidden="true" onpointerdown={(e) => onResizeDown(e, event(), date)} onclick={(e) => e.stopPropagation()} />
+                    )}</Show>
                   </button>
                 )}</For>
               </div>
@@ -765,9 +812,17 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     return true;
   }
 
+  // Undo makes the event again, under a new id. A locked or extension event
+  // cannot be made again from this device, so it asks first instead.
   async function remove() {
-    if (!(await confirm(`Delete “${existing!.title}”?`, { action: "Delete", danger: true }))) return;
-    if (await attempt(() => props.store.deleteEvent(existing!.id))) props.onClose(true);
+    const event = existing!;
+    const remakeable = !event.locked && !event.extension_id;
+    if (!remakeable && !(await confirm(`Delete “${event.title}”?`, { action: "Delete", danger: true }))) return;
+    if (!(await attempt(() => props.store.deleteEvent(event.id)))) return;
+    props.onClose(true);
+    if (!remakeable) return;
+    const { title, starts_at, ends_at, timezone, all_day, location, meeting_url, description, record_refs, tags, recurrence } = event;
+    undoNote(`Deleted ${title || "event"}`, () => props.store.createEvent({ title, starts_at, ends_at, timezone, all_day, location, meeting_url, description, record_refs, tags, recurrence }));
   }
 
   // The same title and time, as a scheduled task instead.

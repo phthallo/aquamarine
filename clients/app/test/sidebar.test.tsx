@@ -13,22 +13,24 @@ const items: NavItem[] = [
   { route: "focus", label: "Focus", icon, optional: true }
 ];
 
-function mount(saved: Record<string, string> = {}) {
-  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", ...saved }), { fetch: fakeServer().fetch });
+async function mount(sidebar: object = {}) {
+  const server = fakeServer({ preferences: { sidebar } });
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+  await store.refresh();
   const root = document.createElement("div");
   document.body.append(root);
   const dispose = render(() => <SidebarNav store={store} items={items} route="today" go={() => {}} openTab={() => {}} />, root);
   const links = () => [...root.querySelectorAll("nav a")].map((a) => a.textContent);
-  return { store, root, links, dispose };
+  return { server, store, root, links, dispose };
 }
 
 describe("sidebar links", () => {
-  it("leaves optional links out until they are shown, and keeps that choice on the device", async () => {
-    const first = mount();
+  it("leaves optional links out until they are shown, and saves that choice as a preference", async () => {
+    const first = await mount();
     expect(first.links()).toEqual(["Today", "Tasks"]);
     first.dispose();
 
-    const second = mount({ sidebar_shown: JSON.stringify(["inbox"]), sidebar_hidden: JSON.stringify(["tasks"]) });
+    const second = await mount({ shown: ["inbox"], hidden: ["tasks"] });
     expect(second.links()).toEqual(["Today", "Inbox"]);
 
     const inbox = [...second.root.querySelectorAll("nav a")].find((a) => a.textContent === "Inbox")!;
@@ -39,8 +41,6 @@ describe("sidebar links", () => {
     hide.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     hide.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(second.links()).toEqual(["Today"]));
-    expect(second.store.read("sidebar_shown")).toBeNull();
-    expect(second.store.read("sidebar_hidden")).toBe(JSON.stringify(["tasks"]));
 
     second.root.querySelector("nav a")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
     const item = (label: string) => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent === label);
@@ -52,7 +52,8 @@ describe("sidebar links", () => {
     item("Focus")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     item("Focus")?.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(second.links()).toEqual(["Today", "Focus"]));
-    expect(second.store.read("sidebar_shown")).toBe(JSON.stringify(["focus"]));
+    await second.store.flush();
+    expect(second.server.me.account.preferences.sidebar).toEqual({ shown: ["focus"], hidden: ["tasks"] });
     second.dispose();
   });
 });

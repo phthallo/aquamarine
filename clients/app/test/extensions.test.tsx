@@ -1628,7 +1628,8 @@ describe("extension tabs", () => {
     expect(gone).toEqual({ path: "", toast: { text: "Deleted book", undo: { action: "crud:books:restore", value: "1", label: "Undo" } } });
     expect(server.state.records.some((r: any) => r.id === id)).toBe(false);
     const back = await act(gone.toast!.undo!.action, { value: gone.toast!.undo!.value }, "");
-    expect(book(back.path)).toEqual({ name: "Piranesi", read: true, shelf: "home", tags: ["fantasy"] });
+    expect(back.path).toBe(id);
+    expect(book(id)).toEqual({ name: "Piranesi", read: true, shelf: "home", tags: ["fantasy"] });
   });
 
   it("fills in the pickers, sortable lists, charts and shortcuts the cleaned HTML marks", async () => {

@@ -301,7 +301,30 @@ export class Store extends EventTarget {
     return this._api;
   }
 
-  changed() { this.dispatchEvent(new Event("change")); }
+  changed() {
+    this.armAutoExtend();
+    this.dispatchEvent(new Event("change"));
+  }
+
+  // A running session with auto-extend gets 15 more minutes each time its
+  // planned time runs out, up to 240, whichever screen is open.
+  private _extendTimer: ReturnType<typeof setTimeout> | null = null;
+  private _extendAt = 0;
+  private armAutoExtend() {
+    const s = this.runningFocus;
+    const at = s?.auto_extend && s.planned_minutes < 240 ? Date.parse(s.started_at) + s.planned_minutes * 60000 : 0;
+    if (at === this._extendAt) return;
+    if (this._extendTimer) clearTimeout(this._extendTimer);
+    this._extendTimer = null;
+    this._extendAt = at;
+    if (!at) return;
+    this._extendTimer = setTimeout(() => {
+      this._extendTimer = null;
+      this._extendAt = 0;
+      const now = this.runningFocus;
+      if (now?.id === s!.id && now.auto_extend && now.planned_minutes < 240) void this.stretchFocus(now.id, 15);
+    }, Math.max(0, at - Date.now()));
+  }
   subscribe(fn: () => void) {
     this.addEventListener("change", fn);
     return () => this.removeEventListener("change", fn);
@@ -417,7 +440,7 @@ export class Store extends EventTarget {
   // methods it offers. Throws ApiError when it is not reachable.
   async setServer(url: string) {
     const clean = url.trim().replace(/\/+$/, "");
-    if (!secureAddress(clean)) throw new ApiError(0, "Use the server's https:// address; plain http works only for localhost.");
+    if (!secureAddress(clean)) throw new ApiError(0, "Use the server's https:// address; plain http works only on this computer or the local network.");
     const info = await new Api({ server: clean, fetch: this.fetchFn }).serverInfo();
     if (info?.name !== "Aquamarine") throw new ApiError(0, "That address is not an Aquamarine server.");
     const methods = info.sign_in || {};
@@ -624,6 +647,9 @@ export class Store extends EventTarget {
   stop() {
     if (this._timer) clearInterval(this._timer);
     this._timer = null;
+    if (this._extendTimer) clearTimeout(this._extendTimer);
+    this._extendTimer = null;
+    this._extendAt = 0;
     globalThis.removeEventListener?.("online", this._onOnline);
     globalThis.removeEventListener?.("offline", this._onOffline);
   }
@@ -1655,6 +1681,14 @@ export class Store extends EventTarget {
     return page;
   }
 
+  // Erases an archived page on the server. Not queued: it cannot be undone.
+  async deletePage(id: string) {
+    await this.api.delete(`/pages/${id}`);
+    this.pages.delete(id);
+    this.snapshot();
+    this.changed();
+  }
+
   async favoritePage(id: string) {
     const page = this.patchPage(id, { favorite: !this.pages.get(id)?.favorite });
     this.enqueue({ kind: "page.favorite", id });
@@ -2093,10 +2127,10 @@ export class Store extends EventTarget {
     const hit = (...fields: (string | null | undefined)[]) => open || (q !== "" && fields.some((f) => f?.toLowerCase().includes(q)));
     return {
       query: query.trim(),
-      pages: this.pageList.filter((p) => hit(p.title, p.body) && passes(filters, "pages", p)),
+      pages: [...this.pageList, ...this.archivedPages.filter(isNote)].filter((p) => hit(p.title, p.body) && passes(filters, "pages", p)),
       tasks: [...this.tasks.values()].filter((t) => hit(t.title, t.notes) && passes(filters, "tasks", t)),
-      projects: this.projectList.filter((p) => hit(p.name) && passes(filters, "projects", p)),
-      routines: this.routineList.filter((r) => hit(r.name) && passes(filters, "routines", r))
+      projects: [...this.projectList, ...this.archivedProjects].filter((p) => hit(p.name) && passes(filters, "projects", p)),
+      routines: [...this.routineList, ...this.archivedRoutines].filter((r) => hit(r.name) && passes(filters, "routines", r))
     };
   }
 

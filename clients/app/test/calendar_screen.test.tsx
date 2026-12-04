@@ -56,6 +56,57 @@ describe("calendar screen", () => {
     expect(new Date(starts_at).getDate()).toBe(4);
     expect(new Date(ends_at).getTime() - new Date(starts_at).getTime()).toBe(3600000);
   });
+
+  it("changes an event's end by dragging its bottom edge, to no less than 15 minutes, and offers no edge on a connected event", async () => {
+    const server = fakeServer({
+      events: [
+        { id: "e1", title: "Standup", starts_at: at(3, 10), ends_at: at(3, 11), all_day: false, source: "aquamarine" },
+        { id: "e2", title: "Dentist", starts_at: at(3, 13), ends_at: at(3, 14), all_day: false, source: "google" }
+      ]
+    });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    screen = calendarScreen(store, {} as Nav);
+    document.body.append(screen.el);
+    await wait();
+
+    const edge = (id: string) => screen!.el.querySelector<HTMLElement>(`.block[data-ref="event:${id}"] .resize`);
+    expect(edge("e2")).toBeNull();
+    // jsdom has no layout: the column's top is at 0, so a pointer at 0 is
+    // above the event's start and the end stops 15 minutes after it.
+    edge("e1")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, clientY: 500, button: 0 }));
+    window.dispatchEvent(new MouseEvent("pointermove", { clientY: 0 }));
+    window.dispatchEvent(new MouseEvent("pointerup", { clientY: 0 }));
+    // The browser's click after a release over the event.
+    screen.el.querySelector(`.block[data-ref="event:e1"]`)!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await wait();
+
+    const patches = server.state.requests.filter((r: { method: string; path: string }) => r.method === "PATCH" && r.path === "/calendar_events/e1");
+    expect(patches.map((r: { body: unknown }) => r.body)).toEqual([{ ends_at: new Date(Date.parse(at(3, 10)) + 15 * 60000).toISOString() }]);
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+  });
+});
+
+describe("event sheet delete", () => {
+  it("deletes an event without asking and makes it again on Undo", async () => {
+    const event = { id: "e1", title: "Standup", starts_at: at(3, 10), ends_at: at(3, 11), all_day: false, source: "aquamarine", location: "Room 2", tags: ["work"] };
+    const server = fakeServer({ events: [event] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const closed = eventEditor(store, { event });
+    await vi.waitFor(() => expect(document.querySelector(".event-editor form")).not.toBeNull());
+    [...document.querySelectorAll<HTMLButtonElement>(".event-editor button")].find((b) => b.textContent?.includes("Delete"))!.click();
+    expect(await closed).toBe(true);
+    expect(document.querySelector(".confirm")).toBeNull();
+    await store.flush();
+    expect(server.state.requests.some((r: { method: string; path: string }) => r.method === "DELETE" && r.path === "/calendar_events/e1")).toBe(true);
+
+    document.querySelector<HTMLButtonElement>("#note button")!.click();
+    await vi.waitFor(() => expect(server.state.requests.some((r: { method: string; path: string }) => r.method === "POST" && r.path === "/calendar_events")).toBe(true));
+    const made = server.state.requests.find((r: { method: string; path: string }) => r.method === "POST" && r.path === "/calendar_events")!.body as Record<string, unknown>;
+    expect(made).toMatchObject({ title: "Standup", starts_at: event.starts_at, ends_at: event.ends_at, location: "Room 2", tags: ["work"] });
+    store.stop();
+  });
 });
 
 describe("event sheet title", () => {

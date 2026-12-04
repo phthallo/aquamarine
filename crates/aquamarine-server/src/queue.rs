@@ -468,7 +468,11 @@ struct Recurring {
 fn recurring(environment: &str) -> Vec<Recurring> {
     let all = [
         ("sync_connections", jobs::SYNC_ALL, Every::Minutes(5)),
-        ("daily_reports", jobs::DAILY_REPORT, Every::HourAt(5)),
+        (
+            "daily_reports",
+            jobs::DAILY_REPORT,
+            Every::Minutes(crate::reports::DAILY_EVERY_MINUTES),
+        ),
         ("weekly_reports", jobs::WEEKLY_REPORT, Every::HourAt(10)),
         ("cleanup", jobs::SESSION_CLEANUP, Every::DayAt(3)),
     ];

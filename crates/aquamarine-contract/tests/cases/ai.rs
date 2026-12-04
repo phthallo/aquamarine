@@ -1297,8 +1297,8 @@ fn orphan_action_refused(env: &Env) -> Outcome {
         .map_err(|_| "a refused decision changed the action".to_string())
 }
 
-/// Ask needs the workspace's key and model, a question, and some notes.
-/// Answering calls Anthropic, so no case reaches it.
+/// Ask needs the workspace's key and model, a question, and a note that
+/// matches it. Answering calls Anthropic, so no case reaches it.
 fn ask_refusals(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     ws.post("/ask", json!({ "question": "What did I plant?" }))?
@@ -1311,9 +1311,14 @@ fn ask_refusals(env: &Env) -> Outcome {
     let blank = ws.post("/ask", json!({ "question": " " }))?;
     blank.refused(422, "Ask something first.")?;
     blank.same("/sources", json!([]))?;
-    let empty = ws.post("/ask", json!({ "question": "What did I plant?" }))?;
-    empty.refused(422, "No pages yet. Write some notes, then ask again.")?;
-    empty.same("/sources", json!([]))
+    ws.post(
+        "/pages",
+        json!({ "title": "Reading list", "body": "Dune, then Hyperion." }),
+    )?
+    .ok()?;
+    let unmatched = ws.post("/ask", json!({ "question": "What did I plant?" }))?;
+    unmatched.refused(422, "Nothing in your notes matched.")?;
+    unmatched.same("/sources", json!([]))
 }
 
 /// A local stand-in for a chat completions endpoint that gives `answers`

@@ -70,6 +70,7 @@ The fields, in order:
 | Subtasks | List and "Add a subtask" field | [Subtasks](subtasks.md). |
 
 - A field changed by hand is remembered as set by hand. Later parsing never overwrites it.
+- Deleting a fragment from the title (for example "tomorrow") puts the field it filled back to what it held before the parse, unless that field was set by hand.
 - Enter in a single-line field saves the task, except in the subtask field, where it adds the subtask. Enter in "Notes" starts a new line. Ctrl+Enter or Cmd+Enter saves from anywhere, including "Notes".
 - Choosing "New" in the page picker only remembers that a page is wanted. The page is made when the task is saved ([references and mentions](../notes/references-and-mentions.md)).
 - Opening the linked page or a linked record from the dialog saves the task first, then opens it.

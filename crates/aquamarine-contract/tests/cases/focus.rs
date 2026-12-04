@@ -325,7 +325,13 @@ fn notifications_per_member(env: &Env) -> Outcome {
         token,
     };
     let shared = notify(&kim, "sync_error", "Todoist sync failed", None)?;
-    let only_lee = notify_member(&kim, Some(user), "task_due", "Call Sam is due", None)?;
+    let only_lee = notify_member(
+        &kim,
+        Some(user),
+        "routine_due",
+        "Evening review is due",
+        None,
+    )?;
     let unread = |ws: &Workspace| -> Result<usize, String> {
         let list = ws.get("/notifications")?;
         Ok(list
@@ -383,8 +389,13 @@ fn notifications_per_member(env: &Env) -> Outcome {
 
 fn notifications(env: &Env) -> Outcome {
     let ws = env.workspace()?;
-    notify(&ws, "task_due", "Plant tomatoes is due", None)?;
-    let report = notify(&ws, "daily_report", "Your day", Some("3 tasks done"))?;
+    notify(&ws, "routine_due", "Plant tomatoes is due", None)?;
+    let report = notify(
+        &ws,
+        "sync_error",
+        "Calendar sync failed",
+        Some("Sign in again"),
+    )?;
     let index = ws.get("/notifications")?;
     env.expect(&index, "notifications_index")?;
     if index.at("").as_array().map(Vec::len) != Some(2) {

@@ -119,16 +119,32 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     parseTimer = setTimeout(parseNow, 300);
   }
 
+  // What the last parse put in each field, and what the field held before.
+  // A fragment deleted from the title puts its field back.
+  const fromParse = new Map<string, string>();
+  const unparsed = new Map<string, string>();
   function applyParsed(p: Parsed) {
-    const set = (key: string, apply: () => void) => { if (!touched.has(key)) apply(); };
-    if (p.due_on) set("due_on", () => setDueOn(p.due_on!));
-    if (p.scheduled_at) set("scheduled_at", () => setScheduled(toLocalInput(p.scheduled_at)));
-    if (p.duration_minutes) set("duration_minutes", () => setDuration(String(p.duration_minutes)));
-    if (p.priority) set("priority", () => setPriority(String(p.priority)));
-    if (p.project_id) set("project_id", () => setProjectId(p.project_id!));
-    if (p.recurrence) set("recurrence", () => setRecurrence(p.recurrence!));
-    if (p.location) set("location", () => setLocation(p.location!));
-    if (p.tags.length) set("tags", () => setTags([...new Set([...(task.tags || []), ...p.tags])].join(", ")));
+    const fields: [string, () => string, (value: string) => void, string | null][] = [
+      ["due_on", dueOn, setDueOn, p.due_on || null],
+      ["scheduled_at", scheduled, setScheduled, p.scheduled_at ? toLocalInput(p.scheduled_at) : null],
+      ["duration_minutes", duration, setDuration, p.duration_minutes ? String(p.duration_minutes) : null],
+      ["priority", priority, setPriority, p.priority ? String(p.priority) : null],
+      ["project_id", projectId, setProjectId, p.project_id || null],
+      ["recurrence", recurrence, setRecurrence, p.recurrence || null],
+      ["location", location, setLocation, p.location || null],
+      ["tags", tags, setTags, p.tags.length ? [...new Set([...(task.tags || []), ...p.tags])].join(", ") : null]
+    ];
+    for (const [key, get, set, value] of fields) {
+      if (touched.has(key)) continue;
+      if (!unparsed.has(key)) unparsed.set(key, get());
+      if (value != null) {
+        set(value);
+        fromParse.set(key, value);
+      } else if (fromParse.has(key)) {
+        set(unparsed.get(key)!);
+        fromParse.delete(key);
+      }
+    }
   }
 
   const saveAs = () => {

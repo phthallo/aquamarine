@@ -1,5 +1,5 @@
 import { createSignal, createEffect, createMemo, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
-import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, Link, Minimize2, Pencil, Plus, Rows3, Star, Tag, Underline } from "lucide-solid";
+import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, Link, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
 import { isNote, type Store } from "../store";
@@ -27,6 +27,7 @@ import type { SuggestionVerdict } from "../types";
 import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
 import { openExternal } from "../platform";
 import { confirmArchive } from "./takedown";
+import { confirm } from "./confirm";
 import { PublishButton, confirmUnpublish, copyPublicLink } from "./publish";
 import { keyLabel, type Command } from "./palette";
 import { hostFor } from "../extensions/host";
@@ -76,12 +77,18 @@ export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" |
           <For each={store().archivedPages}>{(p) => (
             <RecordRow class="archived" icon={FileText} glyph={p.icon || undefined} title={p.title}>
               <Button size="sm" variant="ghost" onClick={() => attempt(() => props.store.restorePage(p.id))}>Restore</Button>
+              <Button size="sm" variant="ghost" onClick={() => deleteForever(props.store, p)}>Delete</Button>
             </RecordRow>
           )}</For>
         </section>
       </Show>
     </>
   );
+}
+
+async function deleteForever(store: Store, page: Page) {
+  if (!(await confirm(`Delete ${page.title || "Untitled"} for good?`, { action: "Delete", danger: true }))) return false;
+  return attempt(() => store.deletePage(page.id));
 }
 
 export function pagesScreen(store: Store, nav: Nav): Screen {
@@ -507,6 +514,7 @@ function PageEditor(props: PageViewProps) {
               <button type="button" aria-pressed={!!p().favorite} title={p().favorite ? "Remove from favorites" : "Add to favorites"} onClick={() => attempt(() => props.store.favoritePage(p().id))}><Star size={14} fill={p().favorite ? "currentColor" : "none"} /></button>
               <Show when={p().archived_at}>
                 <button type="button" aria-label="Restore" title="Restore" onClick={() => attempt(() => props.store.restorePage(p().id))}><ArchiveRestore size={14} /></button>
+                <button type="button" aria-label="Delete" title="Delete for good" onClick={async () => { if (await deleteForever(props.store, p())) props.nav.go("pages"); }}><Trash2 size={14} /></button>
               </Show>
               <Show when={!p().archived_at}><NoteMenu store={props.store} pageId={p().id} title={title()} body={body()} onGraph={() => openGraph(props.store, props.nav, p().id)} /></Show>
             </span>

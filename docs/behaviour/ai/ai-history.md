@@ -35,7 +35,7 @@ Opening and leaving changes nothing.
 
 ### While extended
 
-The confirmation is a dialog with "Delete" focused and Cancel; Escape and clicking outside mean Cancel ([actions and input](../foundations/actions-and-input.md)). Undo is not available in history, only in the live bar.
+The confirmation is a dialog with "Delete" focused and Cancel; Escape and clicking outside mean Cancel ([actions and input](../foundations/actions-and-input.md)). In an opened conversation, an applied change that can be undone has an "Undo" button. It works as in the live bar ([proposed actions](proposed-actions.md)); the line then shows "Undone" and the changed records arrive with the next sync.
 
 ### Finishing
 

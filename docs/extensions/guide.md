@@ -75,7 +75,7 @@ extension is already installed and to remove that copy to load this one.
 
 ## 4. Add a command
 
-Commands show in the palette (Ctrl+K) as "Reading list: <name>", and a
+Commands show in the palette (Alt+K, or ⌘K on macOS) as "Reading list: <name>", and a
 widget can run one from a button:
 
 ```js

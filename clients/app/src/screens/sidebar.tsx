@@ -3,6 +3,7 @@ import { Dynamic } from "solid-js/web";
 import { ArrowDown, ArrowUp, Eye, EyeOff, PanelTop, Puzzle, type LucideProps } from "lucide-solid";
 import type { Component } from "solid-js";
 import type { Store } from "../store";
+import { useStore } from "../solid";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { extensionSettingsRoute } from "../extensions/menu";
 import { attempt } from "../notify";
@@ -23,22 +24,25 @@ export interface NavItem {
   optional?: boolean;
 }
 
-const ORDER_KEY = "sidebar_order";
-const HIDDEN_KEY = "sidebar_hidden";
-const SHOWN_KEY = "sidebar_shown";
-const WIDTH_KEY = "sidebar_width";
 const WIDTH_DEFAULT = 220;
 // The header (workspace button and three tools) needs this much to stay whole.
 const WIDTH_MIN = 200;
 const WIDTH_MAX = 480;
 
-function readList(store: Store, key: string): string[] {
-  try {
-    const value = JSON.parse(store.read(key) || "[]");
-    return Array.isArray(value) ? value.filter((v) => typeof v === "string") : [];
-  } catch {
-    return [];
-  }
+// The member's `sidebar` preference, so the layout follows them to every device.
+interface Saved { order?: string[]; hidden?: string[]; shown?: string[]; width?: number }
+
+function saved(store: Store): Saved {
+  const value = store.preferences.sidebar;
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Saved : {};
+}
+
+function list(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v) => typeof v === "string") : [];
+}
+
+function save(store: Store, change: Saved) {
+  attempt(() => store.updatePreferences({ sidebar: { ...saved(store), ...change } }));
 }
 
 function Glyph(props: { of: string | Icon }) {
@@ -50,7 +54,6 @@ function Glyph(props: { of: string | Icon }) {
 }
 
 // The sidebar's links, in the order the person set, without the ones they hid.
-// Order and hidden items are kept on this device.
 export function SidebarNav(props: {
   store: Store;
   items: NavItem[];
@@ -58,8 +61,10 @@ export function SidebarNav(props: {
   go(path: string): void;
   openTab(path: string): void;
 }) {
-  const [order, setOrder] = createSignal(readList(props.store, ORDER_KEY));
-  const [hidden, setHidden] = createSignal(readList(props.store, HIDDEN_KEY));
+  const store = useStore(props.store);
+  const order = () => list(saved(store()).order);
+  const hidden = () => list(saved(store()).hidden);
+  const shown = () => list(saved(store()).shown);
 
   // Items not in the saved order (new ones, or from a new extension) go after
   // the ordered ones, in their default order.
@@ -70,7 +75,6 @@ export function SidebarNav(props: {
       .sort((a, b) => (rank.get(a.item.route) ?? order().length + a.i) - (rank.get(b.item.route) ?? order().length + b.i))
       .map(({ item }) => item);
   };
-  const [shown, setShown] = createSignal(readList(props.store, SHOWN_KEY));
   const isHidden = (item: NavItem) => (item.optional ? !shown().includes(item.route) : hidden().includes(item.route));
   const visible = () => sorted().filter((item) => !isHidden(item));
   const hiddenItems = () => sorted().filter(isHidden);
@@ -80,18 +84,10 @@ export function SidebarNav(props: {
   const builtinVisible = () => visible().filter((item) => !fromExtension(item));
   const extensionVisible = () => visible().filter(fromExtension);
 
-  function saveOrder(routes: string[]) {
-    setOrder(routes);
-    props.store.write(ORDER_KEY, JSON.stringify(routes));
-  }
-  function save(key: string, set: (routes: string[]) => void, routes: string[]) {
-    set(routes);
-    props.store.write(key, routes.length ? JSON.stringify(routes) : null);
-  }
   function setVisible(item: NavItem, on: boolean) {
-    const [key, set, list] = item.optional ? [SHOWN_KEY, setShown, shown()] as const : [HIDDEN_KEY, setHidden, hidden()] as const;
-    const rest = list.filter((r) => r !== item.route);
-    save(key, set, on === !!item.optional ? [...rest, item.route] : rest);
+    const key = item.optional ? "shown" : "hidden";
+    const rest = (item.optional ? shown() : hidden()).filter((r) => r !== item.route);
+    save(props.store, { [key]: on === !!item.optional ? [...rest, item.route] : rest });
   }
 
   // Moves `route` to just before `before` (or to the end), counting hidden
@@ -100,7 +96,7 @@ export function SidebarNav(props: {
     const routes = sorted().map((item) => item.route).filter((r) => r !== route);
     const at = before ? routes.indexOf(before) : routes.length;
     routes.splice(at < 0 ? routes.length : at, 0, route);
-    saveOrder(routes);
+    save(props.store, { order: routes });
   }
   function shift(item: NavItem, by: -1 | 1) {
     const list = visibleBeside(item).map((i) => i.route);
@@ -198,14 +194,20 @@ export function SidebarNav(props: {
   );
 }
 
-// The sidebar's width, kept on this device, as the `--sidebar` the app grid reads.
+// The sidebar's width, as the `--sidebar` the app grid reads. A drag is
+// saved once, on release.
 export function sidebarWidth(store: Store) {
-  const saved = Number(store.read(WIDTH_KEY));
-  const [width, setWidth] = createSignal(saved >= WIDTH_MIN && saved <= WIDTH_MAX ? saved : WIDTH_DEFAULT);
-  const set = (px: number, save: boolean) => {
+  const live = useStore(store);
+  const [dragged, setDragged] = createSignal<number | null>(null);
+  const width = () => {
+    const px = dragged() ?? Number(saved(live()).width);
+    return px >= WIDTH_MIN && px <= WIDTH_MAX ? px : WIDTH_DEFAULT;
+  };
+  const set = (px: number, done: boolean) => {
     const next = Math.round(Math.min(WIDTH_MAX, Math.max(WIDTH_MIN, px)));
-    setWidth(next);
-    if (save) store.write(WIDTH_KEY, next === WIDTH_DEFAULT ? null : next);
+    if (!done) return setDragged(next);
+    setDragged(null);
+    save(store, { width: next === WIDTH_DEFAULT ? undefined : next });
   };
   return { width, set };
 }

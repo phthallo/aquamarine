@@ -71,6 +71,23 @@ describe("task editor", () => {
     expect(await closed).toBeNull();
   });
 
+  it("puts a field back when its fragment is deleted from the title, unless it was set by hand", async () => {
+    const { server, dialog, closed } = await open({ patch: {} });
+    type(q(dialog, "#task-title"), "Call mum tomorrow !high @ the office");
+    await wait(350);
+    expect(q(dialog, "#task-date").value).toBe("2026-11-04");
+    type(q(dialog, "#task-location"), "home");
+    type(q(dialog, "#task-title"), "Call mum");
+    await wait(350);
+    expect(q(dialog, "#task-date").value).toBe("");
+    expect(q(dialog, "#task-priority").value).toBe("0");
+    expect(q(dialog, "#task-location").value).toBe("home");
+
+    submit(dialog);
+    await closed;
+    expect(request(server, "POST", "/tasks").body).toMatchObject({ title: "Call mum", priority: 0, due_on: null, location: "home" });
+  });
+
   it("makes the page picked with New only when the task saves", async () => {
     const first = await open({});
     const pages = () => first.store.pages.size;

@@ -39,7 +39,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
   };
   const set = (patch: SearchFilters) => setFilters((f) => ({ ...f, ...patch }));
   const drop = (key: FilterKey) => setFilters((f) => { const next = { ...f }; delete next[key]; return next; });
-  const active = () => (["kind", "tag", "updated", "status"] as FilterKey[]).filter((k) => filters()[k] != null);
+  const active = () => (["kind", "tag", "updated", "status", "archived"] as FilterKey[]).filter((k) => filters()[k] != null);
 
   // Enter pressed while the results for the typed text are still on their
   // way: it is acted on when they arrive.
@@ -164,6 +164,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
                 <DropdownMenuItem onSelect={() => set({ status: "done" })}>Done tasks</DropdownMenuItem>
               </DropdownMenuSubContent>
             </DropdownMenuSub>
+            <DropdownMenuItem onSelect={() => set({ archived: true })}>Archived</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

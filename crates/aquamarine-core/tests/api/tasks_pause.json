@@ -23,7 +23,7 @@
     "parent_id": null,
     "page_id": null,
     "source_anchor": null,
-    "created_by": null,
+    "created_by": null, "subtasks_done": 0, "subtasks_total": 0,
     "repeat_from_completion": false,
     "completed_at": null,
     "paused_at": "2026-11-12T00:00:00.000Z",

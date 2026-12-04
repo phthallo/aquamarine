@@ -21,7 +21,7 @@ import { pickRecord } from "./widgets";
 import { taskEditor } from "./task_editor";
 
 const EXTEND_STEPS = [5, 10, 15, 30, 60, 120];
-// What + and - on the keyboard, and auto-extend, add or take away.
+// What + and - on the keyboard add or take away.
 const STEP = 15;
 const MAX_MINUTES = 240;
 const keyOwners: object[] = [];
@@ -79,13 +79,6 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string }
       fill: Math.min(1, Math.max(0, (at - from) / (end - from)))
     };
   });
-
-  // Auto-extend adds time when the planned time runs out, until the cap.
-  createEffect(on(timing, (t) => {
-    const s = session();
-    if (!s || s.ended_at || !s.auto_extend || !t || t.left > 0 || s.planned_minutes >= MAX_MINUTES || busy()) return;
-    act(() => props.store.stretchFocus(s.id, STEP));
-  }));
 
   // Subtasks are not in the store's map; they load with the task.
   const [subtasks, setSubtasks] = createSignal<Task[]>([]);

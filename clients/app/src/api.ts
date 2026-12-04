@@ -9,15 +9,28 @@ import { filterParams, type SearchFilters } from "./search_filters";
 import type { SectionEdit } from "./extensions/sections";
 import { recordRequestFailure, type ServerVersion } from "./diagnostics";
 
-// Plain http only to this machine: anywhere else the token and note text
-// would cross the network unencrypted.
+// Plain http only to this machine or the local network: across the internet
+// the token and note text would travel unencrypted.
 export function secureAddress(address: string) {
   try {
     const url = new URL(address);
-    return url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname));
+    return url.protocol === "https:" || (url.protocol === "http:" && localHost(url.hostname));
   } catch {
     return false;
   }
+}
+
+// Loopback, private IPv4 ranges, IPv6 unique-local and link-local, and
+// `.local` (mDNS) names.
+function localHost(host: string) {
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return true;
+  const v4 = host.match(/^(\d+)\.(\d+)\.\d+\.\d+$/);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+  }
+  const v6 = host.startsWith("[") ? host.slice(1, -1).toLowerCase() : null;
+  return v6 != null && (v6 === "::1" || /^f[cd][0-9a-f]{0,2}:/.test(v6) || /^fe[89ab][0-9a-f]?:/.test(v6));
 }
 
 export class ApiError extends Error {

@@ -1,5 +1,5 @@
 import { createSignal, createEffect, createMemo, on, onCleanup, For, Show } from "solid-js";
-import { Sun, ListChecks, CalendarDays, Repeat, FileText, Search, Bell, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, Check, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle } from "lucide-solid";
+import { Sun, ListChecks, CalendarDays, Repeat, FileText, Search, Bell, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, Check, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle, Star } from "lucide-solid";
 import { hostFor } from "../extensions/host";
 import { viewRoute, VIEW_ICONS } from "../extensions/view";
 import { useStore } from "../solid";
@@ -296,10 +296,6 @@ export function Shell(props: { store: Store }) {
     if (isPaletteKey(e)) {
       e.preventDefault();
       setPaletteOpen(true);
-    } else if (mod && !e.altKey && (e.key === "k" || (desktopKeys() && e.key === "p") || (e.shiftKey && e.key.toLowerCase() === "f"))) {
-      // The palette's earlier shortcuts, kept.
-      e.preventDefault();
-      setPaletteOpen(true);
     } else if (e.key === "?" && !mod && !e.altKey && screenKey(e)) {
       e.preventDefault();
       setKeysOpen(true);
@@ -404,6 +400,7 @@ export function Shell(props: { store: Store }) {
 
   const head = () => route().split("/")[0];
   const activePage = () => (head() === "page" ? route().split("/")[1] : null);
+  const favorites = () => store().pageList.filter((p) => p.favorite).sort((a, b) => (a.title || "").localeCompare(b.title || ""));
   let tree: { create(kind: "folder" | "section"): void } | undefined;
   const sidebar = sidebarWidth(s);
   const openLink = (path: string) => {
@@ -547,6 +544,15 @@ export function Shell(props: { store: Store }) {
           <IconButton label="New note" onClick={() => nav.newPage()}><Plus size={14} /></IconButton>
         </div>
         <div class="tree">
+          <Show when={favorites().length}>
+            <div class="favorites" role="group" aria-label="Favorite notes">
+              <For each={favorites()}>{(p) => (
+                <a class="tree-row" href={`#/page/${p.id}`} aria-current={activePage() === p.id ? "page" : undefined}>
+                  <span class="glyph">{p.icon || <Star size={13} />}</span><span class="title">{p.title || "Untitled"}</span>
+                </a>
+              )}</For>
+            </div>
+          </Show>
           <PageTree store={s} nav={nav} active={activePage()} register={(h) => (tree = h)} />
         </div>
       </aside>

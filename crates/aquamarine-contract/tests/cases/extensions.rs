@@ -160,7 +160,14 @@ fn records_destroy(env: &Env) -> Outcome {
     let path = format!("/extensions/people/records/people/{id}");
     let resp = ws.delete(&path)?;
     env.expect(&resp, "extension_records_destroy")?;
-    ws.get(&path)?.status(404)
+    ws.get(&path)?.status(404)?;
+    // Undo brings it back under the same id, once.
+    let back = json!({ "id": id, "data": { "name": "Gone" } });
+    ws.post("/extensions/people/records/people", back.clone())?
+        .same("/id", json!(id))?;
+    ws.get(&path)?.same("/data/name", json!("Gone"))?;
+    ws.post("/extensions/people/records/people", back)?
+        .refused(409, "a record with that id already exists")
 }
 
 const PEOPLE: &str = "/extensions/people/records/people";

@@ -1,6 +1,6 @@
 //! Rails' `Day` and `WeeklyReport` figures that `GET /report` and the
-//! report emails share, and the hourly `DailyReportJob` and
-//! `WeeklyReportJob` that send those emails.
+//! report emails share, and the `DailyReportJob` and `WeeklyReportJob` that
+//! send those emails.
 use std::collections::HashMap;
 
 use chrono::{Datelike, Days, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike};
@@ -299,39 +299,62 @@ pub(crate) async fn onboarded(pool: &PgPool) -> Result<Vec<(Account, Ws)>, sqlx:
     .collect()
 }
 
-pub(crate) async fn member_ids(pool: &PgPool, account_id: Uuid) -> Result<Vec<Uuid>, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT user_id FROM memberships WHERE account_id = $1 ORDER BY created_at, id",
+/// The members of `account_id` who have the report email `key` switched on
+/// in their own preferences.
+async fn recipients(pool: &PgPool, account_id: Uuid, key: &str) -> Result<Vec<Uuid>, sqlx::Error> {
+    let rows = sqlx::query(
+        "SELECT user_id, preferences FROM memberships WHERE account_id = $1 \
+         ORDER BY created_at, id",
     )
     .bind(account_id)
     .fetch_all(pool)
-    .await
+    .await?;
+    let mut users = Vec::new();
+    for row in rows {
+        let prefs: Value = row.try_get("preferences")?;
+        if preferences::boolean(&preferences::get(&prefs, key)) {
+            users.push(row.try_get("user_id")?);
+        }
+    }
+    Ok(users)
 }
 
 fn local_now(ws: &Ws) -> NaiveDateTime {
     ws.zone.from_utc_datetime(&time::now()).naive_local()
 }
 
-/// `DailyReportJob`: once the workday has ended in a workspace's zone, its
-/// members get the day's report when it is switched on, and Slack gets the
-/// next day's plan.
+/// How often `DailyReportJob` runs (`queue::recurring`).
+pub(crate) const DAILY_EVERY_MINUTES: u32 = 15;
+
+/// The day whose workday ended at `work_end` ("HH:MM"), when `now` is the
+/// first run at or after that time; an end shortly before midnight is
+/// caught by the run after it.
+fn workday_just_ended(now: NaiveDateTime, work_end: &str) -> Option<NaiveDate> {
+    let end = NaiveTime::parse_from_str(work_end, "%H:%M").ok()?;
+    let now = now.with_second(0)?.with_nanosecond(0)?;
+    let ended = now.date().and_time(end);
+    [ended, ended - Days::new(1)].into_iter().find_map(|at| {
+        let after = now - at;
+        (after >= chrono::TimeDelta::zero()
+            && after < chrono::TimeDelta::minutes(DAILY_EVERY_MINUTES.into()))
+        .then(|| at.date())
+    })
+}
+
+/// `DailyReportJob`: once the workday has ended in a workspace's zone, the
+/// members who asked for it get the day's summary, and Slack gets the next
+/// day's plan.
 pub(crate) async fn daily(pool: &PgPool) -> Result<(), Failure> {
     for (account, ws) in onboarded(pool).await? {
         let now = local_now(&ws);
-        let work_end = preferences::integer(&preferences::get(&account.preferences, "work_end"));
-        if i64::from(now.hour()) != work_end {
+        let work_end = preferences::text(&preferences::get(&account.preferences, "work_end"));
+        let Some(date) = workday_just_ended(now, &work_end) else {
             continue;
-        }
-        let date = now.date();
-        if preferences::boolean(&preferences::get(
-            &account.preferences,
-            "daily_report_email",
-        )) {
-            for user in member_ids(pool, account.id).await? {
-                let args =
-                    json!({ "user_id": user, "account_id": account.id, "date": date.to_string() });
-                queue::enqueue_now(pool, Job::new(jobs::DAILY_REPORT_MAIL, args)).await?;
-            }
+        };
+        for user in recipients(pool, account.id, "daily_report_email").await? {
+            let args =
+                json!({ "user_id": user, "account_id": account.id, "date": date.to_string() });
+            queue::enqueue_now(pool, Job::new(jobs::DAILY_REPORT_MAIL, args)).await?;
         }
         if let Some(tomorrow) = date.succ_opt() {
             // Rails rescues nothing here, so one workspace's Slack error
@@ -347,18 +370,12 @@ pub(crate) async fn daily(pool: &PgPool) -> Result<(), Failure> {
 /// `WeeklyReportJob`: Sunday at 18:00 in the workspace's zone.
 pub(crate) async fn weekly(pool: &PgPool) -> Result<(), Failure> {
     for (account, ws) in onboarded(pool).await? {
-        if !preferences::boolean(&preferences::get(
-            &account.preferences,
-            "weekly_report_email",
-        )) {
-            continue;
-        }
         let now = local_now(&ws);
         if !(now.weekday() == chrono::Weekday::Sun && now.hour() == 18) {
             continue;
         }
         let date = ending_week_day(&account.preferences, now.date());
-        for user in member_ids(pool, account.id).await? {
+        for user in recipients(pool, account.id, "weekly_report_email").await? {
             let args =
                 json!({ "user_id": user, "account_id": account.id, "date": date.to_string() });
             queue::enqueue_now(pool, Job::new(jobs::WEEKLY_REPORT_MAIL, args)).await?;
@@ -388,6 +405,30 @@ mod tests {
         for (week_start, expected) in [("sunday", saturday), ("monday", sunday)] {
             let prefs = json!({ "week_start": week_start });
             assert_eq!(ending_week_day(&prefs, sunday), expected, "{week_start}");
+        }
+    }
+
+    #[test]
+    fn the_daily_summary_goes_at_the_first_run_after_the_workday_ends() {
+        let day = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+        let at =
+            |d: NaiveDate, hm: &str| d.and_time(NaiveTime::parse_from_str(hm, "%H:%M").unwrap());
+        let next = day.succ_opt().unwrap();
+        for (work_end, now, expected) in [
+            ("17:30", at(day, "17:30"), Some(day)),
+            ("17:30", at(day, "17:15"), None),
+            ("17:30", at(day, "17:45"), None),
+            ("17:20", at(day, "17:30"), Some(day)),
+            ("17:00", at(day, "18:00"), None),
+            ("23:50", at(next, "00:00"), Some(day)),
+            ("23:50", at(day, "23:45"), None),
+            ("late", at(day, "17:00"), None),
+        ] {
+            assert_eq!(
+                workday_just_ended(now, work_end),
+                expected,
+                "{work_end} at {now}"
+            );
         }
     }
 }

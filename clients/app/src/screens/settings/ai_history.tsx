@@ -1,6 +1,6 @@
 import { createSignal, For, Show } from "solid-js";
 import type { Store } from "../../store";
-import type { AiConversation, AiRun } from "../../types";
+import type { AiAction, AiConversation, AiRun } from "../../types";
 import { Button } from "~/ui/button";
 import { attempt } from "../../notify";
 import { fmtDate, fmtTime } from "../../format";
@@ -25,6 +25,15 @@ export function AiHistory(props: { store: Store }) {
     if (!(await confirm("Delete this conversation?", { body: "Changes you accepted stay.", action: "Delete", danger: true }))) return;
     if (await attempt(() => api().deleteAiConversation(c.id))) setList(list().filter((x) => x.id !== c.id));
   }
+  // The server answers the action as it now stands; the records it changed
+  // arrive with the next sync.
+  async function undo(action: AiAction) {
+    const done = await attempt(async () => {
+      const now = await api().undoAiAction(action.id);
+      setRuns(runs().map((r) => ({ ...r, actions: r.actions.map((a) => (a.id === now.id ? now : a)) })));
+    });
+    if (done) void props.store.sync();
+  }
   const when = (at: string) => `${fmtDate(new Date(at))} ${fmtTime(at, props.store.timeFormat)}`;
 
   return (
@@ -41,7 +50,7 @@ export function AiHistory(props: { store: Store }) {
               </div>
             </Row>
             <Show when={open() === c.id}>
-              <div class="ai-history-thread"><For each={runs()}>{(run) => <AiRunView run={run} />}</For></div>
+              <div class="ai-history-thread"><For each={runs()}>{(run) => <AiRunView run={run} onUndo={undo} />}</For></div>
             </Show>
           </>
         )}</For>

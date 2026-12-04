@@ -204,10 +204,24 @@ fn complete_reopen(env: &Env) -> Outcome {
         "/tasks",
         json!({ "title": "Mow the lawn", "recurrence": "weekly", "due_on": yesterday, "tags": ["garden"] }),
     )?;
+    let edges = ws.create(
+        "/tasks",
+        json!({ "title": "Trim the edges", "parent_id": id }),
+    )?;
+    ws.create(
+        "/tasks",
+        json!({ "title": "Empty the box", "parent_id": id }),
+    )?;
+    ws.post(&format!("/tasks/{edges}/complete"), json!({}))?
+        .ok()?;
+    let parent = ws.get(&format!("/tasks/{id}"))?;
+    parent.same("/subtasks_done", json!(1))?;
+    parent.same("/subtasks_total", json!(2))?;
     let done = ws.post(&format!("/tasks/{id}/complete"), json!({}))?;
     env.expect(&done, "tasks_complete")?;
     done.same("/status", json!("done"))?;
-    // A recurring task leaves its next occurrence, a week on.
+    // A recurring task leaves its next occurrence, a week on, with its
+    // subtasks open again.
     let next = ws.get("/tasks?status=inbox")?;
     next.same("/0/title", json!("Mow the lawn"))?;
     next.same(
@@ -216,6 +230,14 @@ fn complete_reopen(env: &Env) -> Outcome {
     )?;
     next.same("/0/recurrence", json!("weekly"))?;
     next.same("/0/tags", json!(["garden"]))?;
+    next.same("/0/subtasks_done", json!(0))?;
+    next.same("/0/subtasks_total", json!(2))?;
+    let copies = ws.get(&format!(
+        "/tasks/{}",
+        next.at("/0/id").as_str().unwrap_or_default()
+    ))?;
+    copies.same("/subtasks/0/title", json!("Trim the edges"))?;
+    copies.same("/subtasks/0/status", json!("inbox"))?;
     let reopened = ws.post(&format!("/tasks/{id}/reopen"), json!({}))?;
     env.expect(&reopened, "tasks_reopen")?;
     if reopened.at("/status") == &json!("done") {

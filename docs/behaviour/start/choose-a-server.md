@@ -29,7 +29,7 @@ The screen opens when this device has no server address saved, which is also the
 
 ### Ending at once
 
-Pressing "Continue" with text that does not parse as an address with an `http://` or `https://` scheme and a host name (including the untouched "https://") sends nothing and shows "Enter the address of your Aquamarine server, starting with https://" under the field. The field keeps its text.
+Pressing "Continue" with text that does not parse as an `https://` address with a host name (including the untouched "https://"), or an `http://` address outside this computer and the local network, sends nothing and shows "Enter the address of your Aquamarine server, starting with https://" under the field. The field keeps its text.
 
 ### Becoming extended
 
@@ -57,7 +57,7 @@ The saved address survives closing the app and [signing out](sign-out.md). A dif
 | Desktop app | Screen shown when no address is saved. | No effect. |
 | Web app | Screen never shown; the server's address is pre-filled by the page that starts the app. | Cannot happen. |
 | Address typed with a trailing slash | Slashes removed before saving. | No effect. |
-| Address starting with `http://` | Accepted (the message says https, the check allows http). | No effect. |
+| Address starting with `http://` | Accepted only for this computer (`localhost`, `127.x`, `::1`) and the local network (`10.x`, `172.16.x` to `172.31.x`, `192.168.x`, `169.254.x`, IPv6 `fc00::/7` and `fe80::/10`, `.local` names). Any other host shows the https message. | No effect. |
 | Server with GitHub configured | Saved: GitHub offered, emailed code not offered. | No effect. |
 | Server without GitHub but with mail | Saved: emailed code offered. | No effect. |
 | Server with neither | Saved: nothing offered; sign-in shows the email step, and sending a code fails with "Emailed codes are not set up on this server." | No effect. |
@@ -118,7 +118,6 @@ After any of these the user is left on this screen with the address they typed, 
 
 ## Open questions and verification
 
-- **Looks like a bug: the message says https but http is accepted.** `clients/app/src/screens/gate.tsx` (Setup, save) accepts `http://`. Not confirmed whether that is intended for local development.
 - **Looks like a bug:** Enter in the field is not disabled during a check (`clients/app/src/screens/gate.tsx`, Setup), so a second check can run alongside the first.
 - Kept tests: `clients/app/test/store.test.js` "records the server and its sign-in methods"; "rejects a server that is not Aquamarine". `clients/app/test/app.test.tsx` "walks from the server address through an email code to the workspace". Server: `test/integration/api_test.rb` "the server tells clients which sign-in methods it offers"; `test/controllers/app_controller_test.rb` "serves the client build signed in with a device token for the workspace" (the web app skips this screen).
 

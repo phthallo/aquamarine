@@ -8,6 +8,7 @@ export interface SearchFilters {
   tag?: { name: string; not: boolean };
   updated?: "day" | "week" | "month";
   status?: "open" | "done";
+  archived?: true;
 }
 
 export type FilterKey = keyof SearchFilters;
@@ -19,7 +20,7 @@ export const FAMILIES = Object.keys(FAMILY_WORDS) as Family[];
 export const UPDATED = Object.keys(UPDATED_WORDS) as NonNullable<SearchFilters["updated"]>[];
 
 export function anyFilter(f: SearchFilters) {
-  return !!(f.kind || f.tag || f.updated || f.status);
+  return !!(f.kind || f.tag || f.updated || f.status || f.archived);
 }
 
 export function filterWords(f: SearchFilters, key: FilterKey): string {
@@ -28,6 +29,7 @@ export function filterWords(f: SearchFilters, key: FilterKey): string {
     case "tag": return `${f.tag!.not ? "Not tagged" : "Tagged"} #${f.tag!.name}`;
     case "updated": return UPDATED_WORDS[f.updated!];
     case "status": return f.status === "done" ? "Done tasks" : "Open tasks";
+    case "archived": return "Archived";
   }
 }
 
@@ -47,6 +49,7 @@ export function filterParams(f: SearchFilters): Record<string, string> {
   if (f.tag) out[f.tag.not ? "not_tag" : "tag"] = f.tag.name;
   if (f.updated) out.updated = f.updated;
   if (f.status) out.status = f.status;
+  if (f.archived) out.archived = "1";
   return out;
 }
 
@@ -54,9 +57,10 @@ const DAYS = { day: 1, week: 7, month: 30 };
 
 // Whether a record on this device passes the filters, as the server decides
 // it: projects and routines have no tags or status, so those filters leave
-// them out.
-export function passes(f: SearchFilters, family: Family, record: { tags?: string[]; status?: string; updated_at?: string | null }, now = Date.now()) {
+// them out, and tasks are never archived.
+export function passes(f: SearchFilters, family: Family, record: { tags?: string[]; status?: string; updated_at?: string | null; archived_at?: string | null }, now = Date.now()) {
   if (f.kind && f.kind !== family) return false;
+  if (!!f.archived !== !!record.archived_at) return false;
   const tagged = family === "pages" || family === "tasks";
   if (f.tag) {
     if (!tagged) return false;

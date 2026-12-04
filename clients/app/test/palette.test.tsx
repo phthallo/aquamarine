@@ -53,6 +53,7 @@ afterEach(() => {
 describe("command palette", () => {
   it.each([
     ["Linux", "Linux x86_64", { altKey: true }, { metaKey: true, altKey: true }],
+    ["Linux, not the old Ctrl+K", "Linux x86_64", { altKey: true }, { ctrlKey: true }],
     ["a Mac", "MacIntel", { metaKey: true }, { altKey: true }]
   ])("opens on its shortcut on %s and not on the other chord", async (_name, platform, opens, ignored) => {
     setPlatform(platform);

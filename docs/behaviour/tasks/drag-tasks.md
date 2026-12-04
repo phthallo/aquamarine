@@ -7,7 +7,7 @@ A task can be dragged and dropped to change one thing about it: its day, project
 - **Cards in the task views** ([task views](task-views.md)) use the browser's own drag. A card is dragged by pressing on it and moving.
 - **Task rows and calendar blocks** (in Today, search results, tag screens, task widgets and the calendar) use the app's pointer drag, which starts after 5 px of movement ([actions and input](../foundations/actions-and-input.md#becoming-extended)).
 
-Both kinds can be dropped on the same places outside the task views: the sidebar's Today entry and, when shown, its Inbox link, the project row's "Inbox" and project chips, a calendar day column, and the edge of a pane. Tasks cannot be reordered by drag: no list or column has a place to drop a task between two others.
+Both kinds can be dropped on the same places outside the task views: the sidebar's Today entry and, when shown, its Inbox link, the project row's "Inbox" and project chips, a calendar day column, and the edge of a pane. Cards reorder by drag in Kanban columns and in List groups (also when the List is filtered to a project): a card dropped between two others goes there, and the new order is queued as one "reorder tasks" write. A List group takes only its own cards. List groups sort by day first, so the order shows among tasks on the same day and among tasks with no date.
 
 ## The simple case
 
@@ -54,7 +54,7 @@ Releasing over a place that accepts the task makes the change, saves it on this 
 
 | Drop place | Effect |
 |---|---|
-| Kanban column | Sets the board column. Dropping on "Done" completes the task; dropping a done task on another column reopens it and sets the column ([complete, pause and reopen](complete-pause-and-reopen.md)). The order within a column does not change. |
+| Kanban column | Sets the board column. Dropping on "Done" completes the task; dropping a done task on another column reopens it and sets the column ([complete, pause and reopen](complete-pause-and-reopen.md)). The card goes where it was dropped among the column's cards. |
 | Grid column | Sets the project; "No project" clears it. |
 | Planner day or Calendar view day | Moves the task to that day. A task with a scheduled time keeps its clock time (in the workspace time zone) and the due date moves too if it had one. A task without a scheduled time gets that due date. |
 | Matrix cell | Sets the priority and day for the cell: "Important" cells raise the priority to at least medium, other cells lower it to at most low. "Urgent" cells move the task to today if its day is later than two days from today. Cells that are not urgent move an urgent task to a week from today. |
@@ -136,7 +136,7 @@ The user is left on the same screen with the task where it was, or where the dro
 
 ## Open questions and verification
 
-- **Looks like a bug (low): task reordering by drag is missing.** The code to reorder rows by drag and a queued "reorder tasks" write exist, but no screen uses them. The README describes this document as covering reordering. Product question: should lists be reorderable, and in which views?
+- **Reordering has no undo.** Dragging a card back is another reorder.
 - **Looks like a bug (low): a native drag to the sidebar or a pane is bridged from the browser's drag.** If the bridge is not cleared (the drag ends outside the window), later drops may behave as a task drag. Not confirmed.
 - **Not confirmed:** how far a card must move to start the browser's drag, which differs by platform.
 - **Not confirmed:** Matrix drops on a done task.

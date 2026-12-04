@@ -311,7 +311,7 @@ describe("app", () => {
     await wait();
     expect(document.querySelector("[role=dialog]")).toBeNull();
 
-    fireEvent.keyDown(document, { key: "k", ctrlKey: true });
+    fireEvent.keyDown(document, { key: "k", altKey: true });
     await wait();
     const palette = document.querySelector(".palette");
     expect(palette).not.toBeNull();
@@ -500,6 +500,23 @@ describe("app", () => {
     store.stop();
   });
 
+  it("lists favorite notes in the sidebar above the note tree", async () => {
+    const server = fakeServer({ pages: [
+      { id: "p1", kind: "page", title: "Home", favorite: false, updated_at: "2026-11-01T10:00:00Z" },
+      { id: "p2", kind: "page", title: "Reading", favorite: true, updated_at: "2026-11-01T10:00:00Z" }
+    ] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    const { container } = render(() => <App store={store} />);
+    await store.refresh();
+    await wait();
+    const favorites = () => [...container.querySelectorAll(".side .favorites a")].map((a) => [a.textContent, a.getAttribute("href")]);
+    expect(favorites()).toEqual([["Reading", "#/page/p2"]]);
+    await store.favoritePage("p2");
+    await wait();
+    expect(container.querySelector(".side .favorites")).toBeNull();
+    store.stop();
+  });
+
   it("keeps the sidebar order and hidden links the next time the app opens", async () => {
     const server = fakeServer();
     const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" });
@@ -541,9 +558,9 @@ describe("app", () => {
   });
 
   it("puts extension tabs under their own heading and keeps each section's order apart", async () => {
-    const server = fakeServer();
+    const server = fakeServer({ preferences: { sidebar: { order: ["ext/people/people", "today", "ext/recipes/recipes", "tasks"] } } });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
-    store.write("sidebar_order", JSON.stringify(["ext/people/people", "today", "ext/recipes/recipes", "tasks"]));
+    await store.refresh();
     const items = [
       { route: "today", label: "Today", icon: "•" },
       { route: "tasks", label: "Tasks", icon: "•" },

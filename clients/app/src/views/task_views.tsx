@@ -1,11 +1,11 @@
-import { For, Show, type JSX } from "solid-js";
+import { For, Show, createSignal, type JSX } from "solid-js";
 import type { Task, Project } from "../types";
 import { fmtTime } from "../format";
 import { Button } from "~/ui/button";
 import { Stepper } from "~/ui/stepper";
 import { CheckButton } from "~/ui/check-button";
 import type { ViewOption } from "~/ui/view-picker";
-import { Calendar, CalendarRange, ChartColumnBig, Columns3, Gauge, Grid2x2, List, Table2, Waves } from "lucide-solid";
+import { Calendar, CalendarRange, ChartColumnBig, ChevronDown, ChevronRight, Columns3, Gauge, Grid2x2, List, Table2, Waves } from "lucide-solid";
 import { dayOf, instant, validTimezone, wallClock } from "../zone";
 
 // Task views. Every view turns the same task records (the API's JSON shape)
@@ -40,6 +40,9 @@ export interface ViewOptions {
   onOpen?: (task: Task) => void;
   onToggle?: (task: Task) => void;
   onMove?: (task: Task, patch: Patch) => void;
+  // A card dropped among the cards of a Kanban column or a List group:
+  // `ids` is that column or group in its new order.
+  onReorder?: (task: Task, ids: string[]) => void;
   onAdd?: (patch: Patch) => void;
   onNavigate?: (day: string) => void;
   // Drawn under a card's details, such as changes proposed to that task.
@@ -65,11 +68,16 @@ interface Ctx {
   onOpen?: (task: Task) => void;
   onToggle?: (task: Task) => void;
   onMove?: (task: Task, patch: Patch) => void;
+  onReorder?: (task: Task, ids: string[]) => void;
   onAdd?: (patch: Patch) => void;
   onNavigate?: (day: string) => void;
   cardExtra?: (task: Task) => JSX.Element;
   pageTitle?: (id: string) => string | undefined;
   onSource?: (task: Task) => void;
+  // The board's Done column, folded until opened. Held by the view, since
+  // every task change draws the columns again.
+  doneOpen: boolean;
+  setDoneOpen: (open: boolean) => void;
 }
 
 const COLUMNS = ["Backlog", "Next", "Doing", "Done"];
@@ -79,6 +87,7 @@ const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const WORKLOAD: [string, number][] = [["XS", 15], ["S", 30], ["M", 60], ["L", 120], ["XL", Infinity]];
 
 export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
+  const [doneOpen, setDoneOpen] = createSignal(false);
   const ctx = (): Ctx => {
     const tz = validTimezone(props.timezone);
     const today = props.today || dayOf(new Date(), tz);
@@ -93,11 +102,14 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
       onOpen: props.onOpen,
       onToggle: props.onToggle,
       onMove: props.onMove,
+      onReorder: props.onReorder,
       onAdd: props.onAdd,
       onNavigate: props.onNavigate,
       cardExtra: props.cardExtra,
       pageTitle: props.pageTitle,
-      onSource: props.onSource
+      onSource: props.onSource,
+      doneOpen: doneOpen(),
+      setDoneOpen
     };
   };
   const id = () => (isViewId(props.view) ? props.view : "list");
@@ -127,7 +139,7 @@ function list(tasks: Task[], ctx: Ctx) {
     const left: Task[] = [];
     for (const t of rest) (test(taskDay(t, ctx.tz)) ? hit : left).push(t);
     rest = left;
-    if (hit.length) sections.push(group(name, hit, ctx, add));
+    if (hit.length) sections.push(group(name, hit, ctx, add, true));
   }
   // With nothing open there is still one place to add a task.
   if (!sections.length) sections.push(group("No date", [], ctx, groups[4][2]));
@@ -143,7 +155,8 @@ function kanban(tasks: Task[], ctx: Ctx) {
   const at = (t: Task) => (isDone(t) ? 3 : (t.board_column ?? 0) === 3 ? 0 : t.board_column ?? 0);
   return board(COLUMNS.map((name, n) => {
     const cards = byPosition(tasks.filter((t) => at(t) === n));
-    return column(name, cards, ctx, () => ({ board_column: n }));
+    const fold = n === 3 ? { open: ctx.doneOpen, set: ctx.setDoneOpen } : undefined;
+    return column(name, cards, ctx, () => ({ board_column: n }), undefined, undefined, { fold, ordered: true });
   }));
 }
 
@@ -190,7 +203,8 @@ function skyline(tasks: Task[], ctx: Ctx) {
 function stream(tasks: Task[], ctx: Ctx) {
   const open = sortByDay(tasks.filter(notDone), ctx.tz);
   const missed = open.filter((t) => { const d = taskDay(t, ctx.tz); return d != null && d < ctx.today; });
-  const upcoming = open.filter((t) => { const d = taskDay(t, ctx.tz); return d != null && d >= ctx.today; });
+  // Undated tasks come last, after the dated ones.
+  const upcoming = open.filter((t) => { const d = taskDay(t, ctx.tz); return d == null || d >= ctx.today; });
   return board([
     column("Missed", missed, ctx, null),
     column("Upcoming", upcoming, ctx, null, {}, () => ({ due_on: ctx.today })),
@@ -268,25 +282,41 @@ function calendar(tasks: Task[], ctx: Ctx) {
 interface CardOptions { showDay?: boolean; compact?: boolean }
 type PatchFor = (task: Task) => Patch;
 
+// A column that folds: its cards hide while `open` is false, and the count
+// and drop target stay.
+interface Fold { open: boolean; set: (open: boolean) => void }
+// `ordered`: the cards are in position order, so a drop between two cards
+// puts the task there.
+interface ColumnOptions { fold?: Fold; ordered?: boolean }
+
 // `patch` moves a dropped task into the column; `add` gives the fields a
 // task made here starts with. A column that takes drops takes new tasks
 // the same way unless told otherwise.
-function column(head: JSX.Element, cards: Task[], ctx: Ctx, patch: PatchFor | null, cardOptions?: CardOptions, add: (() => Patch) | null = patch && (() => patch({} as Task))) {
+function column(head: JSX.Element, cards: Task[], ctx: Ctx, patch: PatchFor | null, cardOptions?: CardOptions, add: (() => Patch) | null = patch && (() => patch({} as Task)), { fold, ordered }: ColumnOptions = {}) {
   const addable = Boolean(ctx.onAdd && add);
+  const name = typeof head === "string" ? <span>{head}</span> : head;
   return (
-    <section class="vcol" {...(patch ? dropZone(ctx, patch) : {})}>
-      <h2>{typeof head === "string" ? <span>{head}</span> : head}<span class="count">{cards.length}</span>{addButton(ctx, add)}</h2>
-      <div class={addable ? "vcards addable" : "vcards"} onClick={addable ? addOnEmptySpace(ctx, add!) : undefined}>
-        <For each={cards} fallback={<div class="vnone" />}>{(t) => card(t, ctx, cardOptions)}</For>
-      </div>
+    <section class={fold && !fold.open ? "vcol folded" : "vcol"} {...(patch ? dropZone(ctx, patch, ordered ? cards : undefined) : {})}>
+      <h2>
+        {fold
+          ? <button type="button" class="vfold" aria-expanded={fold.open} onClick={() => fold.set(!fold.open)}>{fold.open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}{name}</button>
+          : name}
+        <span class="count">{cards.length}</span>{addButton(ctx, add)}
+      </h2>
+      <Show when={!fold || fold.open}>
+        <div class={addable ? "vcards addable" : "vcards"} onClick={addable ? addOnEmptySpace(ctx, add!) : undefined}>
+          <For each={cards} fallback={<div class="vnone" />}>{(t) => card(t, ctx, cardOptions)}</For>
+        </div>
+      </Show>
     </section>
   );
 }
 
-function group(name: string, cards: Task[], ctx: Ctx, add: (() => Patch) | null) {
+// An `ordered` group takes drops of its own cards, to reorder them.
+function group(name: string, cards: Task[], ctx: Ctx, add: (() => Patch) | null, ordered = false) {
   const addable = Boolean(ctx.onAdd && add);
   return (
-    <section class={addable ? "vgroup addable" : "vgroup"} onClick={addable ? addOnEmptySpace(ctx, add!) : undefined}>
+    <section class={addable ? "vgroup addable" : "vgroup"} onClick={addable ? addOnEmptySpace(ctx, add!) : undefined} {...(ordered ? dropZone(ctx, null, cards) : {})}>
       <h2>{name}<span class="count">{cards.length}</span>{addButton(ctx, add)}</h2>
       <For each={cards} fallback={<div class="vnone" />}>{(t) => card(t, ctx)}</For>
     </section>
@@ -328,13 +358,14 @@ function card(task: Task, ctx: Ctx, { showDay = true, compact = false }: CardOpt
     meta.push(<span class={late ? "late" : ""}>{dayLabel(day, ctx.today)}{task.scheduled_at ? ` ${fmtTime(task.scheduled_at, ctx.timeFormat, ctx.tz)}` : ""}</span>);
   }
   if (task.duration_minutes) meta.push(<span>{minutes(task.duration_minutes)}</span>);
+  if (task.subtasks_total) meta.push(<span title="Subtasks done">{task.subtasks_done ?? 0}/{task.subtasks_total}</span>);
   if (project && !compact) meta.push(<span class={`chip proj ${project.color ? `c-${project.color}` : ""}`.trim()} data-project={project.id}>{project.name}</span>);
   if (!compact) for (const tag of task.tags || []) meta.push(<span class={tagChipClass(ctx.tagColors[tag])} data-tag={tag}>{tag}</span>);
   const source = !compact && ctx.onSource ? journalLabel(task, ctx) : null;
   if (source) meta.push(<button type="button" class="chip src" title="Open the journal entry" onClick={(e) => { e.stopPropagation(); ctx.onSource!(task); }}>{source}</button>);
   if (task.created_by && !compact) meta.push(<span class="chip agent" title={`Made by ${task.created_by}`}>{task.created_by}</span>);
   const priority = task.priority || 0;
-  const movable = Boolean(ctx.onMove);
+  const movable = Boolean(ctx.onMove || ctx.onReorder);
 
   return (
     <div
@@ -371,11 +402,18 @@ function card(task: Task, ctx: Ctx, { showDay = true, compact = false }: CardOpt
 
 let dragged: Task | null = null;
 
-function dropZone(ctx: Ctx, patchFor: PatchFor) {
-  if (!ctx.onMove) return {};
+// `patchFor` moves a task dropped from elsewhere. With `order`, the cards
+// the zone shows in position order, a drop between two cards also puts the
+// task there.
+function dropZone(ctx: Ctx, patchFor: PatchFor | null, order?: Task[]) {
+  const moves = Boolean(patchFor && ctx.onMove);
+  const reorders = Boolean(order && ctx.onReorder);
+  if (!moves && !reorders) return {};
+  const here = (task: Task) => !!order?.some((t) => t.id === task.id);
+  const accepts = (task: Task | null): task is Task => !!task && (moves || here(task));
   return {
     onDragOver: (e: DragEvent) => {
-      if (!dragged) return;
+      if (!accepts(dragged)) return;
       e.preventDefault();
       (e.currentTarget as Element).classList.add("over");
     },
@@ -384,14 +422,31 @@ function dropZone(ctx: Ctx, patchFor: PatchFor) {
       if (!node.contains(e.relatedTarget as Node | null)) node.classList.remove("over");
     },
     onDrop: (e: DragEvent) => {
+      const task = dragged;
+      if (!accepts(task)) return;
       e.preventDefault();
       (e.currentTarget as Element).classList.remove("over");
-      const task = dragged;
       dragged = null;
-      const patch = task && patchFor(task);
-      if (task && patch) ctx.onMove!(task, patch);
+      if (!here(task) && moves) {
+        const patch = patchFor!(task);
+        if (patch) ctx.onMove!(task, patch);
+      }
+      if (!reorders) return;
+      const ids = placed(e, order!, task);
+      if (ids.join() !== order!.map((t) => t.id).join()) ctx.onReorder!(task, ids);
     }
   };
+}
+
+// The zone's ids with `task` put before the first card whose middle is
+// below the pointer, or last.
+function placed(e: DragEvent, order: Task[], task: Task) {
+  const ids = order.map((t) => t.id).filter((id) => id !== task.id);
+  const cards = [...(e.currentTarget as Element).querySelectorAll<HTMLElement>(".vcard")].filter((c) => c.dataset.id !== task.id);
+  const next = cards.find((c) => { const b = c.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
+  const at = next ? ids.indexOf(next.dataset.id!) : -1;
+  ids.splice(at < 0 ? ids.length : at, 0, task.id);
+  return ids;
 }
 
 // Buckets and patches -----------------------------------------------------

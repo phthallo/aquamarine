@@ -624,7 +624,8 @@ export function fakeServer(options = {}) {
           .slice(offset, offset + limit));
       }
       if (!recordId && method === "POST") {
-        const record = tagged({ id: crypto.randomUUID(), extension_id: extensionId, collection, data: body.data });
+        if (body.id && state.records.some((r) => r.id === body.id)) return json({ error: "a record with that id already exists" }, 409);
+        const record = tagged({ id: body.id || crypto.randomUUID(), extension_id: extensionId, collection, data: body.data });
         state.records.push(record);
         return json(record, 201);
       }
