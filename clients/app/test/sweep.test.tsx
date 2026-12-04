@@ -3,7 +3,7 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import { CaptureChat } from "../src/screens/capture_chat";
+import { DayTray } from "../src/screens/today_tray";
 import { sweepDay } from "../src/sweep";
 import { journalEntries } from "../src/journal";
 import { saveAiSuggestions } from "../src/suggest_setting";
@@ -85,17 +85,17 @@ function sweepServer() {
 const nav = { go: vi.fn(), task: vi.fn(), page: vi.fn() };
 
 async function openChat(store: Store) {
-  render(() => <CaptureChat store={store} nav={nav} route={() => ""} onClose={() => {}} />);
+  render(() => <DayTray store={store} nav={nav} date={store.today!.date} offset={0} docked onClose={() => {}} />);
 }
 
-describe("journal sweep in the capture chat", () => {
+describe("journal sweep in today's tray", () => {
   it("lists tasks the journal mentions until each is added or dismissed, then only later entries", async () => {
     const { server, asked, fetch } = sweepServer();
     const signedIn = () => memoryStorage({ server: "https://s", token: "tok", account: "a1" });
     const first = new Store(signedIn(), { fetch });
     await first.refresh();
     await openChat(first);
-    const chips = () => [...document.querySelectorAll<HTMLElement>(".capture-found .chip")];
+    const chips = () => [...document.querySelectorAll<HTMLElement>(".tray-found .chip")];
     await vi.waitFor(() => expect(chips().map((c) => c.textContent)).toEqual(["Email the plumber"]));
     // The linked entry is not sent.
     expect(asked.map((r) => r.paragraphs.map((p) => p.text))).toEqual([["Need to email the plumber about the leak.", "Should renew my passport before March."]]);
@@ -120,12 +120,12 @@ describe("journal sweep in the capture chat", () => {
     await vi.waitFor(() => expect(server.me.account.preferences.journal_swept_on).toBe("2026-11-03 17:10"));
     await store.flush();
     expect(server.state.tasks.filter((t: any) => t.title === "Email the plumber")).toMatchObject([{ page_id: "p1", source_anchor: "09:05" }]);
-    fireEvent.click([...document.querySelectorAll<HTMLElement>(".capture-found .link")].find((b) => b.textContent === "Undo")!);
+    fireEvent.click([...document.querySelectorAll<HTMLElement>(".tray-found button")].find((b) => b.textContent === "Undo")!);
     await vi.waitFor(() => expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Book the vet"]));
     await vi.waitFor(() => expect(server.state.decisions.map((d: any) => d.data?.key)).toContain("ai|task|email the plumber"));
-    expect(document.querySelector(".capture-found")).toBeNull();
+    expect(document.querySelector(".tray-found")).toBeNull();
 
-    // Opening the chat again sends nothing until an entry is written later.
+    // Opening the tray again sends nothing until an entry is written later.
     cleanup();
     await openChat(store);
     await new Promise((r) => setTimeout(r, 30));
@@ -148,7 +148,7 @@ describe("journal sweep in the capture chat", () => {
     await new Promise((r) => setTimeout(r, 30));
     expect(asked).toEqual([]);
     expect(server.me.account.preferences.journal_swept_on).toBe("");
-    expect(document.querySelector(".capture-found")).toBeNull();
+    expect(document.querySelector(".tray-found")).toBeNull();
     store.stop();
   });
 

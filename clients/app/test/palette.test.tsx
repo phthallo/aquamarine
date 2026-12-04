@@ -137,3 +137,21 @@ describe("command palette", () => {
     expect(reloads).toBe(1);
   });
 });
+
+describe("today's tray on another page", () => {
+  it("opens under the page on Alt+N with its write box focused, and closes on Escape", async () => {
+    await boot();
+    location.hash = "#/tasks";
+    await wait(50);
+    fireEvent.keyDown(document, { key: "n", code: "KeyN", altKey: true });
+    await wait();
+    const tray = document.querySelector<HTMLElement>(".app > .today-tray");
+    expect(tray?.querySelector("h2")?.textContent).toContain("Today's note");
+    expect(document.querySelector("[role=dialog], dialog[open]")).toBeNull();
+    expect(document.activeElement).toBe(tray!.querySelector("textarea"));
+
+    fireEvent.keyDown(tray!.querySelector("textarea")!, { key: "Escape" });
+    await wait();
+    expect(document.querySelector(".app > .today-tray")).toBeNull();
+  });
+});

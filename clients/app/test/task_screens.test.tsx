@@ -4,7 +4,6 @@ import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { screenFor } from "../src/screens/routes";
 import { tagScreen } from "../src/screens/tag";
-import { captureDialog } from "../src/screens/tasks";
 import type { Nav, Screen } from "../src/screens/shell";
 
 const wait = (ms = 10) => new Promise((r) => setTimeout(r, ms));
@@ -204,32 +203,5 @@ describe("tag screen", () => {
     await wait();
     expect(el.querySelector(".load-failed")).toBeNull();
     expect(el.querySelector<HTMLInputElement>(".tag-edit input")!.value).toBe("home");
-  });
-});
-
-describe("quick capture", () => {
-  it("previews what a line saves as once typing pauses", async () => {
-    const { store, server } = await storeWith({});
-    captureDialog(store);
-    await wait();
-    const text = document.querySelector<HTMLTextAreaElement>(".capture textarea")!;
-    const preview = () => document.querySelector(".capture .preview")!.textContent;
-    const parses = () => server.state.requests.filter((r: { path: string }) => r.path === "/parse").length;
-    for (const value of ["Call", "Call mum", "Call mum tomorrow #home"]) {
-      text.value = value;
-      text.dispatchEvent(new InputEvent("input", { bubbles: true }));
-      await wait(50);
-    }
-    expect(parses()).toBe(0);
-    await wait(350);
-    expect(parses()).toBe(1);
-    expect(preview()).toBe("Saved as “Call mum” · due tomorrow · #home");
-
-    text.value = "Buy milk";
-    text.dispatchEvent(new InputEvent("input", { bubbles: true }));
-    expect(preview()).toBe("");
-    await wait(350);
-    // The server read nothing from it.
-    expect(preview()).toBe("");
   });
 });
