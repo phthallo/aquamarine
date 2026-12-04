@@ -47,7 +47,7 @@ In the write box, Enter sends and Shift+Enter starts a new line. A task is made 
 
 ### While extended
 
-The captured text appears among the unscheduled tasks at once as one task whose title is the whole text, with no fields, before the server has read it. If the text had several lines, this single entry holds all of them until the server answers. Offline, it stays as that entry until the device can reach the server.
+The captured text appears among the unscheduled tasks at once, before the server has read it, with no fields. A text of one line shows as one task titled with the whole text. A text of several lines shows as one task per line the server will make, by the same bullet rule below, each titled with its line minus the bullet. Offline, they stay like that until the device can reach the server; each can be completed, edited or deleted meanwhile, and the change follows the capture. When the server answers, its tasks replace these in order.
 
 ### Finishing
 
@@ -97,7 +97,7 @@ The count updates as tasks arrive. Nothing marks which tasks are new.
 
 **Encryption.** No interaction. Tasks and captures are not encrypted.
 
-**Offline and sync.** A capture is one queued write ([records and sync](../foundations/records-and-sync.md)). Because the whole text is shown as one entry until sent, offline captures of lists look like one long task.
+**Offline and sync.** A capture is one queued write ([records and sync](../foundations/records-and-sync.md)). An offline capture of a list shows as one task per line until sent. If the server refuses it, every one of those tasks goes.
 
 **Other devices and members.** They see the new tasks and counts within 30 seconds.
 
@@ -126,13 +126,11 @@ The count updates as tasks arrive. Nothing marks which tasks are new.
 - **The "Unscheduled" chip count** is all unscheduled tasks, whatever the other filter parts are.
 - **A task dropped on Today** keeps its status. It gets a due date and stays unscheduled unless it was scheduled ([drag tasks](drag-tasks.md)).
 - **A scheduled task whose time is cleared** becomes unscheduled again, with its due date.
-- **Reopened scheduled tasks** are counted as unscheduled until the server answers ([complete, pause and reopen](complete-pause-and-reopen.md)).
 - **Done tasks** are never unscheduled.
 
 ## Open questions and verification
 
 - **Looks like a bug (low): a heading line above a bulleted list is dropped** without notice.
-- **Looks like a bug (low): an offline capture of several lines shows as one task** with all the text as its title.
-- Kept tests: `crates/aquamarine-server/src/routes/captures.rs` unit test `a_paste_becomes_one_task_per_bullet_or_else_per_line`. Contract cases `tasks/captures-create`, `tasks/captures-bullets` and `tasks/unschedule`. `clients/app/test/task_screens.test.tsx` "open the Tasks list filtered to the inbox or to that project".
+- Kept tests: `clients/app/test/store.test.js` "shows an unsent list capture as one task per line, and a line deleted before sending is deleted once it is" and "removes every line of a refused list capture". `crates/aquamarine-server/src/routes/captures.rs` unit test `a_paste_becomes_one_task_per_bullet_or_else_per_line`. Contract cases `tasks/captures-create`, `tasks/captures-bullets` and `tasks/unschedule`. `clients/app/test/task_screens.test.tsx` "open the Tasks list filtered to the inbox or to that project".
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

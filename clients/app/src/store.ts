@@ -93,7 +93,8 @@ type Entry = { sealed?: SavedSeal; tried?: boolean } & (
   | { kind: "task.update"; id: string; attrs: Partial<Task> }
   | { kind: "task.complete" | "task.reopen" | "task.delete" | "task.pause" | "task.resume" | "task.unschedule"; id: string }
   | { kind: "task.reorder"; ids: string[] }
-  | { kind: "capture"; id: string; uid: string; text: string; from?: JournalSource }
+  // `more`: the local tasks shown for the second and later lines, in order.
+  | { kind: "capture"; id: string; uid: string; text: string; from?: JournalSource; more?: string[] }
   | { kind: "page.create"; id: string; uid: string; title: string; body: string; parent_id?: string | null; page_kind?: PageKind }
   // `base_body`: the body the edit started from, for a body edit, and
   // `base_updated_at` the server's updated_at for it, when known.
@@ -125,6 +126,16 @@ type Entry = { sealed?: SavedSeal; tried?: boolean } & (
 export const isLocal = (id: unknown): id is string => typeof id === "string" && id.startsWith("local-");
 const isCreate = (e: Entry): e is Extract<Entry, { uid: string }> => "uid" in e;
 const localId = () => `local-${crypto.randomUUID()}`;
+// Every local id a create stands for: a capture of several lines has one per line.
+const madeIds = (e: Extract<Entry, { uid: string }>) => [e.id, ...(e.kind === "capture" ? e.more ?? [] : [])];
+const CAPTURE_BULLET = /^\s*(?:[-*•]|\d+[.)]|\[ \]|\[x\])\s+/i;
+// The server's `candidates` (routes/captures.rs): the lines a capture makes
+// tasks of, the bulleted ones when any line has a bullet.
+function captureLines(text: string) {
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  const bulleted = lines.filter((l) => CAPTURE_BULLET.test(l));
+  return (bulleted.length ? bulleted : lines).map((l) => l.replace(CAPTURE_BULLET, ""));
+}
 // The `extensions` preference with approvals set, or removed where null.
 const withApprovals = (current: unknown, changes: Record<string, unknown>) => {
   const next: Record<string, unknown> = current && typeof current === "object" && !Array.isArray(current) ? { ...current } : {};
@@ -1067,13 +1078,14 @@ export class Store extends EventTarget {
   // Queues a delete. A record made on this device whose create was never
   // sent is just forgotten; once sent, the server may have it, so the
   // create stays and the delete follows it, moved to the server's id by
-  // `adopt`.
+  // `adopt`. A capture of several lines also stays for its other lines.
   private enqueueDelete(entry: Entry & { kind: "task.delete" | "project.delete" | "routine.delete" | "event.delete"; id: string }) {
     const id = entry.id;
     if (!isLocal(id)) return this.enqueue(entry);
-    const create = this.outbox.find((e) => isCreate(e) && e.id === id);
-    this.outbox = this.outbox.filter((e) => (e === create && create.tried) || !("id" in e && e.id === id));
-    if (create?.tried) return this.enqueue(entry);
+    const create = this.outbox.find((e) => isCreate(e) && madeIds(e).includes(id)) as Extract<Entry, { uid: string }> | undefined;
+    const kept = !!create && (create.tried || madeIds(create).length > 1);
+    this.outbox = this.outbox.filter((e) => (e === create && kept) || !("id" in e && e.id === id));
+    if (kept) return this.enqueue(entry);
     this.snapshot();
     this.changed();
   }
@@ -1237,9 +1249,9 @@ export class Store extends EventTarget {
   // A create the server will not take: the writes queued for the record
   // would name a local id it never had, so they go with it.
   private dropCreate(create: Extract<Entry, { uid: string }>) {
-    const id = create.id;
-    this.outbox = this.outbox.filter((e) => e !== create && !("id" in e && e.id === id));
-    for (const entry of this.outbox) if ("ids" in entry) entry.ids = entry.ids.filter((i) => i !== id);
+    const ids = madeIds(create);
+    this.outbox = this.outbox.filter((e) => e !== create && !("id" in e && ids.includes(e.id)));
+    for (const entry of this.outbox) if ("ids" in entry) entry.ids = entry.ids.filter((i) => !ids.includes(i));
   }
 
   // The server refused the write: the local record goes back to the
@@ -1255,6 +1267,7 @@ export class Store extends EventTarget {
         this.projects.delete(entry.id);
         this.routines.delete(entry.id);
         this.focusSessions.delete(entry.id);
+        if (entry.kind === "capture") for (const more of entry.more ?? []) this.tasks.delete(more);
       } else if (entry.kind === "task.reorder") {
         this.replaceRecords(this.tasks, await api.tasks());
       } else if (entry.kind.startsWith("task.") && "id" in entry) {
@@ -1398,10 +1411,13 @@ export class Store extends EventTarget {
         break;
       case "capture": {
         const result = await api.capture(entry.text, entry.from, entry.uid);
-        // One line may become several tasks; the local one stands in for the first.
-        const first = result.tasks[0];
-        if (first) this.adopt(entry.id, first.id);
-        else this.tasks.delete(entry.id);
+        // The local tasks stand in for the server's in order; one the server
+        // did not make goes.
+        madeIds(entry).forEach((local, index) => {
+          const task = result.tasks[index];
+          if (task) this.adopt(local, task.id);
+          else this.tasks.delete(local);
+        });
         for (const task of result.tasks) this.accept(this.tasks, task);
         break;
       }
@@ -1600,11 +1616,16 @@ export class Store extends EventTarget {
     }
   }
 
+  // One task per line the server will make, so an unsent capture of a list
+  // shows as that list. The server's answer replaces them in order.
   async capture(text: string, from?: JournalSource) {
-    const task: Task = { id: localId(), title: text, status: "inbox", position: 1e9, tags: [], created_at: new Date().toISOString(), page_id: from?.pageId ?? null, source_anchor: from?.anchor ?? null };
-    this.tasks.set(task.id, task);
-    this.enqueue({ kind: "capture", id: task.id, uid: crypto.randomUUID(), text, ...(from && { from }) });
-    return [task];
+    const lines = captureLines(text);
+    const titles = lines.length > 1 ? lines : [text];
+    const made: Task[] = titles.map((title) => ({ id: localId(), title, status: "inbox", position: 1e9, tags: [], created_at: new Date().toISOString(), page_id: from?.pageId ?? null, source_anchor: from?.anchor ?? null }));
+    for (const task of made) this.tasks.set(task.id, task);
+    const more = made.slice(1).map((t) => t.id);
+    this.enqueue({ kind: "capture", id: made[0].id, uid: crypto.randomUUID(), text, ...(from && { from }), ...(more.length && { more }) });
+    return made;
   }
 
   async createTask(attrs: Partial<Task>) {

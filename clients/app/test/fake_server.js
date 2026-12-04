@@ -37,6 +37,8 @@ export function fakeServer(options = {}) {
     requests: /** @type {{ method: string, path: string, query: string, body: any, headers: any }[]} */ ([]),
     unauthorized: false,
     down: false,
+    // true refuses every write with 422; a number refuses with that status.
+    refuse: /** @type {boolean | number} */ (false),
     onboardingStep: /** @type {string | null} */ (null),
     onboardingAnswers: /** @type {{ uses: string[], hours: string | null }} */ ({ uses: [], hours: null }),
     comments: /** @type {any[]} */ ([])
@@ -471,10 +473,17 @@ export function fakeServer(options = {}) {
     if (path === "/captures") {
       if (body.page_id && !state.pages.some((p) => p.id === body.page_id)) return json({ error: "not found" }, 404);
       if (body.id && captures.has(body.id)) return json({ tasks: captures.get(body.id) });
-      const task = { id: `t${state.tasks.length + 1}`, title: body.text, status: "inbox", position: 99, tags: [], page_id: body.page_id ?? null, source_anchor: body.source_anchor ?? null };
-      state.tasks.push(task);
-      if (body.id) captures.set(body.id, [task]);
-      return json({ tasks: [task] }, 201);
+      // One task per line, or per bulleted line when there are any, as the server splits it.
+      const bullet = /^\s*(?:[-*•]|\d+[.)]|\[ \]|\[x\])\s+/i;
+      const lines = body.text.split("\n").map((l) => l.trim()).filter(Boolean);
+      const picked = lines.some((l) => bullet.test(l)) ? lines.filter((l) => bullet.test(l)) : lines;
+      const made = picked.map((line) => {
+        const task = { id: `t${state.tasks.length + 1}`, title: line.replace(bullet, ""), status: "inbox", position: 99, tags: [], page_id: body.page_id ?? null, source_anchor: body.source_anchor ?? null };
+        state.tasks.push(task);
+        return task;
+      });
+      if (body.id) captures.set(body.id, made);
+      return json({ tasks: made }, 201);
     }
     if (path === "/tasks/reorder") {
       for (const t of state.tasks) if (body.ids.includes(t.id)) t.position = body.ids.indexOf(t.id);
