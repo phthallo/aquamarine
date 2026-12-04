@@ -110,7 +110,7 @@ Typing in quick add updates the reading at once. Ticking boxes works. The page's
 
 ## Edge cases
 
-- **Docs pages differ from the app.** The REST and MCP pages tell the reader to make a token "in the app under Settings → Devices" and to "give it only the scopes the client needs". There is no Devices tab: tokens are under Settings, Account, and the device token form offers no scope choice ([API tokens](api-tokens.md)). The OAuth paragraph of the MCP page says the token "appears in Settings → Devices".
+- **Docs pages differ from the app.** The REST and MCP pages tell the reader to make a token "in the app under Settings → Account → Apps and tokens" and to "give it only the scopes the client needs", but the device token form offers no scope choice ([API tokens](api-tokens.md)).
 - **The demo's parser is a copy.** It can drift from the app's title parser; it treats every `#word` as a tag.
 - **Unknown docs page** shows a 404.
 - **Missing client build** on the server makes app and published pages answer 503; the home page is separate.
@@ -120,7 +120,6 @@ Typing in quick add updates the reading at once. Ticking boxes works. The page's
 
 - **Not confirmed:** layout on narrow windows and with scripts blocked.
 - **Product question:** should the home page demo be kept in step with the title parser by a test?
-- **Looks like a bug (low):** the docs pages and the OAuth page ("You can sign it out at any time in Settings, Devices.") name a Devices tab that no longer exists.
 - Kept tests, contract cases in `crates/aquamarine-contract/tests/cases/site.rs`: "site/home", "site/docs". `the_docs_reference_matches_the_served_tools` in `crates/aquamarine-server/src/routes/ai/endpoint.rs` keeps the MCP part of the docs reference in step with the tools.
 - No kept test covers the theme picker, the demos or the narrow layout.
 

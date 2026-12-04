@@ -820,13 +820,13 @@ fn oauth_sign_in(env: &Env) -> Outcome {
         ));
     }
 
-    // Settings, Devices lists the client, and signing it out ends its access.
+    // Settings, Account lists the client, and signing it out ends its access.
     let devices = env.call("GET", "/settings/devices", Some(&device), None, Body::None)?;
     let listed = devices
         .at("")
         .as_array()
         .and_then(|items| items.iter().find(|d| d["name"] == "Contract client"))
-        .ok_or("Settings, Devices does not list the client")?;
+        .ok_or("Settings, Account does not list the client")?;
     let id = listed["id"].as_str().ok_or("a device id")?;
     env.call(
         "DELETE",

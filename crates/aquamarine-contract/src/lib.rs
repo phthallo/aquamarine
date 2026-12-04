@@ -199,7 +199,7 @@ impl Env {
     }
 
     /// A device token for `identity`, optionally scoped and bound to a
-    /// workspace, as Settings > Devices makes them.
+    /// workspace, as Settings > Account makes them.
     pub fn session(
         &self,
         identity: Uuid,
