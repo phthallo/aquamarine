@@ -40,7 +40,9 @@ const SCHEDULE_DELAY = 300;
 // file stays at its path until one of them changes. `body` is the page body
 // the file was last written from or read as: the base a folder edit is sent
 // on, so a change made elsewhere since then is kept as a conflict copy.
-interface IndexEntry { path: string; hash: string; updated_at?: string; title?: string; parent?: string | null; body?: string }
+// `plain`: the file holds `body` as read, with no frontmatter but the id
+// added by the mirror.
+interface IndexEntry { path: string; hash: string; updated_at?: string; title?: string; parent?: string | null; body?: string; plain?: boolean }
 // A task list as last written: its hash, which task each line is, and the
 // lines that aren't tasks (headings, notes), kept at the top.
 interface TaskFile { hash: string; lines: { id: string; text: string }[]; head: string[] }
@@ -97,6 +99,36 @@ export function pageMarkdown(page: Page) {
   return lines.length ? `---\n${lines.join("\n")}\n---\n${body}` : body;
 }
 
+// A note file names its page with an `id` key in its frontmatter, so a file
+// renamed and rewritten in another app still finds its note. The key is the
+// folder's own: it is taken out before a body goes to the store.
+const ID_LINE = /^id:[ \t]*(\S*)[ \t]*$/;
+
+export function fileId(text: string) {
+  const block = FRONTMATTER.exec(text)?.[0];
+  for (const line of block?.split("\n") ?? []) {
+    const id = ID_LINE.exec(line)?.[1];
+    if (id) return id;
+  }
+  return null;
+}
+
+export function stripId(text: string) {
+  const block = FRONTMATTER.exec(text)?.[0];
+  if (!block) return text;
+  const lines = block.split("\n");
+  const kept = lines.filter((line) => !ID_LINE.test(line));
+  if (kept.length === lines.length) return text;
+  const rest = text.slice(block.length);
+  // A block that held only the id was the folder's.
+  return kept.slice(1).some((line) => line.trim() && !/^---[ \t]*$/.test(line)) ? kept.join("\n") + rest : rest;
+}
+
+export function withId(text: string, id: string) {
+  const plain = stripId(text);
+  return FRONTMATTER.test(plain) ? plain.replace(/^---[ \t]*\n/, (open) => `${open}id: ${id}\n`) : `---\nid: ${id}\n---\n${plain}`;
+}
+
 // Sidebar sections have no directory, so which top-level folders and notes
 // each one groups is kept as vault paths: "Work" for a folder, "Ideas.md"
 // for a note.
@@ -149,6 +181,23 @@ export function parseTaskLine(line: string): TaskLine | null {
   const title = rest.replace(/\s+/g, " ").trim();
   if (!title) return null;
   return { title, done: m[1] !== " ", tags, priority, due_on: due || null, scheduled_on: scheduled || null };
+}
+
+// The share of non-blank lines two texts have in common, out of the longer.
+function sharedLines(a: string, b: string) {
+  const lines = (text: string) => text.split("\n").map((l) => l.trim()).filter(Boolean);
+  const left = lines(a);
+  const right = lines(b);
+  const longer = Math.max(left.length, right.length);
+  if (!longer) return 0;
+  const counts = new Map<string, number>();
+  for (const line of left) counts.set(line, (counts.get(line) || 0) + 1);
+  let shared = 0;
+  for (const line of right) {
+    const n = counts.get(line) || 0;
+    if (n) { shared++; counts.set(line, n - 1); }
+  }
+  return shared / longer;
 }
 
 export function hash(text: string) {
@@ -431,14 +480,14 @@ export class Vault extends EventTarget {
         while (taken.has(path.toLowerCase())) path = pagePath(page, pages, used);
         taken.add(path.toLowerCase());
       }
-      const text = pageMarkdown(page);
       const old = index.pages[page.id];
       if (old && old.path !== path) removals.push(old);
-      // A file that already holds the page's body, as an adopted note does,
-      // is left without the frontmatter pageMarkdown would add.
-      const asIs = old?.path === path && old.hash === hash(page.body);
-      if (!asIs) writes.push({ path, text, old: old?.path === path ? old : null });
-      next[page.id] = { path, hash: asIs ? old!.hash : hash(text), updated_at: page.updated_at, title: page.title, parent: page.parent_id ?? null, body: page.body };
+      // A file read back as the page's body, as an adopted note is, gets
+      // only the id, not the rest of the frontmatter pageMarkdown adds.
+      const plain = old?.path === path && !!old.plain && old.body === page.body;
+      const text = withId(plain ? page.body : pageMarkdown(page), page.id);
+      if (old?.path !== path || old.hash !== hash(text)) writes.push({ path, text, old: old?.path === path ? old : null });
+      next[page.id] = { path, hash: hash(text), updated_at: page.updated_at, title: page.title, parent: page.parent_id ?? null, body: page.body, ...(plain ? { plain } : {}) };
     }
     // Until the workspace has synced, a page missing from the store may
     // only not be loaded yet; its file stays.
@@ -638,8 +687,15 @@ export class Vault extends EventTarget {
     for (const rel of files) {
       if (known.has(rel)) continue;
       const text = await this.fs!.readText(this.file(rel));
-      // A moved file still holds what was last written to its old path.
-      const at = missing.findIndex((id) => index.pages[id].hash === hash(text));
+      // A moved file names its note in its frontmatter. One whose id line
+      // was deleted still holds what was last written to its old path, or
+      // was renamed and then edited before this read: it kept its directory
+      // or its name, and most of its lines. A second copy of a file finds
+      // its note taken and becomes a note of its own.
+      const named = fileId(text);
+      let at = named ? missing.indexOf(store.serverId(named)) : -1;
+      if (at < 0) at = missing.findIndex((m) => index.pages[m].hash === hash(text));
+      if (at < 0) at = this.renamedFrom(rel, text, missing, index);
       if (at < 0) { added.push([rel, text]); continue; }
       const [id] = missing.splice(at, 1);
       index.pages[id].path = rel;
@@ -669,21 +725,46 @@ export class Vault extends EventTarget {
     }
     for (const [rel, text] of added) {
       const parent = this.parentFor(dirOf(rel), dirs);
-      const page = store.createPage(titleFromPath(rel), text, parent);
-      index.pages[page.id] = { path: rel, hash: hash(text), updated_at: page.updated_at, title: page.title, parent, body: text };
+      const body = stripId(text);
+      const page = store.createPage(titleFromPath(rel), body, parent);
+      index.pages[page.id] = { path: rel, hash: hash(text), updated_at: page.updated_at, title: page.title, parent, body, plain: true };
       touched = true;
     }
     for (const [id, e] of Object.entries(index.pages)) {
-      if (!onDisk.has(e.path) || !store.pages.has(id)) continue;
+      const page = store.pages.get(id);
+      if (!onDisk.has(e.path) || !page) continue;
       const text = await this.fs!.readText(this.file(e.path));
       if (e.hash === hash(text)) continue;
-      await store.updatePage(id, { body: text }, e.body != null ? { base: e.body } : {});
       e.hash = hash(text);
-      e.body = text;
       touched = true;
+      // A file that differs only by its id line, or by the frontmatter the
+      // mirror made for it, has no edit to send.
+      const body = stripId(text);
+      if (e.body != null && (body === e.body || body === pageMarkdown({ ...page, body: e.body }))) continue;
+      await store.updatePage(id, { body }, e.body != null ? { base: e.body } : {});
+      e.body = body;
+      e.plain = true;
     }
     if (await this.pullSections(index)) touched = true;
     if (touched) await this.writeIndex(index);
+  }
+
+  // The position in `missing` of the page whose file `rel` most likely is:
+  // same directory or same name, and at least 60% of the non-blank lines
+  // shared with what was last written. -1 when none is.
+  renamedFrom(rel: string, text: string, missing: string[], index: Index) {
+    let best = -1;
+    let bestShare = 0.6;
+    missing.forEach((id, at) => {
+      const entry = index.pages[id];
+      if (dirOf(entry.path) !== dirOf(rel) && titleFromPath(entry.path) !== titleFromPath(rel)) return;
+      const page = this.store.pages.get(id);
+      const body = entry.body ?? page?.body;
+      if (body == null) return;
+      const share = sharedLines(page ? pageMarkdown({ ...page, body }) : body, stripId(text));
+      if (share >= bestShare) { best = at; bestShare = share; }
+    });
+    return best;
   }
 
   // Applies an edited sections.json: renames sections, makes the ones with
