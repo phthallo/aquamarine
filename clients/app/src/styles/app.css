@@ -857,6 +857,9 @@ button.event:not(.block):hover { background: var(--state-hover); }
 .week button.block.proposed:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .week button.block.proposed.dropped { border-color: var(--ink-3); background: var(--bg); color: var(--ink-3); opacity: 0.6; }
 .week button.block.proposed.dropped .n { text-decoration: line-through; }
+/* An event a waiting AI change moves or deletes. */
+.week .block.ai-struck { opacity: 0.55; }
+.week .block.ai-struck .n, .allday .block.ai-struck { text-decoration: line-through; }
 .plan-bar { flex: none; display: flex; flex-direction: column; gap: 4px; margin: 0 0 8px; }
 .plan-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .plan-count { flex: 1 1 auto; min-width: 0; font-size: var(--text-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; }

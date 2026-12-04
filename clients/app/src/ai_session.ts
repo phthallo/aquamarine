@@ -453,6 +453,19 @@ export function pendingEvent(action: AiAction): CalendarEvent {
   };
 }
 
+// The event a proposed events_update would leave. A new start without a
+// new end keeps the event's length.
+export function movedEvent(action: AiAction, before: CalendarEvent): CalendarEvent {
+  const a = action.arguments;
+  const starts = str(a.starts_at) || before.starts_at;
+  let ends = str(a.ends_at);
+  if (!ends) {
+    const length = new Date(before.ends_at).getTime() - new Date(before.starts_at).getTime();
+    ends = new Date(new Date(starts).getTime() + length).toISOString();
+  }
+  return { ...before, id: `ai-${action.id}`, title: str(a.title) || before.title, starts_at: starts, ends_at: ends };
+}
+
 const CORE: Record<string, [string, string]> = {
   tasks_create: ["Add", "task"], tasks_update: ["Change", "task"], tasks_complete: ["Complete", "task"], tasks_reopen: ["Reopen", "task"],
   tasks_pause: ["Pause", "task"], tasks_resume: ["Resume", "task"], tasks_unschedule: ["Unschedule", "task"],

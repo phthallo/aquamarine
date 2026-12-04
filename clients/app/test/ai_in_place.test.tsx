@@ -128,6 +128,21 @@ describe("AI changes in place", () => {
     store.stop();
   });
 
+  it("draws a proposed move dashed at the new time and strikes the event where it is now", async () => {
+    const day = isoDate(new Date());
+    // Local times: the fake server files events by the date they start with.
+    const at = (h: number) => `${day}T${String(h).padStart(2, "0")}:00:00`;
+    const lab = { id: "e1", title: "Lab", starts_at: at(9), ends_at: at(10), all_day: false, tags: [] };
+    const move = { id: "a1", tool: "events_update", summary: "Change event “Lab”", arguments: { id: "e1", starts_at: at(14) } };
+    const { store } = await ask("calendar", [move], { server: { today: day, events: [lab] } });
+    const column = content().querySelector<HTMLElement>(`.col[data-date="${day}"]`)!;
+    expect(column.querySelector('[data-ref="event:e1"]')!.classList.contains("ai-struck")).toBe(true);
+    const moved = column.querySelector<HTMLElement>(".block.ai-pending")!;
+    expect(moved.textContent).toContain("Lab");
+    expect(moved.querySelector(".t")!.textContent).toBe(store.clock(at(14)));
+    store.stop();
+  });
+
   it("answers with record lists, a card of proposals with an editable title, and next-step buttons", async () => {
     const blocks = [
       { type: "text", text: "Nothing next week yet." },
