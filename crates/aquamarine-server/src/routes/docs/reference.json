@@ -544,7 +544,7 @@
           "scope": [
             "write:notes"
           ],
-          "description": "Changes a page. Takes the same fields as create, except `kind`."
+          "description": "Changes a page. Takes the same fields as create, except `kind`. With `base_updated_at` (the `updated_at` the device last read), a page saved since then is refused with 409, and the body's `page` is the page as it is now."
         }
       ]
     },

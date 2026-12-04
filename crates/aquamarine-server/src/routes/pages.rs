@@ -1017,7 +1017,14 @@ pub(crate) async fn create_page(
         .id)
 }
 
-/// `PATCH` and `PUT /pages/:id`.
+/// Whether a page saved at `stored` is newer than the `updated_at` a device
+/// last read, which the API sends to the millisecond.
+fn changed_since(stored: NaiveDateTime, base: NaiveDateTime) -> bool {
+    stored.and_utc().timestamp_millis() != base.and_utc().timestamp_millis()
+}
+
+/// `PATCH` and `PUT /pages/:id`. With `base_updated_at`, a page saved since
+/// then is refused with 409 and the page as it is now.
 async fn update(
     ctx: PageCtx,
     State(state): State<AppState>,
@@ -1025,9 +1032,39 @@ async fn update(
     params: Params,
 ) -> Result<Response, ApiError> {
     let account = ctx.account.id;
+    let base = match params.get("base_updated_at").filter(|v| params::present(v)) {
+        Some(value) => Some(
+            value
+                .as_str()
+                .and_then(|text| time::parse_time(text, ctx.zone))
+                .ok_or_else(params::bad_request)?,
+        ),
+        None => None,
+    };
     let mut tx = state.pool.begin().await?;
     let keys = ring(&mut tx, &ctx).await?;
+    if base.is_some()
+        && let Ok(uuid) = Uuid::parse_str(&id)
+    {
+        sqlx::query("SELECT 1 FROM pages WHERE account_id = $1 AND id = $2 FOR UPDATE")
+            .bind(account)
+            .bind(uuid)
+            .execute(&mut *tx)
+            .await?;
+    }
     let page = find_opened(&mut tx, &ctx, keys.as_ref(), &id).await?;
+    if let Some(base) = base
+        && changed_since(page.updated_at, base)
+    {
+        let current = serialize(&mut tx, &page, ctx.zone).await?;
+        return Err(ApiError::with(
+            StatusCode::CONFLICT,
+            json!({
+                "error": "This page changed since base_updated_at.",
+                "page": current,
+            }),
+        ));
+    }
     let mut changes = Changes::new(account);
     let mut save = Save::update(page);
     save.assign(&mut tx, account, &params, false).await?;
@@ -1460,4 +1497,23 @@ async fn duplicate(
     tx.commit().await?;
     events.send(&state.pool);
     Ok(json_response(StatusCode::CREATED, out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_base_updated_at_echoed_from_a_response_is_current() {
+        let stored = NaiveDate::from_ymd_opt(2026, 12, 4)
+            .unwrap()
+            .and_hms_micro_opt(9, 30, 15, 123_456)
+            .unwrap();
+        for zone in [Tz::UTC, chrono_tz::Australia::Sydney] {
+            let echoed = time::parse_time(&time::json(stored, zone), zone).unwrap();
+            assert!(!changed_since(stored, echoed), "{zone}");
+        }
+        let later = stored + chrono::TimeDelta::milliseconds(1);
+        assert!(changed_since(later, stored));
+    }
 }
