@@ -824,6 +824,19 @@ describe("outbox", () => {
     expect(sent[0].parent_id).toBe(server.state.pages.find((p) => p.title === "Daily notes").id);
   });
 
+  it("files a daily note made on this device under a folder, never a note titled like the folder", async () => {
+    const { store } = make({ pages: [
+      { id: "n1", kind: "page", title: "Daily notes", body: "How I keep my days", updated_at: "2026-11-03T10:00:00Z" }
+    ] }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    const daily = store.dailyPageFor("2026-11-04");
+    const parent = store.pages.get(daily.parent_id);
+    expect(parent.kind).toBe("folder");
+    expect(parent.id).not.toBe("n1");
+    expect(store.dailyPageFor("2026-11-05").parent_id).toBe(parent.id);
+    store.stop();
+  });
+
   it("keeps a newer local edit when the answer to an older write arrives", async () => {
     const server = fakeServer({ pages: [
       { id: "p1", title: "Plan", updated_at: "2026-11-01T10:00:00Z" },

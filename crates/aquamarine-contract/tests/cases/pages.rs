@@ -234,7 +234,12 @@ fn duplicate(env: &Env) -> Outcome {
     if resp.at("/id") == &json!(id) {
         return Err("duplicate answered the original".into());
     }
-    Ok(())
+    let note = ws.create(
+        "/pages",
+        json!({ "title": "Syntax", "body": "Write `{{title}}` and `{{date}}`" }),
+    )?;
+    let copy = ws.post(&format!("/pages/{note}/duplicate"), json!({}))?;
+    copy.same("/body", json!("Write `{{title}}` and `{{date}}`"))
 }
 
 fn duplicate_template(env: &Env) -> Outcome {
@@ -254,10 +259,17 @@ fn duplicate_template(env: &Env) -> Outcome {
 
 fn daily(env: &Env) -> Outcome {
     let ws = env.workspace()?;
+    let note = ws.create(
+        "/pages",
+        json!({ "title": "Daily notes", "body": "How I keep my days" }),
+    )?;
     let resp = ws.get("/pages/daily")?;
     env.expect_free(&resp, "pages_daily", &[])?;
     resp.same("/title", json!(today().to_string()))?;
     resp.same("/created", json!(true))?;
+    if resp.at("/parent_id") == &json!(note) {
+        return Err("the daily note was filed under a note titled \"Daily notes\"".into());
+    }
     let again = ws.get("/pages/daily")?;
     again.status(200)?;
     again.same("/id", resp.at("/id").clone())?;

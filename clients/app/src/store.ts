@@ -1869,7 +1869,8 @@ export class Store extends EventTarget {
       const page = await this.loadPage(id);
       if (page.locked || page.body == null) throw new ApiError(403, "This page is end-to-end encrypted and this device has no key for it.");
       const title = page.title || "Untitled";
-      const created = await this.api.createPage(page.title, renderTemplate(page.body, title));
+      const body = page.template ? renderTemplate(page.body, title, dayOf(new Date(), this.pref("timezone") || undefined)) : page.body;
+      const created = await this.api.createPage(page.title, body);
       const copy = page.icon || page.tags.length ? await this.api.updatePage(created.id, { icon: page.icon ?? null, tag_names: page.tags.join(",") }, created.tags) : created;
       this.pages.set(copy.id, copy);
       this.snapshot();
@@ -1919,7 +1920,7 @@ export class Store extends EventTarget {
 
   // A template whose body was never fetched to this device starts the note blank.
   private makeDailyPage(date: string) {
-    const folder = [...this.pages.values()].find((p) => !p.archived_at && !p.parent_id && !p.template && p.kind !== "section" && p.title === DAILY_FOLDER)
+    const folder = [...this.pages.values()].find((p) => !p.archived_at && !p.parent_id && !p.template && p.kind === "folder" && p.title === DAILY_FOLDER)
       || this.createPage(DAILY_FOLDER, "", null, "folder");
     const template = this.pageList.find((p) => p.template && p.title === DAILY_TEMPLATE);
     const body = template?.body ? renderTemplate(template.body, date, date) : "";

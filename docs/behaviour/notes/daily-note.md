@@ -39,7 +39,7 @@ If a note titled with today's date is already on this device, the tab shows it a
 If this device has no such note, it asks the server for today's daily note. The tab does not change while the server answers.
 
 - The server looks for any active note titled with today's date, wherever it is in the tree, and ignores notes marked as templates. If it finds one, it returns it.
-- Otherwise it looks for a top-level folder or note titled "Daily notes", makes a folder with that name if there is none, and makes today's note inside it. The body is the template's text with `{{date}}` and `{{title}}` replaced by the date, or empty if there is no active note titled "Daily note" that is marked as a template.
+- Otherwise it looks for a top-level folder titled "Daily notes" (a note by that title is not used), makes a folder with that name if there is none, and makes today's note inside it. The body is the template's text with `{{date}}` and `{{title}}` replaced by the date, or empty if there is no active note titled "Daily note" that is marked as a template.
 
 What counts as today is decided by the server, in the workspace's time zone.
 
@@ -53,7 +53,7 @@ If the server cannot be reached, this device makes the note itself, as below.
 
 The current tab shows the note in edit mode, as every note opens ([page editor](page-editor.md)). The server also tells the app whether it just made the note, and the app ignores that.
 
-**Made on this device.** When the server is unreachable (or the workspace is encrypted, see Encryption), this device finds a top-level folder titled "Daily notes" that is not a section or a template, or makes one, makes a note titled with today's date inside it, and fills it from the active note titled "Daily note" that is marked as a template, if this device has its body. A template whose body this device has never loaded gives an empty note. Both the folder and the note are queued writes like any other ([records and sync](../foundations/records-and-sync.md)); they reach the server later. An error note about being offline shows when the attempt to reach the server fails.
+**Made on this device.** When the server is unreachable (or the workspace is encrypted, see Encryption), this device finds a top-level folder titled "Daily notes" that is not a template, or makes one, makes a note titled with today's date inside it, and fills it from the active note titled "Daily note" that is marked as a template, if this device has its body. A template whose body this device has never loaded gives an empty note. Both the folder and the note are queued writes like any other ([records and sync](../foundations/records-and-sync.md)); they reach the server later. An error note about being offline shows when the attempt to reach the server fails.
 
 > Technical note: the date comes from the app's last read of today's plan. If the app has never read it, an offline attempt has no date and shows the error instead.
 
@@ -123,18 +123,16 @@ After any of these the user is on the daily note, or on the screen they were on 
 - **Found by title, not by place.** Any active note whose title is today's date, in any folder, is "today's daily note". A note by that title the user wrote by hand is used as is.
 - **Renaming.** Renaming today's note means the next click makes a new one; renaming the "Daily notes" folder means a new folder is made next time; renaming the "Daily note" template means new notes start empty ([rename a page](rename-a-page.md#edge-cases)).
 - **A template note by the date's title** is not counted as the daily note.
-- **The folder lookup on this device** also matches a top-level note titled "Daily notes" (not only a folder), so the new note can be placed inside a note.
+- **A note titled "Daily notes"** at the top level is not taken for the folder, on the server or on this device; a folder by that name is made beside it.
 - **Midnight.** This device takes the date from its last read of today's plan. Just after midnight, before that read refreshes, a click may open the previous day's note. Not confirmed.
 - **Placeholder dates.** Both `{{date}}` and `{{title}}` become the note's date in a daily note, since its title is the date.
-- **Two clicks in a row** before the first answer can make two notes if the server is slow. Not confirmed.
+- **Two clicks in a row, or two devices at once,** get the same note: the server takes a lock for the workspace before it looks for today's note, so the second request waits and finds the first one's note. Two devices that each make the note while offline, or in an encrypted workspace, still make two.
 
 ## Open questions and verification
 
-- **Looks like a bug: duplicate daily notes.** Nothing prevents two devices, or two quick clicks, from each making today's note (`daily` in `crates/aquamarine-server/src/routes/pages.rs` finds then creates with no lock). Not confirmed in practice.
-- **Looks like a bug: the folder lookup also matches a note** titled "Daily notes" (bug triage #53). The device takes any page that is not a section, and the server takes a page or folder.
 - **Not confirmed.** What the screen shows when the user navigates away before the answer; whether a template note in a section matches; the effect of two "Daily note" templates.
 - The code finds today's note by title anywhere and uses the folder only when making one.
 - **Product call.** Whether the daily note should be a per-user note rather than a shared one.
-- Kept tests: `crates/aquamarine-contract/tests/cases/pages.rs` case `pages/daily`; `clients/app/test/store.test.js` "opens the daily note, a cached page and search from this device while the server is down"; `clients/app/test/extensions.test.tsx` "makes the daily note on this device, since the server cannot find it by its encrypted title". No kept test covers the sidebar button, the palette entry or the Notes screen button, the template being used on the server path, or an archived "Daily notes" folder.
+- Kept tests: `crates/aquamarine-contract/tests/cases/pages.rs` case `pages/daily`; `clients/app/test/store.test.js` "opens the daily note, a cached page and search from this device while the server is down" and "files a daily note made on this device under a folder, never a note titled like the folder"; `clients/app/test/extensions.test.tsx` "makes the daily note on this device, since the server cannot find it by its encrypted title". No kept test covers the sidebar button, the palette entry or the Notes screen button, the template being used on the server path, or an archived "Daily notes" folder.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.
