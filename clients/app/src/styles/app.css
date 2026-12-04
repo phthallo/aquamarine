@@ -268,6 +268,9 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .link-graph-canvas a.gnode.centre .glabel { color: var(--ink); font-weight: 600; }
 .link-graph-canvas a.gnode.missing .glabel { color: var(--ink-3); }
 .link-graph-canvas a.gnode:is(:hover, :focus-visible) .glabel { color: var(--ink); }
+.link-graph-sheet { gap: 8px; }
+.link-graph-sheet.phone { top: auto; bottom: 0; left: 0; translate: none; max-width: none; max-height: 85vh; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); border-radius: var(--radius-lg, 12px) var(--radius-lg, 12px) 0 0; border-width: 1px 0 0; }
+.link-graph-sheet .link-graph-folded a { display: block; padding: 6px 0; color: var(--ink-2); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .link-graph-back { font: inherit; font-size: var(--text-xs); padding: 0; border: 0; background: none; color: var(--ink-2); cursor: pointer; }
 .link-graph-back:hover { color: var(--ink); }
 .widget-body .toc .l2 { padding-left: 10px; }

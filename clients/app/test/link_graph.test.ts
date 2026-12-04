@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, cleanup, fireEvent } from "@solidjs/testing-library";
-import { LinkGraphWidget } from "../src/screens/link_graph_widget";
+import { createSignal } from "solid-js";
+import { render, cleanup, fireEvent, screen } from "@solidjs/testing-library";
+import { LinkGraphWidget, openGraph } from "../src/screens/link_graph_widget";
 import type { Nav } from "../src/screens/shell";
 import type { Widget } from "../src/layout";
 import { Store } from "../src/store";
@@ -176,6 +177,40 @@ describe("Links widget", () => {
     expect(config.depth).toBe(2);
     expect(save).toHaveBeenCalled();
     expect(view.getByLabelText("Gear, linked from this note")).toBeTruthy();
+  });
+
+  it("keeps the focused node through a store change and leaves a folded list when another note opens", async () => {
+    sizedTo(600, 500);
+    const fans = Array.from({ length: 50 }, (_, i) => ({ id: `f${i}`, title: `Fan ${i}`, body: "[[Hub]]" }));
+    const store = workspace([{ id: "hub", title: "Hub" }, ...fans, { id: "solo", title: "Solo", body: "[[Hub]]" }]);
+    const [open, setOpen] = createSignal("hub");
+    const nav = { page: vi.fn(), newPage: vi.fn(), openTab: vi.fn() } as unknown as Nav;
+    const view = render(() => LinkGraphWidget({ store, nav, page: () => store.pages.get(open())!, config: { kind: "links" }, tools: { save: vi.fn() } }));
+    const node = await view.findByLabelText("Fan 0, links to this note");
+    node.focus();
+    store.changed();
+    expect(document.activeElement).toBe(node);
+    expect(node.isConnected).toBe(true);
+
+    fireEvent.click(view.getByLabelText(/^\+\d+ more/));
+    expect(view.getByRole("button", { name: "Back" })).toBeTruthy();
+    setOpen("solo");
+    expect(view.queryByRole("button", { name: "Back" })).toBeNull();
+    expect(view.getByLabelText("Solo, this note")).toBeTruthy();
+  });
+
+  it("opens as a sheet on a phone, with links out above the note, and closes when a node opens", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    const store = workspace([{ id: "trip", title: "Trip", body: "[[Packing]]" }, { id: "packing", title: "Packing" }]);
+    const nav = { page: vi.fn(), newPage: vi.fn(), go: vi.fn() };
+    const closed = openGraph(store, nav, "trip");
+    const sheet = await screen.findByRole("dialog");
+    expect(sheet.classList.contains("phone")).toBe(true);
+    const node = (name: RegExp) => parseFloat(screen.getByLabelText(name).style.top);
+    expect(node(/^Packing/)).toBeLessThan(node(/^Trip, this note/));
+    fireEvent.click(screen.getByLabelText(/^Packing/));
+    await closed;
+    expect(nav.page).toHaveBeenCalledWith("packing");
   });
 
   it("shows the lists in a narrow tile", async () => {

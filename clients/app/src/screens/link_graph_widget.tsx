@@ -1,6 +1,6 @@
 // The Links widget: the open note's neighbourhood as a graph, or as two
 // lists when the tile is too narrow to draw it.
-import { createMemo, createSignal, createUniqueId, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, onMount, Show } from "solid-js";
 import { Calendar, Ellipsis, SquareCheckBig, type LucideProps } from "lucide-solid";
 import type { Component } from "solid-js";
 import { useStore } from "../solid";
@@ -14,6 +14,7 @@ import { hostFor } from "../extensions/host";
 import { EXTENSION_ICONS } from "../extensions/icons";
 import { openRecord } from "./open_reference";
 import { Segmented } from "~/ui/segmented";
+import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { NARROW_WIDTH, SHORT_HEIGHT, TILE_WIDTHS } from "~/ui/responsive";
 
 const NO_LINKS = "No links yet. Type [[ in the note to link one.";
@@ -43,8 +44,11 @@ function describe(node: GraphNode) {
 
 // Opens what a node stands for, as the Links list did: a note, a new note
 // for a missing one, or the task, event or record.
-function openNode(store: Store, nav: Nav, node: GraphNode, newTab: boolean) {
-  if (node.kind === "note") return newTab ? nav.openTab(`page/${node.id}`) : nav.page(node.id);
+// A note screen's nav has no tabs; a new-tab click opens the note there.
+type GraphNav = Pick<Nav, "page" | "newPage" | "go"> & Partial<Pick<Nav, "openTab">>;
+
+function openNode(store: Store, nav: GraphNav, node: GraphNode, newTab: boolean) {
+  if (node.kind === "note") return newTab && nav.openTab ? nav.openTab(`page/${node.id}`) : nav.page(node.id);
   if (node.kind === "missing") return nav.newPage(node.label);
   const slash = node.id.indexOf("/");
   openRecord(store, nav, node.id.slice(0, slash), node.id.slice(slash + 1), node.label);
@@ -69,7 +73,7 @@ function nearest(nodes: PlacedNode[], from: PlacedNode, key: string) {
 
 export interface LinkGraphProps {
   store: Store;
-  nav: Nav;
+  nav: GraphNav;
   pageId: string;
   depth: 1 | 2;
   width: number;
@@ -86,16 +90,21 @@ export interface LinkGraphProps {
 export function LinkGraph(props: LinkGraphProps) {
   const store = useStore(props.store);
   const arrow = createUniqueId();
-  const graph = createMemo(() => graphAround(store(), props.pageId, props.depth));
+  // A sync fires a change for any record; keeping an unchanged graph keeps
+  // its nodes, so focus and a drag in progress survive it.
+  const graph = createMemo(() => graphAround(store(), props.pageId, props.depth), undefined,
+    { equals: (a, b) => a === b || (!!a && !!b && JSON.stringify(a) === JSON.stringify(b)) });
   const layout = createMemo(() => { const g = graph(); return g && layoutLocal(g, props.width, props.height, props.orientation); });
-  const [folded, setFolded] = createSignal<GraphNode | null>(null);
+  const [foldedId, setFoldedId] = createSignal<string | null>(null);
+  const folded = () => graph()?.nodes.find((n) => n.id === foldedId()) ?? null;
+  createEffect(on(() => props.pageId, () => setFoldedId(null), { defer: true }));
   const [current, setCurrent] = createSignal(props.pageId);
   const refs = new Map<string, HTMLElement>();
   const focusable = () => (layout()?.nodes.some((p) => p.node.id === current()) ? current() : props.pageId);
 
   function activate(e: MouseEvent, node: GraphNode) {
     e.preventDefault();
-    if (node.members) return setFolded(node);
+    if (node.members) return setFoldedId(node.id);
     openNode(props.store, props.nav, node, e.ctrlKey || e.metaKey);
     props.onOpen?.();
   }
@@ -121,7 +130,7 @@ export function LinkGraph(props: LinkGraphProps) {
   };
 
   return (
-    <Show when={!folded()} fallback={<FoldedList store={props.store} nav={props.nav} node={folded()!} onBack={() => setFolded(null)} onOpen={props.onOpen} />}>
+    <Show when={!folded()} fallback={<FoldedList store={props.store} nav={props.nav} node={folded()!} onBack={() => setFoldedId(null)} onOpen={props.onOpen} />}>
       <Show when={layout()}>{(l) => (
         <div class="link-graph-canvas" role="group" aria-label={`Links: ${linkCounts(graph()!.out, graph()!.in)}`} style={{ width: `${l().width}px`, height: `${l().height}px` }}>
           <svg width={l().width} height={l().height} aria-hidden="true">
@@ -161,7 +170,7 @@ export function LinkGraph(props: LinkGraphProps) {
 }
 
 // What a "+N more" or "N daily notes" node folds, as a list.
-function FoldedList(props: { store: Store; nav: Nav; node: GraphNode; onBack: () => void; onOpen?: () => void }) {
+function FoldedList(props: { store: Store; nav: GraphNav; node: GraphNode; onBack: () => void; onOpen?: () => void }) {
   return (
     <div class="link-graph-folded">
       <button type="button" class="link-graph-back" onClick={props.onBack}>Back</button>
@@ -193,9 +202,38 @@ export function LinkList(props: { store: Store; nav: Nav; page: Page }) {
   );
 }
 
+// Below this the graph opens as a sheet from the bottom, links out above
+// the note and links in below it.
+const PHONE = "(max-width: 599.98px)";
+
+// The graph of note `pageId` over the app: a bottom sheet on a phone, a
+// dialog elsewhere. Opening a node closes it.
+export function openGraph(store: Store, nav: GraphNav, pageId: string) {
+  const page = store.pages.get(pageId);
+  if (!page) return Promise.resolve();
+  const phone = !!window.matchMedia?.(PHONE).matches;
+  const width = phone ? window.innerWidth - 32 : Math.min(window.innerWidth - 96, 464);
+  const height = phone ? Math.min(Math.round(window.innerHeight * 0.6), 480) : 400;
+  return openDialog<void>((close) => {
+    const graph = graphAround(store, pageId, 1);
+    return (
+      <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
+        <DialogContent class={phone ? "link-graph-sheet phone" : "link-graph-sheet"}>
+          <DialogTitle>{page.title || "Untitled"}</DialogTitle>
+          <Show when={graph && graph.nodes.length > 1} fallback={<p class="empty">{NO_LINKS}</p>}>
+            <span class="link-graph-count">{linkCounts(graph!.out, graph!.in)}</span>
+            <LinkGraph store={store} nav={nav} pageId={pageId} depth={1} width={width} height={height}
+              orientation={phone ? "stacked" : "across"} onEscape={() => close()} onOpen={() => close()} />
+          </Show>
+        </DialogContent>
+      </Dialog>
+    );
+  });
+}
+
 // The size of `el`, kept current. 0 × 0 until it has a layout.
 function useBox(el: () => HTMLElement | undefined) {
-  const [box, setBox] = createSignal({ width: 0, height: 0 });
+  const [box, setBox] = createSignal({ width: 0, height: 0 }, { equals: (a, b) => a.width === b.width && a.height === b.height });
   onMount(() => {
     const node = el();
     if (!node || typeof ResizeObserver !== "function") return;
