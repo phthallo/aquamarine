@@ -102,7 +102,7 @@ describe("rendering", () => {
       const node = renderTaskView(view, tasks, { today, projects });
       const titles = [...node.querySelectorAll(".vcard .vtitle")].map((n) => n.textContent);
       expect(titles, view).not.toContain("Subtask");
-      const shown = { list: 6, kanban: 6, stream: 5, grid: 5, skyline: 5, workload: 5, matrix: 5, calendar: 3, planner: 2 }[view];
+      const shown = { list: 6, kanban: 5, stream: 6, grid: 5, skyline: 5, workload: 5, matrix: 5, calendar: 3, planner: 2 }[view];
       expect(titles.length, view).toBe(shown);
     }
   });
@@ -111,6 +111,12 @@ describe("rendering", () => {
     const board = renderTaskView("kanban", tasks, { today, projects });
     const heads = [...board.querySelectorAll(".vcol > h2")].map((n) => n.textContent);
     expect(heads).toEqual(["Backlog4", "Next0", "Doing1", "Done1"]);
+    const titles = () => [...board.querySelectorAll(".vcard .vtitle")].map((n) => n.textContent);
+    expect(titles()).not.toContain("Finished");
+    q(board, ".vfold").click();
+    expect(titles()).toContain("Finished");
+    const stream = renderTaskView("stream", tasks, { today, projects });
+    expect([...stream.querySelectorAll(".vcol")[1].querySelectorAll(".vtitle")].map((n) => n.textContent)).toEqual(["Due today", "Scheduled", "Next month!", "Someday"]);
     const matrix = renderTaskView("matrix", tasks, { today, projects });
     expect([...matrix.querySelectorAll(".vcol > h2")].map((n) => n.textContent)).toEqual(["Urgent and important1", "Important1", "Urgent2", "Neither1"]);
   });

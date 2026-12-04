@@ -78,7 +78,7 @@ A task's day is its due date; if it has none, the day it is scheduled on, in the
 
 Within a group, cards are ordered by day, then scheduled time, then position. The week ends on Sunday when "Week starts" is Monday and on Saturday when it is Sunday. When no task is open, "No date" still shows, empty, so there is one place to add a task. A "Done" group at the end shows the 20 most recently completed tasks, if the filter lets done tasks through. It has no add control. List accepts no drops.
 
-**Kanban.** Four columns, "Backlog", "Next", "Doing" and "Done", by each task's board column (a task without one is in "Backlog"). Cards are in position order. A task made here starts in that column. Completing a task moves it to "Done"; reopening moves it to "Doing" at the furthest. Each column accepts drops ([drag tasks](drag-tasks.md)).
+**Kanban.** Four columns, "Backlog", "Next", "Doing" and "Done", by each task's board column (a task without one is in "Backlog"). Cards are in position order. A task made here starts in that column. Completing a task moves it to "Done"; reopening moves it to "Doing" at the furthest. Each column accepts drops ([drag tasks](drag-tasks.md)). "Done" starts folded: its header shows the count and a toggle, and its cards show once the user opens it. It stays open until the screen closes. A folded "Done" still accepts drops.
 
 **Grid.** One column per active project in project order, then "No project". Only unfinished tasks. A task made here starts in that project (none in "No project"). Each column accepts drops, which change the project.
 
@@ -86,7 +86,7 @@ Within a group, cards are ordered by day, then scheduled time, then position. Th
 
 **Skyline.** Five columns: "Today" (today and overdue), "This week", "This month", "This year" and "Someday" (later years and no date). Only unfinished tasks. A task made here is due today, tomorrow, the first day of next week, the first day of next month (none in December, so it gets no date), or no date, in that order. No column accepts drops.
 
-**Stream.** Three columns: "Missed" (unfinished, day before today), "Upcoming" (unfinished, day today or later) and "Completed" (the 30 most recently completed). A task made in "Upcoming" is due today. No column accepts drops. An unfinished task with no day is in neither "Missed" nor "Upcoming"; see Open questions.
+**Stream.** Three columns: "Missed" (unfinished, day before today), "Upcoming" (unfinished, day today or later, then unfinished with no day) and "Completed" (the 30 most recently completed). A task made in "Upcoming" is due today. No column accepts drops.
 
 **Workload.** Columns "XS" (15 minutes or less), "S" (up to 30), "M" (up to 60), "L" (up to 120), "XL" (longer) and "Unsized" (no length). Each header shows the total length of the cards in it. Only unfinished tasks. A task made here gets a length of 15, 30, 60, 120 or 240 minutes by column, and none in "Unsized". No column accepts drops.
 
@@ -160,18 +160,16 @@ After any of these the user is on the same screen, in the same view, with the ca
 
 ## Edge cases
 
-- **Done tasks are hidden by default.** The default filter is "Open", so "Done" in Kanban is empty and the "Done" group in List is not shown until the filter is changed to "All" or "Done" ([task filters](task-filters.md)).
-- **Dropping on Kanban's "Done" with the default filter** completes the task, and it then leaves the board because done tasks are filtered out.
+- **Done tasks with the default filter.** The default filter is "Open", which hides finished tasks, but List, Kanban and Stream still get the 30 most recently finished ones for their done group or column ([task filters](task-filters.md)).
+- **Dropping on Kanban's folded "Done"** completes the task; the count goes up and the card is hidden until the column is opened.
 - **A task with a scheduled time and no due date** takes its day from the scheduled time in the workspace time zone, which may differ from the device's day.
-- **Subtasks** are never cards. A task that has subtasks shows no progress in any view.
+- **Subtasks** are never cards. A task that has subtasks shows "done/total" on its card.
 - **A task in an archived or deleted project** shows under "No project" in Grid, because Grid has a column only for active projects.
 
 ## Open questions and verification
 
-- **Looks like a bug: unfinished tasks with no day are not shown in Stream.** "Missed" needs a day before today and "Upcoming" needs a day today or later, so an undated open task is in neither column. Not confirmed whether intended.
-- **Looks like a bug: Kanban hides the Done column's contents by default.** Dropping a card there makes it vanish because of the default filter. Not confirmed whether intended.
 - **Planner and Calendar anchor** is not saved or shared between tabs. Not confirmed whether it should be.
 - **Tag chip colours** in cards are set by the workspace's tag colours; the cut test for exact class names is not part of this document.
-- Kept tests in `clients/app/test/task_views.test.tsx`: "takes the day from the due date, else the scheduled time"; "sorts tasks into skyline columns"; "sizes work by duration"; "calls a task urgent within two days"; "ends the week on Sunday or Saturday"; "names nearby days"; "reads and keeps clock times in the workspace timezone"; "renders every view with every root task and no subtasks"; "puts tasks in the right kanban and matrix cells"; "wires the open and toggle callbacks and marks cards draggable only when moves are allowed"; "adds a task placed where the click was, in every view"; "shows the month around the anchor and navigates". No kept test covers the Stream undated case, the "Done" group limit of 20 or the Workload add lengths.
+- Kept tests in `clients/app/test/task_views.test.tsx`: "takes the day from the due date, else the scheduled time"; "sorts tasks into skyline columns"; "sizes work by duration"; "calls a task urgent within two days"; "ends the week on Sunday or Saturday"; "names nearby days"; "reads and keeps clock times in the workspace timezone"; "renders every view with every root task and no subtasks"; "puts tasks in the right kanban and matrix cells"; "wires the open and toggle callbacks and marks cards draggable only when moves are allowed"; "adds a task placed where the click was, in every view"; "shows the month around the anchor and navigates". "puts tasks in the right kanban and matrix cells" also covers the folded "Done" column and the Stream undated case. No kept test covers the "Done" group limit of 20 or the Workload add lengths.
 
 Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

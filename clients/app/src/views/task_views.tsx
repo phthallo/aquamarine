@@ -1,11 +1,11 @@
-import { For, Show, type JSX } from "solid-js";
+import { For, Show, createSignal, type JSX } from "solid-js";
 import type { Task, Project } from "../types";
 import { fmtTime } from "../format";
 import { Button } from "~/ui/button";
 import { Stepper } from "~/ui/stepper";
 import { CheckButton } from "~/ui/check-button";
 import type { ViewOption } from "~/ui/view-picker";
-import { Calendar, CalendarRange, ChartColumnBig, Columns3, Gauge, Grid2x2, List, Table2, Waves } from "lucide-solid";
+import { Calendar, CalendarRange, ChartColumnBig, ChevronDown, ChevronRight, Columns3, Gauge, Grid2x2, List, Table2, Waves } from "lucide-solid";
 import { dayOf, instant, validTimezone, wallClock } from "../zone";
 
 // Task views. Every view turns the same task records (the API's JSON shape)
@@ -70,6 +70,10 @@ interface Ctx {
   cardExtra?: (task: Task) => JSX.Element;
   pageTitle?: (id: string) => string | undefined;
   onSource?: (task: Task) => void;
+  // The board's Done column, folded until opened. Held by the view, since
+  // every task change draws the columns again.
+  doneOpen: boolean;
+  setDoneOpen: (open: boolean) => void;
 }
 
 const COLUMNS = ["Backlog", "Next", "Doing", "Done"];
@@ -79,6 +83,7 @@ const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const WORKLOAD: [string, number][] = [["XS", 15], ["S", 30], ["M", 60], ["L", 120], ["XL", Infinity]];
 
 export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
+  const [doneOpen, setDoneOpen] = createSignal(false);
   const ctx = (): Ctx => {
     const tz = validTimezone(props.timezone);
     const today = props.today || dayOf(new Date(), tz);
@@ -97,7 +102,9 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
       onNavigate: props.onNavigate,
       cardExtra: props.cardExtra,
       pageTitle: props.pageTitle,
-      onSource: props.onSource
+      onSource: props.onSource,
+      doneOpen: doneOpen(),
+      setDoneOpen
     };
   };
   const id = () => (isViewId(props.view) ? props.view : "list");
@@ -143,7 +150,8 @@ function kanban(tasks: Task[], ctx: Ctx) {
   const at = (t: Task) => (isDone(t) ? 3 : (t.board_column ?? 0) === 3 ? 0 : t.board_column ?? 0);
   return board(COLUMNS.map((name, n) => {
     const cards = byPosition(tasks.filter((t) => at(t) === n));
-    return column(name, cards, ctx, () => ({ board_column: n }));
+    const fold = n === 3 ? { open: ctx.doneOpen, set: ctx.setDoneOpen } : undefined;
+    return column(name, cards, ctx, () => ({ board_column: n }), undefined, undefined, fold);
   }));
 }
 
@@ -190,7 +198,8 @@ function skyline(tasks: Task[], ctx: Ctx) {
 function stream(tasks: Task[], ctx: Ctx) {
   const open = sortByDay(tasks.filter(notDone), ctx.tz);
   const missed = open.filter((t) => { const d = taskDay(t, ctx.tz); return d != null && d < ctx.today; });
-  const upcoming = open.filter((t) => { const d = taskDay(t, ctx.tz); return d != null && d >= ctx.today; });
+  // Undated tasks come last, after the dated ones.
+  const upcoming = open.filter((t) => { const d = taskDay(t, ctx.tz); return d == null || d >= ctx.today; });
   return board([
     column("Missed", missed, ctx, null),
     column("Upcoming", upcoming, ctx, null, {}, () => ({ due_on: ctx.today })),
@@ -271,14 +280,26 @@ type PatchFor = (task: Task) => Patch;
 // `patch` moves a dropped task into the column; `add` gives the fields a
 // task made here starts with. A column that takes drops takes new tasks
 // the same way unless told otherwise.
-function column(head: JSX.Element, cards: Task[], ctx: Ctx, patch: PatchFor | null, cardOptions?: CardOptions, add: (() => Patch) | null = patch && (() => patch({} as Task))) {
+// A column that folds: its cards hide while `open` is false, and the count
+// and drop target stay.
+interface Fold { open: boolean; set: (open: boolean) => void }
+
+function column(head: JSX.Element, cards: Task[], ctx: Ctx, patch: PatchFor | null, cardOptions?: CardOptions, add: (() => Patch) | null = patch && (() => patch({} as Task)), fold?: Fold) {
   const addable = Boolean(ctx.onAdd && add);
+  const name = typeof head === "string" ? <span>{head}</span> : head;
   return (
-    <section class="vcol" {...(patch ? dropZone(ctx, patch) : {})}>
-      <h2>{typeof head === "string" ? <span>{head}</span> : head}<span class="count">{cards.length}</span>{addButton(ctx, add)}</h2>
-      <div class={addable ? "vcards addable" : "vcards"} onClick={addable ? addOnEmptySpace(ctx, add!) : undefined}>
-        <For each={cards} fallback={<div class="vnone" />}>{(t) => card(t, ctx, cardOptions)}</For>
-      </div>
+    <section class={fold && !fold.open ? "vcol folded" : "vcol"} {...(patch ? dropZone(ctx, patch) : {})}>
+      <h2>
+        {fold
+          ? <button type="button" class="vfold" aria-expanded={fold.open} onClick={() => fold.set(!fold.open)}>{fold.open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}{name}</button>
+          : name}
+        <span class="count">{cards.length}</span>{addButton(ctx, add)}
+      </h2>
+      <Show when={!fold || fold.open}>
+        <div class={addable ? "vcards addable" : "vcards"} onClick={addable ? addOnEmptySpace(ctx, add!) : undefined}>
+          <For each={cards} fallback={<div class="vnone" />}>{(t) => card(t, ctx, cardOptions)}</For>
+        </div>
+      </Show>
     </section>
   );
 }

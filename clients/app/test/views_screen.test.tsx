@@ -59,6 +59,10 @@ describe("views screen filters", () => {
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
     const board = viewsScreen(store, nav, "kanban", { scope: "local" });
+    // Done starts folded; the click is delegated, so the board must be in the document.
+    document.body.append(board.el);
+    board.el.querySelector<HTMLButtonElement>(".vfold")!.click();
+    board.el.remove();
     const columns = [...board.el.querySelectorAll(".vcol")].map((c) => [...c.querySelectorAll(".vcard .vtitle")].map((n) => n.textContent));
     expect(columns).toEqual([["Buy milk", "Write report"], [], [], ["Filed taxes"]]);
     expect(titles(viewsScreen(store, nav, "planner", { scope: "local" }).el)).not.toContain("Filed taxes");
