@@ -324,7 +324,7 @@ describe("connections", () => {
 });
 
 describe("settings lists", () => {
-  it("lists a browser extension's token with the device tokens, so it can be signed out", async () => {
+  it("lists an extension token with the device tokens, so it can be signed out", async () => {
     const extension = { id: "d2", kind: "extension", name: null, user_agent: null, ip_address: null, last_used_at: null, created_at: "2026-11-02T10:00:00Z", current: false };
     const { el, rowOf } = await open({}, "account", { devices: [{ id: "d1", kind: "device", name: "This desktop", user_agent: null, ip_address: null, last_used_at: null, created_at: "2026-11-01T10:00:00Z", current: true }, extension] });
     await tick();
