@@ -210,6 +210,15 @@ impl Publication {
         super::live(self.row.taken_down_at, self.row.expires_at)
     }
 
+    /// Restoring an archived page needs its snapshot, so only an unpublished
+    /// or expired page drops it.
+    fn clear_snapshot(&mut self) {
+        self.row.title.clear();
+        self.row.body.clear();
+        self.row.link_targets = json!({});
+        self.row.linked_page_ids.clear();
+    }
+
     /// `"title", "path", "url"` as `Publication.guard!` lists it.
     pub(crate) fn link(&self) -> Value {
         super::link(&self.row.title, &self.row.slug, self.row.host.as_deref())
@@ -1408,6 +1417,7 @@ async fn update(
     let mut publication = of_page(&mut tx, draft.page.id)
         .await?
         .ok_or_else(ApiError::not_found)?;
+    let was_live = publication.live();
     // Only the CSS changes; the rest of the look waits for a republish.
     if publication.assign_custom_css(&params) {
         let css = publication.custom_css(by.preferences);
@@ -1422,6 +1432,13 @@ async fn update(
     display.extend(clean_display(&params));
     publication.row.display = Value::Object(display);
     publication.assign_access(&params, ctx.zone).await?;
+    // An expired page's snapshot is cleared, so a new expiry alone can't
+    // bring it back.
+    if !was_live && publication.live() {
+        return Err(params::invalid(&[
+            "Publish the page again to share it".to_string()
+        ]));
+    }
     let slug = publication.assign_slug(&params)?;
     let domain = publication.assign_domain(&mut tx, &params).await?;
     if slug || domain {
@@ -1480,10 +1497,26 @@ pub(crate) async fn take_down(
     }
     publication.row.taken_down_at = Some(time::now());
     publication.row.takedown_reason = Some("unpublished".into());
+    publication.clear_snapshot();
     publication.save(conn).await?;
     publication.release_slugs(conn).await?;
     let events = publication.announce(conn).await?;
     Ok((publication.serialize(&draft.page, by.zone), events))
+}
+
+/// Drops the snapshot of every expired page that is not archived, for the
+/// daily clean-up.
+pub(crate) async fn clear_expired(pool: &sqlx::PgPool) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE publications SET title = '', body = '', link_targets = '{}', \
+         linked_page_ids = '{}', updated_at = $1 \
+         WHERE expires_at < $1 AND takedown_reason IS DISTINCT FROM 'archived' \
+         AND (title <> '' OR body <> '' OR link_targets <> '{}' OR linked_page_ids <> '{}')",
+    )
+    .bind(time::now())
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 #[cfg(test)]
