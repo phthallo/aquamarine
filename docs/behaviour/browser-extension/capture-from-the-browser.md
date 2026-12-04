@@ -69,7 +69,7 @@ There is no extended state for the menu item and the shortcut. For the popup, th
 
 A task made by any of these ways is an unscheduled task with no date, like any other captured task ([unscheduled tasks](../tasks/inbox.md)). It shows up in the app within 30 seconds, or when the app's window becomes visible ([records and sync](../foundations/records-and-sync.md#the-change-feed)).
 
-**Today list.** The popup lists today's tasks: overdue ones first with the label "overdue", then scheduled ones with their time, then ones due today. A task that is in more than one of these is shown once. Each row has a checkbox, labelled "Done: <title>" for screen readers. Ticking it completes the task; unticking reopens it. If the request fails, the checkbox goes back and the status shows the error. When nothing is scheduled the list reads "Nothing scheduled". The "Open Aquamarine" link at the bottom opens a new tab. Before the first refresh it points to the server's address; after a refresh it points to `<server>/<workspace id>/today`, which the server has no route for (see Open questions).
+**Today list.** The popup lists today's tasks: overdue ones first with the label "overdue", then scheduled ones with their time, then ones due today. A task that is in more than one of these is shown once. Each row has a checkbox, labelled "Done: <title>" for screen readers. Ticking it completes the task; unticking reopens it. If the request fails, the checkbox goes back and the status shows the error. When nothing is scheduled the list reads "Nothing scheduled". The "Open Aquamarine" link at the bottom opens a new tab. Before the first refresh it points to the server's address; after a refresh it points to `<server>/<workspace id>/app/today`, the web app's Today.
 
 The popup shows the last list it stored at once, then replaces it with fresh data when the server answers.
 
@@ -142,12 +142,10 @@ Other status messages: "Not connected" (no server or token stored), "Can't reach
 - **Very long selections.** Titles are cut at 300 characters with no notice; the rest is lost, since the notes hold only the page title and address.
 - **Double press.** Pressing "Add" twice quickly sends the text twice and makes two tasks.
 - **Text with several lines.** One "Add" can make up to several tasks, and the status says how many.
-- **"Open Aquamarine" link.** After the first refresh it points to `<server>/<workspace id>/today`. The server has no route for that path, so the link gives a "not found" page. See Open questions.
 - **Offline browser.** Captures wait in the extension; the popup's today list and the badge show errors until the server answers.
 
 ## Open questions and verification
 
-- **Looks like a bug: "Open Aquamarine" link.** `clients/extension/popup.js` builds `<server>/<workspace id>/today`. `crates/aquamarine-server/src/routes/web_app.rs` serves `/{account_id}/app` and `/{account_id}/app/{*rest}`, and no `/{account_id}/today` (bug-triage #34).
 - **Looks like a bug: stale badge after a popup capture.** Only the menu item and shortcut schedule a refresh after 1.5 seconds.
 - **Looks like a bug: no reason for a failed background capture.** Only a red "!" shows.
 - **Product call: on a 401 the extension keeps the token.** The app forgets it and returns to sign-in.

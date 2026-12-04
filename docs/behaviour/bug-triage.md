@@ -41,7 +41,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 | 31 | Auto-extend runs only while the Focus screen is open | low | fix | fixed |
 | 32 | Capture submits on Enter during IME composition | low | fix | fixed |
 | 33 | Encryption settings copy says titles stay readable | low | fix | fixed |
-| 34 | Browser extension "Open Aquamarine" link has no route | low | fix | still present |
+| 34 | Browser extension "Open Aquamarine" link has no route | low | fix | fixed |
 | 35 | Webhook addresses are not checked for private networks | low | fix | fixed |
 | 36 | Encrypting an extension collection does not send the outbox first | low | fix | changed |
 | 37 | Search may match a locked note by its empty title | low | fix if confirmed | not a bug |
