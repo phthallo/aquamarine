@@ -8,6 +8,7 @@ import { movedEvent, pendingEvent } from "../ai_session";
 import { Decide, ProposalBar, marks } from "./ai_inline";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
+import { Chip } from "~/ui/chip";
 import { Stepper } from "~/ui/stepper";
 import { Segmented } from "~/ui/segmented";
 import { draggable, dropTarget, type Payload } from "../dnd";
@@ -455,9 +456,9 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
             </Show>
           </Stepper>
           <Show when={pickedZone()}>{(z) => (
-            <button type="button" class="zone-chip" title="Change the timezone the calendar is shown in" onClick={() => setZoneOpen(true)}>
+            <Chip tone="warn" class="zone-chip" title="Change the timezone the calendar is shown in" onClick={() => setZoneOpen(true)}>
               <Globe size={12} aria-hidden="true" /><span>Shown in {z()}</span>
-            </button>
+            </Chip>
           )}</Show>
         </div>
         <div class="actions">

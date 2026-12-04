@@ -18,6 +18,7 @@ import { LoadState } from "./load_state";
 import { ZoneNotice } from "./zone_notice";
 import { DayTray } from "./today_tray";
 import { Button } from "../ui/button";
+import { Chip } from "../ui/chip";
 import { EmptyState } from "../ui/empty-state";
 import { OverflowMenu, type Action } from "../ui/overflow-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
@@ -163,7 +164,7 @@ function QuestionChip(props: { store: Store; overdue: Task[]; dismissed: Readonl
   return (
     <Show when={list().length}>
       <Popover open={open()} onOpenChange={setOpen} placement="bottom-start">
-        <PopoverTrigger as="button" type="button" class="q-chip">{label()}</PopoverTrigger>
+        <PopoverTrigger as={Chip} tone="warn" class="q-chip">{label()}</PopoverTrigger>
         <PopoverContent class="q-pop w-[340px]">
           <Show when={current()}>{(q) => (
             <>

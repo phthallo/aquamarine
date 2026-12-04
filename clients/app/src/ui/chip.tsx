@@ -7,7 +7,8 @@ import { cn } from "~/lib/utils"
 
 type ChipTone = "neutral" | "accent" | "warn" | "danger" | "ok"
 
-type ChipProps = {
+// Other button attributes apply to a clickable chip, so it can be a popover or menu trigger.
+type ChipProps = Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, "onClick" | "title" | "class" | "children"> & {
   tone?: ChipTone
   size?: "sm" | "md"
   // Makes the chip a toggle button.
@@ -23,7 +24,7 @@ type ChipProps = {
 }
 
 const Chip = (props: ChipProps) => {
-  const [local] = splitProps(props, ["tone", "size", "pressed", "onClick", "removable", "onRemove", "removeLabel", "title", "class", "children"])
+  const [local, others] = splitProps(props, ["tone", "size", "pressed", "onClick", "removable", "onRemove", "removeLabel", "title", "class", "children"])
   const attrs = () => ({
     class: cn("chip", local.class),
     "data-tone": local.tone ?? "neutral",
@@ -35,7 +36,7 @@ const Chip = (props: ChipProps) => {
       when={local.removable}
       fallback={
         <Show when={local.onClick || local.pressed !== undefined} fallback={<span {...attrs()}>{local.children}</span>}>
-          <button type="button" {...attrs()} aria-pressed={local.pressed} onClick={local.onClick}>{local.children}</button>
+          <button type="button" {...others} {...attrs()} aria-pressed={local.pressed} onClick={local.onClick}>{local.children}</button>
         </Show>
       }
     >

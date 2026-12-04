@@ -676,8 +676,7 @@ button.event:not(.block):hover { background: var(--state-hover); }
   :is(.tl-head .day-nav, .page > header .title-group .stepper) .icon-btn { width: 44px; height: 44px; }
   .tl-head :is(.overflow-more, .q-chip) { min-width: 44px; min-height: 44px; }
 }
-.q-chip { align-self: center; padding: 2px 10px; border: 1px solid color-mix(in srgb, var(--warn) 55%, transparent); border-radius: 999px; background: none; color: var(--warn); font: inherit; font-size: var(--text-xs); cursor: pointer; white-space: nowrap; }
-.q-chip:hover, .q-chip[aria-expanded="true"] { background: color-mix(in srgb, var(--warn) 12%, transparent); }
+.q-chip { align-self: center; }
 .q-pop { display: flex; flex-direction: column; gap: 6px; }
 .q-pager { display: flex; align-items: center; gap: 4px; align-self: flex-end; margin: -6px -8px 0 0; color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 .q-pager button { display: grid; place-items: center; width: 26px; height: 26px; border: 0; border-radius: var(--radius); background: none; color: var(--ink-2); cursor: pointer; }
@@ -2362,7 +2361,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 .page > header .title-group { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .page > header .title-group .stepper { display: flex; align-items: center; gap: 2px; }
 .page > header .title-group .today-btn { margin-inline: 2px; }
-.zone-chip { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border: 0; border-radius: var(--radius-lg); background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--ink); font: inherit; font-size: var(--text-xs); white-space: nowrap; cursor: pointer; min-width: 0; }
+.zone-chip { min-width: 0; }
 .zone-chip span { overflow: hidden; text-overflow: ellipsis; }
 .view-picker .chev { color: var(--ink-3); margin-left: -2px; }
 .filter-btn.on { border-color: var(--accent); color: var(--accent-text); }
