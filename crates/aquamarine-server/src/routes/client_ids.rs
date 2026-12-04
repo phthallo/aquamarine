@@ -18,9 +18,12 @@ pub(crate) fn requested(params: &Params) -> Result<Option<Uuid>, ApiError> {
 }
 
 /// Whether `account` already has the record `id` in `table`, which makes
-/// this create a repeat. Another workspace's record with the id is a 409.
-/// Locks the id until the transaction ends, so two attempts at once wait
-/// for each other instead of failing on the primary key.
+/// this create a repeat. Another workspace's record with the id is a 409,
+/// and one this workspace made and then deleted is a 410, so a retry sent
+/// after another device deleted the record does not bring it back. The
+/// change log keeps deletes for 90 days. Locks the id until the
+/// transaction ends, so two attempts at once wait for each other instead
+/// of failing on the primary key.
 pub(crate) async fn made(
     conn: &mut PgConnection,
     table: &'static str,
@@ -36,11 +39,24 @@ pub(crate) async fn made(
             .bind(id)
             .fetch_optional(&mut *conn)
             .await?;
-    repeat(owner, account)
+    let deleted = owner.is_none()
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM changes \
+             WHERE account_id = $1 AND record_id = $2 AND action = 'deleted')",
+        )
+        .bind(account)
+        .bind(id)
+        .fetch_one(&mut *conn)
+        .await?;
+    repeat(owner, deleted, account)
 }
 
-fn repeat(owner: Option<Uuid>, account: Uuid) -> Result<bool, ApiError> {
+fn repeat(owner: Option<Uuid>, deleted: bool, account: Uuid) -> Result<bool, ApiError> {
     match owner {
+        None if deleted => Err(ApiError::new(
+            StatusCode::GONE,
+            "the record with that id was deleted",
+        )),
         None => Ok(false),
         Some(owner) if owner == account => Ok(true),
         Some(_) => Err(ApiError::new(
@@ -55,13 +71,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_id_is_new_repeated_or_taken_by_another_workspace() {
+    fn an_id_is_new_repeated_deleted_or_taken_by_another_workspace() {
         let here = Uuid::from_u128(1);
         let there = Uuid::from_u128(2);
-        assert!(!repeat(None, here).unwrap());
-        assert!(repeat(Some(here), here).unwrap());
+        assert!(!repeat(None, false, here).unwrap());
+        assert!(repeat(Some(here), false, here).unwrap());
         assert_eq!(
-            repeat(Some(there), here).unwrap_err().status(),
+            repeat(None, true, here).unwrap_err().status(),
+            StatusCode::GONE
+        );
+        assert_eq!(
+            repeat(Some(there), false, here).unwrap_err().status(),
             StatusCode::CONFLICT
         );
     }
