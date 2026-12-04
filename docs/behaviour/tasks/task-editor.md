@@ -34,7 +34,7 @@ The dialog opens when the user:
 - chooses "New task" from the Lists header (its menu, when the pane is narrow) or the palette, or uses an add control in a task view ([task views](task-views.md#starting)); the control gives the new task its starting fields, for example a due date;
 - opens a task from Focus, from a link to a task, or from a task widget.
 
-Ctrl+N (Cmd+N, desktop app) does not open this dialog. It opens the capture chat ([quick capture](../shell/quick-capture.md), [inbox](inbox.md)).
+Ctrl+N (Cmd+N, desktop app) does not open this dialog. It docks Today's tray for capture ([quick capture](../shell/quick-capture.md), [inbox](inbox.md)).
 
 The dialog shows the task's saved values. For a new task the fields are empty except those the starting control gave. The title field has the keyboard. If the task is not on this device when the dialog opens, it shows "This task was deleted." instead of fields.
 
@@ -69,7 +69,7 @@ These fields show only once they hold a value or are picked from the "Add" row u
 | Subtasks | List and "Subtask" field | [Subtasks](subtasks.md). |
 | Tags | Text with suggestions | Placeholder "Tags"; comma separated. |
 | Repeat | Drop-down | "Does not repeat", "Every day", "Every weekday", "Every week", "Every month"; with a rule, a "Count from completion" check box ([recurrence](recurrence.md)). |
-| Page | Page picker | Links a note page; the "New" choice makes a page with the task's title. |
+| Note | Note picker | Links a note; the "New" choice makes a note with the task's title. |
 | Links | Record picker, label "Linked" | Links to other records; "Linked from" lists records that link here. |
 | Location | Text with suggestions | Placeholder "Location". |
 | Category | Text with suggestions | Placeholder "Category". |
@@ -150,7 +150,7 @@ After any of these the user is back on the screen they were on, with the task as
 
 **History and undo.** No undo. A saved change is reverted by editing again. Delete cannot be undone.
 
-**Containers.** The Project field moves the task into a project. The Page field links a note page.
+**Containers.** The Project field moves the task into a project. The Note field links a note.
 
 **Archived and locked state.** Archived projects are not offered in the Project field. A task already in one keeps it until changed.
 

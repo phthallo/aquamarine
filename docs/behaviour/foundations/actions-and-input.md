@@ -41,7 +41,7 @@ A new click anywhere ends the previous click's waiting window, so the earlier op
 
 **Keys.** Single-letter shortcuts and list keys work only when no text field, menu or dialog has the keyboard. Inside a text field, every key goes to the field, except the shortcuts listed as working everywhere in the [kit spec](../../rewrite/kit-spec.md) shortcut table (§5), which owns the full list of shortcuts. The palette opens with Alt+K on Linux and Windows and Cmd+K on macOS. Ctrl/Cmd+K, Ctrl/Cmd+P and Ctrl/Cmd+Shift+F no longer open it, and inside the page editor Cmd+K on macOS is the editor's link command ([command palette](../shell/command-palette.md)).
 
-**Keys by build.** A browser keeps Ctrl/Cmd+N, T, W, R, P, Tab and the digit keys for itself, so the desktop app binds them and the web app does not. The desktop app: Ctrl/Cmd+1 to 4 (Today, Calendar, Lists, Notes), Ctrl/Cmd+N (capture chat), Ctrl/Cmd+T, W and Tab (tabs) and Ctrl/Cmd+R (sync now). The web app: Alt+1 to 4 and Alt+N for the same screens and the capture chat (on a Mac, outside text fields only, because Option with a digit or N types a character). Both: `?` opens "Keyboard shortcuts", a list of the app-wide shortcuts, when no text field, menu or dialog has the keyboard; Ctrl/Cmd+J opens the AI when it is on; Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z (or Ctrl/Cmd+Y) outside a text field undo and redo the changes that offered an Undo button ([navigation](navigation.md#starting)).
+**Keys by build.** A browser keeps Ctrl/Cmd+N, T, W, R, P, Tab and the digit keys for itself, so the desktop app binds them and the web app does not. The desktop app: Ctrl/Cmd+1 to 4 (Today, Calendar, Lists, Notes), Ctrl/Cmd+N (capture), Ctrl/Cmd+T, W and Tab (tabs) and Ctrl/Cmd+R (sync now). The web app: Alt+1 to 4 and Alt+N for the same screens and capture (on a Mac, outside text fields only, because Option with a digit or N types a character). Both: `?` opens "Keyboard shortcuts", a list of the app-wide shortcuts, when no text field, menu or dialog has the keyboard; Ctrl/Cmd+J opens the AI when it is on; Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z (or Ctrl/Cmd+Y) outside a text field undo and redo the changes that offered an Undo button ([navigation](navigation.md#starting)).
 
 **Fields that open in place.** A rename field or an inline editor opens focused with its whole text selected, so typing replaces it.
 
@@ -83,6 +83,8 @@ A new click anywhere ends the previous click's waiting window, so the earlier op
 | "Double-click speed" | Sets the double-click window, 150 to 800 ms. | No effect on a click already waiting. |
 | Keyboard instead of pointer | Opens at once; Enter and Space activate the focused row. | Cannot happen. |
 | Narrow window | Same rules; the sidebar is a drawer, closed by Escape, a click on the dimmed content, or opening a screen from the shell. | No effect. |
+| Touch screen (hover: none) | A note's row menu button in the tree is always visible and 44 px; keyboard hints are hidden. | No effect. |
+| Window under 768 px wide | Text fields use 16 px text so iOS does not zoom when one is focused. | No effect. |
 | Web app | Same rules. The app does not bind the keys a browser keeps (Ctrl/Cmd+N, T, W, R, P, Tab and digits); it uses Alt+1 to 4 and Alt+N instead. | No effect. |
 
 ## Cancel and interrupt

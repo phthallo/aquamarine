@@ -4,19 +4,19 @@
 
 The inbox is not a place the user puts tasks. It is a status: every open task with no scheduled time is in the inbox, and every task that gets a scheduled time leaves it. The server sets the status each time a task is saved. A task's due date, project and tags do not matter.
 
-There is no Inbox screen. The inbox is the status filter "Inbox" of the Lists screen. It is shown as a count on the project row's "Inbox" chip, as "Inbox" in the cards layout of Today and in the Counts pane widget. Each opens the Lists screen in the list view filtered to the inbox, with the same task cards as any other filter ([task views](task-views.md)). The "Quick add" dialog (palette entry "Quick add task") puts tasks in fastest: it splits pasted text into several tasks and reads each line with the title rules ([title parsing](title-parsing.md)). Ctrl+N (Alt+N in the web app) does not open it. It opens the capture chat, which writes to the day's note and can also make tasks ([quick capture](../shell/quick-capture.md)).
+There is no Inbox screen. The inbox is the status filter "Inbox" of the Lists screen. It is shown as a count on the project row's "Inbox" chip, as "Inbox" in the cards layout of Today and in the Counts pane widget. Each opens the Lists screen in the list view filtered to the inbox, with the same task cards as any other filter ([task views](task-views.md)). Writing in the tray's write box puts tasks in fastest: a line written as "- [ ] task", or a message turned into a task with "Make it a task", is split into tasks and each line is read with the title rules ([title parsing](title-parsing.md)). Ctrl+N (Alt+N in the web app) docks that tray. It writes to the day's note and can also make tasks ([quick capture](../shell/quick-capture.md)).
 
 ## The simple case
 
-The user opens the palette, picks "Quick add task", types "Call the dentist tomorrow 15m #home" in the "Quick add" dialog and presses Enter. Once typing paused, a line under the box read "Saved as “Call the dentist” · due tomorrow · 15 min · #home". The dialog closes. The "Inbox" chip's count goes up by one at once. A moment later the line is replaced by the parsed task, "Call the dentist", due tomorrow, 15 minutes, tag "home". It is still in the inbox, because it has a due date but no scheduled time.
+The user presses Ctrl+N and, in the tray's write box, types "Call the dentist tomorrow 15m #home" and presses Enter. With the AI off, the message shows "Make it a task"; they click it. The "Inbox" chip's count goes up by one at once. A moment later the local task is replaced by the parsed task, "Call the dentist", due tomorrow, 15 minutes, tag "home". It is still in the inbox, because it has a due date but no scheduled time.
 
 ## The interaction, event by event
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Typing: Quick add dialog opens
-    Typing --> Closed: Escape or click outside (discard)
-    Typing --> Sent: Enter or "Add to inbox" (commit)
+    [*] --> Typing: the tray's write box
+    Typing --> Closed: Escape or Close (text lost)
+    Typing --> Sent: "Make it a task" or a "- [ ]" line (commit)
     Sent --> InInbox: the line is shown at once, then replaced by the server's tasks
     InInbox --> Planned: a scheduled time is set
     Planned --> InInbox: "Unschedule", or the scheduled time cleared
@@ -28,8 +28,7 @@ stateDiagram-v2
 
 A task enters the inbox when the user:
 
-- **Quick adds.** The palette entry "Quick add task" (also found as "quick add" or "new task"). The dialog is titled "Quick add"; its text box has the hint "Call the dentist tomorrow 15m #home" and its button is "Add to inbox".
-- **Captures by other routes.** The capture chat (Ctrl+N, Alt+N in the web app, the "Capture" button or the palette entry "Capture"), the browser extension, Slack, the Android app or the API ([quick capture](../shell/quick-capture.md)).
+- **Captures.** The tray's write box (Ctrl+N, Alt+N in the web app, the "Capture" button or the palette entry "Capture"), the browser extension, Slack, the Android app or the API ([quick capture](../shell/quick-capture.md)).
 - **Saves a task without a scheduled time** in the task editor ([task editor](task-editor.md)), or with "New task" on the Lists screen.
 - **Unschedules a task:** "Unschedule" in the task editor, clearing the "Scheduled" field, or dropping a scheduled task on the project row's "Inbox" chip or on a sidebar link to the inbox ([drag tasks](drag-tasks.md)).
 - **Reopens a done task** that has no scheduled time ([complete, pause and reopen](complete-pause-and-reopen.md)).
@@ -40,17 +39,15 @@ The list has no "Done today" section. When the workspace has no task at all, Lis
 
 ### Ending at once
 
-Pressing Enter or the button with a blank box does nothing. Escape or a click outside closes the dialog and the typed text is lost, with no confirmation.
+Pressing Enter with a blank write box does nothing. Escape inside the tray or "Close" closes it, and text typed and not sent is lost, with no confirmation.
 
 ### Becoming extended
 
-In the dialog, Enter adds and Shift+Enter starts a new line. The hint beside the button reads "Enter to add, Shift+Enter for a new line". While the add is running the button is disabled so a second press does nothing.
+In the write box, Enter sends and Shift+Enter starts a new line. A task is made from a "- [ ]" line, or from a sent message with "Make it a task" ([quick capture](../shell/quick-capture.md)). There is no preview of how a line parses.
 
 ### While extended
 
-When the box holds one line and typing pauses for 300 ms, the dialog asks the server to read it and shows what it would save: "Saved as “<title>”" followed by the fields it read (day and time, "due <day>", length, repeat, "@ <place>", "#tag", project, priority), separated by " · ". Nothing shows when the server read nothing from the line, when the box has several lines, or when the server cannot be reached.
-
-On Enter, the captured text appears in the inbox at once as one task whose title is the whole text typed, with no fields, before the server has read it. If the text had several lines, this single entry holds all of them until the server answers. Offline, it stays as that entry until the device can reach the server.
+The captured text appears in the inbox at once as one task whose title is the whole text, with no fields, before the server has read it. If the text had several lines, this single entry holds all of them until the server answers. Offline, it stays as that entry until the device can reach the server.
 
 ### Finishing
 
@@ -69,12 +66,12 @@ The count updates as tasks arrive. Nothing marks which tasks are new.
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| One line | One task, with a preview. | No effect. |
+| One line | One task. | No effect. |
 | Bulleted list | One task per bullet; unbulleted lines are dropped. | No effect. |
 | Plain lines, no bullets | One task per line. | No effect. |
-| Offline | One entry holding the whole text, until sent; no preview. | Same. |
+| Offline | One entry holding the whole text, until sent. | Same. |
 | Source | "web", "extension", "desktop", "android" or "api" is stored with the capture. | No effect. |
-| Narrow window | Same; the dialog fits the width. | No effect. |
+| Narrow window | Same; the tray docks at the bottom of the page. | No effect. |
 | Encrypted workspace | Same; the text goes to the server in plain text ([privacy model](../../privacy-model.md)). | No effect. |
 | Member (not owner) | Same as owner. | No effect. |
 
@@ -82,12 +79,12 @@ The count updates as tasks arrive. Nothing marks which tasks are new.
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | Closes the dialog; text lost. | Not applicable: the dialog closes when the add starts. |
-| Click outside | Same. | Same. |
-| Navigate away | Cannot happen while the dialog is open. | The capture continues. |
-| Switch workspace | The dialog belongs to the workspace it was opened in. Not confirmed. | A capture still queued is kept on this device for that workspace and sent when the same person is back in it ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
+| Escape | Closes the tray; unsent text lost. | The capture continues. |
+| Click outside | No effect. | No effect. |
+| Navigate away | The tray stays docked. | The capture continues. |
+| Switch workspace | Not confirmed. | A capture still queued is kept on this device for that workspace and sent when the same person is back in it ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
 | Window hidden or closed | The typed text is lost. | The queued capture is kept and sent next time. |
-| Server unreachable | The text can still be added; it waits in the outbox. | The inbox shows the single entry until the server answers. |
+| Server unreachable | The text can still be sent; it waits in the outbox. | The inbox shows the single entry until the server answers. |
 | Signed out | The app returns to sign-in. | A queued capture is kept and sent after the same person signs in again. |
 | Key unavailable | Cannot happen. Tasks are not encrypted. | Cannot happen. |
 | Changed elsewhere | The count follows the change within 30 seconds. | Same. |
@@ -136,7 +133,6 @@ The count updates as tasks arrive. Nothing marks which tasks are new.
 
 - **Looks like a bug (low): a heading line above a bulleted list is dropped** without notice.
 - **Looks like a bug (low): an offline capture of several lines shows as one task** with all the text as its title.
-- **Not confirmed:** what an open "Quick add" dialog does when the workspace is switched.
-- Kept tests: `crates/aquamarine-server/src/routes/captures.rs` unit test `a_paste_becomes_one_task_per_bullet_or_else_per_line`. Contract cases `tasks/captures-create`, `tasks/captures-bullets` and `tasks/unschedule`. `clients/app/test/task_screens.test.tsx` "open the Tasks list filtered to the inbox or to that project" and "previews what a line saves as once typing pauses".
+- Kept tests: `crates/aquamarine-server/src/routes/captures.rs` unit test `a_paste_becomes_one_task_per_bullet_or_else_per_line`. Contract cases `tasks/captures-create`, `tasks/captures-bullets` and `tasks/unschedule`. `clients/app/test/task_screens.test.tsx` "open the Tasks list filtered to the inbox or to that project".
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

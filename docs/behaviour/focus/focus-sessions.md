@@ -23,7 +23,7 @@ stateDiagram-v2
     Running --> Done: "Done now" / Ctrl+E (task done, block ends now)
     Running --> Paused: "Pause" / Space (task paused)
     Running --> Stopped: "Stop session" / "Stop" (task unchanged)
-    Running --> Stopped: "Move to inbox" (task unscheduled)
+    Running --> Stopped: "Remove time" (task unscheduled)
     Done --> Offer: "Start another", or a next task
     Paused --> Running: "Resume"
 ```
@@ -80,7 +80,7 @@ The running card shows:
 | Enter | | Edit the task (not while a button has focus) |
 | Ctrl+S or Cmd+S | | Add a subtask |
 
-**Actions menu:** Done (E); Done now (Ctrl+E); Pause (Space); Extend with +5, +10, +15, +30, +1 h and +2 h; "Shorten by 15 min" (disabled at 1 minute); "Auto-extend" or "Turn off auto-extend" (A); with a task: "Add subtask", "Edit task", "Move to inbox"; "Stop session".
+**Actions menu:** Done (E); Done now (Ctrl+E); Pause (Space); Extend with +5, +10, +15, +30, +1 h and +2 h; "Shorten by 15 min" (disabled at 1 minute); "Auto-extend" or "Turn off auto-extend" (A); with a task: "Add subtask", "Edit task", "Remove time"; "Stop session".
 
 **Extend and shorten.** Extend adds minutes up to a total of 240; at 240 the "Extend" button is disabled. Shorten takes 15 minutes off, never below 1. When the session's task has a calendar block that had started and had not ended when the session began, the block is resized by the same amount, here and on the server, so both end together.
 
@@ -94,7 +94,7 @@ The running card shows:
 | Done now (Ctrl+E) | Finished | Marked done; its calendar block ends at this moment, if the block had started |
 | Pause (Space) | Stopped | Marked paused |
 | Stop session, or Stop (no task) | Stopped | Unchanged |
-| Move to inbox | Stopped | Unscheduled, so it goes back to the inbox |
+| Remove time | Stopped | Unscheduled, so it goes back to the inbox |
 | Last subtask checked | Finished | Marked done |
 
 The session gets its end time at the moment of the press. The screen then shows the finished card: the task title ("No task" if none), "<Done|Paused|Stopped> after <time>" ("Done" for finished, "Paused" if the task is paused, otherwise "Stopped"), "Resume" for a paused task, "Next: <title>" for the first suggestion, and "Start another". Below it, "Recent" lists finished sessions, newest first, each with a tick or a dash, the task title ("No task" if none), the time it took and when it started. Clicking one opens `focus/<id>`, the same finished card for that session. Stopping a session before the app has sent its start works: both are sent in order.

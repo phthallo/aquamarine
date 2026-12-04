@@ -2,7 +2,7 @@
 
 ## Summary
 
-The user can create a note, a folder or a section. A note is created from the "New note" button of the sidebar, the "New page" button of the Notes screen, a "New page" menu item, a click on a link to a missing page, a missing node in the link graph, or the palette. A folder or section is created from the tree header or a row's context menu and starts with its title being renamed. This document owns a new note before its first save, the discard of a blank new note, and the titles of new folders and sections. Today's daily note is in [daily note](daily-note.md); notes made from a template are in [templates](templates.md).
+The user can create a note, a folder or a section. A note is created from the "New note" button of the sidebar, the "New note" button of the Notes screen, a "New note" menu item, a click on a link to a missing page, a missing node in the link graph, or the palette. A folder or section is created from the tree header or a row's context menu and starts with its title being renamed. This document owns a new note before its first save, the discard of a blank new note, and the titles of new folders and sections. Today's daily note is in [daily note](daily-note.md); notes made from a template are in [templates](templates.md).
 
 ## The simple case
 
@@ -22,8 +22,8 @@ stateDiagram-v2
 
 ### Starting
 
-- **New note.** The "New note" button beside the sidebar's "Notes" heading, "New page" on the Notes screen header, "New page" on a folder or section row (it opens that container first and puts the note inside it), the "New page" palette command (also found as "new note" or "new file"), and a click on a wikilink or a missing node of the link graph. A missing page opens with its title already filled in from the link text.
-- **New folder, new section.** Buttons beside the sidebar's "Notes" heading ("New folder", "New section"), the Notes screen's "New page" menu, and the "New folder" and "New section" menu items on rows. The row is created at once, titled "New folder" or "New section", the container it is in opens, and its rename field opens ([rename a page](rename-a-page.md)). A new section is always at the top level.
+- **New note.** The "New note" button beside the sidebar's "Notes" heading, "New note" on the Notes screen header, "New note" on a folder or section row (it opens that container first and puts the note inside it), the "New note" palette command (also found as "new page" or "new file"), and a click on a wikilink or a missing node of the link graph. A missing page opens with its title already filled in from the link text.
+- **New folder, new section.** Buttons beside the sidebar's "Notes" heading ("New folder", "New section"), the Notes screen's "New note" menu, and the "New folder" and "New section" menu items on rows. The row is created at once, titled "New folder" or "New section", the container it is in opens, and its rename field opens ([rename a page](rename-a-page.md)). A new section is always at the top level.
 - **Template.** Choosing a template creates a note from it ([templates](templates.md)).
 - **New note from the browser extension, share targets and import** are covered in their own documents.
 

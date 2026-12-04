@@ -33,10 +33,10 @@ stateDiagram-v2
 - **Notes.** A note row is a link with the note's icon (a document glyph when it has none) and its title. A note that has notes under it shows them indented below it; there is no arrow to close them.
 - **Folders.** A folder row shows an arrow, its icon (an open or closed folder glyph when it has none) and its title. A closed folder with contents shows a count of what it holds. A folder is closed until the user opens it. Opening or closing is remembered on this device.
 - **Sections.** A section row shows an arrow and its title, with no icon. A section is open until the user closes it. An open section with nothing in it shows "Drag pages or folders here". An empty workspace shows "No pages yet".
-- **Notes screen detail.** Each note row also shows a star when the note is a favorite, up to three of its tags, and when it was last edited. The Notes screen tree does not mark the open note. The screen's header holds "Today's note" and a "New page" button with "New folder" and "New section" beside it, and an "Archived" section lists archived pages below the tree.
+- **Notes screen detail.** Each note row also shows a star when the note is a favorite, up to three of its tags, and when it was last edited. The Notes screen tree does not mark the open note. The screen's header holds "Today's note" and a "New note" button with "New folder" and "New section" beside it, and an "Archived" section lists archived pages below the tree.
 - **Favorites in the sidebar.** When any note is a favorite, the sidebar lists the favorite notes by title, in title order, above the tree, as a group named "Favorite notes". Each row shows the note's icon (a star when it has none) and opens the note; the open note is marked. A note leaves the list when it is unmarked or archived.
 - **Sidebar header.** Beside the "Notes" heading are the buttons "Daily note", "New section", "New folder" and "New note".
-- **Opening a menu.** Right click, the context-menu key, or the "…" button at the right of a row (its label is "<title> actions"). The menu depends on the kind of row, see Finishing.
+- **Opening a menu.** Right click, the context-menu key, or the "…" button at the right of a row (its label is "<title> actions"). On touch screens (hover: none) the button is always visible and 44 px, because iOS sends no long-press context-menu event. The menu depends on the kind of row, see Finishing.
 - **Keyboard.** Folders and sections take focus with Tab. Enter opens or closes them, F2 starts a rename ([rename a page](rename-a-page.md)). Notes are links: Tab reaches them and Enter opens them. The tree has no arrow-key or Space handling. Not confirmed whether the list keys from [actions and input](../foundations/actions-and-input.md) reach it.
 
 ### Ending at once
@@ -66,10 +66,10 @@ While the window runs, a second click on the same note opens it in a new tab and
 | Row | Items |
 |---|---|
 | Note | "Open"; "Open in new tab" (where tabs exist); "Rename" (F2); "Add icon" or "Change icon"; "Add to favorites" or "Remove from favorites"; "Duplicate"; "Move to"; "Archive" |
-| Folder | "New page"; "New folder"; "Rename" (F2); "Add icon" or "Change icon"; "Move to"; "Delete" |
-| Section | "New page"; "New folder"; "Rename" (F2); "Delete" |
+| Folder | "New note"; "New folder"; "Rename" (F2); "Add icon" or "Change icon"; "Move to"; "Delete" |
+| Section | "New note"; "New folder"; "Rename" (F2); "Delete" |
 
-"Move to" is missing when the page has nowhere to go (always for a section). On a locked note "Rename" is disabled and reads "No key on this device". A menu item runs after the menu has closed ([actions and input](../foundations/actions-and-input.md#starting)). What each item does: [rename](rename-a-page.md), [create](create-a-page.md), [move](move-a-page.md), [archive and delete](delete-and-restore-a-page.md), [icon, favorite, duplicate and open in new tab](page-actions.md). "New page" and "New folder" on a folder or section open it first.
+"Move to" is missing when the page has nowhere to go (always for a section). On a locked note "Rename" is disabled and reads "No key on this device". A menu item runs after the menu has closed ([actions and input](../foundations/actions-and-input.md#starting)). What each item does: [rename](rename-a-page.md), [create](create-a-page.md), [move](move-a-page.md), [archive and delete](delete-and-restore-a-page.md), [icon, favorite, duplicate and open in new tab](page-actions.md). "New note" and "New folder" on a folder or section open it first.
 
 ## Modifiers
 
