@@ -47,7 +47,7 @@ async function refresh() {
     const [ me, today ] = await Promise.all([ AquamarineApi.me(), AquamarineApi.today() ]);
     AquamarineApi.applyPreferences(document.documentElement, me.account?.preferences);
     await AquamarineApi.save({ me, today });
-    $("open").href = `${(await AquamarineApi.settings()).server}/${me.account.id}/today`;
+    $("open").href = `${(await AquamarineApi.settings()).server}/${me.account.id}/app/today`;
     renderToday(today);
     setStatus("", "");
     if (await AquamarineApi.waiting()) ext.runtime.sendMessage({ type: "sync" }).catch(() => {});
