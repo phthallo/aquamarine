@@ -100,7 +100,7 @@ async fn server() -> Json<Server> {
         origin: crate::site::origin(),
         sign_in: SignInMethods {
             github,
-            email: mail_configured() && !github,
+            email: mail_configured(),
         },
     })
 }
