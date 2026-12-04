@@ -227,7 +227,9 @@ signs it out in Settings, Devices.
 | `notes_list` | `read:notes` | `query?`, `limit?` | List active notes, newest first, without bodies. `query` searches titles and bodies. |
 | `notes_get` | `read:notes` | `id` | A note with its body, tags and links. |
 | `notes_create` | `write:notes` | `title`, `body?`, `parent_id?`, `tags?` | Create a note. |
-| `notes_update` | `write:notes` | `id`, `title?`, `body?`, `parent_id?`, `tags?` | Change a note's title, body, parent or tags. |
+| `notes_update` | `write:notes` | `id`, `title?`, `body?`, `parent_id?`, `tags?`, `confirm?` | Change a note's title, body, parent or tags. A new body replaces the whole note. |
+| `notes_append` | `write:notes` | `id`, `text` | Add Markdown to the end of a note, keeping what it holds. |
+| `notes_replace_section` | `write:notes` | `id`, `heading`, `text`, `confirm?` | Replace the text under one heading of a note, up to the next heading of the same or a higher level. The heading line stays. |
 | `notes_publication_get` | `read:notes` | `id` | A note's publication, or null, and the links that would not work for visitors if it were published now. |
 | `notes_publish` | `publish:notes` | `id`, `confirm?`, `display?`, `password?`, `expires_at?`, `slug?`, `domain_id?` | Publish a note, or republish it with its current text. Keeps the URL and settings. When links would not work for visitors it fails with the list; call again with `confirm: true` to publish anyway. |
 | `notes_unpublish` | `publish:notes` | `id`, `confirm_takedown?` | Take a published note offline. When other published notes link to it, it fails with their list; call again with `confirm_takedown: true`. |
@@ -243,7 +245,7 @@ signs it out in Settings, Devices.
 | `events_list` | `read:calendar` | `from?`, `to?` | List calendar events overlapping a range of days, 14 days from today by default. |
 | `events_create` | `write:calendar` | `title`, `starts_at`, `ends_at`, `all_day?`, `location?`, `meeting_url?`, `description?`, `tags?`, `record_refs?` | Create a calendar event. |
 | `events_update` | `write:calendar` | `id`, `title?`, `starts_at?`, `ends_at?`, `all_day?`, `location?`, `meeting_url?`, `description?`, `tags?`, `record_refs?` | Change or reschedule a calendar event. |
-| `events_delete` | `write:calendar` | `id` | Delete a calendar event. |
+| `events_delete` | `write:calendar` | `id`, `confirm?` | Delete a calendar event. |
 | `search` | any `read:` scope | `query` | Search notes, tasks, projects and routines. Only the families the token can read are searched. |
 
 ### Resources

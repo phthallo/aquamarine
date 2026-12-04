@@ -19,6 +19,9 @@ export interface Bulk {
 // The server decides at most this many changes per batch request.
 const BATCH = 100;
 
+// Tools that change a note's body, which a sync does not bring.
+const NOTE_EDITS = new Set(["notes_update", "notes_append", "notes_replace_section"]);
+
 // One conversation. A thread started by dragging onto something keeps
 // what it was dropped on: the context sent with each of its messages, a
 // label for it, and how to find that element again to point at it.
@@ -352,7 +355,7 @@ export class AiSession {
   async reload(actions: AiAction[]) {
     await this.store.refresh();
     for (const action of actions) {
-      if (action.tool === "notes_update" && typeof action.arguments.id === "string" && this.store.pages.has(action.arguments.id)) {
+      if (NOTE_EDITS.has(action.tool) && typeof action.arguments.id === "string" && this.store.pages.has(action.arguments.id)) {
         await this.store.loadPage(action.arguments.id).catch(() => {});
       }
     }
@@ -445,7 +448,7 @@ const CORE: Record<string, [string, string]> = {
   tasks_create: ["Add", "task"], tasks_update: ["Change", "task"], tasks_complete: ["Complete", "task"], tasks_reopen: ["Reopen", "task"],
   tasks_pause: ["Pause", "task"], tasks_resume: ["Resume", "task"], tasks_unschedule: ["Unschedule", "task"],
   events_create: ["Add", "event"], events_update: ["Change", "event"], events_delete: ["Delete", "event"],
-  notes_create: ["Add", "note"], notes_update: ["Edit", "note"], notes_move: ["Move", "note"], notes_archive: ["Archive", "note"],
+  notes_create: ["Add", "note"], notes_update: ["Edit", "note"], notes_append: ["Edit", "note"], notes_replace_section: ["Edit", "note"], notes_move: ["Move", "note"], notes_archive: ["Archive", "note"],
   notes_restore: ["Restore", "note"], notes_publish: ["Publish", "note"], notes_unpublish: ["Unpublish", "note"],
   projects_create: ["Add", "project"], projects_update: ["Change", "project"], projects_archive: ["Archive", "project"],
   routines_start: ["Start", "routine"], routines_advance: ["Advance", "routine"], routines_defer: ["Defer", "routine step"],

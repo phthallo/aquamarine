@@ -841,6 +841,21 @@ async fn call_extension(
     Ok(reply)
 }
 
+const SEALED_LOSS: &str = "This workspace is end-to-end encrypted, so this change keeps no \
+    copy to undo it with. Show the person what will be lost, then call again with \
+    `confirm: true`.";
+
+/// A change in an end-to-end encrypted collection that would lose text for
+/// good, which `run_unlogged` cannot undo, sent without `confirm: true`.
+fn unconfirmed_loss(name: &str, args: &Map<String, Value>) -> bool {
+    let loses = match name {
+        "events_delete" | "notes_replace_section" => true,
+        "notes_update" => args.get("body").is_some_and(|b| !b.is_null()),
+        _ => false,
+    };
+    loses && args.get("confirm") != Some(&Value::Bool(true))
+}
+
 /// `McpWorkspace#call`: a read runs now; a write goes through
 /// `Ai::Executor`, so it is recorded with what undo needs.
 async fn call(
@@ -883,6 +898,9 @@ async fn call(
     let tool = toolbox::workspace_tool(&mut tx, ws.account_id, name, key_ring, false)
         .await?
         .ok_or_else(ApiError::not_found)?;
+    if sealed && unconfirmed_loss(name, &args) {
+        return Ok(workspace::failure(SEALED_LOSS, Map::new()));
+    }
     let (events, reply) = if sealed {
         let (events, reply) =
             executor::run_unlogged(&mut tx, &ws, &caller.session, &tool, &args).await?;
@@ -990,6 +1008,39 @@ async fn publication(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_encrypted_change_that_loses_text_needs_confirm() {
+        let cases = [
+            ("events_delete", json!({ "id": "e" }), true),
+            (
+                "events_delete",
+                json!({ "id": "e", "confirm": true }),
+                false,
+            ),
+            (
+                "events_delete",
+                json!({ "id": "e", "confirm": "true" }),
+                true,
+            ),
+            ("notes_update", json!({ "id": "p", "body": "new" }), true),
+            ("notes_update", json!({ "id": "p", "title": "x" }), false),
+            (
+                "notes_replace_section",
+                json!({ "id": "p", "heading": "h", "text": "t" }),
+                true,
+            ),
+            ("notes_append", json!({ "id": "p", "text": "t" }), false),
+            ("events_update", json!({ "id": "e", "title": "x" }), false),
+        ];
+        for (name, args, expected) in cases {
+            assert_eq!(
+                unconfirmed_loss(name, args.as_object().unwrap()),
+                expected,
+                "{name} {args}"
+            );
+        }
+    }
 
     /// `DocsHelper#schema_type`.
     fn schema_type(schema: &Value) -> String {

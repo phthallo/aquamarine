@@ -31,6 +31,8 @@ const ALL_TOOLS: &[&str] = &[
     "notes_get",
     "notes_create",
     "notes_update",
+    "notes_append",
+    "notes_replace_section",
     "notes_publication_get",
     "notes_publish",
     "notes_unpublish",

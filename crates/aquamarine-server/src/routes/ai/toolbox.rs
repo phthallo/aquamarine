@@ -38,6 +38,8 @@ pub(super) const RESULT_LIMIT: usize = 20_000;
 const SEALED_TEXT_TOOLS: &[(&str, &str)] = &[
     ("notes_create", "pages"),
     ("notes_update", "pages"),
+    ("notes_append", "pages"),
+    ("notes_replace_section", "pages"),
     ("notes_publish", "pages"),
     ("events_update", "calendar_events"),
     ("events_delete", "calendar_events"),
@@ -682,6 +684,12 @@ pub(super) async fn summary(
                 format!("Edit {name}: {}", parts.join(", "))
             }
         }
+        "notes_append" => format!("Add to {}", page(conn, account, &arg("id")).await?),
+        "notes_replace_section" => format!(
+            "Edit {}: rewrite {}",
+            page(conn, account, &arg("id")).await?,
+            quoted(&arg("heading"))
+        ),
         "notes_move" => {
             let to = if has("parent_id") {
                 format!("into {}", page(conn, account, &arg("parent_id")).await?)

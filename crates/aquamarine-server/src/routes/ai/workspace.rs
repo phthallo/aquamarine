@@ -157,6 +157,8 @@ pub(super) fn tools() -> Vec<Tool> {
         fields.extend(extra.clone());
     }
     let only_id = json!({ "id": id });
+    let body = json!({ "type": "string", "description": "Markdown" });
+    let confirm = json!({ "type": "boolean", "description": "Needed over MCP in an end-to-end encrypted workspace, where the change has no undo" });
     let tool = |name, scope, description, properties: Value, required: &[&str]| Tool {
         name,
         scope,
@@ -203,9 +205,29 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_update",
             "write:notes",
-            "Change a note's title, body, parent or tags.",
-            with_id(&page_fields),
+            "Change a note's title, body, parent or tags. A new body replaces the whole note.",
+            {
+                let mut fields = with_id(&page_fields);
+                if let Some(fields) = fields.as_object_mut() {
+                    fields.insert("confirm".into(), confirm.clone());
+                }
+                fields
+            },
             &["id"],
+        ),
+        tool(
+            "notes_append",
+            "write:notes",
+            "Add Markdown to the end of a note, keeping what it holds.",
+            json!({ "id": id, "text": body }),
+            &["id", "text"],
+        ),
+        tool(
+            "notes_replace_section",
+            "write:notes",
+            "Replace the text under one heading of a note, up to the next heading of the same or a higher level. The heading line stays.",
+            json!({ "id": id, "heading": { "type": "string", "description": "The heading's text, without the leading #" }, "text": body, "confirm": confirm }),
+            &["id", "heading", "text"],
         ),
         tool(
             "notes_publication_get",
@@ -323,7 +345,7 @@ pub(super) fn tools() -> Vec<Tool> {
             "events_delete",
             "write:calendar",
             "Delete a calendar event.",
-            only_id.clone(),
+            json!({ "id": id, "confirm": confirm }),
             &["id"],
         ),
         tool(
@@ -705,6 +727,66 @@ fn text(args: &Map<String, Value>, key: &str) -> String {
     args.get(key).map(params::to_s).unwrap_or_default()
 }
 
+/// `body` with `text` after it, a blank line between them.
+fn appended(body: &str, text: &str) -> String {
+    let body = body.trim_end();
+    let text = text.trim_matches('\n');
+    if body.is_empty() {
+        format!("{text}\n")
+    } else {
+        format!("{body}\n\n{text}\n")
+    }
+}
+
+/// The level and text of a Markdown ATX heading line.
+fn heading(line: &str) -> Option<(usize, &str)> {
+    let level = line.chars().take_while(|c| *c == '#').count();
+    let rest = &line[level..];
+    ((1..=6).contains(&level) && (rest.is_empty() || rest.starts_with([' ', '\t'])))
+        .then(|| (level, rest.trim().trim_end_matches('#').trim_end()))
+}
+
+/// `body` with the text under the first heading named `name` (ignoring
+/// case) replaced by `text`, up to the next heading of the same or a
+/// higher level; `None` when no heading has that name. Lines inside code
+/// fences are not headings.
+fn with_section(body: &str, name: &str, text: &str) -> Option<String> {
+    let name = name.trim().trim_start_matches('#').trim();
+    let lines: Vec<&str> = body.lines().collect();
+    let mut fenced = false;
+    let mut found: Option<(usize, usize)> = None;
+    let mut end = lines.len();
+    for (i, line) in lines.iter().enumerate() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fenced = !fenced;
+            continue;
+        }
+        let Some((level, title)) = (!fenced).then(|| heading(line)).flatten() else {
+            continue;
+        };
+        match found {
+            None if title.eq_ignore_ascii_case(name) => found = Some((i, level)),
+            Some((_, at)) if level <= at => {
+                end = i;
+                break;
+            }
+            _ => {}
+        }
+    }
+    let (start, _) = found?;
+    let mut out: Vec<&str> = lines[..=start].to_vec();
+    let text = text.trim_matches('\n');
+    if !text.is_empty() {
+        out.extend(text.lines());
+    }
+    if end < lines.len() {
+        out.push("");
+        out.extend(&lines[end..]);
+    }
+    Some(out.join("\n") + "\n")
+}
+
 /// `Array(value)`.
 pub(super) fn array(value: Option<&Value>) -> Vec<Value> {
     match value {
@@ -890,6 +972,38 @@ async fn result(
                 &mut writes.changes,
                 None,
                 target.as_deref(),
+                &Params(attrs),
+            )
+            .await?;
+            one(conn, ws, "Page", page).await?
+        }
+        "notes_append" | "notes_replace_section" => {
+            let page = find_id(conn, "pages", account, &id).await?;
+            let current = one(conn, ws, "Page", page).await?;
+            let old = match current.get("body") {
+                Some(Value::String(body)) => body.as_str(),
+                _ if current.get("ciphertext").is_some() => {
+                    return Err(refused(
+                        "this note is end-to-end encrypted; change it on a device that holds the key",
+                    ));
+                }
+                _ => "",
+            };
+            let added = text(args, "text");
+            let body = if name == "notes_append" {
+                appended(old, &added)
+            } else {
+                with_section(old, &text(args, "heading"), &added)
+                    .ok_or_else(|| refused("the note has no heading with that text"))?
+            };
+            let mut attrs = Map::new();
+            attrs.insert("body".into(), json!(body));
+            let page = save_page(
+                conn,
+                account,
+                &mut writes.changes,
+                None,
+                Some(&page.to_string()),
                 &Params(attrs),
             )
             .await?;
@@ -1271,6 +1385,32 @@ pub(super) async fn search(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_section_is_replaced_up_to_the_next_heading_of_its_level() {
+        let body = "# Trip\nintro\n## Packing\nsocks\n### Bags\none\n```\n# not a heading\n```\n## Route\nnorth\n";
+        assert_eq!(
+            with_section(body, "packing", "boots\nhat").as_deref(),
+            Some("# Trip\nintro\n## Packing\nboots\nhat\n\n## Route\nnorth\n")
+        );
+        assert_eq!(
+            with_section(body, "## Route", "south\n").as_deref(),
+            Some(
+                "# Trip\nintro\n## Packing\nsocks\n### Bags\none\n```\n# not a heading\n```\n## Route\nsouth\n"
+            )
+        );
+        assert_eq!(with_section(body, "not a heading", "x"), None);
+        assert_eq!(with_section(body, "Weather", "x"), None);
+    }
+
+    #[test]
+    fn appended_text_keeps_the_note_and_a_blank_line_before_it() {
+        assert_eq!(
+            appended("# Log\n- one\n\n", "- two"),
+            "# Log\n- one\n\n- two\n"
+        );
+        assert_eq!(appended("", "- two\n"), "- two\n");
+    }
 
     #[test]
     fn to_i_reads_numbers_as_ruby_does() {
