@@ -8,6 +8,7 @@ import { CORE, forgetKeys, keysFor, loadedKeys } from "./collection_keys";
 import { forgetLinkIndex } from "./link_index";
 import { EVENT_FIELDS, PAGE_FIELDS, Sealing } from "./sealing";
 import { derivedFields, linkTargets } from "./markdown";
+import { referencesIn } from "./references";
 import { readVault, type ImportPlanItem } from "./vault_import";
 import { inTauri } from "./platform";
 import { anyFilter, passes, type SearchFilters } from "./search_filters";
@@ -21,7 +22,7 @@ const SYNC_EVERY = 30000;
 // prunes the change feed after 90 days, and the page list is capped.
 const REFRESH_EVERY = 24 * 60 * 60 * 1000;
 const CALENDARS_KEPT = 12;
-const CONFLICT_COPY = " (conflict copy)";
+export const CONFLICT_COPY = " (conflict copy)";
 // A focus session started without a task or a length.
 export const FOCUS_MINUTES = 25;
 // A scheduled task without a length, as the calendar draws it.
@@ -51,6 +52,9 @@ interface Storage {
   setItem(key: string, value: string): void;
   removeItem(key: string): void;
 }
+
+// The note ids a page links to and the page ids that link to it.
+export interface LinkEdges { out: Set<string>; in: Set<string> }
 
 export interface StoreOptions {
   fetch?: typeof globalThis.fetch;
@@ -203,6 +207,7 @@ export class Store extends EventTarget {
   private _opening: Promise<void> | null = null;
   // The last sealed form of each record's text, reused while it is unchanged.
   private _sealCache = new WeakMap<object, { plain: string; form: SavedSeal }>();
+  private _linkCache: { pages: Page[]; names: Map<string, string>; graph: Map<string, LinkEdges>; referrers: Map<string, Set<string>> } | null = null;
   // Bumped on workspace switch and sign-out so a fetch started before
   // the change throws its results away instead of writing them into the
   // new workspace.
@@ -2075,10 +2080,23 @@ export class Store extends EventTarget {
 
   // Pages with a link that goes to `page`.
   backlinksOf(page: Page): Page[] {
-    const names = this.linkNames();
-    return [...this.pages.values()]
-      .filter((p) => p.id !== page.id && [...namesOf(p).links].some((name) => names.get(name) === page.id))
+    return [...(this.linkGraph().get(page.id)?.in ?? [])]
+      .map((id) => this.pages.get(id)!)
       .sort((a, b) => a.title.localeCompare(b.title));
+  }
+
+  // Which notes each page links to and which pages link to it, by id. Links
+  // to oneself are left out. Rebuilt when any page record is replaced.
+  linkGraph(): Map<string, LinkEdges> {
+    return this.linkCache().graph;
+  }
+
+  // The "<extension>/<record id>" refs in `page`'s body on this device.
+  refsOf(page: Page) { return namesOf(page).refs; }
+
+  // Ids of the pages on this device whose body links `ref`.
+  localReferrers(ref: string): string[] {
+    return [...(this.linkCache().referrers.get(ref) ?? [])];
   }
 
   // The copies kept of `page` when another device's body would have been
@@ -2091,14 +2109,45 @@ export class Store extends EventTarget {
 
   // Lowercased name => note id, ranked as linkTarget says.
   private linkNames() {
-    const notes = [...this.pages.values()].filter(isNote);
+    return this.linkCache().names;
+  }
+
+  // `pages` is written from outside the store and even replaced whole, so
+  // the cache checks every record against the last build instead of
+  // relying on each writer to invalidate it. Page objects are replaced,
+  // never changed, so comparing them by identity is enough.
+  private linkCache() {
+    const cache = this._linkCache;
+    if (cache && cache.pages.length === this.pages.size) {
+      let i = 0, same = true;
+      for (const p of this.pages.values()) if (p !== cache.pages[i++]) { same = false; break; }
+      if (same) return cache;
+    }
+    const pages = [...this.pages.values()];
+    const notes = pages.filter(isNote);
     const names = new Map<string, string>();
     const add = (name: string, id: string) => { if (name && !names.has(name)) names.set(name, id); };
     for (const group of [notes.filter((p) => !p.archived_at), notes.filter((p) => p.archived_at)]) {
       for (const p of group) add(p.title.trim().toLowerCase(), p.id);
       for (const p of group) for (const a of namesOf(p).aliases) add(a, p.id);
     }
-    return names;
+    const graph = new Map<string, LinkEdges>();
+    const edges = (id: string) => { let e = graph.get(id); if (!e) graph.set(id, (e = { out: new Set(), in: new Set() })); return e; };
+    const referrers = new Map<string, Set<string>>();
+    for (const p of pages) {
+      const { links, refs } = namesOf(p);
+      for (const name of links) {
+        const target = names.get(name);
+        if (!target || target === p.id) continue;
+        edges(p.id).out.add(target);
+        edges(target).in.add(p.id);
+      }
+      for (const ref of refs) {
+        const set = referrers.get(ref);
+        if (set) set.add(p.id); else referrers.set(ref, new Set([p.id]));
+      }
+    }
+    return (this._linkCache = { pages, names, graph, referrers });
   }
 
   // Persistence ------------------------------------------------------------
@@ -2434,7 +2483,7 @@ export function isNote(page: Page) {
 // The lowercased names a page links to and its aliases: from the body once
 // it is on this device, else from the server's columns, which an encrypted
 // note leaves empty. Page objects are replaced, never changed, on update.
-const NAMES = new WeakMap<Page, { links: Set<string>; aliases: string[] }>();
+const NAMES = new WeakMap<Page, { links: Set<string>; aliases: string[]; refs: string[] }>();
 function namesOf(page: Page) {
   let names = NAMES.get(page);
   if (!names) {
@@ -2442,7 +2491,8 @@ function namesOf(page: Page) {
     const aliases = loaded ? derivedFields(page.body!).aliases : page.aliases ?? [];
     names = {
       links: loaded ? linkTargets(page.body!) : new Set((page.links || []).map((t) => t.trim().toLowerCase())),
-      aliases: aliases.map((a) => a.trim().toLowerCase()).filter(Boolean)
+      aliases: aliases.map((a) => a.trim().toLowerCase()).filter(Boolean),
+      refs: loaded ? referencesIn(page.body!) : []
     };
     NAMES.set(page, names);
   }

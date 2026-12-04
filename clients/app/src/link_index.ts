@@ -61,6 +61,13 @@ class LinkIndex {
     return Object.values(this.saved.sources[source.key] || {}).filter((e) => e.refs.includes(ref));
   }
 
+  // The rows of every source that linked `ref` when the index last caught
+  // up, read without asking the server or opening any row.
+  known(ref: string): IndexEntry[] {
+    if (this.saved.account !== this.store.accountId) return [];
+    return Object.values(this.saved.sources).flatMap((rows) => Object.values(rows).filter((e) => e.refs.includes(ref)));
+  }
+
   // Looks at the same source share one request while it runs.
   private update(source: IndexSource) {
     const running = this.looks.get(source.key);

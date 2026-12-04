@@ -1,5 +1,5 @@
 import { createSignal, createEffect, createMemo, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
-import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, Ellipsis, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, Link, Minimize2, Pencil, Plus, Rows3, Star, Tag, Underline } from "lucide-solid";
+import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, Link, Minimize2, Pencil, Plus, Rows3, Star, Tag, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
 import { isNote, type Store } from "../store";
@@ -40,6 +40,7 @@ import { glideTo } from "~/lib/glide";
 import { notesLinking, rewriteLinks, skippedLinksNote } from "../note_rename";
 import { canLink, renameLinks } from "../wikilink_rename";
 import { matchTitles } from "../editor/note_titles";
+import { openGraph } from "./link_graph_widget";
 
 // Opens the record a reference link names in its extension's tab.
 function openReference(store: Store, nav: Pick<Nav, "go">, href: string, label: string) {
@@ -400,6 +401,7 @@ function PageEditor(props: PageViewProps) {
       ] : []),
       { label: p.favorite ? "Remove from favorites" : "Add to favorites", glyph: Star, aliases: ["star", "favourite"], run: () => attempt(() => props.store.favoritePage(p.id)) },
       { label: "Duplicate page", glyph: Copy, aliases: ["copy page"], run: duplicate },
+      { label: "Show graph for this note", glyph: Network, aliases: ["links", "backlinks"], run: () => openGraph(props.store, props.nav, p.id) },
       p.archived_at
         ? { label: "Restore page", glyph: ArchiveRestore, run: () => attempt(() => props.store.restorePage(p.id)) }
         : { label: "Archive page", glyph: Archive, aliases: ["delete", "trash"], run: archive }
@@ -506,7 +508,7 @@ function PageEditor(props: PageViewProps) {
               <Show when={p().archived_at}>
                 <button type="button" aria-label="Restore" title="Restore" onClick={() => attempt(() => props.store.restorePage(p().id))}><ArchiveRestore size={14} /></button>
               </Show>
-              <Show when={!p().archived_at}><NoteMenu store={props.store} pageId={p().id} title={title()} body={body()} /></Show>
+              <Show when={!p().archived_at}><NoteMenu store={props.store} pageId={p().id} title={title()} body={body()} onGraph={() => openGraph(props.store, props.nav, p().id)} /></Show>
             </span>
           )}
         </Show>
@@ -557,7 +559,7 @@ function PageEditor(props: PageViewProps) {
 
 // The note's … menu: how suggestions while writing behave in this note,
 // over the per-kind choices in Settings.
-function NoteMenu(props: { store: Store; pageId: string; title: string; body: string }) {
+function NoteMenu(props: { store: Store; pageId: string; title: string; body: string; onGraph: () => void }) {
   const value = () => (suggestionSaves(), noteOverride(props.store, props.pageId) ?? "default");
   const anyway = () => (suggestionSaves(), suggestAnyway(props.store, props.pageId));
   // Read when the menu opens, not on every keystroke. The model's reading,
@@ -578,6 +580,8 @@ function NoteMenu(props: { store: Store; pageId: string; title: string; body: st
     <DropdownMenu>
       <DropdownMenuTrigger as="button" type="button" aria-label="Note options" title="Note options"><Ellipsis size={14} /></DropdownMenuTrigger>
       <DropdownMenuContent>
+        <DropdownMenuItem onSelect={props.onGraph}>Graph</DropdownMenuItem>
+        <DropdownMenuSeparator />
         <DropdownMenuGroup>
           <DropdownMenuGroupLabel>Suggestions in this note</DropdownMenuGroupLabel>
           <DropdownMenuRadioGroup value={value()} onChange={(v: string) => saveNoteOverride(props.store, props.pageId, v === "suggest" || v === "off" ? v : null)}>

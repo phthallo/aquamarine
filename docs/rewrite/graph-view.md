@@ -1,6 +1,6 @@
 # Graph view
 
-Status: planned 2026-12-04. Not built.
+Status: phases 1 to 4 built 2026-12-04 on `feat/graph-view`. Phase 5 not built.
 
 ## Goal
 

@@ -17,6 +17,8 @@ export interface Widget {
   filter?: unknown;
   // The task list widget shows its filters and views.
   detailed?: boolean;
+  // The links widget's graph shows two steps out.
+  depth?: 2;
 }
 
 export interface Tab {

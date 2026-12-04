@@ -11,6 +11,8 @@ export const TILE_WIDTHS = { compact: 420, medium: 640 } as const;
 export const SHORT_HEIGHT = 420;
 // Room for a column beside the content, such as a note's outline.
 export const WIDE_WIDTH = 1100;
+// Below this a drawing, such as the links graph, gives way to a list.
+export const NARROW_WIDTH = 260;
 
 const ORDER: TileSize[] = ["compact", "medium", "full"];
 const EVENT = "tilechange";
