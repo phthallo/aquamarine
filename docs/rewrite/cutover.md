@@ -266,15 +266,23 @@ in the database and Rails reads them.
 
 ## 6. After
 
-Each of these needs the owner's OK.
+Done in the repository:
 
-1. Remove Rails: the `app/`, `config/`, `db/` Rails files, the Gemfile and the
-   Rails Dockerfile. Drop the `solid_queue_*` tables and the cache database
-   at the same time, or later.
-2. Remove Tauri (`clients/app`), after the phone test. The Rust server renders
-   published pages itself and does not read `clients/app/dist`. Rails
-   still needs `published.html` from it, so remove Rails first.
-3. Merge to main. The work is on `feat/rust-slint`.
+1. The Rails files (`app/`, `config/`, `db/`, the Gemfile and the Rails
+   Dockerfile) were removed in `bda19194`. `git ls-files app config db Gemfile`
+   lists nothing on main, so the rollback in section 5 needs an older commit
+   or image, not main.
+2. The work is on main. `.github/workflows/image.yml` builds the image from
+   main and pushes it to ghcr as `latest`.
+3. `clients/app` stays. It is the only client, for the web app and the Tauri
+   desktop app. The Rust server renders published pages itself and does not
+   read `clients/app/dist`.
+
+Still needs the owner's OK, and whether it was done in production is not
+known here:
+
+1. Drop the `solid_queue_*` tables and the cache database. The Rust server's
+   migrations do not create or read them.
 
 ## Known differences from Rails
 
