@@ -47,7 +47,7 @@ A gate is left only by completing it. Signing out or a 401 answer returns to the
 | Screen | Route | Reached from |
 |---|---|---|
 | Today | `today` | Sidebar, Ctrl+1 (Alt+1 in the web app) |
-| Lists | `tasks`, `tasks/<view>` | Sidebar, Ctrl+3 (Alt+3); the palette's "Inbox" and project rows, the Inbox counts and project chips open it filtered |
+| Lists | `tasks`, `tasks/<view>` | Sidebar, Ctrl+3 (Alt+3); the palette's "Unscheduled" and project rows, the Unscheduled counts and project chips open it filtered |
 | Calendar | `calendar` | Sidebar, Ctrl+2 (Alt+2) |
 | Routines | `routines`, `routines/<id>` (a run, or its Start view); `routines/<id>/start` (from a Start button, replaced by `routines/<id>`) | The sidebar once shown, the "Routines" button on Lists, a routine row. No key and no palette "Go" row. |
 | Notes | `pages` | Sidebar, Ctrl+4 (Alt+4) |
@@ -58,7 +58,7 @@ A gate is left only by completing it. Signing out or a 401 answer returns to the
 | Settings | `settings`, `settings/<tab>` | Sidebar, palette |
 | An extension view | `ext/...` | Sidebar, palette |
 
-Older routes still open the screen that replaced them: `inbox` opens Lists filtered to the status "Inbox", `projects` opens Lists, `project/<id>` opens Lists filtered to that project, `report` and `notifications` open Today. There is no separate Inbox or Projects screen; they are part of Lists, where projects are listed and edited ([projects](../tasks/projects.md)). An unknown route opens Today. The sidebar's "Inbox" link, when shown, opens Lists filtered to the inbox.
+Older routes still open the screen that replaced them: `inbox` opens Lists filtered to the status "Unscheduled", `projects` opens Lists, `project/<id>` opens Lists filtered to that project, `report` and `notifications` open Today. There is no separate Unscheduled or Projects screen; they are part of Lists, where projects are listed and edited ([projects](../tasks/projects.md)). An unknown route opens Today. The sidebar's "Unscheduled" link, when shown, opens Lists filtered to unscheduled tasks.
 
 In the web app the route shows in the address bar after `#/`, so a route can be bookmarked and the browser's Back and Forward move between routes in the current tab. The desktop app has no address bar.
 

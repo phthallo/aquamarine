@@ -10,7 +10,7 @@ The options page opens inside the browser's extension settings, not in a tab of 
 
 ## The simple case
 
-The user installs the extension, clicks its toolbar button and presses "Set up". The options page opens. They type `https://notes.example.org` in "Server" and press Enter or move away. The browser asks for permission to reach that address, and they allow it. The page shows "Sign in with GitHub". They press it; the page shows an 8-character code and the button "Copy code and open GitHub". They press that, confirm the code on GitHub, and return. The page reads "Signed in as <name>". The toolbar badge shows the inbox count.
+The user installs the extension, clicks its toolbar button and presses "Set up". The options page opens. They type `https://notes.example.org` in "Server" and press Enter or move away. The browser asks for permission to reach that address, and they allow it. The page shows "Sign in with GitHub". They press it; the page shows an 8-character code and the button "Copy code and open GitHub". They press that, confirm the code on GitHub, and return. The page reads "Signed in as <name>". The toolbar badge shows the unscheduled count.
 
 ## The interaction, event by event
 

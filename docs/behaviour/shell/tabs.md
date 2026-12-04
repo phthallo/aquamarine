@@ -62,7 +62,7 @@ The saved layout is written after 400 ms with no further change.
 | A routine run | The routine's name, "Routine" if unknown |
 | A tag | "#" and the tag |
 | Lists with a tag filter | "#" and the tag |
-| Lists filtered to the inbox | "Inbox" |
+| Lists filtered to unscheduled tasks | "Unscheduled" |
 | Lists filtered to a project | The project's name, "Project" if unknown |
 | Lists filtered to a date | The date |
 | Lists, no filter | "Lists" |
@@ -128,7 +128,7 @@ The saved layout is written after 400 ms with no further change.
 
 - Closing the only tab leaves Today, not the start page ([navigation](../foundations/navigation.md#edge-cases)).
 - A saved tab on a route that no longer exists opens Today in that tab.
-- Old routes in saved tabs are replaced when the tab is read: `inbox` becomes Lists filtered to the inbox, `projects` becomes Lists, `project/<id>` becomes Lists filtered to that project, `report` and `notifications` become Today.
+- Old routes in saved tabs are replaced when the tab is read: `inbox` becomes Lists filtered to unscheduled tasks, `projects` becomes Lists, `project/<id>` becomes Lists filtered to that project, `report` and `notifications` become Today.
 - A layout saved with fewer or malformed parts is repaired when read: a default layout is filled in and the malformed parts are dropped.
 - When the saved active tab names a route and the app is launched without a route, the saved active tab opens.
 

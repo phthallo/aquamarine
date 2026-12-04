@@ -66,6 +66,14 @@ describe("command palette", () => {
     expect(palette()).not.toBeNull();
   });
 
+  it("finds the Unscheduled list by its old name", async () => {
+    await boot({ tasks: [{ id: "a", title: "Undated", status: "inbox", position: 1, tags: [] }] });
+    await run("inbox");
+    await wait(30);
+    expect(location.hash).toBe("#/tasks/list");
+    expect(document.querySelector('.project-bar .chip[aria-pressed="true"]')?.textContent).toContain("Unscheduled");
+  });
+
   it("opens from the search button and gives focus back to it on Escape", async () => {
     const { container } = await boot();
     const search = container.querySelector<HTMLButtonElement>("button[aria-label='Search and commands']")!;

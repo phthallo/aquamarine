@@ -2,15 +2,15 @@
 
 ## Summary
 
-The browser extension (`clients/extension`, Manifest V3, Chrome and Firefox) sends text and pages from the browser to the workspace inbox. There are four ways in: the popup's text box ("Add"), the popup's "Save this page", the right-click item "Send to Aquamarine", and the shortcut Alt+Shift+A. The popup also lists today's tasks and lets the user tick them off.
+The browser extension (`clients/extension`, Manifest V3, Chrome and Firefox) sends text and pages from the browser to the workspace as unscheduled tasks. There are four ways in: the popup's text box ("Add"), the popup's "Save this page", the right-click item "Send to Aquamarine", and the shortcut Alt+Shift+A. The popup also lists today's tasks and lets the user tick them off.
 
 The extension is a separate small client. It is not the desktop app and does not use the app's local store, outbox or sync ([records and sync](../foundations/records-and-sync.md)): every action is one request to the server, made at once. A capture or saved page made while the server is unreachable waits in the extension's storage and is sent with the next background refresh; other failures are not kept. Connecting the extension to a server is covered in [extension sign-in and options](extension-sign-in-and-options.md).
 
-The toolbar badge shows the number of inbox tasks on an orange background, or nothing when the inbox is empty. It is refreshed in the background on the workspace's "Sync integrations every" interval, 15 minutes unless the preference says otherwise (see Interactions with other systems).
+The toolbar badge shows the number of unscheduled tasks on an orange background, or nothing when there are none. It is refreshed in the background on the workspace's "Sync integrations every" interval, 15 minutes unless the preference says otherwise (see Interactions with other systems).
 
 ## The simple case
 
-The user is reading an article, selects a sentence, right-clicks and chooses "Send to Aquamarine". The toolbar badge shows a green "+1". About a second and a half later the badge goes back to the inbox count, which is one higher. In Aquamarine a new inbox task exists: its title is the selected sentence, and its notes hold the article's title and address.
+The user is reading an article, selects a sentence, right-clicks and chooses "Send to Aquamarine". The toolbar badge shows a green "+1". About a second and a half later the badge goes back to the unscheduled count, which is one higher. In Aquamarine a new unscheduled task exists: its title is the selected sentence, and its notes hold the article's title and address.
 
 ## The interaction, event by event
 
@@ -64,10 +64,10 @@ There is no extended state for the menu item and the shortcut. For the popup, th
 
 - The title is the selected text, trimmed and cut to 300 characters. Without a selection it is the tab's title, cut to 300 characters; a tab with no title falls back to the link address, then to "Untitled". The link's own text is never used.
 - The notes are the address of the link, or of the page when no link was clicked. When there is a selection, the tab's title comes first, then a new line, then the address.
-- On success the badge shows a green "+1" and, 1.5 seconds later, the extension refreshes the inbox count. When the server could not be reached and the capture waits in the extension, the "+1" is grey.
+- On success the badge shows a green "+1" and, 1.5 seconds later, the extension refreshes the unscheduled count. When the server could not be reached and the capture waits in the extension, the "+1" is grey.
 - On failure the badge shows a red "!". No message explains why. The popup does not show the cause either.
 
-A task made by any of these ways is an inbox task with no date, like any other captured task ([inbox](../tasks/inbox.md)). It shows up in the app within 30 seconds, or when the app's window becomes visible ([records and sync](../foundations/records-and-sync.md#the-change-feed)).
+A task made by any of these ways is an unscheduled task with no date, like any other captured task ([unscheduled tasks](../tasks/inbox.md)). It shows up in the app within 30 seconds, or when the app's window becomes visible ([records and sync](../foundations/records-and-sync.md#the-change-feed)).
 
 **Today list.** The popup lists today's tasks: overdue ones first with the label "overdue", then scheduled ones with their time, then ones due today. A task that is in more than one of these is shown once. Each row has a checkbox, labelled "Done: <title>" for screen readers. Ticking it completes the task; unticking reopens it. If the request fails, the checkbox goes back and the status shows the error. When nothing is scheduled the list reads "Nothing scheduled". The "Open Aquamarine" link at the bottom opens a new tab. Before the first refresh it points to the server's address; after a refresh it points to `<server>/<workspace id>/today`, which the server has no route for (see Open questions).
 
@@ -97,7 +97,7 @@ The popup shows the last list it stored at once, then replaces it with fresh dat
 | Window hidden or closed | The popup closes. | The request in flight is not cancelled by closing the popup. Closing the whole browser may drop it. Not confirmed. |
 | Server unreachable or failing (5xx, 429) | The capture waits in the extension. | "Add" and "Save this page": status "The server is not answering. Saved here; it sends when the server is back.", and the box is cleared; then the popup's refresh fails and the status names how many captures wait. Menu and shortcut: grey "+1" badge. Ticking a task off is not kept: the checkbox goes back. |
 | Signed out | The popup shows "Connect to Aquamarine". | A request already sent may fail with the token message below. |
-| Key unavailable | Cannot happen. The extension holds no encryption key and never reads or writes encrypted content. | Cannot happen. Captures go to the inbox as plain tasks. See Encryption. |
+| Key unavailable | Cannot happen. The extension holds no encryption key and never reads or writes encrypted content. | Cannot happen. Captures become unscheduled plain tasks. See Encryption. |
 | Changed elsewhere | Cannot happen. A capture creates a new task and edits nothing. Ticking a task completes the version the server has. | Same. |
 | Deleted elsewhere | The Today list may still show a task deleted elsewhere until the next refresh. | Ticking a deleted task shows the server's error and the checkbox goes back. |
 | Input changes | Not applicable: the popup takes keyboard and pointer. | Not applicable. |
@@ -118,7 +118,7 @@ Other status messages: "Not connected" (no server or token stored), "Can't reach
 
 **History and undo.** No undo in the extension. To remove a captured task, use the app. A task completed from the popup can be reopened by unticking it.
 
-**Containers.** Captured tasks go to the inbox, not to a project.
+**Containers.** Captured tasks are unscheduled and are not in a project.
 
 **Archived and locked state.** Not applicable to a new task. Ticking a task in an archived project is not confirmed.
 

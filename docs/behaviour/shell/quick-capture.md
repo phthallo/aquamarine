@@ -54,7 +54,7 @@ The first message starts the work. It is added to today's daily note on this dev
 - **No AI.** With the AI off or the server unreachable, lines written as "- [ ] task" or "[ ] task" become tasks ("Task added", or "N tasks added"). A message with no such line shows "Make it a task", which makes one task of the whole text and takes the entry out of the note.
 - **Errors.** A failed AI run shows its error, or "The AI couldn't finish. Your words are in today's note." A failed note write shows "Not in today's note: <reason>".
 - **Encrypted notes.** When the workspace's notes are encrypted and this device has not agreed yet, the tray shows a notice: "Your notes are encrypted, so the assistant didn't read this. To let it, what you write here is sent without encryption to the server and to <AI name> (<host>)." with "Allow" and "Not now". Until the user allows, messages are only written to the note, as with the AI off. "Not now" asks again in the next session. "Allow" is remembered for that host.
-- **"Make it a task".** The raw text is queued as a "capture" write ([records and sync](../foundations/records-and-sync.md)) and a local task appears in the inbox with the whole text as its title. When the server accepts the capture, its tasks replace the local one: the first takes its place and further tasks are added. The server parses dates, clock times, repeats, places, durations, priority, tags and project, and splits the text this way: one non-blank line is one task; with several lines, only lines starting with a bullet ("-", "*", "•", "1." or "1)", "[ ]", "[x]") become tasks; if no line has a bullet, every non-blank line becomes a task. Text over 20,000 characters is refused.
+- **"Make it a task".** The raw text is queued as a "capture" write ([records and sync](../foundations/records-and-sync.md)) and a local unscheduled task appears with the whole text as its title. When the server accepts the capture, its tasks replace the local one: the first takes its place and further tasks are added. The server parses dates, clock times, repeats, places, durations, priority, tags and project, and splits the text this way: one non-blank line is one task; with several lines, only lines starting with a bullet ("-", "*", "•", "1." or "1)", "[ ]", "[x]") become tasks; if no line has a bullet, every non-blank line becomes a task. Text over 20,000 characters is refused.
 
 ## Modifiers
 
@@ -96,7 +96,7 @@ The first message starts the work. It is added to today's daily note on this dev
 
 **History and undo.** "Undo" on an entry and on each saved change; AI changes are also listed in [AI history](../ai/ai-history.md).
 
-**Containers.** Tasks made with "Make it a task" go to the inbox. Tasks made by the AI follow the AI's choice of project.
+**Containers.** Tasks made with "Make it a task" are unscheduled. Tasks made by the AI follow the AI's choice of project.
 
 **Archived and locked state.** A locked note cannot take the entry.
 

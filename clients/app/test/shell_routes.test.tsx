@@ -23,14 +23,14 @@ describe("an old address in the shell", () => {
     location.hash = "#/inbox";
     await wait(30);
     expect(location.hash).toBe("#/tasks/list");
-    expect(pressed()).toContain("Inbox");
+    expect(pressed()).toContain("Unscheduled");
     expect(history.length).toBe(entries + 1);
 
-    // The Inbox link while the Inbox is open.
+    // The old address again while that list is open.
     location.hash = "#/inbox";
     await wait(30);
     expect(location.hash).toBe("#/tasks/list");
-    expect(pressed()).toContain("Inbox");
+    expect(pressed()).toContain("Unscheduled");
     dispose();
   });
 
@@ -51,8 +51,8 @@ describe("an old address in the shell", () => {
     await wait(30);
     await store.refresh();
     await wait(30);
-    expect(root.querySelector('.tab[aria-selected="true"]')!.textContent).toContain("Inbox");
-    expect(root.querySelector('.project-bar .chip[aria-pressed="true"]')?.textContent).toContain("Inbox");
+    expect(root.querySelector('.tab[aria-selected="true"]')!.textContent).toContain("Unscheduled");
+    expect(root.querySelector('.project-bar .chip[aria-pressed="true"]')?.textContent).toContain("Unscheduled");
     dispose();
   });
 });

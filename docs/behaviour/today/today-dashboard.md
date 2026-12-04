@@ -100,7 +100,7 @@ In edit mode each card header shows a grip ("Drag to move"), "Move earlier" and 
 
 | Card | Content |
 |---|---|
-| Task summary | "<done> of <total> done" and a percentage, or "Nothing due today"; a progress bar; counts "Left today", "Overdue", "Inbox" and "Planned" (time of scheduled tasks left today, "0 min" when none). |
+| Task summary | "<done> of <total> done" and a percentage, or "Nothing due today"; a progress bar; counts "Left today", "Overdue", "Unscheduled" and "Planned" (time of scheduled tasks left today, "0 min" when none). |
 | Next up | The server's next task: today's first scheduled open task that has not ended, otherwise the first task due today with no time, otherwise the first overdue task. Its title opens the task. Empty: "Nothing left for today". |
 | Schedule | Events and scheduled tasks in time order. All-day events show "All day". Empty: "Nothing scheduled". |
 | Due today | Open unscheduled tasks due today. Empty: "Nothing due". |
@@ -110,7 +110,7 @@ In edit mode each card header shows a grip ("Drag to move"), "Move earlier" and 
 | A pane widget | The widget, adapted to the card's size. |
 | Unknown | "Unknown card". |
 
-The counts in the task summary open a task list in a tab: "Left today" with today's date, "Overdue" with everything up to yesterday, "Inbox" with the status "Inbox" (the inbox is a filter in Lists, not a screen). "Planned" is not a button. An empty dashboard shows "No cards. Use Edit, then Add card."
+The counts in the task summary open a task list in a tab: "Left today" with today's date, "Overdue" with everything up to yesterday, "Unscheduled" with the status "Unscheduled" (unscheduled tasks are a filter in Lists, not a screen). "Planned" is not a button. An empty dashboard shows "No cards. Use Edit, then Add card."
 
 ## Modifiers
 

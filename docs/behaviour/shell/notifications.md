@@ -52,7 +52,7 @@ The heading "Notifications" has a "Mark all read" button, shown only while somet
   - `pages/<id>` opens that note.
   - `tasks/<id>` opens that task.
   - an address beginning with `settings` opens Settings (the root, whatever follows).
-  - `today` or `tasks` open that screen. `inbox` opens the Tasks list view filtered to the status "Inbox".
+  - `today` or `tasks` open that screen. `inbox` opens the Tasks list view filtered to the status "Unscheduled".
   - any other address opens nothing: the row is plain text, and "Mark read" marks it.
   Following a row also closes the popover and the sidebar drawer.
 - **"Mark all read".** Every unread notification on this device is marked read at once, and one write is queued. It marks them read for the signed-in member only.

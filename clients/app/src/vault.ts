@@ -7,7 +7,7 @@
 // from what was last written, so the next pull tries again.
 //
 //   <vault>/<Parent>/<Title>.md       pages, folders named after parent pages
-//   <vault>/Tasks/{Inbox,Planned,Done}.md   task lists in Obsidian Tasks form
+//   <vault>/Tasks/{Unscheduled,Planned,Done}.md   task lists in Obsidian Tasks form
 //   <vault>/.aquamarine/tasks.json    every task as the server sends it
 //   <vault>/.aquamarine/layout.json   the workspace layout preference
 //   <vault>/.aquamarine/theme.css     the workspace's custom CSS
@@ -28,7 +28,7 @@ import { note, undoNote } from "./notify";
 import type { Page, Task } from "./types";
 
 const META = ".aquamarine";
-const TASK_FILES: Record<string, string> = { inbox: "Tasks/Inbox.md", planned: "Tasks/Planned.md", done: "Tasks/Done.md" };
+const TASK_FILES: Record<string, string> = { inbox: "Tasks/Unscheduled.md", planned: "Tasks/Planned.md", done: "Tasks/Done.md" };
 const TASK_PATHS = new Set(Object.values(TASK_FILES));
 const APPEARANCE = ["theme", "accent", "font", "density", "panels", "widget_placement", "theme_tokens", "theme_style", "themes", "time_format", "week_start", "start_page"];
 const FRONTMATTER = /^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/;
@@ -479,7 +479,7 @@ export class Vault extends EventTarget {
       const old = index.pages[page.id];
       if (old && old.title === page.title && parentOf(old.parent) === parentOf(page.parent_id)) kept.set(page.id, old.path);
     }
-    // The task lists' files are never a page's, or a page "Inbox" under "Tasks" would overwrite one.
+    // The task lists' files are never a page's, or a page "Unscheduled" under "Tasks" would overwrite one.
     const taken = new Set([...kept.values(), ...TASK_PATHS].map((p) => p.toLowerCase()));
     const used = new Map<string, number>();
     const next: Record<string, IndexEntry> = {};

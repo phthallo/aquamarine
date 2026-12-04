@@ -119,7 +119,7 @@ export function SidebarNav(props: {
       return e.clientY > rect.top + rect.height / 2;
     };
     const clear = () => el.classList.remove("drop-before", "drop-after", "drop-into");
-    // A task dropped on Inbox or Today moves there.
+    // A task dropped on Unscheduled or Today moves there.
     const takesTask = (payload: Payload) => payload.type === "task" && routeDestination(item.route, props.store) !== null;
     const off = dropTarget(el, {
       accepts: (payload) => takesTask(payload) || (isItem(payload) && payload.route !== item.route && sameSection(payload, item)),

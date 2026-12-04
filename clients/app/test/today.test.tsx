@@ -45,6 +45,8 @@ describe("today dashboard", () => {
     const summary = card(screen.el, "Task summary");
     expect(summary.querySelector(".big")!.textContent).toBe("1 of 2 done");
     expect(summary.querySelector(".count.warn b")!.textContent).toBe("1");
+    expect(summary.textContent).toContain("Unscheduled");
+    expect(summary.textContent).not.toContain("Inbox");
 
     await store.completeTask("t2");
     await wait();

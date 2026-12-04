@@ -7,7 +7,7 @@ A task can be dragged and dropped to change one thing about it: its day, project
 - **Cards in the task views** ([task views](task-views.md)) use the browser's own drag. A card is dragged by pressing on it and moving.
 - **Task rows and calendar blocks** (in Today's timeline and cards, search results, tag screens, task widgets and the calendar) use the app's pointer drag, which starts after 5 px of movement ([actions and input](../foundations/actions-and-input.md#becoming-extended)). In Today's timeline the Now row's title, planned tasks and the tasks suggested for free time can be dragged.
 
-Both kinds can be dropped on the same places outside the task views: the sidebar's Today entry and, when shown, its Inbox link, the project row's "Inbox" and project chips, a calendar day column, and the edge of a pane. Cards reorder by drag in Kanban columns and in List groups other than "Done" (also when the List is filtered to a project): a card dropped between two others goes there, and the new order of that column or group is queued as one "reorder tasks" write. A List group takes only its own cards. List groups sort by day first, so the order shows among tasks on the same day and among tasks with no date.
+Both kinds can be dropped on the same places outside the task views: the sidebar's Today entry and, when shown, its Unscheduled link, the project row's "Unscheduled" and project chips, a calendar day column, and the edge of a pane. Cards reorder by drag in Kanban columns and in List groups other than "Done" (also when the List is filtered to a project): a card dropped between two others goes there, and the new order of that column or group is queued as one "reorder tasks" write. A List group takes only its own cards. List groups sort by day first, so the order shows among tasks on the same day and among tasks with no date.
 
 ## The simple case
 
@@ -31,7 +31,7 @@ stateDiagram-v2
 - **A task row or calendar block**: a left-button press on the row or block, then a move of 5 px. A press on a text field, close button or the check button does not start a drag. A press that stays under 5 px is a click and opens the task ([actions and input](../foundations/actions-and-input.md)).
 - **The "next up" card** on Today is dragged the same way.
 
-A drag of a task that is already done from a row does nothing when dropped on a day, project, "Inbox" or calendar slot. Cards in Kanban can be dragged when done.
+A drag of a task that is already done from a row does nothing when dropped on a day, project, "Unscheduled" or calendar slot. Cards in Kanban can be dragged when done.
 
 ### Ending at once
 
@@ -59,7 +59,7 @@ Releasing over a place that accepts the task makes the change, saves it on this 
 | Planner day or Calendar view day | Moves the task to that day. A task with a scheduled time keeps its clock time (in the workspace time zone) and the due date moves too if it had one. A task without a scheduled time gets that due date. |
 | Matrix cell | Sets the priority and day for the cell: "Important" cells raise the priority to at least medium, other cells lower it to at most low. "Urgent" cells move the task to today if its day is later than two days from today. Cells that are not urgent move an urgent task to a week from today. |
 | Sidebar "Today" entry | A task without a scheduled time is due today. A scheduled task moves to today at the same clock time. |
-| Project row, "Inbox" chip, sidebar "Inbox" link | A scheduled task is unscheduled and returns to the inbox; its due date stays. An unscheduled task is unchanged ([inbox](inbox.md)). |
+| Project row, "Unscheduled" chip, sidebar "Unscheduled" link | A scheduled task is unscheduled; its due date stays. An unscheduled task is unchanged ([unscheduled tasks](inbox.md)). |
 | Project row, a project chip | Sets the project, unless it is that project already ([projects](projects.md)). |
 | Calendar day column | Schedules the task at the quarter-hour slot under the pointer, keeping its length. The slot shows as a time range while hovering ([calendar events](../calendar/calendar-events.md)). |
 | Edge or middle of a pane | Adds a task widget showing that task ([panes and widgets](../shell/panes-and-widgets.md)). Nothing about the task changes. |
@@ -73,7 +73,7 @@ Skyline, Stream and Workload accept no drops. List groups accept only their own 
 | Card in a task view | Browser drag; works with the mouse. | No effect. |
 | Row or block | Pointer drag with a 5 px threshold. | No effect. |
 | Right click | Opens the context menu; never starts a drag. | No effect. |
-| Done task | A row cannot be moved to a day, project, "Inbox" or slot. A Kanban card can. | No effect. |
+| Done task | A row cannot be moved to a day, project, "Unscheduled" or slot. A Kanban card can. | No effect. |
 | Task view cannot move cards | Cards are not draggable. | No effect. |
 | Narrow window | Same; panes are shown one at a time ([narrow window](../shell/narrow-window.md)), so only the pane on screen can take a drop. Not confirmed. | No effect. |
 | Offline | Same; the change is saved locally. | Same. |
@@ -131,7 +131,7 @@ The user is left on the same screen with the task where it was, or where the dro
 - **Dropping a task where it already is** (the same column, project or day) still sends a write in Kanban, Grid, Planner, Calendar and Matrix. It changes nothing for the user.
 - **A scheduled task dropped on the sidebar's Today** uses this device's clock to keep its time of day; the views use the workspace time zone. If they differ, the time can move.
 - **Dragging out of "Done" in Kanban** reopens the task before moving it, in two writes.
-- **A drag from Kanban to the "Inbox" chip** unschedules the task but does not change its column.
+- **A drag from Kanban to the "Unscheduled" chip** unschedules the task but does not change its column.
 - **Dropping on a project chip while the filter hides the task afterward** removes the card from view.
 
 ## Open questions and verification

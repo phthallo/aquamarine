@@ -181,7 +181,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - tasks/drag-tasks.md: moving tasks by drag between views, days, projects, panes and onto the calendar. Reordering by drag has no UI.
 - tasks/subtasks.md: subtasks and their place in lists.
 - tasks/recurrence.md: repeating tasks.
-- tasks/inbox.md: the inbox status, the inbox count and the Inbox filter of Lists.
+- tasks/inbox.md: the status `inbox`, the Unscheduled count and the Unscheduled filter of Lists.
 - tasks/projects.md: creating, ordering, archiving and restoring projects in the project row of Lists.
 - tasks/autoplan.md: planning the day's tasks into the calendar.
 

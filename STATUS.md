@@ -49,7 +49,7 @@ update.
   starter content, through `/api/v1/onboarding`.
 - Shell: the sidebar lists Today, Calendar, Lists and Notes in that order,
   with favourite notes above the note tree and an "Extensions" heading for
-  links that extensions add. Inbox, Focus and Search links are optional and
+  links that extensions add. Unscheduled, Focus and Search links are optional and
   hidden by default. Their order, hidden links and the sidebar width are
   per-member preferences. The header holds the workspace switcher, search,
   notifications and capture. Command palette: Alt+K, or Cmd+K on macOS.
@@ -87,7 +87,7 @@ update.
   autoplan. Tasks, projects and routine steps can each link a note, and a
   note lists what links to it. Task cards reorder by drag in Kanban and in
   list groups, task rows show subtask progress, and a repeating task's next
-  occurrence copies its subtasks. Inbox and Projects are chips on the Lists
+  occurrence copies its subtasks. Unscheduled and Projects are chips on the Lists
   screen.
 - Settings in the client, grouped under You (General, Appearance, Workday),
   AI (Assistant, Models and tools), Workspace (Workspace, Tags,
@@ -280,13 +280,13 @@ Done:
 - Notes: reading view, edit view, wikilinks with aliases and headings,
   embeds, backlinks, outline, tags, properties, callouts, daily notes,
   import and export.
-- Tasks: list with inbox and project filters, today, week calendar,
+- Tasks: list with unscheduled and project filters, today, week calendar,
   per-project kanban, focus sessions, routines, search, command palette.
 - Task views from one module (`clients/app/src/views`): list, kanban, grid,
   planner, skyline, stream, workload, matrix, calendar. Drag between
   columns, days and matrix cells. The chosen view is the `task_view`
   preference.
-- Tasks drag across views: onto Today in the sidebar, onto the Inbox or
+- Tasks drag across views: onto Today in the sidebar, onto the Unscheduled or
   a project chip on the Tasks bar, or onto a calendar column to schedule
   them at that quarter hour.
 - Focus follows the calendar block, as in aftertone.io: a session on a

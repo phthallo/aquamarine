@@ -94,7 +94,7 @@ export function ProjectBar(props: { store: Store; filter: TaskFilter; onFilter: 
     <div class="project-bar" role="toolbar" aria-label="Projects" ref={reorderTarget}>
       <button type="button" class="chip" aria-pressed={isAll()} onClick={() => pick({})}>All</button>
       <button type="button" class="chip" aria-pressed={isInbox()} ref={(el) => taskTarget(el, { kind: "inbox" })} onClick={() => pick({ status: "inbox" })}>
-        Inbox<Show when={store().inbox.length}><span class="count">{store().inbox.length}</span></Show>
+        Unscheduled<Show when={store().inbox.length}><span class="count">{store().inbox.length}</span></Show>
       </button>
       <For each={store().projectList}>{(p) => (
         <button

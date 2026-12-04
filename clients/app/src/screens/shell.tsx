@@ -419,7 +419,7 @@ export function Shell(props: { store: Store }) {
   };
   const builtinItems: NavItem[] = [
     ...NAV.map(([route, label, icon]) => ({ route, label, icon })),
-    ...([["routines", "Routines", Repeat], ["inbox", "Inbox", Inbox], ...MORE, ["search", "Search", Search]] as typeof NAV).map(([route, label, icon]) => ({ route, label, icon, optional: true }))
+    ...([["routines", "Routines", Repeat], ["inbox", "Unscheduled", Inbox], ...MORE, ["search", "Search", Search]] as typeof NAV).map(([route, label, icon]) => ({ route, label, icon, optional: true }))
   ];
   // The same objects come back while nothing changed, so the list keeps its rows.
   const navItems = createMemo<NavItem[]>((prev) => {
@@ -463,7 +463,7 @@ export function Shell(props: { store: Store }) {
       go("Settings", Settings, "settings"),
       ...SETTINGS_TABS.map((tab) => go(`Settings: ${tab}`, Settings, `settings/${settingsTabSlug(tab)}`)),
       go("Search", Search, "search"),
-      { label: "Inbox", kind: "Go", glyph: Inbox, aliases: ["unscheduled"], run: () => nav.open("tasks/list", { filter: { status: "inbox" } }) },
+      { label: "Unscheduled", kind: "Go", glyph: Inbox, aliases: ["inbox"], run: () => nav.open("tasks/list", { filter: { status: "inbox" } }) },
       { label: "Notifications", kind: "Go", glyph: Bell, run: () => setNotifOpen(true) },
       { label: "Capture", kind: "Do", glyph: MessageCircle, keys: captureKeys(), aliases: ["journal", "log my day", "quick add"], run: openTray },
       { label: "New task", kind: "Do", glyph: SquareCheck, aliases: ["add task"], run: () => nav.newTask() },

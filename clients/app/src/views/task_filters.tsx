@@ -21,7 +21,7 @@ export interface TaskFilter {
 export const EMPTY_FILTER: Readonly<TaskFilter> = Object.freeze({ status: "open", tag: "", project_id: "", from: "", to: "", priority: "", text: "", made_by: "" });
 
 const KEYS = Object.keys(EMPTY_FILTER) as (keyof TaskFilter)[];
-const STATUSES: [string, string][] = [["open", "Open"], ["all", "All"], ["inbox", "Inbox"], ["planned", "Planned"], ["done", "Done"]];
+const STATUSES: [string, string][] = [["open", "Open"], ["all", "All"], ["inbox", "Unscheduled"], ["planned", "Planned"], ["done", "Done"]];
 const PRIORITIES: [string, string][] = [["", "Any priority"], ["1", "Low and up"], ["2", "Medium and up"], ["3", "High"]];
 const MADE_BY: [string, string][] = [["", "Made by anyone"], ["agents", "Made by agents"]];
 

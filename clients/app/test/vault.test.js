@@ -72,12 +72,12 @@ describe("vault", () => {
     expect(vault.error).toBeNull();
     expect([...fs.files.keys()].sort()).toEqual([
       "/v/.aquamarine/index.json", "/v/.aquamarine/layout.json", "/v/.aquamarine/sections.json", "/v/.aquamarine/settings.json", "/v/.aquamarine/tasks.json", "/v/.aquamarine/theme.css",
-      "/v/A-B test-.md", "/v/Tasks/Done.md", "/v/Tasks/Inbox.md", "/v/Tasks/Planned.md", "/v/Trip.md", "/v/Trip/Packing.md"
+      "/v/A-B test-.md", "/v/Tasks/Done.md", "/v/Tasks/Planned.md", "/v/Tasks/Unscheduled.md", "/v/Trip.md", "/v/Trip/Packing.md"
     ]);
     // Each note names its page in its frontmatter, beside the keys it has.
     expect(fs.files.get("/v/Trip/Packing.md")).toBe("---\naquamarine-id: p2\ntags: [list]\n---\n- socks\n");
     expect(fs.files.get("/v/Trip.md")).toBe("---\naquamarine-id: p1\ntags:\n  - travel\nupdated: 2026-11-01\n---\n# Plan\n");
-    expect(fs.files.get("/v/Tasks/Inbox.md")).toBe("- [ ] Buy milk #home ⏫ 📅 2026-11-04\n");
+    expect(fs.files.get("/v/Tasks/Unscheduled.md")).toBe("- [ ] Buy milk #home ⏫ 📅 2026-11-04\n");
     expect(fs.files.get("/v/.aquamarine/theme.css")).toBe("body { color: red }");
     expect(JSON.parse(fs.files.get("/v/.aquamarine/layout.json")).root).toEqual({ type: "main" });
     const settings = JSON.parse(fs.files.get("/v/.aquamarine/settings.json"));
@@ -90,13 +90,13 @@ describe("vault", () => {
 
   it("never writes a page over a task list", async () => {
     const at = "2026-11-02T10:00:00Z";
-    const server = fakeServer({ tasks, pages: [{ id: "q1", title: "Tasks", body: "", updated_at: at }, { id: "q2", title: "Inbox", body: "my note", parent_id: "q1", updated_at: at }] });
+    const server = fakeServer({ tasks, pages: [{ id: "q1", title: "Tasks", body: "", updated_at: at }, { id: "q2", title: "Unscheduled", body: "my note", parent_id: "q1", updated_at: at }] });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", "vault_path:a1": "/v" }), { fetch: server.fetch });
     await store.refresh();
     const fs = memoryFs();
     await new Vault(store, fs).run();
-    expect(fs.files.get("/v/Tasks/Inbox.md")).toBe("- [ ] Buy milk #home ⏫ 📅 2026-11-04\n");
-    expect(fs.files.get("/v/Tasks/Inbox (2).md")).toContain("my note");
+    expect(fs.files.get("/v/Tasks/Unscheduled.md")).toBe("- [ ] Buy milk #home ⏫ 📅 2026-11-04\n");
+    expect(fs.files.get("/v/Tasks/Unscheduled (2).md")).toContain("my note");
   });
 
   it("sends a note edited in the folder to the server and keeps a new one", async () => {
@@ -156,7 +156,7 @@ describe("vault", () => {
   it("takes edits to the task lists in the folder instead of overwriting them", async () => {
     const { store, fs, vault } = await setup();
     await vault.run();
-    fs.files.set("/v/Tasks/Inbox.md", "# Today\n- [x] Buy oat milk #home ⏫ 📅 2026-11-04\n- [ ] Book dentist 🔼\n");
+    fs.files.set("/v/Tasks/Unscheduled.md", "# Today\n- [x] Buy oat milk #home ⏫ 📅 2026-11-04\n- [ ] Book dentist 🔼\n");
     await vault.run();
     expect(vault.error).toBeNull();
 
@@ -164,7 +164,7 @@ describe("vault", () => {
     const dentist = [...store.tasks.values()].find((t) => t.title === "Book dentist");
     expect(dentist).toMatchObject({ status: "inbox", priority: 2 });
     // The heading stays; the done task moves to Done.md.
-    expect(fs.files.get("/v/Tasks/Inbox.md")).toBe("# Today\n- [ ] Book dentist 🔼\n");
+    expect(fs.files.get("/v/Tasks/Unscheduled.md")).toBe("# Today\n- [ ] Book dentist 🔼\n");
     expect(fs.files.get("/v/Tasks/Done.md")).toMatch(/^- \[x\] Buy oat milk #home ⏫ 📅 2026-11-04 ✅ /);
 
     const count = store.tasks.size;
@@ -176,34 +176,34 @@ describe("vault", () => {
     const { store, fs, vault } = await setup();
     await vault.run();
     const three = "- [ ] Buy milk #home ⏫ 📅 2026-11-04\n- [ ] Book dentist #health 📅 2026-12-10\n- [ ] Call vet\n";
-    fs.files.set("/v/Tasks/Inbox.md", three);
+    fs.files.set("/v/Tasks/Unscheduled.md", three);
     await vault.run();
     await store.flush();
     await vault.run();
     const titles = () => [...store.tasks.values()].map((t) => t.title).sort();
     const before = titles();
 
-    fs.files.set("/v/Tasks/Inbox.md", "- [ ] Buy milk #home ⏫ 📅 2026-11-04\n- [ ] Call vet\n");
+    fs.files.set("/v/Tasks/Unscheduled.md", "- [ ] Buy milk #home ⏫ 📅 2026-11-04\n- [ ] Call vet\n");
     await vault.run();
     expect(titles()).not.toContain("Book dentist");
-    expect(document.getElementById("note").textContent).toBe("Deleted 1 task from Tasks/Inbox.mdUndo");
+    expect(document.getElementById("note").textContent).toBe("Deleted 1 task from Tasks/Unscheduled.mdUndo");
 
     expect(await undoLast()).toBe(true);
     expect([...store.tasks.values()].find((t) => t.title === "Book dentist")).toMatchObject({ tags: ["health"], due_on: "2026-12-10", status: "inbox" });
     await vault.run();
-    expect(fs.files.get("/v/Tasks/Inbox.md")).toBe(three);
+    expect(fs.files.get("/v/Tasks/Unscheduled.md")).toBe(three);
     // The restored line maps to the new task: another read changes nothing.
     await store.flush();
     await vault.run();
     await vault.run();
     expect(titles()).toEqual(before);
-    expect(fs.files.get("/v/Tasks/Inbox.md")).toBe(three);
+    expect(fs.files.get("/v/Tasks/Unscheduled.md")).toBe(three);
 
-    fs.files.set("/v/Tasks/Inbox.md", "");
+    fs.files.set("/v/Tasks/Unscheduled.md", "");
     await vault.run();
     expect(titles()).toEqual(before);
-    expect(vault.notice).toBe("Tasks/Inbox.md looks cut off. No tasks were deleted from it.");
-    expect(fs.files.get("/v/Tasks/Inbox.md")).toBe(three);
+    expect(vault.notice).toBe("Tasks/Unscheduled.md looks cut off. No tasks were deleted from it.");
+    expect(fs.files.get("/v/Tasks/Unscheduled.md")).toBe(three);
   });
 
   it("deletes the only task of a list that keeps its heading, and Undo brings it back with its subtask", async () => {
@@ -215,11 +215,11 @@ describe("vault", () => {
     // The ids are ones the fake server's next creates won't take.
     server.state.tasks.push({ id: "x9", title: "Oat", status: "inbox", position: 1, tags: [], priority: 0, parent_id: "t1" });
     await vault.run();
-    fs.files.set("/v/Tasks/Inbox.md", "# Inbox\n");
+    fs.files.set("/v/Tasks/Unscheduled.md", "# Inbox\n");
     await vault.run();
     expect(store.tasks.has("t1")).toBe(false);
     expect(vault.notice).toBeNull();
-    expect(document.getElementById("note").textContent).toBe("Deleted 1 task from Tasks/Inbox.mdUndo");
+    expect(document.getElementById("note").textContent).toBe("Deleted 1 task from Tasks/Unscheduled.mdUndo");
     await store.flush();
 
     expect(await undoLast()).toBe(true);
@@ -227,17 +227,41 @@ describe("vault", () => {
     const milk = server.state.tasks.find((t) => t.title === "Buy milk");
     expect(server.state.tasks.find((t) => t.title === "Oat")).toMatchObject({ parent_id: milk.id });
     await vault.run();
-    expect(fs.files.get("/v/Tasks/Inbox.md")).toBe("# Inbox\n- [ ] Buy milk #home ⏫ 📅 2026-11-04\n");
+    expect(fs.files.get("/v/Tasks/Unscheduled.md")).toBe("# Inbox\n- [ ] Buy milk #home ⏫ 📅 2026-11-04\n");
   });
 
   it("doesn't warn when the only task of a list moves to another list", async () => {
     const { store, fs, vault } = await setup();
     await vault.run();
-    fs.files.set("/v/Tasks/Inbox.md", "");
+    fs.files.set("/v/Tasks/Unscheduled.md", "");
     fs.files.set("/v/Tasks/Planned.md", "- [ ] Buy milk #home ⏫ 📅 2026-11-04\n");
     await vault.run();
     expect(vault.notice).toBeNull();
     expect(store.tasks.has("t1")).toBe(true);
+  });
+
+  // The unscheduled list was written to Tasks/Inbox.md before it was renamed.
+  it("deletes no task when a folder still has the old Tasks/Inbox.md list", async () => {
+    const { store, fs, vault } = await setup();
+    await vault.run();
+    const index = JSON.parse(fs.files.get("/v/.aquamarine/index.json"));
+    index.taskFiles = { "Tasks/Inbox.md": index.taskFiles["Tasks/Unscheduled.md"], "Tasks/Planned.md": index.taskFiles["Tasks/Planned.md"], "Tasks/Done.md": index.taskFiles["Tasks/Done.md"] };
+    fs.files.set("/v/.aquamarine/index.json", JSON.stringify(index));
+    fs.files.delete("/v/Tasks/Unscheduled.md");
+    // Edited since it was written: Buy milk's line is gone.
+    fs.files.set("/v/Tasks/Inbox.md", "- [ ] Call vet\n");
+    const reopened = new Vault(store, fs);
+    await reopened.run();
+    await store.flush();
+    await reopened.run();
+    expect(reopened.error).toBeNull();
+    expect(store.tasks.has("t1")).toBe(true);
+    expect([...store.tasks.values()].some((t) => t.title === "Call vet")).toBe(false);
+    expect(fs.files.get("/v/Tasks/Unscheduled.md")).toBe("- [ ] Buy milk #home ⏫ 📅 2026-11-04\n");
+    expect(fs.files.get("/v/Tasks/Inbox.md")).toContain("- [ ] Call vet");
+    const count = store.tasks.size;
+    await reopened.run();
+    expect(store.tasks.size).toBe(count);
   });
 
   it("applies an edited sections.json to the sections", async () => {
@@ -416,7 +440,7 @@ describe("vault", () => {
     const before = {
       "/v/Trip.md": "My own trip notes\n",
       "/v/Notes/Ideas.md": "- a\n",
-      "/v/Tasks/Inbox.md": "# Inbox\n- [ ] Water plants #home 📅 2026-11-09\n- [x] Old thing ✅ 2026-10-01\n",
+      "/v/Tasks/Unscheduled.md": "# Inbox\n- [ ] Water plants #home 📅 2026-11-09\n- [x] Old thing ✅ 2026-10-01\n",
       "/v/Old.md": "from another app\n"
     };
     for (const [path, text] of Object.entries(before)) fs.files.set(path, text);
@@ -432,12 +456,12 @@ describe("vault", () => {
     expect(titles.filter((t) => t === "Trip")).toHaveLength(2);
     expect(titles).toEqual(expect.arrayContaining(["Ideas", "Old"]));
 
-    expect(fs.files.get("/v/.aquamarine/adopted/Tasks/Inbox.md")).toBe(before["/v/Tasks/Inbox.md"]);
+    expect(fs.files.get("/v/.aquamarine/adopted/Tasks/Unscheduled.md")).toBe(before["/v/Tasks/Unscheduled.md"]);
     const water = [...store.tasks.values()].filter((t) => t.title === "Water plants");
     expect(water).toHaveLength(1);
     expect(water[0]).toMatchObject({ status: "inbox", tags: ["home"], due_on: "2026-11-09" });
     expect([...store.tasks.values()].find((t) => t.title === "Old thing")?.status).toBe("done");
-    expect(fs.files.get("/v/Tasks/Inbox.md")).toContain("- [ ] Water plants #home 📅 2026-11-09");
+    expect(fs.files.get("/v/Tasks/Unscheduled.md")).toContain("- [ ] Water plants #home 📅 2026-11-09");
 
     // A second run imports nothing twice.
     const count = store.tasks.size + store.pages.size;

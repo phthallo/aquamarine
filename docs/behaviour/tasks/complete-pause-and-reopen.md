@@ -51,7 +51,7 @@ In the confirmation, the "Delete" button has the keyboard. The text reads "Delet
 - if the task repeats, a new task for the next date exists; it reaches this device with the next sync ([recurrence](recurrence.md));
 - any waiting integration is told.
 
-**Reopen.** The task is marked open on this device at once. When the server accepts it, a task with a scheduled time becomes planned and one without goes to the inbox ([inbox](inbox.md)). Its completed time is cleared. In Kanban a task from "Done" returns to "Doing". Until the answer arrives the task shows as unscheduled, so a scheduled task can briefly count in the inbox.
+**Reopen.** The task is marked open on this device at once. When the server accepts it, a task with a scheduled time becomes planned and one without becomes unscheduled ([unscheduled tasks](inbox.md)). Its completed time is cleared. In Kanban a task from "Done" returns to "Doing". Until the answer arrives the task shows as unscheduled, so a scheduled task can briefly count as unscheduled.
 
 **Pause and resume.** The task gets or loses a paused time. Nothing else about it changes: it stays in the same lists, with the same dates. The task has no marker in task lists. The task editor's button changes between "Pause" and "Resume", and the Focus screen says "Paused" for it and offers "Resume". A done task has no "Pause" button; completing a paused task clears the pause. Starting a focus session on a paused task resumes it.
 
@@ -133,7 +133,7 @@ After any of these the user is on the same screen with the task in the state the
 ## Open questions and verification
 
 - **Looks like a bug (low): reopening a repeating task leaves the occurrence made by completing it,** so the list then holds both. The AI's undo removes it; the check button does not.
-- **Looks like a bug (low): a reopened scheduled task is briefly counted as inbox** until the server answers.
+- **Looks like a bug (low): a reopened scheduled task is briefly counted as unscheduled** until the server answers.
 - **Product question:** should paused tasks be marked in task lists?
 - Kept tests: contract cases `tasks/complete-and-reopen`, `tasks/pause-and-resume`, `tasks/unschedule` and `tasks/reorder`. `clients/app/test/task_editor.test.tsx` "asks before deleting and resolves once the task is gone". No kept test covers pausing in the client, the reopen-to-"Doing" rule in Kanban or the delete of a task that was never sent.
 

@@ -2,7 +2,7 @@
 
 ## Summary
 
-A project is a named, coloured group of tasks. A task is in at most one project. Projects live in a row of chips above the task views on the Lists screen ([task views](task-views.md)): "All", "Inbox", one chip per active project and a "+" button ("New project"). A chip shows the project's name, its colour and the number of its open tasks. Clicking a chip filters the views to that project ([task filters](task-filters.md)). Dropping a task on a chip moves the task into the project ([drag tasks](drag-tasks.md)).
+A project is a named, coloured group of tasks. A task is in at most one project. Projects live in a row of chips above the task views on the Lists screen ([task views](task-views.md)): "All", "Unscheduled", one chip per active project and a "+" button ("New project"). A chip shows the project's name, its colour and the number of its open tasks. Clicking a chip filters the views to that project ([task filters](task-filters.md)). Dropping a task on a chip moves the task into the project ([drag tasks](drag-tasks.md)).
 
 There is no Projects screen and no page for one project: the project row is where projects are listed, created, edited and restored, and a project's tasks are its filtered Lists screen. Every link to a project (the palette's project rows, "New project" in the palette and in the Projects widget, search results, a project chip on a task card) opens the Lists screen in the list view filtered to that project. The old routes `projects` (opens Lists) and `project/<id>` (opens that filtered list) still work. No progress bar or "N of M done" text is shown for a project.
 

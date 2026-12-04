@@ -2,11 +2,11 @@
 
 ## Summary
 
-Autoplan gives a scheduled time to the tasks that have none. The user presses "Autoplan"; the server walks the open tasks that are not scheduled, highest priority first, and puts each one in the earliest free gap of the work window on the days asked for. It is a fixed rule, not a language model. Nothing is saved at first: the user sees the proposed blocks, drops the ones they don't want, and adds the rest. Right after adding, the status note offers "Undo"; each added task leaves the inbox ([inbox](inbox.md)).
+Autoplan gives a scheduled time to the tasks that have none. The user presses "Autoplan"; the server walks the open tasks that are not scheduled, highest priority first, and puts each one in the earliest free gap of the work window on the days asked for. It is a fixed rule, not a language model. Nothing is saved at first: the user sees the proposed blocks, drops the ones they don't want, and adds the rest. Right after adding, the status note offers "Undo"; each added task stops being unscheduled ([unscheduled tasks](inbox.md)).
 
 ## The simple case
 
-On Today, the user presses "Autoplan" in the header menu. A dialog titled "Autoplan" lists three blocks, each with a checkbox, its time range and the task title, and under them "Left for later" with a task that did not fit and why. The user unticks one block and presses "Add 2 blocks". A note shows "Planned 2 tasks". Two tasks that were in the inbox now have blocks on today's timeline, one after another from the current time rounded up to 5 minutes, each with a 5 minute gap after the one before. The Inbox count on Today drops by two.
+On Today, the user presses "Autoplan" in the header menu. A dialog titled "Autoplan" lists three blocks, each with a checkbox, its time range and the task title, and under them "Left for later" with a task that did not fit and why. The user unticks one block and presses "Add 2 blocks". A note shows "Planned 2 tasks". Two tasks that were unscheduled now have blocks on today's timeline, one after another from the current time rounded up to 5 minutes, each with a 5 minute gap after the one before. The Unscheduled count on Today drops by two.
 
 On the Calendar, the same press draws the proposed blocks dashed over the grid instead, with events and existing blocks still solid. One line above the grid shows "3 blocks · 1 left for later ▸", "Cancel" and "Add 3 blocks"; pressing "1 left for later" opens the list of what did not fit and why. Clicking a dashed block drops it (it fades and its title is struck through); clicking it again puts it back.
 
@@ -65,7 +65,7 @@ The rules, per request:
 3. Each task takes its length from the task, or else from "Default task length" (30 minutes unless changed).
 4. For each task, in that order, the server tries the days from the first and takes the first day with a gap long enough. On a day, the gap is searched from a point that starts at the work start, or today at the current time rounded up to 5 minutes if that is later, and moves forward only. It skips over anything already on that day: scheduled tasks (done ones too) and calendar events that are not linked to a task. Routines do not block.
 5. After a task is placed, the point on that day moves to the end of the task plus 5 minutes. After a clash, it moves to the end of the clashing item plus 5 minutes.
-6. A task that fits on no day is left in the inbox, is not counted, and is listed under "Left for later". Tasks with the same priority, due date and position are taken in a fixed order, so the same data always gives the same plan.
+6. A task that fits on no day is left unscheduled, is not counted, and is listed under "Left for later". Tasks with the same priority, due date and position are taken in a fixed order, so the same data always gives the same plan.
 7. A placed task gets the scheduled time, becomes planned and keeps its due date. Its length is saved on it, so a task without a length now has the default length.
 8. A task with a due date is never placed on a day after it. An overdue task can only be placed today, when today is in the range. A task that has no gap on those days is left out with "no room before its due date".
 
@@ -122,7 +122,7 @@ After any of these the user is on the same screen and no task is half-scheduled.
 
 **Archived and locked state.** Tasks in archived projects are planned as any other.
 
-**Workspace folder.** Planned tasks move from `Tasks/Inbox.md` to `Tasks/Planned.md` after the next sync ([workspace folder](../workspace-folder/workspace-folder.md)).
+**Workspace folder.** Planned tasks move from `Tasks/Unscheduled.md` to `Tasks/Planned.md` after the next sync ([workspace folder](../workspace-folder/workspace-folder.md)).
 
 **Publishing.** No interaction.
 
@@ -136,7 +136,7 @@ After any of these the user is on the same screen and no task is half-scheduled.
 
 ## Edge cases
 
-- **Planning late in the day.** Today's search starts at the current time, rounded up to 5 minutes, and ends at the work end. After the work end, nothing is placed today and tasks go to the next day in the range, or stay in the inbox.
+- **Planning late in the day.** Today's search starts at the current time, rounded up to 5 minutes, and ends at the work end. After the work end, nothing is placed today and tasks go to the next day in the range, or stay unscheduled.
 - **A task longer than the window** is never placed.
 - **A small task after a large gap** may not use the gap before an earlier placed task, because the search point only moves forward.
 - **Today's start is rounded up to 5 minutes.** A plan made at 10:07 starts at 10:10.

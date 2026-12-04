@@ -52,6 +52,7 @@ describe("filterBar", () => {
     const bar = render(() => <FilterBar filter={{ tag: "home" }} projects={[{ id: "p1", name: "Work" }]} tags={["home", "work"]} onChange={(f) => changes.push(f)} />).container.firstElementChild!;
     expect(bar.classList.contains("active")).toBe(true);
     const status = bar.querySelector<HTMLSelectElement>('select[aria-label="Status"]')!;
+    expect([...status.options].find((o) => o.value === "inbox")?.textContent).toBe("Unscheduled");
     status.value = "done";
     status.dispatchEvent(new Event("change"));
     expect(changes.at(-1)).toEqual({ ...EMPTY_FILTER, tag: "home", status: "done" });

@@ -27,8 +27,8 @@ stateDiagram-v2
 ### Starting
 
 - **The filter button** in the Lists header ("Filters") opens and closes the bar. In a pane widget the toggle reads "Filters", or "Filters · 2" when two parts differ from the default. The bar starts closed every time the screen opens, even when a filter is set; the button shows as on while a filter applies.
-- **The project row** above the views: "All", "Inbox" and each project's chip set the status and project parts at once ([projects](projects.md)).
-- **A link** that opens the task list with a filter: a tag or project chip, the inbox count (Today, Counts widget), the palette's "Inbox" and project rows, a project in search results, "New project", and Today's "Left today" and "Overdue" counts. These open a task list tab with that filter ([inbox](inbox.md), [navigation](../foundations/navigation.md)).
+- **The project row** above the views: "All", "Unscheduled" and each project's chip set the status and project parts at once ([projects](projects.md)).
+- **A link** that opens the task list with a filter: a tag or project chip, the Unscheduled count (Today, Counts widget), the palette's "Unscheduled" and project rows, a project in search results, "New project", and Today's "Left today" and "Overdue" counts. These open a task list tab with that filter ([unscheduled tasks](inbox.md), [navigation](../foundations/navigation.md)).
 
 ### Ending at once
 
@@ -43,7 +43,7 @@ The parts and their choices:
 | Part | Control | Choices | Matches |
 |---|---|---|---|
 | Text | "Search" field ("Search tasks") | Any text | Title, notes, location, category or a tag name contains the text, ignoring case and spaces at the ends |
-| Status | "Status" | "Open", "All", "Inbox", "Planned", "Done" | "Open" is every task that is not done; "Inbox" is not done and not scheduled; "Planned" is scheduled and not done |
+| Status | "Status" | "Open", "All", "Unscheduled", "Planned", "Done" | "Open" is every task that is not done; "Unscheduled" (status `inbox`) is not done and not scheduled; "Planned" is scheduled and not done |
 | Tag | "Tag" | "Any tag" and every tag on any task, shown as `#name` | The task has exactly that tag |
 | Project | "Project" | "Any project" and each active project | The task is in that project |
 | Priority | "Priority" | "Any priority", "Low and up", "Medium and up", "High" | The task's priority is at least the choice |
@@ -74,7 +74,7 @@ A stored filter with an unknown status, a missing part or a non-text value is re
 | Main Tasks tab | Uses and saves the global filter. | No effect. |
 | Another tab or a pane widget | Starts from the filter it was opened with; its changes stay on the tab or widget. | No effect. |
 | Project chip clicked | Sets the project, resets status to "Open", keeps the other parts. | A later change in the bar replaces it. |
-| "Inbox" chip clicked | Sets status to "Inbox", clears the project, keeps the other parts. | Same. |
+| "Unscheduled" chip clicked | Sets status to "Unscheduled", clears the project, keeps the other parts. | Same. |
 | "All" chip clicked | Resets status to "Open" and clears the project. | Same. |
 | Narrow window | Same; the bar wraps. | No effect. |
 | Offline | Same; the preference write waits ([records and sync](../foundations/records-and-sync.md)). | Same. |
@@ -129,7 +129,7 @@ A stored filter with an unknown status, a missing part or a non-text value is re
 
 - **The filter bar is closed while a filter applies.** The user sees fewer tasks than expected; only the highlighted filter button says why.
 - **Tag list.** The "Tag" drop-down lists tags that are on at least one task. A saved tag that is on no task any more has no entry but still applies.
-- **A saved status of "Planned" or "Inbox"** hides every other task from the Tasks tab on every device until it is cleared.
+- **A saved status of "Planned" or "Unscheduled"** hides every other task from the Tasks tab on every device until it is cleared.
 - **Filters do not look at subtasks.** Views show root tasks only ([subtasks](subtasks.md)); text in a subtask does not match its parent.
 - **"Search" is not the workspace search.** It only filters tasks already on this device and does not search pages ([search](../search/search.md)).
 - **Text is cut to 200 characters** when saved as a preference.

@@ -31,7 +31,7 @@ function show(made: Screen) {
   return made.el;
 }
 
-describe("the Inbox and project addresses", () => {
+describe("the unscheduled and project addresses", () => {
   const nav = { task() {}, newTask() {}, capture() {}, replace() {}, page() {} } as unknown as Nav;
   const cards = (root: ParentNode) => [...root.querySelectorAll(".vcard .vtitle")].map((t) => t.textContent);
 
@@ -47,7 +47,7 @@ describe("the Inbox and project addresses", () => {
     const inbox = show(screenFor(store, nav, "inbox"));
     await wait();
     expect(cards(inbox)).toEqual(["Undated"]);
-    expect(inbox.querySelector('.project-bar .chip[aria-pressed="true"]')!.textContent).toContain("Inbox");
+    expect(inbox.querySelector('.project-bar .chip[aria-pressed="true"]')!.textContent).toContain("Unscheduled");
     screen!.dispose?.();
     inbox.remove();
 

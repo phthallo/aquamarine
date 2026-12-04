@@ -2,13 +2,13 @@
 
 ## Summary
 
-Three services can be connected to a workspace: Slack, Google Calendar and Todoist. Once connected, each exchanges data with Aquamarine without the user doing anything: Slack turns reacted messages into inbox tasks and posts the day's plan; Google Calendar shows events in the calendar and puts scheduled tasks on Google's calendar; Todoist mirrors tasks and projects both ways.
+Three services can be connected to a workspace: Slack, Google Calendar and Todoist. Once connected, each exchanges data with Aquamarine without the user doing anything: Slack turns reacted messages into unscheduled tasks and posts the day's plan; Google Calendar shows events in the calendar and puts scheduled tasks on Google's calendar; Todoist mirrors tasks and projects both ways.
 
 Connecting, disconnecting and the settings rows are under Settings, Integrations, covered in [connections](../settings/connections.md). This document covers what happens afterwards, as the user meets it. A provider only appears as connectable if the server's owner has set its credentials; otherwise the row reads "Not set up on this server".
 
 ## The simple case
 
-The user has Slack connected. In Slack they add the ✅ reaction to a message "Send the invoice to Sam". Within five minutes (sooner if Slack pushes the event) an inbox task "Send the invoice to Sam" exists, with the message text and its Slack link in the notes. Later they complete the task in Aquamarine; Slack gets a reply in that message's thread, "Done: Send the invoice to Sam".
+The user has Slack connected. In Slack they add the ✅ reaction to a message "Send the invoice to Sam". Within five minutes (sooner if Slack pushes the event) an unscheduled task "Send the invoice to Sam" exists, with the message text and its Slack link in the notes. Later they complete the task in Aquamarine; Slack gets a reply in that message's thread, "Done: Send the invoice to Sam".
 
 ## The interaction, event by event
 
@@ -52,9 +52,9 @@ A sync is a background job; the screen shows no progress. The provider's row in 
 ### Finishing
 
 **Slack.**
-- A message with the capture emoji (default `white_check_mark`; set in Settings, "Capture emoji") becomes an inbox task. The title is the message text, cut to 140 characters; the notes hold the full text and a link to the message. A message is captured once.
+- A message with the capture emoji (default `white_check_mark`; set in Settings, "Capture emoji") becomes an unscheduled task. The title is the message text, cut to 140 characters; the notes hold the full text and a link to the message. A message is captured once.
 - The reaction can come as a push event (the server checks Slack's signature) or be found by the regular check.
-- The slash command adds its text to the inbox; Slack shows the user, privately, "Added to your Aquamarine inbox."
+- The slash command adds its text as an unscheduled task; Slack shows the user, privately, "Added to your Aquamarine inbox."
 - When a captured task is done, Slack gets a thread reply "Done: <title>", if "Reply in the thread when a captured task is done" is on (default on).
 - The daily plan is posted to the channel named in "Channel for the daily plan", at the end of the workday, when it is set and the day has scheduled tasks.
 

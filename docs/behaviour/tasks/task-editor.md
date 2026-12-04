@@ -34,7 +34,7 @@ The dialog opens when the user:
 - chooses "New task" from the Lists header (its menu, when the pane is narrow) or the palette, or uses an add control in a task view ([task views](task-views.md#starting)); the control gives the new task its starting fields, for example a due date;
 - opens a task from Focus, from a link to a task, or from a task widget.
 
-Ctrl+N (Cmd+N, desktop app) does not open this dialog. It docks Today's tray for capture ([quick capture](../shell/quick-capture.md), [inbox](inbox.md)).
+Ctrl+N (Cmd+N, desktop app) does not open this dialog. It docks Today's tray for capture ([quick capture](../shell/quick-capture.md), [unscheduled tasks](inbox.md)).
 
 The dialog shows the task's saved values. For a new task the fields are empty except those the starting control gave. The title field has the keyboard. If the task is not on this device when the dialog opens, it shows "This task was deleted." instead of fields.
 
@@ -94,7 +94,7 @@ Once shown, a field stays for the life of the dialog even if it is cleared.
 
 While this runs the footer reads "Saving". The task is changed on this device at once; the write is queued ([records and sync](../foundations/records-and-sync.md)). If the server refuses it later, the task goes back to the server's version and an error note shows.
 
-The server fills in what the user did not: a task with a scheduled time is "planned", one without is in the inbox, and a done task stays done ([inbox](inbox.md)). The tag field is saved as a list of names.
+The server fills in what the user did not: a task with a scheduled time is "planned", one without is unscheduled (status `inbox`), and a done task stays done ([unscheduled tasks](inbox.md)). The tag field is saved as a list of names.
 
 The controls for an existing task act at once and close the dialog; they do not save the other fields. "Done" or "Reopen" and "Focus" are icon buttons beside "Save". The rest are in the "More actions" menu:
 
@@ -103,7 +103,7 @@ The controls for an existing task act at once and close the dialog; they do not 
 | "Done" or "Reopen" | Always ("Reopen" for a finished task) | [Complete, pause and reopen](complete-pause-and-reopen.md) |
 | "Focus" | Task is not done and the server has it | Starts a focus session on the task and opens Focus ([focus sessions](../focus/focus-sessions.md)) |
 | "Pause" or "Resume" | Task is not done | [Complete, pause and reopen](complete-pause-and-reopen.md) |
-| "Unschedule" | Task is not done and has a scheduled time | Clears the scheduled time and returns the task to the inbox; the due date stays |
+| "Unschedule" | Task is not done and has a scheduled time | Clears the scheduled time and makes the task unscheduled; the due date stays |
 | "Delete" | Always | Asks "Delete “<title>”?" with "Its subtasks are deleted too.", then deletes ([complete, pause and reopen](complete-pause-and-reopen.md)) |
 
 ## Modifiers
@@ -154,7 +154,7 @@ After any of these the user is back on the screen they were on, with the task as
 
 **Archived and locked state.** Archived projects are not offered in the Project field. A task already in one keeps it until changed.
 
-**Workspace folder.** On the desktop app the task's line in `Tasks/Inbox.md`, `Tasks/Planned.md` or `Tasks/Done.md` follows the saved values after the next sync ([workspace folder](../workspace-folder/workspace-folder.md)).
+**Workspace folder.** On the desktop app the task's line in `Tasks/Unscheduled.md`, `Tasks/Planned.md` or `Tasks/Done.md` follows the saved values after the next sync ([workspace folder](../workspace-folder/workspace-folder.md)).
 
 **Publishing.** No interaction.
 
@@ -169,7 +169,7 @@ After any of these the user is back on the screen they were on, with the task as
 ## Edge cases
 
 - **Scheduled time and time zone.** The Scheduled picker uses this device's clock, while views show clock times in the workspace time zone. If they differ, the same task can show different times in the picker and on a card.
-- **A task with a scheduled time cannot be left in the inbox.** Setting Scheduled makes the task planned; clearing it returns it to the inbox.
+- **A task with a scheduled time cannot be left unscheduled.** Setting Scheduled makes the task planned; clearing it makes it unscheduled.
 - **Duration** must be 1 to 1440 minutes on the server. The picker only offers valid lengths.
 - **Priority** values outside none, low, medium and high are not possible from this dialog.
 - **Long titles** are stopped at 300 characters by the field.

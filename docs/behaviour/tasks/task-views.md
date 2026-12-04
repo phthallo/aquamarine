@@ -4,7 +4,7 @@
 
 The Lists screen (its header reads "Lists"; its route is `tasks`) shows the workspace's tasks in one of nine views: "List", "Kanban", "Grid", "Planner", "Skyline", "Stream", "Workload", "Matrix" and "Calendar". All nine show the same tasks. They differ in how they group them and in what dropping a card on a group does. Every view shows root tasks only; subtasks never appear as cards ([subtasks](subtasks.md)).
 
-The view is chosen in the "View" drop-down in the screen's header. The choice is saved as the member's "Task view" preference, so the next tab, the web app and the member's other devices open the same view. Which tasks a view shows is decided by the filter ([task filters](task-filters.md)). The project row above the views is described in [projects](projects.md). Lists is the one place for the inbox and for each project: the inbox and a project are filters of this screen's list, not screens of their own ([inbox](inbox.md)). The header menu holds "Autoplan" ([autoplan](autoplan.md)), "Routines" (opens the Routines screen) and "New task" ([task editor](task-editor.md)); the narrower the screen, the more of these fold into the menu. Moving a card by drag is described in [drag tasks](drag-tasks.md); this document names where each view accepts a drop.
+The view is chosen in the "View" drop-down in the screen's header. The choice is saved as the member's "Task view" preference, so the next tab, the web app and the member's other devices open the same view. Which tasks a view shows is decided by the filter ([task filters](task-filters.md)). The project row above the views is described in [projects](projects.md). Lists is the one place for unscheduled tasks and for each project: unscheduled tasks and a project are filters of this screen's list, not screens of their own ([unscheduled tasks](inbox.md)). The header menu holds "Autoplan" ([autoplan](autoplan.md)), "Routines" (opens the Routines screen) and "New task" ([task editor](task-editor.md)); the narrower the screen, the more of these fold into the menu. Moving a card by drag is described in [drag tasks](drag-tasks.md); this document names where each view accepts a drop.
 
 The same views also run inside a pane as a task list widget, with a "Filters" toggle instead of the header ([panes and widgets](../shell/panes-and-widgets.md)).
 
@@ -146,7 +146,7 @@ After any of these the user is on the same screen, in the same view, with the ca
 
 **Archived and locked state.** Tasks in an archived project still show in every view; Grid lists them under "No project". There is no archived state for tasks.
 
-**Workspace folder.** On the desktop app the tasks are also written to `Tasks/Inbox.md`, `Tasks/Planned.md` and `Tasks/Done.md` in the workspace folder after each sync ([workspace folder](../workspace-folder/workspace-folder.md)).
+**Workspace folder.** On the desktop app the tasks are also written to `Tasks/Unscheduled.md`, `Tasks/Planned.md` and `Tasks/Done.md` in the workspace folder after each sync ([workspace folder](../workspace-folder/workspace-folder.md)).
 
 **Publishing.** No interaction.
 

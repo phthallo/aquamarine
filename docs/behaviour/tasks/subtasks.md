@@ -2,7 +2,7 @@
 
 ## Summary
 
-A subtask is a small task that belongs to one other task, its parent. Subtasks are added, checked off, renamed and removed in the task editor ([task editor](task-editor.md)) and, for the task being focused on, in the Focus screen ([focus sessions](../focus/focus-sessions.md)). They never show as rows or cards in task lists, task views, Today, the calendar or the inbox count; only the parent shows, with the progress "<done>/<total>" (for example "1/3") among its details on rows and view cards. A subtask has only a title and a done state in these screens. Deleting the parent deletes its subtasks.
+A subtask is a small task that belongs to one other task, its parent. Subtasks are added, checked off, renamed and removed in the task editor ([task editor](task-editor.md)) and, for the task being focused on, in the Focus screen ([focus sessions](../focus/focus-sessions.md)). They never show as rows or cards in task lists, task views, Today, the calendar or the Unscheduled count; only the parent shows, with the progress "<done>/<total>" (for example "1/3") among its details on rows and view cards. A subtask has only a title and a done state in these screens. Deleting the parent deletes its subtasks.
 
 ## The simple case
 

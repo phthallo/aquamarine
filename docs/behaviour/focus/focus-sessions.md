@@ -94,7 +94,7 @@ The running card shows:
 | Done now (Ctrl+E) | Finished | Marked done; its calendar block ends at this moment, if the block had started |
 | Pause (Space) | Stopped | Marked paused |
 | Stop session, or Stop (no task) | Stopped | Unchanged |
-| Remove time | Stopped | Unscheduled, so it goes back to the inbox |
+| Remove time | Stopped | Its scheduled time is cleared, so it moves to Unscheduled |
 | Last subtask checked | Finished | Marked done |
 
 The session gets its end time at the moment of the press. The screen then shows the finished card: the task title ("No task" if none), "<Done|Paused|Stopped> after <time>" ("Done" for finished, "Paused" if the task is paused, otherwise "Stopped"), "Resume" for a paused task, "Next: <title>" for the first suggestion, and "Start another". Below it, "Recent" lists finished sessions, newest first, each with a tick or a dash, the task title ("No task" if none), the time it took and when it started. Clicking one opens `focus/<id>`, the same finished card for that session. Stopping a session before the app has sent its start works: both are sent in order.

@@ -130,7 +130,7 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Focus session.** A timed period of work, usually on one task, that can be paused, extended and finished. See [focus sessions](focus/focus-sessions.md).
 
-**Inbox.** The status of a task that is not scheduled. The inbox count is the number of such tasks. See [inbox](tasks/inbox.md).
+**Unscheduled.** The status of a task that is not scheduled, stored as `inbox`. The Unscheduled count is the number of such tasks. See [unscheduled tasks](tasks/inbox.md).
 
 **Project.** A named group of tasks with a colour and an optional capture keyword. See [projects](tasks/projects.md).
 

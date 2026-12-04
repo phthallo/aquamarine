@@ -24,7 +24,7 @@ stateDiagram-v2
 - **The "Repeat" field** in the task editor has "Does not repeat", "Every day", "Every weekday", "Every week" and "Every month". It saves with the task like any field.
 - **"Count from completion".** A checkbox under "Repeat", shown once a rule is chosen. With it on, the next occurrence counts from the day the task was completed. A fixed schedule, the default, counts from the due date as below. The next occurrence keeps the setting.
 - **The title.** A phrase such as "every monday" or "daily" in a typed title sets the field ([title parsing](title-parsing.md)).
-- **Capture.** A captured line is read the same way ([inbox](inbox.md)).
+- **Capture.** A captured line is read the same way ([unscheduled tasks](inbox.md)).
 - **The API.** `recurrence` takes "daily", "weekdays", "weekly" or "monthly"; an empty value clears it. The AI and MCP clients cannot set it. Not confirmed for MCP.
 
 ### Ending at once
@@ -46,7 +46,7 @@ Completing the task by any route (check button, task editor, Kanban "Done", Focu
 - takes the title, notes, project, priority, tags and repeat rule of the completed one;
 - takes the length the task had before a focus session resized it, or the length set by hand since ([focus sessions](../focus/focus-sessions.md));
 - is due on the next date, counted from the day of completion when "Count from completion" is on, and otherwise from the completed task's due date; if it has none, from the day it was scheduled; if neither, from today;
-- keeps the clock time of the scheduled time, moved to the new date, if it was scheduled; otherwise stays unscheduled and goes to the inbox ([inbox](inbox.md));
+- keeps the clock time of the scheduled time, moved to the new date, if it was scheduled; otherwise stays unscheduled ([unscheduled tasks](inbox.md));
 - gets a copy of each subtask, open again, with its title, notes, priority, length, project and position ([subtasks](subtasks.md));
 - does not take the location, category, page, linked records, paused state or board column.
 
@@ -98,7 +98,7 @@ The new task reaches the device with the next sync ([records and sync](../founda
 
 **Archived and locked state.** The new task keeps an archived project.
 
-**Workspace folder.** The new task shows in `Tasks/Inbox.md` or `Tasks/Planned.md` after the next sync ([workspace folder](../workspace-folder/workspace-folder.md)).
+**Workspace folder.** The new task shows in `Tasks/Unscheduled.md` or `Tasks/Planned.md` after the next sync ([workspace folder](../workspace-folder/workspace-folder.md)).
 
 **Publishing.** No interaction.
 

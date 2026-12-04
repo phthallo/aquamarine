@@ -319,7 +319,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     if (head === "tasks") {
       const { tag, from, project_id, status } = tab.filter || {};
       if (tag) return `#${tag}`;
-      if (status === "inbox" && !project_id) return "Inbox";
+      if (status === "inbox" && !project_id) return "Unscheduled";
       if (project_id) return store.projects.get(String(project_id))?.name || "Project";
       return from ? String(from) : ROUTE_NAMES.tasks;
     }

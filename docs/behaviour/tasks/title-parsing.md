@@ -4,7 +4,7 @@
 
 When the user types a task title, the server reads dates, clock times, repeats, lengths, priorities, tags, projects and places out of the words, removes those words from the title, and the task editor fills the matching fields. "Call mum tomorrow 5pm @ home #family" becomes the title "Call mum", due tomorrow, scheduled at 17:00, location "home", tag "family". The same rules read a line sent to quick capture, so a task made from capture, from the browser extension or from the task editor gets the same fields from the same words.
 
-The rules are fixed text matching. They do not use a language model and they do not learn. Parsing in the task editor is described here step by step. The dialog itself is in [task editor](task-editor.md); how capture splits pasted text into tasks and puts them in the inbox is in [inbox](inbox.md).
+The rules are fixed text matching. They do not use a language model and they do not learn. Parsing in the task editor is described here step by step. The dialog itself is in [task editor](task-editor.md); how capture splits pasted text into tasks and makes them unscheduled tasks is in [unscheduled tasks](inbox.md).
 
 ## The simple case
 
@@ -74,7 +74,7 @@ The rules run in this order on the whole text. Each match is removed from the ti
 
 A clock time without a date is today. A clock time with a date schedules the task on that date at that time. If a project has the keyword or name, its hashtag sets the project; a second project hashtag replaces the first. If everything in the title is read, the original text stays as the title: typing only "tomorrow" gives the title "tomorrow" and a due date.
 
-Capture applies the same rules to each line ([inbox](inbox.md)). The browser extension and Slack capture use capture too.
+Capture applies the same rules to each line ([unscheduled tasks](inbox.md)). The browser extension and Slack capture use capture too.
 
 ## Modifiers
 
