@@ -101,7 +101,7 @@ type Entry = { sealed?: SavedSeal; tried?: boolean } & (
   | { kind: "routine.update"; id: string; attrs: RoutineAttrs }
   | { kind: "routine.archive" | "routine.restore" | "routine.delete"; id: string }
   | { kind: "focus.start"; id: string; task_id: string | null; planned_minutes: number; started_at: string }
-  | { kind: "focus.stretch"; id: string; delta: number }
+  | { kind: "focus.stretch"; id: string; delta: number; if_planned?: number }
   | { kind: "focus.auto_extend"; id: string; on: boolean }
   | { kind: "focus.finish"; id: string; outcome: "finished" | "stopped"; then?: FocusThen; ended_at: string }
   | { kind: "notification.read"; id: string; read: boolean }
@@ -333,7 +333,7 @@ export class Store extends EventTarget {
       this._extendTimer = null;
       this._extendAt = 0;
       const now = this.runningFocus;
-      if (now?.id === s!.id && now.auto_extend && now.planned_minutes < 240) void this.stretchFocus(now.id, 15);
+      if (now?.id === s!.id && now.auto_extend && now.planned_minutes < 240) void this.stretchFocus(now.id, 15, true);
     }, Math.max(0, at - Date.now()));
   }
   subscribe(fn: () => void) {
@@ -1346,7 +1346,7 @@ export class Store extends EventTarget {
         break;
       }
       case "focus.stretch": {
-        const session = await api.stretchFocus(entry.id, entry.delta);
+        const session = await api.stretchFocus(entry.id, entry.delta, entry.if_planned);
         this.accept(this.focusSessions, session);
         break;
       }
@@ -2040,13 +2040,15 @@ export class Store extends EventTarget {
 
   // The task's calendar block moves with the session once the block has
   // started, here and on the server.
-  async stretchFocus(id: string, deltaMinutes: number) {
+  // `once`: an auto-extend, which another open device may send for the same
+  // end, so the server applies only the first.
+  async stretchFocus(id: string, deltaMinutes: number, once = false) {
     const before = this.focusSessions.get(id)?.planned_minutes ?? 0;
     const session = this.patchFocus(id, (s) => ({ planned_minutes: Math.min(240, Math.max(1, s.planned_minutes + deltaMinutes)) }));
     const applied = session.planned_minutes - before;
     const task = this.startedBlockTask(session);
     if (task && applied) this.tasks.set(task.id, { ...task, duration_minutes: Math.min(1440, Math.max(1, blockMinutes(task) + applied)) });
-    this.enqueue({ kind: "focus.stretch", id, delta: deltaMinutes });
+    this.enqueue({ kind: "focus.stretch", id, delta: deltaMinutes, ...(once ? { if_planned: before } : {}) });
     return session;
   }
 

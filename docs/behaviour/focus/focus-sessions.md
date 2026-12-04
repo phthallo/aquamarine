@@ -84,7 +84,7 @@ The running card shows:
 
 **Extend and shorten.** Extend adds minutes up to a total of 240; at 240 the "Extend" button is disabled. Shorten takes 15 minutes off, never below 1. When the session's task has a calendar block that had started and had not ended when the session began, the block is resized by the same amount, here and on the server, so both end together.
 
-**Auto-extend.** When on and the planned time reaches zero, 15 minutes are added, until 240 is reached. The client store does this on a timer, so it runs while the app is open on any screen. With the app closed nothing extends the session; when the app opens again it catches up at once, 15 minutes at a time, until the end is ahead or 240 is reached. Each open device adds its own 15 minutes, so with the app open on two devices a session can get 30.
+**Auto-extend.** When on and the planned time reaches zero, 15 minutes are added, until 240 is reached. The client store does this on a timer, so it runs while the app is open on any screen. With the app closed nothing extends the session; when the app opens again it catches up at once, 15 minutes at a time, until the end is ahead or 240 is reached. With the app open on two devices the 15 minutes are added once: each device sends the planned time it expects to replace, and the server ignores the second device's request because the session has already been extended.
 
 ### Finishing
 

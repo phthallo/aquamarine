@@ -971,7 +971,7 @@
           "scope": [
             "write:focus"
           ],
-          "description": "Extends or shortens the session by `delta` minutes."
+          "description": "Extends or shortens the session by `delta` minutes. With `if_planned_minutes`, the change applies only while the session still plans that many minutes; otherwise the session is answered unchanged, so two devices auto-extending the same session add the time once."
         }
       ]
     },

@@ -386,7 +386,11 @@ export class Api {
   // `started_at` is for a session that ran before the client could reach
   // the server; the server never takes a time in the future.
   startFocus(attrs: { task_id?: string | null; planned_minutes?: number; started_at?: string }) { return this.post<FocusSession>("/focus_sessions", attrs); }
-  stretchFocus(id: string, deltaMinutes: number) { return this.patch<FocusSession>(`/focus_sessions/${id}`, { delta: deltaMinutes }); }
+  // With `ifPlanned`, the server adds the time only while the session still
+  // plans that many minutes, and otherwise answers it unchanged.
+  stretchFocus(id: string, deltaMinutes: number, ifPlanned?: number) {
+    return this.patch<FocusSession>(`/focus_sessions/${id}`, { delta: deltaMinutes, ...(ifPlanned != null ? { if_planned_minutes: ifPlanned } : {}) });
+  }
   autoExtendFocus(id: string, on: boolean) { return this.patch<FocusSession>(`/focus_sessions/${id}`, { auto_extend: on }); }
   // `then` is "done" or "pause" to also complete or pause the task;
   // "done_now" completes it and ends its calendar block at `endedAt`.
