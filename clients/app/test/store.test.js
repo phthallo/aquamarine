@@ -406,8 +406,33 @@ describe("outbox", () => {
     expect(again.pending).toBe(0);
     expect(again.offline).toBe(false);
     const sent = server.state.requests.filter((r) => r.method !== "GET").map((r) => `${r.method} ${r.path}`);
-    expect(sent.slice(1)).toEqual(["POST /tasks", "PATCH /tasks/t2", "POST /tasks/t1/complete"]);
+    const id = again.serverId(made.id);
+    expect(sent.slice(1)).toEqual(["POST /tasks", `PATCH /tasks/${id}`, "POST /tasks/t1/complete"]);
+    expect(server.state.requests.filter((r) => r.method === "POST" && r.path === "/tasks").map((r) => r.body.id)).toEqual([id, id]);
     expect(again.openTasks.map((t) => t.title)).toEqual(["Pack bags"]);
+  });
+
+  it("sends a create that timed out after the server saved it with the same id, making no duplicate", async () => {
+    const server = fakeServer();
+    let dropAnswer = true;
+    const fetch = async (url, init = {}) => {
+      const response = await server.fetch(url, init);
+      if (dropAnswer && init.method === "POST") {
+        dropAnswer = false;
+        throw new TypeError("timed out");
+      }
+      return response;
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    await store.capture("Call mum");
+    await store.createTask({ title: "Pack" });
+    await store.flush();
+    expect(store.pending).toBe(2);
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(server.state.tasks.map((t) => t.title)).toEqual(["Buy milk", "Call mum", "Pack"]);
+    expect(store.openTasks.map((t) => t.title).sort()).toEqual(["Buy milk", "Call mum", "Pack"]);
   });
 
   it("shows the calendar while the server is down, from the last fetch and the tasks on this device", async () => {
@@ -481,8 +506,9 @@ describe("outbox", () => {
     expect(store.pending).toBe(0);
     const sent = server.state.requests.filter((r) => r.method !== "GET").map((r) => `${r.method} ${r.path}`);
     expect(sent.slice(1)).toEqual(["POST /projects", "POST /projects/reorder", "POST /projects/pr1/archive"]);
-    expect(server.state.requests.find((r) => r.path === "/projects/reorder").body.ids).toEqual(["pr3", "pr2", "pr1"]);
-    expect(store.projectList.map((p) => p.id)).toEqual(["pr3", "pr2"]);
+    const id = store.serverId(made.id);
+    expect(server.state.requests.find((r) => r.path === "/projects/reorder").body.ids).toEqual([id, "pr2", "pr1"]);
+    expect(store.projectList.map((p) => p.id)).toEqual([id, "pr2"]);
   });
 
   it("queues routine, page and task actions offline and sends them in order, with a new task's server id in the reorder", async () => {
@@ -515,13 +541,14 @@ describe("outbox", () => {
     await store.sync();
     expect(store.pending).toBe(0);
     const sent = server.state.requests.slice(attemptsWhileDown).filter((r) => r.method !== "GET").map((r) => `${r.method} ${r.path}`);
+    const routineId = store.serverId(made.id);
     expect(sent).toEqual([
-      "POST /routines", "PATCH /routines/r1", "POST /routines/r2/archive", "POST /pages/p1/favorite", "POST /pages/p1/archive",
+      "POST /routines", "PATCH /routines/r1", `POST /routines/${routineId}/archive`, "POST /pages/p1/favorite", "POST /pages/p1/archive",
       "POST /tasks", "POST /tasks/t1/pause", "POST /tasks/reorder"
     ]);
-    expect(server.state.requests.find((r) => r.path === "/tasks/reorder").body.ids).toEqual(["t2", "t1"]);
+    expect(server.state.requests.find((r) => r.path === "/tasks/reorder").body.ids).toEqual([store.serverId(task.id), "t1"]);
     expect(store.routines.get("r1").steps.map((s) => s.name)).toEqual(["Stretch", "Coffee"]);
-    expect(store.archivedRoutines.map((r) => r.id)).toEqual(["r2"]);
+    expect(store.archivedRoutines.map((r) => r.id)).toEqual([routineId]);
   });
 
   it("plans a focus session with no task length for the Focus length preference", async () => {

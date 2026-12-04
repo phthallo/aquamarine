@@ -191,10 +191,13 @@ export class Api {
   event(id: string) { return this.get<CalendarEvent>(`/calendar_events/${id}`); }
   // Plain events only: the device's link index finds the encrypted ones.
   eventsLinking(ref: string) { return this.get<CalendarEvent[]>("/calendar_events", { reference: ref }); }
-  // An encrypted event's id is bound into its ciphertext, so this device picks it.
-  async createEvent(attrs: Partial<CalendarEvent>) {
-    const id = (await this.sealing?.encrypts("calendar_events")) ? crypto.randomUUID() : null;
-    return this.post<CalendarEvent>("/calendar_events", id ? { ...(await this.sealing!.event(id, attrs)), id } : attrs);
+  // `id`: picked by this device and sent on every attempt, so a retried
+  // create answers the record the first one made. An encrypted event's id
+  // is bound into its ciphertext, so one is always picked for it.
+  async createEvent(attrs: Partial<CalendarEvent>, id?: string) {
+    if (!(await this.sealing?.encrypts("calendar_events"))) return this.post<CalendarEvent>("/calendar_events", id ? { ...attrs, id } : attrs);
+    const sealedId = id ?? crypto.randomUUID();
+    return this.post<CalendarEvent>("/calendar_events", { ...(await this.sealing!.event(sealedId, attrs)), id: sealedId });
   }
   // `external`: the event came from a connected calendar, whose text stays plain.
   async updateEvent(id: string, attrs: Partial<CalendarEvent>, external = false) {
@@ -221,7 +224,7 @@ export class Api {
   // Archived projects come too, so the projects screen can restore them.
   projects() { return this.get<Project[]>("/projects", { archived: "1" }); }
   project(id: string) { return this.get<Project>(`/projects/${id}`); }
-  createProject(attrs: Partial<Project>) { return this.post<Project>("/projects", attrs); }
+  createProject(attrs: Partial<Project>, id?: string) { return this.post<Project>("/projects", id ? { ...attrs, id } : attrs); }
   updateProject(id: string, attrs: Partial<Project>) { return this.patch<Project>(`/projects/${id}`, attrs); }
   archiveProject(id: string) { return this.post<Project>(`/projects/${id}/archive`); }
   restoreProject(id: string) { return this.post<Project>(`/projects/${id}/restore`); }
@@ -251,11 +254,12 @@ export class Api {
   // Notes that refer to an extension's record, "<extension>/<record id>".
   pagesReferring(ref: string) { return this.get<Page[]>("/pages", { reference: ref }); }
   page(id: string) { return this.get<Page>(`/pages/${id}`); }
-  async createPage(title: string, body: string, parentId?: string | null, kind: PageKind = "page") {
+  // `id` as for createEvent.
+  async createPage(title: string, body: string, parentId?: string | null, kind: PageKind = "page", id?: string) {
     const attrs = { title, body, kind, ...(parentId ? { parent_id: parentId } : {}) };
-    if (!this.sealing || !(await this.sealing.encrypts("pages"))) return this.post<Page>("/pages", attrs);
-    const id = crypto.randomUUID();
-    return this.post<Page>("/pages", { ...(await this.sealing.page(id, attrs, {})), id });
+    if (!this.sealing || !(await this.sealing.encrypts("pages"))) return this.post<Page>("/pages", id ? { ...attrs, id } : attrs);
+    const sealedId = id ?? crypto.randomUUID();
+    return this.post<Page>("/pages", { ...(await this.sealing.page(sealedId, attrs, {})), id: sealedId });
   }
   // `tags`: the page's tags before this write, kept beside those parsed from an encrypted body.
   async updatePage(id: string, attrs: Partial<Page>, tags: string[] = []) {
@@ -318,22 +322,23 @@ export class Api {
   routines() { return this.get<Routine[]>("/routines", { archived: "1" }); }
   // The routine with `running_run_id` when a run is in progress.
   routine(id: string) { return this.get<Routine & { running_run_id?: string | null }>(`/routines/${id}`); }
-  createRoutine(attrs: RoutineAttrs) { return this.post<Routine>("/routines", attrs); }
+  createRoutine(attrs: RoutineAttrs, id?: string) { return this.post<Routine>("/routines", id ? { ...attrs, id } : attrs); }
   updateRoutine(id: string, attrs: RoutineAttrs) { return this.patch<Routine>(`/routines/${id}`, attrs); }
   archiveRoutine(id: string) { return this.post<Routine>(`/routines/${id}/archive`); }
   restoreRoutine(id: string) { return this.post<Routine>(`/routines/${id}/restore`); }
   deleteRoutine(id: string) { return this.delete(`/routines/${id}`); }
   run(routineId: string, runId: string) { return this.get(`/routines/${routineId}/runs/${runId}`); }
 
-  capture(text: string, from?: JournalSource) {
-    return this.post<{ tasks: Task[] }>("/captures", { text, source: "api", ...(from && { page_id: from.pageId, source_anchor: from.anchor }) });
+  // `id` names the capture; a repeat answers the tasks the first one made.
+  capture(text: string, from?: JournalSource, id?: string) {
+    return this.post<{ tasks: Task[] }>("/captures", { text, source: "api", ...(from && { page_id: from.pageId, source_anchor: from.anchor }), ...(id && { id }) });
   }
   // Reads dates, times, repeats, places, durations, priorities, tags and
   // project keywords out of one line with the server's capture rules.
   parse(text: string) { return this.post<Parsed>("/parse", { text }); }
   // The task with its subtasks.
   task(id: string) { return this.get<Task & { subtasks: Task[] }>(`/tasks/${id}`); }
-  createTask(attrs: Partial<Task>) { return this.post<Task>("/tasks", attrs); }
+  createTask(attrs: Partial<Task>, id?: string) { return this.post<Task>("/tasks", id ? { ...attrs, id } : attrs); }
   completeTask(id: string) { return this.post<Task>(`/tasks/${id}/complete`); }
   reopenTask(id: string) { return this.post<Task>(`/tasks/${id}/reopen`); }
   updateTask(id: string, attrs: Partial<Task>) { return this.patch<Task>(`/tasks/${id}`, attrs); }

@@ -76,22 +76,25 @@ const HOLD_WAIT = 3000;
 // A write waiting for the server. Entries flush in order; an id that
 // starts with `local-` is a record made on this device and is replaced by
 // the server's id once its create flushes. `sealed`: the entry's text, as
-// restored from the snapshot and not yet opened on this device.
+// restored from the snapshot and not yet opened on this device. `uid`: the
+// id a create sends on every attempt, so a retry makes no duplicate.
 type Entry = { sealed?: SavedSeal } & (
-  | { kind: "task.create"; id: string; attrs: Partial<Task> }
+  | { kind: "task.create"; id: string; uid: string; attrs: Partial<Task> }
   | { kind: "task.update"; id: string; attrs: Partial<Task> }
   | { kind: "task.complete" | "task.reopen" | "task.delete" | "task.pause" | "task.resume" | "task.unschedule"; id: string }
   | { kind: "task.reorder"; ids: string[] }
-  | { kind: "capture"; id: string; text: string; from?: JournalSource }
-  | { kind: "page.create"; id: string; title: string; body: string; parent_id?: string | null; page_kind?: PageKind }
+  | { kind: "capture"; id: string; uid: string; text: string; from?: JournalSource }
+  | { kind: "page.create"; id: string; uid: string; title: string; body: string; parent_id?: string | null; page_kind?: PageKind }
   // `base_body`: the body the edit started from, for a body edit.
   | { kind: "page.update"; id: string; attrs: Partial<Page>; base_body?: string }
   | { kind: "page.archive"; id: string; confirm_takedown?: boolean }
   | { kind: "page.restore" | "page.favorite"; id: string }
-  | { kind: "project.create" | "project.update"; id: string; attrs: Partial<Project> }
+  | { kind: "project.create"; id: string; uid: string; attrs: Partial<Project> }
+  | { kind: "project.update"; id: string; attrs: Partial<Project> }
   | { kind: "project.archive" | "project.restore" | "project.delete"; id: string }
   | { kind: "project.reorder"; ids: string[] }
-  | { kind: "routine.create" | "routine.update"; id: string; attrs: RoutineAttrs }
+  | { kind: "routine.create"; id: string; uid: string; attrs: RoutineAttrs }
+  | { kind: "routine.update"; id: string; attrs: RoutineAttrs }
   | { kind: "routine.archive" | "routine.restore" | "routine.delete"; id: string }
   | { kind: "focus.start"; id: string; task_id: string | null; planned_minutes: number; started_at: string }
   | { kind: "focus.stretch"; id: string; delta: number }
@@ -99,7 +102,7 @@ type Entry = { sealed?: SavedSeal } & (
   | { kind: "focus.finish"; id: string; outcome: "finished" | "stopped"; then?: FocusThen; ended_at: string }
   | { kind: "notification.read"; id: string; read: boolean }
   | { kind: "notification.read_all" }
-  | { kind: "event.create"; id: string; attrs: Partial<CalendarEvent> }
+  | { kind: "event.create"; id: string; uid: string; attrs: Partial<CalendarEvent> }
   // `external`: from a connected calendar, so its text is never encrypted.
   | { kind: "event.update"; id: string; attrs: Partial<CalendarEvent>; external?: boolean }
   | { kind: "event.delete"; id: string }
@@ -845,7 +848,7 @@ export class Store extends EventTarget {
   createEvent(attrs: Partial<CalendarEvent>) {
     const id = localId();
     this.placeOnToday(id, { source: "aquamarine", ...attrs, id } as CalendarEvent);
-    this.enqueue({ kind: "event.create", id, attrs });
+    this.enqueue({ kind: "event.create", id, uid: crypto.randomUUID(), attrs });
     return id;
   }
 
@@ -1132,7 +1135,7 @@ export class Store extends EventTarget {
     const api = this.liveApi(generation);
     switch (entry.kind) {
       case "task.create": {
-        const task = await api.createTask(entry.attrs);
+        const task = await api.createTask(entry.attrs, entry.uid);
         this.adopt(entry.id, task.id);
         this.acceptTask(task);
         break;
@@ -1163,7 +1166,7 @@ export class Store extends EventTarget {
         entry.ids.forEach((id, index) => { this.patchTask(id, { position: index }); });
         break;
       case "capture": {
-        const result = await api.capture(entry.text, entry.from);
+        const result = await api.capture(entry.text, entry.from, entry.uid);
         // One line may become several tasks; the local one stands in for the first.
         const first = result.tasks[0];
         if (first) this.adopt(entry.id, first.id);
@@ -1172,7 +1175,7 @@ export class Store extends EventTarget {
         break;
       }
       case "page.create": {
-        const page = await api.createPage(entry.title, entry.body, entry.parent_id, entry.page_kind);
+        const page = await api.createPage(entry.title, entry.body, entry.parent_id, entry.page_kind, entry.uid);
         this.adopt(entry.id, page.id);
         this.rebase(page.id, entry.body);
         this.accept(this.pages, page);
@@ -1206,7 +1209,7 @@ export class Store extends EventTarget {
         break;
       }
       case "project.create": {
-        const project = await api.createProject(entry.attrs);
+        const project = await api.createProject(entry.attrs, entry.uid);
         this.adopt(entry.id, project.id);
         this.accept(this.projects, project);
         break;
@@ -1230,7 +1233,7 @@ export class Store extends EventTarget {
         entry.ids.forEach((id, index) => { this.patchProject(id, { position: index }); });
         break;
       case "routine.create": {
-        const routine = await api.createRoutine(entry.attrs);
+        const routine = await api.createRoutine(entry.attrs, entry.uid);
         this.adopt(entry.id, routine.id);
         this.accept(this.routines, routine);
         break;
@@ -1277,7 +1280,7 @@ export class Store extends EventTarget {
         this.replaceRecords(this.notifications, await api.readAllNotifications());
         break;
       case "event.create": {
-        const event = await api.createEvent(entry.attrs);
+        const event = await api.createEvent(entry.attrs, entry.uid);
         const local = entry.id;
         this.adopt(local, event.id);
         this.settleEvent([local, event.id], event);
@@ -1344,7 +1347,7 @@ export class Store extends EventTarget {
   async capture(text: string, from?: JournalSource) {
     const task: Task = { id: localId(), title: text, status: "inbox", position: 1e9, tags: [], created_at: new Date().toISOString(), page_id: from?.pageId ?? null, source_anchor: from?.anchor ?? null };
     this.tasks.set(task.id, task);
-    this.enqueue({ kind: "capture", id: task.id, text, ...(from && { from }) });
+    this.enqueue({ kind: "capture", id: task.id, uid: crypto.randomUUID(), text, ...(from && { from }) });
     return [task];
   }
 
@@ -1355,7 +1358,7 @@ export class Store extends EventTarget {
     if (task.parent_id == null) this.tasks.set(task.id, task);
     else if (isLocal(task.parent_id)) this.subtasks.set(task.parent_id, [...(this.subtasks.get(task.parent_id) ?? []), task]);
     else this.keepSubtask(task);
-    this.enqueue({ kind: "task.create", id: task.id, attrs });
+    this.enqueue({ kind: "task.create", id: task.id, uid: crypto.randomUUID(), attrs });
     return task;
   }
 
@@ -1470,7 +1473,7 @@ export class Store extends EventTarget {
   createPage(title: string, body: string, parentId: string | null = null, kind: PageKind = "page") {
     const page: Page = { id: localId(), kind, title, body, parent_id: parentId, tags: [], links: [], updated_at: new Date().toISOString() };
     this.pages.set(page.id, page);
-    this.enqueue({ kind: "page.create", id: page.id, title, body, parent_id: parentId, page_kind: kind });
+    this.enqueue({ kind: "page.create", id: page.id, uid: crypto.randomUUID(), title, body, parent_id: parentId, page_kind: kind });
     return page;
   }
 
@@ -1761,7 +1764,7 @@ export class Store extends EventTarget {
   async createProject(attrs: Partial<Project>) {
     const project: Project = { color: "gray", keyword: null, archived_at: null, position: this.projects.size, ...attrs, id: localId(), updated_at: new Date().toISOString() } as Project;
     this.projects.set(project.id, project);
-    this.enqueue({ kind: "project.create", id: project.id, attrs });
+    this.enqueue({ kind: "project.create", id: project.id, uid: crypto.randomUUID(), attrs });
     return project;
   }
 
@@ -1815,7 +1818,7 @@ export class Store extends EventTarget {
       ...localRoutine(attrs, []), id: localId(), updated_at: new Date().toISOString()
     } as Routine;
     this.routines.set(routine.id, routine);
-    this.enqueue({ kind: "routine.create", id: routine.id, attrs });
+    this.enqueue({ kind: "routine.create", id: routine.id, uid: crypto.randomUUID(), attrs });
     return routine;
   }
 
