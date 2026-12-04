@@ -19,8 +19,8 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::pages::{like_escape, locked};
-use super::sealed;
 use super::tasks::{self, Ws};
+use super::{client_ids, sealed};
 use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::changes::Changes;
 use crate::key_ring::Keys;
@@ -825,14 +825,35 @@ async fn show(
 }
 
 /// `POST /calendar_events`: an event from Aquamarine, made as the token's
-/// extension when an extension's token sends it.
+/// extension when an extension's token sends it. A device may pick the
+/// event's `id`, and must when it sends a ciphertext; a repeat of a create
+/// answers the event it made with 200.
 async fn create(
     ctx: EventCtx,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let account = ctx.account.id;
+    let id = client_ids::requested(&params)?;
+    if id.is_none() && params.present("ciphertext") {
+        return Err(params::bad_request());
+    }
+    let mut tx = state.pool.begin().await?;
+    let keys = ring(&mut tx, &ctx).await?;
+    if let Some(id) = id
+        && client_ids::made(&mut tx, "calendar_events", account, id).await?
+    {
+        let mut event = find(&mut tx, &ctx, &id.to_string()).await?;
+        event.open(keys.as_ref());
+        return Ok((
+            StatusCode::OK,
+            Json(serialize(&mut tx, &event, ctx.zone).await?),
+        ));
+    }
     let mut event = Event::new();
+    if let Some(id) = id {
+        event.id = id;
+    }
     let tag_names = event.assign(&params, ctx.zone);
     event.extension_id = token_extension(&ctx).or_else(|| {
         params
@@ -844,12 +865,7 @@ async fn create(
         .get("record_id")
         .filter(|v| params::present(v))
         .and_then(params::string);
-    if params.present("ciphertext") {
-        event.id = sealed::client_id(&params)?;
-    }
     let client_sealed = assign_sealed(&mut event, &params)?;
-    let mut tx = state.pool.begin().await?;
-    let keys = ring(&mut tx, &ctx).await?;
     let mut changes = Changes::new(account);
     let event = save(
         &mut tx,

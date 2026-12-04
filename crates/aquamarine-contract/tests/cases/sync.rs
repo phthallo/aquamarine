@@ -1,14 +1,57 @@
 //! What the app's outbox and change feed rely on: retried creates, the
 //! change feed's reset and page saves checked against what a device read.
 use aquamarine_contract::{Env, Outcome};
-use serde_json::json;
+use serde_json::{Value, json};
+use uuid::Uuid;
 
-use super::{Case, case};
+use super::{Case, case, today};
 
 pub const CASES: &[Case] = &[
+    case("sync/create-repeats-answer-the-record", create_repeats),
     case("sync/page-update-refuses-stale-base", page_stale_base),
     case("sync/changes-reset-after-prune", changes_reset),
 ];
+
+/// A create sent twice with one client id makes one record and answers it
+/// both times; another workspace cannot reuse the id.
+fn create_repeats(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let other = env.workspace()?;
+    let creates: [(&str, Value); 6] = [
+        ("/tasks", json!({ "title": "Weed" })),
+        ("/projects", json!({ "name": "Garden" })),
+        ("/pages", json!({ "title": "Plan", "body": "a" })),
+        ("/routines", json!({ "name": "Evening" })),
+        (
+            "/calendar_events",
+            json!({ "title": "Lunch", "starts_at": format!("{}T12:00:00Z", today()),
+                "ends_at": format!("{}T13:00:00Z", today()) }),
+        ),
+        ("/captures", json!({ "text": "Buy milk" })),
+    ];
+    for (path, body) in creates {
+        let id = Uuid::new_v4().to_string();
+        let mut body = body;
+        body["id"] = json!(id);
+        let first = ws.post(path, body.clone())?;
+        first.status(201)?;
+        let repeat = ws.post(path, body.clone())?;
+        repeat.status(200)?;
+        if path == "/captures" {
+            repeat.same("/tasks/0/id", first.at("/tasks/0/id").clone())?;
+        } else {
+            first.same("/id", json!(id))?;
+            repeat.same("/id", json!(id))?;
+        }
+        other.post(path, body)?.status(409)?;
+    }
+    // One task from `POST /tasks` and one from the capture.
+    let tasks = ws.get("/tasks")?;
+    if tasks.body.as_array().map(Vec::len) != Some(2) {
+        return Err(format!("expected 2 tasks, got {}", tasks.body));
+    }
+    Ok(())
+}
 
 /// A cursor whose change was pruned answers `reset`; one still kept does not.
 fn changes_reset(env: &Env) -> Outcome {

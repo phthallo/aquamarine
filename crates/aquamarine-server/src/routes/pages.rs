@@ -21,7 +21,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use super::sealed;
+use super::{client_ids, sealed};
 use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::changes::Changes;
 use crate::key_ring::Keys;
@@ -969,21 +969,33 @@ async fn show(
     Ok(json_response(StatusCode::OK, out))
 }
 
-/// `POST /pages`; `kind` is fixed when the page is made. A device sending
-/// a ciphertext picks the page's `id`.
+/// `POST /pages`; `kind` is fixed when the page is made. A device may pick
+/// the page's `id`, and must when it sends a ciphertext; a repeat of a
+/// create answers the page it made with 200.
 async fn create(
     ctx: PageCtx,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Response, ApiError> {
     let account = ctx.account.id;
+    let id = client_ids::requested(&params)?;
+    if id.is_none() && params.present("ciphertext") {
+        return Err(params::bad_request());
+    }
     let mut tx = state.pool.begin().await?;
     let keys = ring(&mut tx, &ctx).await?;
+    if let Some(id) = id
+        && client_ids::made(&mut tx, "pages", account, id).await?
+    {
+        let page = find_opened(&mut tx, &ctx, keys.as_ref(), &id.to_string()).await?;
+        let out = serialize(&mut tx, &page, ctx.zone).await?;
+        return Ok(json_response(StatusCode::OK, out));
+    }
     let mut changes = Changes::new(account);
     let mut save = Save::create(PageRow::new());
     save.assign(&mut tx, account, &params, true).await?;
-    if params.present("ciphertext") {
-        save.page.id = sealed::client_id(&params)?;
+    if let Some(id) = id {
+        save.page.id = id;
     }
     save.assign_sealed(&params)?;
     let page = save

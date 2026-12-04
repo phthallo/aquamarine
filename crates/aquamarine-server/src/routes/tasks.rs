@@ -548,11 +548,11 @@ pub(crate) async fn insert(
     let now = time::now();
     let f = &task.f;
     let row = sqlx::query(&format!(
-        "INSERT INTO tasks (account_id, project_id, parent_id, page_id, title, notes, status, priority, \
+        "INSERT INTO tasks (id, account_id, project_id, parent_id, page_id, title, notes, status, priority, \
          duration_minutes, due_on, scheduled_at, recurrence, position, board_column, completed_at, \
          paused_at, location, category, duration_before_focus, record_refs, source_anchor, \
          created_by, repeat_from_completion, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $24) \
+         VALUES (COALESCE($25, gen_random_uuid()), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $24) \
          RETURNING {COLUMNS}"
     ))
     .bind(ws.account_id)
@@ -579,6 +579,7 @@ pub(crate) async fn insert(
     .bind(&f.created_by)
     .bind(f.repeat_from_completion)
     .bind(now)
+    .bind((!task.id.is_nil()).then_some(task.id))
     .fetch_one(&mut *conn)
     .await?;
     let saved = Stored::from(&row)?;
@@ -999,15 +1000,27 @@ async fn show(
     }))
 }
 
+/// `POST /tasks`. A repeat of a create with the same client `id` answers
+/// the task it made with 200.
 async fn create(
     ctx: Ctx<TasksController>,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<(StatusCode, Json<Task>), ApiError> {
     let ws = Ws::of(&ctx);
+    let id = super::client_ids::requested(&params)?;
     let mut tx = state.pool.begin().await?;
+    if let Some(id) = id
+        && super::client_ids::made(&mut tx, "tasks", ws.account_id, id).await?
+    {
+        let task = find(&mut tx, &ws, &id.to_string()).await?;
+        return Ok((StatusCode::OK, Json(one(&mut tx, &ws, &task).await?)));
+    }
     let mut changes = Changes::new(ws.account_id);
     let mut task = Stored::new();
+    if let Some(id) = id {
+        task.id = id;
+    }
     let tag_names = task.assign(&params, &mut tx, &ws).await?;
     task.f.created_by = ctx.session.agent_name("API client").map(str::to_string);
     let task = insert(&mut tx, &mut changes, &ws, task, tag_names).await?;
