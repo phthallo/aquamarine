@@ -142,8 +142,8 @@ After any of these the user is left on the same screen with the tree as the reco
 
 ## Open questions and verification
 
-- **Looks like a bug: the sidebar tree and the Notes screen tree overwrite each other's open and closed choices.** Each reads the saved choice once and saves its whole copy on every toggle, so a toggle in one can undo an earlier toggle made in the other (bug triage #44). `clients/app/src/screens/page_tree.tsx`.
+- **The sidebar tree and the Notes screen tree** each keep their own open and closed choices while shown. A toggle in either saves only that folder or section, so after a reload each tree shows the choices made in both.
 - Middle click on a note row, arrow keys and Space in the tree are not confirmed.
-- Kept tests: `clients/app/test/pages.test.tsx` "shows loose pages, then sections holding closed folders that open on click" and "keeps sections at the top level and moves a folder's pages up when it is archived". `clients/app/test/app.test.tsx` "lists favorite notes in the sidebar above the note tree". The rename tests belong to [rename a page](rename-a-page.md). No kept test covers the context menu, the "Move to" list or the open and closed memory.
+- Kept tests: `clients/app/test/pages.test.tsx` "shows loose pages, then sections holding closed folders that open on click" and "keeps sections at the top level and moves a folder's pages up when it is archived". `clients/app/test/app.test.tsx` "lists favorite notes in the sidebar above the note tree". The rename tests belong to [rename a page](rename-a-page.md). `clients/app/test/page_tree.test.tsx` "keeps the folders opened in each of two trees across a reload". No kept test covers the context menu or the "Move to" list.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

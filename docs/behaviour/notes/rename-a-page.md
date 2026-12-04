@@ -52,7 +52,7 @@ The first change to the text makes the field dirty. The row shows only the field
 
 ### While extended
 
-- Typing edits the field. There is no length limit in the field.
+- Typing edits the field. The field stops at 200 characters, the server's limit.
 - Clicking inside the field moves the cursor. It does not open the note or toggle the folder.
 - Clicking the folder row around the field does not toggle the folder.
 - Pressing on the field and moving the pointer selects text. It never starts a drag of the row.
@@ -139,7 +139,7 @@ After any of these the user is left on the same screen, with the same row focuse
 ## Edge cases
 
 - **Links by the old title.** Wikilinks are found by title or alias. A rename rewrites `[[Old title]]` in the notes this device could read and load. A link in a note that was skipped becomes a link to a missing page, and the renamed note loses it as a backlink. An alias for the old title in the note's properties keeps such links working. Rewritten notes are ordinary edits: they change their "Edited" time, and a published one shows "Changes not published".
-- **Titles longer than 200 characters** can be typed, show at once, and are then refused by the server ("Title is too long (maximum is 200 characters)"): the title reverts and an error note shows. Neither the tree field nor the editor's title field has a length limit.
+- **Titles longer than 200 characters** cannot be typed or pasted: the tree field and the editor's title field both stop at 200 characters, the server's limit.
 - **Duplicate titles** are allowed. Two notes with the same title make `[[Title]]` ambiguous; which one it opens belongs to the links document.
 - **Daily notes** are found by their date title (for example `2026-11-11`) and the "Daily notes" folder by its name. Renaming today's daily note means opening the daily note makes a new one; renaming the "Daily notes" folder means a new folder is made next time. Renaming the "Daily note" template stops it being used for new daily notes.
 - **A new folder or section** that is never renamed keeps the title "New folder" or "New section". Several can exist with the same title.
@@ -149,9 +149,8 @@ After any of these the user is left on the same screen, with the same row focuse
 ## Open questions and verification
 
 - **Escape may commit on some engines.** Escape closes the field by removing it, and the app guards against the blur that follows. Whether WebKitGTK, WebView2 and WKWebView all deliver that blur after the guard is cleared is Not confirmed; the test runs in a test DOM. P1 on each platform.
-- **Looks like a bug: no length limit in either title field.** The server limit is 200 characters (`crates/aquamarine-server/src/routes/pages.rs`); the field accepts more and the rename is refused afterwards with the text lost. Tracked in [bug triage](../bug-triage.md) #4.
 - **Changed elsewhere while typing** may replace the user's text. Not confirmed.
 - **Link rewriting reaches only notes this device has.** Notes it has not loaded are fetched for the rewrite; a note that fails to load is counted as skipped.
-- Kept tests: `clients/app/test/pages.test.tsx` "renames a page with F2, and with a double click only when double-click opens a tab is off, but never a locked one", "renaming a note rewrites links to its title in other notes, not links by an alias or in locked notes", "rewrites links to a note renamed from its title once the title field is left, not while it is typed" and "keeps a rename made elsewhere while the body has an unsaved edit". `clients/app/test/wikilink_rename.test.ts` covers the link rewrite itself. No kept test covers the 200-character limit or the refusal path for a rename. Workspace folder naming: `clients/app/test/vault.test.js` "names files as the server's export does and fills in frontmatter".
+- Kept tests: `clients/app/test/pages.test.tsx` "renames a page with F2, and with a double click only when double-click opens a tab is off, but never a locked one", "renaming a note rewrites links to its title in other notes, not links by an alias or in locked notes", "rewrites links to a note renamed from its title once the title field is left, not while it is typed" and "keeps a rename made elsewhere while the body has an unsaved edit". `clients/app/test/wikilink_rename.test.ts` covers the link rewrite itself. `clients/app/test/page_tree.test.tsx` "stops a rename at the server's 200-character title limit". No kept test covers the refusal path for a rename. Workspace folder naming: `clients/app/test/vault.test.js` "names files as the server's export does and fills in frontmatter".
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.
