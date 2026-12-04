@@ -336,8 +336,6 @@ Out of scope (reason):
 - `docs/rewrite/solid-port.md`: every item is ticked. The tick for sending
   unsent writes holds for the sign-in gate's sign-out buttons, and a 401
   keeps the outbox on the device (`ed60b93b`).
-- Open item from the 2026-12-04 audit: auto-extend runs from the client store, so
-  two devices on the same session can each add 15 minutes.
 - AI residuals (not rechecked since 2026-11-07): replies are not streamed
   (the bar polls until the run ends), a proposed create has no id yet so
   one run cannot chain edits onto it, a remote tool the user allowed runs
