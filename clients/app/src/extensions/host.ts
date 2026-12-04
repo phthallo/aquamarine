@@ -5,7 +5,8 @@
 // with just its scopes, and the sandbox never sees the token.
 //
 // Storage: `ext_installed` (ids installed from an index), `ext:<id>` (that
-// extension's manifest and code), `ext_index_url`.
+// extension's manifest and code), `ext_origin:<id>` (the custom index it came
+// from), `ext_index_url`.
 // The server binds an extension's token to one workspace, so enabling and
 // settings are per workspace: `ext_settings:<account>:<id>`, `ext_enabled:<account>`, `ext_token:<account>:<id>`,
 // `ext_device:<account>:<id>`, `ext_scopes:<account>:<id>` (the scopes the
@@ -96,9 +97,27 @@ export interface ExtensionState {
   manifest: Manifest;
   source: Source;
   official: boolean;
+  // The custom index it was installed from.
+  origin: string | null;
   enabled: boolean;
   running: boolean;
   error: string | null;
+}
+
+// What installing `after` over `before` changes in what the extension may
+// do. A tool that keeps its name but acts on another collection or action
+// is changed.
+export function manifestChanges(before: Manifest, after: Manifest) {
+  const added = (a: string[], b: string[]) => b.filter((x) => !a.includes(x));
+  const names = (m: Manifest) => m.tools.map((t) => t.name);
+  const toolsChanged = after.tools.filter((t) => before.tools.some((o) => o.name === t.name && (o.collection !== t.collection || o.action !== t.action))).map((t) => t.name);
+  return {
+    scopesAdded: added(before.scopes, after.scopes),
+    scopesRemoved: added(after.scopes, before.scopes),
+    toolsAdded: added(names(before), names(after)),
+    toolsRemoved: added(names(after), names(before)),
+    toolsChanged
+  };
 }
 
 export class ScopeError extends Error {
@@ -295,7 +314,7 @@ export class ExtensionHost extends EventTarget {
   states(): ExtensionState[] {
     const enabled = this.list(this.enabledKey);
     return [...this.installed.values()]
-      .map(({ manifest, source, official }) => ({ id: manifest.id, manifest, source, official, enabled: enabled.includes(manifest.id), running: this.running.has(manifest.id), error: this.errors.get(manifest.id) || null }))
+      .map(({ manifest, source, official }) => ({ id: manifest.id, manifest, source, official, origin: source === "index" && !official ? this.originOf(manifest.id) : null, enabled: enabled.includes(manifest.id), running: this.running.has(manifest.id), error: this.errors.get(manifest.id) || null }))
       .sort((a, b) => a.manifest.name.localeCompare(b.manifest.name));
   }
 
@@ -326,27 +345,63 @@ export class ExtensionHost extends EventTarget {
     return validateIndex(await (await this.fetchOk(this.indexUrl)).json());
   }
 
-  // Index entries that are newer than the copy installed from an index.
+  // Index entries that are newer than the copy installed from this same index.
   updates(entries: IndexEntry[]): IndexEntry[] {
     return entries.filter((entry) => {
       const ext = this.installed.get(entry.id);
-      return ext?.source === "index" && entry.version != null && compareVersions(entry.version, ext.manifest.version) > 0;
+      return ext && this.fromThisIndex(entry.id) && entry.version != null && compareVersions(entry.version, ext.manifest.version) > 0;
     });
   }
 
-  async install(entry: IndexEntry) {
+  // Index entries for an extension installed from another index. Installing
+  // one replaces that copy, so it is never offered as an update.
+  replacements(entries: IndexEntry[]): IndexEntry[] {
+    return entries.filter((entry) => this.installed.get(entry.id)?.source === "index" && !this.fromThisIndex(entry.id));
+  }
+
+  private originOf(id: string) {
+    return this.store.read(`ext_origin:${id}`);
+  }
+
+  private fromThisIndex(id: string) {
+    const ext = this.installed.get(id);
+    if (ext?.source !== "index") return false;
+    return ext.official ? this.indexIsOfficial : !this.indexIsOfficial && this.originOf(id) === this.indexUrl;
+  }
+
+  // The manifest an entry would install, to show what it changes first.
+  async preview(entry: IndexEntry) {
+    const manifest = validateManifest(await (await this.fetchOk(new URL("manifest.json", this.entryBase(entry)).href)).json());
+    if (manifest.id !== entry.id) throw new Error(`The index lists ${entry.id} but its manifest says ${manifest.id}`);
+    return manifest;
+  }
+
+  private entryBase(entry: IndexEntry) {
     const base = new URL(entry.url.endsWith("/") ? entry.url : `${entry.url}/`, this.indexUrl);
     if (!secureAddress(base.href)) throw new Error("Extensions install over https only (http only from localhost)");
-    const manifest = validateManifest(await (await this.fetchOk(new URL("manifest.json", base).href)).json());
-    if (manifest.id !== entry.id) throw new Error(`The index lists ${entry.id} but its manifest says ${manifest.id}`);
+    return base;
+  }
+
+  // `reviewed` is the manifest the person was shown; a different set of
+  // scopes or tools by now is refused.
+  async install(entry: IndexEntry, reviewed?: Manifest) {
+    const base = this.entryBase(entry);
+    const manifest = await this.preview(entry);
     const current = this.installed.get(manifest.id);
     if (current?.source === "folder") throw new Error(`${manifest.name} is already loaded from the extensions folder`);
+    if (reviewed && Object.values(manifestChanges(reviewed, manifest)).some((list) => list.length)) {
+      throw new Error(`${manifest.name} changed since you reviewed it. Try again.`);
+    }
     const code = await (await this.fetchOk(new URL(manifest.main, base).href)).text();
     if (code.length > CODE_LIMIT) throw new Error(`${manifest.main} is larger than ${CODE_LIMIT / 1024} KB`);
+    // A copy from another index starts with no token, registration or
+    // settings in any workspace.
+    if (current && !this.fromThisIndex(manifest.id)) this.revokeEverywhere(manifest.id);
     const official = this.indexIsOfficial;
     this.store.write(`ext:${manifest.id}`, JSON.stringify({ manifest, code, official }));
     this.setList("ext_installed", [...new Set([...this.list("ext_installed"), manifest.id])]);
     this.installed.set(manifest.id, { manifest, code, source: "index", official });
+    this.store.write(`ext_origin:${manifest.id}`, official ? null : this.indexUrl);
     this.errors.delete(manifest.id);
     if (current && this.running.has(manifest.id)) { this.stop(manifest.id); this.start(manifest.id); }
     this.changed();
@@ -366,6 +421,7 @@ export class ExtensionHost extends EventTarget {
     this.installed.delete(id);
     this.errors.delete(id);
     this.store.write(`ext:${id}`, null);
+    this.store.write(`ext_origin:${id}`, null);
     for (const key of this.storedKeys("ext_settings:")) if (key.endsWith(`:${id}`)) this.store.write(key, null);
     this.setList("ext_installed", this.list("ext_installed").filter((i) => i !== id));
     this.changed();
@@ -439,6 +495,20 @@ export class ExtensionHost extends EventTarget {
       for (const name of TOKEN_KEYS) this.store.write(`${name}:${rest}`, null);
     }
     for (const key of this.storedKeys("ext_settings:")) this.store.write(key, null);
+  }
+
+  private revokeEverywhere(id: string) {
+    this.stop(id);
+    for (const key of this.storedKeys("ext_token:").filter((k) => k.endsWith(`:${id}`))) {
+      const token = this.store.read(key);
+      if (token && this.store.server) new Api({ server: this.store.server, token, fetch: this.store.fetchFn }).delete("/session").catch(() => {});
+      const rest = key.slice("ext_token:".length);
+      for (const name of TOKEN_KEYS) this.store.write(`${name}:${rest}`, null);
+    }
+    for (const prefix of ["ext_registered:", "ext_settings:"]) {
+      for (const key of this.storedKeys(prefix).filter((k) => k.endsWith(`:${id}`))) this.store.write(key, null);
+    }
+    for (const key of this.storedKeys("ext_enabled:")) this.setList(key, this.list(key).filter((i) => i !== id));
   }
 
   private storedKeys(prefix: string) {

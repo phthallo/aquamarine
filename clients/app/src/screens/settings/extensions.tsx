@@ -1,13 +1,15 @@
 import { createResource, createSignal, For, Show } from "solid-js";
 import { BadgeCheck } from "lucide-solid";
 import { Button } from "~/ui/button";
+import { Chip, type ChipTone } from "~/ui/chip";
+import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { useStore } from "../../solid";
 import type { Store } from "../../store";
 import { MoreMenu, Row } from "./row";
 import { attempt, note } from "../../notify";
 import { confirm } from "../confirm";
-import { hostFor, type ExtensionState } from "../../extensions/host";
-import type { IndexEntry } from "../../extensions/manifest";
+import { hostFor, manifestChanges, type ExtensionState } from "../../extensions/host";
+import type { IndexEntry, Manifest } from "../../extensions/manifest";
 
 // Scopes that reach beyond the family name suggests.
 const LABELS: Record<string, string> = {
@@ -30,6 +32,45 @@ export function scopeLabel(scope: string) {
 // Marks an extension that ships with Aquamarine, from the server's own index.
 function Verified() {
   return <span class="verified" title="Official extension from Aquamarine"><BadgeCheck size={15} aria-hidden="true" /><span class="sr-only">Official</span></span>;
+}
+
+function indexHost(url: string) {
+  try { return new URL(url).host; } catch { return url; }
+}
+
+// Where an installed copy came from.
+function sourceOf(state: ExtensionState) {
+  if (state.source === "folder") return "From the workspace folder";
+  if (state.official) return "From the official index";
+  return state.origin ? `From ${indexHost(state.origin)}` : "From a custom index";
+}
+
+// Asks before an update, listing what it changes in where the extension
+// comes from, what it may read and change, and the AI tools it adds.
+function reviewUpdate(state: ExtensionState, next: Manifest): Promise<boolean> {
+  const c = manifestChanges(state.manifest, next);
+  const lines: [ChipTone, string, string][] = [
+    ...c.scopesAdded.map((s): [ChipTone, string, string] => ["warn", "Adds", scopeLabel(s)]),
+    ...c.scopesRemoved.map((s): [ChipTone, string, string] => ["neutral", "Removes", scopeLabel(s)]),
+    ...c.toolsAdded.map((t): [ChipTone, string, string] => ["warn", "Adds", `AI tool ${t}`]),
+    ...c.toolsRemoved.map((t): [ChipTone, string, string] => ["neutral", "Removes", `AI tool ${t}`]),
+    ...c.toolsChanged.map((t): [ChipTone, string, string] => ["warn", "Changes", `AI tool ${t}`])
+  ];
+  return openDialog<boolean>((close) => (
+    <Dialog open onOpenChange={(open) => { if (!open) close(false); }}>
+      <DialogContent class="confirm" closeButton={false}>
+        <DialogTitle>Update {state.manifest.name} to {next.version}?</DialogTitle>
+        <ul class="update-changes">
+          <li><Chip>Source</Chip> Unchanged, {sourceOf(state).toLowerCase()}</li>
+          <For each={lines} fallback={<li><Chip>Access</Chip> No change to access or AI tools</li>}>{([tone, verb, text]) => <li><Chip tone={tone}>{verb}</Chip> {text}</li>}</For>
+        </ul>
+        <div class="form-actions">
+          <Button onClick={() => close(true)}>Update</Button>
+          <Button variant="outline" onClick={() => close(false)}>Cancel</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  ));
 }
 
 // The row to bring into view, for links that open settings on one extension.
@@ -66,14 +107,25 @@ export function Extensions(props: { store: Store; focus?: string }) {
     if (await confirm(`Allow ${name} more access?`, { body, action: "Allow" })) await attempt(() => host()!.grantScopes(id));
   }
 
-  async function update(entry: IndexEntry) {
-    if (await attempt(() => host()!.install(entry))) await allowNewScopes(entry.id, entry.name);
+  // The dialog lists what the update changes, so choosing Update also grants
+  // the scopes it adds.
+  async function update(state: ExtensionState, entry: IndexEntry) {
+    let next: Manifest | undefined;
+    if (!await attempt(async () => { next = await host()!.preview(entry); }) || !await reviewUpdate(state, next!)) return;
+    if (!await attempt(() => host()!.install(entry, next))) return;
+    if (host()!.missingScopes(entry.id).length) await attempt(() => host()!.grantScopes(entry.id));
+  }
+
+  async function replace(state: ExtensionState, entry: IndexEntry) {
+    const body = `It replaces the copy ${sourceOf(state).toLowerCase()}, stays off until you enable it, and can then read the records that copy saved.`;
+    if (await confirm(`Install ${entry.name} from ${indexHost(host()!.indexUrl)}?`, { body, action: "Install", danger: true })) await attempt(() => host()!.install(entry));
   }
 
   async function uninstall(state: ExtensionState) {
     if (await confirm(`Uninstall ${state.manifest.name}?`, { body: "Its token is revoked and its settings on this device are removed.", action: "Uninstall", danger: true })) await attempt(() => host()!.uninstall(state.id));
   }
-  const hint = (state: ExtensionState) => [state.manifest.description, state.manifest.scopes.length ? state.manifest.scopes.map(scopeLabel).join(", ") : "No data access", state.source === "folder" ? "From the extensions folder" : null, state.error].filter(Boolean).join(" · ");
+  const hint = (state: ExtensionState) => [state.manifest.description, state.manifest.scopes.length ? state.manifest.scopes.map(scopeLabel).join(", ") : "No data access", sourceOf(state), state.error].filter(Boolean).join(" · ");
+  const replacementFor = (id: string) => host()?.replacements(index() || []).find((entry) => entry.id === id);
 
   return (
     <>
@@ -87,7 +139,8 @@ export function Extensions(props: { store: Store; focus?: string }) {
             hint={hint(state)}
           >
             <div class="row">
-              <Show when={updateFor(state.id)}>{(entry) => <Button size="sm" onClick={() => update(entry())}>Update to {entry().version}</Button>}</Show>
+              <Show when={updateFor(state.id)}>{(entry) => <Button size="sm" onClick={() => update(state, entry())}>Update to {entry().version}</Button>}</Show>
+              <Show when={replacementFor(state.id)}>{(entry) => <Button size="sm" variant="outline" disabled={!store().manager} onClick={() => replace(state, entry())}>Install from {indexHost(host()!.indexUrl)}</Button>}</Show>
               <Show when={state.enabled && host()!.missingScopes(state.id).length}><Button size="sm" disabled={!store().manager} onClick={() => allowNewScopes(state.id, state.manifest.name)}>Allow access</Button></Show>
               <input type="checkbox" role="switch" aria-label={`${state.manifest.name} enabled`} checked={state.enabled} disabled={!state.enabled && !store().manager}
                 onChange={(e) => { const input = e.currentTarget; input.checked = state.enabled; if (state.enabled) attempt(() => host()!.disable(state.id)); else enable(state); }} />
