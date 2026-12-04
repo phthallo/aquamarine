@@ -1316,10 +1316,11 @@ const HANDLERS: Record<string, Handler> = {
   async "records.create"(ext, [name, data, options]) {
     const path = recordsPath(ext, name);
     const tags = tagOption(options);
+    const wanted = options == null || obj(options, "options").id === undefined ? null : id(obj(options, "options").id);
     const keys = await this.collectionKeys(ext, name);
-    if (!keys) return ext.api.post(path, { data: obj(data, "data"), ...tags });
+    if (!keys) return ext.api.post(path, { data: obj(data, "data"), ...tags, ...(wanted && { id: wanted }) });
     const values = obj(data, "data");
-    const row = await ext.api.post<StoredRecord>(path, { ...await keys.seal(ext.manifest.id, String(name), crypto.randomUUID(), values), ...tags });
+    const row = await ext.api.post<StoredRecord>(path, { ...await keys.seal(ext.manifest.id, String(name), wanted ?? crypto.randomUUID(), values), ...tags });
     return withData(row, values);
   },
   async "records.update"(ext, [name, recordId, data, options]) {

@@ -715,7 +715,7 @@ export function createUi({ call, collections = {}, registerView }) {
         const saved = deleted.get(String(data.value || ""));
         if (!saved) return;
         deleted.delete(String(data.value));
-        const record = await call("records.create", [collection, saved.data, tagged ? { tags: saved.tags || [] } : undefined]);
+        const record = await call("records.create", [collection, saved.data, { id: saved.id, ...(tagged && { tags: saved.tags || [] }) }]);
         return { go: record.id, toast: "Restored" };
       }
     });

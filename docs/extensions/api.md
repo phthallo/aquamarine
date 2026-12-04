@@ -113,7 +113,7 @@ in order. Records have the shape the REST API returns.
 | --- | --- | --- | --- |
 | `records.list(collection, { query, filter, tag, limit, offset })` | none | Record[] | The extension's own records in a collection its manifest declares, newest first. `query` matches any text or tag; `filter` keeps records whose data contains it; `tag` keeps records with that tag; `offset` skips that many matches, for the next page. |
 | `records.get(collection, id)` | none | Record | One of the extension's records. Fails with the message `not found` when it was deleted, so a view can say so: a note or calendar event can still link to it. |
-| `records.create(collection, data, { tags })` | none | Record | Stores a record; the server checks `data` against the collection's schema. `tags` names workspace tags, the ones pages and tasks use, made when missing. A record's `tags` are never end-to-end encrypted. |
+| `records.create(collection, data, { tags, id })` | none | Record | Stores a record; the server checks `data` against the collection's schema. `tags` names workspace tags, the ones pages and tasks use, made when missing. A record's `tags` are never end-to-end encrypted. `id` brings back a deleted record under its old id; it fails with `a record with that id already exists` when the id is in use. |
 | `records.update(collection, id, data, { tags })` | none | Record | Merges `data` into the record; a field set to null is removed. `tags`, when given, replaces the record's tags. |
 | `records.delete(collection, id)` | none |  | Deletes one of the extension's records. |
 

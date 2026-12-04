@@ -755,7 +755,8 @@ pub(crate) async fn create(
     let row = sqlx::query(&format!(
         "INSERT INTO extension_records (id, account_id, extension_id, collection, data, \
          ciphertext, key_version, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8) RETURNING {COLUMNS}"
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8) \
+         ON CONFLICT (id) DO NOTHING RETURNING {COLUMNS}"
     ))
     .bind(id)
     .bind(records.account_id)
@@ -765,8 +766,9 @@ pub(crate) async fn create(
     .bind(ciphertext)
     .bind(key_version)
     .bind(now)
-    .fetch_one(&mut *conn)
-    .await?;
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "a record with that id already exists"))?;
     let record = Record::from(&row)?;
     changes.created(RECORD, record.id);
     Ok(record)
@@ -917,7 +919,8 @@ pub(crate) async fn destroy(
 }
 
 /// `POST .../records/:collection`: `data`, or `ciphertext` and
-/// `key_version` with the record's `id`.
+/// `key_version` with the record's `id`. Plain data may name an `id` too,
+/// so Undo after a delete brings the record back under the same id.
 async fn create_record(
     access: Access,
     State(state): State<AppState>,
@@ -926,17 +929,20 @@ async fn create_record(
     let records = &access.records;
     let mut tx = state.pool.begin().await?;
     let mut changes = Changes::new(records.account_id);
-    let record = if params.has("ciphertext") {
-        let id = params.get("id").map(ruby_to_s).unwrap_or_default();
-        if !uuid_text(&id) {
-            return Err(params::bad_request());
+    let id = match params.get("id").filter(|v| !v.is_null()).map(ruby_to_s) {
+        Some(id) if uuid_text(&id) => {
+            Some(Uuid::parse_str(&id).map_err(|_| params::bad_request())?)
         }
-        let id = Uuid::parse_str(&id).map_err(|_| params::bad_request())?;
+        Some(_) => return Err(params::bad_request()),
+        None => None,
+    };
+    let record = if params.has("ciphertext") {
+        let id = id.ok_or_else(params::bad_request)?;
         let (ciphertext, key_version) = sealed(&params);
         create_sealed(&mut tx, records, &mut changes, id, &ciphertext, key_version).await?
     } else {
         let payload = data(&params)?;
-        create(&mut tx, records, &mut changes, payload, None).await?
+        create(&mut tx, records, &mut changes, payload, id).await?
     };
     let record = retag(
         &mut tx,
