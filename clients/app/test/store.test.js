@@ -710,7 +710,7 @@ describe("outbox", () => {
   });
 
   it("extends a session with auto-extend each time its time runs out, with no screen open", async () => {
-    const { store } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
     vi.useFakeTimers({ now: Date.now(), toFake: ["setTimeout", "clearTimeout", "Date"] });
     try {
@@ -725,6 +725,10 @@ describe("outbox", () => {
       await store.autoExtendFocus(session.id, false);
       vi.advanceTimersByTime(30 * 60000);
       expect(store.runningFocus.planned_minutes).toBe(50);
+      vi.useRealTimers();
+      await store.flush();
+      const stretches = server.state.requests.filter((r) => r.method === "PATCH" && r.body?.delta === 15).map((r) => r.body.if_planned_minutes);
+      expect(stretches).toEqual([20, 35]);
     } finally {
       vi.useRealTimers();
       store.stop();
