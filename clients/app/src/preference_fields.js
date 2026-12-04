@@ -53,7 +53,7 @@ export const PREFERENCE_GROUPS = [
   {
     name: "Notifications",
     fields: [
-      { key: "daily_report_email", label: "Email tomorrow's plan at the end of the workday", type: "check" },
+      { key: "daily_report_email", label: "Email me today's summary at the end of the workday", type: "check" },
       { key: "weekly_report_email", label: "Email the weekly report on Sunday", type: "check" },
       { key: "sync_interval_minutes", label: "Sync integrations every", type: "number", min: 5, max: 120, unit: "min" }
     ]

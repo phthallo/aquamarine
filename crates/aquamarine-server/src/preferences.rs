@@ -1,7 +1,7 @@
 //! Preferences as `Account::Preferences#preference` reads them: the stored
-//! value or the default, cast by kind. Look, layout and click keys are each
-//! member's own and live in `memberships.preferences`; the rest belong to
-//! the workspace and live in `accounts.preferences`.
+//! value or the default, cast by kind. Look, layout, click and report email
+//! keys are each member's own and live in `memberships.preferences`; the
+//! rest belong to the workspace and live in `accounts.preferences`.
 use serde_json::{Map, Value, json};
 
 /// The keys each member sets for themselves.
@@ -25,6 +25,8 @@ const MEMBER_KEYS: &[&str] = &[
     "theme_style",
     "themes",
     "journal_swept_on",
+    "daily_report_email",
+    "weekly_report_email",
 ];
 
 pub(crate) fn member_key(key: &str) -> bool {
