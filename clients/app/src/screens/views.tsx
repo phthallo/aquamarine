@@ -54,17 +54,21 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
 
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let waiting: TaskFilter | null = null;
+  // The workspace and session the change was made in; a switch or sign-out
+  // closes the screen after the store has moved on, and the change goes.
+  let madeIn = props.store.generation;
   function sendGlobal() {
     clearTimeout(saveTimer);
     const next = waiting;
     waiting = null;
-    if (next) attempt(async () => {
+    if (next && madeIn === props.store.generation) attempt(async () => {
       await props.store.updatePreferences({ task_filter: next });
       if (unsaved() === next) setUnsaved(null);
     });
   }
   function saveGlobal(next: TaskFilter) {
     waiting = next;
+    madeIn = props.store.generation;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(sendGlobal, SAVE_DELAY);
   }

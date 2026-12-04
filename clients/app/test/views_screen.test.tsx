@@ -90,6 +90,18 @@ describe("views screen filters", () => {
     expect((store.preferences.task_filter as { tag: string }).tag).toBe("home");
   });
 
+  it("does not carry a filter change into the workspace switched to", async () => {
+    const { store, server } = await setup();
+    const main = viewsScreen(store, nav, "list");
+    pickTag(main.el, "home");
+    store.chooseWorkspace("a2");
+    main.dispose!();
+    main.el.remove();
+    await wait(450);
+    const sent = server.state.requests.filter((r: { body?: { preferences?: object } }) => r.body?.preferences && "task_filter" in r.body.preferences);
+    expect(sent).toEqual([]);
+  });
+
   it.each([
     ["done", "done"],
     ["all", "all"],
