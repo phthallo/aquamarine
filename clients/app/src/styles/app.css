@@ -655,6 +655,7 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .task .flag { color: var(--warn); font-size: var(--text-xs); }
 .task.overdue .due { color: var(--danger); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
+.dot[class*=" c-"] { background: var(--c, var(--ink-3)); }
 
 /* Today */
 .next-up { border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 14px 16px; background: var(--surface); display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }

@@ -1,4 +1,4 @@
-import { createSignal, createEffect, on, onCleanup, For, Show } from "solid-js";
+import { createSignal, createEffect, createResource, on, onCleanup, For, Show } from "solid-js";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
@@ -19,8 +19,7 @@ const DEBOUNCE = 250;
 
 // The server's search over pages, tasks, projects and routines; local
 // records only cover what the store has synced. Enter opens the first
-// result; with no result it asks the notes, as the Ask button always does,
-// when the workspace has a model key.
+// result. Ask shows only when the workspace has answers on and a key saved.
 export function Search(props: { store: Store; nav: Nav; initial?: string }) {
   const [query, setQuery] = createSignal(props.initial || "");
   const [results, setResults] = createSignal<SearchResults | null>(null);
@@ -31,6 +30,9 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
   const [notSetUp, setNotSetUp] = createSignal(false);
   const [filters, setFilters] = createSignal<SearchFilters>({});
   const store = useStore(props.store);
+  // Fetched again when the server is back after being offline.
+  const [askSettings] = createResource(() => !store().offline || null, () => props.store.api.askSettings().catch(() => null));
+  const canAsk = () => !notSetUp() && !!askSettings()?.ai_enabled && !!askSettings()?.key_set;
   const tags = () => {
     const names = new Set<string>();
     for (const t of store().tasks.values()) for (const name of t.tags || []) names.add(name);
@@ -94,7 +96,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
     if (!query().trim()) return;
     if (searching()) { entered = true; return; }
     const r = results();
-    if (!r || total() === 0) { if (!store().offline) ask(); return; }
+    if (!r || total() === 0) return;
     if (r.pages[0]) props.nav.page(r.pages[0].id);
     else if (r.tasks[0]) props.nav.task(r.tasks[0].id);
     else if (r.projects[0]) props.nav.open("tasks/list", { filter: { project_id: r.projects[0].id } });
@@ -106,7 +108,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
       <header>
         <h1>Search</h1>
       </header>
-      <form class="ask-form" onSubmit={(e) => { e.preventDefault(); ask(); }}>
+      <form class="ask-form" onSubmit={(e) => { e.preventDefault(); if (canAsk()) ask(); }}>
         <input
           type="search"
           class="search-box"
@@ -119,7 +121,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
           onKeyDown={(e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); enter(); } }}
           ref={(el) => queueMicrotask(() => el.focus())}
         />
-        <Show when={!notSetUp()}>
+        <Show when={canAsk()}>
           <Button type="submit" variant="outline" disabled={asking() || !query().trim() || store().offline} title={store().offline ? "Asking needs the server" : undefined}>{asking() ? "Asking" : "Ask"}</Button>
         </Show>
       </form>
@@ -210,7 +212,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
                 <For each={r().projects}>{(p) => (
                   <RecordRow
                     onClick={() => props.nav.open("tasks/list", { filter: { project_id: p.id } })}
-                    glyph={<span class="dot" style={p.color ? { background: p.color } : undefined} />}
+                    glyph={<span class={p.color ? `dot c-${p.color}` : "dot"} />}
                     title={p.name}
                     {...draggable({ type: "project", project_id: p.id }, p.name)}
                   />
