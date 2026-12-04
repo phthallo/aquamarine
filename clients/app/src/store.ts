@@ -1524,12 +1524,35 @@ export class Store extends EventTarget {
         this.settleEvent([entry.id], null);
         break;
       case "prefs":
-        this.takeMe(await api.updatePreferences(entry.prefs));
+        await this.sendPrefs(api, entry.prefs);
         break;
       case "ext_approvals":
         this.takeMe(await api.updateExtensionApprovals(entry.approvals));
         break;
     }
+  }
+
+  // The server refuses a preference write whole when it refuses one key in
+  // it, and the queue folds unrelated changes into one write. After such a
+  // refusal each key is sent alone, so only the refused ones are lost.
+  private async sendPrefs(api: Api, prefs: Record<string, unknown>) {
+    const refused = (e: unknown) => e instanceof ApiError && (e.status === 403 || e.status === 422);
+    try {
+      this.takeMe(await api.updatePreferences(prefs));
+      return;
+    } catch (e) {
+      if (!refused(e) || Object.keys(prefs).length < 2) throw e;
+    }
+    let refusal: unknown = null;
+    for (const [key, value] of Object.entries(prefs)) {
+      try {
+        this.takeMe(await api.updatePreferences({ [key]: value }));
+      } catch (e) {
+        if (!refused(e)) throw e;
+        refusal = e;
+      }
+    }
+    if (refusal) throw refusal;
   }
 
   // Edits queued behind a page write were made on top of what it sent, so

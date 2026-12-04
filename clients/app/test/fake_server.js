@@ -114,6 +114,9 @@ export function fakeServer(options = {}) {
     if (path === "/me" && method === "GET") return json({ ...me, cursor: state.cursor });
     if (path === "/me" && method === "PATCH") {
       const { extensions: _whole, ...prefs } = body.preferences || {};
+      // `managedPrefs`: workspace keys a plain member may not change. The
+      // server refuses the whole write when it holds one.
+      if (Object.keys(prefs).some((k) => options.managedPrefs?.includes(k))) return json({ error: "Only workspace admins can do that." }, 403);
       Object.assign(me.account.preferences, prefs);
       if (body.extension_approvals) {
         const hash = { ...(me.account.preferences.extensions || {}) };
