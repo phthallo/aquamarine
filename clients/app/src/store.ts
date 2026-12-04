@@ -301,7 +301,30 @@ export class Store extends EventTarget {
     return this._api;
   }
 
-  changed() { this.dispatchEvent(new Event("change")); }
+  changed() {
+    this.armAutoExtend();
+    this.dispatchEvent(new Event("change"));
+  }
+
+  // A running session with auto-extend gets 15 more minutes each time its
+  // planned time runs out, up to 240, whichever screen is open.
+  private _extendTimer: ReturnType<typeof setTimeout> | null = null;
+  private _extendAt = 0;
+  private armAutoExtend() {
+    const s = this.runningFocus;
+    const at = s?.auto_extend && s.planned_minutes < 240 ? Date.parse(s.started_at) + s.planned_minutes * 60000 : 0;
+    if (at === this._extendAt) return;
+    if (this._extendTimer) clearTimeout(this._extendTimer);
+    this._extendTimer = null;
+    this._extendAt = at;
+    if (!at) return;
+    this._extendTimer = setTimeout(() => {
+      this._extendTimer = null;
+      this._extendAt = 0;
+      const now = this.runningFocus;
+      if (now?.id === s!.id && now.auto_extend && now.planned_minutes < 240) void this.stretchFocus(now.id, 15);
+    }, Math.max(0, at - Date.now()));
+  }
   subscribe(fn: () => void) {
     this.addEventListener("change", fn);
     return () => this.removeEventListener("change", fn);
@@ -624,6 +647,9 @@ export class Store extends EventTarget {
   stop() {
     if (this._timer) clearInterval(this._timer);
     this._timer = null;
+    if (this._extendTimer) clearTimeout(this._extendTimer);
+    this._extendTimer = null;
+    this._extendAt = 0;
     globalThis.removeEventListener?.("online", this._onOnline);
     globalThis.removeEventListener?.("offline", this._onOffline);
   }

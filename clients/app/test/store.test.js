@@ -693,6 +693,28 @@ describe("outbox", () => {
     expect((await store.startFocus(null)).planned_minutes).toBe(40);
   });
 
+  it("extends a session with auto-extend each time its time runs out, with no screen open", async () => {
+    const { store } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    vi.useFakeTimers({ now: Date.now(), toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const session = await store.startFocus(null, 20);
+      await store.autoExtendFocus(session.id, true);
+      vi.advanceTimersByTime(19 * 60000);
+      expect(store.runningFocus.planned_minutes).toBe(20);
+      vi.advanceTimersByTime(60000);
+      expect(store.runningFocus.planned_minutes).toBe(35);
+      vi.advanceTimersByTime(15 * 60000);
+      expect(store.runningFocus.planned_minutes).toBe(50);
+      await store.autoExtendFocus(session.id, false);
+      vi.advanceTimersByTime(30 * 60000);
+      expect(store.runningFocus.planned_minutes).toBe(50);
+    } finally {
+      vi.useRealTimers();
+      store.stop();
+    }
+  });
+
   it("runs a focus session and marks notifications offline, sending the session with its own times once back", async () => {
     const { store, server } = make({ notifications: [{ id: "n1", kind: "due", title: "Milk", body: null, path: null, read_at: null, created_at: "2026-11-03T09:00:00Z" }] }, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();

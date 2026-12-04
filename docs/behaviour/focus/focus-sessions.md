@@ -81,7 +81,7 @@ The running card shows:
 
 **Extend and shorten.** Extend adds minutes up to a total of 240; at 240 the "Extend" button is disabled. Shorten takes 15 minutes off, never below 1. When the session's task has a calendar block that had started and had not ended when the session began, the block is resized by the same amount, here and on the server, so both end together.
 
-**Auto-extend.** When on and the planned time reaches zero, 15 minutes are added, until 240 is reached. This runs only while the Focus screen is showing the session (see Open questions).
+**Auto-extend.** When on and the planned time reaches zero, 15 minutes are added, until 240 is reached. This runs while the app is open on any screen. With the app closed nothing extends the session; when the app opens again it catches up at once, 15 minutes at a time, until the end is ahead or 240 is reached. Each open device adds its own 15 minutes, so with the app open on two devices a session can get 30.
 
 ### Finishing
 
@@ -117,7 +117,7 @@ If the server refuses a write, the session or task goes back to the server's ver
 |---|---|---|
 | Escape | Closes the actions or extend menu, or the "Add a subtask" field (empty it first). Otherwise no effect. It does not stop the session. | Same. |
 | Click outside | Closes menus. | Same. |
-| Navigate away | The offer is gone. | The session keeps running; the footer shows it. The clock and auto-extend stop running with the screen. |
+| Navigate away | The offer is gone. | The session keeps running; the footer shows it. The clock stops with the screen; auto-extend keeps running. |
 | Switch workspace | The screen closes. | Queued focus writes for the old workspace are discarded, and the other workspace's running session (if any) shows ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
 | Window hidden or closed | Nothing to lose. | The session keeps running by its start time. On next open the clock shows the true time, possibly over. Queued writes are kept on this device. |
 | Server unreachable | Start works; the write waits. | Every control works offline; writes wait and go in order. |
@@ -166,7 +166,6 @@ If the server refuses a write, the session or task goes back to the server's ver
 ## Open questions and verification
 
 - **Looks like a bug (medium): the "Focus length" preference is ignored.** The app always plans 25 minutes when there is no block and no task length (`FOCUS_MINUTES` in `clients/app/src/store.ts:20`, used at line 1485), and sends it to the server, which would otherwise use the preference (`app/controllers/api/v1/focus_sessions_controller.rb:17`). The preference range is 5 to 240.
-- **Looks like a bug (low to medium): auto-extend stops with the screen.** It runs from an effect in the Focus screen (`clients/app/src/screens/focus.tsx:78-82`). With the screen closed, a session with auto-extend on passes its end and shows overdue when reopened.
 - **Not confirmed:** whether a task completed elsewhere ends its running session.
 - **Not confirmed:** whether sessions are per member.
 - Kept tests: `clients/app/test/focus.test.tsx` "starts a session for the picked task and finishes it as done". Server: `test/integration/api_test.rb` "focus sessions start from a task, stretch, and finish the task"; "focus on a block under way runs to its end, resizes it, and complete now trims it"; "focus sessions run offline keep the client's times, never in the future". The offline store test "runs a focus session and marks notifications offline, sending the session with its own times once back" is listed by [records and sync](../foundations/records-and-sync.md#open-questions-and-verification).
