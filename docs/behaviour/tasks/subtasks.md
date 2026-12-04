@@ -34,7 +34,7 @@ A blank or spaces-only line does nothing. Escape in the Focus field closes it. E
 
 ### Becoming extended
 
-Adding is a single step. For an existing task, the subtask is created on this device at once and the write is queued. If the write is refused later, the error note shows but the line stays in the dialog's list until the dialog is reopened. Not confirmed. For a new task the line is shown with a disabled check box and made only when the task is saved.
+Adding is a single step. For an existing task, the subtask is created on this device at once and the write is queued. If the write is refused later, the error note shows and the line leaves the dialog's list. When this device never loaded the task's subtasks (opened offline), the dialog keeps its own list and a refused line stays in it until the dialog closes. For a new task the line is shown with a disabled check box and made only when the task is saved.
 
 ### While extended
 
@@ -116,7 +116,6 @@ Saving a new task creates the task first, then each pending line as a subtask of
 
 ## Open questions and verification
 
-- **Looks like a bug (low): a refused add leaves the line in the list** until the dialog is reopened.
-- Kept tests: `clients/app/test/task_editor.test.tsx` "edits an existing task with its subtasks" and "shows the subtasks last loaded while the server is unreachable, and says so when there are none on this device". `clients/app/test/task_views.test.tsx` "renders every view with every root task and no subtasks" and "shows how many subtasks are done on a task that has them". Contract case `tasks/complete-and-reopen` (counts, and subtasks copied open onto the next occurrence). No kept test covers Focus subtasks or pending lines of a new task.
+- Kept tests: `clients/app/test/task_editor.test.tsx` "edits an existing task with its subtasks", "drops a subtask the server refuses from the list" and "shows the subtasks last loaded while the server is unreachable, and says so when there are none on this device". `clients/app/test/task_views.test.tsx` "renders every view with every root task and no subtasks" and "shows how many subtasks are done on a task that has them". Contract case `tasks/complete-and-reopen` (counts, and subtasks copied open onto the next occurrence). No kept test covers Focus subtasks or pending lines of a new task.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

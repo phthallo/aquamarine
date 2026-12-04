@@ -258,6 +258,10 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     }).then((ok) => { if (!ok) input.value = s.title; });
   }
 
+  // The store's list once it has one, so a subtask the server refuses
+  // leaves it and one it accepts takes its server id.
+  const shownSubtasks = () => (id && store().subtasks.get(id)) || subtasks();
+
   if (id) {
     props.store.loadSubtasks(id).then(
       (list) => (list ? setSubtasks(list) : setSubtaskNote("This task's subtasks show once the server can be reached.")),
@@ -292,7 +296,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   // are picked there. Once shown, a field stays for the life of the sheet,
   // so clearing it does not pull it out from under the cursor.
   const has: Record<Extra, () => boolean> = {
-    subtasks: () => subtasks().length + pending().length > 0 || !!subtaskNote(),
+    subtasks: () => shownSubtasks().length + pending().length > 0 || !!subtaskNote(),
     tags: () => splitTags(tags()).length > 0,
     recurrence: () => !!recurrence(),
     page_id: () => !!pageId(),
@@ -341,7 +345,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               <label for="task-subtask">Subtasks</label>
               <Show when={subtaskNote()}><p class="muted subtask-note">{subtaskNote()}</p></Show>
               <ul class="subtasks">
-                <For each={subtasks()}>{(s) => (
+                <For each={shownSubtasks()}>{(s) => (
                   <li class={s.status === "done" ? "done" : ""}>
                     <input type="checkbox" checked={s.status === "done"} aria-label={s.title} onChange={() => toggleSubtask(s)} />
                     <input

@@ -1250,6 +1250,7 @@ export class Store extends EventTarget {
       if ("id" in entry && isLocal(entry.id)) {
         this.placeOnToday(entry.id, null);
         this.tasks.delete(entry.id);
+        this.dropSubtask(entry.id);
         this.pages.delete(entry.id);
         this.projects.delete(entry.id);
         this.routines.delete(entry.id);
