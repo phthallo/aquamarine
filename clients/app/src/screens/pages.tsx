@@ -595,8 +595,10 @@ function UploadSummary(props: { store: Store; uploads: Upload[] }) {
       {(n) => (
         <div class="upload-summary failed" role="alert">
           <span>{n() === 1 ? `${failed()[0].name} not uploaded: ${failed()[0].error}` : `${n()} files not uploaded`}</span>
-          <Show when={retryable().length}><Button size="sm" variant="outline" onClick={() => { for (const u of retryable()) props.store.attachments.retry(u.id); }}>Try again</Button></Show>
-          <Button size="sm" variant="ghost" onClick={() => { for (const u of failed()) props.store.attachments.discard(u.id); }}>Discard</Button>
+          <span class="upload-actions">
+            <Show when={retryable().length}><Button size="sm" variant="outline" onClick={() => { for (const u of retryable()) props.store.attachments.retry(u.id); }}>Try again</Button></Show>
+            <Button size="sm" variant="ghost" onClick={() => { for (const u of failed()) props.store.attachments.discard(u.id); }}>Discard</Button>
+          </span>
         </div>
       )}
     </Show>
