@@ -291,7 +291,14 @@ fn attached_images(env: &Env) -> Outcome {
 
     // A file given the name after publishing is not the one published.
     ws.delete(&format!("/attachments/{beach}"))?.status(204)?;
-    upload(&ws, &Uuid::new_v4().to_string(), "beach day.png", "image/png", &PNG[..8])?.status(201)?;
+    upload(
+        &ws,
+        &Uuid::new_v4().to_string(),
+        "beach day.png",
+        "image/png",
+        &PNG[..8],
+    )?
+    .status(201)?;
     status(&visitor.get(&image)?, 404)?;
     has(&visitor.get(&format!("/p/{slug}"))?, "Image not available")?;
     ws.made(

@@ -187,8 +187,8 @@ fn attachments_rekey(env: &Env) -> Outcome {
     let grant = keys::key_grant(ws.account_id, &sealed.kim.key, &sealed.kim, "pages", 2)?;
     let pages = crypto::random::<32>().to_vec();
     let aad = messages::record_aad(&ws.account(), CORE, "pages", &id, 2);
-    let resealed = crypto::encrypt(&pages, fields.to_string().as_bytes(), &aad)
-        .map_err(|e| e.to_string())?;
+    let resealed =
+        crypto::encrypt(&pages, fields.to_string().as_bytes(), &aad).map_err(|e| e.to_string())?;
     let put = |attachments: Value| {
         ws.call(
             "PUT",

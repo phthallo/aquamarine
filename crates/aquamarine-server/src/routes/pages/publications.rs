@@ -674,7 +674,8 @@ fn link_text(text: &str) -> String {
     .into_owned()
 }
 
-static MARKDOWN_IMAGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!\[[^\]\n]*\]\([^)\n]*\)").unwrap());
+static MARKDOWN_IMAGE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"!\[[^\]\n]*\]\([^)\n]*\)").unwrap());
 
 /// Words as the app's editor counts them (`wordCount` in markdown.ts):
 /// embeds and images count none, and a word needs a letter or digit.
@@ -1655,7 +1656,10 @@ mod tests {
     #[test]
     fn counts_words_as_the_app_does() {
         for (text, words) in [
-            ("See [[Trip to Lisbon#Day 1|the trip]] and ![[Packing list]].", 4),
+            (
+                "See [[Trip to Lisbon#Day 1|the trip]] and ![[Packing list]].",
+                4,
+            ),
             ("![[Pasted image 20261205143629.png]]", 0),
             ("Trip ![[Pasted image 20261205143629.png]] photo", 2),
             ("Before ![[photo.png|300]], after.", 2),

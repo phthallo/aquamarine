@@ -530,9 +530,7 @@ fn attached_images_are_shown_from_the_address_given() {
     };
     let html = publish::render(&publish::snapshot(source), resolve);
     assert!(
-        html.contains(
-            r#"<img src="/p/trip/files/beach%20%281%29%20%60x%60.png" alt="" />"#
-        ),
+        html.contains(r#"<img src="/p/trip/files/beach%20%281%29%20%60x%60.png" alt="" />"#),
         "{html}"
     );
     // The `|` text describes the picture, read as written.
