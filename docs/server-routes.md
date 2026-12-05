@@ -1315,6 +1315,25 @@ provider. A unit test checks the recurring schedule. The domain check
 `publishing_domains.rs` starts after creating a domain is still a spawned
 task, not a queued job.
 
+### Unit 26: Attachments (new in Rust)
+
+Cases: `attachments/upload-and-download`, `attachments/scoped-to-the-workspace`,
+`attachments/size-limit`, `sealed/attachments-from-a-device`. Rails had no
+attachments. Rows live in `attachments`; the bytes in the file store
+(`files.rs`), an S3 bucket or a local directory, under
+`<account id>/<sha256>`, one object for every attachment in the workspace
+with those bytes. The upload streams the body to a temporary key while
+hashing it, then moves it under the hash inside a transaction that holds an
+advisory lock on that key, which a delete also takes before removing the
+object. Writes add `Attachment` rows to the change feed (family `notes`).
+Unit tests in `files.rs` cover the local and in-memory stores and the size
+cap; `routes/attachments.rs` tests cover names, types and headers.
+
+- [x] GET /api/v1/attachments
+- [x] POST /api/v1/attachments
+- [x] GET /api/v1/attachments/:id
+- [x] DELETE /api/v1/attachments/:id
+
 ## Not yet covered by contract cases
 
 ### Crypto

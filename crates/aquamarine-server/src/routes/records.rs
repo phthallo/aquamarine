@@ -430,6 +430,10 @@ pub(crate) async fn by_ids(
                 .collect::<Result<Vec<_>, sqlx::Error>>()?;
             (ids_of(&rows)?, values)
         }
+        "Attachment" => super::attachments::by_ids(conn, zone, ids)
+            .await?
+            .into_iter()
+            .unzip(),
         "Notification" => {
             let rows = sqlx::query(&format!(
                 "{} AND n.id = ANY($3)",

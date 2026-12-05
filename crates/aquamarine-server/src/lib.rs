@@ -61,6 +61,7 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key, files: files::Files) -> Router {
         .merge(routes::projects::router())
         .merge(routes::tasks::router())
         .merge(routes::pages::router())
+        .merge(routes::attachments::router())
         .merge(routes::suggestion_decisions::router())
         .merge(routes::page_ai_comments::router())
         .merge(routes::publishing_domains::router())

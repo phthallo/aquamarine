@@ -1,0 +1,650 @@
+//! `/attachments[/:id]`: files added to notes, found by `![[name]]`. The
+//! bytes go to the file store (`crate::files`), the rest to `attachments`.
+//! In a workspace whose pages are end-to-end encrypted the device sends the
+//! bytes encrypted and the name, type and file key sealed under the pages
+//! key, so the server sees only the size.
+use axum::Router;
+use axum::body::Body;
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use chrono::NaiveDateTime;
+use chrono_tz::Tz;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use super::extension_records::uuid_text;
+use super::sealed;
+use crate::auth::{Controller, Ctx, Rule, Storage};
+use crate::changes::Changes;
+use crate::files::{Files, PutError};
+use crate::params;
+use crate::{ApiError, AppState, time};
+
+pub struct AttachmentsController;
+
+impl Controller for AttachmentsController {
+    const PATH: &'static str = "attachments";
+    const READ: Rule = Rule::All(&["read:notes"]);
+    const WRITE: Rule = Rule::All(&["write:notes"]);
+    // Plain uploads are refused while pages are encrypted, below.
+    const STORAGE: Storage = Storage::Sealed;
+}
+
+type AttachmentCtx = Ctx<AttachmentsController>;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/attachments",
+            get(index)
+                .post(create)
+                // The file store stops at `Files::max_bytes`.
+                .layer(DefaultBodyLimit::disable()),
+        )
+        .route("/attachments/{id}", get(show).delete(destroy))
+}
+
+pub(crate) const COLUMNS: &str =
+    "id, name, content_type, size, sha256, sealed, key_version, ciphertext, created_by, created_at";
+
+const MAX_NAME_CHARS: usize = 200;
+const OCTET_STREAM: &str = "application/octet-stream";
+
+/// Raster images a browser shows without running anything in them. SVG is
+/// left out: it can hold scripts.
+const INLINE_TYPES: &[&str] = &[
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "image/avif",
+    "image/bmp",
+];
+
+pub(crate) fn json(row: &PgRow, zone: Tz) -> Result<Value, sqlx::Error> {
+    let created_at: NaiveDateTime = row.try_get("created_at")?;
+    let sealed: bool = row.try_get("sealed")?;
+    let mut out = json!({
+        "id": row.try_get::<Uuid, _>("id")?.to_string(),
+        "name": row.try_get::<Option<String>, _>("name")?,
+        "content_type": row.try_get::<String, _>("content_type")?,
+        "size": row.try_get::<i64, _>("size")?,
+        "sha256": row.try_get::<String, _>("sha256")?,
+        "sealed": sealed,
+        "created_by": row.try_get::<Option<Uuid>, _>("created_by")?.map(|id| id.to_string()),
+        "created_at": time::json(created_at, zone),
+    });
+    if sealed {
+        out["ciphertext"] = json!(row.try_get::<Option<String>, _>("ciphertext")?);
+        out["key_version"] = json!(row.try_get::<Option<i32>, _>("key_version")?);
+    }
+    Ok(out)
+}
+
+/// The workspace's attachments with these ids, for the change feed.
+pub(crate) async fn by_ids(
+    conn: &mut PgConnection,
+    zone: Tz,
+    ids: &[Uuid],
+) -> Result<Vec<(Uuid, Value)>, sqlx::Error> {
+    let rows = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM attachments WHERE id = ANY($1)"
+    ))
+    .bind(ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.iter()
+        .map(|row| Ok((row.try_get("id")?, json(row, zone)?)))
+        .collect()
+}
+
+async fn index(ctx: AttachmentCtx, State(state): State<AppState>) -> Result<Response, ApiError> {
+    let rows = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM attachments WHERE account_id = $1 ORDER BY created_at, id"
+    ))
+    .bind(ctx.account.id)
+    .fetch_all(&state.pool)
+    .await?;
+    let list = rows
+        .iter()
+        .map(|row| json(row, ctx.zone))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(axum::Json(json!({ "attachments": list })).into_response())
+}
+
+#[derive(Deserialize)]
+struct Upload {
+    id: Option<String>,
+    name: Option<String>,
+    ciphertext: Option<String>,
+    key_version: Option<i32>,
+}
+
+/// `POST /attachments?id=<uuid>&name=<file name>` with the file as the
+/// body and its type as `Content-Type`; sealed, `ciphertext` and
+/// `key_version` in place of the name. The device names the id, so a retry
+/// after a lost answer gets the attachment it already made.
+async fn create(
+    ctx: AttachmentCtx,
+    State(state): State<AppState>,
+    Query(upload): Query<Upload>,
+    request: Request,
+) -> Result<Response, ApiError> {
+    let account = ctx.account.id;
+    let id = upload
+        .id
+        .as_deref()
+        .filter(|id| uuid_text(id))
+        .and_then(|id| Uuid::parse_str(id).ok())
+        .ok_or_else(params::bad_request)?;
+    let files = &state.files;
+    let declared = request
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok());
+    if declared.is_some_and(|size| size > files.max_bytes) {
+        return Err(too_large(files));
+    }
+
+    let mut conn = state.pool.acquire().await?;
+    if let Some(row) = find(&mut conn, account, id).await? {
+        return Ok((StatusCode::OK, axum::Json(json(&row, ctx.zone)?)).into_response());
+    }
+    let current = sealed::current_version(&mut conn, account, "pages").await?;
+    let kind = match (&upload.ciphertext, current) {
+        (Some(ciphertext), _) => {
+            let version = upload.key_version.ok_or_else(params::bad_request)?;
+            if let Some(problem) =
+                sealed::ciphertext_problem("pages", current, ciphertext, version)?
+            {
+                return Err(params::invalid(&[problem]));
+            }
+            Kind::Sealed {
+                ciphertext: ciphertext.clone(),
+                key_version: version,
+            }
+        }
+        (None, Some(_)) => {
+            return Err(super::pages::locked(
+                "notes are end-to-end encrypted, so attachments must be encrypted on the device",
+            ));
+        }
+        (None, None) => {
+            let name = upload
+                .name
+                .as_deref()
+                .and_then(clean_name)
+                .ok_or_else(|| params::invalid(&["Name can't be blank".into()]))?;
+            Kind::Plain {
+                name,
+                content_type: content_type(request.headers()),
+            }
+        }
+    };
+    drop(conn);
+
+    let stored = match files
+        .put(account, request.into_body().into_data_stream())
+        .await
+    {
+        Ok(stored) => stored,
+        Err(PutError::TooLarge) => return Err(too_large(files)),
+        Err(PutError::Body) => return Err(params::bad_request()),
+        Err(PutError::Store(e)) => return Err(store_error(e)),
+    };
+    let saved = save(&state, &ctx, id, &kind, &stored).await;
+    // Gone already when it was promoted.
+    let _ = files.discard(&stored).await;
+    let row = saved?;
+    Ok((StatusCode::CREATED, axum::Json(json(&row, ctx.zone)?)).into_response())
+}
+
+enum Kind {
+    Plain {
+        name: String,
+        content_type: String,
+    },
+    Sealed {
+        ciphertext: String,
+        key_version: i32,
+    },
+}
+
+async fn save(
+    state: &AppState,
+    ctx: &AttachmentCtx,
+    id: Uuid,
+    kind: &Kind,
+    stored: &crate::files::Upload,
+) -> Result<PgRow, ApiError> {
+    let account = ctx.account.id;
+    let mut tx = state.pool.begin().await?;
+    lock(&mut tx, account, &stored.sha256).await?;
+    if let Kind::Sealed {
+        ciphertext,
+        key_version,
+    } = kind
+    {
+        sealed::match_current_key(
+            &mut tx,
+            account,
+            "pages",
+            Some(ciphertext),
+            Some(*key_version),
+            false,
+        )
+        .await?;
+    }
+    state
+        .files
+        .promote(account, stored)
+        .await
+        .map_err(store_error)?;
+    let size = i64::try_from(stored.size).map_err(|_| params::bad_request())?;
+    let now = time::now();
+    let row = match kind {
+        Kind::Sealed {
+            ciphertext,
+            key_version,
+        } => sqlx::query(&format!(
+            "INSERT INTO attachments (id, account_id, content_type, size, sha256, sealed, \
+             key_version, ciphertext, created_by, created_at) \
+             VALUES ($1, $2, $3, $4, $5, true, $6, $7, $8, $9) \
+             ON CONFLICT (id) DO NOTHING RETURNING {COLUMNS}"
+        ))
+        .bind(id)
+        .bind(account)
+        .bind(OCTET_STREAM)
+        .bind(size)
+        .bind(&stored.sha256)
+        .bind(key_version)
+        .bind(ciphertext)
+        .bind(ctx.user.id)
+        .bind(now)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(taken_id)?,
+        Kind::Plain { name, content_type } => {
+            insert_plain(&mut tx, ctx, id, name, content_type, size, &stored.sha256).await?
+        }
+    };
+    let mut changes = Changes::new(account);
+    changes.created("Attachment", id);
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(row)
+}
+
+/// Inserts under the first free name: `photo.png`, then `photo 1.png`,
+/// `photo 2.png`, as Obsidian names pasted files.
+async fn insert_plain(
+    tx: &mut PgConnection,
+    ctx: &AttachmentCtx,
+    id: Uuid,
+    name: &str,
+    content_type: &str,
+    size: i64,
+    sha256: &str,
+) -> Result<PgRow, ApiError> {
+    let account = ctx.account.id;
+    // Names are unique per workspace, so two uploads with one name wait
+    // for each other here.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+        .bind(format!("attachment-names:{account}"))
+        .execute(&mut *tx)
+        .await?;
+    let taken: Vec<String> = sqlx::query_scalar(
+        "SELECT lower(name) FROM attachments WHERE account_id = $1 AND name IS NOT NULL",
+    )
+    .bind(account)
+    .fetch_all(&mut *tx)
+    .await?;
+    let name = free_name(name, |candidate| taken.contains(&candidate.to_lowercase()));
+    sqlx::query(&format!(
+        "INSERT INTO attachments (id, account_id, name, content_type, size, sha256, sealed, \
+         created_by, created_at) VALUES ($1, $2, $3, $4, $5, $6, false, $7, $8) \
+         ON CONFLICT (id) DO NOTHING RETURNING {COLUMNS}"
+    ))
+    .bind(id)
+    .bind(account)
+    .bind(&name)
+    .bind(content_type)
+    .bind(size)
+    .bind(sha256)
+    .bind(ctx.user.id)
+    .bind(time::now())
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(taken_id)
+}
+
+fn taken_id() -> ApiError {
+    ApiError::new(
+        StatusCode::CONFLICT,
+        "an attachment with that id already exists",
+    )
+}
+
+fn too_large(files: &Files) -> ApiError {
+    ApiError::new(
+        StatusCode::PAYLOAD_TOO_LARGE,
+        format!(
+            "Files can be at most {} MB",
+            files.max_bytes / (1024 * 1024)
+        ),
+    )
+}
+
+fn store_error(e: object_store::Error) -> ApiError {
+    tracing::error!(error = %e, "file store");
+    ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "file storage is unavailable; try again later",
+    )
+}
+
+/// Serialises writes to one stored object: an upload making it and a
+/// delete removing it.
+async fn lock(conn: &mut PgConnection, account: Uuid, sha256: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+        .bind(format!("attachment:{account}:{sha256}"))
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+async fn find(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: Uuid,
+) -> Result<Option<PgRow>, sqlx::Error> {
+    sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM attachments WHERE account_id = $1 AND id = $2"
+    ))
+    .bind(account)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await
+}
+
+fn path_id(id: &str) -> Result<Uuid, ApiError> {
+    Uuid::parse_str(id).map_err(|_| ApiError::not_found())
+}
+
+/// The file itself.
+async fn show(
+    ctx: AttachmentCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let row = find(&mut conn, ctx.account.id, path_id(&id)?)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    drop(conn);
+    serve(&state.files, ctx.account.id, &row).await
+}
+
+/// The bytes of a stored attachment with headers that keep a browser from
+/// running them: only raster images are shown inline, everything else is
+/// a download, never sniffed and sandboxed if opened.
+pub(crate) async fn serve(files: &Files, account: Uuid, row: &PgRow) -> Result<Response, ApiError> {
+    let sha256: String = row.try_get("sha256")?;
+    let size: i64 = row.try_get("size")?;
+    let stream = files
+        .get(account, &sha256)
+        .await
+        .map_err(store_error)?
+        .ok_or_else(ApiError::not_found)?;
+    let stored_type: String = row.try_get("content_type")?;
+    let name = row
+        .try_get::<Option<String>, _>("name")?
+        .unwrap_or_else(|| {
+            row.try_get::<Uuid, _>("id")
+                .map(|id| id.to_string())
+                .unwrap_or_default()
+        });
+    let inline = INLINE_TYPES.contains(&stored_type.as_str());
+    let mut response = Body::from_stream(stream).into_response();
+    let headers = response.headers_mut();
+    let shown_type = if stored_type.starts_with("text/") || stored_type.contains("html") {
+        // Text is shown as text, never as a page of this origin.
+        "text/plain; charset=utf-8".to_owned()
+    } else {
+        stored_type
+    };
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(&shown_type).unwrap_or(HeaderValue::from_static(OCTET_STREAM)),
+    );
+    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
+    headers.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&disposition(inline, &name))
+            .unwrap_or(HeaderValue::from_static("attachment")),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'; sandbox"),
+    );
+    // An attachment's bytes never change under its id.
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=31536000, immutable"),
+    );
+    Ok(response)
+}
+
+async fn destroy(
+    ctx: AttachmentCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let account = ctx.account.id;
+    let id = path_id(&id)?;
+    let mut tx = state.pool.begin().await?;
+    let sha256: String =
+        sqlx::query_scalar("SELECT sha256 FROM attachments WHERE account_id = $1 AND id = $2")
+            .bind(account)
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(ApiError::not_found)?;
+    lock(&mut tx, account, &sha256).await?;
+    let deleted = sqlx::query("DELETE FROM attachments WHERE account_id = $1 AND id = $2")
+        .bind(account)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    if deleted.rows_affected() == 0 {
+        return Err(ApiError::not_found());
+    }
+    let shared: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM attachments WHERE account_id = $1 AND sha256 = $2)",
+    )
+    .bind(account)
+    .bind(&sha256)
+    .fetch_one(&mut *tx)
+    .await?;
+    let mut changes = Changes::new(account);
+    changes.deleted("Attachment", id);
+    let events = changes.save(&mut tx).await?;
+    if !shared {
+        state
+            .files
+            .delete(account, &sha256)
+            .await
+            .map_err(store_error)?;
+    }
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// A file name `![[name]]` can find: characters links and file systems
+/// cannot hold become `-`, no leading dot, at most 200 characters.
+fn clean_name(name: &str) -> Option<String> {
+    let cleaned: String = name
+        .trim()
+        .chars()
+        .map(|c| match c {
+            '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '[' | ']' | '#' | '^' => '-',
+            c if c.is_control() => '-',
+            c => c,
+        })
+        .collect();
+    let cleaned = cleaned.trim_start_matches('.').trim();
+    if cleaned.is_empty() {
+        return None;
+    }
+    let (stem, ext) = split_extension(cleaned);
+    let room = MAX_NAME_CHARS.saturating_sub(ext.chars().count());
+    let stem: String = stem.chars().take(room).collect();
+    Some(format!("{}{ext}", stem.trim_end()))
+}
+
+/// `("photo", ".png")`; the extension is empty when there is none.
+fn split_extension(name: &str) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(at) if at > 0 && name.len() - at <= 10 => name.split_at(at),
+        _ => (name, ""),
+    }
+}
+
+fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(name) {
+        return name.to_owned();
+    }
+    let (stem, ext) = split_extension(name);
+    (1..)
+        .map(|n| format!("{stem} {n}{ext}"))
+        .find(|candidate| !taken(candidate))
+        .unwrap_or_default()
+}
+
+/// The request's `Content-Type` without parameters, if it names a type.
+fn content_type(headers: &HeaderMap) -> String {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| {
+            v.split(';')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase()
+        })
+        .filter(|v| {
+            let mut parts = v.splitn(2, '/');
+            let ok = |s: Option<&str>| {
+                s.is_some_and(|s| {
+                    !s.is_empty()
+                        && s.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b))
+                })
+            };
+            ok(parts.next()) && ok(parts.next())
+        })
+        .unwrap_or_else(|| OCTET_STREAM.to_owned())
+}
+
+/// RFC 6266, with an ASCII fallback for older clients.
+fn disposition(inline: bool, name: &str) -> String {
+    let kind = if inline { "inline" } else { "attachment" };
+    let ascii: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_graphic() && c != '"' && c != '\\' || c == ' ' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let encoded: String = name
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"!#$&+-.^_`|~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect();
+    format!("{kind}; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_cleaned_for_wikilinks() {
+        assert_eq!(clean_name("  photo.png ").as_deref(), Some("photo.png"));
+        assert_eq!(
+            clean_name("a/b:c|d[1]#x^.png").as_deref(),
+            Some("a-b-c-d-1--x-.png")
+        );
+        assert_eq!(clean_name(".env").as_deref(), Some("env"));
+        assert_eq!(clean_name("..."), None);
+        assert_eq!(clean_name("   "), None);
+        let long = format!("{}.jpeg", "x".repeat(300));
+        let cleaned = clean_name(&long).unwrap();
+        assert_eq!(cleaned.chars().count(), 200);
+        assert!(cleaned.ends_with("x.jpeg"));
+    }
+
+    #[test]
+    fn a_clash_gets_the_next_number_before_the_extension() {
+        let taken = ["photo.png", "photo 1.png", "notes"];
+        let is_taken = |n: &str| taken.contains(&n);
+        assert_eq!(free_name("photo.png", is_taken), "photo 2.png");
+        assert_eq!(free_name("notes", is_taken), "notes 1");
+        assert_eq!(free_name("other.png", is_taken), "other.png");
+        assert_eq!(
+            free_name("archive.tar.gz", |n| n == "archive.tar.gz"),
+            "archive.tar 1.gz"
+        );
+    }
+
+    #[test]
+    fn content_type_keeps_only_a_media_type() {
+        let with = |value: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::CONTENT_TYPE, HeaderValue::from_str(value).unwrap());
+            content_type(&headers)
+        };
+        assert_eq!(with("Image/PNG"), "image/png");
+        assert_eq!(with("text/plain; charset=utf-8"), "text/plain");
+        assert_eq!(with("image/svg+xml"), "image/svg+xml");
+        assert_eq!(with("nonsense"), OCTET_STREAM);
+        assert_eq!(with("a/b c"), OCTET_STREAM);
+        assert_eq!(content_type(&HeaderMap::new()), OCTET_STREAM);
+    }
+
+    #[test]
+    fn only_raster_images_are_inline() {
+        assert!(INLINE_TYPES.contains(&"image/png"));
+        assert!(!INLINE_TYPES.contains(&"image/svg+xml"));
+        assert!(!INLINE_TYPES.contains(&"text/html"));
+        assert_eq!(
+            disposition(true, "photo 1.png"),
+            "inline; filename=\"photo 1.png\"; filename*=UTF-8''photo%201.png"
+        );
+        assert_eq!(
+            disposition(false, "résumé \"v2\".pdf"),
+            "attachment; filename=\"r_sum_ _v2_.pdf\"; filename*=UTF-8''r%C3%A9sum%C3%A9%20%22v2%22.pdf"
+        );
+    }
+}

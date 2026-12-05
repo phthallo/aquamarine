@@ -9,7 +9,6 @@ use futures_util::{Stream, StreamExt};
 use object_store::aws::AmazonS3Builder;
 use object_store::buffered::BufWriter;
 use object_store::local::LocalFileSystem;
-use object_store::memory::InMemory;
 use object_store::path::Path;
 use object_store::{ObjectStore, ObjectStoreExt};
 use sha2::{Digest, Sha256};
@@ -82,7 +81,7 @@ impl Files {
     #[cfg(test)]
     pub fn in_memory(max_bytes: u64) -> Self {
         Self {
-            store: Arc::new(InMemory::new()),
+            store: Arc::new(object_store::memory::InMemory::new()),
             max_bytes,
         }
     }
@@ -362,12 +361,7 @@ mod tests {
             )
         })
         .unwrap();
-        let mut options = object_store::GetOptions::default();
-        options.head = true;
-        let found = files
-            .store
-            .get_opts(&Files::key(Uuid::new_v4(), "abc"), options)
-            .await;
+        let found = files.store.head(&Files::key(Uuid::new_v4(), "abc")).await;
         assert!(found.is_err());
     }
 }

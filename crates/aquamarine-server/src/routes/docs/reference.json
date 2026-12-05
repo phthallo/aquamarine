@@ -1269,6 +1269,51 @@
       ]
     },
     {
+      "title": "Attachments",
+      "endpoints": [
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/attachments",
+          "scope": [
+            "read:notes"
+          ],
+          "description": "The workspace's files added to notes: `id`, `name`, `content_type`, `size`, `sha256`, `sealed`, and for a sealed file `ciphertext` and `key_version` in place of the name."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/attachments",
+          "scope": [
+            "write:notes"
+          ],
+          "description": "Stores the request body as a file, at most 25 MB unless the server sets another limit. Query: `id` (a UUID the device picks; sending it again answers the file already made) and `name`; the `Content-Type` header is the file's type. A name already used gets a number, as in `photo 1.png`. While notes are end-to-end encrypted, the body is encrypted on the device and `ciphertext` and `key_version` replace the name. Answers 201."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/attachments/:id",
+          "scope": [
+            "read:notes"
+          ],
+          "description": "The file's bytes. PNG, JPEG, GIF, WebP, AVIF and BMP images are served inline; anything else, SVG included, as a download, with `X-Content-Type-Options: nosniff`."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/attachments/:id",
+          "scope": [
+            "write:notes"
+          ],
+          "description": "Deletes a file."
+        }
+      ]
+    },
+    {
       "title": "Extension files",
       "endpoints": [
         {
