@@ -291,6 +291,8 @@ export interface RichOptions {
   // Calls `fn` when the files change, so an embed that found none asks
   // again; returns the unwatch.
   watchFiles?: (fn: () => void) => () => void;
+  // The file's upload from this device, while it goes up or after it failed.
+  uploadState?: (name: string) => { error: string | null } | null;
 }
 
 // `![[photo.png]]`: the link as text, and in its place the image once it
@@ -303,9 +305,11 @@ class EmbedView implements NodeView {
   // The files changed while it asked; ask again once it has the answer.
   private again = false;
   private gone = false;
-  constructor(node: Node, imageUrl: (name: string) => Promise<string | null>, watch?: (fn: () => void) => () => void) {
+  private uploadState: RichOptions["uploadState"];
+  constructor(node: Node, imageUrl: (name: string) => Promise<string | null>, watch?: (fn: () => void) => () => void, uploadState?: RichOptions["uploadState"]) {
     const raw = String(node.attrs.raw);
     this.imageUrl = imageUrl;
+    this.uploadState = uploadState;
     this.dom = document.createElement("span");
     this.dom.className = "wikilink";
     this.dom.dataset.wiki = wikiTarget(raw);
@@ -316,6 +320,7 @@ class EmbedView implements NodeView {
   }
   private show() {
     if (this.gone || this.dom.querySelector("img")) return;
+    this.markUpload();
     if (this.asking) { this.again = true; return; }
     this.asking = true;
     const name = this.dom.dataset.wiki!;
@@ -332,6 +337,22 @@ class EmbedView implements NodeView {
       img.className = "attachment-image";
       this.dom.replaceChildren(img);
     });
+  }
+  // "Uploading" beside the link while the file goes up, and the reason
+  // once the server refused it.
+  private markUpload() {
+    const state = this.uploadState?.(this.dom.dataset.wiki!);
+    const status = state ? (state.error == null ? "Uploading" : `Not uploaded: ${state.error}`) : null;
+    if (state) this.dom.dataset.upload = state.error == null ? "sending" : "failed";
+    else delete this.dom.dataset.upload;
+    let note = this.dom.querySelector<HTMLElement>(".embed-status");
+    if (!status) { note?.remove(); return; }
+    if (!note) {
+      note = document.createElement("span");
+      note.className = "embed-status";
+      this.dom.append(note);
+    }
+    note.textContent = status;
   }
   ignoreMutation() { return true; }
   destroy() {
@@ -568,7 +589,7 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
       ...(options.imageUrl ? {
         wikilink: (node: Node) => {
           const raw = String(node.attrs.raw);
-          return raw.startsWith("!") && namesImage(wikiTarget(raw)) ? new EmbedView(node, options.imageUrl!, options.watchFiles) : (undefined as unknown as NodeView);
+          return raw.startsWith("!") && namesImage(wikiTarget(raw)) ? new EmbedView(node, options.imageUrl!, options.watchFiles, options.uploadState) : (undefined as unknown as NodeView);
         }
       } : {})
     },

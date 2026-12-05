@@ -52,6 +52,8 @@ export interface Upload {
   file: File;
   name: string;
   error: string | null;
+  // The server will not take it (too large): trying again cannot help.
+  refused: boolean;
   edit: NoteEdit;
   // The note it was added to, when it has an id.
   page: string | null;
@@ -331,13 +333,18 @@ export class Attachments {
   // A refused upload stays in `uploads` with its reason, its link in place.
   add(file: File, edit: NoteEdit, page: string | null = null): Upload {
     const name = freeName(uploadName(file), (n) => this.taken(n));
-    const upload: Upload = { id: crypto.randomUUID(), file, name, error: null, edit, page, sent: Promise.resolve() };
+    const upload: Upload = { id: crypto.randomUUID(), file, name, error: null, refused: false, edit, page, sent: Promise.resolve() };
     this.uploads = [...this.uploads, upload];
     // Before the insert: the editor asks for the image as the link goes in,
     // and url() waits on `sent`.
     upload.sent = this.send(upload);
     edit.insert(embedMarkdown(name));
     return upload;
+  }
+
+  // The upload of the file of that name, while it goes up or after it failed.
+  uploading(name: string): Upload | null {
+    return this.uploads.find((u) => key(u.name) === key(name)) ?? null;
   }
 
   retry(id: string) {
@@ -368,7 +375,8 @@ export class Attachments {
       // Another device took the name meanwhile.
       if (made.name !== upload.name) this.relink(upload, embedMarkdown(upload.name), embedMarkdown(made.name));
     } catch (e) {
-      upload.error = e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e);
+      upload.error = uploadError(e);
+      upload.refused = e instanceof ApiError && e.status === 413;
       this.uploads = [...this.uploads];
     }
     this.changed();
@@ -413,14 +421,14 @@ export class Attachments {
         placed.set(vaultPath(path), existing.name);
         continue;
       }
-      const upload: Upload = { id: crypto.randomUUID(), file, name: freeName(name, (n) => this.find(n) != null), error: null, edit: { insert() {}, replace() {} }, page: null, sent: Promise.resolve() };
+      const upload: Upload = { id: crypto.randomUUID(), file, name: freeName(name, (n) => this.find(n) != null), error: null, refused: false, edit: { insert() {}, replace() {} }, page: null, sent: Promise.resolve() };
       try {
         const made = await this.store(upload);
         this.put(made);
         added++;
         placed.set(vaultPath(path), made.name);
       } catch (e) {
-        failed.push({ name, reason: e instanceof Error ? e.message : String(e) });
+        failed.push({ name, reason: uploadError(e) });
       }
     }
     this.changed();
@@ -466,4 +474,10 @@ export function renameLinks(body: string, notePath: string, placed: Placed) {
     at = titleTo;
   }
   return out + body.slice(at);
+}
+
+// Without the server's address, which the person cannot act on.
+function uploadError(e: unknown): string {
+  if ((e instanceof ApiError && e.status === 0) || e instanceof TypeError) return "Can't reach the server. Try again when you're online.";
+  return e instanceof Error ? e.message : String(e);
 }

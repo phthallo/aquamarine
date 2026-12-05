@@ -32,6 +32,7 @@ import { confirm } from "./confirm";
 import { PublishButton, confirmUnpublish, copyPublicLink } from "./publish";
 import { keyLabel, type Command } from "./palette";
 import { hostFor } from "../extensions/host";
+import type { Upload } from "../attachments";
 import { parseReference } from "../references";
 import { openRecord } from "./open_reference";
 import type { ReferenceSource } from "./reference_picker";
@@ -547,19 +548,6 @@ function PageEditor(props: PageViewProps) {
           </div>
         )}
       </Show>
-      <For each={store().attachments.uploads.filter((u) => (u.page == null || pageId() == null ? u.page === pageId() : props.store.serverId(u.page) === props.store.serverId(pageId()!)))}>
-        {(upload) => (
-          <Show when={(store(), upload.error)} fallback={<div class="upload-notice" role="status">Uploading {upload.name}</div>}>
-            {(reason) => (
-              <div class="draft-notice" role="alert">
-                <span>{upload.name} not uploaded: {reason()}</span>
-                <Button size="sm" variant="outline" onClick={() => props.store.attachments.retry(upload.id)}>Try again</Button>
-                <Button size="sm" variant="ghost" onClick={() => props.store.attachments.discard(upload.id)}>Discard</Button>
-              </div>
-            )}
-          </Show>
-        )}
-      </For>
       <Show when={serverId()}>{(id) => <NoteProposal store={props.store} pageId={id()} body={body()} title={title()} />}</Show>
       <Show when={!proposed()}><Show
         when={mode() !== "read" && !page()?.locked}
@@ -581,12 +569,32 @@ function PageEditor(props: PageViewProps) {
           suggestRef={(open) => { openSuggestion = open; }}
         />
       </Show></Show>
+      <UploadSummary store={props.store} uploads={(store(), props.store.attachments.uploads.filter((u) => (u.page == null || pageId() == null ? u.page === pageId() : props.store.serverId(u.page) === props.store.serverId(pageId()!))))} />
       <Show when={page()}>{(p) => <LinkedRecords store={props.store} nav={props.nav} pageId={p().id} />}</Show>
       <footer class="doc-status">
         <span>{wordCount(body())} {wordCount(body()) === 1 ? "word" : "words"}</span>
         <span>{body().length} {body().length === 1 ? "character" : "characters"}</span>
         <Show when={backlinks().length}>{(n) => <span>{n()} {n() === 1 ? "backlink" : "backlinks"}</span>}</Show>
       </footer>
+    </Show>
+  );
+}
+
+// One line under the note for its files on their way up; each embed shows
+// its own state.
+function UploadSummary(props: { store: Store; uploads: Upload[] }) {
+  const failed = () => props.uploads.filter((u) => u.error != null);
+  const sending = () => props.uploads.filter((u) => u.error == null);
+  const retryable = () => failed().filter((u) => !u.refused);
+  return (
+    <Show when={failed().length} fallback={<Show when={sending().length}>{(n) => <p class="upload-summary" role="status">{n() === 1 ? `Uploading ${sending()[0].name}` : `Uploading ${n()} files`}</p>}</Show>}>
+      {(n) => (
+        <div class="upload-summary failed" role="alert">
+          <span>{n() === 1 ? `${failed()[0].name} not uploaded: ${failed()[0].error}` : `${n()} files not uploaded`}</span>
+          <Show when={retryable().length}><Button size="sm" variant="outline" onClick={() => { for (const u of retryable()) props.store.attachments.retry(u.id); }}>Try again</Button></Show>
+          <Button size="sm" variant="ghost" onClick={() => { for (const u of failed()) props.store.attachments.discard(u.id); }}>Discard</Button>
+        </div>
+      )}
     </Show>
   );
 }
@@ -687,6 +695,10 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
     add: (file, edit) => { props.store.attachments.add(file, edit, props.noteId); },
     editing: (edit) => (props.noteId ? props.store.attachments.editing(props.noteId, edit) : () => {}),
     imageUrl: (name) => props.store.attachments.url(name),
+    uploadState: (name) => {
+      const upload = props.store.attachments.uploading(name);
+      return upload && { error: upload.error };
+    },
     watch: (fn) => props.store.attachments.watch(fn),
     lookup: props.store.attachments.lookup
   };

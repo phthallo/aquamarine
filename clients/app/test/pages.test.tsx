@@ -66,7 +66,23 @@ describe("page uploads", () => {
     document.body.append(other.el);
     await wait(20);
     expect(other.el.textContent).toContain("map.png not uploaded");
+    // Too large: sending it again cannot help.
+    expect([...other.el.querySelectorAll(".upload-summary button")].map((b) => b.textContent)).toEqual(["Discard"]);
     other.el.remove();
+  });
+
+  it("marks the embed of a file that could not be sent, without the server's address", async () => {
+    const { server, screen, el } = await open([{ id: "p1", title: "Trip", body: "", updated_at: "2026-11-01T10:00:00Z" }], "p1");
+    await showMode(screen, "Edit");
+    server.state.uploadsUnreachable = true;
+    const view = el.querySelector(".rich-host .ProseMirror")!;
+    const data = { files: [new File(["x"], "map.png", { type: "image/png" })], getData: () => "", types: ["Files"] };
+    const paste = new Event("paste", { bubbles: true, cancelable: true });
+    Object.assign(paste, { clipboardData: data });
+    view.dispatchEvent(paste);
+    await vi.waitFor(() => expect(q<HTMLElement>(el, '.rich-host [data-embed][data-upload="failed"]').textContent).toContain("Not uploaded: Can't reach the server. Try again when you're online."));
+    expect(el.textContent).not.toContain("https://s");
+    expect([...el.querySelectorAll(".upload-summary button")].map((b) => b.textContent)).toEqual(["Try again", "Discard"]);
   });
 
   it("downloads an attached file on Ctrl+click in the editor instead of making a note of its name", async () => {

@@ -652,7 +652,15 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .task .meta { font-size: var(--text-xs); color: var(--ink-3); display: flex; gap: 8px; align-items: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .draft-error { font-size: var(--text-xs); color: var(--danger); }
 .draft-notice { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: var(--text-sm); color: var(--danger); }
-.upload-notice { font-size: var(--text-sm); color: var(--ink-3); }
+.upload-summary { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 0; font-size: var(--text-sm); color: var(--ink-3); }
+.upload-summary.failed > span { color: var(--danger); }
+@media (pointer: coarse) { .upload-summary button { min-height: 44px; } }
+.rich .wikilink[data-embed] > .embed-status { margin-left: 6px; font-size: var(--text-sm); color: var(--ink-3); }
+.rich .wikilink[data-embed][data-upload="sending"] > .embed-status::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: embed-spin 0.8s linear infinite; }
+@keyframes embed-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .rich .wikilink[data-embed][data-upload="sending"] > .embed-status::before { animation: none; } }
+.rich .wikilink[data-embed][data-upload="failed"] { outline: 1.5px dashed var(--danger); outline-offset: 2px; }
+.rich .wikilink[data-embed][data-upload="failed"] > .embed-status { color: var(--danger); }
 .prose img.attachment-image { display: block; max-width: 100%; height: auto; margin: 0 0 12px; border-radius: var(--radius); }
 .rich .wikilink[data-embed] > img.attachment-image { display: block; margin: 0; }
 .task .flag { color: var(--warn); font-size: var(--text-xs); }

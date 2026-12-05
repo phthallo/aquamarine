@@ -4,7 +4,7 @@ import { Bold, Code, Heading1, Heading2, Heading3, Info, Italic, Link, List, Lis
 import type { EditorView as RichView } from "prosemirror-view";
 import type { EditorView as SourceView } from "@codemirror/view";
 import { schema, fromMarkdown, toMarkdown, type Parsed } from "../editor/markdown_doc";
-import { active, createState, createView, markRange, runFormat, setLink, KEYS, type Format } from "../editor/rich";
+import { active, createState, createView, markRange, runFormat, setLink, KEYS, type Format, type RichOptions } from "../editor/rich";
 import { markPulse } from "../editor/pulse";
 import { createSource, syncSource } from "../editor/source";
 import { refreshRichSuggestions, refreshSourceSuggestions, richSuggestions, sourceSuggestions } from "../editor/suggest";
@@ -56,6 +56,7 @@ export interface AttachmentSource {
   // function is called.
   editing(edit: NoteEdit): () => void;
   imageUrl(name: string): Promise<string | null>;
+  uploadState: RichOptions["uploadState"];
   // Calls `fn` when the files change; returns the unwatch.
   watch(fn: () => void): () => void;
   lookup: AttachmentLookup;
@@ -290,6 +291,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       onFiles: props.attachments ? addFiles : undefined,
       imageUrl: props.attachments ? (name) => props.attachments!.imageUrl(name) : undefined,
       watchFiles: props.attachments ? (fn) => props.attachments!.watch(fn) : undefined,
+      uploadState: props.attachments?.uploadState,
       onChange(doc) {
         rest = toMarkdown(doc, parsed);
         props.onBody(front + rest);
