@@ -85,7 +85,7 @@ describe("routine run", () => {
     const screen = routineRunScreen(store, { go: vi.fn() } as unknown as Nav, "r1");
     document.body.append(screen.el);
     await wait(10);
-    expect(screen.el.textContent).toBe("This routine was deleted.");
+    expect(screen.el.querySelector(".empty-state-title")!.textContent).toBe("This routine was deleted.");
     await store.refresh();
     await wait(10);
     expect(button(screen.el, "Start")).toBeDefined();

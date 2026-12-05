@@ -20,6 +20,9 @@ import { OverflowMenu } from "~/ui/overflow-menu";
 import { Segmented } from "~/ui/segmented";
 import { Progress } from "~/ui/progress";
 import { IconButton } from "~/ui/icon-button";
+import { Button } from "~/ui/button";
+import { EmptyState } from "~/ui/empty-state";
+import { RoutineIcon } from "./routines";
 import {
   TODAY_CARDS, EXCLUDED_WIDGETS, addCard, defaultDashboard, moveCard, normalizeDashboard, removeCard, toggleWide, withWeekCard,
   type Card, type Dashboard
@@ -125,13 +128,15 @@ export function Today(props: { store: Store; nav: Nav }) {
       <ZoneNotice store={props.store} />
       <Show when={adding()}>
         <div class="card-picker" role="group" aria-label="Add card">
-          <For each={ADDABLE}>{(k) => <button class="btn small" onClick={() => add(k.kind, k.needs)}>{k.name}</button>}</For>
+          <For each={ADDABLE}>{(k) => <Button size="sm" variant="outline" onClick={() => add(k.kind, k.needs)}>{k.name}</Button>}</For>
         </div>
       </Show>
       <Show when={day()} fallback={<LoadState error={store().error} retry={() => props.store.refresh()} />}>
         {(d) => (
           <div class="dashboard" ref={board} classList={{ editing: editing() }}>
-            <For each={dashboard().cards} fallback={<div class="empty">No cards. Use Edit, then Add card.</div>}>{(card, i) => (
+            <For each={dashboard().cards} fallback={
+              <EmptyState title="No cards" action={<Button size="sm" disabled={!store().me} onClick={() => { setEditing(true); setAdding(true); }}>Add card</Button>} />
+            }>{(card, i) => (
               <DashboardCard
                 store={props.store} nav={props.nav} day={d()} card={card} index={i()} count={dashboard().cards.length} editing={editing()}
                 onMove={(from, to) => update((x) => moveCard(x, from, to))}
@@ -190,7 +195,7 @@ function DashboardCard(props: CardProps & {
     <section ref={el} class={`card kind-${props.card.kind}`} classList={{ wide: !!props.card.wide, "drop-before": drop() === "before", "drop-after": drop() === "after" }}>
       <header>
         <Show when={props.editing}>
-          <button class="icon-btn handle" aria-label="Drag to move" {...draggable(() => ({ type: "card", index: props.index }), () => cardName(store(), props.card))}><GripVertical size={14} /></button>
+          <IconButton class="handle" label="Drag to move" {...draggable(() => ({ type: "card", index: props.index }), () => cardName(store(), props.card))}><GripVertical size={14} /></IconButton>
         </Show>
         <h2>{cardName(store(), props.card)}</h2>
         <div class="leaf-tools" ref={setHead} />
@@ -205,7 +210,7 @@ function DashboardCard(props: CardProps & {
       </header>
       <div class="card-body">
         <Show when={own()} fallback={
-          <Show when={def()} fallback={<div class="empty">Unknown card</div>}>{(w) => <Dynamic component={w().component} {...widgetProps()} />}</Show>
+          <Show when={def()} fallback={<EmptyState size="line" title="Unknown card" />}>{(w) => <Dynamic component={w().component} {...widgetProps()} />}</Show>
         }>{(c) => <Dynamic component={c()} store={props.store} nav={props.nav} day={props.day} />}</Show>
       </div>
     </section>
@@ -271,7 +276,7 @@ function dayBefore(ymd: string) {
 function NextCard(props: CardProps) {
   const store = useStore(props.store);
   return (
-    <Show when={props.day.next_task} fallback={<div class="empty">Nothing left for today</div>}>
+    <Show when={props.day.next_task} fallback={<EmptyState size="line" title="Nothing left for today" />}>
       {(next) => (
         <div class="next-up" tabIndex={-1} data-task-id={next().id} onClick={() => props.nav.task(next().id)} {...draggable(() => ({ type: "task", task_id: next().id }), () => next().title)}>
           <button type="button" class="title open-task">{next().title}</button>
@@ -302,7 +307,7 @@ function ScheduleCard(props: CardProps) {
   return (
     <>
       <PendingTasks store={props.store} bulkKey="today:schedule" where={scheduledToday} showTime />
-      <For each={timeline()} fallback={<Show when={!pendingTasks(store(), scheduledToday).length}><div class="empty">Nothing scheduled</div></Show>}>{(x) => x.row}</For>
+      <For each={timeline()} fallback={<Show when={!pendingTasks(store(), scheduledToday).length}><EmptyState size="line" title="Nothing scheduled" /></Show>}>{(x) => x.row}</For>
     </>
   );
 }
@@ -313,13 +318,13 @@ function DueCard(props: CardProps) {
   return (
     <>
       <PendingTasks store={props.store} bulkKey="today:due" where={dueToday} />
-      <For each={props.day.due} fallback={<Show when={!pendingTasks(store(), dueToday).length}><div class="empty">Nothing due</div></Show>}>{(t) => <TaskRow store={props.store} task={t} />}</For>
+      <For each={props.day.due} fallback={<Show when={!pendingTasks(store(), dueToday).length}><EmptyState size="line" title="Nothing due" /></Show>}>{(t) => <TaskRow store={props.store} task={t} />}</For>
     </>
   );
 }
 
 function OverdueCard(props: CardProps) {
-  return <For each={props.day.overdue} fallback={<div class="empty">Nothing overdue</div>}>{(t) => <TaskRow store={props.store} task={t} showDue />}</For>;
+  return <For each={props.day.overdue} fallback={<EmptyState size="line" title="Nothing overdue" />}>{(t) => <TaskRow store={props.store} task={t} showDue />}</For>;
 }
 
 function RoutinesCard(props: CardProps) {
@@ -332,9 +337,9 @@ function RoutinesCard(props: CardProps) {
     return props.day.date === isoDate(new Date(now())) ? `${length} · ${fmtDoneAround(seconds, now(), store().timeFormat, store().timezone)}` : length;
   };
   return (
-    <For each={props.day.routines} fallback={<div class="empty">No routines today</div>}>{(r) => (
+    <For each={props.day.routines} fallback={<EmptyState size="line" title="No routines today" />}>{(r) => (
       <button class="routine-pill" onClick={() => props.nav.routine(r.id)} {...draggable({ type: "routine", routine_id: r.id }, r.name)}>
-        <span class="icon">{r.icon || "◷"}</span>
+        <span class="icon"><RoutineIcon icon={r.icon} /></span>
         <span>{r.name}</span>
         <span class="when">{when(r.predicted_seconds)}</span>
       </button>

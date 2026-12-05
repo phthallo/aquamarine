@@ -1,6 +1,7 @@
 import { For, Show } from "solid-js";
 import type { Task, Project } from "../types";
 import { taskDay } from "./task_views";
+import { Button } from "~/ui/button";
 
 // A filter is a plain object, so the global one can be saved as a
 // workspace preference and a local one can live in the pane or tab it was
@@ -91,7 +92,7 @@ export function FilterBar(props: { filter: unknown; projects?: Project[]; tags?:
       <input type="date" aria-label="From" value={f().from} onChange={change("from")} />
       <input type="date" aria-label="To" value={f().to} onChange={change("to")} />
       <Show when={filterActive(f())}>
-        <button class="btn-quiet small" type="button" onClick={() => props.onChange({ ...EMPTY_FILTER })}>Clear</button>
+        <Button size="sm" variant="ghost" onClick={() => props.onChange({ ...EMPTY_FILTER })}>Clear</Button>
       </Show>
     </div>
   );

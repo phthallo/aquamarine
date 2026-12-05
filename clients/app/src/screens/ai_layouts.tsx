@@ -470,7 +470,7 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
         <span class="ctx">{(store(), t.label)}</span>
         <Show when={t.route}>{(route) => <button type="button" class="link ai-link away" data-tone="quiet" onClick={() => props.nav.go(route())}>Show</button>}</Show>
         <Show when={(store(), t.runs.length)}>
-          <button type="button" class="x" aria-label="Open in the chat" title="Open in the chat" onClick={props.expand}><Maximize2 size={12} /></button>
+          <IconButton class="x" label="Open in the chat" onClick={props.expand}><Maximize2 size={14} /></IconButton>
         </Show>
         <IconButton class="x" label="Close" title="Close (Esc)" onClick={props.close}><X size={14} /></IconButton>
       </header>

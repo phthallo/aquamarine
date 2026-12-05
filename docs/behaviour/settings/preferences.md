@@ -9,7 +9,7 @@ This document also owns the Settings screen itself: its fourteen tabs and how th
 | Heading | Tabs | Owning documents |
 |---|---|---|
 | "You" | "General", "Appearance", "Workday" | This document; the theme editor on "Appearance" is in [theme](theme.md) |
-| "AI" | "Assistant", "Models and tools" | [AI bar](../ai/ai-bar.md), [models and servers](../ai/models-and-servers.md), [note suggestions](../ai/note-suggestions.md); the key row is in [ask key](ask-key.md) |
+| "AI" | "AI", "Models and tools" | [AI bar](../ai/ai-bar.md), [models and servers](../ai/models-and-servers.md), [note suggestions](../ai/note-suggestions.md); the key row is in [ask key](ask-key.md) |
 | "Workspace" | "Workspace", "Tags", "Integrations", "Extensions", "Data" | [members](members.md), [tags](tags.md), [connections](connections.md), [manage extensions](../extensions/manage-extensions.md), [workspaces](../start/workspaces.md) |
 | "Account" | "Account", "Encryption", "Developer", "About" | [passkeys and devices](passkeys-and-devices.md), [webhooks](webhooks.md), [sign out](../start/sign-out.md); "About" is described below |
 
@@ -115,7 +115,7 @@ The daily summary goes to each member who ticked it, at the first check at or af
 
 **"Integrations" tab.** The row "Sync every" (number, "min", 5 to 120, default 15) sets how long the server waits before polling a connected provider again ([connections](connections.md)). It is a workspace preference.
 
-**"Assistant" tab.** The row "Tasks from the journal" (drop-down: Off, 17:00, 18:00, 19:00, 20:00, 21:00, 22:00; default 18:00; hint "From this time, Capture lists to-dos in the day's journal that aren't tasks yet.") sits under "While writing". Capture reads it to list to-dos the day's journal mentions that are not tasks yet ([quick capture](../shell/quick-capture.md)). It is a workspace preference, so a plain member sees it greyed out under "Only the workspace owner and admins can change these."
+**"AI" tab.** The row "Tasks from the journal" (drop-down: Off, 17:00, 18:00, 19:00, 20:00, 21:00, 22:00; default 18:00; hint "From this time, Capture lists to-dos in the day's journal that aren't tasks yet.") sits under "While writing". Capture reads it to list to-dos the day's journal mentions that are not tasks yet ([quick capture](../shell/quick-capture.md)). It is a workspace preference, so a plain member sees it greyed out under "Only the workspace owner and admins can change these."
 
 **"Models and tools" tab, "Search page answers" section.** "Answer questions typed on the Search page" (switch, default off), "Model" (text, default `claude-opus-5-5`; letters, digits, `.`, `_` and `-` only, at most 80 characters), then the key row in [ask key](ask-key.md). All three are workspace preferences. Ask works only when the switch is on and a key is saved ([ask](../search/ask.md)).
 

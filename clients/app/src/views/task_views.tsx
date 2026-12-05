@@ -2,10 +2,11 @@ import { For, Show, createSignal, type JSX } from "solid-js";
 import type { Task, Project } from "../types";
 import { fmtTime } from "../format";
 import { Button } from "~/ui/button";
+import { IconButton } from "~/ui/icon-button";
 import { Stepper } from "~/ui/stepper";
 import { CheckButton } from "~/ui/check-button";
 import type { ViewOption } from "~/ui/view-picker";
-import { Calendar, CalendarRange, ChartColumnBig, ChevronDown, ChevronRight, Columns3, Gauge, Grid2x2, List, Table2, Waves } from "lucide-solid";
+import { Calendar, CalendarRange, ChartColumnBig, ChevronDown, ChevronRight, Columns3, Gauge, Grid2x2, List, Plus, Table2, Waves } from "lucide-solid";
 import { dayOf, instant, validTimezone, wallClock } from "../zone";
 
 // Task views. Every view turns the same task records (the API's JSON shape)
@@ -325,7 +326,7 @@ function group(name: string, cards: Task[], ctx: Ctx, add: (() => Patch) | null,
 
 function addButton(ctx: Ctx, add: (() => Patch) | null) {
   if (!ctx.onAdd || !add) return null;
-  return <button class="vadd" type="button" aria-label="Add task" onClick={() => ctx.onAdd!(add())}>+</button>;
+  return <IconButton size="sm" class="vadd" label="Add task" onClick={() => ctx.onAdd!(add())}><Plus size={14} /></IconButton>;
 }
 
 // Clicking the empty part of a column, not a card, also adds a task there.

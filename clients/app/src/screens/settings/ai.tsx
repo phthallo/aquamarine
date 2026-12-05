@@ -2,6 +2,7 @@ import { createEffect, createResource, createSignal, For, on as whenChanged, Sho
 import type { Store } from "../../store";
 import type { AiProvider, AiServer, AiSettings, AiWebSearch } from "../../types";
 import { Button } from "~/ui/button";
+import { Chip } from "~/ui/chip";
 import { Switch, SwitchControl, SwitchThumb } from "~/ui/switch";
 import { attempt, note } from "../../notify";
 import { openExternal } from "../../platform";
@@ -62,7 +63,7 @@ export function AiSettingsPanel(props: { store: Store }) {
     setMoving(null);
   }
   async function saveInstructions(text: string) {
-    await attempt(async () => setState(await api().updateAiSettings({ ai_instructions: text })));
+    if (await attempt(async () => setState(await api().updateAiSettings({ ai_instructions: text })))) note("Instructions saved");
   }
 
   return (
@@ -307,7 +308,7 @@ function Providers(props: { store: Store; providers: AiProvider[]; enabled: bool
         <Row label={p.name} hint={hint(p)}>
           <div class="row">
             <Show when={p.selected} fallback={<Button size="sm" variant="outline" onClick={() => select(p)}>Use</Button>}>
-              <span class="chip ok">In use</span>
+              <Chip tone="ok">In use</Chip>
             </Show>
             <MoreMenu label={`${p.name} actions`} actions={[{ label: "Edit", run: () => edit(p) }, testAction(props.enabled, () => test(p)), { label: "Remove", run: () => remove(p) }]} />
           </div>

@@ -19,9 +19,10 @@ import { eventEditor } from "./calendar";
 import { openRecord } from "./open_reference";
 import { TaskViews } from "./views";
 import { tagRoute } from "./tag";
-import { taskDay, type ViewId } from "../views/task_views";
+import { tagChipClass, taskDay, type ViewId } from "../views/task_views";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
+import { EmptyState } from "~/ui/empty-state";
 import { IconButton } from "~/ui/icon-button";
 import { glideTo } from "~/lib/glide";
 import { Stepper } from "~/ui/stepper";
@@ -151,7 +152,7 @@ export function pickRecord(store: Store, needs: "page" | "task" | "routine"): Pr
   });
 }
 
-const Empty = (props: { text: string }) => <div class="empty">{props.text}</div>;
+const Empty = (props: { text: string }) => <EmptyState size="line" title={props.text} />;
 
 // Loads the page body once so the outline and links can read it. The
 // store's change event re-runs whatever reads the page.
@@ -210,7 +211,7 @@ function TagsWidget(props: WidgetProps) {
       <Show when={counts().length} fallback={<Empty text="No tags yet" />}>
         <div class="tag-cloud">
           <For each={counts()}>{([name, n]) => (
-            <button class="tag" data-tag-menu={name} onClick={() => props.nav.open(tagRoute(name))} {...draggable({ type: "route", route: tagRoute(name) }, `#${name}`)}>#{name}<span class="count">{n}</span></button>
+            <button type="button" class={tagChipClass(store().tagColors[name])} data-tag-menu={name} onClick={() => props.nav.open(tagRoute(name))} {...draggable({ type: "route", route: tagRoute(name) }, `#${name}`)}>{name}<span class="count">{n}</span></button>
           )}</For>
         </div>
       </Show>
@@ -257,7 +258,7 @@ function CalendarWidget(props: WidgetProps) {
               class={[ymd === today() ? "today" : "", busy().has(ymd!) ? "busy" : ""].join(" ").trim()}
               onClick={() => props.nav.open("tasks/list", { filter: { from: ymd, to: ymd } })}
               {...draggable({ type: "route", route: "tasks/list", filter: { from: ymd, to: ymd } }, ymd!)}
-            >{Number(ymd!.slice(8))}</button>
+            ><span class="n">{Number(ymd!.slice(8))}</span></button>
           </Show>
         )}</For>
       </div>
@@ -535,7 +536,7 @@ function ProjectsWidget(props: WidgetProps) {
   return (
     <div class="widget-body">
       <Show when={store().projectList.length} fallback={
-        <div class="empty project-empty">No projects yet <Button size="sm" variant="outline" onClick={add}>New project</Button></div>
+        <EmptyState size="line" class="project-empty" title="No projects yet" action={<Button size="sm" variant="outline" onClick={add}>New project</Button>} />
       }>
         <ul class="project-list" data-size={props.size()}>
           <For each={store().projectList}>{(p) => {

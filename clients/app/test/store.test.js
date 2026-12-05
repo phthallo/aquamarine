@@ -533,6 +533,171 @@ describe("sync", () => {
   });
 });
 
+describe("held deletes", () => {
+  it("keeps a deleted task hidden through a refresh and sends nothing while Undo is offered, and Undo brings back the same task", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    let end;
+    const held = store.holdDelete("task", "t1", new Promise((r) => { end = r; }));
+    expect(store.tasks.has("t1")).toBe(false);
+    await store.refresh();
+    expect(store.tasks.has("t1")).toBe(false);
+
+    held.undo();
+    expect(store.tasks.get("t1")).toMatchObject({ id: "t1", title: "Buy milk" });
+    end();
+    await tick();
+    await store.flush();
+    expect(server.state.requests.filter((r) => r.method === "DELETE")).toEqual([]);
+    expect(server.state.tasks.map((t) => t.id)).toEqual(["t1"]);
+  });
+
+  it("puts a held subtask back in its place under its parent, even after the parent's subtasks are read again", async () => {
+    const { store } = make({
+      tasks: [
+        { id: "p", title: "Trip", status: "inbox", position: 1, tags: [] },
+        { id: "s1", title: "Pack", status: "inbox", position: 1, parent_id: "p", tags: [] },
+        { id: "s2", title: "Book", status: "inbox", position: 2, parent_id: "p", tags: [] }
+      ]
+    }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    await store.loadSubtasks("p");
+    const held = store.holdDelete("task", "s1", new Promise(() => {}));
+    await store.loadSubtasks("p");
+    expect(store.subtasks.get("p").map((t) => t.id)).toEqual(["s2"]);
+    held.undo();
+    expect(store.subtasks.get("p").map((t) => t.id)).toEqual(["s1", "s2"]);
+  });
+
+  it("queues held deletes when the page is closing", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    store.holdDelete("task", "t1", new Promise(() => {}));
+    await store.saveNow();
+    await store.flush();
+    expect(server.state.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toEqual(["/tasks/t1"]);
+  });
+
+  it("deletes a project once the window ends, after which Undo refuses, and Undo before then gives its tasks the project back", async () => {
+    const { store, server } = make({
+      projects: [{ id: "pr1", name: "Work", color: "blue", position: 0, archived_at: null }, { id: "pr2", name: "Home", color: "blue", position: 1, archived_at: null }],
+      tasks: [{ id: "a", title: "Report", status: "inbox", position: 1, project_id: "pr1", tags: [] }]
+    }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    const first = store.holdDelete("project", "pr1", new Promise(() => {}));
+    expect(store.tasks.get("a").project_id).toBeNull();
+    first.undo();
+    expect(store.projects.has("pr1")).toBe(true);
+    expect(store.tasks.get("a").project_id).toBe("pr1");
+
+    let end;
+    const second = store.holdDelete("project", "pr2", new Promise((r) => { end = r; }));
+    end();
+    await tick();
+    await store.flush();
+    expect(server.state.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toEqual(["/projects/pr2"]);
+    expect(() => second.undo()).toThrow("already deleted");
+  });
+
+  it("deleting a held task again keeps the first hold, so its Undo still brings the task back", async () => {
+    const { store } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    const first = store.holdDelete("task", "t1", new Promise(() => {}));
+    store.holdDelete("task", "t1", new Promise(() => {}));
+    first.undo();
+    expect(store.tasks.get("t1")).toMatchObject({ id: "t1", title: "Buy milk" });
+  });
+
+  it("keeps held tasks hidden when the answers to their create and edits arrive during the hold", async () => {
+    const server = fakeServer({
+      tasks: [
+        { id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: [] },
+        { id: "p", title: "Trip", status: "inbox", position: 2, tags: [] },
+        { id: "s1", title: "Pack", status: "inbox", position: 1, parent_id: "p", tags: [] }
+      ]
+    });
+    let release;
+    const held = new Promise((r) => { release = r; });
+    const fetch = async (url, init = {}) => {
+      if (init.method === "POST" || init.method === "PATCH") await held;
+      return server.fetch(url, init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    await store.loadSubtasks("p");
+    const made = await store.createTask({ title: "Book" });
+    await store.updateTask("t1", { title: "Buy oat milk" });
+    await store.updateTask("s1", { title: "Pack bags" });
+    for (const id of [made.id, "t1", "s1"]) store.holdDelete("task", id, new Promise(() => {}));
+    release();
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect([...store.tasks.values()].map((t) => t.title)).toEqual(["Trip"]);
+    expect(store.subtasks.get("p")).toEqual([]);
+  });
+
+  it("keeps a held task hidden when its edit is refused during the hold", async () => {
+    const server = fakeServer();
+    let release;
+    const held = new Promise((r) => { release = r; });
+    const fetch = async (url, init = {}) => {
+      if (init.method !== "PATCH") return server.fetch(url, init);
+      await held;
+      return new Response(JSON.stringify({ error: "Title is too long" }), { status: 422 });
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    await store.updateTask("t1", { title: "Nope" });
+    store.holdDelete("task", "t1", new Promise(() => {}));
+    release();
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(store.tasks.has("t1")).toBe(false);
+  });
+
+  it("sends a held delete when the workspace changes inside the Undo window", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    try {
+      await store.refresh();
+      store.holdDelete("task", "t1", new Promise(() => {}));
+      await store.switchWorkspace("a2");
+      await store.switchWorkspace("a1");
+      await vi.waitFor(() => expect(server.state.requests.filter((r) => r.method === "DELETE" && r.path === "/tasks/t1").map((r) => r.headers["X-Aquamarine-Account"])).toEqual(["a1"]));
+    } finally {
+      store.stop();
+    }
+  });
+
+  it("sends a held delete after a sign-out inside the Undo window, once the same person signs in again", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    try {
+      await store.refresh();
+      store.holdDelete("task", "t1", new Promise(() => {}));
+      await store.signOut();
+      await store.redeemCode("ada@example.com", "123456");
+      await vi.waitFor(() => expect(server.state.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toContain("/tasks/t1"));
+    } finally {
+      store.stop();
+    }
+  });
+
+  it("sends a held delete after a 401 inside the Undo window, once the same person signs in again", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "old", account: "a1" });
+    try {
+      await store.refresh();
+      store.holdDelete("task", "t1", new Promise(() => {}));
+      server.state.unauthorized = true;
+      await store.refresh();
+      await vi.waitFor(() => expect(store.signedIn).toBe(false));
+      server.state.unauthorized = false;
+      await store.redeemCode("ada@example.com", "123456");
+      await vi.waitFor(() => expect(server.state.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toContain("/tasks/t1"));
+    } finally {
+      store.stop();
+    }
+  });
+});
+
 describe("outbox", () => {
   it("keeps writes made while the server is down and sends them in order when it is back", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
@@ -998,6 +1163,20 @@ describe("outbox", () => {
     expect(store.pending).toBe(0);
     expect(store.tasks.get("t1").title).toBe("Buy milk");
     expect(store.error).toBe("Title is too long");
+  });
+
+  it("names a refusal the server sent without a message by its status, not as a server fault", async () => {
+    for (const [status, said] of [[413, "This is too large to save."], [400, "The server refused this (400)."]]) {
+      const server = fakeServer();
+      const fetch = (url, init = {}) => init.method === "PATCH"
+        ? Promise.resolve(new Response("<html><body>Refused</body></html>", { status, headers: { "content-type": "text/html" } }))
+        : server.fetch(url, init);
+      const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+      await store.refresh();
+      await store.updateTask("t1", { title: "Nope" });
+      await store.flush();
+      expect(store.error, String(status)).toBe(said);
+    }
   });
 
   it("keeps the text of a refused note edit as a conflict copy before putting the note back", async () => {

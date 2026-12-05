@@ -10,7 +10,7 @@ import { Logo } from "~/ui/logo";
 import { DuskField } from "~/ui/dusk_field";
 import { AppPreview, SAMPLE_DAY } from "~/ui/app_preview";
 import { Mail } from "lucide-solid";
-import { attempt } from "../notify";
+import { attempt, errorText } from "../notify";
 import { confirmLeave } from "./confirm";
 import { openExternal } from "../platform";
 
@@ -107,7 +107,7 @@ export function Setup(props: { store: Store }) {
     try {
       await props.store.setServer(address);
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -162,7 +162,7 @@ export function SignIn(props: { store: Store }) {
       await props.store.setServer(props.store.server!);
       begin();
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     }
   }
 
@@ -194,7 +194,7 @@ export function SignIn(props: { store: Store }) {
       attempt(() => openExternal(start.url));
       schedulePoll(WEB_POLL);
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     }
   }
 
@@ -206,7 +206,7 @@ export function SignIn(props: { store: Store }) {
       attempt(() => openExternal(device.verification_uri));
       schedulePoll(interval);
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     }
   }
 
@@ -227,7 +227,7 @@ export function SignIn(props: { store: Store }) {
       if (result === "slow_down") interval += 5000;
       schedulePoll(polled.kind === "web" ? WEB_POLL : interval);
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
       setPending(null);
     }
   }
@@ -247,7 +247,7 @@ export function SignIn(props: { store: Store }) {
       await action();
       return true;
     } catch (e) {
-      setError((e as Error).message || "That didn't work. Try again.");
+      setError(errorText(e));
       return false;
     } finally {
       setBusy(false);
@@ -407,7 +407,7 @@ export function Profile(props: { store: Store }) {
   return (
     <Gate preview={<AppPreview day={{ ...SAMPLE_DAY, workspace: workspace().trim() || (name().trim() ? `${name().trim()}'s workspace` : "Your workspace") }} highlight="workspace" />}>
       <SetupSteps at={1} />
-      <h1>Name your workspace</h1>
+      <h1>Set up your workspace</h1>
       <div class="stack">
         <TextField class="field" value={name()} onChange={setName} validationState={error() ? "invalid" : "valid"}>
           <TextFieldLabel>Your name</TextFieldLabel>
@@ -437,7 +437,7 @@ export function Workspaces(props: { store: Store }) {
   return (
     <Gate preview={<AppPreview day={SAMPLE_DAY} highlight="workspace" />}>
       <SetupSteps at={1} />
-      <h1>{store().accounts.length ? "Workspaces" : "Name your workspace"}</h1>
+      <h1>{store().accounts.length ? "Workspaces" : "Set up your workspace"}</h1>
       <div class="stack">
         <Show when={store().accounts.length} fallback={<NewWorkspaceForm store={props.store} />}>
           <div class="list">

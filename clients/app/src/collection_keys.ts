@@ -47,6 +47,7 @@ const PAGE = 500;
 export const CORE = "aquamarine";
 
 export const LOST_DEVICE_KEY = "This session's key is not on this device. If you keep it in a password manager or keychain app, start or unlock it and reopen Aquamarine; otherwise sign in again to use encryption here.";
+const NO_WORKSPACE = "No workspace is open. Open one, then try again.";
 
 interface Loaded { installs: Map<string, Install>; status: KeyStatus | null; identity: IdentityIndex | null; lostDeviceKey: boolean; toRekey: ToRekey[] }
 
@@ -78,7 +79,7 @@ export class CollectionKeys {
 
   private accountId() {
     const account = this.owner.accountId;
-    if (!account) throw new Error("no workspace is open");
+    if (!account) throw new Error(NO_WORKSPACE);
     return account;
   }
 
@@ -120,7 +121,7 @@ export class CollectionKeys {
     const none = { installs, status: null, identity: null, lostDeviceKey: false, toRekey: [] };
     const encrypts = list.some((i) => Object.keys(i.encrypted_collections || {}).length) || Object.keys(this.pin(account, installs)).length > 0;
     if (!needDevice && !encrypts && !(await this.hasDeviceKey())) return none;
-    if (!account) throw new Error("no workspace is open");
+    if (!account) throw new Error(NO_WORKSPACE);
     let index = await api.get<KeyIndex>("/collection_keys");
     const device = await this.deviceKey(index.public_key);
     if (!device) {
@@ -245,7 +246,7 @@ export class CollectionKeys {
   }
 
   private missing(extensionId: string, collection: string) {
-    return new Error(`this device has no key for ${extensionId}'s ${collection}; approve it from a device that has, or ask a member who holds the key to share it`);
+    return new Error(`This device has no key for ${extensionId}'s ${collection}. Approve this device from one that has the key, or ask a member who holds it to share it.`);
   }
 
   // Records as the server sent them, with `data` in place of `ciphertext`.
@@ -322,7 +323,7 @@ export class CollectionKeys {
   private async ensureApproved() {
     await this.ready(true, true);
     if (this.lostDeviceKey) throw new Error(LOST_DEVICE_KEY);
-    if (this.status?.state !== "approved") throw new Error("set up or approve your account key in Settings first");
+    if (this.status?.state !== "approved") throw new Error("Set up or approve your account key in Settings → Encryption, then try again.");
   }
 
   // Turns on end-to-end encryption for a collection, or moves it to a new

@@ -10,8 +10,7 @@ import { Decide } from "../ui/proposal-row";
 import { fmtDate, fmtDay, fmtMinutes, fmtSecondsShort, fmtTime, isoDate } from "../format";
 import { dayOf, instant } from "../zone";
 import { draggable } from "../dnd";
-import { attempt, finishTask, undoNote } from "../notify";
-import { confirm } from "./confirm";
+import { attempt, deleteNote, finishTask, undoNote } from "../notify";
 import { eventEditor } from "./calendar";
 import { openRecord } from "./open_reference";
 import { LoadState } from "./load_state";
@@ -20,6 +19,8 @@ import { DayTray } from "./today_tray";
 import { Button } from "../ui/button";
 import { Chip } from "../ui/chip";
 import { EmptyState } from "../ui/empty-state";
+import { RoutineIcon } from "./routines";
+import { IconButton } from "../ui/icon-button";
 import { OverflowMenu, type Action } from "../ui/overflow-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Progress } from "../ui/progress";
@@ -150,10 +151,11 @@ function QuestionChip(props: { store: Store; overdue: Task[]; dismissed: Readonl
     if (list().length === 0) setOpen(false);
     void act(task);
   }
-  async function drop() {
+  function remove() {
     const task = current()!.task;
-    if (!(await confirm(`Delete “${task.title}”?`, { body: "Its subtasks are deleted too.", action: "Delete", danger: true }))) return;
-    if (await attempt(() => props.store.deleteTask(task.id))) props.dismiss(task.id);
+    props.dismiss(task.id);
+    if (list().length === 0) setOpen(false);
+    deleteNote(`Deleted ${task.title || "task"}`, props.store.holdDelete("task", task.id));
   }
   const asked = (q: Question) => q.kind === "overdue" ? `was due ${fmtDay(q.task.due_on!, today()).toLowerCase()}` : `has had no date for ${q.weeks} weeks`;
   const label = () => {
@@ -183,7 +185,7 @@ function QuestionChip(props: { store: Store; overdue: Task[]; dismissed: Readonl
                   <Button variant="outline" size="sm" onClick={() => answer((t) => setDue(t, today(), "Due today"))}>Do today</Button>
                   <Button variant="outline" size="sm" onClick={() => answer((t) => setDue(t, tomorrow(), "Due tomorrow"))}>Tomorrow</Button>
                 </Show>
-                <Button variant="ghost" size="sm" onClick={() => void drop()}>Drop</Button>
+                <Button variant="danger-quiet" size="sm" onClick={remove}>Delete</Button>
               </span>
             </>
           )}</Show>
@@ -295,7 +297,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
         </Show>
         <For each={rest()} fallback={<Show when={!split().earlier.length}><li class="tl-empty">
           <EmptyState title="Nothing planned today" action={<Button size="sm" onClick={() => props.nav.newTask({ due_on: store().today?.date })}>Add a task</Button>}>
-            Write a plan in today's note, or add a task for today.
+            Write a plan in today's note.
           </EmptyState>
         </li></Show>}>{(row) => row.kind === "ai" ? (
           <li class="tl-row ai-pending" {...marks(row.action)}><time>{clock(row.at, tf(), tz())}</time><i />
@@ -352,7 +354,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
               <div class="routine-pills">
                 <For each={day().routines}>{(r) => (
                   <button class="routine-pill" onClick={() => props.nav.routine(r.id)} {...draggable({ type: "routine", routine_id: r.id }, r.name)}>
-                    <span class="icon">{r.icon || "◷"}</span>
+                    <span class="icon"><RoutineIcon icon={r.icon} /></span>
                     <span>{r.name}</span>
                     <span class="when">{r.predicted_seconds ? fmtSecondsShort(r.predicted_seconds) : ""}</span>
                   </button>
@@ -441,7 +443,7 @@ function LeftTask(props: { store: Store; nav: Nav; task: Task; date: string; gap
         <span>{props.task.title}</span><small>{fmtMinutes(minutes())}</small>
       </button>
       <Popover open={open()} onOpenChange={setOpen} placement="bottom-end">
-        <PopoverTrigger as="button" type="button" class="icon-btn tl-add" aria-label="Add to timeline" title="Add to timeline"><CalendarPlus size={15} /></PopoverTrigger>
+        <PopoverTrigger as={IconButton} class="tl-add" label="Add to timeline"><CalendarPlus size={15} /></PopoverTrigger>
         <PopoverContent class="tl-slots w-60 p-1.5">
           <For each={fits()} fallback={<Show when={props.gaps.length}><span class="tl-meta">No free time is long enough</span></Show>}>{(g) => (
             <button type="button" class="tl-slot" onClick={() => void schedule(new Date(g.at))}>
@@ -505,7 +507,11 @@ function OtherDay(props: { store: Store; nav: Nav; date: string; past: boolean }
         </div>
       </Show>
       <ol class="tl" data-clock={store().timeFormat}>
-        <For each={rows()} fallback={<li class="tl-empty">{events.loading ? "" : props.past ? "Nothing was planned this day." : "Nothing planned yet. Write a plan in the note, or add tasks in Lists."}</li>}>{(row) => (
+        <For each={rows()} fallback={<li class="tl-empty">{events.loading ? "" : props.past ? "Nothing was planned this day." : (
+          <EmptyState title="Nothing planned yet" action={<Button size="sm" onClick={() => props.nav.newTask({ due_on: props.date })}>Add a task</Button>}>
+            Write a plan in this day's note.
+          </EmptyState>
+        )}</li>}>{(row) => (
           <Show when={row.kind === "gap" && row} fallback={<PlainRow store={props.store} nav={props.nav} row={row as Row} />}>{(r) => (
             <li class="tl-row gap"><time>{clock(r().at, store().timeFormat, tz())}</time><i />
               <div class="tl-gap">

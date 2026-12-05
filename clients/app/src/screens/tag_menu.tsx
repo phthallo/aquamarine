@@ -1,30 +1,46 @@
-import { createResource, createSignal, onCleanup, onMount, Show } from "solid-js";
-import { Portal } from "solid-js/web";
+import { createResource, onCleanup, onMount, Show } from "solid-js";
 import type { Store } from "../store";
 import { useStore } from "../solid";
 import { attempt } from "../notify";
 import { ColorSwatches } from "~/ui/color-swatches";
+import { Popover, PopoverContent } from "~/ui/popover";
 import { TAG_COLORS } from "./settings/tags";
 
-const WIDTH = 220;
-const HEIGHT = 96;
-
-// Opened by right-clicking a tag chip anywhere in the app. `within` is the
-// dialog the chip sits in, if any.
+// Opened by right-clicking a tag chip anywhere in the app, below the click
+// point. `within` is the dialog the chip sits in, if any: the menu mounts
+// there, so the dialog treats it as its own content.
 export function TagMenu(props: { store: Store; name: string; x: number; y: number; within: Element | null; onOpen: () => void; onClose: () => void }) {
   const store = useStore(props.store);
   let el!: HTMLDivElement;
   // A tag only exists on the server once something carries it.
   const [tag] = createResource(() => props.store.api.tagUses().then((all) => all.find((t) => t.name === props.name)).catch(() => undefined));
-  // Inside a dialog the menu stays within the dialog, which clips overflow.
-  const bounds = props.within?.getBoundingClientRect() ?? new DOMRect(0, 0, window.innerWidth, window.innerHeight);
-  const want = {
-    x: Math.max(bounds.left + 8, Math.min(props.x, bounds.right - WIDTH - 8)),
-    y: Math.max(bounds.top + 8, Math.min(props.y, bounds.bottom - HEIGHT - 8))
-  };
-  // A dialog can be the containing block of a fixed element (transform,
-  // filter, contain), so the first placement is measured and corrected.
-  const [pos, setPos] = createSignal(want);
+  const point = { x: props.x, y: props.y, width: 0, height: 0 };
+  // The popover places itself at `point`; it needs an anchor element too, and
+  // a press on the anchor does not close it, so that is a detached element.
+  const anchor = document.createElement("span");
+  // A phone keyboard changes only the window's height, which keeps it open.
+  onMount(() => {
+    const close = () => props.onClose();
+    const width = window.innerWidth;
+    const resize = () => { if (window.innerWidth !== width) close(); };
+    document.addEventListener("scroll", close, true);
+    window.addEventListener("blur", close);
+    window.addEventListener("resize", resize);
+    onCleanup(() => {
+      document.removeEventListener("scroll", close, true);
+      window.removeEventListener("blur", close);
+      window.removeEventListener("resize", resize);
+    });
+  });
+  // The kit popover leaves every press inside a modal dialog to the dialog,
+  // so a press elsewhere in the dialog the menu sits in closes it here.
+  onMount(() => {
+    const within = props.within;
+    if (!within) return;
+    const press = (e: Event) => { if (!el.contains(e.target as Node)) props.onClose(); };
+    within.addEventListener("pointerdown", press);
+    onCleanup(() => within.removeEventListener("pointerdown", press));
+  });
 
   const recolor = (color: string) => {
     const t = tag();
@@ -35,37 +51,30 @@ export function TagMenu(props: { store: Store; name: string; x: number; y: numbe
     });
   };
 
-  const outside = (e: PointerEvent) => { if (!el.contains(e.target as Node)) props.onClose(); };
-  // Escape closes only the menu, not a dialog behind it.
-  const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); props.onClose(); } };
-  onMount(() => {
-    document.addEventListener("pointerdown", outside, true);
-    document.addEventListener("keydown", key, true);
-    window.addEventListener("blur", props.onClose);
-    window.addEventListener("resize", props.onClose);
-    document.addEventListener("scroll", props.onClose, true);
-    const r = el.getBoundingClientRect();
-    setPos({ x: want.x * 2 - r.left, y: want.y * 2 - r.top });
-    el.querySelector<HTMLElement>(".open")?.focus({ preventScroll: true });
-  });
-  onCleanup(() => {
-    document.removeEventListener("pointerdown", outside, true);
-    document.removeEventListener("keydown", key, true);
-    window.removeEventListener("blur", props.onClose);
-    window.removeEventListener("resize", props.onClose);
-    document.removeEventListener("scroll", props.onClose, true);
-  });
-
   return (
-    <Portal mount={props.within || document.body}>
+    <Popover
+      open
+      onOpenChange={(open) => { if (!open) props.onClose(); }}
+      anchorRef={() => anchor}
+      getAnchorRect={() => point}
+      placement="bottom-start"
+      gutter={0}
+    >
       {/* A colour picked here is saved at once, so its change event must not
           reach an editor this menu is mounted in and count as an unsaved edit. */}
-      <div ref={el} class="tag-menu" role="dialog" aria-label={`#${props.name}`} onChange={(e) => e.stopPropagation()} style={{ left: `${pos().x}px`, top: `${pos().y}px`, width: `${WIDTH}px` }}>
+      <PopoverContent
+        ref={el}
+        mount={props.within ?? undefined}
+        class="tag-menu"
+        aria-label={`#${props.name}`}
+        onChange={(e: Event) => e.stopPropagation()}
+        onOpenAutoFocus={(e: Event) => { e.preventDefault(); el.querySelector<HTMLElement>(".open")?.focus({ preventScroll: true }); }}
+      >
         <button type="button" class="open" onClick={props.onOpen}>Open #{props.name}</button>
         <Show when={tag()} fallback={<div class="hint">{tag.loading ? "Loading" : store().offline ? "Colouring a tag needs the server." : "Save something with this tag to colour it."}</div>}>
           <ColorSwatches colors={TAG_COLORS} value={store().tagColors[props.name] || "gray"} label={`Colour of #${props.name}`} onChange={recolor} />
         </Show>
-      </div>
-    </Portal>
+      </PopoverContent>
+    </Popover>
   );
 }

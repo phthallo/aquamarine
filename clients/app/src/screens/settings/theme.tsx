@@ -1,7 +1,9 @@
 import { createEffect, createSignal, on, For, Show } from "solid-js";
 import { useStore } from "../../solid";
 import type { Store } from "../../store";
+import { X } from "lucide-solid";
 import { Button } from "~/ui/button";
+import { IconButton } from "~/ui/icon-button";
 import { attempt, note } from "../../notify";
 import { saveFile } from "../../platform";
 import { confirm } from "../confirm";
@@ -204,7 +206,7 @@ export function ThemeEditor(props: { store: Store }) {
                 onChange={(e) => setToken(t.key, e.currentTarget.value)}
               />
               <Show when={tokens()[t.key]} fallback={<span class="clear" />}>
-                <button type="button" class="clear" aria-label={`Reset ${t.label}`} title="Reset" onClick={() => setToken(t.key, "")}>×</button>
+                <IconButton size="sm" class="clear" label={`Reset ${t.label}`} title="Reset" onClick={() => setToken(t.key, "")}><X size={14} /></IconButton>
               </Show>
             </div>
           )}</For>

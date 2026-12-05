@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render } from "solid-js/web";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
@@ -41,6 +41,34 @@ describe("page tree", () => {
     const reloaded = mount();
     expect(reloaded.row("Work").getAttribute("aria-expanded")).toBe("true");
     expect(reloaded.row("Home").getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("deletes a folder with Undo, which brings it back with its notes inside", async () => {
+    const server = fakeServer({ pages: [...pages, { id: "n1", title: "Plan", kind: "note", parent_id: "f1", body: "", tags: [], updated_at: "2026-11-01T00:00:00Z" }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const root = document.createElement("div");
+    document.body.append(root);
+    render(() => <PageTree store={store} nav={nav} />, root);
+    const work = [...root.querySelectorAll<HTMLElement>(".tree-row.folder")].find((r) => r.textContent?.includes("Work"))!;
+    work.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
+    const item = () => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent === "Delete");
+    await vi.waitFor(() => expect(item()).toBeDefined());
+    item()!.focus();
+    item()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    item()?.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(document.getElementById("note")?.textContent).toContain("Deleted Work"));
+    await store.flush();
+    const onServer = (id: string) => server.state.pages.find((p: { id: string }) => p.id === id);
+    expect(onServer("f1").archived_at).not.toBeNull();
+    expect(onServer("n1").parent_id).toBeNull();
+
+    document.querySelector<HTMLButtonElement>("#note button")!.click();
+    await vi.waitFor(() => expect(store.pages.get("n1")?.parent_id).toBe("f1"));
+    await store.flush();
+    expect(onServer("f1").archived_at).toBeNull();
+    expect(onServer("n1").parent_id).toBe("f1");
+    store.stop();
   });
 
   it("stops a rename at the server's 200-character title limit", async () => {

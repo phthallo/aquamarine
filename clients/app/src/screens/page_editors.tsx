@@ -14,6 +14,8 @@ import type { NoteEdit } from "../attachments";
 import { NodeSelection, TextSelection } from "prosemirror-state";
 import { parseReference, referenceHref, referenceLabel, referenceMarkdown } from "../references";
 import { referencePicker, WIKILINK_CLAIM, type ReferenceSource } from "./reference_picker";
+import { IconButton } from "~/ui/icon-button";
+import { COARSE, useMedia } from "~/ui/responsive";
 import "prosemirror-view/style/prosemirror.css";
 
 type Open = (link: { wiki?: string; href?: string; text?: string }) => void;
@@ -46,6 +48,16 @@ const BUTTONS: { format: Format; label: string; icon: typeof Bold; key?: string 
     { format: "callout", label: "Callout", icon: Info }
   ]
 ];
+const BY_FORMAT = new Map(BUTTONS.flat().map((b) => [b.format, b]));
+// The toolbar docked above the on-screen keyboard: fewer items, in reach.
+const DOCKED = [["bold", "italic", "strike", "link"], ["task", "bullet", "h2"]].map((group) => group.map((f) => BY_FORMAT.get(f as Format)!));
+
+function scrollParent(el: HTMLElement): HTMLElement | null {
+  for (let at = el.parentElement; at; at = at.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(at).overflowY) && at.scrollHeight > at.clientHeight) return at;
+  }
+  return null;
+}
 
 // Edit mode: the page formatted as it reads, edited in place. The
 // frontmatter is not part of the editor; the property fields above edit it.
@@ -76,6 +88,11 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
   const [showKeys, setShowKeys] = createSignal(false);
   let menuEl: HTMLDivElement | undefined;
   let linkInput: HTMLInputElement | undefined;
+  // Touch screens get the toolbar docked above the keyboard while the
+  // editor or the toolbar has focus, clear of the system's text menu.
+  const coarse = useMedia(COARSE);
+  const [focused, setFocused] = createSignal(false);
+  const docked = () => coarse() && focused();
 
   const suggestions = noteSuggestions(() => props.suggest ?? null, {
     link(from, to, link) {
@@ -164,6 +181,11 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
 
   function place(v: RichView) {
     picker.update(typed(v));
+    if (coarse()) {
+      setTick((n) => n + 1);
+      if (docked()) requestAnimationFrame(() => clearCaret(v));
+      return;
+    }
     const sel = v.state.selection;
     const node = v.state.doc.nodeAt(sel.from);
     // A selected image has no text to format.
@@ -177,6 +199,24 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     const top = start.top > 52 ? start.top - 44 : end.bottom + 8;
     setMenu({ top, left });
     setTick((n) => n + 1);
+  }
+
+  // Scrolls the caret above the docked toolbar when it would sit under it.
+  function clearCaret(v: RichView) {
+    if (!menuEl || !v.hasFocus()) return;
+    let caret: { bottom: number };
+    try { caret = v.coordsAtPos(v.state.selection.head); } catch { return; }
+    const over = caret.bottom + 8 - menuEl.getBoundingClientRect().top;
+    if (over <= 0) return;
+    const parent = scrollParent(v.dom);
+    if (parent) parent.scrollTop += over;
+    else window.scrollBy(0, over);
+  }
+
+  // Starts a [[link]]: the note picker opens on the typed brackets.
+  function startWikilink(v: RichView) {
+    v.dispatch(v.state.tr.insertText("[[").scrollIntoView());
+    v.focus();
   }
 
   // The Link form offers notes matching what is typed, then the typed text
@@ -322,6 +362,14 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     });
     const reposition = (e: Event) => { suggestions.scrolled(e.target); if (view && menu()) place(view); };
     document.addEventListener("scroll", reposition, true);
+    const within = (n: EventTarget | null) => n instanceof globalThis.Node && (view!.dom.contains(n) || !!menuEl?.contains(n));
+    const focusIn = (e: FocusEvent) => setFocused(within(e.target));
+    const focusOut = (e: FocusEvent) => { if (within(e.target) && !within(e.relatedTarget)) setFocused(false); };
+    document.addEventListener("focusin", focusIn);
+    document.addEventListener("focusout", focusOut);
+    // The keyboard opens after the editor takes focus and lifts the toolbar.
+    const keyboard = () => { if (view && docked()) requestAnimationFrame(() => clearCaret(view!)); };
+    window.visualViewport?.addEventListener("resize", keyboard);
     // Holding Ctrl (⌘ on a Mac) on its own shows each button's shortcut;
     // any other key means a shortcut is being typed, so the hint stays away.
     let hold: ReturnType<typeof setTimeout> | undefined;
@@ -338,6 +386,9 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     onCleanup(() => {
       clearTimeout(hold);
       document.removeEventListener("scroll", reposition, true);
+      document.removeEventListener("focusin", focusIn);
+      document.removeEventListener("focusout", focusOut);
+      window.visualViewport?.removeEventListener("resize", keyboard);
       document.removeEventListener("keydown", down, true);
       document.removeEventListener("keyup", up, true);
       window.removeEventListener("blur", up);
@@ -360,21 +411,32 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
 
   onCleanup(() => view?.destroy());
 
-  return (
-    <>
-      <div class="rich-host" ref={host} />
-      {picker.view}
-      {suggestions.view}
-      <Show when={menu()}>
-        {(at) => (
+  const formatButton = (b: (typeof BUTTONS)[number][number], keys: boolean) => {
+    const shortcut = keys ? keyLabel(b.key ?? KEY_LABEL[b.format]) : undefined;
+    return (
+      <button
+        type="button"
+        aria-label={b.label}
+        title={shortcut ? `${b.label} (${shortcut})` : b.label}
+        aria-pressed={(tick(), view ? active(view.state, b.format) : false)}
+        onClick={() => { if (!view) return; if (b.format === "link") openLink(view); else runFormat(view, b.format); }}
+      >
+        <b.icon size={15} />
+        <Show when={shortcut}><kbd aria-hidden="true">{shortcut!.replace(/^(Ctrl|⌘)\+/, "")}</kbd></Show>
+      </button>
+    );
+  };
+
+  // `at` is where the bubble sits over the selection; null when docked.
+  const toolbar = (at: () => { top: number; left: number } | null) => (
           <Portal>
             <div
               class="format-menu"
-              classList={{ "show-keys": showKeys() }}
+              classList={{ "show-keys": !!at() && showKeys(), docked: !at() }}
               role="toolbar"
               aria-label="Formatting"
               ref={menuEl}
-              style={{ top: `${at().top}px`, left: `${at().left}px` }}
+              style={at() ? { top: `${at()!.top}px`, left: `${at()!.left}px` } : undefined}
               onMouseDown={(e) => { if (!(e.target as HTMLElement).closest("input")) e.preventDefault(); }}
             >
               <Show when={asking() == null} fallback={
@@ -416,37 +478,26 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
                   </form>
                 }
               >
-                <For each={BUTTONS}>{(group, i) => (
+                <For each={at() ? BUTTONS : DOCKED}>{(group, i) => (
                   <>
                     <Show when={i() > 0}><span class="sep" /></Show>
-                    <For each={group}>{(b) => {
-                      const shortcut = keyLabel(b.key ?? KEY_LABEL[b.format]);
-                      return (
-                        <button
-                          type="button"
-                          aria-label={b.label}
-                          title={shortcut ? `${b.label} (${shortcut})` : b.label}
-                          aria-pressed={(tick(), view ? active(view.state, b.format) : false)}
-                          onClick={() => { if (!view) return; if (b.format === "link") openLink(view); else runFormat(view, b.format); }}
-                        >
-                          <b.icon size={15} />
-                          <Show when={shortcut}><kbd aria-hidden="true">{shortcut!.replace(/^(Ctrl|⌘)\+/, "")}</kbd></Show>
-                        </button>
-                      );
-                    }}</For>
+                    <For each={group}>{(b) => formatButton(b, !!at())}</For>
                   </>
                 )}</For>
+                <Show when={!at()}>
+                  <button type="button" aria-label="Link to a note" title="Link to a note" onClick={() => { if (view) startWikilink(view); }}>[[</button>
+                </Show>
                 <Show when={props.suggest?.ask}>
                   <span class="sep" />
-                  <button type="button" aria-label="Ask about this" title="Ask about this" onClick={() => { if (view) openAsk(view); }}>
+                  <IconButton label="Ask about this" aria-disabled={(tick(), !view || view.state.selection.empty)} onClick={() => { if (view) openAsk(view); }}>
                     <MessageCircle size={15} />
-                  </button>
+                  </IconButton>
                 </Show>
               </Show>
               </Show>
             </div>
             <Show when={linking() != null && linkRows() > 0}>
-              <div class="ref-picker" role="listbox" aria-label="Link to" style={{ top: `${at().top + 40}px`, left: `${at().left}px` }} onMouseDown={(e) => e.preventDefault()}>
+              <div class="ref-picker" classList={{ docked: !at() }} role="listbox" aria-label="Link to" style={at() ? { top: `${at()!.top + 40}px`, left: `${at()!.left}px` } : undefined} onMouseDown={(e) => e.preventDefault()}>
                 <For each={linkNotes()}>{(n, i) => (
                   <div role="option" class="ref-option" aria-selected={i() === linkIndex()} onMouseEnter={() => setLinkIndex(i())} onClick={() => pickLink(i())}>
                     <span class="ref-title">{n.title}</span>
@@ -460,7 +511,15 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
               </div>
             </Show>
           </Portal>
-        )}
+  );
+
+  return (
+    <>
+      <div class="rich-host" classList={{ docked: docked() }} ref={host} />
+      {picker.view}
+      {suggestions.view}
+      <Show when={coarse()} fallback={<Show when={menu()}>{(at) => toolbar(at)}</Show>}>
+        <Show when={focused()}>{toolbar(() => null)}</Show>
       </Show>
     </>
   );

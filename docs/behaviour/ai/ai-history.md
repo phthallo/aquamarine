@@ -2,11 +2,11 @@
 
 ## Summary
 
-The "History" group at the bottom of Settings, "Assistant" lists the user's past AI conversations in the current workspace. Each row shows the first question and its date, with the number of messages when there is more than one. The list shows the last 50 conversations. Each can be shown or hidden and deleted, and an applied change can be undone from it. History is the user's own. It records what was asked and what was proposed ([AI bar](ai-bar.md), [proposed actions](proposed-actions.md)). The AI panel's "History" link opens this tab.
+The "History" group at the bottom of Settings, "AI" lists the user's past AI conversations in the current workspace. Each row shows the first question and its date, with the number of messages when there is more than one. The list shows the last 50 conversations. Each can be shown or hidden and deleted, and an applied change can be undone from it. History is the user's own. It records what was asked and what was proposed ([AI bar](ai-bar.md), [proposed actions](proposed-actions.md)). The AI panel's "History" link opens this tab.
 
 ## The simple case
 
-The user opens Settings, Assistant, sees yesterday's conversation under "History", clicks "Show" to read it, then "Hide". They open the "Conversation actions" menu, choose "Delete", confirm "Delete this conversation?" and it goes.
+The user opens Settings, AI, sees yesterday's conversation under "History", clicks "Show" to read it, then "Hide". They open the "Conversation actions" menu, choose "Delete", confirm "Delete this conversation?" and it goes.
 
 ## The interaction, event by event
 
@@ -47,7 +47,7 @@ Delete removes the conversation and its runs from the list. Changes it applied s
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
 | Show / Hide | Expands or collapses. | No effect. |
-| AI off | The group is on the Assistant tab with the rest of the AI settings; not confirmed whether the list still loads. | No effect. |
+| AI off | The group is on the AI tab with the rest of the AI settings; not confirmed whether the list still loads. | No effect. |
 | Narrow window, web | Same. | No effect. |
 
 ## Cancel and interrupt

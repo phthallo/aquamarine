@@ -1,12 +1,14 @@
-import { createSignal, createMemo, createEffect, onCleanup, For, Show, type JSX } from "solid-js";
+import { createSignal, createMemo, createEffect, onCleanup, For, Index, Show, type JSX } from "solid-js";
 import { render as mount, Dynamic } from "solid-js/web";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import { attempt } from "../notify";
 import { desktopKeys } from "../platform";
-import { LayoutGrid, Maximize2, Minimize2, Plus, X } from "lucide-solid";
+import { ChevronDown, LayoutGrid, Maximize2, Minimize2, Plus, X } from "lucide-solid";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { keyLabel } from "./palette";
+import { NARROW } from "~/ui/responsive";
 import { normalizeLayout, leaves, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
 import { WIDGETS, widgetByKind as builtinByKind, WidgetIcon, widgetTitle as builtinTitle, pickRecord, type View, type WidgetDef } from "./widgets";
 import { draggable, dropTarget, bridgeTaskDrag, type Payload } from "../dnd";
@@ -45,14 +47,24 @@ export function zoneAt(rect: DOMRect, x: number, y: number): Side {
   return edges.reduce((a, b) => (b[1] < a[1] ? b : a))[0];
 }
 
-// Below this width the panes are shown one at a time instead of tiled.
-export const NARROW = "(max-width: 767.98px)";
+// Below NARROW the panes are shown one at a time instead of tiled.
+export { NARROW };
 
 export interface Workspace {
   el: HTMLElement;
   main: HTMLElement;
-  // The pane switcher the shell puts in its top bar on narrow screens.
+  // The shown pane's title, and a menu of every pane when there are more,
+  // that the shell puts in its top bar on narrow screens.
   switcher: HTMLElement;
+  // The main view's tabs by name, for screens where the tab strip is hidden.
+  tabs(): { label: string; active: boolean }[];
+  activateTab(i: number): void;
+  closeTab(i: number): void;
+  newTab(): void;
+  // The widgets the tab strip's picker offers, and adding one as a pane on
+  // the right, shown at once on a narrow screen.
+  widgetKinds(): { kind: string; name: string }[];
+  addWidget(kind: string): Promise<void>;
   readonly layout: Layout;
   readonly activeTab: Tab;
   view(): View;
@@ -375,7 +387,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
               >
                 <span class="label">{(tick(), s(), tabName(tab))}</span>
               </button>
-              <button type="button" class="close" aria-label={`Close ${(tick(), s(), tabName(tab))}`} onClick={() => closeTab(i())}><X size={14} /></button>
+              <IconButton size="sm" class="close" label={`Close ${(tick(), s(), tabName(tab))}`} onClick={() => closeTab(i())}><X size={14} /></IconButton>
             </div>
             </ExtensionMenu>
           )}</For>
@@ -402,19 +414,28 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     );
   }
 
-  // Every pane's widgets as one row of tabs, for narrow screens where the
-  // leaves are shown one at a time and their own headers are hidden. The
-  // main view is one entry, named after its active tab.
+  // The shown pane's title for narrow screens, where the leaves are shown
+  // one at a time and their own headers are hidden. With more than one
+  // pane it opens a menu of every pane's widgets; the main view is one
+  // entry, named after its active tab.
   function Switcher() {
     const s = useStore(store);
-    const pick = (i: number, leaf: LeafNode | null, w: number) => {
-      setPane(i);
-      if (leaf) selectWidget(leaf, w);
-    };
     const shownLeaf = () => {
       const node = panes()[shownPane()];
       return node?.type === "leaf" ? node : null;
     };
+    const entries = () => {
+      tick(); s();
+      return panes().flatMap((node, i) => node.type === "leaf"
+        ? node.widgets.map((w, wi) => ({ key: `${i}:${wi}`, label: widgetTitle(store, w), pick: () => { setPane(i); selectWidget(node, wi); } }))
+        : [{ key: `${i}:0`, label: tabName(layout.tabs[layout.active]), pick: () => setPane(i) }]);
+    };
+    const current = () => {
+      tick();
+      const leaf = shownLeaf();
+      return `${shownPane()}:${leaf ? leaf.active : 0}`;
+    };
+    const title = () => entries().find((e) => e.key === current())?.label || "";
     const remove = (leaf: LeafNode) => {
       const last = leaf.widgets.length === 1;
       removeWidget(layout, leaf, leaf.active);
@@ -422,25 +443,22 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       changed({ structure: true });
     };
     return (
-      <Show when={narrow() && panes().length > 1}>
-        <div class="pane-switch" role="tablist" aria-label="Panes">
-          <For each={panes()}>{(node, i) => (
-            <Show when={node.type === "leaf" && node} fallback={
-              <button type="button" role="tab" aria-selected={i() === shownPane() ? "true" : "false"} onClick={() => pick(i(), null, 0)}>
-                {(tick(), s(), tabName(layout.tabs[layout.active]))}
-              </button>
-            }>{(leaf) => (
-              <For each={(structure(), [...leaf().widgets])}>{(w, wi) => (
-                <button type="button" role="tab" aria-selected={(tick(), i() === shownPane() && leaf().active === wi()) ? "true" : "false"} onClick={() => pick(i(), leaf(), wi())}>
-                  {(tick(), s(), widgetTitle(store, w))}
-                </button>
-              )}</For>
-            )}</Show>
-          )}</For>
-        </div>
-        <Show when={shownLeaf()}>{(leaf) => (
-          <IconButton label={`Remove ${(tick(), s(), widgetTitle(store, leaf().widgets[leaf().active]))}`} title="Remove" onClick={() => remove(leaf())}><X size={18} /></IconButton>
-        )}</Show>
+      <Show when={narrow()}>
+        <Show when={panes().length > 1} fallback={<h1 class="pane-title"><span>{title()}</span></h1>}>
+          <DropdownMenu>
+            <DropdownMenuTrigger class="pane-title pane-pick" aria-label={`Panes: ${title()}`}>
+              <span>{title()}</span><ChevronDown size={16} aria-hidden="true" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent class="pane-menu">
+              <DropdownMenuRadioGroup value={current()} onChange={(key) => entries().find((e) => e.key === key)?.pick()}>
+                <Index each={entries()}>{(e) => <DropdownMenuRadioItem value={e().key}>{e().label}</DropdownMenuRadioItem>}</Index>
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <Show when={shownLeaf()}>{(leaf) => (
+            <IconButton label={`Remove ${(tick(), s(), widgetTitle(store, leaf().widgets[leaf().active]))}`} title="Remove" onClick={() => remove(leaf())}><X size={18} /></IconButton>
+          )}</Show>
+        </Show>
       </Show>
     );
   }
@@ -542,7 +560,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
                   >
                     <span class="title">{(tick(), s(), widgetTitle(store, w))}</span>
                   </button>
-                  <button type="button" class="close" aria-label={`Remove ${(tick(), s(), widgetTitle(store, w))}`} title="Remove" onClick={remove}><X size={14} /></button>
+                  <IconButton size="sm" class="close" label={`Remove ${(tick(), s(), widgetTitle(store, w))}`} title="Remove" onClick={remove}><X size={14} /></IconButton>
                 </div>
                 </ExtensionMenu>
               );
@@ -651,6 +669,16 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     el,
     main,
     switcher,
+    tabs: () => (tick(), layout.tabs.map((tab, i) => ({ label: tabName(tab), active: i === layout.active }))),
+    activateTab: activate,
+    closeTab,
+    newTab: () => tools.openTab(store.pref("start_page") || "today"),
+    widgetKinds: () => [...WIDGETS, ...extensionDefs()].map((def) => ({ kind: def.kind, name: def.name })),
+    async addWidget(kind) {
+      const before = leaves(layout).length;
+      await place({ type: "kind", kind }, { node: layout.root, side: "right" });
+      if (leaves(layout).length > before) setPane(leaves(layout).length - 1);
+    },
     get layout() { return layout; },
     get activeTab() { return layout.tabs[layout.active]; },
     view,

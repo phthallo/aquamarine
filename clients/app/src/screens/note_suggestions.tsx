@@ -432,6 +432,7 @@ type Placed =
 interface Auto { key: string; kind: PolicyKind | null; block: number; made: Made | null; link: { markdown: string; text: string } | null; linked?: { record: AiCandidate; refs: string[] }; text: string; undone?: boolean; lead?: number; pass?: number }
 type Undoable = Pick<Auto, "link" | "linked">;
 const shareKey = (a: Auto) => (a.lead != null ? `lead|${a.lead}` : a.pass != null ? `pass|${a.pass}` : null);
+const MADE_PLACE: Record<Made["type"], string> = { task: "Lists", event: "Calendar", note: "Notes", person: "People" };
 
 // "Added 3 tasks", "Added 2 tasks and 1 event".
 function addedText(entries: Auto[]) {
@@ -1063,15 +1064,17 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const rows = b.rows.filter((r) => !skipped().has(r));
     if (!src || !rows.length) return;
     close();
+    let failed = 0;
     for (const row of rows) {
       const made = await src.make(row.kind, cardFields(row), whoNear(row.item.from).map((w) => w.ref)).catch(() => null);
-      if (!made) continue;
+      if (!made) { failed++; continue; }
       applied.add(row.item.key);
       src.count(row.kind, "accepted", { key: aiQuote(row.item), text: row.item.text });
       const written = src.current(made);
       if (written) src.accepted.save([...src.accepted.load(), { quote: row.item.text, made, written }]);
     }
     edit.refresh();
+    if (failed) notify(`Added ${rows.length - failed} of ${rows.length}. ${failed} couldn't be added.`, "error");
   }
 
   // A task's fields, due on the day the lines above name when its own
@@ -1299,8 +1302,19 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     }
     // With the words back, the paragraph reads as before Auto.
     for (const a of undone) if (a.kind && blocks[a.block]) declined.add(blocks[a.block].text);
-    await Promise.all(undone.map((a) => (a.made ? s.remove(a.made).catch(() => {}) : undefined)));
+    await removeAll(s, undone.flatMap((a) => (a.made ? [a.made] : [])));
     edit.refresh();
+  }
+
+  // Removes records an undo made; the ones still there get a note with Retry.
+  async function removeAll(s: SuggestSource, made: Made[]) {
+    const left = (await Promise.all(made.map((m) => s.remove(m).then(() => null, () => m)))).filter((m): m is Made => m != null);
+    if (!left.length) return;
+    const first = left[0];
+    // Only tasks and events have a title to read here.
+    const title = s.current(first)?.title;
+    const what = left.length > 1 ? `${title || "One"} and ${left.length - 1} more are` : `${title || "It"} is`;
+    notify(`Couldn't undo: ${what} still in ${MADE_PLACE[first.type]}.`, "error", { label: "Retry", run: () => { void removeAll(s, left); } });
   }
 
   const hooks: SuggestHooks = {

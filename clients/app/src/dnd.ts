@@ -42,6 +42,9 @@ interface Drag {
 
 export const TASK_TYPE = "application/x-aquamarine-task";
 const THRESHOLD = 5;
+// A touch drag starts only after a press this long without movement, so a
+// swipe over tabs and sidebar rows still scrolls them.
+const HOLD_MS = 400;
 
 const targets = new WeakMap<Element, DropHandlers>();
 let drag: Drag | null = null;
@@ -58,13 +61,16 @@ function refOf(p: Payload) {
 }
 
 // Attributes for an element that starts a drag of `payload` (a record or
-// a function returning one) when the pointer moves while pressed on it.
-export function draggable(payload: Payload | (() => Payload), label: string | (() => string)) {
+// a function returning one) when the pointer moves while pressed on it. A
+// touch waits for `HOLD_MS` first, unless the element is a drag handle
+// (`handle`, or `touch-action: none`), where a swipe has nothing else to do.
+export function draggable(payload: Payload | (() => Payload), label: string | (() => string), handle = false) {
   return {
     get "data-ref"() { return refOf(typeof payload === "function" ? payload() : payload); },
     // Links and images start a native drag on their own, which ends the
     // pointer events this drag runs on.
     ondragstart: (e: DragEvent) => e.preventDefault(),
+    ontouchstart: blockTouchScroll,
     onpointerdown: (e: PointerEvent) => {
       if (e.button !== 0 || (e.target as Element).closest(".close, input, textarea")) return;
       const el = e.currentTarget as Element;
@@ -72,23 +78,65 @@ export function draggable(payload: Payload | (() => Payload), label: string | ((
       const text = typeof label === "function" ? label() : label;
       const start = { x: e.clientX, y: e.clientY };
       const win = el.ownerDocument.defaultView!;
+      const touch = e.pointerType === "touch";
+      let held = handle || !touch || win.getComputedStyle(el).touchAction === "none";
+      const timer = held ? undefined : setTimeout(() => {
+        held = true;
+        holdScroll(true);
+      }, HOLD_MS);
       const arm = (ev: PointerEvent) => {
         if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < THRESHOLD) return;
+        const drags = held;
         cancel();
+        if (!drags) return;
         begin(data, text, el);
         track(ev);
       };
       const cancel = () => {
+        clearTimeout(timer);
+        if (!drag) holdScroll(false);
         win.removeEventListener("pointermove", arm);
         win.removeEventListener("pointerup", cancel);
         win.removeEventListener("pointercancel", cancel);
+        win.removeEventListener("contextmenu", menu);
+      };
+      // A long press that opens the row's menu is not a drag. Android opens
+      // it after the hold has fired; by then the press is a drag.
+      const menu = (ev: Event) => {
+        if (touch && held) ev.preventDefault();
+        else cancel();
       };
       win.addEventListener("pointermove", arm);
       win.addEventListener("pointerup", cancel);
       win.addEventListener("pointercancel", cancel);
+      win.addEventListener("contextmenu", menu);
     }
   };
 }
+
+// While a touch drag is held or running, moving the finger must not scroll
+// the page, which would cancel the pointer and end the drag. The listener
+// goes on at touchstart, as iOS decides then whether the touch's moves can
+// be cancelled, and comes off when the last finger lifts, so other touches
+// scroll without waiting for the main thread.
+let scrollHeld = false;
+function holdScroll(on: boolean) {
+  scrollHeld = on;
+}
+const stopScroll = (e: TouchEvent) => { if (scrollHeld) e.preventDefault(); };
+function blockTouchScroll(e: TouchEvent) {
+  const doc = (e.target as Node).ownerDocument ?? document;
+  const release = (ev: TouchEvent) => {
+    if (ev.touches.length) return;
+    doc.removeEventListener("touchmove", stopScroll);
+    doc.removeEventListener("touchend", release);
+    doc.removeEventListener("touchcancel", release);
+  };
+  doc.addEventListener("touchmove", stopScroll, { passive: false });
+  doc.addEventListener("touchend", release);
+  doc.addEventListener("touchcancel", release);
+}
+const stopMenu = (e: Event) => { e.preventDefault(); e.stopPropagation(); };
 
 // Registers a drop target: `accepts(payload, e)` says whether the drag may
 // land here, `over(payload, e)` draws the preview while it hovers, `leave()`
@@ -113,6 +161,8 @@ export function begin(payload: Payload, label = "", source: Element | null = nul
   win.addEventListener("pointerup", finish);
   win.addEventListener("pointercancel", end);
   win.addEventListener("keydown", escape);
+  win.addEventListener("contextmenu", stopMenu, true);
+  holdScroll(true);
 }
 
 function escape(e: KeyboardEvent) {
@@ -162,6 +212,8 @@ export function end() {
   win.removeEventListener("pointerup", finish);
   win.removeEventListener("pointercancel", end);
   win.removeEventListener("keydown", escape);
+  win.removeEventListener("contextmenu", stopMenu, true);
+  holdScroll(false);
   target?.handlers.leave();
   ghost.remove();
   source?.classList.remove("drag-source");

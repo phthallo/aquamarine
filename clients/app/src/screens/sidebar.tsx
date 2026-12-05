@@ -1,6 +1,6 @@
 import { createSignal, For, Show, onCleanup, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { ArrowDown, ArrowUp, Eye, EyeOff, PanelTop, Puzzle, type LucideProps } from "lucide-solid";
+import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, PanelTop, Puzzle, type LucideProps } from "lucide-solid";
 import type { Component } from "solid-js";
 import type { Store } from "../store";
 import { useStore } from "../solid";
@@ -11,6 +11,8 @@ import { moveTask, routeDestination } from "../task_drop";
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger
 } from "~/ui/context-menu";
+import { Switch, SwitchControl, SwitchLabel, SwitchThumb } from "~/ui/switch";
+import { IconButton } from "~/ui/icon-button";
 
 type Icon = Component<LucideProps>;
 
@@ -53,13 +55,16 @@ function Glyph(props: { of: string | Icon }) {
   );
 }
 
-// The sidebar's links, in the order the person set, without the ones they hid.
+// The sidebar's links, in the order the person set, without the ones they
+// hid. While `editing`, every item shows with a drag handle and a switch
+// that shows or hides it.
 export function SidebarNav(props: {
   store: Store;
   items: NavItem[];
   route: string;
   go(path: string): void;
   openTab(path: string): void;
+  editing?: boolean;
 }) {
   const store = useStore(props.store);
   const order = () => list(saved(store()).order);
@@ -80,9 +85,11 @@ export function SidebarNav(props: {
   const hiddenItems = () => sorted().filter(isHidden);
   // Extension tabs sit in their own section and only reorder among themselves.
   const fromExtension = (item: NavItem) => !!item.extensionId;
-  const visibleBeside = (item: NavItem) => visible().filter((other) => fromExtension(other) === fromExtension(item));
-  const builtinVisible = () => visible().filter((item) => !fromExtension(item));
-  const extensionVisible = () => visible().filter(fromExtension);
+  // The rows on screen: hidden ones too while editing.
+  const listed = () => (props.editing ? sorted() : visible());
+  const beside = (item: NavItem) => listed().filter((other) => fromExtension(other) === fromExtension(item));
+  const builtinRows = () => listed().filter((item) => !fromExtension(item));
+  const extensionRows = () => listed().filter(fromExtension);
 
   function setVisible(item: NavItem, on: boolean) {
     const key = item.optional ? "shown" : "hidden";
@@ -99,7 +106,7 @@ export function SidebarNav(props: {
     save(props.store, { order: routes });
   }
   function shift(item: NavItem, by: -1 | 1) {
-    const list = visibleBeside(item).map((i) => i.route);
+    const list = beside(item).map((i) => i.route);
     const i = list.indexOf(item.route);
     const j = i + by;
     if (i < 0 || j < 0 || j >= list.length) return;
@@ -135,7 +142,7 @@ export function SidebarNav(props: {
           return;
         }
         if (!isItem(payload) || !sameSection(payload, item)) return;
-        const list = visibleBeside(item).map((i) => i.route);
+        const list = beside(item).map((i) => i.route);
         const at = list.indexOf(item.route);
         move(payload.route, below(e) ? (list[at + 1] ?? null) : item.route);
       }
@@ -144,7 +151,7 @@ export function SidebarNav(props: {
   }
 
   const row = (item: NavItem) => {
-    const section = () => visibleBeside(item);
+    const section = () => beside(item);
     return (
       <ContextMenu>
         <ContextMenuTrigger
@@ -183,12 +190,40 @@ export function SidebarNav(props: {
     );
   };
 
+  const editRow = (item: NavItem) => {
+    const on = () => !isHidden(item);
+    return (
+      <div class="nav-edit" ref={(el) => target(el, item)}>
+        <IconButton
+          class="nav-handle"
+          label={`Move ${item.label}`}
+          title="Drag, or use the up and down arrow keys"
+          {...draggable({ type: "route", route: item.route }, item.label)}
+          onKeyDown={(e) => {
+            const by = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
+            if (!by) return;
+            e.preventDefault();
+            const handle = e.currentTarget;
+            shift(item, by);
+            // The list re-sorts by moving this row, which drops its focus.
+            setTimeout(() => handle.focus());
+          }}
+        ><GripVertical size={16} /></IconButton>
+        <Glyph of={item.icon} />
+        <Switch class="nav-show" checked={on()} disabled={on() && visible().length === 1} onChange={(next) => setVisible(item, next)}>
+          <SwitchLabel>{item.label}</SwitchLabel>
+          <SwitchControl size="sm"><SwitchThumb /></SwitchControl>
+        </Switch>
+      </div>
+    );
+  };
+  const rows = (item: NavItem) => <Show when={props.editing} fallback={row(item)}>{editRow(item)}</Show>;
   return (
     <>
-      <nav><For each={builtinVisible()}>{row}</For></nav>
-      <Show when={extensionVisible().length}>
+      <nav classList={{ editing: props.editing }}><For each={builtinRows()}>{rows}</For></nav>
+      <Show when={extensionRows().length}>
         <div class="tree-head" id="side-extensions">Extensions</div>
-        <nav aria-labelledby="side-extensions"><For each={extensionVisible()}>{row}</For></nav>
+        <nav classList={{ editing: props.editing }} aria-labelledby="side-extensions"><For each={extensionRows()}>{rows}</For></nav>
       </Show>
     </>
   );

@@ -21,7 +21,7 @@ async function open(preferences: Record<string, unknown>, tab?: string, options:
   const el = settingsScreen(store, tab).el;
   document.body.append(el);
   const show = (name: string) => [...el.querySelectorAll<HTMLElement>("[role=tab]")].find((t) => t.textContent === name)!.click();
-  const button = (text: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
+  const button = (text: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text || b.getAttribute("aria-label") === text)!;
   const rowOf = (label: string) => [...el.querySelectorAll<HTMLElement>(".row")].find((r) => r.querySelector("label")?.textContent === label)!;
   return { server, store, el, show, button, rowOf };
 }
@@ -62,15 +62,15 @@ describe("settings", () => {
     selected().focus();
     press("ArrowDown");
     await tick();
-    expect(selected().textContent).toBe("Assistant");
+    expect(selected().textContent).toBe("AI");
     expect(document.activeElement).toBe(selected());
-    expect(el.querySelector(`[role=tabpanel][aria-labelledby="${selected().id}"] .settings-title`)!.textContent).toBe("Assistant");
+    expect(el.querySelector(`[role=tabpanel][aria-labelledby="${selected().id}"] .settings-title`)!.textContent).toBe("AI");
     press("ArrowLeft");
     await tick();
     expect(selected().textContent).toBe("Workday");
     press("ArrowRight");
     await tick();
-    expect(selected().textContent).toBe("Assistant");
+    expect(selected().textContent).toBe("AI");
     press("ArrowUp");
     await tick();
     expect(selected().textContent).toBe("Workday");
@@ -102,7 +102,7 @@ describe("settings", () => {
     expect(member.el.querySelector("#pref-double_click_ms")!.closest("fieldset")).toBeNull();
     member.show("Workday");
     expect(member.el.querySelector<HTMLInputElement>("#pref-focus_minutes")!.closest("fieldset")!.disabled).toBe(true);
-    member.show("Assistant");
+    member.show("AI");
     await tick();
     expect(member.el.querySelector<HTMLInputElement>("#pref-journal_sweep")!.closest("fieldset")!.disabled).toBe(true);
     member.el.remove();
@@ -158,7 +158,7 @@ describe("settings", () => {
     expect((store.preferences.theme_tokens as { light: Record<string, string> }).light).toEqual({ ...paper.tokens, bg: "#000000" });
     expect(button("Paper").getAttribute("aria-pressed")).toBe("false");
 
-    button("×").click();
+    button("Reset Background").click();
     expect((store.preferences.theme_tokens as { light: Record<string, string> }).light.bg).toBeUndefined();
   });
 

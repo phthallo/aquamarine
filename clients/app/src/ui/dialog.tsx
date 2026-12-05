@@ -1,11 +1,15 @@
 import type { Component, JSX, ValidComponent } from "solid-js"
-import { Show, splitProps } from "solid-js"
+import { createSignal, onCleanup, Show, splitProps } from "solid-js"
 import { render } from "solid-js/web"
 
 import * as DialogPrimitive from "@kobalte/core/dialog"
 import type { PolymorphicProps } from "@kobalte/core/polymorphic"
+import { X } from "lucide-solid"
 
 import { cn } from "~/lib/utils"
+import { Button } from "~/ui/button"
+import { IconButton } from "~/ui/icon-button"
+import { NARROW, useMedia } from "~/ui/responsive"
 
 const Dialog = DialogPrimitive.Root
 
@@ -30,7 +34,7 @@ const DialogOverlay = <T extends ValidComponent = "div">(
   return (
     <DialogPrimitive.Overlay
       class={cn(
-        "fixed inset-0 z-(--z-modal) bg-background/80 duration-150 ease-out data-[expanded]:animate-in data-[closed]:animate-out data-[closed]:fade-out-0 data-[expanded]:fade-in-0",
+        "fixed inset-0 z-(--z-modal) bg-(--scrim) duration-150 ease-out data-[expanded]:animate-in data-[closed]:animate-out data-[closed]:fade-out-0 data-[expanded]:fade-in-0",
         props.class
       )}
       {...rest}
@@ -46,6 +50,13 @@ type DialogContentProps<T extends ValidComponent = "div"> =
     // "launcher": the palette, search and AI bar. A field across the top, no
     // close button (Escape and the backdrop close it), pinned near the top.
     variant?: "default" | "launcher"
+    // Below NARROW, fill the screen with a header holding Cancel and
+    // `sheetAction`. Defaults to on, except for the launcher and for dialogs
+    // without a close button: a confirm's own buttons are its only way out.
+    sheet?: boolean
+    // The label of the dialog's main action in the sheet header, which
+    // submits the dialog's form. Without it the header holds only Close.
+    sheetAction?: string
   }
 
 const LAUNCHER =
@@ -54,8 +65,33 @@ const LAUNCHER =
 const DialogContent = <T extends ValidComponent = "div">(
   props: PolymorphicProps<T, DialogContentProps<T>>
 ) => {
-  const [local, rest] = splitProps(props as DialogContentProps, ["class", "children", "closeButton", "variant", "onOpenAutoFocus", "onCloseAutoFocus"])
+  const [local, rest] = splitProps(props as DialogContentProps, ["class", "children", "closeButton", "variant", "sheet", "sheetAction", "onOpenAutoFocus", "onCloseAutoFocus"])
   const launcher = () => props.variant === "launcher"
+  const narrow = useMedia(NARROW)
+  const sheet = () => narrow() && (local.sheet ?? (!launcher() && local.closeButton !== false))
+  // Through the form's own submit button, so it does nothing while that is disabled.
+  const submit = (e: MouseEvent) => {
+    const form = (e.currentTarget as HTMLElement).closest("[role=dialog]")?.querySelector("form")
+    const button = form?.querySelector<HTMLButtonElement>("button[type=submit]")
+    if (button) button.click()
+    else form?.requestSubmit()
+  }
+  // The header action is disabled whenever the form's own submit button is.
+  const [blocked, setBlocked] = createSignal(false)
+  const watchSubmit = (el: HTMLElement) => {
+    let observer: MutationObserver | undefined
+    let disposed = false
+    // The button is attached to the dialog only after the ref runs.
+    queueMicrotask(() => {
+      const dialog = el.closest("[role=dialog]")
+      if (disposed || !dialog) return
+      const read = () => setBlocked(!!dialog.querySelector<HTMLButtonElement>("form button[type=submit]")?.disabled)
+      read()
+      observer = new MutationObserver(read)
+      observer.observe(dialog, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled"] })
+    })
+    onCleanup(() => { disposed = true; observer?.disconnect() })
+  }
   // Kobalte hands focus back to a DialogTrigger on close. A dialog opened
   // without one (an editor, capture) sends it back to what had it on open,
   // unless whatever closed the dialog moved it somewhere else.
@@ -77,31 +113,31 @@ const DialogContent = <T extends ValidComponent = "div">(
       <DialogPrimitive.Content
         class={cn(
           // Centering uses the translate property, so the enter and exit keyframes only fade and scale.
-          "fixed left-1/2 top-1/2 z-(--z-modal) grid max-h-screen w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto border bg-background p-6 shadow-lg duration-200 ease-out data-[expanded]:animate-in data-[closed]:animate-out data-[closed]:duration-150 data-[closed]:fade-out-0 data-[expanded]:fade-in-0 data-[closed]:zoom-out-[0.98] data-[expanded]:zoom-in-[0.96] sm:rounded-lg",
+          "fixed left-1/2 top-1/2 z-(--z-modal) grid max-h-dvh w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto border bg-background p-6 shadow-lg duration-200 ease-out data-[expanded]:animate-in data-[closed]:animate-out data-[closed]:duration-150 data-[closed]:fade-out-0 data-[expanded]:fade-in-0 data-[closed]:zoom-out-[0.98] data-[expanded]:zoom-in-[0.96] sm:rounded-lg",
           launcher() && LAUNCHER,
           props.class
         )}
+        data-fullscreen={sheet() ? "" : undefined}
         onOpenAutoFocus={opened}
         onCloseAutoFocus={closed}
         {...rest}
       >
         {props.children}
-        <Show when={props.closeButton ?? !launcher()}>
-        <DialogPrimitive.CloseButton class="absolute right-4 top-4 inline-flex size-6 cursor-pointer appearance-none items-center justify-center rounded-sm border-0 bg-transparent p-0 text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground disabled:pointer-events-none">
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            class="size-4"
-          >
-            <path d="M18 6l-12 12" />
-            <path d="M6 6l12 12" />
-          </svg>
-          <span class="sr-only">Close</span>
+        {/* After the children so the first field still takes focus on open;
+            CSS draws it first. */}
+        <Show when={sheet()}>
+          <div class="sheet-head">
+            <DialogPrimitive.CloseButton as={Button} variant="ghost">
+              {local.sheetAction ? "Cancel" : "Close"}
+            </DialogPrimitive.CloseButton>
+            <Show when={local.sheetAction}>
+              <Button class="sheet-action" onClick={submit} disabled={blocked()} ref={watchSubmit}>{local.sheetAction}</Button>
+            </Show>
+          </div>
+        </Show>
+        <Show when={!sheet() && (props.closeButton ?? !launcher())}>
+        <DialogPrimitive.CloseButton as={IconButton} label="Close" aria-label="Close" size="sm" class="absolute right-4 top-4 size-6 rounded-sm pointer-coarse:right-2 pointer-coarse:top-2">
+          <X size={16} />
         </DialogPrimitive.CloseButton>
         </Show>
       </DialogPrimitive.Content>

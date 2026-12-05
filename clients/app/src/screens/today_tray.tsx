@@ -16,6 +16,7 @@ import { IconButton } from "../ui/icon-button";
 import { journalEntries, journalEntry, entryAnchor, withJournalEntry } from "../journal";
 import { describeParsed, taskAtCaret } from "../quick_parse";
 import { notesSealed } from "../suggest_setting";
+import { clock } from "../onboarding_plan";
 
 const noon = (date: string) => new Date(`${date}T12:00:00`);
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -125,7 +126,7 @@ export function DayTray(props: {
       <div class="tray-log" ref={log} aria-live="polite">
         {/* Index keeps an opened entry open while the note changes around it. */}
         <Index each={entries()} fallback={<p class="tray-empty">{isToday() ? "Nothing written yet today." : props.offset < 0 ? "Nothing was written this day." : "Nothing written yet."}</p>}>{(e) => (
-          <Entry store={props.store} anchor={e().anchor} text={e().text} message={e().message}>
+          <Entry store={props.store} nav={props.nav} anchor={e().anchor} text={e().text} message={e().message}>
             <Show when={e().message && e().message === last() && reply()}>{(run) => replyFor(run)}</Show>
           </Entry>
         )}</Index>
@@ -196,12 +197,14 @@ function Found(props: { store: Store }) {
 
 // One journal entry, on one line until opened. A message sent this session
 // also shows what became of it, with Undo.
-function Entry(props: { store: Store; anchor: string; text: string; message?: CaptureMessage; children?: JSX.Element }) {
+function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; text: string; message?: CaptureMessage; children?: JSX.Element }) {
+  const store = useStore(props.store);
   const [open, setOpen] = createSignal(false);
+  const [tip, setTip] = createSignal(false);
   const m = () => props.message;
   return (
     <div class="tray-entry" classList={{ open: open() }}>
-      <time>{props.anchor.slice(0, 5)}</time>
+      <time>{clock(props.anchor, store().timeFormat)}</time>
       <button type="button" class="tray-said" aria-expanded={open()} onClick={() => setOpen(!open())}>{props.text}</button>
       <span class="tray-meta">
         <Show when={m()?.tasks}>{(n) => <span>{n() === 1 ? "Task added" : `${n()} tasks added`}</span>}</Show>
@@ -214,14 +217,14 @@ function Entry(props: { store: Store; anchor: string; text: string; message?: Ca
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.keep(m()!.id)}>Keep it there</Button>
         </Show>
         <Show when={m()?.written}>
-          {/* The tip shows on hover and on focus-within, so Tab and a tap reach Undo too. */}
-          <span class="tray-saved">
-            <button type="button" class="tray-check" aria-label="In today's note">
+          {/* The tip shows on hover, focus and click; iOS doesn't focus a tapped button. */}
+          <span class="tray-saved" classList={{ open: tip() }}>
+            <button type="button" class="tray-check" aria-label="In today's note" aria-expanded={tip()} onClick={() => setTip(!tip())}>
               <Check size={16} aria-hidden="true" />
             </button>
             <span class="tray-tip">
               In today's note
-              <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.unjournal(m()!.id)}>Undo</Button>
+              <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.unjournal(m()!.id, (id) => props.nav.page(id))}>Undo</Button>
             </span>
           </span>
         </Show>

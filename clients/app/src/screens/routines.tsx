@@ -6,16 +6,22 @@ import type { Routine, RoutineAttrs, RoutineStep, RoutineStepAttrs } from "../ty
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { Progress } from "~/ui/progress";
-import { ChevronDown, ChevronUp, FileText, Plus, X } from "lucide-solid";
+import { Check, ChevronDown, ChevronUp, FileText, Minus, Plus, Repeat, X } from "lucide-solid";
+import { EmptyState } from "~/ui/empty-state";
 import { IconButton } from "~/ui/icon-button";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { Field, NEW_PAGE, PageLinkField, linkedPage } from "./shared_fields";
 import { ColorSwatches } from "~/ui/color-swatches";
-import { attempt } from "../notify";
+import { attempt, deleteNote } from "../notify";
 import { draggable } from "../dnd";
 import { fmtClock, fmtDoneAround, fmtSecondsShort, fmtTime } from "../format";
 import { confirm, unsavedGuard } from "./confirm";
 import { PROJECT_COLORS } from "./projects";
+
+// A routine's own emoji, or the Repeat icon at the surrounding text size.
+export function RoutineIcon(props: { icon?: string | null }) {
+  return <>{props.icon || <Repeat size="1em" aria-hidden="true" />}</>;
+}
 
 // The server's Routine::DAYS.
 const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
@@ -54,7 +60,9 @@ export function Routines(props: { store: Store; nav: Pick<Nav, "routine"> }) {
         <h1>Routines</h1>
         <OverflowMenu actions={[{ label: "New routine", icon: Plus, primary: true, run: () => routineEditor(props.store) }]} />
       </header>
-      <For each={store().routineList} fallback={<div class="empty">No routines yet</div>}>{(r) => (
+      <For each={store().routineList} fallback={
+        <EmptyState title="No routines yet" action={<Button size="sm" onClick={() => routineEditor(props.store)}>New routine</Button>} />
+      }>{(r) => (
         <div
           class={`routine-row c-${r.color || "blue"}`}
           role="button"
@@ -67,7 +75,7 @@ export function Routines(props: { store: Store; nav: Pick<Nav, "routine"> }) {
             routineEditor(props.store, r.id);
           }}
         >
-          <span class="icon">{r.icon || "◷"}</span>
+          <span class="icon"><RoutineIcon icon={r.icon} /></span>
           <div class="body">
             <div class="name">{r.name}</div>
             <div class="meta">{meta(r)}</div>
@@ -80,7 +88,7 @@ export function Routines(props: { store: Store; nav: Pick<Nav, "routine"> }) {
           <h2>Archived <span class="count">{store().archivedRoutines.length}</span></h2>
           <For each={store().archivedRoutines}>{(r) => (
             <div class="routine-row archived">
-              <span class="icon">{r.icon || "◷"}</span>
+              <span class="icon"><RoutineIcon icon={r.icon} /></span>
               <div class="body"><div class="name">{r.name}</div></div>
               <Button size="sm" variant="ghost" onClick={() => attempt(() => props.store.restoreRoutine(r.id))}>Restore</Button>
             </div>
@@ -102,7 +110,7 @@ export function routineEditor(store: Store, id: string | null = null): Promise<v
     const guard = unsavedGuard(close);
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
-        <DialogContent class="routine-editor max-w-2xl" onInput={guard.touched} onChange={guard.touched}>
+        <DialogContent class="routine-editor max-w-2xl" sheetAction="Save" onInput={guard.touched} onChange={guard.touched}>
           <Show when={!id || store.routines.has(id)} fallback={<p class="muted">This routine was deleted.</p>}>
             <RoutineEditor store={store} routine={id ? store.routines.get(id) : undefined} onClose={close} />
           </Show>
@@ -172,9 +180,9 @@ function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => 
     if (await attempt(() => props.store.archiveRoutine(r!.id))) props.onClose();
   }
 
-  async function remove() {
-    if (!(await confirm(`Delete ${r!.name}?`, { body: "Its run history is deleted too.", action: "Delete", danger: true }))) return;
-    if (await attempt(() => props.store.deleteRoutine(r!.id))) props.onClose();
+  function remove() {
+    props.onClose();
+    deleteNote(`Deleted ${r!.name}. Its run history goes with it.`, props.store.holdDelete("routine", r!.id));
   }
 
   return (
@@ -325,12 +333,14 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go" | "page" |
   };
 
   return (
-    <Show when={routine()} fallback={<div class="empty">This routine was deleted.</div>}>
+    <Show when={routine()} fallback={
+      <EmptyState title="This routine was deleted." action={<Button size="sm" onClick={() => props.nav.go("routines")}>Back to routines</Button>} />
+    }>
       {(r) => (
         <div class="focus run">
           <Show when={run()} fallback={
             <>
-              <div class="step-icon">{r().icon || "◷"}</div>
+              <div class="step-icon"><RoutineIcon icon={r().icon} /></div>
               <div class="step-name">{r().name}</div>
               <Show when={checked()}>
                 <Show when={r().predicted_seconds}><div class="pace">About {fmtSecondsShort(r().predicted_seconds!)} · {fmtDoneAround(r().predicted_seconds!, now(), store().timeFormat, store().timezone)}</div></Show>
@@ -354,14 +364,14 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go" | "page" |
                 when={current().status === "running"}
                 fallback={
                   <>
-                    <div class="step-icon">{current().status === "finished" ? "✓" : "–"}</div>
+                    <div class="step-icon">{current().status === "finished" ? <Check size="1em" aria-hidden="true" /> : <Minus size="1em" aria-hidden="true" />}</div>
                     <div class="finished">{current().status === "finished" ? "Done" : "Stopped"}</div>
                     <div class="pace">{fmtClock(total())} in total</div>
                     <div class="controls"><Button onClick={() => props.nav.go("routines")}>Back to routines</Button></div>
                   </>
                 }
               >
-                <div class="step-icon">{timing()!.current?.icon || r().icon || "◷"}</div>
+                <div class="step-icon"><RoutineIcon icon={timing()!.current?.icon || r().icon} /></div>
                 <div class="step-name">{timing()!.current?.name || r().name}</div>
                 <Show when={stepPage(r(), timing()!.current)}>{(page) => (
                   <Button variant="ghost" size="sm" onClick={() => props.nav.page(page().id)}><FileText size={14} />{page().title || "Untitled"}</Button>

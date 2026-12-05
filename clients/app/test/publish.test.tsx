@@ -25,12 +25,33 @@ describe("publish panel", () => {
     open();
 
     const panel = () => document.querySelector(".publish-panel");
-    await vi.waitFor(() => expect(panel()?.querySelector("[role=alert]")?.textContent).toContain("The server could not be reached"));
+    await vi.waitFor(() => expect(panel()?.querySelector("[role=alert]")?.textContent).toContain("The server had a problem. Try again in a minute."));
     expect(panel()!.textContent).not.toContain("Not published");
 
     down = false;
     [...panel()!.querySelectorAll("button")].find((b) => b.textContent === "Try again")!.click();
     await vi.waitFor(() => expect(panel()?.textContent).toContain("Not published"));
+    store.stop();
+  });
+
+  it("unpublishes with Undo, which publishes the page again at the same address", async () => {
+    const server = fakeServer({ pages: [{ id: "p1", title: "Home", body: "Hi", icon: null, updated_at: "2026-11-01T10:00:00Z" }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    let open = () => {};
+    render(() => <PublishButton store={store} page={store.pages.get("p1")!} register={(fn) => (open = fn)} />);
+    open();
+    const click = (label: string) => [...document.querySelectorAll<HTMLButtonElement>(".publish-panel button")].find((b) => b.textContent === label)!.click();
+    await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>(".publish-actions button:last-child")?.disabled).toBe(false));
+    click("Publish");
+    await vi.waitFor(() => expect(store.pages.get("p1")!.publication?.live).toBe(true));
+    click("Unpublish");
+    await vi.waitFor(() => expect(store.pages.get("p1")!.publication?.live).toBe(false));
+    expect(document.getElementById("note")!.textContent).toContain("Unpublished");
+
+    document.querySelector<HTMLButtonElement>("#note button")!.click();
+    await vi.waitFor(() => expect(store.pages.get("p1")!.publication).toMatchObject({ live: true, path: "/p/home-abc123" }));
+    await vi.waitFor(() => expect(document.querySelector(".publish-state strong")?.textContent).toBe("Published"));
     store.stop();
   });
 });

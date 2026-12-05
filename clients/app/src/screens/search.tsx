@@ -4,6 +4,7 @@ import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { Answer, SearchResults } from "../types";
 import { ApiError } from "../api";
+import { errorText } from "../notify";
 import { FileText, Plus, Repeat } from "lucide-solid";
 import { Button, buttonVariants } from "~/ui/button";
 import { Chip } from "~/ui/chip";
@@ -11,6 +12,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, D
 import { FAMILIES, UPDATED, anyFilter, familyWords, filterWords, flipped, updatedWords, type FilterKey, type SearchFilters } from "../search_filters";
 import { RecordRow } from "~/ui/record-row";
 import { TaskRow } from "./tasks";
+import { LoadState } from "./load_state";
 import { draggable } from "../dnd";
 import { fmtRelative } from "../format";
 import { render } from "../markdown";
@@ -47,6 +49,8 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
   // way: it is acted on when they arrive.
   let entered = false;
   let generation = 0;
+  // Runs again whichever of search and ask failed last.
+  let retry = () => {};
   let timer: ReturnType<typeof setTimeout> | undefined;
   createEffect(on([query, filters], ([q, f]) => {
     clearTimeout(timer);
@@ -63,7 +67,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
         if (mine !== generation) return;
         // The records on this device answer while the server is unreachable.
         if (e instanceof ApiError && e.unreachable) { setResults(props.store.localSearch(q, f)); setError(""); }
-        else { setResults(null); setError((e as Error).message); entered = false; }
+        else { setResults(null); retry = () => setFilters((x) => ({ ...x })); setError(errorText(e)); entered = false; }
       } finally {
         if (mine === generation) {
           setSearching(false);
@@ -84,7 +88,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
     } catch (e) {
       setAnswer(null);
       if (e instanceof ApiError && e.status === 403) setNotSetUp(true);
-      else setError((e as Error).message);
+      else { retry = ask; setError(errorText(e)); }
     } finally {
       setAsking(false);
     }
@@ -173,7 +177,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
       <Show when={notSetUp()}>
         <p class="empty">Answers in search need a key. Add one under <a href="#/settings/models-and-tools">Settings, Models and tools</a>.</p>
       </Show>
-      <Show when={error()}><div class="empty">{error()}</div></Show>
+      <Show when={error()}><LoadState error={error()} retry={() => retry()} /></Show>
       <Show when={answer()}>{(a) => (
         <>
           <article class="prose ask-answer" innerHTML={render(a().answer, { remoteImages: "drop" })} />

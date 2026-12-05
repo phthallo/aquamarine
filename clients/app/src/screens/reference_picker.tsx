@@ -5,6 +5,7 @@ import { typedReference } from "../references";
 import { iconElement } from "../extensions/icons";
 import { typedWikilink } from "../editor/note_titles";
 import type { Pill } from "../links";
+import { COARSE, useMedia } from "../ui/responsive";
 
 // What `[[` opens: the notes, to insert a [[wikilink]] to one.
 export const WIKILINK_CLAIM: ReferenceEntry = {
@@ -37,6 +38,9 @@ const SEARCH_DELAY = 120;
 // with `update`, hands it keys with `key`, and inserts what is chosen.
 export function referencePicker(source: () => ReferenceSource | null, insert: (from: number, to: number, claim: ReferenceEntry, match: ReferenceMatch) => void) {
   const [open, setOpen] = createSignal<Open | null>(null);
+  // Below the caret it would sit under the docked toolbar and the keyboard,
+  // so touch screens dock it above the toolbar instead.
+  const coarse = useMedia(COARSE);
   // The extension chosen when several claim the prefix.
   const [chosen, setChosen] = createSignal<ReferenceEntry | null>(null);
   const [results, setResults] = createSignal<ReferenceMatch[]>([]);
@@ -137,7 +141,7 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
     <Show when={open()}>
       {(o) => (
         <Portal>
-          <div class="ref-picker" role="listbox" aria-label={choosingClaim() ? "Refer to" : `${claim()?.extensionName ?? ""} records`} style={{ top: `${o().top}px`, left: `${o().left}px` }} onMouseDown={(e) => e.preventDefault()}>
+          <div class="ref-picker" classList={{ docked: coarse() }} role="listbox" aria-label={choosingClaim() ? "Refer to" : `${claim()?.extensionName ?? ""} records`} style={coarse() ? undefined : { top: `${o().top}px`, left: `${o().left}px` }} onMouseDown={(e) => e.preventDefault()}>
             <Show when={choosingClaim()} fallback={
               <>
                 <For each={results()}>{(r, i) => (

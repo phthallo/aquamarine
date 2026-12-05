@@ -6,9 +6,9 @@ import type { Parsed, Task } from "../types";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button, buttonVariants } from "~/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
-import { attempt, finishTask } from "../notify";
+import { attempt, deleteNote, finishTask } from "../notify";
 import { fmtMinutes } from "../format";
-import { confirm, unsavedGuard } from "./confirm";
+import { unsavedGuard } from "./confirm";
 import { EditorRow, Field, TagsField, CategoryField, LocationField, PageLinkField, linkedPage, splitTags } from "./shared_fields";
 import { CalendarDays, CalendarX2, Check, Clock, Ellipsis, FileText, Flag, Folder, Link2, ListChecks, MapPin, Pause, Play, Plus, Repeat, RotateCcw, Shapes, Tag, Timer, Trash2, X } from "lucide-solid";
 import { IconButton } from "~/ui/icon-button";
@@ -44,7 +44,7 @@ export function taskEditor(store: Store, { id = null, patch = {}, parseTitle = t
     const guard = unsavedGuard(() => close(null));
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
-        <DialogContent class="task-editor sheet overflow-visible" onInput={guard.touched} onChange={guard.touched}>
+        <DialogContent class="task-editor sheet overflow-visible" sheetAction="Save" onInput={guard.touched} onChange={guard.touched}>
           <Show when={!id || store.tasks.has(id)} fallback={<p class="muted">This task was deleted.</p>}>
             <TaskEditor store={store} id={id} patch={patch} parseTitle={parseTitle} onCreated={onCreated} onClose={close} />
           </Show>
@@ -245,9 +245,17 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     });
   }
 
-  async function removeSubtask(s: Task) {
-    if (!(await confirm(`Delete “${s.title}”?`, { action: "Delete", danger: true }))) return;
-    if (await attempt(() => props.store.deleteTask(s.id))) setSubtasks((list) => list.filter((x) => x.id !== s.id));
+  function removeSubtask(s: Task) {
+    const at = subtasks().findIndex((x) => x.id === s.id);
+    const held = props.store.holdDelete("task", s.id);
+    setSubtasks((list) => list.filter((x) => x.id !== s.id));
+    deleteNote(`Deleted ${s.title || "subtask"}`, {
+      ...held,
+      undo: () => {
+        held.undo();
+        setSubtasks((list) => (at < 0 || list.some((x) => x.id === s.id) ? list : [...list.slice(0, at), s, ...list.slice(at)]));
+      }
+    });
   }
 
   function renameSubtask(s: Task, input: HTMLInputElement) {
@@ -286,9 +294,9 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   async function discard() {
     if (await attempt(() => props.store.deleteTask(id!))) props.onClose(true);
   }
-  async function remove() {
-    if (!(await confirm(`Delete “${existing!.title}”?`, { body: "Its subtasks are deleted too.", action: "Delete", danger: true }))) return;
-    if (await attempt(() => props.store.deleteTask(id!))) props.onClose(true);
+  function remove() {
+    props.onClose(true);
+    deleteNote(`Deleted ${existing!.title || "task"}`, props.store.holdDelete("task", id!));
   }
   // The sheet has no Nav; the shell follows the hash.
   async function focus() {

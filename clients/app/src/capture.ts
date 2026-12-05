@@ -307,14 +307,16 @@ export class CaptureChat {
     this.update(message);
   }
 
-  // Takes the message's text back out of the daily note.
-  async unjournal(id: string) {
+  // Takes the message's text back out of the daily note. `openNote` adds an
+  // Open note button when an edited entry has to stay.
+  async unjournal(id: string, openNote?: (pageId: string) => void) {
     const message = this.live.get(id);
     if (!message?.pageId || !message.written) return;
-    const body = await this.body(message.pageId);
+    const pageId = message.pageId;
+    const body = await this.body(pageId);
     const next = body == null ? null : withoutJournalEntry(body, message.written);
     if (next == null) {
-      note("That entry was edited in the daily note, so it was left there.", "error");
+      note("Couldn't remove it because it was edited in today's note.", "error", openNote && { label: "Open note", run: () => openNote(pageId) });
       return;
     }
     await this.store.updatePage(message.pageId, { body: next });

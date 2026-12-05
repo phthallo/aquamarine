@@ -71,9 +71,6 @@ describe("the unscheduled and project addresses", () => {
     el.querySelector<HTMLButtonElement>('[aria-label="Edit project"]')!.click();
     await wait();
     button(document.querySelector(".project-editor")!, "Delete").click();
-    await wait();
-    const dialogs = [...document.querySelectorAll('[role="alertdialog"], [role="dialog"]')];
-    button(dialogs[dialogs.length - 1], "Delete").click();
     await wait(30);
     expect(el.querySelector('.project-bar .chip[aria-pressed="true"]')!.textContent).toBe("All");
     expect(cards(el)).toEqual(["Undated", "Write report"]);
@@ -208,6 +205,21 @@ describe("tag screen", () => {
 });
 
 describe("project form", () => {
+  it("archives a project with Undo, which restores the same project", async () => {
+    const { store, server } = await storeWith({ projects: [{ id: "pr1", name: "Work", color: "blue", position: 0, archived_at: null }] });
+    const closed = projectEditor(store, "pr1");
+    await wait(0);
+    button(document.querySelector(".project-editor")!, "Archive").click();
+    expect(await closed).toBeNull();
+    expect(document.getElementById("note")!.textContent).toContain("Archived Work");
+    expect(store.projects.get("pr1")!.archived_at).not.toBeNull();
+
+    button(document.getElementById("note")!, "Undo").click();
+    await vi.waitFor(() => expect(store.projects.get("pr1")!.archived_at).toBeNull());
+    await store.flush();
+    expect(server.state.projects[0].archived_at).toBeNull();
+  });
+
   it("stays open with the typed values and the reason when the server refuses a new project", async () => {
     let refuse = true;
     const { store, server } = await storeWith({}, (server) => (async (url: string, init?: RequestInit) => {
@@ -222,8 +234,12 @@ describe("project form", () => {
     const name = dialog.querySelector<HTMLInputElement>("#project-name")!;
     name.value = "Office";
     name.dispatchEvent(new Event("input", { bubbles: true }));
+    const keyword = dialog.querySelector<HTMLInputElement>("#project-keyword")!;
+    keyword.value = "office";
+    keyword.dispatchEvent(new Event("input", { bubbles: true }));
+    keyword.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     dialog.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
-    await vi.waitFor(() => expect(dialog.querySelector(".form-error")?.textContent).toBe("Keyword has already been taken"));
+    await vi.waitFor(() => expect(dialog.querySelector(".form-error")?.textContent).toBe("Another project already uses #office. Pick a different keyword."));
     expect(dialog.isConnected).toBe(true);
     expect(name.value).toBe("Office");
     expect(store.projects.size).toBe(0);

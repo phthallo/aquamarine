@@ -16,7 +16,7 @@ const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
 
 function button(root: HTMLElement, text: string) {
-  const found = [...root.querySelectorAll("button")].find((b) => b.textContent?.trim() === text);
+  const found = [...root.querySelectorAll("button")].find((b) => b.textContent?.trim() === text || b.getAttribute("aria-label") === text);
   if (!found) throw new Error(`no button "${text}"`);
   return found;
 }
@@ -85,7 +85,7 @@ describe("app", () => {
     // The first poll comes after the poll interval.
     await wait(3100);
     expect(server.state.requests.filter((r) => r.path === "/session/github/web/token").map((r) => r.body)).toEqual([{ code: "web-code" }]);
-    expect(heading(container)).toBe("Name your workspace");
+    expect(heading(container)).toBe("Set up your workspace");
 
     fireEvent.click(button(container, "Create workspace"));
     expect(container.querySelector(".gate-main")?.textContent).toContain("Enter your name.");
@@ -110,7 +110,7 @@ describe("app", () => {
     expect(container.querySelector(".code")?.textContent).toBe("ABCD-1234");
     // The device code's one second interval plus the second the client adds.
     await wait(2100);
-    expect(heading(container)).toBe("Name your workspace");
+    expect(heading(container)).toBe("Set up your workspace");
     // The abandoned browser sign-in is never polled.
     expect(server.state.requests.some((r) => r.path === "/session/github/web/token")).toBe(false);
     store.stop();
@@ -322,7 +322,7 @@ describe("app", () => {
     expect(rows()).toEqual(["HomeNote"]);
     // Few local matches: the server's search adds what the store does not hold, without repeating the page.
     await wait(300);
-    expect(rows()).toEqual(["HomeNote", "●Home insuranceDone"]);
+    expect(rows()).toEqual(["HomeNote", "Home insuranceDone"]);
     store.stop();
   });
 
@@ -491,7 +491,7 @@ describe("app", () => {
     const server = fakeServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", signin_github: "true" }), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);
-    expect(container.textContent).toContain("Name your workspace");
+    expect(container.textContent).toContain("Set up your workspace");
 
     type(container, "Workspace name", "Home");
     fireEvent.click(button(container, "Create"));

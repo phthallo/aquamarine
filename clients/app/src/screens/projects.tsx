@@ -5,11 +5,12 @@ import type { Project } from "../types";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
+import { Chip } from "~/ui/chip";
 import { Field, PageLinkField, knownTags, linkedPage } from "./shared_fields";
 import { ColorSwatches } from "~/ui/color-swatches";
 import { ChipCombobox } from "~/ui/chip-combobox";
-import { attempt } from "../notify";
-import { confirm, unsavedGuard } from "./confirm";
+import { attempt, deleteNote, undoNote } from "../notify";
+import { unsavedGuard } from "./confirm";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { moveTask, type TaskDestination } from "../task_drop";
 import { normalizeFilter, type TaskFilter } from "../views/task_filters";
@@ -95,26 +96,26 @@ export function ProjectBar(props: { store: Store; filter: TaskFilter; onFilter: 
 
   return (
     <div class="project-bar" role="toolbar" aria-label="Projects" ref={reorderTarget}>
-      <button type="button" class="chip" aria-pressed={isAll()} onClick={() => pick({})}>All</button>
-      <button type="button" class="chip" aria-pressed={isInbox()} ref={(el) => taskTarget(el, { kind: "inbox" })} onClick={() => pick({ status: "inbox" })}>
+      <Chip size="md" pressed={isAll()} onClick={() => pick({})}>All</Chip>
+      <Chip size="md" pressed={isInbox()} ref={(el: HTMLButtonElement) => taskTarget(el, { kind: "inbox" })} onClick={() => pick({ status: "inbox" })}>
         Unscheduled<Show when={store().inbox.length}><span class="count">{store().inbox.length}</span></Show>
-      </button>
+      </Chip>
       <For each={store().projectList}>{(p) => (
-        <button
-          type="button"
-          class={`chip project c-${p.color || "gray"}`}
-          aria-pressed={f().project_id === p.id}
-          ref={(el) => taskTarget(el, { kind: "project", project_id: p.id })}
+        <Chip
+          size="md"
+          class={`project c-${p.color || "gray"}`}
+          pressed={f().project_id === p.id}
+          ref={(el: HTMLButtonElement) => taskTarget(el, { kind: "project", project_id: p.id })}
           onClick={() => pickProject(p.id)}
           onDblClick={() => edit(p.id)}
           {...draggable({ type: "project", project_id: p.id }, p.name)}
         >
           <span class="dot" />{p.name}<Show when={openCount(p)}><span class="count">{openCount(p)}</span></Show>
-        </button>
+        </Chip>
       )}</For>
-      <button type="button" class="chip add" aria-label="New project" title="New project" onClick={add}><Plus size={13} /></button>
+      <Chip size="md" class="add" aria-label="New project" title="New project" onClick={add}><Plus size={13} /></Chip>
       <Show when={store().archivedProjects.length}>
-        <button type="button" class="chip quiet" onClick={() => archivedProjects(props.store)}>Archived<span class="count">{store().archivedProjects.length}</span></button>
+        <Chip size="md" class="quiet" onClick={() => archivedProjects(props.store)}>Archived<span class="count">{store().archivedProjects.length}</span></Chip>
       </Show>
       <Show when={active()}>{(p) => (
         <span class="project-tools">
@@ -136,7 +137,7 @@ export function projectEditor(store: Store, id?: string): Promise<string | null>
     const guard = unsavedGuard(() => close(null));
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
-        <DialogContent class="project-editor" onInput={guard.touched} onChange={guard.touched}>
+        <DialogContent class="project-editor" sheetAction="Save" onInput={guard.touched} onChange={guard.touched}>
           <Show when={!id || store.projects.get(id)} fallback={<p class="muted">This project was deleted.</p>}>
             <ProjectEditor store={store} project={id ? store.projects.get(id) : undefined} onClose={close} />
           </Show>
@@ -159,8 +160,9 @@ function ProjectEditor(props: { store: Store; project?: Project; onClose: (saved
     if (!title) return null;
     setError("");
     const word = keyword().trim().toLowerCase();
+    const taken = `Another project already uses #${word}. Pick a different keyword.`;
     if (word && [...props.store.projects.values()].some((p) => p.id !== props.project?.id && p.keyword?.toLowerCase() === word)) {
-      setError("Keyword has already been taken");
+      setError(taken);
       return null;
     }
     setPageId(linkedPage(props.store, pageId(), title) || "");
@@ -174,7 +176,7 @@ function ProjectEditor(props: { store: Store; project?: Project; onClose: (saved
     if (!props.project) {
       const refused = await props.store.refusalOf(saved.id);
       if (refused) {
-        setError(refused);
+        setError(word && /keyword.*taken/i.test(refused) ? taken : refused);
         return null;
       }
     }
@@ -187,12 +189,16 @@ function ProjectEditor(props: { store: Store; project?: Project; onClose: (saved
   }
 
   async function archive() {
-    if (await attempt(() => props.store.archiveProject(props.project!.id))) props.onClose(null);
+    const { id, name } = props.project!;
+    if (!(await attempt(() => props.store.archiveProject(id)))) return;
+    props.onClose(null);
+    undoNote(`Archived ${name}`, () => props.store.restoreProject(id), () => props.store.archiveProject(id));
   }
 
-  async function remove() {
-    if (!(await confirm(`Delete ${props.project!.name}?`, { body: "Its tasks stay, without a project.", action: "Delete", danger: true }))) return;
-    if (await attempt(() => props.store.deleteProject(props.project!.id))) props.onClose(null);
+  function remove() {
+    const { id, name } = props.project!;
+    props.onClose(null);
+    deleteNote(`Deleted ${name}. Its tasks stay, without a project.`, props.store.holdDelete("project", id));
   }
 
   return (

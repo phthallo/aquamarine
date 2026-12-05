@@ -214,7 +214,7 @@ describe("Links widget", () => {
   });
 
   it("opens as a sheet on a phone, with links out above the note, and closes when a node opens", async () => {
-    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
     const store = workspace([{ id: "trip", title: "Trip", body: "[[Packing]]" }, { id: "packing", title: "Packing" }]);
     const nav = { page: vi.fn(), newPage: vi.fn(), go: vi.fn() };
     const closed = openGraph(store, nav, "trip");

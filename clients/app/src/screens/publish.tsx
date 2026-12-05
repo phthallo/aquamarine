@@ -5,7 +5,8 @@ import { useStore } from "../solid";
 import { PUBLICATION_DISPLAY, type Page, type Publication, type PublicationCheckItem, type PublicationDisplay, type PublicationSettings } from "../types";
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Button } from "~/ui/button";
-import { attempt, note } from "../notify";
+import { IconButton } from "~/ui/icon-button";
+import { attempt, note, undoNote, undoWindow } from "../notify";
 import { fmtFullDate, fmtRelative } from "../format";
 import { ApiError } from "../api";
 import { confirm } from "./confirm";
@@ -52,6 +53,20 @@ export async function confirmUnpublish(store: Store, page: Page): Promise<{ conf
   return ok ? { confirmTakedown: true } : null;
 }
 
+// Undo publishes again with the publication's kept settings, at the same
+// address unless another page took it meanwhile. It was published with
+// these links before, so it does not ask about them again. A republish
+// snapshots the page as it is now, so there is no Undo when the published
+// copy was behind the note: that would publish the newer text. `shown`
+// gets what Undo and Redo answer, for an open panel.
+export async function unpublishWithUndo(store: Store, pageId: string, confirmTakedown: boolean, shown?: (p: Publication) => void) {
+  const stale = !!store.pages.get(pageId)?.publication?.stale;
+  const publication = await store.unpublish(pageId, confirmTakedown);
+  if (stale) note("Unpublished");
+  else undoNote("Unpublished", async () => shown?.(await store.publish(pageId, {}, true)), async () => shown?.(await store.unpublish(pageId, confirmTakedown)), undoWindow());
+  return publication;
+}
+
 export function copyPublicLink(store: Store, page: Page) {
   const link = page.publication && store.publicUrl(page.publication);
   if (!link) return Promise.resolve(false);
@@ -69,7 +84,7 @@ export function PublishButton(props: { store: Store; page: Page; register?: (ope
   const live = () => page().publication?.live;
   return (
     <Popover open={open()} onOpenChange={setOpen} placement="bottom-end">
-      <PopoverTrigger as="button" type="button" class="publish-trigger" aria-label="Publish" title={live() ? (page().publication?.stale ? "Changes not published" : "Published") : "Publish"} aria-pressed={!!live()}>
+      <PopoverTrigger as={IconButton} size="sm" class="publish-trigger" label="Publish" title={live() ? (page().publication?.stale ? "Changes not published" : "Published") : "Publish"} pressed={!!live()}>
         <Globe size={14} />
         <Show when={live() && page().publication?.stale}><span class="dot" aria-hidden="true" /></Show>
       </PopoverTrigger>
@@ -163,7 +178,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
     const options = await confirmUnpublish(props.store, props.page);
     if (!options) return;
     setBusy(true);
-    if (await attempt(async () => mutate(await props.store.unpublish(pageId, options.confirmTakedown)))) recheck();
+    if (await attempt(async () => mutate(await unpublishWithUndo(props.store, pageId, options.confirmTakedown, (p) => { mutate(p); recheck(); })))) recheck();
     setBusy(false);
   }
 
@@ -191,7 +206,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
         {(link) => (
           <div class="publish-url">
             <a href={link()} target="_blank" rel="noopener" title={link()}>{link().replace(/^https?:\/\//, "")}</a>
-            <button type="button" aria-label="Copy link" title="Copy link" onClick={() => copyPublicLink(props.store, props.page)}><Copy size={14} /></button>
+            <IconButton size="sm" label="Copy link" onClick={() => copyPublicLink(props.store, props.page)}><Copy size={14} /></IconButton>
             <a class="open" href={link()} target="_blank" rel="noopener" aria-label="Open page" title="Open page"><ExternalLink size={14} /></a>
           </div>
         )}

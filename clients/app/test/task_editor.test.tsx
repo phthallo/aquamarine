@@ -23,7 +23,7 @@ const type = (input: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
   input.dispatchEvent(new Event("input", { bubbles: true }));
 };
 const submit = (dialog: HTMLElement) => q(dialog, "form").dispatchEvent(new Event("submit", { cancelable: true }));
-const button = (root: Element, label: string) => [...root.querySelectorAll("button")].find((b) => b.textContent?.trim() === label)!;
+const button = (root: Element, label: string) => [...root.querySelectorAll("button")].find((b) => b.textContent?.trim() === label || b.getAttribute("aria-label") === label)!;
 // Closing a sheet that was typed in asks first.
 const discard = async () => {
   await wait(0);
@@ -308,7 +308,7 @@ describe("task editor", () => {
     await vi.waitFor(() => expect(created()).toEqual(["Pack", "Charger"]));
   });
 
-  it("asks before deleting and resolves once the task is gone", async () => {
+  it("deletes without asking and offers Undo, which brings back the same task", async () => {
     const tasks = [{ id: "t1", title: "Pack", status: "inbox", position: 1, tags: [] }];
     const { dialog, store, closed } = await open({ id: "t1" }, { tasks });
     const more = q<HTMLButtonElement>(dialog, "[aria-label='More actions']");
@@ -318,12 +318,13 @@ describe("task editor", () => {
     const item = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent?.trim() === "Delete")!;
     item.focus();
     item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    await vi.waitFor(() => expect(document.querySelector(".confirm")).not.toBeNull());
-    const ask = document.querySelector<HTMLElement>(".confirm")!;
-    expect(ask.textContent).toContain("Delete “Pack”?");
-    button(ask, "Delete").click();
     expect(await closed).toBe(true);
+    expect(document.querySelector(".confirm")).toBeNull();
     expect(store.tasks.has("t1")).toBe(false);
+    expect(document.getElementById("note")!.textContent).toContain("Deleted Pack");
+
+    document.querySelector<HTMLButtonElement>("#note button")!.click();
+    await vi.waitFor(() => expect(store.tasks.get("t1")?.title).toBe("Pack"));
   });
 });
 

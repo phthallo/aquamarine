@@ -437,8 +437,9 @@ export function blockHandles() {
 
       const dragged = (outer: boolean) => (outer ? hover?.outer : hover?.block);
       for (const [button, outer] of [[handle, false], [outerHandle, true]] as const) {
-        const drag = draggable((): Payload => ({ type: "block", view, from: dragged(outer)?.pos ?? -1 }), () => { const b = dragged(outer); return b ? label(b.node) : ""; });
+        const drag = draggable((): Payload => ({ type: "block", view, from: dragged(outer)?.pos ?? -1 }), () => { const b = dragged(outer); return b ? label(b.node) : ""; }, true);
         button.addEventListener("pointerdown", drag.onpointerdown);
+        button.addEventListener("touchstart", drag.ontouchstart, { passive: true });
       }
       // Keeps the editor's selection where it is while a handle is pressed.
       for (const part of parts) part.addEventListener("mousedown", (e) => e.preventDefault());

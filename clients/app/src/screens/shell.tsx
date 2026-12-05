@@ -1,5 +1,5 @@
-import { createSignal, createEffect, createMemo, on, onCleanup, For, Show } from "solid-js";
-import { Sun, ListChecks, CalendarDays, Repeat, FileText, Search, Bell, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, Check, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle, Star } from "lucide-solid";
+import { createSignal, createEffect, createMemo, on, onCleanup, For, Index, Show } from "solid-js";
+import { Sun, ListChecks, CalendarDays, Repeat, FileText, Search, Bell, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, Check, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle, Star, X, LayoutGrid, Circle, ChevronDown } from "lucide-solid";
 import { hostFor } from "../extensions/host";
 import { viewRoute, VIEW_ICONS } from "../extensions/view";
 import { useStore } from "../solid";
@@ -40,6 +40,7 @@ import { bridgeTaskDrag, draggable } from "../dnd";
 import { activePane, inAi, isTyping, listKey, screenKey } from "../keys";
 import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
 import { SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
+import { BottomNav, trackHeight } from "./bottom_nav";
 
 // The web page has <base href="/client/">, which a bare "#/route" would
 // resolve against, leaving an address the server does not serve.
@@ -167,6 +168,16 @@ export function Shell(props: { store: Store }) {
   const [notifOpen, setNotifOpen] = createSignal(false);
   // The sidebar as a drawer over the content, on narrow screens.
   const [drawer, setDrawer] = createSignal(false);
+  // The drawer's nav rows as handles and switches, from Edit in its head.
+  const [editing, setEditing] = createSignal(false);
+  let editButton: HTMLButtonElement | undefined;
+  const doneEditing = () => { setEditing(false); editButton?.focus(); };
+  createEffect(() => { if (!drawer() || !narrow()) setEditing(false); });
+  // The phone's sheet for what the desktop status bar holds.
+  const [moreOpen, setMoreOpen] = createSignal(false);
+  // The sheet's widget list, folded each time the sheet opens.
+  const [widgetsOpen, setWidgetsOpen] = createSignal(false);
+  createEffect(() => { if (!moreOpen()) setWidgetsOpen(false); });
   let screen: Screen | null = null;
   let pendingTitle: string | null = null;
   let pendingParent: string | null = null;
@@ -273,7 +284,11 @@ export function Shell(props: { store: Store }) {
   function keydown(e: KeyboardEvent) {
     // The page editor handles its own formatting keys, such as Mod-Shift-k.
     if (e.defaultPrevented) return;
-    if (e.key === "Escape" && drawer()) { setDrawer(false); return; }
+    if (e.key === "Escape" && drawer()) {
+      if (editing()) doneEditing();
+      else setDrawer(false);
+      return;
+    }
     const mod = e.ctrlKey || e.metaKey;
     const web = webKey(e);
     const captureKey = web === "n" || (desktopKeys() && mod && e.key === "n");
@@ -435,7 +450,7 @@ export function Shell(props: { store: Store }) {
     task: (id) => { closePopups(); nav.task(id); },
     openTab: (p, extra) => { closePopups(); nav.openTab(p, extra); }
   };
-  function closePopups() { setNotifOpen(false); setDrawer(false); }
+  function closePopups() { setNotifOpen(false); setDrawer(false); setMoreOpen(false); }
   window.addEventListener("hashchange", closePopups);
   onCleanup(() => window.removeEventListener("hashchange", closePopups));
 
@@ -495,7 +510,7 @@ export function Shell(props: { store: Store }) {
       ...(s.pageList as Page[]).map((p) => ({ label: p.title, kind: "Note", glyph: p.icon || FileText, run: () => nav.page(p.id) })),
       ...st.projectList.map((p: Project) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => nav.open("tasks/list", { filter: { project_id: p.id } }) })),
       ...(s.routineList as Routine[]).map((r) => ({ label: r.name, kind: "Routine", glyph: r.icon || Repeat, run: () => nav.routine(r.id) })),
-      ...(s.openTasks as Task[]).map((t) => ({ label: t.title, kind: "Task", glyph: "○", run: () => taskSheet(s, t.id) }))
+      ...(s.openTasks as Task[]).map((t) => ({ label: t.title, kind: "Task", glyph: Circle, run: () => taskSheet(s, t.id) }))
     ];
   }
   // The app-wide shortcuts, from the palette's own entries so the two agree.
@@ -515,23 +530,61 @@ export function Shell(props: { store: Store }) {
     if (st.syncing) return "Syncing";
     return st.syncedAt ? `Synced ${fmtRelative(st.syncedAt.toISOString())}${waiting}` : "";
   };
+  // Why the last sync failed, as a sentence. Offline says so on its own.
+  const syncReason = () => {
+    const st = store();
+    if (st.offline || !st.error) return "";
+    const text = String(st.error).trim();
+    return /[.!?]$/.test(text) ? text : `${text}.`;
+  };
+  // The AI's activity that the desktop status bar shows as a pill.
+  const aiActivity = () => {
+    const ai = store().ai;
+    if (!opens() || aiOpen() || !store().aiEnabled || !(ai.working || ai.proposals.length)) return null;
+    return ai.working ? "Working…" : `${ai.proposals.length} pending`;
+  };
+  const aiBadge = () => {
+    const ai = store().ai;
+    if (!aiActivity()) return undefined;
+    const n = ai.proposals.length;
+    return ai.working ? { text: "", label: "AI working" } : { text: String(n), label: `${n} AI ${n === 1 ? "change" : "changes"} pending` };
+  };
+  let side: HTMLElement | undefined;
+  let app: HTMLDivElement | undefined;
+  const openNotes = () => {
+    setDrawer(true);
+    side?.querySelector("#side-notes")?.scrollIntoView?.({ block: "start" });
+  };
+  createEffect(() => {
+    if (!chatOpen() || !narrow()) return;
+    const tray = app?.querySelector<HTMLElement>(":scope > .today-tray");
+    if (tray) onCleanup(trackHeight(tray, "--tray-h"));
+  });
 
   return (
-    <div class="app" classList={{ "drawer-open": drawer() }} style={{ "--sidebar": `${sidebar.width()}px` }}>
+    <div class="app" ref={app} classList={{ "drawer-open": drawer() }} style={{ "--sidebar": `${sidebar.width()}px` }}>
       <header class="mobile-bar">
         <IconButton size="touch" label="Open sidebar" onClick={() => setDrawer(true)} aria-expanded={drawer() ? "true" : "false"}><Menu size={18} /></IconButton>
         {ws.switcher}
         <IconButton size="touch" label="Search and commands" onClick={() => setPaletteOpen(true)}><Search size={18} /></IconButton>
       </header>
+      <Show when={narrow() && (store().offline || syncReason())}>
+        <div class="sync-banner" classList={{ offline: store().offline }} role="status">
+          <Show when={!store().offline} fallback={<><CloudOff size={14} aria-hidden="true" /><span>{syncLabel()}</span></>}>
+            <span>Sync failed: {syncReason()}</span>
+            <Button size="sm" variant="ghost" onClick={() => s.refresh()}>Retry</Button>
+          </Show>
+        </div>
+      </Show>
       <div class="drawer-scrim" onClick={() => setDrawer(false)} aria-hidden="true" />
-      <aside class="side" ref={bridgeTaskDrag}>
+      <aside class="side" ref={(el) => { side = el; bridgeTaskDrag(el); }}>
         <SidebarResizer width={sidebar.width()} set={sidebar.set} />
         <div class="head">
           <button class="workspace" onClick={() => setMenuOpen(true)} title="Switch workspace">
             <Logo size={18} />
             <span class="name">{store().workspaceName || "Workspace"}</span>
             <Show when={store().me?.invitations?.length}><span class="invite-dot" role="img" aria-label="Pending invitation" /></Show>
-            <span class="caret">▾</span>
+            <ChevronDown size={12} class="caret" aria-hidden="true" />
           </button>
           <IconButton label="Search and commands" onClick={() => setPaletteOpen(true)} title={`Search and commands (${keyLabel(paletteKeys())})`} {...draggable({ type: "route", route: "search" }, "Search")}><Search size={16} /></IconButton>
           <Popover open={notifOpen()} onOpenChange={setNotifOpen} placement="bottom-start">
@@ -544,9 +597,12 @@ export function Shell(props: { store: Store }) {
             </PopoverContent>
           </Popover>
           <IconButton label="Capture" onClick={toggleTray} title={`Capture (${keyLabel(captureKeys())})`} pressed={chatOpen()}><MessageCircle size={16} /></IconButton>
+          <Show when={narrow()}>
+            <Button ref={editButton} size="sm" variant="ghost" class="side-edit" onClick={() => (editing() ? doneEditing() : setEditing(true))}>{editing() ? "Done" : "Edit"}</Button>
+          </Show>
         </div>
-        <SidebarNav store={s} items={navItems()} route={route()} go={nav.go} openTab={openLink} />
-        <div class="tree-head">
+        <SidebarNav store={s} items={navItems()} route={route()} go={nav.go} openTab={openLink} editing={editing()} />
+        <div class="tree-head" id="side-notes">
           Notes
           <IconButton label="Daily note" onClick={() => nav.daily()}><NotebookPen size={13} /></IconButton>
           <IconButton label="New section" onClick={() => tree?.create("section")}><Rows3 size={13} /></IconButton>
@@ -584,10 +640,12 @@ export function Shell(props: { store: Store }) {
       <Show when={store().aiEnabled && aiLayout() === "command"}>
         <CommandAi store={s} nav={nav} route={route} open={aiOpen()} onOpen={() => setAiOpen(true)} onClose={() => setAiOpen(false)} register={(focus) => (focusAi = focus)} />
       </Show>
+      <Show when={!narrow()}>
       <footer class="status">
         <button class={store().offline ? "sync offline" : store().error ? "sync error" : "sync"} onClick={() => s.refresh()} title={`${store().error || "Sync now"}\n${versionsTitle()}`}>
           <Show when={store().offline} fallback={<RefreshCw size={12} class={store().syncing ? "spin" : ""} />}><CloudOff size={12} /></Show>
           {syncLabel()}
+          <Show when={syncReason()}><span class="reason">· {syncReason()}</span></Show>
         </button>
         <Show when={updateAvailable()}>
           <a href="#/settings/about" class="update" title={versionsTitle()}><span class="dot" aria-hidden="true" />Update available</a>
@@ -600,16 +658,69 @@ export function Shell(props: { store: Store }) {
         <Show when={store().aiEnabled && aiLayout() === "anchored"}>
           <div class="ai-status-ask" data-ai-ui><ProposalBar store={s} bulkKey="status" actions={store().ai.proposals} nav={nav} /></div>
         </Show>
-        <Show when={opens() && !aiOpen() && store().aiEnabled && (store().ai.working || store().ai.proposals.length)}>
-          <button type="button" class="ai-pill" title={`Show the AI (${keyLabel("Mod+J")})`} onClick={() => setAiOpen(true)}>
-            {store().ai.working ? "Working…" : `${store().ai.proposals.length} pending`}
-          </button>
-        </Show>
+        <Show when={aiActivity()}>{(text) => (
+          <button type="button" class="ai-pill" title={`Show the AI (${keyLabel("Mod+J")})`} onClick={() => setAiOpen(true)}>{text()}</button>
+        )}</Show>
         <Show when={store().runningFocus}>{(f) => (
           <a href="#/focus" aria-current={current("focus")} class="running" {...draggable({ type: "route", route: "focus" }, "Focus")}><Timer size={12} />{f().task_title || "Focus"}</a>
         )}</Show>
         <a href="#/settings" aria-current={current("settings")} title="Settings" aria-label="Settings" {...draggable({ type: "route", route: "settings" }, "Settings")}><Settings size={13} /></a>
       </footer>
+      </Show>
+      <Show when={narrow()}>
+        <BottomNav route={route()} trayOpen={chatOpen()} moreOpen={moreOpen()} badge={aiBadge()} onNotes={openNotes} onMore={() => setMoreOpen(true)} />
+      </Show>
+      <Dialog open={moreOpen()} onOpenChange={setMoreOpen}>
+        <DialogContent class="more-sheet" sheet={false}>
+          <DialogTitle>More</DialogTitle>
+          <nav class="more-list" aria-label="More" onClick={(e) => { if ((e.target as Element).closest("a")) setMoreOpen(false); }}>
+            <Show when={store().aiEnabled}>
+              <button type="button" class="more-row" onClick={() => { setMoreOpen(false); openAi(); }}>
+                <MessageSquare size={18} aria-hidden="true" /><span class="label">AI</span>
+                <Show when={aiActivity()}>{(text) => <span class="meta">{text()}</span>}</Show>
+              </button>
+            </Show>
+            <a class="more-row" href="#/focus" aria-current={current("focus")}>
+              <Timer size={18} aria-hidden="true" /><span class="label">Focus</span>
+              <Show when={store().runningFocus}>{(f) => <span class="meta running">{f().task_title || "Running"}</span>}</Show>
+            </a>
+            <a class="more-row" href="#/settings" aria-current={current("settings")}>
+              <Settings size={18} aria-hidden="true" /><span class="label">Settings</span>
+            </a>
+            <Show when={updateAvailable()}>
+              <a class="more-row" href="#/settings/about"><span class="update-dot" aria-hidden="true" /><span class="label">Update available</span></a>
+            </Show>
+          </nav>
+          <section class="more-sync" classList={{ error: !!syncReason(), offline: store().offline }} aria-label="Sync">
+            <Show when={store().offline} fallback={<RefreshCw size={16} class={store().syncing ? "spin" : ""} aria-hidden="true" />}><CloudOff size={16} aria-hidden="true" /></Show>
+            <p>
+              <span>{syncLabel() || "Not synced yet"}</span>
+              <Show when={syncReason()}><span class="reason">{syncReason()}</span></Show>
+            </p>
+            <Button size="sm" variant="outline" onClick={() => s.refresh()}>Sync now</Button>
+          </section>
+          <section class="more-tabs" aria-labelledby="more-tabs-head">
+            <h3 id="more-tabs-head">Open tabs</h3>
+            <ul>
+              <Index each={ws.tabs()}>{(tab, i) => (
+                <li>
+                  <button type="button" class="more-row" aria-current={tab().active ? "true" : undefined} onClick={() => { setMoreOpen(false); ws.activateTab(i); }}><span class="label">{tab().label}</span></button>
+                  <IconButton label={`Close ${tab().label}`} onClick={() => ws.closeTab(i)}><X size={16} /></IconButton>
+                </li>
+              )}</Index>
+            </ul>
+            <button type="button" class="more-row" onClick={() => { setMoreOpen(false); ws.newTab(); }}><SquarePlus size={18} aria-hidden="true" /><span class="label">New tab</span></button>
+            <button type="button" class="more-row" aria-expanded={widgetsOpen() ? "true" : "false"} onClick={() => setWidgetsOpen(!widgetsOpen())}><LayoutGrid size={18} aria-hidden="true" /><span class="label">Add widget…</span></button>
+            <Show when={widgetsOpen()}>
+              <ul class="more-widgets" aria-label="Widgets">
+                <For each={ws.widgetKinds()}>{(w) => (
+                  <li><button type="button" class="more-row" onClick={() => { setMoreOpen(false); void ws.addWidget(w.kind); }}><span class="label">{w.name}</span></button></li>
+                )}</For>
+              </ul>
+            </Show>
+          </section>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={menuOpen()} onOpenChange={setMenuOpen}>
         <DialogContent>

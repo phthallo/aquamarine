@@ -5,6 +5,7 @@
 import { ApiError } from "./api";
 import { CORE, keysFor, type KeyOwner, type StoredRecord } from "./collection_keys";
 import { derivedFields } from "./markdown";
+import { recordError } from "./diagnostics";
 
 export const PAGE_FIELDS = ["title", "body"] as const;
 // record_refs is a list in the API and joined with commas when sealed.
@@ -25,8 +26,13 @@ export function keyProblem(collection: "pages" | "calendar_events", e: unknown):
   if (/no key/.test(detail)) {
     return `This device doesn't have the key for this workspace's encrypted ${what}, so it can't save them. Approve it from the desktop app in Settings → Encryption.`;
   }
-  return `This device could not encrypt these ${what} (${detail}).`;
+  // The key store's own sentences (keychain locked, key lost) say what to do.
+  if (/^[A-Z].*\.$/s.test(detail)) return detail;
+  recordError(e);
+  return "Couldn't encrypt this. Reload the app, then try again.";
 }
+
+export const NO_PAGE_KEY = "This note is end-to-end encrypted and this device has no key for it. Approve this device in Settings → Encryption.";
 
 // Which collection a sealed object from the API belongs to. Extension
 // records carry `collection` and are opened by the extension host; calendar
@@ -170,7 +176,7 @@ export class Sealing {
     const { title: newTitle, body: newBody, ...rest } = attrs;
     const title = "title" in attrs ? newTitle : current.title;
     const body = "body" in attrs ? newBody : current.body;
-    if (typeof body !== "string") throw new ApiError(403, "This page is end-to-end encrypted and this device has no key for it.", { locked: true });
+    if (typeof body !== "string") throw new ApiError(403, NO_PAGE_KEY, { locked: true });
     const sealed = await this.seal("pages", id, { title: typeof title === "string" ? title : "", body });
     const parsed = derivedFields(body);
     const listed = typeof rest.tag_names === "string" ? rest.tag_names.split(",").map((t: string) => t.trim()).filter(Boolean) : tags;
