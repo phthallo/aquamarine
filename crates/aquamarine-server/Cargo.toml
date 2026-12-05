@@ -21,8 +21,14 @@ futures-util = { version = "0.3.34", default-features = false }
 getrandom = "0.2.17"
 hmac = "0.12.1"
 lettre = { version = "0.11.24", default-features = false, features = ["builder", "smtp-transport", "rustls-tls"] }
+# Attachment storage, S3 or a directory. Ring, as the rest of the TLS uses:
+# object_store's "aws" feature brings aws-lc-sys, whose OpenSSL licence
+# deny.toml does not allow.
+object_store = { version = "0.14.2", default-features = false, features = ["aws-base", "fs", "reqwest", "ring"] }
 regex = "1.13.1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rmcp = { version = "3.10.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 serde = "1"
 serde_cbor_2 = "0.13.0"
 serde_json = "1.0.154"

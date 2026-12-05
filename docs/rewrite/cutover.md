@@ -67,6 +67,12 @@ Optional, with the default when unset:
 | `AQUAMARINE_<PROVIDER>_CLIENT_ID`, `_CLIENT_SECRET`, `_SIGNING_SECRET` | Slack, Google Calendar and Todoist OAuth (`routes/connections.rs`). Names are in `.env.example`. |
 | `AQUAMARINE_GITHUB_CLIENT_ID`, `AQUAMARINE_GITHUB_CLIENT_SECRET` | GitHub sign-in (`routes/sessions.rs`). |
 | `ANTHROPIC_BASE_URL` | Overrides the Anthropic API base URL (`routes/ai/ask.rs`). |
+| `AQUAMARINE_S3_BUCKET` | Keeps note attachments in this S3-compatible bucket (`files.rs`). When unset, they go to `AQUAMARINE_FILES_DIR` on local disk. Set it in production: the image's directory is lost on every redeploy unless a volume is mounted there. |
+| `AQUAMARINE_S3_ENDPOINT` | The bucket's server, such as `http://minio:9000` for MinIO. Unset means AWS. Requests are path-style; plain `http://` is allowed only when the endpoint says so. |
+| `AQUAMARINE_S3_REGION` | Default `us-east-1`, which MinIO accepts. |
+| `AQUAMARINE_S3_ACCESS_KEY_ID`, `AQUAMARINE_S3_SECRET_ACCESS_KEY` | Required when the bucket is set. The key needs get, put, delete and copy on the bucket. |
+| `AQUAMARINE_FILES_DIR` | Attachments without S3. Default `storage/files`, relative to the working directory; the image sets `/app/storage/files`. The server makes it at start and refuses to start if it cannot. |
+| `AQUAMARINE_ATTACHMENT_MAX_MB` | Largest attachment, in MB. Default 25. |
 
 Copy the provider and GitHub values from the Rails environment. Providers
 left blank answer "not set up", as in Rails.
@@ -211,13 +217,18 @@ The owner does these by hand in the `aquamarine` app.
    - Optional: `AQUAMARINE_MAIL_FROM`, the provider OAuth variables,
      `AQUAMARINE_GITHUB_CLIENT_ID` and `AQUAMARINE_GITHUB_CLIENT_SECRET`,
      `ANTHROPIC_BASE_URL`.
+   - Attachments: `AQUAMARINE_S3_BUCKET`, `AQUAMARINE_S3_ENDPOINT`,
+     `AQUAMARINE_S3_ACCESS_KEY_ID` and `AQUAMARINE_S3_SECRET_ACCESS_KEY` for
+     the MinIO service. Without them attachments are written inside the
+     container and lost on the next deploy.
    - Coolify's Rails setup already has `AQUAMARINE_DATABASE_HOST`, `_PORT`,
      `_USER` and `_PASSWORD`. With `DATABASE_URL` unset, the server builds
      its URL from them for the primary database `aquamarine_production`.
    - sqlx is built without TLS, so a `DATABASE_URL` must not require it.
      `sslmode=require` fails. Coolify's internal network connection is plain.
-   - The image sets `AQUAMARINE_BIND`, `AQUAMARINE_WEB_DIST` and
-     `AQUAMARINE_COMMUNITY_DIR`. Leave them unset in Coolify.
+   - The image sets `AQUAMARINE_BIND`, `AQUAMARINE_WEB_DIST`,
+     `AQUAMARINE_COMMUNITY_DIR` and `AQUAMARINE_FILES_DIR`. Leave them unset
+     in Coolify.
    - Keep the Rails-only variables for the rollback.
 6. Deploy, then run the checks in step 4.
 

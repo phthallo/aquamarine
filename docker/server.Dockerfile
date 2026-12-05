@@ -86,13 +86,16 @@ WORKDIR /app
 COPY --from=built /out/aquamarine-server /usr/local/bin/aquamarine-server
 COPY --from=built /src/clients/app/dist clients/app/dist
 COPY community community
+# Attachments when no S3 bucket is set; lost on redeploy without a volume.
+RUN mkdir -p storage/files && chown -R 1000:1000 storage
 
 # Docker lets unprivileged users bind ports below 1024 inside the container
 # (net.ipv4.ip_unprivileged_port_start=0).
 ENV AQUAMARINE_ENV=production \
     AQUAMARINE_BIND=0.0.0.0:80 \
     AQUAMARINE_WEB_DIST=/app/clients/app/dist \
-    AQUAMARINE_COMMUNITY_DIR=/app/community
+    AQUAMARINE_COMMUNITY_DIR=/app/community \
+    AQUAMARINE_FILES_DIR=/app/storage/files
 
 USER 1000:1000
 EXPOSE 80
