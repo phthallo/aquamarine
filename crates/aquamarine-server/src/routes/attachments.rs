@@ -297,21 +297,16 @@ async fn save(
     let account = ctx.account.id;
     let mut tx = state.pool.begin().await?;
     lock(&mut tx, account, &stored.sha256).await?;
-    if let Kind::Sealed {
-        ciphertext,
-        key_version,
-    } = kind
-    {
-        sealed::match_current_key(
-            &mut tx,
-            account,
-            "pages",
-            Some(ciphertext),
-            Some(*key_version),
-            false,
-        )
-        .await?;
-    }
+    // A plain name is sealed data too, so a plain upload fails once pages
+    // are encrypted.
+    let (ciphertext, key_version) = match kind {
+        Kind::Sealed {
+            ciphertext,
+            key_version,
+        } => (Some(ciphertext.as_str()), Some(*key_version)),
+        Kind::Plain { .. } => (None, None),
+    };
+    sealed::match_current_key(&mut tx, account, "pages", ciphertext, key_version, false).await?;
     state
         .files
         .promote(account, stored)
