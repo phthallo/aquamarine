@@ -264,7 +264,7 @@ fn attached_images(env: &Env) -> Outcome {
     page(&resp)?;
     has(
         &resp,
-        &format!(r#"<img src="/p/{slug}/files/Beach%20Day.png" alt="Beach Day.png" />"#),
+        &format!(r#"<img src="/p/{slug}/files/Beach%20Day.png" alt="" />"#),
     )?;
     has(&resp, "File not available")?;
     has(&resp, "Image not available")?;

@@ -281,7 +281,10 @@ function attachmentNode(l: WikiMatch, found: { name: string; url: string | null 
     // Obsidian's `![[photo.png|300]]` sets the width.
     const size = stripEdges(l.alias ?? "").match(/^(\d+)(?:x(\d+))?$/);
     if (size) img.width = Number(size[1]);
-    img.alt = size ? found.name : wikiText(l) === l.title ? found.name : wikiText(l);
+    // A file name says nothing about the picture.
+    img.alt = size || wikiText(l) === l.title ? "" : wikiText(l);
+    img.setAttribute("loading", "lazy");
+    img.setAttribute("decoding", "async");
     img.className = "attachment-image";
     img.dataset.attachment = found.name;
     return img;

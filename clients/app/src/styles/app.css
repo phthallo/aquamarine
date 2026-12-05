@@ -662,6 +662,9 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .rich .wikilink[data-embed][data-upload="failed"] { outline: 1.5px dashed var(--danger); outline-offset: 2px; }
 .rich .wikilink[data-embed][data-upload="failed"] > .embed-status { color: var(--danger); }
 .prose img.attachment-image { display: block; max-width: 100%; height: auto; margin: 0 0 12px; border-radius: var(--radius); }
+/* A tall photo fits on screen; `|300` still sets the width. */
+img.attachment-image { max-width: 100%; max-height: 70vh; object-fit: contain; }
+img.attachment-image:not([width]) { width: auto; }
 .rich .wikilink[data-embed] > img.attachment-image { display: block; margin: 0; }
 .task .flag { color: var(--warn); font-size: var(--text-xs); }
 .task.overdue .due { color: var(--danger); }

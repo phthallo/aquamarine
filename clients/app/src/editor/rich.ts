@@ -306,6 +306,7 @@ class EmbedView implements NodeView {
   private again = false;
   private gone = false;
   private uploadState: RichOptions["uploadState"];
+  private alt: string;
   constructor(node: Node, imageUrl: (name: string) => Promise<string | null>, watch?: (fn: () => void) => () => void, uploadState?: RichOptions["uploadState"]) {
     const raw = String(node.attrs.raw);
     this.imageUrl = imageUrl;
@@ -315,6 +316,9 @@ class EmbedView implements NodeView {
     this.dom.dataset.wiki = wikiTarget(raw);
     this.dom.dataset.embed = "";
     this.dom.textContent = wikiLabel(raw);
+    // `![[x.png|a dog]]` describes the picture; `|300` is a width.
+    const label = wikiLabel(raw);
+    this.alt = label === this.dom.dataset.wiki || /^\d+(x\d+)?$/.test(label) ? "" : label;
     this.show();
     this.unwatch = watch?.(() => this.show()) ?? (() => {});
   }
@@ -333,7 +337,8 @@ class EmbedView implements NodeView {
       if (this.gone || this.dom.querySelector("img")) return;
       const img = document.createElement("img");
       img.src = url;
-      img.alt = name;
+      img.alt = this.alt;
+      img.setAttribute("decoding", "async");
       img.className = "attachment-image";
       this.dom.replaceChildren(img);
     });

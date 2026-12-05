@@ -120,7 +120,9 @@ describe("attachments", () => {
 
     expect(await early).toBe("blob:test/0");
     const html = render(doc.text, { attachment: attachments.lookup });
-    expect(html).toMatch(/<img src="blob:test\/0" alt="photo.png" class="attachment-image"/);
+    // A file name describes nothing; the `|` text does, and a number is a width.
+    expect(html).toMatch(/<img src="blob:test\/0" alt="" loading="lazy" decoding="async" class="attachment-image"/);
+    expect(render("![[photo.png|a sunny beach]] ![[photo.png|300]]", { attachment: attachments.lookup })).toMatch(/alt="a sunny beach".*width="300" alt=""/);
     expect(await urls.get("blob:test/0")!.arrayBuffer()).toEqual(new Uint8Array([137, 80, 78, 71, 1, 2, 3]).buffer);
     // Without the workspace's files the embed reads as before.
     expect(render(doc.text)).toContain("Image not available");
