@@ -173,6 +173,14 @@ fn attachments_rekey(env: &Env) -> Outcome {
     )?
     .status(201)?;
 
+    // The install the server makes itself declares the collections a re-key reads.
+    env.exec(
+        sqlx::query(
+            "UPDATE extension_installs SET declaration = $2 WHERE account_id = $1 AND extension_id = 'aquamarine'",
+        )
+        .bind(ws.account_id)
+        .bind(json!({ "collections": { "pages": { "schema": { "type": "object" } }, "calendar_events": { "schema": { "type": "object" } } }, "tools": [] })),
+    )?;
     let path = "/extensions/aquamarine/encryption/pages";
     let stamped = |read: Resp| -> Result<Vec<Value>, String> {
         read.body
