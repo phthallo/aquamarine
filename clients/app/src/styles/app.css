@@ -654,7 +654,7 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .draft-notice { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: var(--text-sm); color: var(--danger); }
 .upload-notice { font-size: var(--text-sm); color: var(--ink-3); }
 .prose img.attachment-image { display: block; max-width: 100%; height: auto; margin: 0 0 12px; border-radius: var(--radius); }
-.rich .wikilink[data-embed] > img.attachment-image { display: inline-block; vertical-align: top; }
+.rich .wikilink[data-embed] > img.attachment-image { display: block; margin: 0; }
 .task .flag { color: var(--warn); font-size: var(--text-xs); }
 .task.overdue .due { color: var(--danger); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
@@ -1048,7 +1048,8 @@ button.event:not(.block):hover { background: var(--state-hover); }
 .doc .rich { flex: 1; outline: none; color: var(--ink); max-width: none; }
 .doc .rich[data-empty]::before { content: attr(data-placeholder); position: absolute; color: var(--ink-3); pointer-events: none; }
 .doc .rich .wikilink { color: var(--link); background: var(--accent-soft); padding: 0 3px; border-radius: var(--radius-sm); }
-.doc .rich .wikilink[data-embed]:has(> img.attachment-image) { background: none; padding: 0; }
+/* Wraps the image so the selected-node outline goes around all of it. */
+.doc .rich .wikilink[data-embed]:has(> img.attachment-image) { display: inline-block; vertical-align: top; max-width: 100%; margin-bottom: 12px; background: none; padding: 0; border-radius: var(--radius); }
 .doc .rich a { color: var(--accent-text); }
 .doc .rich sup.footnote-ref { color: var(--link); font-size: 0.75em; line-height: 0; }
 .doc .rich .footnote-def { display: flex; gap: 6px; align-items: baseline; font-size: var(--text-sm); color: var(--ink-2); margin: 0 0 8px; }
