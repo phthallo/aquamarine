@@ -148,6 +148,9 @@ export class Attachments {
 
   // The server's list has been read since the workspace opened.
   loaded = false;
+  // Every file on the server could be opened here; false while some are
+  // sealed under keys this device does not hold.
+  complete = true;
 
   constructor(host: AttachmentHost) { this.host = host; }
 
@@ -232,6 +235,7 @@ export class Attachments {
     const rows = await this.host.api().attachments();
     const list = await this.opened(rows);
     this.loaded = true;
+    this.complete = list.length === rows.filter((r) => r.sealed || r.name).length;
     const same = list.length === this.byId.size && list.every((a) => {
       const known = this.byId.get(a.id);
       return known?.name === a.name && known.key === a.key && known.content_type === a.content_type;
@@ -250,6 +254,7 @@ export class Attachments {
     } else {
       const [a] = await this.opened([change.record as unknown as StoredAttachment]);
       if (a) this.put(a);
+      else this.complete = false;
     }
     this.changed();
   }
@@ -257,6 +262,7 @@ export class Attachments {
   clear() {
     for (const id of [...this.byId.keys()]) this.drop(id);
     this.loaded = false;
+    this.complete = true;
     this.loading.clear();
     this.uploads = [];
   }

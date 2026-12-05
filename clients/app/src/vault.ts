@@ -587,30 +587,40 @@ export class Vault extends EventTarget {
   }
 
   // Attachments at the top of the folder by name, each downloaded once and
-  // removed when it is deleted. Files added to the folder are not uploaded.
+  // removed when it is deleted. Files added to the folder are not uploaded,
+  // and a file there that this did not write is never replaced.
   async mirrorFiles(index: Index, generation: number) {
     const fs = this.fs!;
     const attachments = this.store.attachments;
     if (!fs.writeBytes || !attachments.loaded) return;
     const list = attachments.list();
+    // Some files could not be opened (keys locked): those not listed may
+    // still exist, so nothing is removed and what was written is kept.
+    const complete = attachments.complete;
     const notes = new Set(Object.values(index.pages).map((e) => e.path.toLowerCase()));
-    const written: Record<string, string> = {};
+    const mirrored = new Set(Object.values(index.files ?? {}).map((n) => n.toLowerCase()));
+    const onDisk = new Set((await fs.readDir(this.file("")).catch(() => [])).filter((e) => !e.isDirectory).map((e) => e.name.toLowerCase()));
+    const written: Record<string, string> = complete ? {} : { ...index.files };
     for (const a of list) {
       if (this.store.stale(generation)) return;
-      if (notes.has(a.name.toLowerCase()) || TASK_PATHS.has(a.name)) continue;
+      const lower = a.name.toLowerCase();
+      if (notes.has(lower) || TASK_PATHS.has(a.name)) continue;
       if (index.files?.[a.id] === a.name) {
         written[a.id] = a.name;
         continue;
       }
+      if (onDisk.has(lower) && !mirrored.has(lower)) continue;
       // One that can't be downloaded now (offline) is tried on a later run.
       try {
         await fs.writeBytes(this.file(a.name), await attachments.bytes(a));
         written[a.id] = a.name;
       } catch { /* next run */ }
     }
-    const live = new Set(list.map((a) => a.id));
-    for (const [id, name] of Object.entries(index.files ?? {})) {
-      if (!live.has(id) && !Object.values(written).includes(name)) await fs.remove(this.file(name));
+    if (complete) {
+      const live = new Set(list.map((a) => a.id));
+      for (const [id, name] of Object.entries(index.files ?? {})) {
+        if (!live.has(id) && !Object.values(written).includes(name)) await fs.remove(this.file(name));
+      }
     }
     index.files = written;
   }
