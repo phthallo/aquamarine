@@ -52,6 +52,9 @@ const BUTTONS: { format: Format; label: string; icon: typeof Bold; key?: string 
 // Files pasted or dropped into a note, and the images it embeds.
 export interface AttachmentSource {
   add(file: File, edit: NoteEdit): void;
+  // Marks `edit` as the editor open on the note until the returned
+  // function is called.
+  editing(edit: NoteEdit): () => void;
   imageUrl(name: string): Promise<string | null>;
   lookup: AttachmentLookup;
 }
@@ -247,32 +250,33 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     view.focus();
   }
 
+  // How an upload edits this editor's note.
+  const removed = () => view == null || view.isDestroyed;
+  const noteEdit: NoteEdit = {
+    insert(markdown) {
+      if (removed()) return;
+      const tr = view!.state.tr.replaceSelectionWith(schema.nodes.wikilink.create({ raw: markdown }), false);
+      view!.dispatch(tr.insertText(" ").scrollIntoView());
+    },
+    replace(markdown, next) {
+      if (removed()) return;
+      let at: number | null = null;
+      view!.state.doc.descendants((node, pos) => {
+        if (at == null && node.type === schema.nodes.wikilink && node.attrs.raw === markdown) at = pos;
+        return at == null;
+      });
+      if (at == null) return;
+      const tr = next ? view!.state.tr.replaceWith(at, at + 1, schema.nodes.wikilink.create({ raw: next })) : view!.state.tr.delete(at, at + 1);
+      view!.dispatch(tr);
+    }
+  };
+
   // The link for each added file goes where it was dropped or pasted.
   function addFiles(files: File[], at: number | null) {
     const source = props.attachments;
     if (!view || !source) return;
     if (at != null) view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(at))));
-    const removed = () => view == null || view.isDestroyed;
-    for (const file of files) {
-      source.add(file, {
-        insert(markdown) {
-          if (removed()) return;
-          const tr = view!.state.tr.replaceSelectionWith(schema.nodes.wikilink.create({ raw: markdown }), false);
-          view!.dispatch(tr.insertText(" ").scrollIntoView());
-        },
-        replace(markdown, next) {
-          if (removed()) return;
-          let at: number | null = null;
-          view!.state.doc.descendants((node, pos) => {
-            if (at == null && node.type === schema.nodes.wikilink && node.attrs.raw === markdown) at = pos;
-            return at == null;
-          });
-          if (at == null) return;
-          const tr = next ? view!.state.tr.replaceWith(at, at + 1, schema.nodes.wikilink.create({ raw: next })) : view!.state.tr.delete(at, at + 1);
-          view!.dispatch(tr);
-        }
-      });
-    }
+    for (const file of files) source.add(file, noteEdit);
     view.focus();
   }
 
@@ -330,6 +334,8 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       document.removeEventListener("keyup", up, true);
       window.removeEventListener("blur", up);
     });
+    const stopEditing = props.attachments?.editing(noteEdit);
+    if (stopEditing) onCleanup(stopEditing);
     props.ref?.(() => view?.focus());
   });
 
@@ -500,23 +506,22 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
       coords: (pos: number) => v.coordsAtPos(pos)
     };
   }
+  const noteEdit: NoteEdit = {
+    insert(markdown) {
+      if (!view) return;
+      const { from, to } = view.state.selection.main;
+      view.dispatch({ changes: { from, to, insert: `${markdown} ` }, selection: { anchor: from + markdown.length + 1 }, scrollIntoView: true });
+    },
+    replace(markdown, next) {
+      const at = view?.state.doc.toString().indexOf(markdown) ?? -1;
+      if (at >= 0) view!.dispatch({ changes: { from: at, to: at + markdown.length, insert: next } });
+    }
+  };
   function addFiles(files: File[], at: number | null) {
     const source = props.attachments;
     if (!view || !source) return;
     if (at != null) view.dispatch({ selection: { anchor: at } });
-    for (const file of files) {
-      source.add(file, {
-        insert(markdown) {
-          if (!view) return;
-          const { from, to } = view.state.selection.main;
-          view.dispatch({ changes: { from, to, insert: `${markdown} ` }, selection: { anchor: from + markdown.length + 1 }, scrollIntoView: true });
-        },
-        replace(markdown, next) {
-          const at = view?.state.doc.toString().indexOf(markdown) ?? -1;
-          if (at >= 0) view!.dispatch({ changes: { from: at, to: at + markdown.length, insert: next } });
-        }
-      });
-    }
+    for (const file of files) source.add(file, noteEdit);
     view.focus();
   }
 
@@ -533,6 +538,8 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
     const scrolled = (e: Event) => suggestions.scrolled(e.target);
     document.addEventListener("scroll", scrolled, true);
     onCleanup(() => document.removeEventListener("scroll", scrolled, true));
+    const stopEditing = props.attachments?.editing(noteEdit);
+    if (stopEditing) onCleanup(stopEditing);
     props.ref?.(() => view?.focus());
   });
   createEffect(on(() => props.body, (body) => { if (view) syncSource(view, body); }, { defer: true }));

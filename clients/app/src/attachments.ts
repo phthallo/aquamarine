@@ -39,6 +39,10 @@ export interface AttachmentHost {
   keys(): AttachmentKeys;
   account(): string | null;
   changed(): void;
+  // A note's id as the server knows it, also for one made on this device.
+  noteId(page: string): string;
+  // Rewrites the stored body of note `page`, for a note no editor has open.
+  editNote(page: string, edit: (body: string) => string): void;
 }
 
 // An upload on its way, or one the server refused, kept with its reason
@@ -49,6 +53,8 @@ export interface Upload {
   name: string;
   error: string | null;
   edit: NoteEdit;
+  // The note it was added to, when it has an id.
+  page: string | null;
   // Settles when the server has answered.
   sent: Promise<void>;
 }
@@ -135,12 +141,34 @@ export class Attachments {
   private byName = new Map<string, Attachment>();
   private urls = new Map<string, string>();
   private loading = new Map<string, Promise<string | null>>();
+  // The editor open on each note, which a later rename of a link goes
+  // through so unsaved typing is kept.
+  private editors = new Map<string, NoteEdit>();
   uploads: Upload[] = [];
 
   // The server's list has been read since the workspace opened.
   loaded = false;
 
   constructor(host: AttachmentHost) { this.host = host; }
+
+  // Marks `edit` as the editor open on note `page` until the returned
+  // function is called.
+  editing(page: string, edit: NoteEdit) {
+    this.editors.set(this.host.noteId(page), edit);
+    return () => {
+      for (const [id, open] of this.editors) if (open === edit) this.editors.delete(id);
+    };
+  }
+
+  // Replaces a link in the note the upload went into: in its open editor,
+  // else in the stored note.
+  private relink(upload: Upload, markdown: string, next: string) {
+    if (upload.page == null) return upload.edit.replace(markdown, next);
+    const page = this.host.noteId(upload.page);
+    const open = this.editors.get(page) ?? [...this.editors].find(([id]) => this.host.noteId(id) === page)?.[1];
+    if (open) open.replace(markdown, next);
+    else this.host.editNote(page, (body) => body.replace(markdown, next));
+  }
 
   list(): Attachment[] { return [...this.byId.values()]; }
 
@@ -277,11 +305,11 @@ export class Attachments {
     return this.find(name) != null || this.uploads.some((u) => key(u.name) === key(name));
   }
 
-  // Puts the link to `file` into the note at once and uploads the file. A
-  // refused upload stays in `uploads` with its reason, its link in place.
-  add(file: File, edit: NoteEdit): Upload {
+  // Puts the link to `file` into note `page` at once and uploads the file.
+  // A refused upload stays in `uploads` with its reason, its link in place.
+  add(file: File, edit: NoteEdit, page: string | null = null): Upload {
     const name = freeName(uploadName(file), (n) => this.taken(n));
-    const upload: Upload = { id: crypto.randomUUID(), file, name, error: null, edit, sent: Promise.resolve() };
+    const upload: Upload = { id: crypto.randomUUID(), file, name, error: null, edit, page, sent: Promise.resolve() };
     this.uploads = [...this.uploads, upload];
     // Before the insert: the editor asks for the image as the link goes in,
     // and url() waits on `sent`.
@@ -302,7 +330,7 @@ export class Attachments {
   discard(id: string) {
     const upload = this.uploads.find((u) => u.id === id);
     this.uploads = this.uploads.filter((u) => u.id !== id);
-    upload?.edit.replace(embedMarkdown(upload.name), "");
+    if (upload) this.relink(upload, embedMarkdown(upload.name), "");
     this.host.changed();
   }
 
@@ -316,7 +344,7 @@ export class Attachments {
       this.put(made);
       this.uploads = this.uploads.filter((u) => u !== upload);
       // Another device took the name meanwhile.
-      if (made.name !== upload.name) upload.edit.replace(embedMarkdown(upload.name), embedMarkdown(made.name));
+      if (made.name !== upload.name) this.relink(upload, embedMarkdown(upload.name), embedMarkdown(made.name));
     } catch (e) {
       upload.error = e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e);
       this.uploads = [...this.uploads];
@@ -363,7 +391,7 @@ export class Attachments {
         placed.set(vaultPath(path), existing.name);
         continue;
       }
-      const upload: Upload = { id: crypto.randomUUID(), file, name: freeName(name, (n) => this.find(n) != null), error: null, edit: { insert() {}, replace() {} }, sent: Promise.resolve() };
+      const upload: Upload = { id: crypto.randomUUID(), file, name: freeName(name, (n) => this.find(n) != null), error: null, edit: { insert() {}, replace() {} }, page: null, sent: Promise.resolve() };
       try {
         const made = await this.store(upload);
         this.put(made);

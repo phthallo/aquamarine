@@ -226,6 +226,16 @@ export class Store extends EventTarget {
     api: () => this.api,
     account: () => this.accountId,
     changed: () => this.changed(),
+    noteId: (id) => this.serverId(id),
+    editNote: (id, edit) => {
+      void (async () => {
+        let page = this.pages.get(id);
+        if (page && page.body == null && !page.locked) page = await this.loadPage(id);
+        if (!page || page.locked || page.body == null) return;
+        const body = edit(page.body);
+        if (body !== page.body) await this.updatePage(id, { body });
+      })().catch(() => {});
+    },
     keys: () => ({
       encrypted: () => this.api.sealing!.encrypts("pages"),
       seal: (id, data) => keysFor(this).seal(CORE, "pages", id, data),

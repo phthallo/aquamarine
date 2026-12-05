@@ -70,7 +70,7 @@ function setUp(keys: AttachmentKeys = plainKeys) {
   const srv = server();
   const api = new Api({ server: "https://notes.test", token: "t", account: ACCOUNT, fetch: srv.fetch as typeof fetch });
   const changed = vi.fn();
-  const attachments = new Attachments({ api: () => api, keys: () => keys, account: () => ACCOUNT, changed });
+  const attachments = new Attachments({ api: () => api, keys: () => keys, account: () => ACCOUNT, changed, noteId: (id) => id, editNote: () => {} });
   return { srv, attachments, changed };
 }
 
@@ -177,7 +177,7 @@ describe("attachments", () => {
 
     // Another device with the same key lists and reads it.
     const api = new Api({ server: "https://notes.test", token: "t", account: ACCOUNT, fetch: srv.fetch as typeof fetch });
-    const other = new Attachments({ api: () => api, keys: () => keys, account: () => ACCOUNT, changed: () => {} });
+    const other = new Attachments({ api: () => api, keys: () => keys, account: () => ACCOUNT, changed: () => {}, noteId: (id) => id, editNote: () => {} });
     await other.load();
     const found = other.find("Photo.PNG")!;
     expect(found.content_type).toBe("image/png");

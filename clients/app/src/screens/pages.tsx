@@ -571,6 +571,7 @@ function PageEditor(props: PageViewProps) {
           nav={props.nav}
           title={title()}
           pageId={serverId()}
+          noteId={pageId()}
           source={mode() === "source"}
           body={body()}
           onBody={(next) => { setBody(next); changed(); }}
@@ -657,7 +658,7 @@ const VERDICT: Record<SuggestionVerdict, string> = { accepted: "Added", dismisse
 // Edit and source modes: the frontmatter fields above the editor. Tags,
 // category and date live in the frontmatter, so an edit in either place
 // shows in the other.
-function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; title: string; pageId: string | null; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string }) => void; ref: (focus: () => void) => void; suggestRef: (openAtCaret: () => void) => void }) {
+function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; title: string; pageId: string | null; noteId: string | null; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string }) => void; ref: (focus: () => void) => void; suggestRef: (openAtCaret: () => void) => void }) {
   const store = useStore(props.store);
   const linkTarget = createMemo(() => store().linkResolver());
   const host = hostFor(props.store);
@@ -682,7 +683,8 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
     saved: (extensionId, recordId, saved) => savedPill(props.store, extensionId, recordId, saved)
   };
   const attachments: AttachmentSource = {
-    add: (file, edit) => { props.store.attachments.add(file, edit); },
+    add: (file, edit) => { props.store.attachments.add(file, edit, props.noteId); },
+    editing: (edit) => (props.noteId ? props.store.attachments.editing(props.noteId, edit) : () => {}),
     imageUrl: (name) => props.store.attachments.url(name),
     lookup: props.store.attachments.lookup
   };
