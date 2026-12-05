@@ -549,7 +549,7 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
         <ContextChips store={props.store} context={mergeContext(ai().context, context())} off={parts.off()} toggle={parts.toggle} />
         <Show when={ai().busy}><Button variant="outline" size="sm" class="ai-stop" onClick={() => props.store.ai.cancel(ai().id)}>Stop</Button></Show>
         <Show when={runs().length && !ai().busy}><button type="button" class="link ai-link" data-tone="quiet" onClick={() => { props.store.ai.restart(ai().id); input.focus(); }}>New conversation</button></Show>
-        <button type="button" class="link ai-link" data-tone="quiet" onClick={() => props.nav.go("settings/assistant")}>History</button>
+        <button type="button" class="link ai-link" data-tone="quiet" onClick={() => props.nav.go("settings/ai")}>History</button>
         <button type="button" class="link ai-link" data-tone="quiet" title="Hide (Esc)" onClick={props.onClose}>Hide</button>
       </div>
       <Show when={ai().error}><p class="ai-error" role="alert">{ai().error}</p></Show>

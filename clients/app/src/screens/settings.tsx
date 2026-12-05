@@ -1,5 +1,8 @@
-import { createEffect, createResource, createSignal, For, Show, Switch, Match } from "solid-js";
+import { createEffect, createResource, createSignal, For, Show, Switch, Match, onCleanup, onMount } from "solid-js";
+import { ChevronLeft, ChevronRight } from "lucide-solid";
 import { mountScreen, useStore } from "../solid";
+import { useTileSize } from "~/ui/responsive";
+import { NARROW } from "./workspace";
 import type { Store } from "../store";
 import type { Screen } from "./shell";
 import { Button } from "~/ui/button";
@@ -31,7 +34,7 @@ import { About, Diagnostics } from "./settings/about";
 
 export const SETTINGS_GROUPS = [
   { name: "You", tabs: ["General", "Appearance", "Workday"] },
-  { name: "AI", tabs: ["Assistant", "Models and tools"] },
+  { name: "AI", tabs: ["AI", "Models and tools"] },
   { name: "Workspace", tabs: ["Workspace", "Tags", "Integrations", "Extensions", "Data"] },
   { name: "Account", tabs: ["Account", "Encryption", "Developer", "About"] }
 ] as const;
@@ -42,6 +45,17 @@ export const settingsTabSlug = (tab: string) => tab.toLowerCase().replace(/ /g, 
 
 // Module-level so the chosen tab survives leaving and reopening Settings.
 const [tab, setTab] = createSignal<SettingsTab>("General");
+// The section opened from the section list, whose row takes focus when the
+// list shows again.
+let returnTo: SettingsTab | null = null;
+
+// Screens render detached and the shell attaches them afterwards.
+function focusOnceShown(el: () => HTMLElement | undefined) {
+  requestAnimationFrame(() => {
+    const node = el();
+    if (node?.isConnected) node.focus();
+  });
+}
 
 export async function confirmSignOut(store: Store) {
   const ok = store.pending ? await confirmLeave(store, "Sign out") : await confirm("Sign out of this device?", { action: "Sign out", danger: true });
@@ -106,7 +120,7 @@ function Workday(props: { store: Store }) {
 function SearchAnswers(props: { store: Store }) {
   return (
     <div class="group">
-      <h2>Search page answers</h2>
+      <h2>Search answers (separate key)</h2>
       <ManagersOnly store={props.store}>
         <PrefRow store={props.store} name="ai_enabled" label="Answer questions typed on the Search page" />
         <PrefRow store={props.store} name="ai_model" label="Model" />
@@ -121,7 +135,7 @@ function Workspace(props: { store: Store }) {
   const vault = () => store().vault;
   const vaultStatus = () => {
     const v = vault();
-    return v.error || v.notice || (v.busy ? "Writing" : v.mirroredAt ? `Mirrored ${fmtRelative(v.mirroredAt.toISOString())}` : "Not mirrored yet");
+    return v.error || v.notice || (v.busy ? "Saving to folder" : v.mirroredAt ? `Saved to folder ${fmtRelative(v.mirroredAt.toISOString())}` : "Not saved to the folder yet");
   };
   // The old folder keeps its files; the workspace mirrors into the new one.
   async function chooseVault() {
@@ -205,8 +219,82 @@ function Encryption(props: { store: Store }) {
   );
 }
 
-export function Settings(props: { store: Store; extension?: string }) {
-  const store = useStore(props.store);
+// On a phone or in a compact tile: every section as a row, grouped as the
+// tabs are. A row is a link to the section's route, so Back returns here.
+function SectionList(props: { pick: (e: MouseEvent, name: SettingsTab) => void }) {
+  const rows = new Map<SettingsTab, HTMLElement>();
+  onMount(() => {
+    const to = returnTo;
+    returnTo = null;
+    if (to) focusOnceShown(() => rows.get(to));
+  });
+  return (
+    <nav class="settings-list" aria-label="Settings sections">
+      <For each={SETTINGS_GROUPS}>{(group) => (
+        <div class="settings-list-group">
+          <h2 class="settings-list-heading">{group.name}</h2>
+          <ul>
+            <For each={group.tabs}>{(name) => (
+              <li>
+                <a class="settings-list-row" href={`#/settings/${settingsTabSlug(name)}`} ref={(el) => rows.set(name, el)} onClick={(e) => props.pick(e, name)}>
+                  <span class="label">{name}</span>
+                  <ChevronRight size={18} aria-hidden="true" />
+                </a>
+              </li>
+            )}</For>
+          </ul>
+        </div>
+      )}</For>
+    </nav>
+  );
+}
+
+// `section` is true when the route names a section; otherwise the section
+// list opens first where there is no room for the tabs.
+export function Settings(props: { store: Store; extension?: string; section?: boolean }) {
+  let head!: HTMLElement;
+  let backLink: HTMLAnchorElement | undefined;
+  const tile = useTileSize(() => head);
+  const narrowQuery = window.matchMedia?.(NARROW);
+  const [narrow, setNarrow] = createSignal(!!narrowQuery?.matches);
+  const onNarrow = () => setNarrow(!!narrowQuery?.matches);
+  narrowQuery?.addEventListener("change", onNarrow);
+  onCleanup(() => narrowQuery?.removeEventListener("change", onNarrow));
+  const listed = () => narrow() || tile() === "compact";
+  const [open, setOpen] = createSignal(!!props.section);
+  // A section picked from the list puts focus on its back link.
+  let focusBack = !!props.section && returnTo === tab();
+  function backRef(el: HTMLAnchorElement) {
+    backLink = el;
+    if (focusBack) focusOnceShown(() => el);
+    focusBack = false;
+  }
+
+  // In the main view the links change the route and the shell rebuilds
+  // Settings for it. A Settings pane keeps its route, so it switches here.
+  const inMain = () => !!head.closest(".main-leaf");
+  function pick(e: MouseEvent, name: SettingsTab) {
+    setTab(name);
+    returnTo = name;
+    if (inMain()) return;
+    e.preventDefault();
+    focusBack = true;
+    setOpen(true);
+  }
+  function back(e: MouseEvent) {
+    returnTo = tab();
+    if (inMain()) return;
+    e.preventDefault();
+    setOpen(false);
+  }
+  function sectionKey(e: KeyboardEvent) {
+    if (e.key !== "Escape" || e.defaultPrevented) return;
+    const target = e.target as HTMLElement;
+    if (target.closest("input, textarea, select, [contenteditable]")) return;
+    e.preventDefault();
+    backLink?.click();
+  }
+
   function onKey(e: KeyboardEvent) {
     const i = SETTINGS_TABS.indexOf(tab());
     if (e.key === "ArrowDown" || e.key === "ArrowRight") setTab(SETTINGS_TABS[(i + 1) % SETTINGS_TABS.length]);
@@ -217,86 +305,109 @@ export function Settings(props: { store: Store; extension?: string }) {
   }
   return (
     <>
-      <header><h1>Settings</h1></header>
-      <div class="settings-body">
-        <div class="settings-tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical" onKeyDown={onKey}>
-          <For each={SETTINGS_GROUPS}>{(group) => (
-            <div class="settings-tab-group" role="presentation">
-              <div class="settings-tab-heading" aria-hidden="true">{group.name}</div>
-              <For each={group.tabs}>{(name) => (
-                <button
-                  type="button" role="tab" id={`settings-tab-${settingsTabSlug(name)}`} aria-controls="settings-panel"
-                  aria-selected={tab() === name} tabIndex={tab() === name ? 0 : -1} onClick={() => setTab(name)}
-                  ref={(el) => createEffect(() => {
-                    // At narrow widths the tabs scroll sideways; keep the chosen one in view.
-                    if (tab() === name) requestAnimationFrame(() => el.scrollIntoView?.({ block: "nearest", inline: "nearest" }));
-                  })}
-                >{name}</button>
-              )}</For>
-            </div>
-          )}</For>
+      <header ref={head} classList={{ "settings-section-head": listed() && open() }}>
+        <Show when={listed() && open()} fallback={<h1>Settings</h1>}>
+          <a class="settings-back" href="#/settings" ref={backRef} onClick={back}>
+            <ChevronLeft size={18} aria-hidden="true" />Settings
+          </a>
+          <h1>{tab()}</h1>
+        </Show>
+      </header>
+      <Show when={listed()} fallback={
+        <div class="settings-body">
+          <div class="settings-tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical" onKeyDown={onKey}>
+            <For each={SETTINGS_GROUPS}>{(group) => (
+              <div class="settings-tab-group" role="presentation">
+                <div class="settings-tab-heading" aria-hidden="true">{group.name}</div>
+                <For each={group.tabs}>{(name) => (
+                  <button
+                    type="button" role="tab" id={`settings-tab-${settingsTabSlug(name)}`} aria-controls="settings-panel"
+                    aria-selected={tab() === name} tabIndex={tab() === name ? 0 : -1} onClick={() => setTab(name)}
+                    ref={(el) => createEffect(() => {
+                      // At narrow widths the tabs scroll sideways; keep the chosen one in view.
+                      if (tab() === name) requestAnimationFrame(() => el.scrollIntoView?.({ block: "nearest", inline: "nearest" }));
+                    })}
+                  >{name}</button>
+                )}</For>
+              </div>
+            )}</For>
+          </div>
+          <div class="settings-panel" id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${settingsTabSlug(tab())}`}>
+            <h2 class="settings-title">{tab()}</h2>
+            <SectionPanel store={props.store} extension={props.extension} />
+          </div>
         </div>
-        <div class="settings-panel" id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${settingsTabSlug(tab())}`}>
-          <h2 class="settings-title">{tab()}</h2>
-          <Switch>
-            <Match when={tab() === "General"}><General store={props.store} /></Match>
-            <Match when={tab() === "Appearance"}>
-              <div class="group">
-                <PrefRow store={props.store} name="font" />
-                <PrefRow store={props.store} name="density" />
-                <PrefRow store={props.store} name="panels" />
-                <PrefRow store={props.store} name="widget_placement" />
-              </div>
-              <div class="group"><h2>Theme</h2><ThemeEditor store={props.store} /></div>
-              <div class="group">
-                <PrefRow store={props.store} name="custom_css" block hint="Loads after the colours above. Hover a colour's name for its variable, such as --bg." />
-                <PrefRow store={props.store} name="custom_css_in_extensions" label="Apply it to extension views and widgets" hint={null} />
-              </div>
-            </Match>
-            <Match when={tab() === "Workday"}><Workday store={props.store} /></Match>
-            <Match when={tab() === "Assistant"}><AiSettingsPanel store={props.store} /></Match>
-            <Match when={tab() === "Models and tools"}>
-              <ModelsPanel store={props.store}><SearchAnswers store={props.store} /></ModelsPanel>
-            </Match>
-            <Match when={tab() === "Workspace"}><Workspace store={props.store} /></Match>
-            <Match when={tab() === "Tags"}><div class="group"><Tags store={props.store} /></div></Match>
-            <Match when={tab() === "Integrations"}>
-              <div class="group">
-                <ManagersOnly store={props.store}>
-                  <Connections store={props.store} />
-                  <PrefRow store={props.store} name="sync_interval_minutes" label="Sync every" />
-                </ManagersOnly>
-              </div>
-            </Match>
-            <Match when={tab() === "Extensions"}><Extensions store={props.store} focus={props.extension} /></Match>
-            <Match when={tab() === "Data"}>
-              <div class="group">
-                <Export store={props.store} />
-                <Import store={props.store} />
-              </div>
-            </Match>
-            <Match when={tab() === "Account"}>
-              <div class="group">
-                <Row label={`Signed in as ${store().userName}`}>
-                  <Button size="sm" variant="outline" onClick={() => confirmSignOut(props.store)}>Sign out</Button>
-                </Row>
-              </div>
-              <Passkeys store={props.store} />
-              <Devices store={props.store} />
-            </Match>
-            <Match when={tab() === "Encryption"}><Encryption store={props.store} /></Match>
-            <Match when={tab() === "Developer"}>
-              <ManagersOnly store={props.store}><Webhooks store={props.store} /></ManagersOnly>
-              <McpAccess store={props.store} />
-              <DecisionModelPanel store={props.store} />
-              <ExtensionSources store={props.store} />
-              <Diagnostics store={props.store} />
-            </Match>
-            <Match when={tab() === "About"}><About store={props.store} /></Match>
-          </Switch>
-        </div>
-      </div>
+      }>
+        <Show when={open()} fallback={<SectionList pick={pick} />}>
+          {/* A native listener: Solid's delegated one also hears keys from menus and dialogs portalled out of the section. */}
+          <div class="settings-panel" ref={(el) => el.addEventListener("keydown", sectionKey)}>
+            <SectionPanel store={props.store} extension={props.extension} />
+          </div>
+        </Show>
+      </Show>
     </>
+  );
+}
+
+function SectionPanel(props: { store: Store; extension?: string }) {
+  const store = useStore(props.store);
+  return (
+    <Switch>
+      <Match when={tab() === "General"}><General store={props.store} /></Match>
+      <Match when={tab() === "Appearance"}>
+        <div class="group">
+          <PrefRow store={props.store} name="font" />
+          <PrefRow store={props.store} name="density" />
+          <PrefRow store={props.store} name="panels" />
+          <PrefRow store={props.store} name="widget_placement" />
+        </div>
+        <div class="group"><h2>Theme</h2><ThemeEditor store={props.store} /></div>
+        <div class="group">
+          <PrefRow store={props.store} name="custom_css" block hint="Loads after the colours above. Hover a colour's name for its variable, such as --bg." />
+          <PrefRow store={props.store} name="custom_css_in_extensions" label="Apply it to extension views and widgets" hint={null} />
+        </div>
+      </Match>
+      <Match when={tab() === "Workday"}><Workday store={props.store} /></Match>
+      <Match when={tab() === "AI"}><AiSettingsPanel store={props.store} /></Match>
+      <Match when={tab() === "Models and tools"}>
+        <ModelsPanel store={props.store}><SearchAnswers store={props.store} /></ModelsPanel>
+      </Match>
+      <Match when={tab() === "Workspace"}><Workspace store={props.store} /></Match>
+      <Match when={tab() === "Tags"}><div class="group"><Tags store={props.store} /></div></Match>
+      <Match when={tab() === "Integrations"}>
+        <div class="group">
+          <ManagersOnly store={props.store}>
+            <Connections store={props.store} />
+            <PrefRow store={props.store} name="sync_interval_minutes" label="Sync every" />
+          </ManagersOnly>
+        </div>
+      </Match>
+      <Match when={tab() === "Extensions"}><Extensions store={props.store} focus={props.extension} /></Match>
+      <Match when={tab() === "Data"}>
+        <div class="group">
+          <Export store={props.store} />
+          <Import store={props.store} />
+        </div>
+      </Match>
+      <Match when={tab() === "Account"}>
+        <div class="group">
+          <Row label={`Signed in as ${store().userName}`}>
+            <Button size="sm" variant="outline" onClick={() => confirmSignOut(props.store)}>Sign out</Button>
+          </Row>
+        </div>
+        <Passkeys store={props.store} />
+        <Devices store={props.store} />
+      </Match>
+      <Match when={tab() === "Encryption"}><Encryption store={props.store} /></Match>
+      <Match when={tab() === "Developer"}>
+        <ManagersOnly store={props.store}><Webhooks store={props.store} /></ManagersOnly>
+        <McpAccess store={props.store} />
+        <DecisionModelPanel store={props.store} />
+        <ExtensionSources store={props.store} />
+        <Diagnostics store={props.store} />
+      </Match>
+      <Match when={tab() === "About"}><About store={props.store} /></Match>
+    </Switch>
   );
 }
 
@@ -308,5 +419,5 @@ export function settingsScreen(store: Store, initial?: string): Screen {
   const match = slug && SETTINGS_TABS.find((t) => settingsTabSlug(t) === slug);
   if (match) setTab(match);
   const focus = match === "Extensions" && extension ? decodeURIComponent(extension) : undefined;
-  return mountScreen(() => <Settings store={store} extension={focus} />, "page settings");
+  return mountScreen(() => <Settings store={store} extension={focus} section={!!match} />, "page settings");
 }

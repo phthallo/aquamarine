@@ -62,15 +62,15 @@ describe("settings", () => {
     selected().focus();
     press("ArrowDown");
     await tick();
-    expect(selected().textContent).toBe("Assistant");
+    expect(selected().textContent).toBe("AI");
     expect(document.activeElement).toBe(selected());
-    expect(el.querySelector(`[role=tabpanel][aria-labelledby="${selected().id}"] .settings-title`)!.textContent).toBe("Assistant");
+    expect(el.querySelector(`[role=tabpanel][aria-labelledby="${selected().id}"] .settings-title`)!.textContent).toBe("AI");
     press("ArrowLeft");
     await tick();
     expect(selected().textContent).toBe("Workday");
     press("ArrowRight");
     await tick();
-    expect(selected().textContent).toBe("Assistant");
+    expect(selected().textContent).toBe("AI");
     press("ArrowUp");
     await tick();
     expect(selected().textContent).toBe("Workday");
@@ -102,7 +102,7 @@ describe("settings", () => {
     expect(member.el.querySelector("#pref-double_click_ms")!.closest("fieldset")).toBeNull();
     member.show("Workday");
     expect(member.el.querySelector<HTMLInputElement>("#pref-focus_minutes")!.closest("fieldset")!.disabled).toBe(true);
-    member.show("Assistant");
+    member.show("AI");
     await tick();
     expect(member.el.querySelector<HTMLInputElement>("#pref-journal_sweep")!.closest("fieldset")!.disabled).toBe(true);
     member.el.remove();

@@ -62,7 +62,7 @@ export function AiSettingsPanel(props: { store: Store }) {
     setMoving(null);
   }
   async function saveInstructions(text: string) {
-    await attempt(async () => setState(await api().updateAiSettings({ ai_instructions: text })));
+    if (await attempt(async () => setState(await api().updateAiSettings({ ai_instructions: text })))) note("Instructions saved");
   }
 
   return (
