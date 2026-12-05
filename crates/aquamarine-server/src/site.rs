@@ -20,6 +20,25 @@ pub fn host() -> String {
     std::env::var("AQUAMARINE_HOST").unwrap_or_else(|_| "localhost".into())
 }
 
+/// `AQUAMARINE_PUBLIC_IPV4`: the address a bare custom domain's `A` record
+/// points at. Unset, blank or not an IPv4 address reads as none.
+pub fn public_ipv4() -> Option<std::net::Ipv4Addr> {
+    std::env::var("AQUAMARINE_PUBLIC_IPV4")
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
+/// `AQUAMARINE_PUBLIC_IPV6`, as [`public_ipv4`] for the `AAAA` record.
+pub fn public_ipv6() -> Option<std::net::Ipv6Addr> {
+    std::env::var("AQUAMARINE_PUBLIC_IPV6")
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
 /// The scheme and host the client reached, as Rails' URL helpers and
 /// `request.base_url` read them, or [`origin`] without a Host header.
 pub fn request_origin(headers: &HeaderMap) -> String {

@@ -104,7 +104,7 @@ Search over encrypted records runs on this device. Linked records, mentions, the
 
 ## Edge cases
 
-- Importing a vault into an encrypted workspace seals its notes on this device.
+- Importing a vault into an encrypted workspace seals its notes on this device and sends them in batches of up to 200, each written whole or not at all ([import and export](../notes/import-and-export.md)).
 - The daily note is made on the device, since the server cannot find it by its encrypted title.
 
 ## Open questions and verification

@@ -545,6 +545,16 @@
             "write:notes"
           ],
           "description": "Changes a page. Takes the same fields as create, except `kind`. With `base_updated_at` (the `updated_at` the device last read), a page saved since then is refused with 409, and the body's `page` is the page as it is now."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/pages/batch",
+          "scope": [
+            "write:notes"
+          ],
+          "description": "Writes up to 200 end-to-end encrypted pages in one transaction: all of them or none. Each item in `pages` has its `id`, `ciphertext` and `key_version`, plus the fields a sealed create or update takes. An id the workspace has replaces that page; any other id makes one, with `kind` and a `parent_id` that may name a page earlier in the batch. Sending a batch again makes no page twice. Answers `{pages}` in order. 400 for an item without an id or ciphertext, and any refusal of one item refuses the batch."
         }
       ]
     },
@@ -634,7 +644,7 @@
           "scope": [
             "read:notes"
           ],
-          "description": "The workspace's custom domains, with their status and the DNS records to add."
+          "description": "The workspace's custom domains, with their status and the DNS records to add: a `CNAME` and a `TXT`. A bare domain gets `A` and `AAAA` records when the server sets its public addresses, otherwise an `ALIAS` row for the DNS provider's ALIAS, ANAME or flattened CNAME."
         },
         {
           "verbs": [

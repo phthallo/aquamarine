@@ -287,6 +287,11 @@ export class Api {
     const current = "title" in attrs && "body" in attrs ? {} : await this.page(id);
     return this.patch<Page>(`/pages/${id}`, { ...(await this.sealing.page(id, attrs, current, tags)), ...base });
   }
+  // Sealed page writes the server makes in one transaction: all or none.
+  // An id the workspace has replaces that page; any other makes one.
+  async writeSealedPages(items: Record<string, unknown>[]) {
+    return (await this.post<{ pages: Page[] }>("/pages/batch", { pages: items })).pages;
+  }
   suggestionDecisions(pageId: string) { return this.get<SuggestionDecision[]>(`/pages/${pageId}/suggestion_decisions`); }
   // The device picks the id, which a sealed decision's ciphertext is bound to.
   async createSuggestionDecision(pageId: string, row: Pick<SuggestionDecision, "id" | "kind" | "decision" | "data">) {

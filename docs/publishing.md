@@ -228,9 +228,13 @@ is unpublished later goes grey without a republish.
 
 ## Custom domains
 
-- Settings → Publishing → Add domain. The panel shows two DNS records: a
-  CNAME (or A) record pointing at the server, and a TXT record
-  `_aquamarine.<host>` holding the token.
+- Settings → Publishing → Add domain. The panel shows the DNS records: a
+  CNAME pointing at the server, and a TXT record `_aquamarine.<host>`
+  holding the token. A bare domain (`example.com`, `example.co.uk`) gets
+  `A`/`AAAA` records for `AQUAMARINE_PUBLIC_IPV4`/`AQUAMARINE_PUBLIC_IPV6`
+  in place of the CNAME, or, with neither set, an `ALIAS` row and a hint to
+  use the DNS provider's ALIAS, ANAME or flattened CNAME. Only the TXT
+  record is checked.
 - A job checks with `Resolv::DNS` when the domain is added, then every
   10 minutes for 24 hours, then hourly for 7 days. The panel shows
   Pending, Verified or "Failed: <what was found>", with a "Check now"

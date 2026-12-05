@@ -48,7 +48,55 @@ pub const CASES: &[Case] = &[
         suggestion_decisions_sealed,
     ),
     case("pages/ai-comments", ai_comments),
+    case("pages/batch-sealed", batch_sealed),
 ];
+
+/// Sealed pages written together: a folder and the note in it are made and
+/// an existing note replaced in one request. A refusal part way writes
+/// none of the batch, and sending a batch again makes nothing twice.
+fn batch_sealed(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    keys::encrypt_pages(env, &ws)?;
+    let sealed = |id: &str| -> Result<Value, String> {
+        Ok(json!({ "id": id, "ciphertext": keys::blob()?, "key_version": 1 }))
+    };
+    let existing = Uuid::new_v4().to_string();
+    ws.post("/pages", sealed(&existing)?)?.status(201)?;
+    let (folder, note) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+    let mut folder_item = sealed(&folder)?;
+    folder_item["kind"] = json!("folder");
+    let mut note_item = sealed(&note)?;
+    note_item["parent_id"] = json!(folder);
+    let batch = json!({ "pages": [folder_item, note_item, sealed(&existing)?] });
+    let made = ws.post("/pages/batch", batch.clone())?;
+    made.status(200)?;
+    if made.pluck("/pages", "id") != [json!(folder), json!(note), json!(existing)] {
+        return Err(format!("answered in order: {}", made.body));
+    }
+    made.same("/pages/0/kind", json!("folder"))?;
+    made.same("/pages/1/parent_id", json!(folder))?;
+    let before = ws.get("/pages")?.body.as_array().map_or(0, Vec::len);
+    ws.post("/pages/batch", batch)?.status(200)?;
+    let after = ws.get("/pages")?.body.as_array().map_or(0, Vec::len);
+    if before != after {
+        return Err(format!("a repeat made pages: {before} then {after}"));
+    }
+
+    let first = Uuid::new_v4().to_string();
+    let mut orphan = sealed(&Uuid::new_v4().to_string())?;
+    orphan["parent_id"] = json!(Uuid::new_v4().to_string());
+    ws.post(
+        "/pages/batch",
+        json!({ "pages": [sealed(&first)?, orphan] }),
+    )?
+    .status(404)?;
+    ws.get(&format!("/pages/{first}"))?.status(404)?;
+    ws.post(
+        "/pages/batch",
+        json!({ "pages": [{ "id": first, "title": "Plain", "body": "text" }] }),
+    )?
+    .status(400)
+}
 
 fn ideas(ws: &Workspace) -> Result<String, String> {
     ws.create("/pages", json!({ "title": "Ideas", "body": "Grow beans" }))
@@ -548,7 +596,14 @@ fn domains(env: &Env) -> Outcome {
         json!({ "confirm": true }),
     )?;
     env.expect(&gone, "publishing_domains_destroy")?;
-    ws.get("/publishing_domains")?.same("", json!([]))
+    ws.get("/publishing_domains")?.same("", json!([]))?;
+    // A bare domain cannot hold a CNAME. The contract server sets no
+    // public address, so it gets the ALIAS row.
+    let bare = format!("aq-{}.org", &Uuid::new_v4().simple().to_string()[..10]);
+    let created = ws.post("/publishing_domains", json!({ "host": bare }))?;
+    created.same("/records/0/type", json!("ALIAS"))?;
+    created.same("/records/0/name", json!(bare))?;
+    created.same("/records/1/type", json!("TXT"))
 }
 
 /// Looks up a TXT record under example.org, which has none.

@@ -1,7 +1,7 @@
 import { createSignal, For, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { ImportResult } from "../../types";
-import type { ImportOutcome, ImportPlanItem } from "../../vault_import";
+import { ImportStopped, type ImportOutcome, type ImportPlanItem } from "../../vault_import";
 import { Button } from "~/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "~/ui/dialog";
 import { attempt, note } from "../../notify";
@@ -67,10 +67,29 @@ export function Import(props: { store: Store }) {
     if (!files) return;
     const unread = plan()!.items.filter((i) => i.outcome === "not-text" || i.outcome === "no-title").length;
     setBusy("Importing");
-    await attempt(async () => {
-      note(summary(await props.store.importNotes(files), unread));
-    });
+    await run(files, unread);
     setPlan(null);
+    setBusy("");
+  }
+
+  // An encrypted import writes in batches. When one is refused after others
+  // were written, those stay, and Retry imports the same files again, which
+  // writes only what is still missing.
+  async function run(files: File[], unread: number) {
+    await attempt(async () => {
+      try {
+        note(summary(await props.store.importNotes(files), unread));
+      } catch (e) {
+        if (!(e instanceof ImportStopped)) throw e;
+        const done = e.result.created + e.result.updated;
+        note(`${done} of ${e.total} notes imported. ${e.message}`, "error", { label: "Retry", run: () => void retry(files, unread) });
+      }
+    });
+  }
+
+  async function retry(files: File[], unread: number) {
+    setBusy("Importing");
+    await run(files, unread);
     setBusy("");
   }
 

@@ -54,6 +54,36 @@ export async function readVault(files: File[]): Promise<{ notes: VaultNote[]; sk
   return { notes, skipped, rejected };
 }
 
+// The server's limits for one write of sealed pages (POST /pages/batch),
+// with room under its 16 MB body limit for the JSON around the ciphertext.
+export const BATCH_PAGES = 200;
+export const BATCH_BYTES = 12 * 1024 * 1024;
+
+// Splits `items` into runs of at most BATCH_PAGES whose JSON is at most
+// BATCH_BYTES, in order. An item larger than that goes alone.
+export function batches<T>(items: T[]): T[][] {
+  const out: T[][] = [];
+  let run: T[] = [];
+  let bytes = 0;
+  for (const item of items) {
+    const size = JSON.stringify(item).length;
+    if (run.length && (run.length >= BATCH_PAGES || bytes + size > BATCH_BYTES)) { out.push(run); run = []; bytes = 0; }
+    run.push(item);
+    bytes += size;
+  }
+  if (run.length) out.push(run);
+  return out;
+}
+
+// An encrypted import refused after some batches were written. `result`
+// counts the notes those batches wrote, of `total`; importing the same
+// files again writes the rest.
+export class ImportStopped extends Error {
+  constructor(readonly result: { created: number; updated: number; skipped: number }, readonly total: number, cause: Error) {
+    super(cause.message);
+  }
+}
+
 // What importing one file does. "replaced": a later file has the same
 // folders and title, so its text is the one kept.
 export type ImportOutcome = "create" | "overwrite" | "unchanged" | "replaced" | RejectedFile["reason"];

@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { File as NodeFile } from "node:buffer";
 import { zipSync } from "fflate";
 import { Store } from "../src/store";
+import { BATCH_PAGES, ImportStopped } from "../src/vault_import";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { ExtensionHost, ScopeError } from "../src/extensions/host";
 import { keysFor, CORE } from "../src/collection_keys";
@@ -1136,6 +1137,51 @@ describe("end-to-end encrypted note bodies", () => {
     expect(JSON.stringify(sent)).not.toMatch(/Fjords|Oslo|Trips|new text|hidden/);
     // The same vault again changes nothing, so nothing counts as updated.
     expect(await store.importNotes([new NodeFile([zip as Uint8Array<ArrayBuffer>], "vault.zip") as unknown as File])).toEqual({ created: 0, updated: 0, skipped: 0 });
+  });
+
+  it("keeps the batches written before a refused one, says how many, and imports the rest on a retry", async () => {
+    const { server, store } = await encryptedPage("old text");
+    const u8 = (s: string) => new Uint8Array(Buffer.from(s));
+    // One more note than a batch holds, so the import takes two.
+    const zip = zipSync(Object.fromEntries(Array.from({ length: BATCH_PAGES + 1 }, (_, i) => [`Notes/n${String(i).padStart(3, "0")}.md`, u8(`text ${i}`)])));
+    const vault = () => [new NodeFile([zip as Uint8Array<ArrayBuffer>], "vault.zip") as unknown as File];
+    const real = server.fetch;
+    let refused = false;
+    server.fetch = (url: string, init: RequestInit = {}) => {
+      if (!refused && new URL(url).pathname.endsWith("/pages/batch") && server.state.pages.length > BATCH_PAGES) {
+        refused = true;
+        return Promise.resolve(new Response(JSON.stringify({ error: "Title is too long" }), { status: 422, headers: { "Content-Type": "application/json" } }));
+      }
+      return real(url, init);
+    };
+    const stopped = await store.importNotes(vault()).catch((e) => e);
+    expect(stopped).toBeInstanceOf(ImportStopped);
+    expect(stopped).toMatchObject({ message: "Title is too long", total: BATCH_PAGES + 1 });
+    // The folder went in the first batch with the notes that fit beside it.
+    expect(stopped.result).toEqual({ created: BATCH_PAGES - 1, updated: 0, skipped: 0 });
+    expect(server.state.pages.filter((p: { parent_id?: string }) => p.parent_id).length).toBe(BATCH_PAGES - 1);
+
+    expect(await store.importNotes(vault())).toEqual({ created: 2, updated: 0, skipped: 0 });
+    expect(server.state.pages.filter((p: { parent_id?: string }) => p.parent_id).length).toBe(BATCH_PAGES + 1);
+  });
+
+  it("does not import notes twice when a written batch's answer was lost", async () => {
+    const { server, store } = await encryptedPage("old text");
+    const u8 = (s: string) => new Uint8Array(Buffer.from(s));
+    const zip = zipSync({ "Trips/Oslo.md": u8("Fjords"), "Trips/Bergen.md": u8("Rain") });
+    const vault = () => [new NodeFile([zip as Uint8Array<ArrayBuffer>], "vault.zip") as unknown as File];
+    const real = server.fetch;
+    let lost = false;
+    server.fetch = async (url: string, init: RequestInit = {}) => {
+      const answer = await real(url, init);
+      if (lost || !new URL(url).pathname.endsWith("/pages/batch")) return answer;
+      lost = true;
+      throw new TypeError("network error");
+    };
+    await expect(store.importNotes(vault())).rejects.toThrow();
+    const written = server.state.pages.length;
+    expect(await store.importNotes(vault())).toEqual({ created: 0, updated: 0, skipped: 0 });
+    expect(server.state.pages.length).toBe(written);
   });
 
   it("keeps encrypting pages and hides plain ones after the server stops saying pages are encrypted", async () => {

@@ -568,7 +568,7 @@ fn publishing(base_url: &str) -> Doc {
     </tbody>
   </table>
 </div>
-<p>For a domain without subdomain, use an <code>A</code> record pointing at the server's address instead of the <code>CNAME</code>. The domain is checked when it is added, then every 10 minutes for a day, then hourly for a week. Settings shows "Waiting for DNS", "Verified" or "Failed" with what was found, and "Check now" checks again at once. Only one workspace can verify a domain.</p>
+<p>A domain without a subdomain, such as <code>example.com</code>, cannot hold a <code>CNAME</code>. When the server sets <code>AQUAMARINE_PUBLIC_IPV4</code> or <code>AQUAMARINE_PUBLIC_IPV6</code>, Settings shows <code>A</code> and <code>AAAA</code> records with those addresses in its place. Without them, Settings shows an <code>ALIAS</code> row: use your DNS provider's <code>ALIAS</code>, <code>ANAME</code> or flattened <code>CNAME</code> pointing at the server's host. Only the <code>TXT</code> record is checked, so any of these verifies. The domain is checked when it is added, then every 10 minutes for a day, then hourly for a week. Settings shows "Waiting for DNS", "Verified" or "Failed" with what was found, and "Check now" checks again at once. Only one workspace can verify a domain.</p>
 <p>Once verified, pick the domain in a page's Publish panel. The page moves to <code>https://&lt;domain&gt;/&lt;slug&gt;</code> and its old address redirects there with a <code>301</code>. The domain's root lists its published pages that have no password.</p>
 <p>Removing a domain asks first and names the pages on it. They move back to <code>/p/&lt;slug&gt;</code> under the same slugs, or a suffixed slug when one is taken. Links shared with the domain address stop working.</p>
 
