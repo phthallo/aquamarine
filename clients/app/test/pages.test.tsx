@@ -68,6 +68,25 @@ describe("page uploads", () => {
     expect(other.el.textContent).toContain("map.png not uploaded");
     other.el.remove();
   });
+
+  it("downloads an attached file on Ctrl+click in the editor instead of making a note of its name", async () => {
+    const { server, store, screen, el } = await open([{ id: "p1", title: "Trip", body: "See [[notes.txt]]\n", updated_at: "2026-11-01T10:00:00Z" }], "p1");
+    server.state.attachments.push({ id: "f1", name: "notes.txt", content_type: "text/plain", size: 1, sha256: "x", sealed: false, created_at: "", bytes: new Uint8Array([1]) });
+    await store.attachments.load();
+    await showMode(screen, "Edit");
+    vi.mocked(nav.newPage).mockClear();
+    const link = q<HTMLElement>(el, '.rich-host [data-wiki="notes.txt"]');
+    // jsdom has no layout; ProseMirror finds the clicked position from it.
+    const doc = document as unknown as { elementFromPoint?: () => Element };
+    doc.elementFromPoint = () => link;
+    const range = Range.prototype as unknown as { getClientRects?: () => DOMRect[]; getBoundingClientRect?: () => DOMRect };
+    range.getClientRects = () => [];
+    range.getBoundingClientRect = () => new DOMRect();
+    onTestFinished(() => { delete doc.elementFromPoint; delete range.getClientRects; delete range.getBoundingClientRect; });
+    for (const type of ["mousedown", "mouseup"]) link.dispatchEvent(new MouseEvent(type, { bubbles: true, ctrlKey: true, button: 0 }));
+    await vi.waitFor(() => expect(server.state.requests.some((r: { path: string }) => r.path === "/attachments/f1")).toBe(true));
+    expect(nav.newPage).not.toHaveBeenCalled();
+  });
 });
 
 describe("page", () => {

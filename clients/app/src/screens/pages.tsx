@@ -347,6 +347,7 @@ function PageEditor(props: PageViewProps) {
   function openWiki(name: string) {
     const target = props.store.linkTarget(name);
     if (target) props.nav.page(target.id);
+    else if (props.store.attachments.find(name)) void props.store.attachments.download(name);
     else props.nav.newPage(name);
   }
 
