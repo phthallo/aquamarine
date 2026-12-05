@@ -536,6 +536,15 @@ function PageEditor(props: PageViewProps) {
           </div>
         )}
       </Show>
+      <Show when={page() && store().draftError(page()!.id)}>
+        {(reason) => (
+          <div class="draft-notice" role="alert">
+            <span>Not saved: {reason()}</span>
+            <Button size="sm" variant="outline" onClick={async () => { flush(); await saving; void props.store.retryDraft(page()!.id); }}>Try again</Button>
+            <Button size="sm" variant="ghost" onClick={() => { props.store.discardDraft(page()!.id); props.nav.go("pages"); }}>Discard</Button>
+          </div>
+        )}
+      </Show>
       <Show when={serverId()}>{(id) => <NoteProposal store={props.store} pageId={id()} body={body()} title={title()} />}</Show>
       <Show when={!proposed()}><Show
         when={mode() !== "read" && !page()?.locked}

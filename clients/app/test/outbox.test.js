@@ -232,6 +232,43 @@ describe("kept outbox", () => {
     expect(store.heldWrites).toBe(0);
   });
 
+  it("keeps a refused note in an encrypted workspace as a draft on this device, never stored unsealed", async () => {
+    const server = fakeServer();
+    const refuse = (url, init = {}) => init.method === "POST" && new URL(url).pathname.endsWith("/pages")
+      ? Promise.resolve(new Response(JSON.stringify({ error: "Title is too long" }), { status: 422 }))
+      : server.fetch(url, init);
+    const storage = memoryStorage(signedIn);
+    const store = new Store(storage, { fetch: refuse });
+    await store.refresh();
+    await encryptPages(server, store, "Lunch with Anna");
+    const page = store.createPage("Launch plan", "Secret launch codes");
+    await store.flush();
+    await store.saveNow();
+    expect(store.draftError(page.id)).toBe("Title is too long");
+    expect(store.pages.get(page.id).body).toBe("Secret launch codes");
+    const stored = [...Array(storage.length).keys()].map((i) => storage.getItem(storage.key(i))).join("\n");
+    expect(stored).toContain("Title is too long");
+    expect(stored).not.toContain("Secret launch codes");
+    expect(stored).not.toContain("Launch plan");
+    store.stop();
+
+    // Still a draft after a restart, and not sent again by itself.
+    let posts = 0;
+    const again = new Store(storage, { fetch: (url, init = {}) => { if (init.method === "POST" && new URL(url).pathname.endsWith("/pages")) posts++; return refuse(url, init); } });
+    again.restore();
+    await again.loadOutbox();
+    await again.refresh();
+    await again.flush();
+    expect(again.draftError(page.id)).toBe("Title is too long");
+    expect(posts).toBe(0);
+    // This new session has no keys: a retry cannot open the draft, so it
+    // sends nothing rather than a blank note.
+    await again.retryDraft(page.id);
+    expect(posts).toBe(0);
+    expect(again.draftError(page.id)).toBe("Title is too long");
+    again.stop();
+  });
+
   it("drops every person's kept writes for a workspace this person can no longer open", async () => {
     const kept = JSON.stringify({ outbox: [{ kind: "capture", id: "local-1", uid: "u", text: "Call mum" }] });
     const run = async (meAnswer) => {

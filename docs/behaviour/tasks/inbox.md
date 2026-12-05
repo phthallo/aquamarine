@@ -59,7 +59,7 @@ When the server answers, the entry is replaced by the tasks it made. The text is
 - A text of several lines with no bullet makes one task per line, at any number of lines.
 - Blank lines are ignored.
 
-Each line is then read with the title rules. A line that gives a clock time is scheduled, so it does not stay unscheduled. The task count of each capture is kept with the capture. Text is limited to 20,000 characters; longer text is refused with "Text is too long (maximum is 20000 characters)" and the local entry is removed.
+Each line is then read with the title rules. A line that gives a clock time is scheduled, so it does not stay unscheduled. The task count of each capture is kept with the capture. Text is limited to 20,000 characters; longer text is refused with "Text is too long (maximum is 20000 characters)". A refused capture's local tasks stay as drafts, each showing "Not saved: <reason>" under its title. Saving any of them in the task editor sends the capture again as the drafts' titles now read, one line each, without lines deleted since; "Discard" or deleting a draft removes it ([records and sync](../foundations/records-and-sync.md)).
 
 The count updates as tasks arrive. Nothing marks which tasks are new.
 
@@ -131,6 +131,6 @@ The count updates as tasks arrive. Nothing marks which tasks are new.
 
 ## Open questions and verification
 
-- Kept tests: `clients/app/test/store.test.js` "shows an unsent list capture as one task per line, and a line deleted before sending is deleted once it is", "shows an unsent capture's heading as the project or tag of the tasks under it" (a table of headings) and "removes every line of a refused list capture". `crates/aquamarine-server/src/routes/captures.rs` unit tests `a_paste_becomes_one_task_per_bullet_or_else_per_line` and `a_heading_above_a_list_puts_its_tasks_in_the_project_it_names_or_tags_them`. Contract cases `tasks/captures-create`, `tasks/captures-bullets` and `tasks/unschedule`. `clients/app/test/task_screens.test.tsx` "open the Tasks list filtered to the inbox or to that project".
+- Kept tests: `clients/app/test/store.test.js` "shows an unsent list capture as one task per line, and a line deleted before sending is deleted once it is", "shows an unsent capture's heading as the project or tag of the tasks under it" (a table of headings) and "keeps every line of a refused list capture as a draft, and sends the lines as they read once retried". `crates/aquamarine-server/src/routes/captures.rs` unit tests `a_paste_becomes_one_task_per_bullet_or_else_per_line` and `a_heading_above_a_list_puts_its_tasks_in_the_project_it_names_or_tags_them`. Contract cases `tasks/captures-create`, `tasks/captures-bullets` and `tasks/unschedule`. `clients/app/test/task_screens.test.tsx` "open the Tasks list filtered to the inbox or to that project".
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

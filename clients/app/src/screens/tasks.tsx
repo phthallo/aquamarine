@@ -50,6 +50,7 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
             )}</For>
           </div>
         </Show>
+        <Show when={store().draftError(live().id)}>{(reason) => <div class="draft-error">Not saved: {reason()}</div>}</Show>
         <TaskChanges store={props.store} task={live()} />
       </div>
       <Show when={(live().priority || 0) >= 2}>

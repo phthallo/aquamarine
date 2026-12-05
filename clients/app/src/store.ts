@@ -87,8 +87,10 @@ const KEYCHAIN_LOCKED = "Unlock your keychain to sync.";
 // the server's id once its create flushes. `sealed`: the entry's text, as
 // restored from the snapshot and not yet opened on this device. `uid`: the
 // id a create sends on every attempt, so a retry makes no duplicate.
-// `tried`: sent at least once, so the server may have it.
-type Entry = { sealed?: SavedSeal; tried?: boolean } & (
+// `tried`: sent at least once, so the server may have it. `refused`: why
+// the server refused a create; its record stays on this device as a draft,
+// and the create waits until the person tries again or discards it.
+type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string } & (
   | { kind: "task.create"; id: string; uid: string; attrs: Partial<Task> }
   | { kind: "task.update"; id: string; attrs: Partial<Task> }
   | { kind: "task.complete" | "task.reopen" | "task.delete" | "task.pause" | "task.resume" | "task.unschedule"; id: string }
@@ -128,6 +130,13 @@ const isCreate = (e: Entry): e is Extract<Entry, { uid: string }> => "uid" in e;
 const localId = () => `local-${crypto.randomUUID()}`;
 // Every local id a create stands for: a capture of several lines has one per line.
 const madeIds = (e: Extract<Entry, { uid: string }>) => [e.id, ...(e.kind === "capture" ? e.more ?? [] : [])];
+// The records an entry names, which the server must have before it is sent.
+function names(e: Entry): unknown[] {
+  const attrs = ("attrs" in e ? e.attrs : {}) as Record<string, unknown>;
+  return ["id" in e ? e.id : null, "task_id" in e ? e.task_id : null, "parent_id" in e ? e.parent_id : null, attrs.parent_id, attrs.project_id, attrs.page_id, e.kind === "capture" ? e.from?.pageId : null];
+}
+// The kinds of create whose record stays as a draft when refused.
+const DRAFTS = new Set(["task.create", "capture", "page.create"]);
 const CAPTURE_BULLET = /^\s*(?:[-*•]|\d+[.)]|\[ \]|\[x\])\s+/i;
 // The server's `candidates` (routes/captures.rs): the lines a capture makes
 // tasks of, the bulleted ones when any line has a bullet, each with the
@@ -243,6 +252,8 @@ export class Store extends EventTarget {
   private _flushing: Promise<void> | null = null;
   // Set by a switch or sign-out: the flush stops after the write being sent.
   private _flushHalted = false;
+  // Why the server refused a dropped create, by local id, until asked.
+  private _refusals = new Map<string, string>();
   // A refresh asked for during a sync, run once it ends; `done` resolves
   // after it.
   private _refreshAgain: { promise: Promise<void>; done: () => void } | null = null;
@@ -353,8 +364,77 @@ export class Store extends EventTarget {
   // everyone else.
   get manager() { return ["owner", "admin"].includes(this.me?.account?.role || ""); }
   get userName() { return this.me?.user?.name || ""; }
-  // Writes not yet taken by the server.
+  // Writes not yet taken by the server, drafts included, so signing out
+  // still warns about them.
   get pending() { return this.outbox.length; }
+
+  // Drafts --------------------------------------------------------------
+  // The local ids of records whose create the server refused.
+  private draftIds() {
+    return new Set(this.outbox.flatMap((e) => (isCreate(e) && e.refused != null ? madeIds(e) : [])));
+  }
+  // A refused create, or a write naming a record it would make.
+  private waitsOnDraft(e: Entry, drafts = this.draftIds()) {
+    return (isCreate(e) && e.refused != null) || names(e).some((id) => typeof id === "string" && drafts.has(id));
+  }
+  private draftOf(id: string) {
+    return this.outbox.find((e): e is Extract<Entry, { uid: string }> => isCreate(e) && e.refused != null && madeIds(e).includes(id));
+  }
+  // Why the server refused to make this record, while it is a draft.
+  draftError(id: string): string | null {
+    return this.draftOf(id)?.refused ?? null;
+  }
+
+  // Sends a draft's create again with the record as it is now: edits made
+  // since the refusal are queued behind the create, which would be refused
+  // again with its old text.
+  async retryDraft(id: string): Promise<void> {
+    const create = this.draftOf(id);
+    if (!create) return;
+    // Restored sealed, the draft's text is blank until this device opens it.
+    if (create.sealed || (this.pages.has(create.id) && this._unopened.has(this.pages.get(create.id)!))) await this.openSaved();
+    if (create.sealed || (this.pages.has(create.id) && this._unopened.has(this.pages.get(create.id)!))) return;
+    if (create.kind === "task.create") {
+      const task = this.tasks.get(create.id) ?? [...this.subtasks.values()].flat().find((t) => t.id === create.id);
+      if (task) create.attrs = { ...create.attrs, ...Object.fromEntries(Object.keys(create.attrs).map((k) => [k, task[k as keyof Task]])), title: task.title };
+    } else if (create.kind === "page.create") {
+      const page = this.pages.get(create.id);
+      if (page) Object.assign(create, { title: page.title, body: page.body ?? create.body, parent_id: page.parent_id ?? null });
+    } else if (create.kind === "capture") {
+      // Lines deleted since go; the rest are sent as their titles now read.
+      const ids = madeIds(create).filter((i) => this.tasks.has(i));
+      const gone = madeIds(create).filter((i) => !ids.includes(i));
+      this.outbox = this.outbox.filter((e) => !("id" in e && e !== create && gone.includes(e.id)));
+      if (!ids.length) return this.discardDraft(id);
+      create.id = ids[0];
+      create.text = ids.map((i) => this.tasks.get(i)!.title).join("\n");
+      if (ids.length > 1) create.more = ids.slice(1);
+      else delete create.more;
+    }
+    delete create.refused;
+    this.snapshot();
+    this.changed();
+    // A flush still finishing passed the create over while it was refused.
+    await this._flushing;
+    await this.flush();
+  }
+
+  // Sends the create that made `id`, when the server can be reached, and
+  // answers why the server refused it, or null.
+  async refusalOf(id: string): Promise<string | null> {
+    await this.flush();
+    const reason = this._refusals.get(id) ?? null;
+    this._refusals.delete(id);
+    return reason;
+  }
+
+  // Drops a draft and the writes that wait for it.
+  discardDraft(id: string) {
+    const create = this.draftOf(id);
+    if (!create) return;
+    this.dropCreate(create);
+    void this.revert(create, this._generation);
+  }
 
   get api(): Api {
     this._api ??= new Api({
@@ -1111,8 +1191,13 @@ export class Store extends EventTarget {
     const id = entry.id;
     if (!isLocal(id)) return this.enqueue(entry);
     const create = this.outbox.find((e) => isCreate(e) && madeIds(e).includes(id)) as Extract<Entry, { uid: string }> | undefined;
-    const kept = !!create && (create.tried || madeIds(create).length > 1);
-    this.outbox = this.outbox.filter((e) => (e === create && kept) || !("id" in e && e.id === id));
+    // The server made nothing for a draft: deleting it discards it, or one
+    // line of a refused capture.
+    if (create?.refused != null && !(create.kind === "capture" && madeIds(create).some((i) => i !== id && this.tasks.has(i)))) {
+      return this.discardDraft(id);
+    }
+    const kept = !!create && create.refused == null && (create.tried || madeIds(create).length > 1);
+    this.outbox = this.outbox.filter((e) => (e === create && (kept || create.refused != null)) || !("id" in e && e.id === id));
     if (kept) return this.enqueue(entry);
     this.snapshot();
     this.changed();
@@ -1208,8 +1293,10 @@ export class Store extends EventTarget {
     const generation = this._generation;
     // Writes kept from before go first; until they are read, nothing is sent.
     if (this._outboxKey == null || this.keychainLocked) return;
-    while (this.outbox.length && !this.stale(generation) && !this._flushHalted) {
-      const entry = this.outbox[0];
+    while (!this.stale(generation) && !this._flushHalted) {
+      const drafts = this.draftIds();
+      const entry = this.outbox.find((e) => !this.waitsOnDraft(e, drafts));
+      if (!entry) break;
       // Restored sealed: it waits until this device can open it.
       if (entry.sealed) await this.openSaved();
       if (this.stale(generation)) return;
@@ -1250,10 +1337,18 @@ export class Store extends EventTarget {
           return;
         }
         this.dispatchEvent(new CustomEvent(refusal.data?.locked ? "refused-locked" : "refused", { detail: refusal.message }));
-        if (isCreate(entry)) this.dropCreate(entry);
-        else this.dequeue(entry);
+        if (isCreate(entry) && this.keepsDraft(entry)) {
+          entry.refused = refusal.message;
+          this.snapshot();
+          this.changed();
+          continue;
+        }
+        if (isCreate(entry)) {
+          this.dropCreate(entry);
+          this._refusals.set(entry.id, refusal.message);
+        } else this.dequeue(entry);
         // The typed text outlives the revert as a new note. A copy refused in
-        // turn (one too large for the server, say) is dropped like any create.
+        // turn (one too large for the server, say) stays as a draft.
         if (entry.kind === "page.update" && entry.attrs.body != null && !refusal.data?.locked) {
           const title = entry.attrs.title ?? this.pages.get(entry.id)?.title ?? "";
           this.createPage(`${title}${CONFLICT_COPY}`, entry.attrs.body);
@@ -1280,6 +1375,18 @@ export class Store extends EventTarget {
     const ids = madeIds(create);
     this.outbox = this.outbox.filter((e) => e !== create && !("id" in e && ids.includes(e.id)));
     for (const entry of this.outbox) if ("ids" in entry) entry.ids = entry.ids.filter((i) => !ids.includes(i));
+  }
+
+  // Whether a refused create keeps its record as a draft: one of a kind the
+  // app shows drafts for, whose record is still here and not being deleted.
+  private keepsDraft(create: Extract<Entry, { uid: string }>) {
+    if (!DRAFTS.has(create.kind)) return false;
+    if (create.kind === "page.create") return this.pages.has(create.id) && !this.pages.get(create.id)!.archived_at;
+    // A deleted line of a capture is gone from `tasks`; the others stay.
+    if (create.kind === "capture") return madeIds(create).some((id) => this.tasks.has(id));
+    const id = create.id;
+    if (this.outbox.some((e) => e.kind === "task.delete" && e.id === id)) return false;
+    return this.tasks.has(id) || [...this.subtasks.values()].some((list) => list.some((t) => t.id === id));
   }
 
   // The server refused the write: the local record goes back to the
@@ -1850,6 +1957,10 @@ export class Store extends EventTarget {
   // user has agreed to that.
   async archivePage(id: string, { confirmTakedown = false } = {}) {
     const known = this.pages.get(id);
+    if (known && this.draftOf(id)) {
+      this.discardDraft(id);
+      return known;
+    }
     if (known && !isNote(known)) {
       for (const child of this.pages.values()) if (child.parent_id === id && !child.archived_at) this.patchPage(child.id, { parent_id: known.parent_id ?? null });
     }
@@ -2915,7 +3026,7 @@ export class Store extends EventTarget {
   // Replaces a map with the server's list, keeping records that are still
   // waiting to be sent.
   private replaceRecords<T extends { id: string }>(map: Map<string, T>, records: T[]) {
-    const waiting = new Map([...map].filter(([id]) => this.outbox.some((e) => "id" in e && e.id === id)));
+    const waiting = new Map([...map].filter(([id]) => this.outbox.some((e) => (isCreate(e) ? madeIds(e).includes(id) : "id" in e && e.id === id))));
     map.clear();
     for (const record of records) map.set(record.id, record);
     for (const [id, record] of waiting) map.set(id, record);

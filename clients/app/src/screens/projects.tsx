@@ -151,11 +151,18 @@ function ProjectEditor(props: { store: Store; project?: Project; onClose: (saved
   const [color, setColor] = createSignal(props.project?.color || "blue");
   const [keyword, setKeyword] = createSignal(props.project?.keyword || "");
   const [pageId, setPageId] = createSignal(props.project?.page_id || "");
+  const [error, setError] = createSignal("");
 
   async function save(e?: SubmitEvent) {
     e?.preventDefault();
     const title = name().trim();
     if (!title) return null;
+    setError("");
+    const word = keyword().trim().toLowerCase();
+    if (word && [...props.store.projects.values()].some((p) => p.id !== props.project?.id && p.keyword?.toLowerCase() === word)) {
+      setError("Keyword has already been taken");
+      return null;
+    }
     setPageId(linkedPage(props.store, pageId(), title) || "");
     const attrs = { name: title, color: color(), keyword: keyword().trim() || null, page_id: pageId() || null };
     let saved: Project | undefined;
@@ -163,6 +170,14 @@ function ProjectEditor(props: { store: Store; project?: Project; onClose: (saved
       saved = props.project ? await props.store.updateProject(props.project.id, attrs) : await props.store.createProject(attrs);
     });
     if (!ok || !saved) return null;
+    // A new project the server refuses keeps its values here to fix.
+    if (!props.project) {
+      const refused = await props.store.refusalOf(saved.id);
+      if (refused) {
+        setError(refused);
+        return null;
+      }
+    }
     props.onClose(saved.id);
     return saved.id;
   }
@@ -194,6 +209,7 @@ function ProjectEditor(props: { store: Store; project?: Project; onClose: (saved
         <Field id="project-keyword" label="Keyword" after={<span class="hint">Captured text with #keyword goes to this project.</span>}>
           <ChipCombobox id="project-keyword" hash options={knownTags(props.store)} value={keyword() ? [keyword()] : []} onChange={(values) => setKeyword(values[0] || "")} />
         </Field>
+        <Show when={error()}><p class="form-error" role="alert">{error()}</p></Show>
         <Field id="project-page_id" label="Page">
           <PageLinkField store={props.store} id="project-page_id" value={pageId()} newTitle={name} onChange={setPageId} onOpen={openPage} />
         </Field>

@@ -665,14 +665,62 @@ describe("outbox", () => {
     expect(made.map((t) => [t.title, t.project_id ?? null, t.tags])).toEqual(want);
   });
 
-  it("removes every line of a refused list capture", async () => {
+  it("keeps every line of a refused list capture as a draft, and sends the lines as they read once retried", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
     server.state.refuse = true;
-    await store.capture("milk\neggs");
+    const made = await store.capture("milk\neggs\nbread");
     await store.flush();
-    expect(store.openTasks.map((t) => t.title)).toEqual(["Buy milk"]);
+    expect(store.openTasks.map((t) => t.title)).toEqual(["Buy milk", "milk", "eggs", "bread"]);
+    expect(made.map((t) => store.draftError(t.id))).toEqual(["Title is too long", "Title is too long", "Title is too long"]);
+    // Still unsynced, so signing out warns about it.
+    expect(store.pending).toBe(1);
+
+    server.state.refuse = false;
+    await store.updateTask(made[1].id, { title: "free-range eggs" });
+    await store.deleteTask(made[2].id);
+    await store.retryDraft(made[0].id);
+    expect(server.state.requests.filter((r) => r.path === "/captures").map((r) => r.body.text)).toEqual(["milk\neggs\nbread", "milk\nfree-range eggs"]);
+    expect(server.state.tasks.map((t) => t.title)).toEqual(["Buy milk", "milk", "free-range eggs"]);
     expect(store.pending).toBe(0);
+    expect(made.map((t) => store.draftError(t.id))).toEqual([null, null, null]);
+  });
+
+  it("keeps a refused task as a draft until a fixed title is sent, and sends nothing for a discarded one", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    const posts = () => server.state.requests.filter((r) => r.method === "POST" && r.path === "/tasks").map((r) => r.body.title);
+    server.state.refuse = true;
+    const task = await store.createTask({ title: "A very long title" });
+    await store.flush();
+    expect(store.tasks.get(task.id).title).toBe("A very long title");
+    expect(store.draftError(task.id)).toBe("Title is too long");
+
+    // Tried again unchanged, it is refused again and the text stays.
+    await store.retryDraft(task.id);
+    expect(store.draftError(task.id)).toBe("Title is too long");
+    expect(store.tasks.get(task.id).title).toBe("A very long title");
+
+    await store.updateTask(task.id, { title: "Short" });
+    expect(store.pending).toBe(2);
+    server.state.refuse = false;
+    await store.retryDraft(task.id);
+    expect(posts()).toEqual(["A very long title", "A very long title", "Short"]);
+    const sent = server.state.tasks.find((t) => t.title === "Short");
+    expect(server.state.requests.at(-1)).toMatchObject({ method: "PATCH", path: `/tasks/${sent.id}`, body: { title: "Short" } });
+    expect(store.draftError(task.id)).toBeNull();
+    expect(store.pending).toBe(0);
+
+    server.state.refuse = true;
+    const other = await store.createTask({ title: "Nope" });
+    await store.flush();
+    server.state.refuse = false;
+    const before = server.state.requests.length;
+    await store.deleteTask(other.id);
+    await store.flush();
+    expect(store.tasks.has(other.id)).toBe(false);
+    expect(store.draftError(other.id)).toBeNull();
+    expect(server.state.requests.slice(before).filter((r) => r.method !== "GET")).toEqual([]);
   });
 
   it("says unsent changes are at risk when the outbox cannot be saved", async () => {

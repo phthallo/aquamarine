@@ -133,7 +133,7 @@ After any of these the user is left with the original note holding this device's
 - **Copy of a copy.** Titles stack: "Plan (conflict copy) (conflict copy)".
 - **Same body.** If the server's body equals the edit's start body or the sent body, there is no copy even when the times differ.
 - **A note created on this device and edited before the create was sent** takes the server's time once the create is accepted, so its edits are compared against that and make no copy.
-- **A copy refused in turn** (for example one too large for the server) is dropped like any create.
+- **A copy refused in turn** (for example one too large for the server) stays on this device as a draft marked "Not saved", like any refused note ([records and sync](../foundations/records-and-sync.md)).
 
 ## Open questions and verification
 

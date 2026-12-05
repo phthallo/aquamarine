@@ -54,7 +54,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 | 44 | The two page trees overwrite each other's expanded state | low | fix | fixed |
 | 45 | Pages cannot be ordered by hand | low | product call | still present |
 | 46 | Archived pages cannot be erased | low | product call | fixed |
-| 47 | A refused create removes the typed text | low | fix | still present |
+| 47 | A refused create removes the typed text | low | fix | fixed |
 | 48 | "Sync failed" stays after a successful refresh | low | fix | not a bug |
 | 49 | Notification kinds that are never created | low | fix | fixed |
 | 50 | Routine pace line counts optional steps | low | fix | fixed |
@@ -468,7 +468,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 
 ## 47. A refused create removes the typed text
 
-- **Status:** still present on main 0bae97d3. `clients/app/src/store.ts` `revert` deletes the local record of a create the server refused, text included.
+- **Status:** fixed on branch `feat/triage-decide-client` (owner decision 2026-12-05). In `clients/app/src/store.ts` `runFlush`, a refused note, folder, section, task, subtask or capture create keeps its record as a draft (`refused` on the queued create, `draftError`), marked "Not saved" with the reason in the notes tree, the subtask list, task rows and the note and task editors; `retryDraft` sends it again as it now reads and `discardDraft` (or deleting it) drops it. Drafts stay in the outbox, so an encrypted workspace keeps them sealed. A new project refused on create (#69's path) keeps its form open with the typed values (`projects.tsx` `ProjectEditor`, `store.refusalOf`). Routines and events refused on create still disappear. Before: `revert` deleted the local record, text included.
 - **What happens:** a note, folder or section the server refuses disappears with the user's text; only an error note shows.
 - **Drafting status:** not confirmed.
 - **Raised by:** [create a page](notes/create-a-page.md).
