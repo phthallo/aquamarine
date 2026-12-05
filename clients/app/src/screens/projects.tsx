@@ -8,8 +8,8 @@ import { IconButton } from "~/ui/icon-button";
 import { Field, PageLinkField, knownTags, linkedPage } from "./shared_fields";
 import { ColorSwatches } from "~/ui/color-swatches";
 import { ChipCombobox } from "~/ui/chip-combobox";
-import { attempt } from "../notify";
-import { confirm, unsavedGuard } from "./confirm";
+import { attempt, deleteNote, undoNote } from "../notify";
+import { unsavedGuard } from "./confirm";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { moveTask, type TaskDestination } from "../task_drop";
 import { normalizeFilter, type TaskFilter } from "../views/task_filters";
@@ -159,8 +159,9 @@ function ProjectEditor(props: { store: Store; project?: Project; onClose: (saved
     if (!title) return null;
     setError("");
     const word = keyword().trim().toLowerCase();
+    const taken = `Another project already uses #${word}. Pick a different keyword.`;
     if (word && [...props.store.projects.values()].some((p) => p.id !== props.project?.id && p.keyword?.toLowerCase() === word)) {
-      setError("Keyword has already been taken");
+      setError(taken);
       return null;
     }
     setPageId(linkedPage(props.store, pageId(), title) || "");
@@ -174,7 +175,7 @@ function ProjectEditor(props: { store: Store; project?: Project; onClose: (saved
     if (!props.project) {
       const refused = await props.store.refusalOf(saved.id);
       if (refused) {
-        setError(refused);
+        setError(word && /keyword.*taken/i.test(refused) ? taken : refused);
         return null;
       }
     }
@@ -187,12 +188,16 @@ function ProjectEditor(props: { store: Store; project?: Project; onClose: (saved
   }
 
   async function archive() {
-    if (await attempt(() => props.store.archiveProject(props.project!.id))) props.onClose(null);
+    const { id, name } = props.project!;
+    if (!(await attempt(() => props.store.archiveProject(id)))) return;
+    props.onClose(null);
+    undoNote(`Archived ${name}`, () => props.store.restoreProject(id), () => props.store.archiveProject(id));
   }
 
-  async function remove() {
-    if (!(await confirm(`Delete ${props.project!.name}?`, { body: "Its tasks stay, without a project.", action: "Delete", danger: true }))) return;
-    if (await attempt(() => props.store.deleteProject(props.project!.id))) props.onClose(null);
+  function remove() {
+    const { id, name } = props.project!;
+    props.onClose(null);
+    deleteNote(`Deleted ${name}. Its tasks stay, without a project.`, props.store.holdDelete("project", id));
   }
 
   return (

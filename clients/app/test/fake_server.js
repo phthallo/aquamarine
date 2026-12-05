@@ -294,7 +294,13 @@ export function fakeServer(options = {}) {
         if (!body?.confirm_takedown) return json({ error: "This takes a published page offline.", publications: [{ path: page.publication.path }], linked_from: [] }, 409);
         page.publication = { ...page.publication, live: false };
       }
-      if (pageAction[2] === "archive") page.archived_at = "2026-11-03T12:00:00Z";
+      if (pageAction[2] === "archive") {
+        // Like the server: a folder's or section's pages move up a level.
+        if (page.kind === "folder" || page.kind === "section") {
+          for (const child of state.pages) if (child.parent_id === page.id && !child.archived_at) child.parent_id = page.parent_id ?? null;
+        }
+        page.archived_at = "2026-11-03T12:00:00Z";
+      }
       if (pageAction[2] === "restore") page.archived_at = null;
       if (pageAction[2] === "favorite") page.favorite = !page.favorite;
       if (pageAction[2] === "duplicate") {
@@ -343,6 +349,11 @@ export function fakeServer(options = {}) {
       const page = state.pages.find((p) => p.id === publication[1]);
       page.publication = { path: "/p/home-abc123", live: true, stale: false, published_at: "2026-11-03T12:00:00Z" };
       page.published_body = page.body;
+      return json({ id: "pub1", ...page.publication });
+    }
+    if (publication && method === "DELETE") {
+      const page = state.pages.find((p) => p.id === publication[1]);
+      page.publication = { ...page.publication, live: false };
       return json({ id: "pub1", ...page.publication });
     }
     if (path === "/pages" && method === "GET") {

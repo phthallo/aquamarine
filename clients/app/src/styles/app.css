@@ -773,8 +773,13 @@ button.event:not(.block):hover { background: var(--state-hover); }
 .tray-tip { position: absolute; right: -6px; bottom: calc(100% + 10px); display: flex; align-items: center; gap: 10px; padding: 6px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink-2); box-shadow: var(--shadow); white-space: nowrap; visibility: hidden; opacity: 0; transform: translateY(2px); transition: opacity 120ms ease-out, transform 120ms ease-out, visibility 0s 120ms; }
 /* Covers the gap so the pointer can move from the check to Undo. */
 .tray-tip::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 12px; }
-.tray-saved:hover .tray-tip, .tray-saved:focus-within .tray-tip { visibility: visible; opacity: 1; transform: none; transition-delay: 0s; }
+.tray-saved:is(:hover, :focus-within, .open) .tray-tip { visibility: visible; opacity: 1; transform: none; transition-delay: 0s; }
 @media (prefers-reduced-motion: reduce) { .tray-tip { transition: none; } }
+@media (hover: none) {
+  .tray-check { display: none; }
+  .tray-tip { position: static; padding: 0; border: 0; background: none; box-shadow: none; visibility: visible; opacity: 1; transform: none; }
+  .tray-tip::after { content: none; }
+}
 .tray-meta .error, .tray-reply .error { color: var(--danger); }
 /* The AI's answer sits under the entry it answers, indented past the time
    and marked with a rule, so it reads apart from the user's own words. */

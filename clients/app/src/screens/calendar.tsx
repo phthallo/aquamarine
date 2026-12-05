@@ -532,6 +532,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
         </section>
       )}</Show>
       <Show when={data()} fallback={<LoadState error={error()} retry={reload} />}>
+        <Show when={error()}><LoadState error={error()} retry={reload} /></Show>
         <Show when={proposed().length > 1 || store().ai.bulks.get("calendar")}>
           <ProposalBar store={props.store} bulkKey="calendar" actions={proposed()} />
         </Show>
@@ -646,7 +647,6 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
             )}</For>
           </div>
         </div>
-        <Show when={error()}><div class="empty">{error()}</div></Show>
       </Show>
     </>
   );

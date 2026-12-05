@@ -33,6 +33,12 @@ function localHost(host: string) {
   return v6 != null && (v6 === "::1" || /^f[cd][0-9a-f]{0,2}:/.test(v6) || /^fe[89ab][0-9a-f]?:/.test(v6));
 }
 
+// What a failed request says to the person. The status, path and request
+// id go to diagnostics (recordRequestFailure). A server's own message is
+// shown as it is, since it names what to fix, except a 500's.
+export const UNREACHABLE = "Can't reach the server. Check your connection and try again.";
+export const SERVER_FAULT = "The server had a problem. Try again in a minute.";
+
 export class ApiError extends Error {
   status: number;
   // The parsed error body, e.g. the publications a 409 names.
@@ -120,13 +126,15 @@ export class Api {
       });
     } catch {
       recordRequestFailure(method, url.pathname, 0, null, performance.now() - started);
-      throw new ApiError(0, `Could not reach ${this.server}`);
+      throw new ApiError(0, UNREACHABLE);
     }
     if (response.status >= 400) {
       recordRequestFailure(method, url.pathname, response.status, response.headers?.get("x-request-id") ?? null, performance.now() - started);
       let data: any = null;
-      try { data = JSON.parse(await response.text()); } catch { /* an error page: the status is the message */ }
-      const error = new ApiError(response.status, data && typeof data.error === "string" ? data.error : `Request failed (${response.status})`, data);
+      try { data = JSON.parse(await response.text()); } catch { /* an error page from a proxy */ }
+      // A 500 says only "internal error"; other answers name the problem.
+      const said = response.status !== 500 && data && typeof data.error === "string" ? data.error : null;
+      const error = new ApiError(response.status, said ?? SERVER_FAULT, data);
       if (error.unauthenticated) this.onUnauthenticated?.(error);
       throw error;
     }
@@ -142,7 +150,8 @@ export class Api {
       json = (text ? JSON.parse(text) : null) as T;
     } catch {
       // A proxy or error page answered instead of the API.
-      throw new ApiError(response.status, `Unexpected reply from ${this.server} (${response.status})`);
+      recordRequestFailure(method, `/api/v1${path}`, response.status, response.headers?.get("x-request-id") ?? null, 0);
+      throw new ApiError(response.status, SERVER_FAULT);
     }
     return this.sealing ? this.sealing.open(json) : json;
   }
@@ -158,7 +167,7 @@ export class Api {
   // Outside /api/v1 and without a token.
   async serverVersion(): Promise<ServerVersion> {
     const response = await this.fetch(`${this.server}/version`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(20000) });
-    if (!response.ok) throw new ApiError(response.status, `Request failed (${response.status})`);
+    if (!response.ok) throw new ApiError(response.status, SERVER_FAULT);
     return response.json();
   }
   requestCode(email: string) { return this.post("/session/code", { email_address: email }); }

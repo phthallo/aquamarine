@@ -6,7 +6,7 @@ import { addDays } from "./calendar";
 import { dayOf, validTimezone } from "./zone";
 import { CORE, forgetKeys, keysFor, loadedKeys, type Sealer } from "./collection_keys";
 import { forgetLinkIndex } from "./link_index";
-import { EVENT_FIELDS, PAGE_FIELDS, Sealing } from "./sealing";
+import { EVENT_FIELDS, NO_PAGE_KEY, PAGE_FIELDS, Sealing } from "./sealing";
 import { derivedFields, linkTargets } from "./markdown";
 import { referencesIn } from "./references";
 import { batches, ImportStopped, readVault, type ImportPlanItem } from "./vault_import";
@@ -16,6 +16,7 @@ import type { PublishedText } from "./api";
 import { AiSession } from "./ai_session";
 import { CaptureChat } from "./capture";
 import { outboxDb, storageOutbox, type OutboxDb } from "./outbox_db";
+import { undoWindow } from "./notify";
 
 const PREFS: Record<string, string> = { theme: "system", accent: "orange", font: "sans", density: "comfortable", panels: "flush", widget_placement: "panes", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "", journal_sweep: "18:00", journal_swept_on: "" };
 const SYNC_EVERY = 30000;
@@ -1078,7 +1079,7 @@ export class Store extends EventTarget {
     const touchesToday = type !== "FocusSession" && type !== "Notification";
     // A record with a write still waiting keeps the local version; the
     // flush brings the server's answer.
-    if (this.outbox.some((e) => "id" in e && e.id === id)) return false;
+    if (this.heldBack(id) || this.outbox.some((e) => "id" in e && e.id === id)) return false;
     if (record == null || change.action === "deleted") {
       map.delete(id);
       if (type === "Task") this.dropSubtask(id);
@@ -1203,6 +1204,89 @@ export class Store extends EventTarget {
     this.changed();
   }
 
+  // Deletes held back while Undo is offered: the record is gone here and
+  // the server's copy is not shown again, but the delete is only queued
+  // once `until` settles, so Undo puts back the same record. The server
+  // has no restore for these. Closing the page queues them (saveNow); a
+  // workspace switch before then drops the delete, and the record comes back.
+  private holds = new Map<string, () => void>();
+
+  private heldBack(id: string) {
+    for (const key of this.holds.keys()) if (key === id || this.serverId(key) === id) return true;
+    return false;
+  }
+
+  holdDelete(kind: "task" | "project" | "routine", id: string, until: Promise<unknown> = undoWindow()) {
+    const generation = this._generation;
+    const restore = this.removeForHold(kind, id);
+    let settle!: () => void;
+    const settled = new Promise<void>((done) => (settle = done));
+    const commit = () => {
+      settle();
+      if (this.holds.get(id) !== commit) return;
+      this.holds.delete(id);
+      if (this.stale(generation)) return;
+      const now = this.serverId(id);
+      void (kind === "task" ? this.deleteTask(now) : kind === "project" ? this.deleteProject(now) : this.deleteRoutine(now));
+    };
+    this.holds.set(id, commit);
+    void until.then(commit, commit);
+    this.snapshot();
+    this.changed();
+    return {
+      undo: () => {
+        if (this.holds.get(id) !== commit) throw new Error("It was already deleted, so it can't be brought back.");
+        this.holds.delete(id);
+        settle();
+        if (this.stale(generation)) return;
+        restore(this.serverId(id));
+        this.snapshot();
+        this.changed();
+      },
+      settled
+    };
+  }
+
+  // Takes a record out of the maps as its delete would, and answers how to
+  // put it back under its id at that time.
+  private removeForHold(kind: "task" | "project" | "routine", id: string): (now: string) => void {
+    if (kind === "routine") {
+      const routine = this.routines.get(id);
+      this.routines.delete(id);
+      return (now) => { if (routine) this.routines.set(now, { ...routine, id: now }); };
+    }
+    if (kind === "project") {
+      const project = this.projects.get(id);
+      const tasks = [...this.tasks.values()].filter((t) => t.project_id === id).map((t) => t.id);
+      this.projects.delete(id);
+      for (const t of tasks) this.tasks.set(t, { ...this.tasks.get(t)!, project_id: null });
+      return (now) => {
+        if (project) this.projects.set(now, { ...project, id: now });
+        for (const t of tasks) {
+          const task = this.tasks.get(this.serverId(t));
+          if (task && task.project_id == null) this.tasks.set(task.id, { ...task, project_id: now });
+        }
+      };
+    }
+    const task = this.tasks.get(id);
+    const children = this.subtasks.get(id);
+    const under = [...this.subtasks].flatMap(([parent, list]) => {
+      const at = list.findIndex((t) => t.id === id);
+      return at < 0 ? [] : [{ parent, at, sub: list[at] }];
+    });
+    this.tasks.delete(id);
+    this.dropSubtask(id);
+    return (now) => {
+      if (task) this.tasks.set(now, { ...task, id: now });
+      if (children) this.subtasks.set(now, children.map((t) => ({ ...t, parent_id: now })));
+      for (const { parent, at, sub } of under) {
+        const key = this.serverId(parent);
+        const list = this.subtasks.get(key) ?? [];
+        if (!list.some((t) => t.id === now)) this.subtasks.set(key, [...list.slice(0, at), { ...sub, id: now, parent_id: key }, ...list.slice(at)]);
+      }
+    };
+  }
+
   // Events of the days this device last fetched, each once.
   cachedEvents(): CalendarEvent[] {
     const all = [...[...this.calendars.values()].flatMap((c) => c.days), ...(this.today ? [{ events: this.today.events }] : [])];
@@ -1240,8 +1324,10 @@ export class Store extends EventTarget {
 
   private withPendingEvents(calendar: Calendar): Calendar {
     const entries = this.outbox.filter((e) => e.kind.startsWith("event."));
-    if (!entries.length) return calendar;
-    const days = calendar.days.map((d) => ({ ...d, events: [...d.events] }));
+    if (!entries.length && !this.holds.size) return calendar;
+    // Tasks whose delete is held back leave the days too.
+    const shown = (t: Task) => !this.heldBack(t.id);
+    const days = calendar.days.map((d) => ({ ...d, events: [...d.events], scheduled: d.scheduled.filter(shown), due: d.due.filter(shown) }));
     for (const entry of entries) {
       if (!("id" in entry)) continue;
       const known = entry.kind === "event.create" ? undefined : this.findEvent(entry.id, days);
@@ -1506,7 +1592,7 @@ export class Store extends EventTarget {
         // One with a write still waiting keeps the local version.
         const waiting = (this.subtasks.get(parentId) ?? []).filter((t) => this.outbox.some((e) => "id" in e && e.id === t.id));
         const held = new Set(waiting.map((t) => t.id));
-        this.subtasks.set(parentId, [...subtasks.filter((t) => !held.has(t.id)), ...waiting]);
+        this.subtasks.set(parentId, [...subtasks.filter((t) => !held.has(t.id) && !this.heldBack(t.id)), ...waiting]);
         this.snapshot();
       } catch (e) {
         if (!(e instanceof ApiError && e.unreachable)) throw e;
@@ -2004,7 +2090,7 @@ export class Store extends EventTarget {
   private async textToPublish(pageId: string): Promise<PublishedText | undefined> {
     if (!(await this.encryptsPages())) return undefined;
     const page = await this.loadPage(pageId);
-    if (page.locked || page.body == null) throw new ApiError(403, "This page is end-to-end encrypted and this device has no key for it.");
+    if (page.locked || page.body == null) throw new ApiError(403, NO_PAGE_KEY);
     const link_targets: Record<string, string> = {};
     const resolve = this.linkResolver();
     for (const title of derivedFields(page.body).links) {
@@ -2057,7 +2143,7 @@ export class Store extends EventTarget {
   async duplicatePage(id: string) {
     if (await this.encryptsPages()) {
       const page = await this.loadPage(id);
-      if (page.locked || page.body == null) throw new ApiError(403, "This page is end-to-end encrypted and this device has no key for it.");
+      if (page.locked || page.body == null) throw new ApiError(403, NO_PAGE_KEY);
       const title = page.title || "Untitled";
       const body = page.template ? renderTemplate(page.body, title, dayOf(new Date(), this.pref("timezone") || undefined)) : page.body;
       const created = await this.api.createPage(page.title, body);
@@ -2867,6 +2953,8 @@ export class Store extends EventTarget {
   // event), then resolves once the newest state is in storage.
   saveNow(): Promise<void> {
     this.dispatchEvent(new Event("save-drafts"));
+    // The page is going, so the Undo window ends and held deletes are queued.
+    for (const commit of [...this.holds.values()]) commit();
     if (this._batching) this.snapshot();
     // A load of the kept outbox in progress saves it with the queued writes.
     return (this._outboxLoad ?? Promise.resolve()).then(() => this._saving).then(() => this._outboxWrites);
@@ -2925,7 +3013,7 @@ export class Store extends EventTarget {
   // Seals `text` for `record`, under `id` or, for a queued write, an id of
   // its own. The last form is reused while the text and key are unchanged.
   private async sealText(record: object, collection: Sealable, id: string | null, text: Record<string, unknown>, sealer: Sealer | null): Promise<SavedSeal> {
-    if (!sealer) throw new Error("the workspace's keys are not loaded");
+    if (!sealer) throw new Error("Couldn't encrypt this. Reload the app, then try again.");
     const plain = JSON.stringify([collection, id, sealer.version(CORE, collection), text]);
     const cached = this._sealCache.get(record);
     if (cached?.plain === plain) return cached.form;
@@ -3056,7 +3144,7 @@ export class Store extends EventTarget {
   private replaceRecords<T extends { id: string }>(map: Map<string, T>, records: T[]) {
     const waiting = new Map([...map].filter(([id]) => this.outbox.some((e) => (isCreate(e) ? madeIds(e).includes(id) : "id" in e && e.id === id))));
     map.clear();
-    for (const record of records) map.set(record.id, record);
+    for (const record of records) if (!this.heldBack(record.id)) map.set(record.id, record);
     for (const [id, record] of waiting) map.set(id, record);
   }
 }

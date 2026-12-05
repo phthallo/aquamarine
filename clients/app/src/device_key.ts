@@ -144,7 +144,7 @@ export class DeviceKeys {
 
   private async first<T>(fn: (store: KeyStore) => Promise<T>, pass?: string[]): Promise<[T, KeyStore]> {
     const [answer] = await this.run(fn, false, pass);
-    if (!answer) throw new Error("this device has nowhere to keep its key");
+    if (!answer) throw new Error("This device has nowhere to keep its encryption key. Set up the system keychain, or allow site storage in the browser, then try again.");
     return answer;
   }
 

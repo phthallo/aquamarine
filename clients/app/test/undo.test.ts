@@ -37,4 +37,16 @@ describe("undo list", () => {
     await redoLast();
     expect(shown()).toBe("Nothing to redo");
   });
+
+  it("drops a change from the list once its undo window ends, so Undo reaches the one before", async () => {
+    let undone = "";
+    undoNote("Moved Plan", () => { undone = "move"; });
+    let close!: () => void;
+    undoNote("Deleted Pack", () => { undone = "delete"; }, undefined, new Promise<void>((done) => (close = done)));
+    close();
+    await new Promise((r) => setTimeout(r, 0));
+    await undoLast();
+    expect(undone).toBe("move");
+    expect(shown()).toBe("Undone: Moved Plan");
+  });
 });

@@ -10,6 +10,7 @@ import { NoteProposal, PendingTasks } from "./ai_inline";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { RecordRow } from "~/ui/record-row";
+import { EmptyState } from "~/ui/empty-state";
 import { Segmented } from "~/ui/segmented";
 import { attempt, note, undoNote } from "../notify";
 import { LoadState } from "./load_state";
@@ -29,7 +30,7 @@ import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields"
 import { openExternal } from "../platform";
 import { confirmArchive } from "./takedown";
 import { confirm } from "./confirm";
-import { PublishButton, confirmUnpublish, copyPublicLink } from "./publish";
+import { PublishButton, confirmUnpublish, copyPublicLink, unpublishWithUndo } from "./publish";
 import { keyLabel, type Command } from "./palette";
 import { hostFor } from "../extensions/host";
 import { parseReference } from "../references";
@@ -127,7 +128,9 @@ export function PageView(props: PageViewProps) {
   // the snapshot before it can say the page is gone.
   const ready = () => !props.id || known() != null;
   return (
-    <Show when={ready()} fallback={<div class="empty">{store().syncedAt ? "This page was deleted." : "Loading"}</div>}>
+    <Show when={ready()} fallback={store().syncedAt
+      ? <EmptyState title="This note was archived or deleted." action={<Button size="sm" onClick={() => props.nav.go("pages")}>Back to notes</Button>} />
+      : <div class="empty">Loading</div>}>
       <PageEditor {...props} />
     </Show>
   );
@@ -385,7 +388,7 @@ function PageEditor(props: PageViewProps) {
   let openPublish: (() => void) | undefined;
   async function unpublish(p: Page) {
     const options = await confirmUnpublish(props.store, p);
-    if (options) await attempt(() => props.store.unpublish(p.id, options.confirmTakedown));
+    if (options) await attempt(() => unpublishWithUndo(props.store, p.id, options.confirmTakedown));
   }
 
   // The toolbar's actions, for the palette. Each shows only where its button does.
