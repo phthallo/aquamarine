@@ -188,7 +188,10 @@ export class Attachments {
     const rows = await this.host.api().attachments();
     const list = await this.opened(rows);
     this.loaded = true;
-    const same = list.length === this.byId.size && list.every((a) => this.byId.get(a.id)?.name === a.name);
+    const same = list.length === this.byId.size && list.every((a) => {
+      const known = this.byId.get(a.id);
+      return known?.name === a.name && known.key === a.key && known.content_type === a.content_type;
+    });
     if (same) return;
     const kept = new Set(list.map((a) => a.id));
     for (const id of [...this.byId.keys()]) if (!kept.has(id)) this.drop(id);
@@ -339,7 +342,11 @@ export class Attachments {
     const body = await encryptFile(raw, plain, aad(account, id));
     const sealed = await this.host.keys().seal(id, { name, content_type: type, key: encode(raw), sha256 });
     const row = await api.uploadAttachment(id, { ciphertext: sealed.ciphertext, key_version: String(sealed.key_version) }, body, "application/octet-stream");
-    return { id: row.id, name, content_type: type, size: file.size, sealed: true, key: encode(raw), sha256 };
+    // A retry after a lost answer gets the row the first try made, sealed
+    // with that try's file key.
+    const [made] = await this.opened([row]);
+    if (!made) throw new Error("could not open the uploaded file's details");
+    return made;
   }
 
   // Adds files read from an imported vault under their own names. A file

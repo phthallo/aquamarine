@@ -20,6 +20,7 @@ function server() {
   const bytes = new Map<string, Uint8Array>();
   const posts: { query: URLSearchParams; type: string; body: Uint8Array }[] = [];
   let refuse: string | null = null;
+  let loseAnswer = false;
   const json = (status: number, value: unknown) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
   const fetch = async (input: string, init: RequestInit = {}) => {
     const url = new URL(input);
@@ -30,6 +31,8 @@ function server() {
       posts.push({ query: url.searchParams, type, body });
       if (refuse) return json(422, { error: refuse });
       const q = url.searchParams;
+      const existing = rows.find((r) => r.id === q.get("id"));
+      if (existing) return json(200, existing);
       const sealed = q.has("ciphertext");
       let name = q.get("name");
       if (name) while (rows.some((r) => r.name?.toLowerCase() === name!.toLowerCase())) name = name.replace(/(\.\w+)$/, " 1$1");
@@ -39,6 +42,7 @@ function server() {
       };
       rows.push(row);
       bytes.set(row.id, body);
+      if (loseAnswer) return json(503, { error: "the answer was lost" });
       return json(201, row);
     }
     if (path === "/attachments") return json(200, { attachments: rows });
@@ -46,7 +50,7 @@ function server() {
     if (!bytes.has(id)) return json(404, { error: "not found" });
     return new Response(new Uint8Array(bytes.get(id)!), { status: 200 });
   };
-  return { rows, bytes, posts, fetch, refuse: (reason: string | null) => { refuse = reason; } };
+  return { rows, bytes, posts, fetch, refuse: (reason: string | null) => { refuse = reason; }, loseAnswers: (on: boolean) => { loseAnswer = on; } };
 }
 
 // The pages key of an encrypted workspace, sealing as the key store does.
@@ -178,6 +182,19 @@ describe("attachments", () => {
     const found = other.find("Photo.PNG")!;
     expect(found.content_type).toBe("image/png");
     expect([...(await other.bytes(found))]).toEqual([137, 80, 78, 71, 1, 2, 3]);
+  });
+
+  it("keeps the file key the server stored when a sealed upload is tried again after a lost answer", async () => {
+    const { srv, attachments } = setUp(sealedKeys());
+    srv.loseAnswers(true);
+    const upload = attachments.add(png(), note().edit);
+    await idle(attachments);
+    expect(attachments.uploads).toHaveLength(1);
+
+    srv.loseAnswers(false);
+    attachments.retry(upload.id);
+    await vi.waitFor(() => expect(attachments.uploads).toEqual([]));
+    expect([...(await attachments.bytes(attachments.find("photo.png")!))]).toEqual([137, 80, 78, 71, 1, 2, 3]);
   });
 
   it("follows the change feed", async () => {
