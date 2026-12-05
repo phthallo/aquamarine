@@ -826,7 +826,7 @@ button.event:not(.block):hover { background: var(--state-hover); }
 .empty-state-text > :last-child:not(p) { margin-top: 10px; }
 .zone-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); font-size: var(--text-base); color: var(--ink-2); }
 .zone-notice > span:first-child { flex: 1; min-width: 0; }
-.today-tray { position: sticky; bottom: 0; z-index: var(--z-sticky); display: flex; flex-direction: column; gap: 8px; padding: 12px 0 4px; background: var(--pane-bg, var(--bg)); border-top: 1px solid var(--line); }
+.today-tray { position: sticky; bottom: 0; z-index: var(--z-sticky); display: flex; flex-direction: column; gap: 8px; padding: 12px 0 calc(4px + var(--kb-inset)); background: var(--pane-bg, var(--bg)); border-top: 1px solid var(--line); }
 .tray-head { display: flex; align-items: baseline; justify-content: space-between; margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
 .tray-log { display: flex; flex-direction: column; gap: 4px; }
 .tray-undo { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; color: var(--ink-2); font-size: var(--text-sm); overflow-wrap: anywhere; }
@@ -950,6 +950,8 @@ button.event:not(.block):hover { background: var(--state-hover); }
 
 /* Routine run */
 .focus { min-height: calc(100vh - 48px); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; padding: 24px; text-align: center; }
+/* The pane, not the window: a phone's pane is shorter than 100vh - 48px. */
+@media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) { .focus { min-height: 100cqh; } }
 .focus .step-icon { font-size: var(--text-display-lg); line-height: 1; }
 .focus .step-name { font-size: var(--text-page-title); font-weight: 600; margin: 8px 0 4px; letter-spacing: -0.01em; }
 .focus .clock { font-weight: 600; line-height: 1; font-family: var(--font-mono); font-size: calc(var(--text-display-lg) + 8px); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; margin: 16px 0 4px; }
@@ -1150,12 +1152,22 @@ button.event:not(.block):hover { background: var(--state-hover); }
 .format-menu button { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; height: 28px; padding: 0 6px; border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; font-size: var(--text-sm); cursor: pointer; }
 .format-menu button:hover { background: var(--state-hover); color: var(--ink); }
 .format-menu button[aria-pressed="true"] { background: var(--surface-2); color: var(--accent-text); }
+.format-menu [aria-disabled="true"] { opacity: 0.45; }
 .format-menu .sep { width: 1px; height: 18px; background: var(--line); margin: 0 2px; }
 .format-menu button { position: relative; }
 .format-menu kbd { position: absolute; top: calc(100% + 6px); left: 50%; translate: -50% 0; padding: 1px 4px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg); color: var(--ink-2); font: var(--text-2xs)/1.3 var(--font-mono); white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity var(--t-state) var(--ease-out); }
 .format-menu.show-keys kbd { opacity: 1; transition-duration: 70ms; }
 .format-menu .link-form { display: flex; align-items: center; gap: 4px; }
 .format-menu .link-form input { width: 260px; height: 28px; border: 0; background: none; color: var(--ink); font: inherit; font-size: var(--text-sm); outline: none; padding: 0 6px; }
+/* Touch screens: the toolbar sits above the keyboard (or the bottom bar),
+   away from the system's Cut/Copy/Paste menu, and scrolls sideways. */
+.format-menu.docked { left: 0; right: 0; bottom: max(var(--kb-inset), var(--bnav-h, 0px), env(safe-area-inset-bottom)); padding: 4px max(8px, env(safe-area-inset-right)) 4px max(8px, env(safe-area-inset-left)); border-width: 1px 0 0; border-radius: 0; box-shadow: none; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.format-menu.docked > * { flex: none; }
+.format-menu.docked > .link-form { flex: 1 1 auto; }
+.format-menu.docked .link-form input { flex: 1; width: auto; min-width: 0; font-size: 16px; }
+.ref-picker.docked { left: 8px; right: 8px; bottom: calc(max(var(--kb-inset), var(--bnav-h, 0px), env(safe-area-inset-bottom)) + 60px); width: auto; max-height: 40dvh; }
+/* Room to scroll the last line above the docked toolbar. */
+.rich-host.docked { padding-bottom: calc(var(--kb-inset) + 64px); }
 .doc .prose { font-size: var(--text-lg); line-height: 1.65; }
 .doc .prose a.wikilink { color: var(--link); text-decoration: none; border-bottom: 1px solid var(--accent-soft); cursor: pointer; }
 .doc .prose a.wikilink.missing { color: var(--ink-3); border-bottom-style: dashed; }
@@ -1515,6 +1527,10 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 /* Palette, search and AI bar: one field across the top, results below. */
 /* application.css styles the web palette with its own width and margin. */
 .launcher { width: 100%; margin: 0; }
+/* The list ends above the on-screen keyboard. */
+@media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
+  .launcher { max-height: min(76dvh, calc(88dvh - var(--kb-inset) - 8px)); }
+}
 .launcher > input, .launcher > textarea, .launcher .search-box { flex: none; min-width: 0; width: 100%; box-sizing: border-box; height: auto; min-height: 0; border: 0; padding: 12px 16px; font: inherit; font-size: var(--text-lg); line-height: 1.5; background: none; outline: none; color: var(--ink); border-radius: 0; box-shadow: none; resize: none; }
 .launcher > input, .launcher > textarea, .launcher .ask-form { border-bottom: 1px solid var(--line); }
 .launcher > :is(ul, .ai-result) { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
@@ -1641,7 +1657,7 @@ span.ai-due { cursor: default; line-height: 22px; }
    then the full field. The textarea stays focusable while folded so
    Mod+J and Tab still reach it. */
 .ai-pill-ask { --pill-inset: var(--sidebar, 0px); --pill-right: 16px; position: fixed; right: var(--pill-right); bottom: 36px; z-index: var(--z-fixed); display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: min(440px, calc(100vw - var(--pill-inset) - 32px)); min-height: 36px; padding: 4px 6px 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); box-shadow: var(--shadow, 0 6px 20px rgba(0, 0, 0, 0.14)); transition: width 160ms var(--ease-out); }
-@media (max-width: 767.98px) { .ai-pill-ask { --pill-inset: 0px; --pill-right: 84px; } }
+@media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) { .ai-pill-ask { --pill-inset: 0px; --pill-right: 84px; } }
 .ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))) { width: 36px; height: 36px; padding: 0; justify-content: center; cursor: pointer; }
 .ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))):hover { border-color: var(--line-strong); }
 .ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))) .ai-ask { position: absolute; width: 1px; height: 1px; padding: 0; opacity: 0; pointer-events: none; }
@@ -1864,7 +1880,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 
 /* Colour pickers for projects and tags */
 .field > span.label { font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); }
-.tag-menu { position: fixed; z-index: var(--z-popover); padding: 6px 8px 8px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); transform-origin: top left; animation: tray-in var(--t-state) var(--ease-out); }
+.tag-menu { width: 220px; padding: 6px 8px 8px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
 .tag-menu .open { display: block; width: 100%; margin-bottom: 4px; padding: 4px 6px; border: 0; border-radius: var(--radius-sm); background: none; font: inherit; font-size: var(--text-sm); text-align: left; color: var(--ink); cursor: pointer; }
 .tag-menu .open:hover { background: var(--state-hover); }
 .tag-menu .hint { font-size: var(--text-xs); color: var(--ink-3); padding: 2px 6px; }
@@ -1978,11 +1994,21 @@ span.ai-due { cursor: default; line-height: 22px; }
   /* Starts below the dialog's close button. */
   .task-editor .te-props { padding: 32px 0 0 16px; border-left: 1px solid var(--line); }
 }
-/* Phones get the whole screen. */
-@media (max-width: 767.98px) {
-  .task-editor.sheet { top: 0; translate: -50% 0; width: 100%; height: 100dvh; max-height: 100dvh; padding: 16px 16px 12px; border-width: 0; }
-  .task-editor form.te { height: 100%; max-height: none; }
+/* Phones get the whole screen (the [data-fullscreen] rules below); only
+   the form's body scrolls. */
+@media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
+  .task-editor.sheet { overflow: hidden; width: 100%; padding: 0 var(--sheet-right) calc(12px + max(var(--kb-inset), env(safe-area-inset-bottom))) var(--sheet-left); }
+  .task-editor form.te { flex: 1 1 auto; min-height: 0; max-height: none; }
 }
+
+/* Kit dialogs below NARROW (ui/dialog.tsx sets data-fullscreen): the whole
+   screen, with Cancel and the main action in a header drawn first. The
+   content scrolls under the header and above the keyboard. */
+[data-fullscreen] { --sheet-left: max(16px, env(safe-area-inset-left)); --sheet-right: max(16px, env(safe-area-inset-right)); top: 0; left: 0; translate: none; display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: none; height: 100dvh; max-height: 100dvh; padding: 0 var(--sheet-right) calc(16px + max(var(--kb-inset), env(safe-area-inset-bottom))) var(--sheet-left); border-width: 0; border-radius: 0; }
+[data-fullscreen] > * { flex: none; }
+/* The header's action stands in for the form's own submit button. */
+[data-fullscreen]:has(.sheet-action) form button[type="submit"] { display: none; }
+.sheet-head { position: sticky; top: 0; z-index: 1; order: -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: calc(44px + env(safe-area-inset-top)); margin: 0 calc(-1 * var(--sheet-right)) 0 calc(-1 * var(--sheet-left)); padding: env(safe-area-inset-top) max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left)); background: inherit; border-bottom: 1px solid var(--line); }
 
 /* The status toast from notify.ts. Keyed on its id: page tree rows also carry `.note`. */
 #note {
@@ -2459,7 +2485,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 .gate-actions .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; margin: 0; animation: spin 0.8s linear infinite; }
 
 /* Today's tray docked under the current page by Ctrl+N or the capture button. */
-.app > .today-tray.docked { position: static; max-height: 45vh; min-height: 0; padding: 10px 16px calc(8px + env(safe-area-inset-bottom)); background: var(--bg); }
+.app > .today-tray.docked { position: static; max-height: calc(45vh + var(--kb-inset)); min-height: 0; padding: 10px 16px calc(8px + max(var(--kb-inset), env(safe-area-inset-bottom))); background: var(--bg); }
 .today-tray.docked .tray-log { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .tray-head-actions { display: flex; align-items: center; gap: 8px; }
 .tray-found { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }

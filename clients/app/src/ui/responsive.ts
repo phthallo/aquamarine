@@ -14,6 +14,22 @@ export const WIDE_WIDTH = 1100;
 // Below this a drawing, such as the links graph, gives way to a list.
 export const NARROW_WIDTH = 260;
 
+// The window, not a tile: below this width, and on a phone held sideways,
+// the app takes its phone layout. The phone sections of app.css repeat it.
+export const NARROW = "(max-width: 767.98px), (pointer: coarse) and (max-height: 500px)";
+export const COARSE = "(pointer: coarse)";
+
+// Whether `query` matches, kept current until the calling owner is disposed.
+export function useMedia(query: string): Accessor<boolean> {
+  const list = window.matchMedia?.(query);
+  const [matches, setMatches] = createSignal(!!list?.matches);
+  if (!list) return matches;
+  const update = () => setMatches(list.matches);
+  list.addEventListener("change", update);
+  onCleanup(() => list.removeEventListener("change", update));
+  return matches;
+}
+
 const ORDER: TileSize[] = ["compact", "medium", "full"];
 const EVENT = "tilechange";
 

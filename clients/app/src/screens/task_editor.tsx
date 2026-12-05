@@ -44,7 +44,7 @@ export function taskEditor(store: Store, { id = null, patch = {}, parseTitle = t
     const guard = unsavedGuard(() => close(null));
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
-        <DialogContent class="task-editor sheet overflow-visible" onInput={guard.touched} onChange={guard.touched}>
+        <DialogContent class="task-editor sheet overflow-visible" sheetAction="Save" onInput={guard.touched} onChange={guard.touched}>
           <Show when={!id || store.tasks.has(id)} fallback={<p class="muted">This task was deleted.</p>}>
             <TaskEditor store={store} id={id} patch={patch} parseTitle={parseTitle} onCreated={onCreated} onClose={close} />
           </Show>

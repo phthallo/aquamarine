@@ -683,7 +683,7 @@ export async function eventEditor(store: Store, options: EventEditorOptions): Pr
     const guard = unsavedGuard(() => close(false));
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
-        <DialogContent class="event-editor sheet max-w-xl" onInput={guard.touched} onChange={guard.touched}>
+        <DialogContent class="event-editor sheet max-w-xl" sheetAction="Save" onInput={guard.touched} onChange={guard.touched}>
           <EventEditor store={store} options={options} onClose={close} onTask={(patch, parseTitle) => close({ patch, parseTitle })} />
         </DialogContent>
       </Dialog>

@@ -7,7 +7,9 @@ import type { PolymorphicProps } from "@kobalte/core/polymorphic"
 import { X } from "lucide-solid"
 
 import { cn } from "~/lib/utils"
+import { Button } from "~/ui/button"
 import { IconButton } from "~/ui/icon-button"
+import { NARROW, useMedia } from "~/ui/responsive"
 
 const Dialog = DialogPrimitive.Root
 
@@ -48,6 +50,13 @@ type DialogContentProps<T extends ValidComponent = "div"> =
     // "launcher": the palette, search and AI bar. A field across the top, no
     // close button (Escape and the backdrop close it), pinned near the top.
     variant?: "default" | "launcher"
+    // Below NARROW, fill the screen with a header holding Cancel and
+    // `sheetAction`. Defaults to on, except for the launcher and for dialogs
+    // without a close button: a confirm's own buttons are its only way out.
+    sheet?: boolean
+    // The label of the dialog's main action in the sheet header, which
+    // submits the dialog's form. Without it the header holds only Close.
+    sheetAction?: string
   }
 
 const LAUNCHER =
@@ -56,8 +65,17 @@ const LAUNCHER =
 const DialogContent = <T extends ValidComponent = "div">(
   props: PolymorphicProps<T, DialogContentProps<T>>
 ) => {
-  const [local, rest] = splitProps(props as DialogContentProps, ["class", "children", "closeButton", "variant", "onOpenAutoFocus", "onCloseAutoFocus"])
+  const [local, rest] = splitProps(props as DialogContentProps, ["class", "children", "closeButton", "variant", "sheet", "sheetAction", "onOpenAutoFocus", "onCloseAutoFocus"])
   const launcher = () => props.variant === "launcher"
+  const narrow = useMedia(NARROW)
+  const sheet = () => narrow() && (local.sheet ?? (!launcher() && local.closeButton !== false))
+  // Through the form's own submit button, so it does nothing while that is disabled.
+  const submit = (e: MouseEvent) => {
+    const form = (e.currentTarget as HTMLElement).closest("[role=dialog]")?.querySelector("form")
+    const button = form?.querySelector<HTMLButtonElement>("button[type=submit]")
+    if (button) button.click()
+    else form?.requestSubmit()
+  }
   // Kobalte hands focus back to a DialogTrigger on close. A dialog opened
   // without one (an editor, capture) sends it back to what had it on open,
   // unless whatever closed the dialog moved it somewhere else.
@@ -83,12 +101,25 @@ const DialogContent = <T extends ValidComponent = "div">(
           launcher() && LAUNCHER,
           props.class
         )}
+        data-fullscreen={sheet() ? "" : undefined}
         onOpenAutoFocus={opened}
         onCloseAutoFocus={closed}
         {...rest}
       >
         {props.children}
-        <Show when={props.closeButton ?? !launcher()}>
+        {/* After the children so the first field still takes focus on open;
+            CSS draws it first. */}
+        <Show when={sheet()}>
+          <div class="sheet-head">
+            <DialogPrimitive.CloseButton as={Button} variant="ghost">
+              {local.sheetAction ? "Cancel" : "Close"}
+            </DialogPrimitive.CloseButton>
+            <Show when={local.sheetAction}>
+              <Button class="sheet-action" onClick={submit}>{local.sheetAction}</Button>
+            </Show>
+          </div>
+        </Show>
+        <Show when={!sheet() && (props.closeButton ?? !launcher())}>
         <DialogPrimitive.CloseButton as={IconButton} label="Close" aria-label="Close" size="sm" class="absolute right-4 top-4 size-6 rounded-sm pointer-coarse:right-2 pointer-coarse:top-2">
           <X size={16} />
         </DialogPrimitive.CloseButton>
