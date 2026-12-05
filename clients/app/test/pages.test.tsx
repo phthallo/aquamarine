@@ -71,8 +71,11 @@ describe("page uploads", () => {
     other.el.remove();
   });
 
-  it("marks the embed of a file that could not be sent, without the server's address", async () => {
-    const { server, screen, el } = await open([{ id: "p1", title: "Trip", body: "", updated_at: "2026-11-01T10:00:00Z" }], "p1");
+  it.each([
+    ["a saved note", "p1"],
+    ["a new note, saved after the file was added", null]
+  ])("marks the embed of a file that could not be sent, without the server's address, in %s", async (_, id) => {
+    const { server, screen, el } = await open(id ? [{ id, title: "Trip", body: "", updated_at: "2026-11-01T10:00:00Z" }] : [], id, "Trip");
     await showMode(screen, "Edit");
     server.state.uploadsUnreachable = true;
     const view = el.querySelector(".rich-host .ProseMirror")!;
@@ -82,7 +85,13 @@ describe("page uploads", () => {
     view.dispatchEvent(paste);
     await vi.waitFor(() => expect(q<HTMLElement>(el, '.rich-host [data-embed][data-upload="failed"]').textContent).toContain("Not uploaded: Can't reach the server. Try again when you're online."));
     expect(el.textContent).not.toContain("https://s");
+    // A new note is saved, and given its id, 800 ms after the paste.
+    await wait(1000);
+    expect(server.state.pages).toHaveLength(1);
     expect([...el.querySelectorAll(".upload-summary button")].map((b) => b.textContent)).toEqual(["Try again", "Discard"]);
+    // Later tests read the first route a new note moved to.
+    vi.mocked(nav.replace).mockClear();
+    el.remove();
   });
 
   it("downloads an attached file on Ctrl+click in the editor instead of making a note of its name", async () => {

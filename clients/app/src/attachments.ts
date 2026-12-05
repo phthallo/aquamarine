@@ -342,6 +342,13 @@ export class Attachments {
     return upload;
   }
 
+  // A note created after its file was added: the upload is now its.
+  place(upload: Upload, page: string) {
+    upload.page = page;
+    this.uploads = [...this.uploads];
+    this.changed();
+  }
+
   // The upload of the file of that name, while it goes up or after it failed.
   uploading(name: string): Upload | null {
     return this.uploads.find((u) => key(u.name) === key(name)) ?? null;
