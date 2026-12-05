@@ -271,17 +271,30 @@ function withMarks(text: string, code: Range[]) {
 
 // A file stored in the workspace: `url` is where its bytes are on this
 // device, null until they are loaded.
-export type AttachmentLookup = (name: string) => { name: string; url: string | null } | null;
+export type AttachmentLookup = (name: string) => { name: string; url: string | null; size?: number } | null;
+
+// "19 KB", as a file manager shows a size.
+export function fileSize(bytes: number) {
+  if (bytes < 1000) return `${bytes} B`;
+  const units = ["KB", "MB", "GB"];
+  let n = bytes / 1000;
+  let i = 0;
+  while (n >= 1000 && i < units.length - 1) { n /= 1000; i++; }
+  return `${n < 10 ? n.toFixed(1).replace(/\.0$/, "") : Math.round(n)} ${units[i]}`;
+}
 
 // An embedded image, or a link that opens the file.
-function attachmentNode(l: WikiMatch, found: { name: string; url: string | null }, image: boolean): Node {
+function attachmentNode(l: WikiMatch, found: { name: string; url: string | null; size?: number }, image: boolean): Node {
   if (image && found.url) {
     const img = document.createElement("img");
     img.src = found.url;
     // Obsidian's `![[photo.png|300]]` sets the width.
     const size = stripEdges(l.alias ?? "").match(/^(\d+)(?:x(\d+))?$/);
     if (size) img.width = Number(size[1]);
-    img.alt = size ? found.name : wikiText(l) === l.title ? found.name : wikiText(l);
+    // A file name says nothing about the picture.
+    img.alt = size || wikiText(l) === l.title ? "" : wikiText(l);
+    img.setAttribute("loading", "lazy");
+    img.setAttribute("decoding", "async");
     img.className = "attachment-image";
     img.dataset.attachment = found.name;
     return img;
@@ -296,7 +309,14 @@ function attachmentNode(l: WikiMatch, found: { name: string; url: string | null 
   a.href = "#";
   a.className = "attachment-link";
   a.dataset.attachment = found.name;
+  a.title = `Download ${found.name}`;
   a.textContent = wikiText(l);
+  if (found.size != null) {
+    const size = document.createElement("span");
+    size.className = "attachment-size";
+    size.textContent = ` · ${fileSize(found.size)}`;
+    a.append(size);
+  }
   return a;
 }
 
@@ -556,11 +576,13 @@ export function linkTargets(source: string) {
   return out;
 }
 
-// Words as a reader sees them: a link counts by its label.
+// Words as a reader sees them: a link counts by its label, an embedded file
+// or image not at all.
 export function wordCount(source: string) {
   return withoutFrontmatter(source)
-    .replace(WIKILINK, (_, _embed: string, title: string, label: string | undefined) => (label ?? title).trim())
-    .split(/\s+/).filter(Boolean).length;
+    .replace(WIKILINK, (_, embed: string, title: string, label: string | undefined) => (embed ? " " : (label ?? title).trim()))
+    .replace(/!\[[^\]\n]*\]\([^)\n]*\)/g, " ")
+    .split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
 }
 
 // The headings of a body, for the outline.

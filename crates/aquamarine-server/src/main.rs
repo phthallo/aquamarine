@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 use std::process::ExitCode;
 
-use aquamarine_server::{Config, app, migrate, queue};
+use aquamarine_server::{Config, app, migrate, queue, sweep_files};
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::filter::LevelFilter;
 
@@ -39,6 +39,7 @@ async fn run() -> Result<(), String> {
         .await
         .map_err(|e| format!("cannot listen on {}: {e}", config.bind))?;
     let worker = queue::start(pool.clone());
+    sweep_files(pool.clone(), config.files.clone());
     tracing::info!(address = %config.bind, "listening");
     let served = axum::serve(
         listener,

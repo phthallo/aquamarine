@@ -347,10 +347,22 @@ export class CollectionKeys {
     const records = (await this.readAll(this.api, extensionId, collection)).map(row);
     // Suggestion decisions and note answers are sealed under the pages key
     // too, and move with the pages.
-    const attached = extensionId === CORE && collection === "pages" ? (await this.readAttached()).map(row) : [];
-    const { uncertified_tokens: left, ...body } = await this.backend.rekey({ accountId: this.accountId(), extensionId, collection, currentVersion: current, records: [...records, ...attached], people, tokens });
+    const pages = extensionId === CORE && collection === "pages";
+    const attached = pages ? (await this.readAttached()).map(row) : [];
+    // So are the names and file keys of attachments; the bytes stay under
+    // each file's own key.
+    const files = pages
+      ? (await this.api.attachments()).filter((a) => a.sealed).map((a) => ({ id: a.id, updated_at: a.created_at, data: null, ciphertext: a.ciphertext, key_version: a.key_version }))
+      : [];
+    const { uncertified_tokens: left, ...body } = await this.backend.rekey({ accountId: this.accountId(), extensionId, collection, currentVersion: current, records: [...records, ...attached, ...files], people, tokens });
     const isAttached = new Set(attached.map((r) => r.id));
-    const sealed = { ...body, records: body.records.filter((r) => !isAttached.has(r.id)), ...(attached.length ? { attached: body.records.filter((r) => isAttached.has(r.id)) } : {}) };
+    const isFile = new Set(files.map((r) => r.id));
+    const sealed = {
+      ...body,
+      records: body.records.filter((r) => !isAttached.has(r.id) && !isFile.has(r.id)),
+      ...(attached.length ? { attached: body.records.filter((r) => isAttached.has(r.id)) } : {}),
+      ...(files.length ? { attachments: body.records.filter((r) => isFile.has(r.id)).map((r) => ({ id: r.id, ciphertext: r.ciphertext })) } : {})
+    };
     await this.api.put(`/extensions/${extensionId}/encryption/${collection}`, { ...sealed, revoke_session_ids: revoke });
     await this.ready(true);
     if (left.length) note(`${left.length === 1 ? "A token" : `${left.length} tokens`} made before token signatures did not get the new key for ${collection}. Make ${left.length === 1 ? "it" : "them"} again in Settings to keep using ${collection} there.`);

@@ -52,6 +52,68 @@ async function open(pages: Record<string, unknown>[], id: string | null, title?:
   return { server, store, screen, el: screen.el };
 }
 
+describe("page uploads", () => {
+  it("shows a refused upload only on the note it was added to", async () => {
+    const pages = [{ id: "p1", title: "Trip", body: "", updated_at: "2026-11-01T10:00:00Z" }, { id: "p2", title: "Kit", body: "", updated_at: "2026-11-01T10:00:00Z" }];
+    const { server, store, el } = await open(pages, "p1");
+    server.state.refuseUploads = "Files can be at most 25 MB";
+    await store.attachments.add(new File(["x"], "map.png", { type: "image/png" }), { insert() {}, replace() {} }, "p2").sent;
+    await wait(20);
+    expect(el.textContent).not.toContain("map.png not uploaded");
+    el.remove();
+
+    const other = pageScreen(store, nav, "p2");
+    document.body.append(other.el);
+    await wait(20);
+    expect(other.el.textContent).toContain("map.png not uploaded");
+    // Too large: sending it again cannot help.
+    expect([...other.el.querySelectorAll(".upload-summary button")].map((b) => b.textContent)).toEqual(["Discard"]);
+    other.el.remove();
+  });
+
+  it.each([
+    ["a saved note", "p1"],
+    ["a new note, saved after the file was added", null]
+  ])("marks the embed of a file that could not be sent, without the server's address, in %s", async (_, id) => {
+    const { server, screen, el } = await open(id ? [{ id, title: "Trip", body: "", updated_at: "2026-11-01T10:00:00Z" }] : [], id, "Trip");
+    await showMode(screen, "Edit");
+    server.state.uploadsUnreachable = true;
+    const view = el.querySelector(".rich-host .ProseMirror")!;
+    const data = { files: [new File(["x"], "map.png", { type: "image/png" })], getData: () => "", types: ["Files"] };
+    const paste = new Event("paste", { bubbles: true, cancelable: true });
+    Object.assign(paste, { clipboardData: data });
+    view.dispatchEvent(paste);
+    await vi.waitFor(() => expect(q<HTMLElement>(el, '.rich-host [data-embed][data-upload="failed"]').textContent).toContain("Not uploaded: Can't reach the server. Try again when you're online."));
+    expect(el.textContent).not.toContain("https://s");
+    // A new note is saved, and given its id, 800 ms after the paste.
+    await wait(1000);
+    expect(server.state.pages).toHaveLength(1);
+    expect([...el.querySelectorAll(".upload-summary button")].map((b) => b.textContent)).toEqual(["Try again", "Discard"]);
+    // Later tests read the first route a new note moved to.
+    vi.mocked(nav.replace).mockClear();
+    el.remove();
+  });
+
+  it("downloads an attached file on Ctrl+click in the editor instead of making a note of its name", async () => {
+    const { server, store, screen, el } = await open([{ id: "p1", title: "Trip", body: "See [[notes.txt]]\n", updated_at: "2026-11-01T10:00:00Z" }], "p1");
+    server.state.attachments.push({ id: "f1", name: "notes.txt", content_type: "text/plain", size: 1, sha256: "x", sealed: false, created_at: "", bytes: new Uint8Array([1]) });
+    await store.attachments.load();
+    await showMode(screen, "Edit");
+    vi.mocked(nav.newPage).mockClear();
+    const link = q<HTMLElement>(el, '.rich-host [data-wiki="notes.txt"]');
+    // jsdom has no layout; ProseMirror finds the clicked position from it.
+    const doc = document as unknown as { elementFromPoint?: () => Element };
+    doc.elementFromPoint = () => link;
+    const range = Range.prototype as unknown as { getClientRects?: () => DOMRect[]; getBoundingClientRect?: () => DOMRect };
+    range.getClientRects = () => [];
+    range.getBoundingClientRect = () => new DOMRect();
+    onTestFinished(() => { delete doc.elementFromPoint; delete range.getClientRects; delete range.getBoundingClientRect; });
+    for (const type of ["mousedown", "mouseup"]) link.dispatchEvent(new MouseEvent(type, { bubbles: true, ctrlKey: true, button: 0 }));
+    await vi.waitFor(() => expect(server.state.requests.some((r: { path: string }) => r.path === "/attachments/f1")).toBe(true));
+    expect(nav.newPage).not.toHaveBeenCalled();
+  });
+});
+
 describe("page", () => {
   it("writes tags, category and date into the frontmatter and reads them back from typed frontmatter", async () => {
     const { server, screen, el } = await open([{ id: "p1", title: "Trip", body: "# Trip\n", updated_at: "2026-11-01T10:00:00Z" }], "p1");

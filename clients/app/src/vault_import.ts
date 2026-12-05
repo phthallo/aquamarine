@@ -68,19 +68,19 @@ export async function readAttachments(files: File[]): Promise<{ name: string; fi
     .map(([path, bytes]) => ({ name: path, file: new File([new Uint8Array(bytes)], path.split("/").pop()!, { type: typeFor(path) }) }));
 }
 
-// The chosen files with `rewrite` applied to the text of each note, the
-// rest as they were.
-export async function rewriteNotes(files: File[], rewrite: (body: string) => string): Promise<File[]> {
+// The chosen files with `rewrite` applied to the text of each note, given
+// its path in the vault, the rest as they were.
+export async function rewriteNotes(files: File[], rewrite: (body: string, path: string) => string): Promise<File[]> {
   const decoder = new TextDecoder("utf-8", { fatal: true });
-  const changed = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => {
-    try { return strToU8(rewrite(decoder.decode(bytes))) as Uint8Array<ArrayBuffer>; } catch { return new Uint8Array(bytes); }
+  const changed = (bytes: Uint8Array, path: string): Uint8Array<ArrayBuffer> => {
+    try { return strToU8(rewrite(decoder.decode(bytes), path)) as Uint8Array<ArrayBuffer>; } catch { return new Uint8Array(bytes); }
   };
   const zip = files.find((f) => f.name.toLowerCase().endsWith(".zip"));
   if (!zip) {
-    return Promise.all(files.map(async (f) => (f.name.endsWith(".md") ? new File([new Uint8Array(changed(new Uint8Array(await f.arrayBuffer())))], f.name, { type: f.type }) : f)));
+    return Promise.all(files.map(async (f) => (f.name.endsWith(".md") ? new File([new Uint8Array(changed(new Uint8Array(await f.arrayBuffer()), f.name))], f.name, { type: f.type }) : f)));
   }
   const entries = unzipSync(new Uint8Array(await zip.arrayBuffer()), { filter: (file) => file.name.endsWith(".md") });
-  for (const [path, bytes] of Object.entries(entries)) entries[path] = changed(bytes);
+  for (const [path, bytes] of Object.entries(entries)) entries[path] = changed(bytes, path);
   return [new File([new Uint8Array(zipSync(entries))], zip.name, { type: "application/zip" })];
 }
 

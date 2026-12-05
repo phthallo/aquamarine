@@ -57,7 +57,7 @@ pub fn view(snapshot: &str, resolve: impl Fn(&WikiLink) -> Target) -> String {
     replace_tokens(&text, |i| match &tokens[i] {
         Token::Wiki(link) => match resolve(link) {
             Target::Image { src } => {
-                format!("![{}]({src})", markdown_text(file_name(&link.title)))
+                format!("![{}]({src})", markdown_text(image_alt(link)))
             }
             target => match link_view(link, &target) {
                 LinkView::Href(href) => format!("[{}]({href})", markdown_text(link.text())),
@@ -89,6 +89,19 @@ pub fn file_name(title: &str) -> &str {
         .rsplit_once('/')
         .map_or(title, |(_, name)| name)
         .trim()
+}
+
+/// What `![[photo.png|a dog]]` says about the picture; none for a bare
+/// name or a width such as `|300`, as a file name describes nothing.
+fn image_alt(link: &WikiLink) -> &str {
+    let text = link.text();
+    let (width, height) = text.split_once('x').unwrap_or((text, "1"));
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    if text == link.title || (digits(width) && digits(height)) {
+        ""
+    } else {
+        text
+    }
 }
 
 /// HTML for visitors: [`view`] rendered.

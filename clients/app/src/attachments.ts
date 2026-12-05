@@ -8,7 +8,7 @@
 // under the pages key like a note. The server never sees the name.
 import { ApiError, type Api } from "./api";
 import { encode, decode, randomBytes } from "./collection_crypto";
-import { namesImage } from "./markdown";
+import { namesImage, noteWikilinks } from "./markdown";
 import type { Change, StoredAttachment } from "./types";
 
 const IV_BYTES = 12;
@@ -39,6 +39,10 @@ export interface AttachmentHost {
   keys(): AttachmentKeys;
   account(): string | null;
   changed(): void;
+  // A note's id as the server knows it, also for one made on this device.
+  noteId(page: string): string;
+  // Rewrites the stored body of note `page`, for a note no editor has open.
+  editNote(page: string, edit: (body: string) => string): void;
 }
 
 // An upload on its way, or one the server refused, kept with its reason
@@ -48,7 +52,11 @@ export interface Upload {
   file: File;
   name: string;
   error: string | null;
+  // The server will not take it (too large): trying again cannot help.
+  refused: boolean;
   edit: NoteEdit;
+  // The note it was added to, when it has an id.
+  page: string | null;
   // Settles when the server has answered.
   sent: Promise<void>;
 }
@@ -135,12 +143,51 @@ export class Attachments {
   private byName = new Map<string, Attachment>();
   private urls = new Map<string, string>();
   private loading = new Map<string, Promise<string | null>>();
+  // The editor open on each note, which a later rename of a link goes
+  // through so unsaved typing is kept.
+  private editors = new Map<string, NoteEdit>();
   uploads: Upload[] = [];
 
   // The server's list has been read since the workspace opened.
   loaded = false;
+  // Every file on the server could be opened here; false while some are
+  // sealed under keys this device does not hold.
+  complete = true;
 
   constructor(host: AttachmentHost) { this.host = host; }
+
+  private watchers = new Set<() => void>();
+
+  // Calls `fn` whenever the files or uploads change, until the returned
+  // function is called.
+  watch(fn: () => void) {
+    this.watchers.add(fn);
+    return () => { this.watchers.delete(fn); };
+  }
+
+  private changed() {
+    this.host.changed();
+    for (const fn of [...this.watchers]) fn();
+  }
+
+  // Marks `edit` as the editor open on note `page` until the returned
+  // function is called.
+  editing(page: string, edit: NoteEdit) {
+    this.editors.set(this.host.noteId(page), edit);
+    return () => {
+      for (const [id, open] of this.editors) if (open === edit) this.editors.delete(id);
+    };
+  }
+
+  // Replaces a link in the note the upload went into: in its open editor,
+  // else in the stored note.
+  private relink(upload: Upload, markdown: string, next: string) {
+    if (upload.page == null) return upload.edit.replace(markdown, next);
+    const page = this.host.noteId(upload.page);
+    const open = this.editors.get(page) ?? [...this.editors].find(([id]) => this.host.noteId(id) === page)?.[1];
+    if (open) open.replace(markdown, next);
+    else this.host.editNote(page, (body) => body.replace(markdown, next));
+  }
 
   list(): Attachment[] { return [...this.byId.values()]; }
 
@@ -175,7 +222,9 @@ export class Attachments {
       const d = open.get(row.id);
       if (d && typeof d.name === "string" && typeof d.key === "string") {
         out.push({
-          id: row.id, name: d.name, content_type: typeof d.content_type === "string" ? d.content_type : "application/octet-stream", size: row.size, sealed: true, key: d.key,
+          // Another device sealed the name; it becomes a path in the
+          // workspace folder and in exports.
+          id: row.id, name: cleanName(d.name), content_type: typeof d.content_type === "string" ? d.content_type : "application/octet-stream", size: row.size, sealed: true, key: d.key,
           ...(typeof d.sha256 === "string" ? { sha256: d.sha256 } : {})
         });
       }
@@ -188,12 +237,16 @@ export class Attachments {
     const rows = await this.host.api().attachments();
     const list = await this.opened(rows);
     this.loaded = true;
-    const same = list.length === this.byId.size && list.every((a) => this.byId.get(a.id)?.name === a.name);
+    this.complete = list.length === rows.filter((r) => r.sealed || r.name).length;
+    const same = list.length === this.byId.size && list.every((a) => {
+      const known = this.byId.get(a.id);
+      return known?.name === a.name && known.key === a.key && known.content_type === a.content_type;
+    });
     if (same) return;
     const kept = new Set(list.map((a) => a.id));
     for (const id of [...this.byId.keys()]) if (!kept.has(id)) this.drop(id);
     for (const a of list) this.put(a);
-    this.host.changed();
+    this.changed();
   }
 
   // A change from the feed.
@@ -203,13 +256,15 @@ export class Attachments {
     } else {
       const [a] = await this.opened([change.record as unknown as StoredAttachment]);
       if (a) this.put(a);
+      else this.complete = false;
     }
-    this.host.changed();
+    this.changed();
   }
 
   clear() {
     for (const id of [...this.byId.keys()]) this.drop(id);
     this.loaded = false;
+    this.complete = true;
     this.loading.clear();
     this.uploads = [];
   }
@@ -226,12 +281,12 @@ export class Attachments {
 
   // For the Markdown renderer: the file `name` names, with its blob URL
   // once loaded. Asking starts the load; the store changes when it ends.
-  lookup = (name: string): { name: string; url: string | null } | null => {
+  lookup = (name: string): { name: string; url: string | null; size: number } | null => {
     const a = this.find(name);
     if (!a) return null;
     const url = this.urls.get(a.id);
     if (url == null && namesImage(a.name)) void this.url(a.name);
-    return { name: a.name, url: url ?? null };
+    return { name: a.name, url: url ?? null, size: a.size };
   };
 
   // A blob URL for the file, or null when there is no such file or it
@@ -251,7 +306,7 @@ export class Attachments {
         if (this.byId.get(a.id) !== a) return null;
         const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: a.content_type }));
         this.urls.set(a.id, url);
-        this.host.changed();
+        this.changed();
         return url;
       }).catch(() => null).finally(() => this.loading.delete(a.id));
       this.loading.set(a.id, pending);
@@ -274,15 +329,29 @@ export class Attachments {
     return this.find(name) != null || this.uploads.some((u) => key(u.name) === key(name));
   }
 
-  // Puts the link to `file` into the note at once and uploads the file. A
-  // refused upload stays in `uploads` with its reason, its link in place.
-  add(file: File, edit: NoteEdit): Upload {
+  // Puts the link to `file` into note `page` at once and uploads the file.
+  // A refused upload stays in `uploads` with its reason, its link in place.
+  add(file: File, edit: NoteEdit, page: string | null = null): Upload {
     const name = freeName(uploadName(file), (n) => this.taken(n));
-    const upload: Upload = { id: crypto.randomUUID(), file, name, error: null, edit, sent: Promise.resolve() };
+    const upload: Upload = { id: crypto.randomUUID(), file, name, error: null, refused: false, edit, page, sent: Promise.resolve() };
     this.uploads = [...this.uploads, upload];
-    edit.insert(embedMarkdown(name));
+    // Before the insert: the editor asks for the image as the link goes in,
+    // and url() waits on `sent`.
     upload.sent = this.send(upload);
+    edit.insert(embedMarkdown(name));
     return upload;
+  }
+
+  // A note created after its file was added: the upload is now its.
+  place(upload: Upload, page: string) {
+    upload.page = page;
+    this.uploads = [...this.uploads];
+    this.changed();
+  }
+
+  // The upload of the file of that name, while it goes up or after it failed.
+  uploading(name: string): Upload | null {
+    return this.uploads.find((u) => key(u.name) === key(name)) ?? null;
   }
 
   retry(id: string) {
@@ -297,12 +366,12 @@ export class Attachments {
   discard(id: string) {
     const upload = this.uploads.find((u) => u.id === id);
     this.uploads = this.uploads.filter((u) => u.id !== id);
-    upload?.edit.replace(embedMarkdown(upload.name), "");
-    this.host.changed();
+    if (upload) this.relink(upload, embedMarkdown(upload.name), "");
+    this.changed();
   }
 
   private async send(upload: Upload) {
-    this.host.changed();
+    this.changed();
     const account = this.host.account();
     try {
       const made = await this.store(upload);
@@ -311,12 +380,13 @@ export class Attachments {
       this.put(made);
       this.uploads = this.uploads.filter((u) => u !== upload);
       // Another device took the name meanwhile.
-      if (made.name !== upload.name) upload.edit.replace(embedMarkdown(upload.name), embedMarkdown(made.name));
+      if (made.name !== upload.name) this.relink(upload, embedMarkdown(upload.name), embedMarkdown(made.name));
     } catch (e) {
-      upload.error = e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e);
+      upload.error = uploadError(e);
+      upload.refused = e instanceof ApiError && e.status === 413;
       this.uploads = [...this.uploads];
     }
-    this.host.changed();
+    this.changed();
   }
 
   private async store(upload: Upload): Promise<Attachment> {
@@ -337,33 +407,39 @@ export class Attachments {
     const body = await encryptFile(raw, plain, aad(account, id));
     const sealed = await this.host.keys().seal(id, { name, content_type: type, key: encode(raw), sha256 });
     const row = await api.uploadAttachment(id, { ciphertext: sealed.ciphertext, key_version: String(sealed.key_version) }, body, "application/octet-stream");
-    return { id: row.id, name, content_type: type, size: file.size, sealed: true, key: encode(raw), sha256 };
+    // A retry after a lost answer gets the row the first try made, sealed
+    // with that try's file key.
+    const [made] = await this.opened([row]);
+    if (!made) throw new Error("could not open the uploaded file's details");
+    return made;
   }
 
   // Adds files read from an imported vault under their own names. A file
-  // whose name and bytes are already here is not sent again. `renamed`
-  // maps a name, lower case, to the one a clash gave it instead.
+  // whose name and bytes are already here is not sent again. `placed` maps
+  // each file's vault path, lower case, to its name in the workspace.
   async importFiles(files: { name: string; file: File }[]) {
-    const renamed = new Map<string, string>();
+    const placed: Placed = new Map();
     const failed: { name: string; reason: string }[] = [];
     let added = 0;
     for (const { name: path, file } of files) {
       const name = cleanName(path.split("/").pop() || path);
-      if (!name) continue;
       const existing = this.find(name);
-      if (existing?.sha256 && existing.sha256 === (await digest(new Uint8Array(await file.arrayBuffer())))) continue;
-      const upload: Upload = { id: crypto.randomUUID(), file, name: freeName(name, (n) => this.find(n) != null), error: null, edit: { insert() {}, replace() {} }, sent: Promise.resolve() };
+      if (existing?.sha256 && existing.sha256 === (await digest(new Uint8Array(await file.arrayBuffer())))) {
+        placed.set(vaultPath(path), existing.name);
+        continue;
+      }
+      const upload: Upload = { id: crypto.randomUUID(), file, name: freeName(name, (n) => this.find(n) != null), error: null, refused: false, edit: { insert() {}, replace() {} }, page: null, sent: Promise.resolve() };
       try {
         const made = await this.store(upload);
         this.put(made);
         added++;
-        if (made.name !== name) renamed.set(key(name), made.name);
+        placed.set(vaultPath(path), made.name);
       } catch (e) {
-        failed.push({ name, reason: e instanceof Error ? e.message : String(e) });
+        failed.push({ name, reason: uploadError(e) });
       }
     }
-    this.host.changed();
-    return { renamed, added, failed };
+    this.changed();
+    return { placed, added, failed };
   }
 }
 
@@ -372,13 +448,43 @@ async function digest(bytes: Uint8Array) {
   return [...hash].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-const LINK = /(!?\[\[)([^\]|#\n]+)/g;
+// An imported vault's files: each path, lower case, and the name the file
+// has in the workspace.
+export type Placed = Map<string, string>;
 
-// Points each wikilink to a file in `renamed` at its new name.
-export function renameLinks(body: string, renamed: Map<string, string>) {
-  if (!renamed.size) return body;
-  return body.replace(LINK, (whole, open: string, title: string) => {
-    const next = renamed.get(key(title));
-    return next ? open + next : whole;
-  });
+const vaultPath = (path: string) => path.replace(/^\/+/, "").trim().toLowerCase();
+const folderOf = (path: string) => path.slice(0, path.lastIndexOf("/") + 1);
+
+// The file a link in the note at `notePath` goes to, as Obsidian finds it:
+// a link with a folder names the file whose path ends with it; a bare name
+// is the file of that name, the one in the note's own folder when there
+// are several, else the one with the shortest path.
+function resolveFile(title: string, notePath: string, placed: Placed): string | undefined {
+  const link = vaultPath(title);
+  const matches = [...placed.keys()].filter((p) => p === link || p.endsWith(`/${link}`));
+  if (!matches.length) return undefined;
+  const here = folderOf(vaultPath(notePath));
+  const best = matches.find((p) => folderOf(p) === here) ?? matches.sort((a, b) => a.length - b.length || (a < b ? -1 : 1))[0];
+  return placed.get(best);
+}
+
+// Points each wikilink to an imported file at the name it was given, when
+// a clash renamed it. Links in code are left as written.
+export function renameLinks(body: string, notePath: string, placed: Placed) {
+  if (!placed.size) return body;
+  let out = "";
+  let at = 0;
+  for (const { title, titleFrom, titleTo } of noteWikilinks(body)) {
+    const name = resolveFile(title, notePath, placed);
+    if (!name || name.toLowerCase() === key(title)) continue;
+    out += body.slice(at, titleFrom) + name;
+    at = titleTo;
+  }
+  return out + body.slice(at);
+}
+
+// Without the server's address, which the person cannot act on.
+function uploadError(e: unknown): string {
+  if ((e instanceof ApiError && e.status === 0) || e instanceof TypeError) return "Can't reach the server. Try again when you're online.";
+  return e instanceof Error ? e.message : String(e);
 }

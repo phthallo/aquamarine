@@ -91,7 +91,17 @@ describe("markdown", () => {
 
   it("counts words and link targets without the frontmatter", () => {
     const source = "---\ntags: [a, b]\n---\nSee [[Trip to Lisbon#Day 1|the trip]] and ![[Packing list]].";
-    expect(wordCount(source)).toBe(6);
+    expect(wordCount(source)).toBe(4);
+    // Embedded files and images are not words; a link counts by its label.
+    for (const [text, words] of [
+      ["![[Pasted image 20261205143629.png]]", 0],
+      ["Trip ![[Pasted image 20261205143629.png]] photo", 2],
+      ["Before ![[photo.png|300]], after.", 2],
+      ["![a sunny beach](https://example.com/beach.png) Lisbon", 1],
+      ["![](pics/a b.png)", 0],
+      ["[[Trip to Lisbon]] [[Trip|the trip]]", 5],
+      ["[a web link](https://example.com)", 3]
+    ]) expect(wordCount(text), text).toBe(words);
     expect([...linkTargets(source)]).toEqual(["trip to lisbon", "packing list"]);
     expect([...linkTargets("`[[In code]]` %%[[Hidden]]%% [[Shown]]")]).toEqual(["shown"]);
   });

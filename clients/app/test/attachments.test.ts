@@ -2,8 +2,11 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { Api } from "../src/api";
 import { Attachments, type AttachmentKeys, type NoteEdit } from "../src/attachments";
 import { decrypt, encrypt, randomBytes } from "../src/collection_crypto";
-import { render } from "../src/markdown";
+import { fileSize, render } from "../src/markdown";
 import { createSource } from "../src/editor/source";
+import { createState, createView } from "../src/editor/rich";
+import { pastedFiles } from "../src/editor/paste";
+import { fromMarkdown, schema } from "../src/editor/markdown_doc";
 import type { StoredAttachment } from "../src/types";
 import { Blob as NodeBlob, File as NodeFile } from "node:buffer";
 
@@ -18,6 +21,7 @@ function server() {
   const bytes = new Map<string, Uint8Array>();
   const posts: { query: URLSearchParams; type: string; body: Uint8Array }[] = [];
   let refuse: string | null = null;
+  let loseAnswer = false;
   const json = (status: number, value: unknown) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
   const fetch = async (input: string, init: RequestInit = {}) => {
     const url = new URL(input);
@@ -28,6 +32,8 @@ function server() {
       posts.push({ query: url.searchParams, type, body });
       if (refuse) return json(422, { error: refuse });
       const q = url.searchParams;
+      const existing = rows.find((r) => r.id === q.get("id"));
+      if (existing) return json(200, existing);
       const sealed = q.has("ciphertext");
       let name = q.get("name");
       if (name) while (rows.some((r) => r.name?.toLowerCase() === name!.toLowerCase())) name = name.replace(/(\.\w+)$/, " 1$1");
@@ -37,6 +43,7 @@ function server() {
       };
       rows.push(row);
       bytes.set(row.id, body);
+      if (loseAnswer) return json(503, { error: "the answer was lost" });
       return json(201, row);
     }
     if (path === "/attachments") return json(200, { attachments: rows });
@@ -44,7 +51,7 @@ function server() {
     if (!bytes.has(id)) return json(404, { error: "not found" });
     return new Response(new Uint8Array(bytes.get(id)!), { status: 200 });
   };
-  return { rows, bytes, posts, fetch, refuse: (reason: string | null) => { refuse = reason; } };
+  return { rows, bytes, posts, fetch, refuse: (reason: string | null) => { refuse = reason; }, loseAnswers: (on: boolean) => { loseAnswer = on; } };
 }
 
 // The pages key of an encrypted workspace, sealing as the key store does.
@@ -64,7 +71,7 @@ function setUp(keys: AttachmentKeys = plainKeys) {
   const srv = server();
   const api = new Api({ server: "https://notes.test", token: "t", account: ACCOUNT, fetch: srv.fetch as typeof fetch });
   const changed = vi.fn();
-  const attachments = new Attachments({ api: () => api, keys: () => keys, account: () => ACCOUNT, changed });
+  const attachments = new Attachments({ api: () => api, keys: () => keys, account: () => ACCOUNT, changed, noteId: (id) => id, editNote: () => {} });
   return { srv, attachments, changed };
 }
 
@@ -113,7 +120,9 @@ describe("attachments", () => {
 
     expect(await early).toBe("blob:test/0");
     const html = render(doc.text, { attachment: attachments.lookup });
-    expect(html).toMatch(/<img src="blob:test\/0" alt="photo.png" class="attachment-image"/);
+    // A file name describes nothing; the `|` text does, and a number is a width.
+    expect(html).toMatch(/<img src="blob:test\/0" alt="" loading="lazy" decoding="async" class="attachment-image"/);
+    expect(render("![[photo.png|a sunny beach]] ![[photo.png|300]]", { attachment: attachments.lookup })).toMatch(/alt="a sunny beach".*width="300" alt=""/);
     expect(await urls.get("blob:test/0")!.arrayBuffer()).toEqual(new Uint8Array([137, 80, 78, 71, 1, 2, 3]).buffer);
     // Without the workspace's files the embed reads as before.
     expect(render(doc.text)).toContain("Image not available");
@@ -131,7 +140,8 @@ describe("attachments", () => {
     await idle(attachments);
     expect(srv.rows.map((r) => r.name)).toContain("plan 1.pdf");
     const html = render("[[plan 1.pdf]]", { attachment: attachments.lookup });
-    expect(html).toContain('class="attachment-link" data-attachment="plan 1.pdf"');
+    expect(html).toContain('class="attachment-link" data-attachment="plan 1.pdf" title="Download plan 1.pdf">plan 1.pdf<span class="attachment-size"> · 7 B</span></a>');
+    expect([0, 999, 19_456, 2_400_000, 25_000_000].map(fileSize)).toEqual(["0 B", "999 B", "19 KB", "2.4 MB", "25 MB"]);
   });
 
   it("keeps a refused upload with its reason until it is tried again or discarded", async () => {
@@ -171,11 +181,33 @@ describe("attachments", () => {
 
     // Another device with the same key lists and reads it.
     const api = new Api({ server: "https://notes.test", token: "t", account: ACCOUNT, fetch: srv.fetch as typeof fetch });
-    const other = new Attachments({ api: () => api, keys: () => keys, account: () => ACCOUNT, changed: () => {} });
+    const other = new Attachments({ api: () => api, keys: () => keys, account: () => ACCOUNT, changed: () => {}, noteId: (id) => id, editNote: () => {} });
     await other.load();
     const found = other.find("Photo.PNG")!;
     expect(found.content_type).toBe("image/png");
     expect([...(await other.bytes(found))]).toEqual([137, 80, 78, 71, 1, 2, 3]);
+  });
+
+  it("keeps the file key the server stored when a sealed upload is tried again after a lost answer", async () => {
+    const { srv, attachments } = setUp(sealedKeys());
+    srv.loseAnswers(true);
+    const upload = attachments.add(png(), note().edit);
+    await idle(attachments);
+    expect(attachments.uploads).toHaveLength(1);
+
+    srv.loseAnswers(false);
+    attachments.retry(upload.id);
+    await vi.waitFor(() => expect(attachments.uploads).toEqual([]));
+    expect([...(await attachments.bytes(attachments.find("photo.png")!))]).toEqual([137, 80, 78, 71, 1, 2, 3]);
+  });
+
+  it("cleans a sealed name another device wrote, so it cannot point outside the workspace folder", async () => {
+    const keys = sealedKeys();
+    const { srv, attachments } = setUp(keys);
+    const sealed = await keys.seal("a1", { name: "../../.ssh/x.png", content_type: "image/png", key: "k" });
+    srv.rows.push({ id: "a1", name: null, content_type: "application/octet-stream", size: 1, sha256: "x", sealed: true, ...sealed, created_at: "" });
+    await attachments.load();
+    expect(attachments.list().map((a) => a.name)).toEqual(["-..-.ssh-x.png"]);
   });
 
   it("follows the change feed", async () => {
@@ -184,6 +216,63 @@ describe("attachments", () => {
     expect(attachments.find("folder/map.jpg")?.id).toBe("a1");
     await attachments.apply({ id: 2, type: "Attachment", record_id: "a1", action: "deleted", record: null });
     expect(attachments.find("map.jpg")).toBeNull();
+  });
+});
+
+describe("rich editor", () => {
+  it.each([["plain", plainKeys], ["encrypted", sealedKeys()]])("shows a pasted image once its upload ends, without reopening the note (%s)", async (_, keys) => {
+    const { attachments } = setUp(keys);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const view = createView(host, createState(fromMarkdown("Trip").doc, { placeholder: "" }), {
+      placeholder: "", renderRaw: () => "", onChange: () => {}, onSelection: () => {}, onLinkKey: () => {}, onOpen: () => {},
+      imageUrl: (name) => attachments.url(name)
+    });
+    // As the rich editor puts a pasted file's link in.
+    attachments.add(png(), {
+      insert: (markdown) => view.dispatch(view.state.tr.replaceSelectionWith(schema.nodes.wikilink.create({ raw: markdown }), false)),
+      replace: () => {}
+    });
+    await vi.waitFor(() => expect(view.dom.querySelector("img.attachment-image")?.getAttribute("src")).toMatch(/^blob:test\//));
+    view.destroy();
+  });
+});
+
+describe("rich editor, opened before the file list", () => {
+  it("shows an embedded image once the workspace's files have loaded", async () => {
+    const { srv, attachments } = setUp();
+    await attachments.add(png(), note().edit).sent;
+    const api = new Api({ server: "https://notes.test", token: "t", account: ACCOUNT, fetch: srv.fetch as typeof fetch });
+    const later = new Attachments({ api: () => api, keys: () => plainKeys, account: () => ACCOUNT, changed: () => {}, noteId: (id) => id, editNote: () => {} });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const view = createView(host, createState(fromMarkdown("![[photo.png]]").doc, { placeholder: "" }), {
+      placeholder: "", renderRaw: () => "", onChange: () => {}, onSelection: () => {}, onLinkKey: () => {}, onOpen: () => {},
+      imageUrl: (name) => later.url(name), watchFiles: (fn) => later.watch(fn)
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(view.dom.querySelector("img.attachment-image")).toBeNull();
+
+    await later.load();
+    await vi.waitFor(() => expect(view.dom.querySelector("img.attachment-image")?.getAttribute("src")).toMatch(/^blob:test\//));
+    view.destroy();
+  });
+});
+
+describe("pasting", () => {
+  const clip = (files: File[], text: string) => ({ files: files as unknown as FileList, getData: (type: string) => (type === "text/plain" ? text : "") });
+  const pdf = new File(["x"], "report.pdf", { type: "application/pdf" });
+  it.each([
+    ["a screenshot", [png("image.png")], "", ["image.png"]],
+    ["a picture copied from a web page", [png("photo.png")], "", ["photo.png"]],
+    ["a picture copied from a web page, with its address", [png("image.png")], "https://example.com/photo.jpg", ["image.png"]],
+    ["a file copied in a file manager, with its path", [pdf], "/home/kim/Documents/report.pdf", ["report.pdf"]],
+    ["files copied in a file manager, as URIs", [pdf, png()], "file:///home/kim/report.pdf\r\nfile:///home/kim/photo.png", ["report.pdf", "photo.png"]],
+    ["cells from a spreadsheet, with a picture of them", [png("image.png")], "Name\tCount\nBeans\t3", []],
+    ["a paragraph from a word processor, with a picture of it", [png("image.png")], "Meeting notes for Monday", []],
+    ["only text", [], "hello", []]
+  ])("%s", (_, files, text, expected) => {
+    expect(pastedFiles(clip(files, text)).map((f) => f.name)).toEqual(expected);
   });
 });
 

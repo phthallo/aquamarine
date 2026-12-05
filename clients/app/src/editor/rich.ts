@@ -9,6 +9,7 @@ import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirr
 import { schema, wikiLabel, wikiTarget } from "./markdown_doc";
 import { blockHandles, columnWidths } from "./blocks";
 import { footnotes } from "./footnotes";
+import { pastedFiles } from "./paste";
 import { pulses } from "./pulse";
 import { growSelection, scopes, shrinkSelection } from "./scopes";
 import { fillPill } from "../extensions/icons";
@@ -287,30 +288,95 @@ export interface RichOptions {
   onFiles?: (files: File[], at: number | null) => void;
   // Where an embedded image's bytes are, or null when there is no such file.
   imageUrl?: (name: string) => Promise<string | null>;
+  // Calls `fn` when the files change, so an embed that found none asks
+  // again; returns the unwatch.
+  watchFiles?: (fn: () => void) => () => void;
+  // The file's upload from this device, while it goes up or after it failed.
+  uploadState?: (name: string) => { error: string | null } | null;
 }
 
-// `![[photo.png]]`: the link as text, and below it the image once it loads.
+// `![[photo.png]]`: the link as text, and in its place the image once it
+// loads.
 class EmbedView implements NodeView {
   dom: HTMLSpanElement;
-  constructor(node: Node, imageUrl: (name: string) => Promise<string | null>) {
+  private imageUrl: (name: string) => Promise<string | null>;
+  private unwatch: () => void;
+  private asking = false;
+  // The files changed while it asked; ask again once it has the answer.
+  private again = false;
+  private gone = false;
+  private uploadState: RichOptions["uploadState"];
+  private alt: string;
+  constructor(node: Node, imageUrl: (name: string) => Promise<string | null>, watch?: (fn: () => void) => () => void, uploadState?: RichOptions["uploadState"]) {
     const raw = String(node.attrs.raw);
-    const name = wikiTarget(raw);
+    this.imageUrl = imageUrl;
+    this.uploadState = uploadState;
     this.dom = document.createElement("span");
     this.dom.className = "wikilink";
-    this.dom.dataset.wiki = name;
+    this.dom.dataset.wiki = wikiTarget(raw);
     this.dom.dataset.embed = "";
     this.dom.textContent = wikiLabel(raw);
-    void imageUrl(name).then((url) => {
-      if (!url || !this.dom.isConnected) return;
+    // `![[x.png|a dog]]` describes the picture; `|300` is a width.
+    const label = wikiLabel(raw);
+    this.alt = label === this.dom.dataset.wiki || /^\d+(x\d+)?$/.test(label) ? "" : label;
+    this.show();
+    this.unwatch = watch?.(() => this.show()) ?? (() => {});
+  }
+  private show() {
+    if (this.gone || this.dom.querySelector("img")) return;
+    this.markUpload();
+    if (this.asking) { this.again = true; return; }
+    this.asking = true;
+    const name = this.dom.dataset.wiki!;
+    void this.imageUrl(name).then((url) => {
+      this.asking = false;
+      if (!url) {
+        if (this.again) { this.again = false; this.show(); }
+        return;
+      }
+      if (this.gone || this.dom.querySelector("img")) return;
       const img = document.createElement("img");
       img.src = url;
-      img.alt = name;
+      img.alt = this.alt;
+      img.setAttribute("decoding", "async");
       img.className = "attachment-image";
       this.dom.replaceChildren(img);
     });
   }
+  // "Uploading" beside the link while the file goes up, and the reason
+  // once the server refused it.
+  private markUpload() {
+    const state = this.uploadState?.(this.dom.dataset.wiki!);
+    const status = state ? (state.error == null ? "Uploading" : `Not uploaded: ${state.error}`) : null;
+    if (state) this.dom.dataset.upload = state.error == null ? "sending" : "failed";
+    else delete this.dom.dataset.upload;
+    let note = this.dom.querySelector<HTMLElement>(".embed-status");
+    if (!status) { note?.remove(); return; }
+    if (!note) {
+      note = document.createElement("span");
+      note.className = "embed-status";
+      this.dom.append(note);
+    }
+    note.textContent = status;
+  }
   ignoreMutation() { return true; }
+  destroy() {
+    this.gone = true;
+    this.unwatch();
+  }
 }
+
+// Enter on a selected image or link starts a new line after it instead of
+// replacing it.
+const enterAfterSelectedNode: Command = (state, dispatch) => {
+  const sel = state.selection;
+  if (!(sel instanceof NodeSelection) || !sel.node.isInline) return false;
+  if (dispatch) {
+    const tr = state.tr.setSelection(TextSelection.create(state.doc, sel.to));
+    dispatch(tr.split(sel.to).scrollIntoView());
+  }
+  return true;
+};
 
 function droppedFiles(data: DataTransfer | null): File[] {
   return data ? [...data.files] : [];
@@ -504,7 +570,7 @@ export function createState(doc: Node, options: Pick<RichOptions, "placeholder">
         "Mod-Shift-z": redo,
         Backspace: chainCommands(undoInputRule, selectWhole(-1)),
         Delete: selectWhole(1),
-        Enter: splitListItem(n.list_item),
+        Enter: chainCommands(enterAfterSelectedNode, splitListItem(n.list_item)),
         "Shift-Enter": chainCommands(exitCode, (state, dispatch) => {
           if (dispatch) dispatch(state.tr.replaceSelectionWith(n.hard_break.create()).scrollIntoView());
           return true;
@@ -540,12 +606,12 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
       ...(options.imageUrl ? {
         wikilink: (node: Node) => {
           const raw = String(node.attrs.raw);
-          return raw.startsWith("!") && namesImage(wikiTarget(raw)) ? new EmbedView(node, options.imageUrl!) : (undefined as unknown as NodeView);
+          return raw.startsWith("!") && namesImage(wikiTarget(raw)) ? new EmbedView(node, options.imageUrl!, options.watchFiles, options.uploadState) : (undefined as unknown as NodeView);
         }
       } : {})
     },
     handlePaste(_v, event) {
-      const files = droppedFiles(event.clipboardData);
+      const files = pastedFiles(event.clipboardData);
       if (!files.length || !options.onFiles) return false;
       event.preventDefault();
       options.onFiles(files, null);

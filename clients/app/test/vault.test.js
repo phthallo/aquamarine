@@ -78,6 +78,32 @@ describe("vault", () => {
     expect(fs.files.has("/v/map.png")).toBe(false);
   });
 
+  it("leaves a person's own file of the same name, and keeps mirrored files while some cannot be opened", async () => {
+    const { server, store, fs, vault } = await setup();
+    fs.writeBytes = async (p, b) => { fs.files.set(p, b); };
+    fs.files.set("/v/notes.pdf", "mine");
+    const jsdom = { Blob: globalThis.Blob, File: globalThis.File };
+    Object.assign(globalThis, { Blob: NodeBlob, File: NodeFile });
+    try {
+      await store.attachments.load();
+      await store.attachments.add(new NodeFile([new Uint8Array([1])], "notes.pdf", { type: "application/pdf" }), { insert() {}, replace() {} }).sent;
+      await store.attachments.add(new NodeFile([new Uint8Array([1, 2, 3])], "map.png", { type: "image/png" }), { insert() {}, replace() {} }).sent;
+    } finally {
+      Object.assign(globalThis, jsdom);
+    }
+    await vault.run();
+    expect(fs.files.get("/v/notes.pdf")).toBe("mine");
+    expect([...fs.files.get("/v/map.png")]).toEqual([1, 2, 3]);
+
+    // map.png is now sealed under a key this device does not hold.
+    const row = server.state.attachments.find((a) => a.name === "map.png");
+    Object.assign(row, { name: null, sealed: true, ciphertext: "v1.x", key_version: 1 });
+    await store.attachments.load();
+    await vault.run();
+    await vault.run();
+    expect([...fs.files.get("/v/map.png")]).toEqual([1, 2, 3]);
+  });
+
   it("names files as the server's export does and fills in frontmatter", () => {
     const byId = new Map(pages.map((p) => [p.id, p]));
     expect(pagePath(byId.get("p2"), byId)).toBe("Trip/Packing.md");

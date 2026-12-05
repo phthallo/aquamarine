@@ -21,7 +21,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--f
 .published-page .prose a[href^="/p/"] { background: var(--accent-soft); padding: 0 3px; border-radius: 3px; text-decoration: none; }
 .published-page .prose .link-off { color: var(--ink-2); }
 .published-page .prose .embed-off { display: block; margin: 0 0 12px; padding: 10px 12px; font-size: 13px; color: var(--ink-3); border: 1px dashed var(--line-strong); border-radius: var(--radius); }
-.published-page .prose img { max-width: 100%; height: auto; }
+.published-page .prose img { max-width: 100%; max-height: 70vh; width: auto; height: auto; object-fit: contain; }
 .published-page .prose h1, .published-page .prose h2, .published-page .prose h3 { scroll-margin-top: 16px; }
 
 .published-counts { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 4px 12px; margin-top: auto; padding-top: 8px; font-size: 12px; color: var(--ink-3); border-top: 1px solid var(--line); }

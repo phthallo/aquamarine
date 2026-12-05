@@ -15,7 +15,7 @@ import { anyFilter, passes, type SearchFilters } from "./search_filters";
 import type { PublishedText } from "./api";
 import { AiSession } from "./ai_session";
 import { CaptureChat } from "./capture";
-import { Attachments, renameLinks } from "./attachments";
+import { Attachments, renameLinks, type Placed } from "./attachments";
 import { outboxDb, storageOutbox, type OutboxDb } from "./outbox_db";
 import { undoWindow } from "./notify";
 
@@ -227,6 +227,16 @@ export class Store extends EventTarget {
     api: () => this.api,
     account: () => this.accountId,
     changed: () => this.changed(),
+    noteId: (id) => this.serverId(id),
+    editNote: (id, edit) => {
+      void (async () => {
+        let page = this.pages.get(id);
+        if (page && page.body == null && !page.locked) page = await this.loadPage(id);
+        if (!page || page.locked || page.body == null) return;
+        const body = edit(page.body);
+        if (body !== page.body) await this.updatePage(id, { body });
+      })().catch(() => {});
+    },
     keys: () => ({
       encrypted: () => this.api.sealing!.encrypts("pages"),
       seal: (id, data) => keysFor(this).seal(CORE, "pages", id, data),
@@ -1048,6 +1058,9 @@ export class Store extends EventTarget {
         this.write("cursor", feed.cursor);
         more = feed.more === true;
       }
+      // The list is not kept between runs, and a restart resumes from the
+      // feed, which no longer holds the files added before.
+      if (resume || !this.attachments.loaded) void this.attachments.load().catch(() => {});
       const day = dayOf(new Date(), this.pref("timezone") || undefined);
       const newDay = this._syncedDay != null && this._syncedDay !== day;
       const [me, today] = await Promise.all([
@@ -2244,16 +2257,17 @@ export class Store extends EventTarget {
   // names a clash gave them.
   private async importAttachments(files: File[]) {
     const found = await readAttachments(files);
-    if (!found.length) return { renamed: new Map<string, string>(), counts: {} };
+    if (!found.length) return { placed: new Map() as Placed, renamed: false, counts: {} };
     await this.attachments.load();
-    const { renamed, added, failed } = await this.attachments.importFiles(found);
-    return { renamed, counts: { files: added, ...(failed.length ? { failed_files: failed.length } : {}) } };
+    const { placed, added, failed } = await this.attachments.importFiles(found);
+    const renamed = [...placed].some(([path, name]) => path.split("/").pop() !== name.toLowerCase());
+    return { placed, renamed, counts: { files: added, ...(failed.length ? { failed_files: failed.length } : {}) } };
   }
 
   async importNotes(files: File[]): Promise<ImportResult> {
     if (!(await this.encryptsPages())) {
-      const { renamed, counts } = await this.importAttachments(files);
-      const sent = renamed.size ? await rewriteNotes(files, (body) => renameLinks(body, renamed)) : files;
+      const { placed, renamed, counts } = await this.importAttachments(files);
+      const sent = renamed ? await rewriteNotes(files, (body, path) => renameLinks(body, path, placed)) : files;
       const result = await this.api.importNotes(sent);
       if (result.created || result.updated) await this.refresh();
       return { ...result, ...counts };
@@ -2264,8 +2278,8 @@ export class Store extends EventTarget {
     const generation = this._generation;
     await this.refresh();
     const { notes, skipped } = await this.readImport(files, true);
-    const { renamed, counts } = await this.importAttachments(files);
-    for (const note of notes) note.body = renameLinks(note.body, renamed);
+    const { placed, renamed, counts } = await this.importAttachments(files);
+    if (renamed) for (const note of notes) note.body = renameLinks(note.body, note.path, placed);
     const { folders, existing, key } = this.importIndex();
     const api = this.api;
     const sealing = api.sealing!;

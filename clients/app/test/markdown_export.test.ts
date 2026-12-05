@@ -90,4 +90,40 @@ describe("attachments in export and import", () => {
     ]);
     expect(server.state.imported).toEqual({ "Trip.md": "![[photo 1.png|300]] and ![[same.png]] and [[map.pdf]]" });
   });
+
+  it("renames a link in the stored note when the server renamed the file after the note's editor closed", async () => {
+    const { store } = await plainStore();
+    await store.attachments.add(new File([PHOTO], "photo.png", { type: "image/png" }), none).sent;
+    // Another device's file this one has not heard of.
+    store.attachments.clear();
+    const page = store.createPage("Trip", "");
+    const editor = { insert: (md: string) => { void store.updatePage(page.id, { body: md }); }, replace() {} };
+    const closed = store.attachments.editing(page.id, editor);
+    const upload = store.attachments.add(new File([OTHER], "photo.png", { type: "image/png" }), editor, page.id);
+    closed();
+    await upload.sent;
+    await expect.poll(() => store.pages.get(store.serverId(page.id))?.body).toBe("![[photo 1.png]]");
+  });
+
+  it("points each link at the file Obsidian would open when two folders hold files of one name, leaving code alone", async () => {
+    const { server, store } = await plainStore();
+    await store.attachments.load();
+    await store.attachments.add(new File([PHOTO], "photo.png", { type: "image/png" }), none).sent;
+    const code = "`![[photo.png]]`\n```\n![[photo.png]]\n```";
+    const vault = zipSync({
+      "a/photo.png": OTHER,
+      "b/photo.png": strToU8("third"),
+      "a/Note.md": strToU8(`![[photo.png]] ![[b/photo.png]] ${code}`),
+      "b/Note.md": strToU8("![[photo.png]] ![[a/photo.png]]"),
+      "Top.md": strToU8("![[photo.png]]")
+    });
+
+    await store.importNotes([new File([vault], "vault.zip", { type: "application/zip" })]);
+
+    expect(server.state.imported).toEqual({
+      "a/Note.md": `![[photo 1.png]] ![[photo 2.png]] ${code}`,
+      "b/Note.md": "![[photo 2.png]] ![[photo 1.png]]",
+      "Top.md": "![[photo 1.png]]"
+    });
+  });
 });

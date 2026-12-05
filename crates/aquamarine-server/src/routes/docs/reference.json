@@ -1201,7 +1201,7 @@
           ],
           "path": "/extensions/:extension_id/encryption/:collection",
           "scope": "full",
-          "description": "Moves a collection to a new key: end-to-end encryption the first time, a re-key after that. Takes `key_version`, every record as `id`, `updated_at` and `ciphertext`, the new key wrapped for every key holder in `grants`, and `revoke_session_ids` to sign out. Answers 409 when a record changed since it was read. The app's own sessions only."
+          "description": "Moves a collection to a new key: end-to-end encryption the first time, a re-key after that. Takes `key_version`, every record as `id`, `updated_at` and `ciphertext`, the new key wrapped for every key holder in `grants`, and `revoke_session_ids` to sign out. For pages it also takes `attached` (suggestion decisions and note answers, like records) and `attachments`, every sealed attachment as `id` and `ciphertext` (its name, type and file key under the new key; the bytes stay as stored). Answers 409 when a record changed since it was read, or when the sealed attachments sent are not exactly those stored. The app's own sessions only."
         },
         {
           "verbs": [

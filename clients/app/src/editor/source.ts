@@ -6,6 +6,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { indentUnit, syntaxTree } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { toggleInline, setHeading, toggleBlock, insertLink, type Edit } from "./format";
+import { pastedFiles } from "./paste";
 
 // The source view: the page's Markdown as plain text, with the same
 // formatting shortcuts as the rich editor applied as text edits.
@@ -122,7 +123,7 @@ export function createSource(parent: HTMLElement, doc: string, options: { placeh
         Prec.highest(EditorView.domEventHandlers({
           keydown: (event) => options.onKey?.(event) ?? false,
           paste: (event) => {
-            const found = files(event.clipboardData);
+            const found = pastedFiles(event.clipboardData);
             if (!found.length || !options.onFiles) return false;
             event.preventDefault();
             options.onFiles(found, null);

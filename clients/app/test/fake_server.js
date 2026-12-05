@@ -30,6 +30,10 @@ export function fakeServer(options = {}) {
     encrypted: /** @type {Record<string, Record<string, number>>} */ ({}),
     files: /** @type {{ id: string, extension_id: string, ciphertext: string }[]} */ ([]),
     attachments: /** @type {any[]} */ ([]),
+    // The reason every upload is refused with (413), while set.
+    refuseUploads: /** @type {string | null} */ (null),
+    // Uploads fail as fetch does with no network, while set.
+    uploadsUnreachable: false,
     // What POST /settings/import was sent: the zip's notes by path, or the files.
     imported: /** @type {Record<string, string> | null} */ (null),
     grants: /** @type {any[]} */ ([]),
@@ -70,6 +74,8 @@ export function fakeServer(options = {}) {
     state.requests.push({ method, path, query: u.search, body: {}, headers: init.headers });
     if (path === "/attachments" && method === "GET") return json({ attachments: state.attachments.map(({ bytes: _b, ...row }) => row) });
     if (path === "/attachments" && method === "POST") {
+      if (state.uploadsUnreachable) throw new TypeError("Failed to fetch");
+      if (state.refuseUploads) return json({ error: state.refuseUploads }, 413);
       const bytes = new Uint8Array(await new Response(init.body).arrayBuffer());
       const q = u.searchParams;
       const sealed = q.has("ciphertext");

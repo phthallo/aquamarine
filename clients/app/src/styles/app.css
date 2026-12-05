@@ -722,9 +722,28 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .task .meta { font-size: var(--text-xs); color: var(--ink-3); display: flex; gap: 8px; align-items: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .draft-error { font-size: var(--text-xs); color: var(--danger); }
 .draft-notice { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: var(--text-sm); color: var(--danger); }
-.upload-notice { font-size: var(--text-sm); color: var(--ink-3); }
+/* Scrolled to, it clears the sticky word count below it. */
+.upload-summary { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 12px; scroll-margin-bottom: 48px; font-size: var(--text-sm); color: var(--ink-3); }
+.upload-summary.failed > span:first-child { color: var(--danger); }
+.upload-summary .upload-actions { display: inline-flex; gap: 8px; align-items: center; }
+@media (pointer: coarse) { .upload-summary button { min-height: 44px; } }
+/* One box around the name and reason, which wraps inside it. */
+.rich .wikilink[data-embed][data-upload] { display: inline-block; max-width: 100%; vertical-align: top; white-space: normal; }
+.rich .wikilink[data-embed] > .embed-status { margin-left: 6px; font-size: var(--text-sm); color: var(--ink-3); }
+.rich .wikilink[data-embed][data-upload="sending"] > .embed-status::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: embed-spin 0.8s linear infinite; }
+@keyframes embed-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .rich .wikilink[data-embed][data-upload="sending"] > .embed-status::before { animation: none; } }
+.rich .wikilink[data-embed][data-upload="failed"] { outline: 1.5px dashed var(--danger); outline-offset: 2px; }
+.rich .wikilink[data-embed][data-upload="failed"] > .embed-status { color: var(--danger); }
 .prose img.attachment-image { display: block; max-width: 100%; height: auto; margin: 0 0 12px; border-radius: var(--radius); }
-.rich .wikilink[data-embed] > img.attachment-image { display: inline-block; vertical-align: top; }
+.attachment-link { cursor: pointer; margin-inline-end: 0.25em; white-space: nowrap; }
+.attachment-link::before { content: ""; display: inline-block; width: 1em; height: 1em; margin-inline-end: 0.25em; vertical-align: -0.15em; background: currentColor; -webkit-mask: var(--file-icon) center / contain no-repeat; mask: var(--file-icon) center / contain no-repeat; --file-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z'/%3E%3Cpath d='M14 2v4a2 2 0 0 0 2 2h4'/%3E%3C/svg%3E"); }
+.attachment-link .attachment-size { color: var(--ink-3); }
+.attachment-link + .attachment-link, .attachment-link + br + .attachment-link { margin-inline-start: 0.25em; }
+/* A tall photo fits on screen; `|300` still sets the width. */
+img.attachment-image { max-width: 100%; max-height: 70vh; object-fit: contain; }
+img.attachment-image:not([width]) { width: auto; }
+.rich .wikilink[data-embed] > img.attachment-image { display: block; margin: 0; }
 .task .flag { color: var(--warn); font-size: var(--text-xs); }
 .task.overdue .due { color: var(--danger); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
@@ -1121,6 +1140,8 @@ button.event:not(.block):hover { background: var(--state-hover); }
 .doc .rich { flex: 1; outline: none; color: var(--ink); max-width: none; }
 .doc .rich[data-empty]::before { content: attr(data-placeholder); position: absolute; color: var(--ink-3); pointer-events: none; }
 .doc .rich .wikilink { color: var(--link); background: var(--accent-soft); padding: 0 3px; border-radius: var(--radius-sm); }
+/* Wraps the image so the selected-node outline goes around all of it. */
+.doc .rich .wikilink[data-embed]:has(> img.attachment-image) { display: inline-block; vertical-align: top; max-width: 100%; margin-bottom: 12px; background: none; padding: 0; border-radius: var(--radius); }
 .doc .rich a { color: var(--accent-text); }
 .doc .rich sup.footnote-ref { color: var(--link); font-size: 0.75em; line-height: 0; }
 .doc .rich .footnote-def { display: flex; gap: 6px; align-items: baseline; font-size: var(--text-sm); color: var(--ink-2); margin: 0 0 8px; }
@@ -2522,4 +2543,6 @@ span.ai-due { cursor: default; line-height: 22px; }
   .ai-receipt { bottom: var(--above-bnav); max-width: calc(100vw - 104px); }
   /* Room to scroll the last row above the capture button. */
   .widget-body.screen > .page { padding-bottom: 88px; }
+  /* Clear of the capture button, which sits over the right of the last rows. */
+  .upload-summary { padding-inline-end: 72px; scroll-margin-bottom: 88px; }
 }

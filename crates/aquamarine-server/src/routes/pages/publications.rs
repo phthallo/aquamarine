@@ -84,7 +84,7 @@ const COLUMNS: &str = "p.id, p.account_id, p.page_id, p.slug, p.author_user_id, 
                        p.title, p.body, p.link_targets, p.linked_page_ids, p.look, p.display, \
                        p.edited_at, p.published_at, p.password_digest, p.password_version, \
                        p.expires_at, p.taken_down_at, p.takedown_reason, p.created_at, \
-                       p.updated_at, p.domain_id, p.use_custom_css, d.host";
+                       p.updated_at, p.domain_id, p.use_custom_css, p.files, d.host";
 const FROM: &str = "FROM publications p LEFT JOIN publishing_domains d ON d.id = p.domain_id";
 
 fn display_defaults() -> Map<String, Value> {
@@ -121,6 +121,9 @@ pub(crate) struct Stored {
     domain_id: Option<Uuid>,
     /// Whether `look` carries the publisher's custom CSS.
     use_custom_css: bool,
+    /// Each image the snapshot shows, by file name in lower case, and the
+    /// id of the attachment that name found when it was taken.
+    files: Value,
     host: Option<String>,
 }
 
@@ -150,6 +153,7 @@ impl Stored {
             updated_at: row.try_get("updated_at")?,
             domain_id: row.try_get("domain_id")?,
             use_custom_css: row.try_get("use_custom_css")?,
+            files: row.try_get("files")?,
             host: row.try_get("host")?,
         })
     }
@@ -192,6 +196,7 @@ impl Publication {
                 updated_at: now,
                 domain_id: None,
                 use_custom_css: false,
+                files: json!({}),
                 host: None,
             },
             saved: None,
@@ -218,6 +223,7 @@ impl Publication {
         self.row.body.clear();
         self.row.link_targets = json!({});
         self.row.linked_page_ids.clear();
+        self.row.files = json!({});
     }
 
     /// `"title", "path", "url"` as `Publication.guard!` lists it.
@@ -364,16 +370,16 @@ impl Publication {
             "INSERT INTO publications (account_id, page_id, slug, author_user_id, author_name, \
              title, body, link_targets, linked_page_ids, look, display, edited_at, published_at, \
              password_digest, password_version, expires_at, taken_down_at, takedown_reason, \
-             created_at, updated_at, domain_id, use_custom_css, id) \
+             created_at, updated_at, domain_id, use_custom_css, id, files) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, \
-             $18, $19, $20, $21, $22, $23)"
+             $18, $19, $20, $21, $22, $23, $24)"
         } else {
             "UPDATE publications SET account_id = $1, page_id = $2, slug = $3, \
              author_user_id = $4, author_name = $5, title = $6, body = $7, link_targets = $8, \
              linked_page_ids = $9, look = $10, display = $11, edited_at = $12, \
              published_at = $13, password_digest = $14, password_version = $15, \
              expires_at = $16, taken_down_at = $17, takedown_reason = $18, created_at = $19, \
-             updated_at = $20, domain_id = $21, use_custom_css = $22 WHERE id = $23"
+             updated_at = $20, domain_id = $21, use_custom_css = $22, files = $24 WHERE id = $23"
         };
         let row = &self.row;
         sqlx::query(sql)
@@ -400,6 +406,7 @@ impl Publication {
             .bind(row.domain_id)
             .bind(row.use_custom_css)
             .bind(row.id)
+            .bind(&row.files)
             .execute(&mut *conn)
             .await?;
         self.saved = Some(self.row.clone());
@@ -589,9 +596,19 @@ impl Publication {
 
     /// `take_snapshot`, from what the check read.
     fn take_snapshot(&mut self, page: &PageRow, snapshot: Snapshot, preferences: &Value) {
-        let Snapshot { body, targets } = snapshot;
+        let Snapshot {
+            body,
+            targets,
+            files,
+        } = snapshot;
         self.row.title = page.display_title().to_string();
         self.row.body = body;
+        self.row.files = Value::Object(
+            files
+                .into_iter()
+                .map(|(name, id)| (name, json!(id.to_string())))
+                .collect(),
+        );
         let mut linked = Vec::new();
         for id in targets.iter().filter_map(|(_, id)| *id) {
             if !linked.contains(&id) {
@@ -657,6 +674,29 @@ fn link_text(text: &str) -> String {
     .into_owned()
 }
 
+static MARKDOWN_IMAGE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"!\[[^\]\n]*\]\([^)\n]*\)").unwrap());
+
+/// Words as the app's editor counts them (`wordCount` in markdown.ts):
+/// embeds and images count none, and a word needs a letter or digit.
+fn word_count(read_body: &str) -> usize {
+    let text = LINK.replace_all(read_body, |caps: &regex::Captures| {
+        if &caps[1] == "!" {
+            return " ".to_string();
+        }
+        let alias = caps.get(3).map(|m| params::strip(m.as_str()));
+        match alias.filter(|a| !params::blank(a)) {
+            Some(alias) => alias.to_string(),
+            None => params::strip(&caps[2]).to_string(),
+        }
+    });
+    MARKDOWN_IMAGE
+        .replace_all(&text, " ")
+        .split_whitespace()
+        .filter(|w| w.chars().any(char::is_alphanumeric))
+        .count()
+}
+
 impl Publication {
     /// The files the snapshot embeds outside kept code, by name without
     /// folder, leaving out links that resolved to a note.
@@ -675,6 +715,20 @@ impl Publication {
             .collect()
     }
 
+    /// The attachment that `name` named when the snapshot was taken, by
+    /// lower-case name, for the embeds that did not resolve to a note.
+    fn file_ids(&self) -> HashMap<String, Uuid> {
+        let embedded = self.embedded_files();
+        self.row
+            .files
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(name, _)| embedded.contains(name))
+            .filter_map(|(name, id)| Some((name.clone(), Uuid::parse_str(id.as_str()?).ok()?)))
+            .collect()
+    }
+
     /// The attachment named `name` when the snapshot shows it as an image,
     /// which is the only way a visitor may fetch it.
     pub(crate) async fn shown_image(
@@ -682,10 +736,10 @@ impl Publication {
         conn: &mut PgConnection,
         name: &str,
     ) -> Result<Option<PgRow>, ApiError> {
-        if !self.embedded_files().contains(&name.to_lowercase()) {
+        let Some(id) = self.file_ids().get(&name.to_lowercase()).copied() else {
             return Ok(None);
-        }
-        Ok(attachments::public_image(conn, self.row.account_id, name).await?)
+        };
+        Ok(attachments::public_image(conn, self.row.account_id, id).await?)
     }
 
     /// `Publication#view`: what the public page renders, the snapshot with
@@ -716,8 +770,18 @@ impl Publication {
             };
             hrefs.insert(linked.try_get("page_id")?, href);
         }
-        let images =
-            attachments::public_images(conn, row.account_id, &self.embedded_files()).await?;
+        let ids = self.file_ids();
+        let shown = attachments::still_public(
+            conn,
+            row.account_id,
+            &ids.values().copied().collect::<Vec<_>>(),
+        )
+        .await?;
+        let images: HashSet<String> = ids
+            .into_iter()
+            .filter(|(_, id)| shown.contains(id))
+            .map(|(name, _)| name)
+            .collect();
         let files = format!("{}/files/", self.path());
         let body = publish::view(&row.body, |link| match row.link_targets.get(link.key()) {
             Some(Value::String(id)) => publish::Target::Note {
@@ -765,10 +829,7 @@ impl Publication {
             // Counted as visitors read it, so a hidden title's length stays
             // hidden.
             let read = link_text(text::without_frontmatter(&row.body));
-            let words = read
-                .split([' ', '\t', '\n', '\x0b', '\x0c', '\r'])
-                .filter(|w| !params::blank(w))
-                .count();
+            let words = word_count(text::without_frontmatter(&row.body));
             let backlinks: i64 = match row.page_id {
                 Some(page) => {
                     sqlx::query_scalar(
@@ -1091,6 +1152,8 @@ async fn resolve_links(
 struct Snapshot {
     body: String,
     targets: Vec<(String, Option<Uuid>)>,
+    /// The images it embeds, by lower-case name.
+    files: HashMap<String, Uuid>,
 }
 
 /// `Publication.check`: what publishing the page as it is now would show
@@ -1181,7 +1244,7 @@ async fn check_items(
         let reason = match target {
             Some(id) if id == page.id => None,
             None if link.embed
-                && images.contains(&publish::file_name(&link.title).to_lowercase()) =>
+                && images.contains_key(&publish::file_name(&link.title).to_lowercase()) =>
             {
                 None
             }
@@ -1226,6 +1289,7 @@ async fn check_items(
         Snapshot {
             body,
             targets: resolved,
+            files: images,
         },
     ))
 }
@@ -1564,9 +1628,10 @@ pub(crate) async fn take_down(
 pub(crate) async fn clear_expired(pool: &sqlx::PgPool) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE publications SET title = '', body = '', link_targets = '{}', \
-         linked_page_ids = '{}', updated_at = $1 \
+         linked_page_ids = '{}', files = '{}', updated_at = $1 \
          WHERE expires_at < $1 AND takedown_reason IS DISTINCT FROM 'archived' \
-         AND (title <> '' OR body <> '' OR link_targets <> '{}' OR linked_page_ids <> '{}')",
+         AND (title <> '' OR body <> '' OR link_targets <> '{}' OR linked_page_ids <> '{}' \
+         OR files <> '{}')",
     )
     .bind(time::now())
     .execute(pool)
@@ -1584,6 +1649,28 @@ mod tests {
         assert_eq!(parameterize("  --Straße  Æon_x--"), "strasse-aeon_x");
         assert_eq!(parameterize("日本"), "");
         assert_eq!(parameterize("Œuvre × 2"), "oeuvre-x-2");
+    }
+
+    /// The same table as "counts words and link targets without the
+    /// frontmatter" in the app's markdown.test.js.
+    #[test]
+    fn counts_words_as_the_app_does() {
+        for (text, words) in [
+            (
+                "See [[Trip to Lisbon#Day 1|the trip]] and ![[Packing list]].",
+                4,
+            ),
+            ("![[Pasted image 20261205143629.png]]", 0),
+            ("Trip ![[Pasted image 20261205143629.png]] photo", 2),
+            ("Before ![[photo.png|300]], after.", 2),
+            ("![a sunny beach](https://example.com/beach.png) Lisbon", 1),
+            ("![](pics/a b.png)", 0),
+            ("[[Trip to Lisbon]] [[Trip|the trip]]", 5),
+            ("[a web link](https://example.com)", 3),
+            ("Done — really", 2),
+        ] {
+            assert_eq!(word_count(text), words, "{text}");
+        }
     }
 
     #[test]

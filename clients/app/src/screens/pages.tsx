@@ -35,6 +35,7 @@ import { confirm } from "./confirm";
 import { PublishButton, confirmUnpublish, copyPublicLink, unpublishWithUndo } from "./publish";
 import { keyLabel, type Command } from "./palette";
 import { hostFor } from "../extensions/host";
+import type { Upload } from "../attachments";
 import { parseReference } from "../references";
 import { openRecord } from "./open_reference";
 import type { ReferenceSource } from "./reference_picker";
@@ -143,6 +144,8 @@ function PageEditor(props: PageViewProps) {
   // A page made on this device keeps its local id in the route; the store
   // maps it to the server's once the create has gone through.
   const [pageId, setPageId] = createSignal(props.id);
+  // Files added before the note was first saved, so had no note id.
+  const unplaced: Upload[] = [];
   const serverId = () => { const id = pageId(); return id ? store().serverId(id) : null; };
   const page = () => { const id = serverId(); return id ? store().pages.get(id) : undefined; };
   const [mode, setMode] = createSignal<Mode>("edit");
@@ -244,6 +247,7 @@ function PageEditor(props: PageViewProps) {
           savedTitle = attrs.title;
           created = true;
           setPageId(made.id);
+          for (const upload of unplaced.splice(0)) props.store.attachments.place(upload, made.id);
           if (!disposed) props.nav.replace(`page/${made.id}`);
         }
       });
@@ -352,6 +356,7 @@ function PageEditor(props: PageViewProps) {
   function openWiki(name: string) {
     const target = props.store.linkTarget(name);
     if (target) props.nav.page(target.id);
+    else if (props.store.attachments.find(name)) void props.store.attachments.download(name);
     else props.nav.newPage(name);
   }
 
@@ -551,19 +556,6 @@ function PageEditor(props: PageViewProps) {
           </div>
         )}
       </Show>
-      <For each={store().attachments.uploads}>
-        {(upload) => (
-          <Show when={(store(), upload.error)} fallback={<div class="upload-notice" role="status">Uploading {upload.name}</div>}>
-            {(reason) => (
-              <div class="draft-notice" role="alert">
-                <span>{upload.name} not uploaded: {reason()}</span>
-                <Button size="sm" variant="outline" onClick={() => props.store.attachments.retry(upload.id)}>Try again</Button>
-                <Button size="sm" variant="ghost" onClick={() => props.store.attachments.discard(upload.id)}>Discard</Button>
-              </div>
-            )}
-          </Show>
-        )}
-      </For>
       <Show when={serverId()}>{(id) => <NoteProposal store={props.store} pageId={id()} body={body()} title={title()} />}</Show>
       <Show when={!proposed()}><Show
         when={mode() !== "read" && !page()?.locked}
@@ -576,6 +568,8 @@ function PageEditor(props: PageViewProps) {
           nav={props.nav}
           title={title()}
           pageId={serverId()}
+          noteId={pageId()}
+          onUnplaced={(upload) => unplaced.push(upload)}
           source={mode() === "source"}
           body={body()}
           onBody={(next) => { setBody(next); changed(); }}
@@ -584,12 +578,34 @@ function PageEditor(props: PageViewProps) {
           suggestRef={(open) => { openSuggestion = open; }}
         />
       </Show></Show>
+      <UploadSummary store={props.store} uploads={(store(), props.store.attachments.uploads.filter((u) => (u.page == null || pageId() == null ? u.page === pageId() : props.store.serverId(u.page) === props.store.serverId(pageId()!))))} />
       <Show when={page()}>{(p) => <LinkedRecords store={props.store} nav={props.nav} pageId={p().id} />}</Show>
       <footer class="doc-status">
         <span>{wordCount(body())} {wordCount(body()) === 1 ? "word" : "words"}</span>
         <span>{body().length} {body().length === 1 ? "character" : "characters"}</span>
         <Show when={backlinks().length}>{(n) => <span>{n()} {n() === 1 ? "backlink" : "backlinks"}</span>}</Show>
       </footer>
+    </Show>
+  );
+}
+
+// One line under the note for its files on their way up; each embed shows
+// its own state.
+function UploadSummary(props: { store: Store; uploads: Upload[] }) {
+  const failed = () => props.uploads.filter((u) => u.error != null);
+  const sending = () => props.uploads.filter((u) => u.error == null);
+  const retryable = () => failed().filter((u) => !u.refused);
+  return (
+    <Show when={failed().length} fallback={<Show when={sending().length}>{(n) => <p class="upload-summary" role="status">{n() === 1 ? `Uploading ${sending()[0].name}` : `Uploading ${n()} files`}</p>}</Show>}>
+      {(n) => (
+        <div class="upload-summary failed" role="alert">
+          <span>{n() === 1 ? `${failed()[0].name} not uploaded: ${failed()[0].error}` : `${n()} files not uploaded`}</span>
+          <span class="upload-actions">
+            <Show when={retryable().length}><Button size="sm" variant="outline" onClick={() => { for (const u of retryable()) props.store.attachments.retry(u.id); }}>Try again</Button></Show>
+            <Button size="sm" variant="ghost" onClick={() => { for (const u of failed()) props.store.attachments.discard(u.id); }}>Discard</Button>
+          </span>
+        </div>
+      )}
     </Show>
   );
 }
@@ -662,7 +678,7 @@ const VERDICT: Record<SuggestionVerdict, string> = { accepted: "Added", dismisse
 // Edit and source modes: the frontmatter fields above the editor. Tags,
 // category and date live in the frontmatter, so an edit in either place
 // shows in the other.
-function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; title: string; pageId: string | null; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string }) => void; ref: (focus: () => void) => void; suggestRef: (openAtCaret: () => void) => void }) {
+function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; title: string; pageId: string | null; noteId: string | null; onUnplaced: (upload: Upload) => void; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string }) => void; ref: (focus: () => void) => void; suggestRef: (openAtCaret: () => void) => void }) {
   const store = useStore(props.store);
   const linkTarget = createMemo(() => store().linkResolver());
   const host = hostFor(props.store);
@@ -687,8 +703,17 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
     saved: (extensionId, recordId, saved) => savedPill(props.store, extensionId, recordId, saved)
   };
   const attachments: AttachmentSource = {
-    add: (file, edit) => { props.store.attachments.add(file, edit); },
+    add: (file, edit) => {
+      const upload = props.store.attachments.add(file, edit, props.noteId);
+      if (!props.noteId) props.onUnplaced(upload);
+    },
+    editing: (edit) => (props.noteId ? props.store.attachments.editing(props.noteId, edit) : () => {}),
     imageUrl: (name) => props.store.attachments.url(name),
+    uploadState: (name) => {
+      const upload = props.store.attachments.uploading(name);
+      return upload && { error: upload.error };
+    },
+    watch: (fn) => props.store.attachments.watch(fn),
     lookup: props.store.attachments.lookup
   };
   const initial = properties(props.body);
