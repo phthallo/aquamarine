@@ -62,9 +62,9 @@ function refOf(p: Payload) {
 
 // Attributes for an element that starts a drag of `payload` (a record or
 // a function returning one) when the pointer moves while pressed on it. A
-// touch waits for `HOLD_MS` first, unless the element has `touch-action:
-// none` (a drag handle), where a swipe has nothing else to do.
-export function draggable(payload: Payload | (() => Payload), label: string | (() => string)) {
+// touch waits for `HOLD_MS` first, unless the element is a drag handle
+// (`handle`, or `touch-action: none`), where a swipe has nothing else to do.
+export function draggable(payload: Payload | (() => Payload), label: string | (() => string), handle = false) {
   return {
     get "data-ref"() { return refOf(typeof payload === "function" ? payload() : payload); },
     // Links and images start a native drag on their own, which ends the
@@ -77,7 +77,7 @@ export function draggable(payload: Payload | (() => Payload), label: string | ((
       const text = typeof label === "function" ? label() : label;
       const start = { x: e.clientX, y: e.clientY };
       const win = el.ownerDocument.defaultView!;
-      let held = e.pointerType !== "touch" || win.getComputedStyle(el).touchAction === "none";
+      let held = handle || e.pointerType !== "touch" || win.getComputedStyle(el).touchAction === "none";
       const timer = held ? undefined : setTimeout(() => {
         held = true;
         holdScroll(true);
