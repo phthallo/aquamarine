@@ -190,7 +190,7 @@ function DashboardCard(props: CardProps & {
     <section ref={el} class={`card kind-${props.card.kind}`} classList={{ wide: !!props.card.wide, "drop-before": drop() === "before", "drop-after": drop() === "after" }}>
       <header>
         <Show when={props.editing}>
-          <button class="icon-btn handle" aria-label="Drag to move" {...draggable(() => ({ type: "card", index: props.index }), () => cardName(store(), props.card))}><GripVertical size={14} /></button>
+          <IconButton class="handle" label="Drag to move" {...draggable(() => ({ type: "card", index: props.index }), () => cardName(store(), props.card))}><GripVertical size={14} /></IconButton>
         </Show>
         <h2>{cardName(store(), props.card)}</h2>
         <div class="leaf-tools" ref={setHead} />

@@ -12,8 +12,10 @@ import { watchAutoEnable } from "./screens/settings/extensions";
 import { note } from "./notify";
 import { saveOnClose } from "./save_on_close";
 import { watchErrors } from "./diagnostics";
+import { watchKeyboardInset } from "./ui/keyboard-inset";
 
 watchErrors();
+watchKeyboardInset();
 const store = await Store.open(window.localStorage);
 void saveOnClose(store);
 // The local Markdown mirror follows the store; the settings screen reaches

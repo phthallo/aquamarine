@@ -20,6 +20,7 @@ import { DayTray } from "./today_tray";
 import { Button } from "../ui/button";
 import { Chip } from "../ui/chip";
 import { EmptyState } from "../ui/empty-state";
+import { IconButton } from "../ui/icon-button";
 import { OverflowMenu, type Action } from "../ui/overflow-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Progress } from "../ui/progress";
@@ -441,7 +442,7 @@ function LeftTask(props: { store: Store; nav: Nav; task: Task; date: string; gap
         <span>{props.task.title}</span><small>{fmtMinutes(minutes())}</small>
       </button>
       <Popover open={open()} onOpenChange={setOpen} placement="bottom-end">
-        <PopoverTrigger as="button" type="button" class="icon-btn tl-add" aria-label="Add to timeline" title="Add to timeline"><CalendarPlus size={15} /></PopoverTrigger>
+        <PopoverTrigger as={IconButton} class="tl-add" label="Add to timeline"><CalendarPlus size={15} /></PopoverTrigger>
         <PopoverContent class="tl-slots w-60 p-1.5">
           <For each={fits()} fallback={<Show when={props.gaps.length}><span class="tl-meta">No free time is long enough</span></Show>}>{(g) => (
             <button type="button" class="tl-slot" onClick={() => void schedule(new Date(g.at))}>

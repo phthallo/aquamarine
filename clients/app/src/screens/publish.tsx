@@ -5,6 +5,7 @@ import { useStore } from "../solid";
 import { PUBLICATION_DISPLAY, type Page, type Publication, type PublicationCheckItem, type PublicationDisplay, type PublicationSettings } from "../types";
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Button } from "~/ui/button";
+import { IconButton } from "~/ui/icon-button";
 import { attempt, note } from "../notify";
 import { fmtFullDate, fmtRelative } from "../format";
 import { ApiError } from "../api";
@@ -70,7 +71,7 @@ export function PublishButton(props: { store: Store; page: Page; register?: (ope
   const live = () => page().publication?.live;
   return (
     <Popover open={open()} onOpenChange={setOpen} placement="bottom-end">
-      <PopoverTrigger as="button" type="button" class="publish-trigger" aria-label="Publish" title={live() ? (page().publication?.stale ? "Changes not published" : "Published") : "Publish"} aria-pressed={!!live()}>
+      <PopoverTrigger as={IconButton} size="sm" class="publish-trigger" label="Publish" title={live() ? (page().publication?.stale ? "Changes not published" : "Published") : "Publish"} pressed={!!live()}>
         <Globe size={14} />
         <Show when={live() && page().publication?.stale}><span class="dot" aria-hidden="true" /></Show>
       </PopoverTrigger>
@@ -192,7 +193,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
         {(link) => (
           <div class="publish-url">
             <a href={link()} target="_blank" rel="noopener" title={link()}>{link().replace(/^https?:\/\//, "")}</a>
-            <button type="button" aria-label="Copy link" title="Copy link" onClick={() => copyPublicLink(props.store, props.page)}><Copy size={14} /></button>
+            <IconButton size="sm" label="Copy link" onClick={() => copyPublicLink(props.store, props.page)}><Copy size={14} /></IconButton>
             <a class="open" href={link()} target="_blank" rel="noopener" aria-label="Open page" title="Open page"><ExternalLink size={14} /></a>
           </div>
         )}

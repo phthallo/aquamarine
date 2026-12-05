@@ -12,6 +12,7 @@ import { noteSuggestions, type SuggestSource } from "./note_suggestions";
 import { render, splitFrontmatter } from "../markdown";
 import { parseReference, referenceHref, referenceLabel, referenceMarkdown } from "../references";
 import { referencePicker, WIKILINK_CLAIM, type ReferenceSource } from "./reference_picker";
+import { IconButton } from "~/ui/icon-button";
 import "prosemirror-view/style/prosemirror.css";
 
 type Open = (link: { wiki?: string; href?: string; text?: string }) => void;
@@ -384,9 +385,9 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
                 )}</For>
                 <Show when={props.suggest?.ask}>
                   <span class="sep" />
-                  <button type="button" aria-label="Ask about this" title="Ask about this" onClick={() => { if (view) openAsk(view); }}>
+                  <IconButton label="Ask about this" onClick={() => { if (view) openAsk(view); }}>
                     <MessageCircle size={15} />
-                  </button>
+                  </IconButton>
                 </Show>
               </Show>
               </Show>

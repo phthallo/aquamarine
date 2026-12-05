@@ -375,7 +375,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
               >
                 <span class="label">{(tick(), s(), tabName(tab))}</span>
               </button>
-              <button type="button" class="close" aria-label={`Close ${(tick(), s(), tabName(tab))}`} onClick={() => closeTab(i())}><X size={14} /></button>
+              <IconButton size="sm" class="close" label={`Close ${(tick(), s(), tabName(tab))}`} onClick={() => closeTab(i())}><X size={14} /></IconButton>
             </div>
             </ExtensionMenu>
           )}</For>
@@ -542,7 +542,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
                   >
                     <span class="title">{(tick(), s(), widgetTitle(store, w))}</span>
                   </button>
-                  <button type="button" class="close" aria-label={`Remove ${(tick(), s(), widgetTitle(store, w))}`} title="Remove" onClick={remove}><X size={14} /></button>
+                  <IconButton size="sm" class="close" label={`Remove ${(tick(), s(), widgetTitle(store, w))}`} title="Remove" onClick={remove}><X size={14} /></IconButton>
                 </div>
                 </ExtensionMenu>
               );

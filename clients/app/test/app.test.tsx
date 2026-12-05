@@ -16,7 +16,7 @@ const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
 
 function button(root: HTMLElement, text: string) {
-  const found = [...root.querySelectorAll("button")].find((b) => b.textContent?.trim() === text);
+  const found = [...root.querySelectorAll("button")].find((b) => b.textContent?.trim() === text || b.getAttribute("aria-label") === text);
   if (!found) throw new Error(`no button "${text}"`);
   return found;
 }

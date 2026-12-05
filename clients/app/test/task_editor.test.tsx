@@ -23,7 +23,7 @@ const type = (input: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
   input.dispatchEvent(new Event("input", { bubbles: true }));
 };
 const submit = (dialog: HTMLElement) => q(dialog, "form").dispatchEvent(new Event("submit", { cancelable: true }));
-const button = (root: Element, label: string) => [...root.querySelectorAll("button")].find((b) => b.textContent?.trim() === label)!;
+const button = (root: Element, label: string) => [...root.querySelectorAll("button")].find((b) => b.textContent?.trim() === label || b.getAttribute("aria-label") === label)!;
 // Closing a sheet that was typed in asks first.
 const discard = async () => {
   await wait(0);

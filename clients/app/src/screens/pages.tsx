@@ -8,6 +8,7 @@ import type { Page, Routine } from "../types";
 import { TaskRow } from "./tasks";
 import { NoteProposal, PendingTasks } from "./ai_inline";
 import { Button } from "~/ui/button";
+import { IconButton } from "~/ui/icon-button";
 import { RecordRow } from "~/ui/record-row";
 import { Segmented } from "~/ui/segmented";
 import { attempt, note, undoNote } from "../notify";
@@ -507,15 +508,15 @@ function PageEditor(props: PageViewProps) {
           value={mode()}
           onChange={switchTo}
         />
-        <button type="button" class="writing-toggle" aria-label="Writing mode" title={`Writing mode (${keyLabel("Mod+Shift+Enter")})`} onClick={toggleWriting}><Focus size={14} /></button>
+        <IconButton size="sm" class="writing-toggle" label="Writing mode" title={`Writing mode (${keyLabel("Mod+Shift+Enter")})`} onClick={toggleWriting}><Focus size={14} /></IconButton>
         <Show when={serverId() ? page() : undefined}>
           {(p) => (
             <span class="page-actions">
               <Show when={!p().archived_at}><PublishButton store={props.store} page={p()} register={(open) => (openPublish = open)} /></Show>
-              <button type="button" aria-pressed={!!p().favorite} title={p().favorite ? "Remove from favorites" : "Add to favorites"} onClick={() => attempt(() => props.store.favoritePage(p().id))}><Star size={14} fill={p().favorite ? "currentColor" : "none"} /></button>
+              <IconButton size="sm" label="Favorite" pressed={!!p().favorite} title={p().favorite ? "Remove from favorites" : "Add to favorites"} onClick={() => attempt(() => props.store.favoritePage(p().id))}><Star size={14} fill={p().favorite ? "currentColor" : "none"} /></IconButton>
               <Show when={p().archived_at}>
-                <button type="button" aria-label="Restore" title="Restore" onClick={() => attempt(() => props.store.restorePage(p().id))}><ArchiveRestore size={14} /></button>
-                <button type="button" aria-label="Delete" title="Delete for good" onClick={async () => { if (await deleteForever(props.store, p())) props.nav.go("pages"); }}><Trash2 size={14} /></button>
+                <IconButton size="sm" label="Restore" onClick={() => attempt(() => props.store.restorePage(p().id))}><ArchiveRestore size={14} /></IconButton>
+                <IconButton size="sm" label="Delete" title="Delete for good" onClick={async () => { if (await deleteForever(props.store, p())) props.nav.go("pages"); }}><Trash2 size={14} /></IconButton>
               </Show>
               <Show when={!p().archived_at}><NoteMenu store={props.store} pageId={p().id} title={title()} body={body()} onGraph={() => openGraph(props.store, props.nav, p().id)} /></Show>
             </span>
@@ -596,7 +597,7 @@ function NoteMenu(props: { store: Store; pageId: string; title: string; body: st
   const history = () => decisions().filter((d) => d.data?.text).slice(0, 12);
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger as="button" type="button" aria-label="Note options" title="Note options"><Ellipsis size={14} /></DropdownMenuTrigger>
+      <DropdownMenuTrigger as={IconButton} size="sm" label="Note options"><Ellipsis size={14} /></DropdownMenuTrigger>
       <DropdownMenuContent>
         <DropdownMenuItem onSelect={props.onGraph}>Graph</DropdownMenuItem>
         <DropdownMenuSeparator />
