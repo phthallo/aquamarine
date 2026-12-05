@@ -9,6 +9,7 @@ import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirr
 import { schema, wikiLabel, wikiTarget } from "./markdown_doc";
 import { blockHandles, columnWidths } from "./blocks";
 import { footnotes } from "./footnotes";
+import { pastedFiles } from "./paste";
 import { pulses } from "./pulse";
 import { growSelection, scopes, shrinkSelection } from "./scopes";
 import { fillPill } from "../extensions/icons";
@@ -572,7 +573,7 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
       } : {})
     },
     handlePaste(_v, event) {
-      const files = droppedFiles(event.clipboardData);
+      const files = pastedFiles(event.clipboardData);
       if (!files.length || !options.onFiles) return false;
       event.preventDefault();
       options.onFiles(files, null);

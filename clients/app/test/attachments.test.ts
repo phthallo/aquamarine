@@ -5,6 +5,7 @@ import { decrypt, encrypt, randomBytes } from "../src/collection_crypto";
 import { render } from "../src/markdown";
 import { createSource } from "../src/editor/source";
 import { createState, createView } from "../src/editor/rich";
+import { pastedFiles } from "../src/editor/paste";
 import { fromMarkdown, schema } from "../src/editor/markdown_doc";
 import type { StoredAttachment } from "../src/types";
 import { Blob as NodeBlob, File as NodeFile } from "node:buffer";
@@ -252,6 +253,23 @@ describe("rich editor, opened before the file list", () => {
     await later.load();
     await vi.waitFor(() => expect(view.dom.querySelector("img.attachment-image")?.getAttribute("src")).toMatch(/^blob:test\//));
     view.destroy();
+  });
+});
+
+describe("pasting", () => {
+  const clip = (files: File[], text: string) => ({ files: files as unknown as FileList, getData: (type: string) => (type === "text/plain" ? text : "") });
+  const pdf = new File(["x"], "report.pdf", { type: "application/pdf" });
+  it.each([
+    ["a screenshot", [png("image.png")], "", ["image.png"]],
+    ["a picture copied from a web page", [png("photo.png")], "", ["photo.png"]],
+    ["a picture copied from a web page, with its address", [png("image.png")], "https://example.com/photo.jpg", ["image.png"]],
+    ["a file copied in a file manager, with its path", [pdf], "/home/kim/Documents/report.pdf", ["report.pdf"]],
+    ["files copied in a file manager, as URIs", [pdf, png()], "file:///home/kim/report.pdf\r\nfile:///home/kim/photo.png", ["report.pdf", "photo.png"]],
+    ["cells from a spreadsheet, with a picture of them", [png("image.png")], "Name\tCount\nBeans\t3", []],
+    ["a paragraph from a word processor, with a picture of it", [png("image.png")], "Meeting notes for Monday", []],
+    ["only text", [], "hello", []]
+  ])("%s", (_, files, text, expected) => {
+    expect(pastedFiles(clip(files, text)).map((f) => f.name)).toEqual(expected);
   });
 });
 
