@@ -217,7 +217,9 @@ export class Attachments {
       const d = open.get(row.id);
       if (d && typeof d.name === "string" && typeof d.key === "string") {
         out.push({
-          id: row.id, name: d.name, content_type: typeof d.content_type === "string" ? d.content_type : "application/octet-stream", size: row.size, sealed: true, key: d.key,
+          // Another device sealed the name; it becomes a path in the
+          // workspace folder and in exports.
+          id: row.id, name: cleanName(d.name), content_type: typeof d.content_type === "string" ? d.content_type : "application/octet-stream", size: row.size, sealed: true, key: d.key,
           ...(typeof d.sha256 === "string" ? { sha256: d.sha256 } : {})
         });
       }

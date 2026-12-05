@@ -197,6 +197,15 @@ describe("attachments", () => {
     expect([...(await attachments.bytes(attachments.find("photo.png")!))]).toEqual([137, 80, 78, 71, 1, 2, 3]);
   });
 
+  it("cleans a sealed name another device wrote, so it cannot point outside the workspace folder", async () => {
+    const keys = sealedKeys();
+    const { srv, attachments } = setUp(keys);
+    const sealed = await keys.seal("a1", { name: "../../.ssh/x.png", content_type: "image/png", key: "k" });
+    srv.rows.push({ id: "a1", name: null, content_type: "application/octet-stream", size: 1, sha256: "x", sealed: true, ...sealed, created_at: "" });
+    await attachments.load();
+    expect(attachments.list().map((a) => a.name)).toEqual(["-..-.ssh-x.png"]);
+  });
+
   it("follows the change feed", async () => {
     const { attachments } = setUp();
     await attachments.apply({ id: 1, type: "Attachment", record_id: "a1", action: "created", record: { id: "a1", name: "map.jpg", content_type: "image/jpeg", size: 3, sha256: "x", sealed: false, created_at: "" } });
