@@ -15,6 +15,7 @@ import { anyFilter, passes, type SearchFilters } from "./search_filters";
 import type { PublishedText } from "./api";
 import { AiSession } from "./ai_session";
 import { CaptureChat } from "./capture";
+import { Attachments } from "./attachments";
 import { outboxDb, storageOutbox, type OutboxDb } from "./outbox_db";
 
 const PREFS: Record<string, string> = { theme: "system", accent: "orange", font: "sans", density: "comfortable", panels: "flush", widget_placement: "panes", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "", journal_sweep: "18:00", journal_swept_on: "" };
@@ -221,6 +222,19 @@ export class Store extends EventTarget {
   }
   ai = new AiSession(this);
   captureChat = new CaptureChat(this);
+  attachments = new Attachments({
+    api: () => this.api,
+    account: () => this.accountId,
+    changed: () => this.changed(),
+    keys: () => ({
+      encrypted: () => this.api.sealing!.encrypts("pages"),
+      seal: (id, data) => keysFor(this).seal(CORE, "pages", id, data),
+      open: async (rows) => {
+        const records = rows.map((r) => ({ id: r.id, extension_id: CORE, collection: "pages", created_at: r.created_at, updated_at: r.created_at, ciphertext: r.ciphertext, key_version: r.key_version }));
+        return (await keysFor(this).openAll(records)).map((r) => r.data ?? null);
+      }
+    })
+  });
   today: Today | null = null;
   tasks = new Map<string, Task>();
   // Subtasks by parent id, as last loaded or made on this device. They stay
@@ -943,6 +957,8 @@ export class Store extends EventTarget {
       this.snapshot();
       // Best effort: pages open one at a time without it.
       this._encryptedLoad = this.loadEncryptedBodies(generation).catch(() => {});
+      // Notes show without their files until this answers.
+      void this.attachments.load().catch(() => {});
     } catch (e) {
       await this.failSync(e, generation);
     } finally {
@@ -1069,6 +1085,10 @@ export class Store extends EventTarget {
     const { type, record_id: id, record } = change;
     if (type === "ExtensionRecord") {
       this.extensionRecordsVersion++;
+      return false;
+    }
+    if (type === "Attachment") {
+      void this.attachments.apply(change).catch(() => {});
       return false;
     }
     const map = ({
@@ -3035,6 +3055,7 @@ export class Store extends EventTarget {
 
   // Empties the records and the snapshot. The kept outbox stays where it is.
   clearRecords() {
+    this.attachments.clear();
     this.ai.clear();
     this.captureChat.clear();
     this.today = null;

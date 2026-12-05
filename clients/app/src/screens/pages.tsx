@@ -1,4 +1,5 @@
 import { createSignal, createEffect, createMemo, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
+import type { AttachmentSource } from "./page_editors";
 import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, Link, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
@@ -545,6 +546,19 @@ function PageEditor(props: PageViewProps) {
           </div>
         )}
       </Show>
+      <For each={store().attachments.uploads}>
+        {(upload) => (
+          <Show when={(store(), upload.error)} fallback={<div class="upload-notice" role="status">Uploading {upload.name}</div>}>
+            {(reason) => (
+              <div class="draft-notice" role="alert">
+                <span>{upload.name} not uploaded: {reason()}</span>
+                <Button size="sm" variant="outline" onClick={() => props.store.attachments.retry(upload.id)}>Try again</Button>
+                <Button size="sm" variant="ghost" onClick={() => props.store.attachments.discard(upload.id)}>Discard</Button>
+              </div>
+            )}
+          </Show>
+        )}
+      </For>
       <Show when={serverId()}>{(id) => <NoteProposal store={props.store} pageId={id()} body={body()} title={title()} />}</Show>
       <Show when={!proposed()}><Show
         when={mode() !== "read" && !page()?.locked}
@@ -667,6 +681,11 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
     label: (extensionId, recordId, saved) => referencePill(props.store, extensionId, recordId, saved),
     saved: (extensionId, recordId, saved) => savedPill(props.store, extensionId, recordId, saved)
   };
+  const attachments: AttachmentSource = {
+    add: (file, edit) => { props.store.attachments.add(file, edit); },
+    imageUrl: (name) => props.store.attachments.url(name),
+    lookup: props.store.attachments.lookup
+  };
   const initial = properties(props.body);
   const [tags, setTags] = createSignal(splitTags(initial.tags || "").join(", "));
   const [category, setCategory] = createSignal(initial.category || "");
@@ -692,9 +711,9 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
       <Suspense>
         <Show
           when={props.source}
-          fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => linkTarget()(t) != null} onOpen={props.onOpen} references={references} suggest={suggest} suggestRef={props.suggestRef} ref={props.ref} />}
+          fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => linkTarget()(t) != null} onOpen={props.onOpen} references={references} suggest={suggest} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} />}
         >
-          <SourceEditor body={props.body} onBody={typed} references={references} suggest={suggest} suggestRef={props.suggestRef} ref={props.ref} />
+          <SourceEditor body={props.body} onBody={typed} references={references} suggest={suggest} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} />
         </Show>
       </Suspense>
     </>
@@ -718,7 +737,7 @@ function propDate(value: string) {
 function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: () => void; openLink: (link: { wiki?: string; href?: string; text?: string }) => void }) {
   const store = useStore(props.store);
   const props_ = () => Object.entries(properties(props.body)).filter(([, v]) => v.trim());
-  const html = () => { const target = store().linkResolver(); return render(props.body, { exists: (t: string) => target(t) != null }); };
+  const html = () => { const target = store().linkResolver(); return render(props.body, { exists: (t: string) => target(t) != null, attachment: store().attachments.lookup }); };
   const heads = () => outline(props.body) as { level: number; text: string }[];
   let prose: HTMLDivElement | undefined;
 
@@ -731,7 +750,8 @@ function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: 
     if (/^#fn(ref)?-/.test(hash)) {
       const to = prose?.querySelector(`[id="${CSS.escape(hash.slice(1))}"]`);
       if (to) glideTo(to);
-    } else if (link.dataset.wiki != null) props.openLink({ wiki: link.dataset.wiki });
+    } else if (link.dataset.attachment != null) void props.store.attachments.download(link.dataset.attachment);
+    else if (link.dataset.wiki != null) props.openLink({ wiki: link.dataset.wiki });
     else if (link.dataset.ref != null) props.openLink({ href: `aquamarine:${link.dataset.ref}`, text: link.dataset.label ?? link.textContent ?? "" });
     else if (/^(https?|mailto):/.test(link.getAttribute("href") || "")) openExternal(link.href);
   }

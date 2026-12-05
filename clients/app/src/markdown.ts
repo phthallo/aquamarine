@@ -147,6 +147,11 @@ export function namesFile(title: string) {
   return fileExtension(title) != null;
 }
 
+export function namesImage(title: string) {
+  const ext = fileExtension(title);
+  return ext != null && IMAGE_EXTENSIONS.includes(ext);
+}
+
 function fileExtension(title: string) {
   const m = title.match(/\.([a-z0-9]{1,5})$/i);
   return m && m[1].toLowerCase() !== "md" ? m[1].toLowerCase() : null;
@@ -264,9 +269,41 @@ function withMarks(text: string, code: Range[]) {
   return out + text.slice(at);
 }
 
+// A file stored in the workspace: `url` is where its bytes are on this
+// device, null until they are loaded.
+export type AttachmentLookup = (name: string) => { name: string; url: string | null } | null;
+
+// An embedded image, or a link that opens the file.
+function attachmentNode(l: WikiMatch, found: { name: string; url: string | null }, image: boolean): Node {
+  if (image && found.url) {
+    const img = document.createElement("img");
+    img.src = found.url;
+    // Obsidian's `![[photo.png|300]]` sets the width.
+    const size = stripEdges(l.alias ?? "").match(/^(\d+)(?:x(\d+))?$/);
+    if (size) img.width = Number(size[1]);
+    img.alt = size ? found.name : wikiText(l) === l.title ? found.name : wikiText(l);
+    img.className = "attachment-image";
+    img.dataset.attachment = found.name;
+    return img;
+  }
+  if (image) {
+    const span = document.createElement("span");
+    span.className = "embed-off";
+    span.textContent = "Loading image";
+    return span;
+  }
+  const a = document.createElement("a");
+  a.href = "#";
+  a.className = "attachment-link";
+  a.dataset.attachment = found.name;
+  a.textContent = wikiText(l);
+  return a;
+}
+
 // Draws the wikilink tokens: in text as links (or, for a file embed, the
-// note that it is not available), in code and attributes as their text.
-function placeLinks(root: DocumentFragment, links: WikiMatch[], exists: (title: string) => boolean) {
+// file, or the note that it is not available), in code and attributes as
+// their text.
+function placeLinks(root: DocumentFragment, links: WikiMatch[], exists: (title: string) => boolean, attachment?: AttachmentLookup) {
   const link = (i: number) => links[i - TOKEN_BASE];
   const plain = (s: string) => s.replace(TOKEN_CHARS, (c) => { const l = link(c.codePointAt(0)!); return l ? wikiText(l) : ""; });
   const texts: Text[] = [];
@@ -294,7 +331,13 @@ function placeLinks(root: DocumentFragment, links: WikiMatch[], exists: (title: 
       at = m.index + m[0].length;
       const l = link(m[0].codePointAt(0)!);
       if (!l) continue;
-      const ext = l.embed ? fileExtension(l.title) : null;
+      const file = fileExtension(l.title);
+      const found = file != null && attachment ? attachment(l.title) : null;
+      if (found) {
+        parts.push(attachmentNode(l, found, l.embed && IMAGE_EXTENSIONS.includes(file!)));
+        continue;
+      }
+      const ext = l.embed ? file : null;
       if (ext != null) {
         const span = document.createElement("span");
         span.className = "embed-off";
@@ -450,7 +493,7 @@ const FORBID_ATTR = ["style", "srcset", "sizes", "poster", "background", "ping"]
 
 // Safe HTML for a page body. `exists(title)` says whether a wikilink target
 // is a page in this workspace, so missing ones can be styled.
-export function render(source: string, { exists = () => true, remoteImages = "link" }: { exists?: (title: string) => boolean; remoteImages?: RemoteImages } = {}) {
+export function render(source: string, { exists = () => true, remoteImages = "link", attachment }: { exists?: (title: string) => boolean; remoteImages?: RemoteImages; attachment?: AttachmentLookup } = {}) {
   const lines = withoutFrontmatter(source).replaceAll(MARK, String.fromCharCode(0xfffd)).split("\n");
   const layout = markColumns(lines);
   const parse = (body: string[]) => { const s = settle(body.join("\n")); return { html: marked.parse(s.text) as string, links: s.links }; };
@@ -462,7 +505,7 @@ export function render(source: string, { exists = () => true, remoteImages = "li
   const fragment = DOMPurify.sanitize(out.html, {
     ADD_ATTR: ["data-wiki", "data-callout", "data-ref", "data-width"], FORBID_TAGS, FORBID_ATTR, RETURN_DOM_FRAGMENT: true
   });
-  placeLinks(fragment, out.links, exists);
+  placeLinks(fragment, out.links, exists, attachment);
   // The task list checkbox is the only input a note has.
   for (const input of fragment.querySelectorAll("input")) {
     if (input.getAttribute("type") !== "checkbox") input.remove();

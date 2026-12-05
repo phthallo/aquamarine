@@ -1,6 +1,6 @@
 import type {
   Answer, AskSettings, Autoplan, Calendar, CalendarEvent, Change, Device, FocusSession, FocusThen,ImportResult, Me, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
-  SearchResults, TagUse, Task, Today, Webhook
+  SearchResults, StoredAttachment, TagUse, Task, Today, Webhook
 } from "./types";
 import type { GithubWebStart, Onboarding, OnboardingStep, OnboardingUpdate, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
 import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision } from "./types";
@@ -99,13 +99,16 @@ export class Api {
   }
 
   // The response, with network failures and 4xx/5xx turned into ApiErrors.
-  // A FormData body goes as multipart; anything else as JSON.
-  async request(method: string, path: string, { query, body }: { query?: Query; body?: unknown } = {}): Promise<Response> {
+  // A FormData body goes as multipart, a Blob or bytes as they are with
+  // `contentType`; anything else as JSON.
+  async request(method: string, path: string, { query, body, contentType, timeout }: { query?: Query; body?: unknown; contentType?: string; timeout?: number } = {}): Promise<Response> {
     const url = new URL(`${this.server}/api/v1${path}`);
     for (const [key, value] of Object.entries(query || {})) url.searchParams.set(key, value);
     const headers: Record<string, string> = { Accept: "application/json" };
     const multipart = body instanceof FormData;
-    if (body !== undefined && !multipart) headers["Content-Type"] = "application/json";
+    const raw = body instanceof Blob || body instanceof Uint8Array;
+    if (raw) headers["Content-Type"] = contentType || "application/octet-stream";
+    else if (body !== undefined && !multipart) headers["Content-Type"] = "application/json";
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
     if (this.account) headers["X-Aquamarine-Account"] = this.account;
 
@@ -115,8 +118,8 @@ export class Api {
       response = await this.fetch(url.toString(), {
         method,
         headers,
-        body: body === undefined ? undefined : multipart ? body : JSON.stringify(body),
-        signal: AbortSignal.timeout(multipart ? 120000 : 20000)
+        body: body === undefined ? undefined : multipart || raw ? (body as BodyInit) : JSON.stringify(body),
+        signal: AbortSignal.timeout(timeout ?? (multipart || raw ? 120000 : 20000))
       });
     } catch {
       recordRequestFailure(method, url.pathname, 0, null, performance.now() - started);
@@ -228,6 +231,19 @@ export class Api {
   // `reset`: the server no longer keeps the changes after `since`.
   changes(since: number) { return this.get<{ cursor: number; changes: Change[]; more?: boolean; reset?: boolean }>("/changes", { since: String(since) }); }
   search(q: string, filters: SearchFilters = {}) { return this.get<SearchResults>("/search", { q, ...filterParams(filters) }); }
+
+  // Files added to notes. `query` is the name, or a sealed file's
+  // ciphertext and key version.
+  attachments() { return this.get<{ attachments: StoredAttachment[] }>("/attachments").then((r) => r.attachments); }
+  async uploadAttachment(id: string, query: Query, body: Blob | Uint8Array, contentType: string): Promise<StoredAttachment> {
+    const response = await this.request("POST", "/attachments", { query: { id, ...query }, body, contentType, timeout: 300000 });
+    return response.json();
+  }
+  async attachmentBytes(id: string): Promise<Blob> {
+    const response = await this.request("GET", `/attachments/${encodeURIComponent(id)}`, { timeout: 300000 });
+    return response.blob();
+  }
+  deleteAttachment(id: string) { return this.delete(`/attachments/${encodeURIComponent(id)}`); }
   // The week holding `date` (YYYY-MM-DD); this week without one.
   report(date?: string) { return this.get<Report>("/report", date ? { date } : undefined); }
   // 403 with "ask not set up" until the workspace adds a model key in Settings.
