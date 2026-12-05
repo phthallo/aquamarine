@@ -70,6 +70,7 @@ export function draggable(payload: Payload | (() => Payload), label: string | ((
     // Links and images start a native drag on their own, which ends the
     // pointer events this drag runs on.
     ondragstart: (e: DragEvent) => e.preventDefault(),
+    ontouchstart: blockTouchScroll,
     onpointerdown: (e: PointerEvent) => {
       if (e.button !== 0 || (e.target as Element).closest(".close, input, textarea")) return;
       const el = e.currentTarget as Element;
@@ -77,7 +78,8 @@ export function draggable(payload: Payload | (() => Payload), label: string | ((
       const text = typeof label === "function" ? label() : label;
       const start = { x: e.clientX, y: e.clientY };
       const win = el.ownerDocument.defaultView!;
-      let held = handle || e.pointerType !== "touch" || win.getComputedStyle(el).touchAction === "none";
+      const touch = e.pointerType === "touch";
+      let held = handle || !touch || win.getComputedStyle(el).touchAction === "none";
       const timer = held ? undefined : setTimeout(() => {
         held = true;
         holdScroll(true);
@@ -96,25 +98,43 @@ export function draggable(payload: Payload | (() => Payload), label: string | ((
         win.removeEventListener("pointermove", arm);
         win.removeEventListener("pointerup", cancel);
         win.removeEventListener("pointercancel", cancel);
-        win.removeEventListener("contextmenu", cancel);
+        win.removeEventListener("contextmenu", menu);
+      };
+      // A long press that opens the row's menu is not a drag. Android opens
+      // it after the hold has fired; by then the press is a drag.
+      const menu = (ev: Event) => {
+        if (touch && held) ev.preventDefault();
+        else cancel();
       };
       win.addEventListener("pointermove", arm);
       win.addEventListener("pointerup", cancel);
       win.addEventListener("pointercancel", cancel);
-      // A long press that opens the row's menu is not a drag.
-      win.addEventListener("contextmenu", cancel);
+      win.addEventListener("contextmenu", menu);
     }
   };
 }
 
 // While a touch drag is held or running, moving the finger must not scroll
-// the page, which would cancel the pointer and end the drag. The listener is
-// there from the start: iOS decides whether a touch can be cancelled when
-// it begins, so one added mid-touch would come too late.
+// the page, which would cancel the pointer and end the drag. The listener
+// goes on at touchstart, as iOS decides then whether the touch's moves can
+// be cancelled, and comes off when the last finger lifts, so other touches
+// scroll without waiting for the main thread.
 let scrollHeld = false;
-document.addEventListener("touchmove", (e) => { if (scrollHeld) e.preventDefault(); }, { passive: false });
 function holdScroll(on: boolean) {
   scrollHeld = on;
+}
+const stopScroll = (e: TouchEvent) => { if (scrollHeld) e.preventDefault(); };
+function blockTouchScroll(e: TouchEvent) {
+  const doc = (e.target as Node).ownerDocument ?? document;
+  const release = (ev: TouchEvent) => {
+    if (ev.touches.length) return;
+    doc.removeEventListener("touchmove", stopScroll);
+    doc.removeEventListener("touchend", release);
+    doc.removeEventListener("touchcancel", release);
+  };
+  doc.addEventListener("touchmove", stopScroll, { passive: false });
+  doc.addEventListener("touchend", release);
+  doc.addEventListener("touchcancel", release);
 }
 const stopMenu = (e: Event) => { e.preventDefault(); e.stopPropagation(); };
 

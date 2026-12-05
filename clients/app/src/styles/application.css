@@ -347,10 +347,6 @@ details[open] > summary::before { content: "▾ "; }
 .icon-btn:disabled:hover { background: none; color: var(--ink-2); }
 .icon-btn[data-size="sm"] { min-width: 22px; min-height: 22px; padding: 2px; }
 .icon-btn[data-size="touch"] { min-width: 44px; min-height: 44px; }
-/* The button sets its icon's size, whatever size the icon was drawn at. */
-.icon-btn > svg { width: 14px; height: 14px; flex: none; }
-.icon-btn[data-size="sm"] > svg { width: 12px; height: 12px; }
-.icon-btn[data-size="touch"] > svg { width: 18px; height: 18px; }
 
 /* Forms */
 .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: calc(var(--space) * 2); }

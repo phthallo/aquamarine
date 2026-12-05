@@ -595,6 +595,88 @@ describe("held deletes", () => {
     expect(server.state.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toEqual(["/projects/pr2"]);
     expect(() => second.undo()).toThrow("already deleted");
   });
+
+  it("deleting a held task again keeps the first hold, so its Undo still brings the task back", async () => {
+    const { store } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    const first = store.holdDelete("task", "t1", new Promise(() => {}));
+    store.holdDelete("task", "t1", new Promise(() => {}));
+    first.undo();
+    expect(store.tasks.get("t1")).toMatchObject({ id: "t1", title: "Buy milk" });
+  });
+
+  it("keeps held tasks hidden when the answers to their create and edits arrive during the hold", async () => {
+    const server = fakeServer({
+      tasks: [
+        { id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: [] },
+        { id: "p", title: "Trip", status: "inbox", position: 2, tags: [] },
+        { id: "s1", title: "Pack", status: "inbox", position: 1, parent_id: "p", tags: [] }
+      ]
+    });
+    let release;
+    const held = new Promise((r) => { release = r; });
+    const fetch = async (url, init = {}) => {
+      if (init.method === "POST" || init.method === "PATCH") await held;
+      return server.fetch(url, init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    await store.loadSubtasks("p");
+    const made = await store.createTask({ title: "Book" });
+    await store.updateTask("t1", { title: "Buy oat milk" });
+    await store.updateTask("s1", { title: "Pack bags" });
+    for (const id of [made.id, "t1", "s1"]) store.holdDelete("task", id, new Promise(() => {}));
+    release();
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect([...store.tasks.values()].map((t) => t.title)).toEqual(["Trip"]);
+    expect(store.subtasks.get("p")).toEqual([]);
+  });
+
+  it("keeps a held task hidden when its edit is refused during the hold", async () => {
+    const server = fakeServer();
+    let release;
+    const held = new Promise((r) => { release = r; });
+    const fetch = async (url, init = {}) => {
+      if (init.method !== "PATCH") return server.fetch(url, init);
+      await held;
+      return new Response(JSON.stringify({ error: "Title is too long" }), { status: 422 });
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    await store.updateTask("t1", { title: "Nope" });
+    store.holdDelete("task", "t1", new Promise(() => {}));
+    release();
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(store.tasks.has("t1")).toBe(false);
+  });
+
+  it("sends a held delete when the workspace changes inside the Undo window", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    try {
+      await store.refresh();
+      store.holdDelete("task", "t1", new Promise(() => {}));
+      await store.switchWorkspace("a2");
+      await store.switchWorkspace("a1");
+      await vi.waitFor(() => expect(server.state.requests.filter((r) => r.method === "DELETE" && r.path === "/tasks/t1").map((r) => r.headers["X-Aquamarine-Account"])).toEqual(["a1"]));
+    } finally {
+      store.stop();
+    }
+  });
+
+  it("sends a held delete after a sign-out inside the Undo window, once the same person signs in again", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    try {
+      await store.refresh();
+      store.holdDelete("task", "t1", new Promise(() => {}));
+      await store.signOut();
+      await store.redeemCode("ada@example.com", "123456");
+      await vi.waitFor(() => expect(server.state.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toContain("/tasks/t1"));
+    } finally {
+      store.stop();
+    }
+  });
 });
 
 describe("outbox", () => {
@@ -1062,6 +1144,20 @@ describe("outbox", () => {
     expect(store.pending).toBe(0);
     expect(store.tasks.get("t1").title).toBe("Buy milk");
     expect(store.error).toBe("Title is too long");
+  });
+
+  it("names a refusal the server sent without a message by its status, not as a server fault", async () => {
+    for (const [status, said] of [[413, "This is too large to save."], [400, "The server refused this (400)."]]) {
+      const server = fakeServer();
+      const fetch = (url, init = {}) => init.method === "PATCH"
+        ? Promise.resolve(new Response("<html><body>Refused</body></html>", { status, headers: { "content-type": "text/html" } }))
+        : server.fetch(url, init);
+      const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+      await store.refresh();
+      await store.updateTask("t1", { title: "Nope" });
+      await store.flush();
+      expect(store.error, String(status)).toBe(said);
+    }
   });
 
   it("keeps the text of a refused note edit as a conflict copy before putting the note back", async () => {

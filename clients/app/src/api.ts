@@ -39,6 +39,13 @@ function localHost(host: string) {
 export const UNREACHABLE = "Can't reach the server. Check your connection and try again.";
 export const SERVER_FAULT = "The server had a problem. Try again in a minute.";
 
+// For a failed answer without a message of its own, such as a proxy's page.
+function refusalText(status: number) {
+  if (status >= 500) return SERVER_FAULT;
+  if (status === 413) return "This is too large to save.";
+  return `The server refused this (${status}).`;
+}
+
 export class ApiError extends Error {
   status: number;
   // The parsed error body, e.g. the publications a 409 names.
@@ -134,7 +141,7 @@ export class Api {
       try { data = JSON.parse(await response.text()); } catch { /* an error page from a proxy */ }
       // A 500 says only "internal error"; other answers name the problem.
       const said = response.status !== 500 && data && typeof data.error === "string" ? data.error : null;
-      const error = new ApiError(response.status, said ?? SERVER_FAULT, data);
+      const error = new ApiError(response.status, said ?? refusalText(response.status), data);
       if (error.unauthenticated) this.onUnauthenticated?.(error);
       throw error;
     }

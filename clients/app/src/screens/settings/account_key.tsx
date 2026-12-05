@@ -2,6 +2,7 @@ import { createResource, createSignal, For, Match, Show, Switch } from "solid-js
 import type { Store } from "../../store";
 import { CORE, keysFor, LOST_DEVICE_KEY } from "../../collection_keys";
 import type { KeyDevice, Member } from "../../account_keys";
+import { UNREACHABLE } from "../../api";
 import { Button } from "~/ui/button";
 import { attempt } from "../../notify";
 import { confirm } from "../confirm";
@@ -25,7 +26,7 @@ export function AccountKey(props: { store: Store }) {
   // The device key is made only once the person starts, since reading the
   // keychain can prompt.
   const [loaded, { refetch }] = createResource(async () => {
-    try { await keys().ready(true); return true; } catch (e) { return e instanceof Error ? e.message : "Could not reach the server"; }
+    try { await keys().ready(true); return true; } catch (e) { return e instanceof Error ? e.message : UNREACHABLE; }
   });
   const run = async (action: () => Promise<unknown>) => { if (await attempt(action)) refetch(); };
   // Reading the keychain waits, with no time limit, for the system to unlock it.
@@ -113,7 +114,7 @@ export function AccountKey(props: { store: Store }) {
       </Show>
       <Switch>
         <Match when={loaded.loading || loaded() !== true}>
-          <LoadState error={loaded.loading ? null : String(loaded() || "Could not reach the server")} retry={refetch} />
+          <LoadState error={loaded.loading ? null : String(loaded() || UNREACHABLE)} retry={refetch} />
         </Match>
         <Match when={keys().lostDeviceKey}>
           <p class="muted">{LOST_DEVICE_KEY}</p>

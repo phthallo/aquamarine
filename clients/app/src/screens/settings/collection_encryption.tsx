@@ -2,6 +2,7 @@ import { createResource, createSignal, For, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { ExtensionState } from "../../extensions/host";
 import { keysFor } from "../../collection_keys";
+import { UNREACHABLE } from "../../api";
 import { Button } from "~/ui/button";
 import { attempt } from "../../notify";
 import { confirm } from "../confirm";
@@ -14,7 +15,7 @@ export function CollectionEncryption(props: { store: Store; states: ExtensionSta
   const collections = () => props.states.filter((s) => s.enabled).flatMap((s) => Object.keys(s.manifest.collections).map((c) => ({ state: s, collection: c })));
   // Holds the error message when loading failed.
   const [loaded, { refetch }] = createResource(() => collections().length > 0, async () => {
-    try { await keys().ready(true); return true; } catch (e) { return e instanceof Error ? e.message : "Could not reach the server"; }
+    try { await keys().ready(true); return true; } catch (e) { return e instanceof Error ? e.message : UNREACHABLE; }
   });
 
   async function encrypt(state: ExtensionState, collection: string) {
@@ -49,7 +50,7 @@ export function CollectionEncryption(props: { store: Store; states: ExtensionSta
   const hint = (id: string, collection: string) => {
     if (loaded.loading) return "Loading";
     const state = loaded();
-    if (state !== true) return state || "Could not reach the server";
+    if (state !== true) return state || UNREACHABLE;
     const version = keys().version(id, collection);
     if (version == null) return "Encrypted on the server";
     return keys().holds(id, collection) ? `End-to-end encrypted, key ${version}` : `End-to-end encrypted, key ${version}. This device has no key`;

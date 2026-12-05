@@ -779,6 +779,7 @@ export class Store extends EventTarget {
       this.stop();
       const api = this.api;
       const server = this.server;
+      this.commitHolds();
       if (this.outbox.length) await this.holdWrites();
       this.dropSession();
       this.changed();
@@ -830,6 +831,7 @@ export class Store extends EventTarget {
 
   async switchWorkspace(id: string) {
     this.stop();
+    this.commitHolds();
     if (this.outbox.length) await this.keepWrites();
     this.chooseWorkspace(id);
   }
@@ -1207,35 +1209,38 @@ export class Store extends EventTarget {
   // Deletes held back while Undo is offered: the record is gone here and
   // the server's copy is not shown again, but the delete is only queued
   // once `until` settles, so Undo puts back the same record. The server
-  // has no restore for these. Closing the page queues them (saveNow); a
-  // workspace switch before then drops the delete, and the record comes back.
-  private holds = new Map<string, () => void>();
+  // has no restore for these. Closing the page (saveNow), switching the
+  // workspace and signing out end the window early and queue them.
+  private holds = new Map<string, { commit: () => void; handle: { undo: () => void; settled: Promise<void> } }>();
 
   private heldBack(id: string) {
     for (const key of this.holds.keys()) if (key === id || this.serverId(key) === id) return true;
     return false;
   }
 
+  private commitHolds() {
+    for (const { commit } of [...this.holds.values()]) commit();
+  }
+
   holdDelete(kind: "task" | "project" | "routine", id: string, until: Promise<unknown> = undoWindow()) {
+    const already = this.holds.get(id);
+    if (already) return already.handle;
     const generation = this._generation;
     const restore = this.removeForHold(kind, id);
     let settle!: () => void;
     const settled = new Promise<void>((done) => (settle = done));
+    const current = () => this.holds.get(id)?.commit === commit;
     const commit = () => {
       settle();
-      if (this.holds.get(id) !== commit) return;
+      if (!current()) return;
       this.holds.delete(id);
       if (this.stale(generation)) return;
       const now = this.serverId(id);
       void (kind === "task" ? this.deleteTask(now) : kind === "project" ? this.deleteProject(now) : this.deleteRoutine(now));
     };
-    this.holds.set(id, commit);
-    void until.then(commit, commit);
-    this.snapshot();
-    this.changed();
-    return {
+    const handle = {
       undo: () => {
-        if (this.holds.get(id) !== commit) throw new Error("It was already deleted, so it can't be brought back.");
+        if (!current()) throw new Error("It was already deleted, so it can't be brought back.");
         this.holds.delete(id);
         settle();
         if (this.stale(generation)) return;
@@ -1245,6 +1250,11 @@ export class Store extends EventTarget {
       },
       settled
     };
+    this.holds.set(id, { commit, handle });
+    void until.then(commit, commit);
+    this.snapshot();
+    this.changed();
+    return handle;
   }
 
   // Takes a record out of the maps as its delete would, and answers how to
@@ -1494,6 +1504,8 @@ export class Store extends EventTarget {
             this.tasks.delete(more);
           }
         }
+      } else if ("id" in entry && this.heldBack(entry.id)) {
+        // Its delete is held back, so the server's version stays out.
       } else if (entry.kind === "task.reorder") {
         this.replaceRecords(this.tasks, await api.tasks());
       } else if (entry.kind.startsWith("task.") && "id" in entry) {
@@ -1560,8 +1572,9 @@ export class Store extends EventTarget {
   // The server's answer to the write being sent, unless a later write to
   // the same record is still waiting: its local version stays until that
   // write's own answer, so an older answer never undoes a newer edit.
+  // A record whose delete is held back stays out.
   private accept<T extends { id: string }>(map: Map<string, T>, record: T) {
-    if (this.outbox.slice(1).some((e) => "id" in e && e.id === record.id)) return;
+    if (this.heldBack(record.id) || this.outbox.slice(1).some((e) => "id" in e && e.id === record.id)) return;
     map.set(record.id, record);
   }
 
@@ -1573,7 +1586,7 @@ export class Store extends EventTarget {
   // Puts a subtask in its parent's list when that list is on this device.
   private keepSubtask(task: Task) {
     const list = this.subtasks.get(task.parent_id!);
-    if (!list) return;
+    if (!list || this.heldBack(task.id)) return;
     this.subtasks.set(task.parent_id!, list.some((t) => t.id === task.id) ? list.map((t) => (t.id === task.id ? task : t)) : [...list, task]);
   }
 
@@ -2954,7 +2967,7 @@ export class Store extends EventTarget {
   saveNow(): Promise<void> {
     this.dispatchEvent(new Event("save-drafts"));
     // The page is going, so the Undo window ends and held deletes are queued.
-    for (const commit of [...this.holds.values()]) commit();
+    this.commitHolds();
     if (this._batching) this.snapshot();
     // A load of the kept outbox in progress saves it with the queued writes.
     return (this._outboxLoad ?? Promise.resolve()).then(() => this._saving).then(() => this._outboxWrites);

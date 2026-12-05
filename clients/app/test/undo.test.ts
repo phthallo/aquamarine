@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { redoLast, undoLast, undoNote } from "../src/notify";
+import { deleteNote, redoLast, undoLast, undoNote } from "../src/notify";
 
 const shown = () => document.getElementById("note")!.firstChild!.textContent;
 
@@ -48,5 +48,20 @@ describe("undo list", () => {
     await undoLast();
     expect(undone).toBe("move");
     expect(shown()).toBe("Undone: Moved Plan");
+  });
+
+  it("hides a delete's Undo note once the delete is sent, and its button never undoes an older change", async () => {
+    let undone = "";
+    undoNote("Moved Plan", () => { undone = "move"; });
+    let close!: () => void;
+    deleteNote("Deleted Pack", { undo: () => { undone = "delete"; }, settled: new Promise<void>((done) => (close = done)) });
+    const button = document.querySelector<HTMLButtonElement>("#note button")!;
+    close();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(document.getElementById("note")!.hidden).toBe(true);
+    button.click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(undone).toBe("");
+    expect(shown()).toBe("It was already deleted, so it can't be brought back.");
   });
 });

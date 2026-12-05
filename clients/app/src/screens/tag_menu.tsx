@@ -18,6 +18,20 @@ export function TagMenu(props: { store: Store; name: string; x: number; y: numbe
   // The popover places itself at `point`; it needs an anchor element too, and
   // a press on the anchor does not close it, so that is a detached element.
   const anchor = document.createElement("span");
+  // A phone keyboard changes only the window's height, which keeps it open.
+  onMount(() => {
+    const close = () => props.onClose();
+    const width = window.innerWidth;
+    const resize = () => { if (window.innerWidth !== width) close(); };
+    document.addEventListener("scroll", close, true);
+    window.addEventListener("blur", close);
+    window.addEventListener("resize", resize);
+    onCleanup(() => {
+      document.removeEventListener("scroll", close, true);
+      window.removeEventListener("blur", close);
+      window.removeEventListener("resize", resize);
+    });
+  });
   // The kit popover leaves every press inside a modal dialog to the dialog,
   // so a press elsewhere in the dialog the menu sits in closes it here.
   onMount(() => {
