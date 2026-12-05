@@ -674,6 +674,28 @@ fn link_text(text: &str) -> String {
     .into_owned()
 }
 
+static MARKDOWN_IMAGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!\[[^\]\n]*\]\([^)\n]*\)").unwrap());
+
+/// Words as the app's editor counts them (`wordCount` in markdown.ts):
+/// embeds and images count none, and a word needs a letter or digit.
+fn word_count(read_body: &str) -> usize {
+    let text = LINK.replace_all(read_body, |caps: &regex::Captures| {
+        if &caps[1] == "!" {
+            return " ".to_string();
+        }
+        let alias = caps.get(3).map(|m| params::strip(m.as_str()));
+        match alias.filter(|a| !params::blank(a)) {
+            Some(alias) => alias.to_string(),
+            None => params::strip(&caps[2]).to_string(),
+        }
+    });
+    MARKDOWN_IMAGE
+        .replace_all(&text, " ")
+        .split_whitespace()
+        .filter(|w| w.chars().any(char::is_alphanumeric))
+        .count()
+}
+
 impl Publication {
     /// The files the snapshot embeds outside kept code, by name without
     /// folder, leaving out links that resolved to a note.
@@ -806,10 +828,7 @@ impl Publication {
             // Counted as visitors read it, so a hidden title's length stays
             // hidden.
             let read = link_text(text::without_frontmatter(&row.body));
-            let words = read
-                .split([' ', '\t', '\n', '\x0b', '\x0c', '\r'])
-                .filter(|w| !params::blank(w))
-                .count();
+            let words = word_count(text::without_frontmatter(&row.body));
             let backlinks: i64 = match row.page_id {
                 Some(page) => {
                     sqlx::query_scalar(
@@ -1629,6 +1648,25 @@ mod tests {
         assert_eq!(parameterize("  --Straße  Æon_x--"), "strasse-aeon_x");
         assert_eq!(parameterize("日本"), "");
         assert_eq!(parameterize("Œuvre × 2"), "oeuvre-x-2");
+    }
+
+    /// The same table as "counts words and link targets without the
+    /// frontmatter" in the app's markdown.test.js.
+    #[test]
+    fn counts_words_as_the_app_does() {
+        for (text, words) in [
+            ("See [[Trip to Lisbon#Day 1|the trip]] and ![[Packing list]].", 4),
+            ("![[Pasted image 20261205143629.png]]", 0),
+            ("Trip ![[Pasted image 20261205143629.png]] photo", 2),
+            ("Before ![[photo.png|300]], after.", 2),
+            ("![a sunny beach](https://example.com/beach.png) Lisbon", 1),
+            ("![](pics/a b.png)", 0),
+            ("[[Trip to Lisbon]] [[Trip|the trip]]", 5),
+            ("[a web link](https://example.com)", 3),
+            ("Done — really", 2),
+        ] {
+            assert_eq!(word_count(text), words, "{text}");
+        }
     }
 
     #[test]
