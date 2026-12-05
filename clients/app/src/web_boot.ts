@@ -39,6 +39,17 @@ export function adoptPathRoute() {
   history.replaceState(history.state, "", `${found.base}${location.search}${hash}`);
 }
 
+// iOS draws the page under the notch and home indicator only with
+// viewport-fit=cover, and its safe-area insets then pad the bars. Android
+// browsers report the system bars as insets with cover even when the page
+// stops above them, which left a blank band under the bottom bar, so only
+// WebKit on iOS (the one engine with -webkit-touch-callout) gets it.
+export function fitViewport() {
+  if (!CSS.supports?.("-webkit-touch-callout", "none")) return;
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+  if (meta && !meta.content.includes("viewport-fit")) meta.content += ", viewport-fit=cover";
+}
+
 // Shows the page's flash messages one after another, each for as long as
 // a toast of its kind stays up, and only once.
 export function showFlash() {

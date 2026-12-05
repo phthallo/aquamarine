@@ -5,7 +5,7 @@ import { render } from "solid-js/web";
 import { Store } from "./store";
 import { Vault } from "./vault";
 import { inTauri, localFs } from "./platform";
-import { adoptPathRoute, showFlash } from "./web_boot";
+import { adoptPathRoute, fitViewport, showFlash } from "./web_boot";
 import { App } from "./app";
 import { ExtensionHost } from "./extensions/host";
 import { watchAutoEnable } from "./screens/settings/extensions";
@@ -15,6 +15,7 @@ import { watchErrors } from "./diagnostics";
 import { watchKeyboardInset } from "./ui/keyboard-inset";
 
 watchErrors();
+fitViewport();
 watchKeyboardInset();
 const store = await Store.open(window.localStorage);
 void saveOnClose(store);

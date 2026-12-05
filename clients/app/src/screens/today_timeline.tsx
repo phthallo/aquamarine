@@ -95,7 +95,7 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
       <header class="tl-head">
         <h1>{title()}</h1><span class="sub">{fmtDate(noon(date()))}</span>
         <Stepper class="day-nav" unit="day" onStep={(d) => setOffset(offset() + d)} />
-        <Show when={!isToday()}><Button variant="link" size="sm" class="h-auto p-0" onClick={() => setOffset(0)}>Back to today</Button></Show>
+        <Show when={!isToday()}><Button variant="link" size="sm" class="back-today h-auto p-0" onClick={() => setOffset(0)}>Back to today</Button></Show>
         <Show when={isToday() && store().today}>{(d) => <QuestionChip store={props.store} overdue={d().overdue || []} dismissed={dismissed()} dismiss={(id) => setDismissed(new Set([...dismissed(), id]))} />}</Show>
         <div class="actions tl-head-menu">
           {props.view}
@@ -321,7 +321,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
             <Match when={row.kind === "gap" && row}>{(r) => (
               <li class="tl-row gap"><time>{clock(r().at, tf(), tz())}</time><i />
                 <div class="tl-gap">
-                  <div class="tl-meta">{!r().minutes ? "No time set" : r().last ? `Free for the rest of the day · ${fmtMinutes(r().minutes)}` : `${fmtMinutes(r().minutes)} free`}</div>
+                  <div class="tl-meta">{!r().minutes ? "Outside work hours" : r().last ? `Free for the rest of the day · ${fmtMinutes(r().minutes)}` : `${fmtMinutes(r().minutes)} free`}</div>
                   <For each={r().tasks}>{(t) => (
                     <div class="tl-gap-task">
                       <button type="button" class="tl-pick" onClick={() => props.nav.task(t.id)} {...draggable(() => ({ type: "task", task_id: t.id }), () => t.title)}>
@@ -515,7 +515,7 @@ function OtherDay(props: { store: Store; nav: Nav; date: string; past: boolean }
           <Show when={row.kind === "gap" && row} fallback={<PlainRow store={props.store} nav={props.nav} row={row as Row} />}>{(r) => (
             <li class="tl-row gap"><time>{clock(r().at, store().timeFormat, tz())}</time><i />
               <div class="tl-gap">
-                <div class="tl-meta">{!r().minutes ? "No time set" : r().last ? `Free from ${clock(r().at, store().timeFormat, tz())} · ${fmtMinutes(r().minutes)}` : `${fmtMinutes(r().minutes)} free`}</div>
+                <div class="tl-meta">{!r().minutes ? "Outside work hours" : r().last ? `Free from ${clock(r().at, store().timeFormat, tz())} · ${fmtMinutes(r().minutes)}` : `${fmtMinutes(r().minutes)} free`}</div>
                 <For each={r().tasks}>{(t) => (
                   <button type="button" class="tl-pick" onClick={() => props.nav.task(t.id)} {...draggable(() => ({ type: "task", task_id: t.id }), () => t.title)}>
                     <span>{t.title}</span><small>{fmtMinutes(minutesOf(t, store()))}</small>

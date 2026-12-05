@@ -2,11 +2,13 @@ import { createSignal, For, onCleanup, Show, type Accessor } from "solid-js";
 import { CalendarDays, Ellipsis, FileText, ListChecks, Sun } from "lucide-solid";
 import type { Icon } from "./palette";
 
-// Fixed, whatever order the sidebar is in.
-const LINKS: [string, string, Icon][] = [
-  ["today", "Today", Sun],
-  ["tasks", "Lists", ListChecks],
-  ["calendar", "Calendar", CalendarDays]
+// Fixed, whatever order the sidebar is in. The last item lists the routes
+// that mark the link as current: an open note counts as Notes.
+const LINKS: [string, string, Icon, string[]][] = [
+  ["today", "Today", Sun, ["today"]],
+  ["tasks", "Lists", ListChecks, ["tasks"]],
+  ["calendar", "Calendar", CalendarDays, ["calendar"]],
+  ["pages", "Notes", FileText, ["pages", "page"]]
 ];
 
 // Keeps `prop` on the root element at `el`'s height, 0px while it is not
@@ -40,27 +42,23 @@ function keyboardUp(): Accessor<boolean> {
   return up;
 }
 
-// The phone's main navigation along the bottom edge. Today, Lists and
-// Calendar are links like the sidebar's; Notes opens the drawer at the note
-// tree and More opens the sheet with the rest.
+// The phone's main navigation along the bottom edge: links like the
+// sidebar's, and More, which opens the sheet with the rest.
 export function BottomNav(props: {
   route: string;
   trayOpen: boolean;
   moreOpen: boolean;
   // What the AI is doing, shown on More: short text and its spoken form.
   badge?: { text: string; label: string };
-  onNotes(): void;
   onMore(): void;
 }) {
   const keyboard = keyboardUp();
   const head = () => props.route.split("/")[0];
-  const notes = () => head() === "page" || head() === "pages";
   return (
     <nav class="bottom-nav" aria-label="Main" hidden={props.trayOpen || keyboard()} ref={(el) => onCleanup(trackHeight(el, "--bnav-h"))}>
-      <For each={LINKS}>{([route, label, Glyph]) => (
-        <a href={`#/${route}`} aria-current={head() === route ? "page" : undefined}><Glyph size={20} aria-hidden="true" /><span>{label}</span></a>
+      <For each={LINKS}>{([route, label, Glyph, current]) => (
+        <a href={`#/${route}`} aria-current={current.includes(head()) ? "page" : undefined}><Glyph size={20} aria-hidden="true" /><span>{label}</span></a>
       )}</For>
-      <button type="button" aria-current={notes() ? "page" : undefined} onClick={() => props.onNotes()}><FileText size={20} aria-hidden="true" /><span>Notes</span></button>
       <button type="button" class="more" aria-haspopup="dialog" aria-expanded={props.moreOpen ? "true" : "false"} aria-label={props.badge ? `More, ${props.badge.label}` : "More"} onClick={() => props.onMore()}>
         <Ellipsis size={20} aria-hidden="true" /><span>More</span>
         <Show when={props.badge}>{(b) => <span class="badge" aria-hidden="true">{b().text}</span>}</Show>

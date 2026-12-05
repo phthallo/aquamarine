@@ -56,7 +56,7 @@ Other days: the arrows move one day at a time with no limit. Questions open on c
 | Planned task | Time, title and length. The title opens the task and can be dragged. |
 | Event | Time, title and "event". Opens the event editor; an extension's event opens its record. All-day events are not listed. |
 | Free time | "<length> free", or "Free for the rest of the day · <length>" for the last gap. Free time is the work window ("Workday" start and end on the "Workday" days) from now, between fixed things, and a gap under 15 minutes is left out. Up to three tasks that fit are listed, most urgent first (due soonest, then higher priority, then oldest), each once. A suggestion is not scheduled; clicking it opens the task, its "Do now" button puts it in the Now row, and it can be dragged to the calendar. |
-| "No time set" | Outside work hours or on a day that is not a work day there is no free time, so the unscheduled tasks show in one row with this label. |
+| "Outside work hours" | Outside work hours or on a day that is not a work day there is no free time, so the unscheduled tasks show in one row with this label. |
 | AI proposal | A dashed row for an event or timed task the AI proposes for today, with accept and skip buttons ([proposed actions](../ai/proposed-actions.md)). It takes no free time until accepted. |
 
 **The Now row** is the task the user picked from the free time; otherwise the scheduled task running now; otherwise the earliest scheduled task whose time has passed and is still open; otherwise an unscheduled task that fits the free time starting now. When it is an unscheduled task, it takes the start of that free time.
