@@ -3,6 +3,8 @@
 //! In a workspace whose pages are end-to-end encrypted the device sends the
 //! bytes encrypted and the name, type and file key sealed under the pages
 //! key, so the server sees only the size.
+use std::collections::HashSet;
+
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
@@ -65,6 +67,56 @@ const INLINE_TYPES: &[&str] = &[
     "image/avif",
     "image/bmp",
 ];
+
+/// The names, in lower case, of the images among `names` that `account`
+/// keeps unsealed, which a published note may show.
+pub(crate) async fn public_images(
+    conn: &mut PgConnection,
+    account: Uuid,
+    names: &[String],
+) -> Result<HashSet<String>, sqlx::Error> {
+    let lower: Vec<String> = names.iter().map(|n| n.to_lowercase()).collect();
+    sqlx::query_scalar(
+        "SELECT lower(name) FROM attachments WHERE account_id = $1 AND NOT sealed \
+         AND lower(name) = ANY($2) AND content_type = ANY($3)",
+    )
+    .bind(account)
+    .bind(&lower)
+    .bind(INLINE_TYPES)
+    .fetch_all(conn)
+    .await
+    .map(|found: Vec<String>| found.into_iter().collect())
+}
+
+/// The unsealed image of `account` named `name`, as [`public_images`] finds it.
+pub(crate) async fn public_image(
+    conn: &mut PgConnection,
+    account: Uuid,
+    name: &str,
+) -> Result<Option<PgRow>, sqlx::Error> {
+    sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM attachments WHERE account_id = $1 AND NOT sealed \
+         AND lower(name) = lower($2) AND content_type = ANY($3)"
+    ))
+    .bind(account)
+    .bind(name)
+    .bind(INLINE_TYPES)
+    .fetch_optional(conn)
+    .await
+}
+
+/// `name` as one percent-encoded path segment.
+pub(crate) fn path_segment(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for b in name.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
 
 pub(crate) fn json(row: &PgRow, zone: Tz) -> Result<Value, sqlx::Error> {
     let created_at: NaiveDateTime = row.try_get("created_at")?;

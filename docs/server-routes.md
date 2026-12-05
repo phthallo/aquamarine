@@ -1059,6 +1059,11 @@ tags and pieces of the rendered HTML. A custom domain is reached with a
 - [x] GET / on a verified custom domain
 - [x] GET /:slug on a verified custom domain
 - [x] POST /:slug on a verified custom domain
+- [x] GET /p/:slug/files/:name and GET /:slug/files/:name on a verified
+  custom domain (new in Rust, case `published/attached-images`): an
+  unsealed raster image attachment that the snapshot embeds, while the page
+  is live and, if it has a password, unlocked for this visitor; 404
+  otherwise. Cached for 5 minutes, so unpublishing reaches visitors soon.
 - [x] ANY /*path on a verified custom domain
 
 `routes/published.rs` holds the routes and the `custom_domain` middleware,

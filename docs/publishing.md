@@ -32,8 +32,9 @@ pages and conflict copies cannot be published.
 - `markdown.ts` does not strip Obsidian `%%comments%%`. HTML comments
   pass into the source text.
 - The MCP server has no archive or delete tool for notes.
-- No attachment storage exists for pages. Images are external URLs, or
-  `![[file.png]]` embeds that only resolve in a local workspace folder.
+- Files added to notes are attachments (`/api/v1/attachments`). In a
+  workspace whose notes are end-to-end encrypted they are sealed, and the
+  server cannot show them on a published page.
 
 ## Data model
 
@@ -90,8 +91,12 @@ The server never sends the raw snapshot. At view time it builds a
 - `![[Page]]` embeds of pages become a link card if the target is live,
   otherwise "Embedded page not shared". Transclusion is out of scope for
   v1.
-- `![[file.png]]` becomes "Image not available". External `![](https://…)`
-  images are kept.
+- `![[file.png]]` shows the image when the workspace has an unencrypted
+  PNG, JPEG, GIF, WebP, AVIF or BMP attachment of that name. The visitor
+  loads it from `<page address>/files/<name>`, which answers only while the
+  page is live and, for a page with a password, unlocked. Any other file
+  embed, SVG included, becomes "Image not available" or "File not
+  available". External `![](https://…)` images are kept.
 - `#tags` become plain text. There is no public tag index.
 - Frontmatter is removed unless "Properties" is turned on.
 - `%%…%%` and `<!-- … -->` are stripped at publish time, so they never
@@ -184,7 +189,8 @@ API and MCP get the same answer. It lists:
 
 - wikilinks and page embeds whose target is missing, archived, not
   published, taken down, expired, or expiring before this page does
-- `![[file]]` embeds that will show "Image not available"
+- `![[file]]` embeds that will show "Image not available" or "File not
+  available" (an attached image is not listed)
 - frontmatter that would be shown (only when Properties is on)
 - password-protected targets, as information only: those links stay
   enabled and lead to the password screen
@@ -346,7 +352,8 @@ automatically.
 | Link target published later | lights up on the next view, no republish needed |
 | `[[Secret title\|alias]]` to a private page | only "alias" is sent; the title never leaves the server |
 | Embed of a private page | "Embedded page not shared" |
-| Local image embed | "Image not available"; listed in the check |
+| Attached image embed | shown from the page's `/files/` address while the page is live |
+| Other file embed, or any file in an encrypted workspace | "Image not available" or "File not available"; listed in the check |
 | External image | kept; the viewer's browser loads it from that host |
 | Tag links | plain text |
 | Backlink count | only live published backlinks |

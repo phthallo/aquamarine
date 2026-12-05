@@ -11,9 +11,9 @@ pub const CASES: &[Case] = &[
     case("attachments/size-limit", size_limit),
 ];
 
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\nnot really an image";
+pub(super) const PNG: &[u8] = b"\x89PNG\r\n\x1a\nnot really an image";
 
-fn upload(
+pub(super) fn upload(
     ws: &Workspace,
     id: &str,
     name: &str,
