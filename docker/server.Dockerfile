@@ -40,7 +40,7 @@ RUN CARGO_BUILD_JOBS=2 cargo chef cook --locked --recipe-path recipe.json \
 
 # The client build: one Vite bundle serves the Tauri app and the web app at
 # /:account/app, which reads it from clients/app/dist.
-FROM docker.io/library/node:22-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS client
+FROM docker.io/library/node:25-slim@sha256:81db02c4b671288a03915da9534dbd54f96d0e7c24d80ccc54f5b36b2e684370 AS client
 WORKDIR /client
 RUN npm install -g pnpm@10
 COPY clients/app/package.json clients/app/pnpm-lock.yaml clients/app/pnpm-workspace.yaml ./
