@@ -92,7 +92,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 | 82 | A sign-in code that was never valid is reported as expired | low | fix | fixed |
 | 83 | The "belongs to another workspace" folder check compares paths only | low | fix | fixed |
 | 84 | On macOS the palette shortcut never opens the palette from the page editor | low | fix | fixed |
-| 85 | The failed-token limit counts only `aqm_` tokens | low | fix | still present |
+| 85 | The failed-token limit counts only `aqm_` tokens | low | product call | decided |
 | 86 | The docs pages and the OAuth page name "Settings, Devices", which no longer exists | low | fix | fixed |
 | 87 | "Tasks from the journal" on the Assistant tab is editable by a member, whose save is refused | low | fix | fixed |
 | 88 | Edit mode accepts only letters in a callout type and shows footnotes as text | low | fix | fixed |
@@ -770,6 +770,7 @@ Each is low and not confirmed.
 - **Where the user meets it:** a script guesses ordinary device tokens against the API.
 - **What happens:** the guesses are not limited, while guesses at key tokens are blocked after 20 failures in 10 minutes.
 - **Raised by:** found while checking this table against main; no behaviour doc covers it.
+- **Decision (owner, 2026-12-05):** left as it is. Plain tokens are 256-bit random, so guessing one is not practical, and counting their failures per address would also refuse valid tokens from a shared address for 10 minutes.
 
 ## 86. The docs pages and the OAuth page name "Settings, Devices", which no longer exists
 
