@@ -281,12 +281,12 @@ export class Attachments {
 
   // For the Markdown renderer: the file `name` names, with its blob URL
   // once loaded. Asking starts the load; the store changes when it ends.
-  lookup = (name: string): { name: string; url: string | null } | null => {
+  lookup = (name: string): { name: string; url: string | null; size: number } | null => {
     const a = this.find(name);
     if (!a) return null;
     const url = this.urls.get(a.id);
     if (url == null && namesImage(a.name)) void this.url(a.name);
-    return { name: a.name, url: url ?? null };
+    return { name: a.name, url: url ?? null, size: a.size };
   };
 
   // A blob URL for the file, or null when there is no such file or it

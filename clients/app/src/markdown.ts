@@ -271,10 +271,20 @@ function withMarks(text: string, code: Range[]) {
 
 // A file stored in the workspace: `url` is where its bytes are on this
 // device, null until they are loaded.
-export type AttachmentLookup = (name: string) => { name: string; url: string | null } | null;
+export type AttachmentLookup = (name: string) => { name: string; url: string | null; size?: number } | null;
+
+// "19 KB", as a file manager shows a size.
+export function fileSize(bytes: number) {
+  if (bytes < 1000) return `${bytes} B`;
+  const units = ["KB", "MB", "GB"];
+  let n = bytes / 1000;
+  let i = 0;
+  while (n >= 1000 && i < units.length - 1) { n /= 1000; i++; }
+  return `${n < 10 ? n.toFixed(1).replace(/\.0$/, "") : Math.round(n)} ${units[i]}`;
+}
 
 // An embedded image, or a link that opens the file.
-function attachmentNode(l: WikiMatch, found: { name: string; url: string | null }, image: boolean): Node {
+function attachmentNode(l: WikiMatch, found: { name: string; url: string | null; size?: number }, image: boolean): Node {
   if (image && found.url) {
     const img = document.createElement("img");
     img.src = found.url;
@@ -299,7 +309,14 @@ function attachmentNode(l: WikiMatch, found: { name: string; url: string | null 
   a.href = "#";
   a.className = "attachment-link";
   a.dataset.attachment = found.name;
+  a.title = `Download ${found.name}`;
   a.textContent = wikiText(l);
+  if (found.size != null) {
+    const size = document.createElement("span");
+    size.className = "attachment-size";
+    size.textContent = ` · ${fileSize(found.size)}`;
+    a.append(size);
+  }
   return a;
 }
 

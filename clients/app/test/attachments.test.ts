@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { Api } from "../src/api";
 import { Attachments, type AttachmentKeys, type NoteEdit } from "../src/attachments";
 import { decrypt, encrypt, randomBytes } from "../src/collection_crypto";
-import { render } from "../src/markdown";
+import { fileSize, render } from "../src/markdown";
 import { createSource } from "../src/editor/source";
 import { createState, createView } from "../src/editor/rich";
 import { pastedFiles } from "../src/editor/paste";
@@ -140,7 +140,8 @@ describe("attachments", () => {
     await idle(attachments);
     expect(srv.rows.map((r) => r.name)).toContain("plan 1.pdf");
     const html = render("[[plan 1.pdf]]", { attachment: attachments.lookup });
-    expect(html).toContain('class="attachment-link" data-attachment="plan 1.pdf"');
+    expect(html).toContain('class="attachment-link" data-attachment="plan 1.pdf" title="Download plan 1.pdf">plan 1.pdf<span class="attachment-size"> · 7 B</span></a>');
+    expect([0, 999, 19_456, 2_400_000, 25_000_000].map(fileSize)).toEqual(["0 B", "999 B", "19 KB", "2.4 MB", "25 MB"]);
   });
 
   it("keeps a refused upload with its reason until it is tried again or discarded", async () => {

@@ -11,6 +11,7 @@ import { ApiError } from "../api";
 import { confirm } from "./confirm";
 import { LoadState } from "./load_state";
 import { publishedLinkers, shortList } from "./takedown";
+import { namesFile } from "../markdown";
 
 const SHOW_LABELS: Record<keyof PublicationDisplay, string> = {
   author: "Author", edited: "Edited date", published: "Publish date", outline: "Contents",
@@ -205,7 +206,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
             <For each={check()}>{(item: PublicationCheckItem) => (
               <li data-blocking={item.blocking}>
                 <span class="title">{item.kind === "properties" ? `Properties: ${item.title}` : item.kind === "embed" ? `![[${item.title}]]` : `[[${item.title}]]`}</span>
-                <span class="reason">{REASONS[item.reason] || item.reason}</span>
+                <span class="reason">{item.reason === "missing" && namesFile(item.title) ? "file, not published" : REASONS[item.reason] || item.reason}</span>
               </li>
             )}</For>
           </ul>

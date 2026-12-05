@@ -662,6 +662,10 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .rich .wikilink[data-embed][data-upload="failed"] { outline: 1.5px dashed var(--danger); outline-offset: 2px; }
 .rich .wikilink[data-embed][data-upload="failed"] > .embed-status { color: var(--danger); }
 .prose img.attachment-image { display: block; max-width: 100%; height: auto; margin: 0 0 12px; border-radius: var(--radius); }
+.attachment-link { cursor: pointer; margin-inline-end: 0.25em; white-space: nowrap; }
+.attachment-link::before { content: ""; display: inline-block; width: 1em; height: 1em; margin-inline-end: 0.25em; vertical-align: -0.15em; background: currentColor; -webkit-mask: var(--file-icon) center / contain no-repeat; mask: var(--file-icon) center / contain no-repeat; --file-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z'/%3E%3Cpath d='M14 2v4a2 2 0 0 0 2 2h4'/%3E%3C/svg%3E"); }
+.attachment-link .attachment-size { color: var(--ink-3); }
+.attachment-link + .attachment-link, .attachment-link + br + .attachment-link { margin-inline-start: 0.25em; }
 /* A tall photo fits on screen; `|300` still sets the width. */
 img.attachment-image { max-width: 100%; max-height: 70vh; object-fit: contain; }
 img.attachment-image:not([width]) { width: auto; }
