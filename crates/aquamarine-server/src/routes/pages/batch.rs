@@ -41,7 +41,12 @@ pub(super) fn items(params: &Params) -> Result<Vec<Params>, ApiError> {
     list.iter()
         .map(|item| {
             let item = Params(item.as_object().cloned().unwrap_or_else(Map::new));
-            if !item.present("id") || !item.present("ciphertext") {
+            // A text column refuses NUL, which a JSON string can carry.
+            let nul = item
+                .0
+                .values()
+                .any(|v| v.as_str().is_some_and(|s| s.contains('\0')));
+            if !item.present("id") || !item.present("ciphertext") || nul {
                 return Err(params::bad_request());
             }
             Ok(item)
@@ -122,6 +127,7 @@ mod tests {
             json!({ "pages": [{ "id": id, "title": "Plain", "body": "text" }] }),
             json!({ "pages": [{ "ciphertext": "x", "key_version": 1 }] }),
             json!({ "pages": ["not an object"] }),
+            json!({ "pages": [{ "id": id, "ciphertext": "x\u{0}", "key_version": 1 }] }),
         ];
         for body in refused {
             assert_eq!(refusal(body.clone()), StatusCode::BAD_REQUEST, "{body}");
