@@ -546,7 +546,7 @@ function PageEditor(props: PageViewProps) {
           </div>
         )}
       </Show>
-      <For each={store().attachments.uploads}>
+      <For each={store().attachments.uploads.filter((u) => (u.page == null || pageId() == null ? u.page === pageId() : props.store.serverId(u.page) === props.store.serverId(pageId()!)))}>
         {(upload) => (
           <Show when={(store(), upload.error)} fallback={<div class="upload-notice" role="status">Uploading {upload.name}</div>}>
             {(reason) => (

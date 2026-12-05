@@ -52,6 +52,24 @@ async function open(pages: Record<string, unknown>[], id: string | null, title?:
   return { server, store, screen, el: screen.el };
 }
 
+describe("page uploads", () => {
+  it("shows a refused upload only on the note it was added to", async () => {
+    const pages = [{ id: "p1", title: "Trip", body: "", updated_at: "2026-11-01T10:00:00Z" }, { id: "p2", title: "Kit", body: "", updated_at: "2026-11-01T10:00:00Z" }];
+    const { server, store, el } = await open(pages, "p1");
+    server.state.refuseUploads = "Files can be at most 25 MB";
+    await store.attachments.add(new File(["x"], "map.png", { type: "image/png" }), { insert() {}, replace() {} }, "p2").sent;
+    await wait(20);
+    expect(el.textContent).not.toContain("map.png not uploaded");
+    el.remove();
+
+    const other = pageScreen(store, nav, "p2");
+    document.body.append(other.el);
+    await wait(20);
+    expect(other.el.textContent).toContain("map.png not uploaded");
+    other.el.remove();
+  });
+});
+
 describe("page", () => {
   it("writes tags, category and date into the frontmatter and reads them back from typed frontmatter", async () => {
     const { server, screen, el } = await open([{ id: "p1", title: "Trip", body: "# Trip\n", updated_at: "2026-11-01T10:00:00Z" }], "p1");
