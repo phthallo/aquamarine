@@ -3,7 +3,7 @@
 //! In a workspace whose pages are end-to-end encrypted the device sends the
 //! bytes encrypted and the name, type and file key sealed under the pages
 //! key, so the server sees only the size.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use axum::Router;
 use axum::body::Body;
@@ -68,16 +68,16 @@ const INLINE_TYPES: &[&str] = &[
     "image/bmp",
 ];
 
-/// The names, in lower case, of the images among `names` that `account`
-/// keeps unsealed, which a published note may show.
+/// The images among `names` that `account` keeps unsealed, which a
+/// published note may show, by name in lower case.
 pub(crate) async fn public_images(
     conn: &mut PgConnection,
     account: Uuid,
     names: &[String],
-) -> Result<HashSet<String>, sqlx::Error> {
+) -> Result<HashMap<String, Uuid>, sqlx::Error> {
     let lower: Vec<String> = names.iter().map(|n| n.to_lowercase()).collect();
-    sqlx::query_scalar(
-        "SELECT lower(name) FROM attachments WHERE account_id = $1 AND NOT sealed \
+    sqlx::query_as(
+        "SELECT lower(name), id FROM attachments WHERE account_id = $1 AND NOT sealed \
          AND lower(name) = ANY($2) AND content_type = ANY($3)",
     )
     .bind(account)
@@ -85,21 +85,40 @@ pub(crate) async fn public_images(
     .bind(INLINE_TYPES)
     .fetch_all(conn)
     .await
-    .map(|found: Vec<String>| found.into_iter().collect())
+    .map(|found: Vec<(String, Uuid)>| found.into_iter().collect())
 }
 
-/// The unsealed image of `account` named `name`, as [`public_images`] finds it.
+/// Those of `ids` that are still images a published note may show.
+pub(crate) async fn still_public(
+    conn: &mut PgConnection,
+    account: Uuid,
+    ids: &[Uuid],
+) -> Result<HashSet<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT id FROM attachments WHERE account_id = $1 AND NOT sealed \
+         AND id = ANY($2) AND content_type = ANY($3)",
+    )
+    .bind(account)
+    .bind(ids)
+    .bind(INLINE_TYPES)
+    .fetch_all(conn)
+    .await
+    .map(|found: Vec<Uuid>| found.into_iter().collect())
+}
+
+/// The attachment `id` of `account` while it is an image a published note
+/// may show.
 pub(crate) async fn public_image(
     conn: &mut PgConnection,
     account: Uuid,
-    name: &str,
+    id: Uuid,
 ) -> Result<Option<PgRow>, sqlx::Error> {
     sqlx::query(&format!(
         "SELECT {COLUMNS} FROM attachments WHERE account_id = $1 AND NOT sealed \
-         AND lower(name) = lower($2) AND content_type = ANY($3)"
+         AND id = $2 AND content_type = ANY($3)"
     ))
     .bind(account)
-    .bind(name)
+    .bind(id)
     .bind(INLINE_TYPES)
     .fetch_optional(conn)
     .await

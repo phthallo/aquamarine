@@ -244,8 +244,9 @@ fn publish(
 fn attached_images(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
+    let beach = Uuid::new_v4().to_string();
+    upload(&ws, &beach, "beach day.png", "image/png", PNG)?.status(201)?;
     for (name, kind, bytes) in [
-        ("beach day.png", "image/png", PNG),
         ("other.png", "image/png", PNG),
         ("notes.pdf", "application/pdf", PNG),
         ("logo.svg", "image/svg+xml", &svg[..]),
@@ -286,6 +287,20 @@ fn attached_images(env: &Env) -> Outcome {
     }
     for other in ["other.png", "notes.pdf", "logo.svg"] {
         status(&visitor.get(&format!("/p/{slug}/files/{other}"))?, 404)?;
+    }
+
+    // A file given the name after publishing is not the one published.
+    ws.delete(&format!("/attachments/{beach}"))?.status(204)?;
+    upload(&ws, &Uuid::new_v4().to_string(), "beach day.png", "image/png", &PNG[..8])?.status(201)?;
+    status(&visitor.get(&image)?, 404)?;
+    has(&visitor.get(&format!("/p/{slug}"))?, "Image not available")?;
+    ws.made(
+        "PUT",
+        &format!("/pages/{id}/publication"),
+        json!({ "confirm": true }),
+    )?;
+    if visitor.get(&image)?.bytes != PNG[..8] {
+        return Err("publishing again shows the file the name finds now".into());
     }
 
     let publication = format!("/pages/{id}/publication");
