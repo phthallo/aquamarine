@@ -95,6 +95,11 @@ fn batch_sealed(env: &Env) -> Outcome {
         "/pages/batch",
         json!({ "pages": [{ "id": first, "title": "Plain", "body": "text" }] }),
     )?
+    .status(400)?;
+    ws.post(
+        "/pages/batch",
+        json!({ "pages": [{ "id": first, "ciphertext": "x\u{0}", "key_version": 1 }] }),
+    )?
     .status(400)
 }
 

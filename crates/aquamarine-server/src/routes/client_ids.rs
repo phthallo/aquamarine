@@ -30,8 +30,11 @@ pub(crate) async fn made(
     account: Uuid,
     id: Uuid,
 ) -> Result<bool, ApiError> {
+    // Text, as `pages::daily` binds to the same statement: a connection
+    // caches it with the first caller's parameter type, and a Uuid's bytes
+    // sent as text are refused as invalid UTF-8.
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
-        .bind(id)
+        .bind(id.to_string())
         .execute(&mut *conn)
         .await?;
     let owner: Option<Uuid> =
