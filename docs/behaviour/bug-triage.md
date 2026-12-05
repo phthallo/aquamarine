@@ -62,7 +62,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 | 52 | Template placeholders: replaced in any duplicate, two clocks | low | fix | fixed |
 | 53 | Duplicate daily notes; the folder lookup matches a note | low | fix | fixed |
 | 54 | Import counts, skipped files, partial encrypted import, lost attachments | low | fix | partly fixed |
-| 55 | Custom domains: CNAME for bare domains, rows do not refresh | low | fix | partly fixed |
+| 55 | Custom domains: CNAME for bare domains, rows do not refresh | low | fix | fixed |
 | 56 | Reference labels go stale after a rename | low | product call | changed |
 | 57 | Task reordering by drag has no UI | low | product call | fixed |
 | 58 | The browser-drag bridge may not clear | low | fix if confirmed | not a bug |
@@ -520,7 +520,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 
 ## 54. Import counts, skipped files, partial encrypted import, lost attachments
 
-- **Status:** partly fixed on main 0bae97d3. 9f800d48: `clients/app/src/vault_import.ts` lists files that are not valid UTF-8 or have no title as rejected, and the import preview shows what will change. Still present: the server import counts an unchanged note as updated (`routes/pages/vault.rs` increments `counts.updated` even when the body is equal), and files other than `.md` are ignored. Partial encrypted import was not re-read.
+- **Status:** partly fixed. 9f800d48: `clients/app/src/vault_import.ts` lists files that are not valid UTF-8 or have no title as rejected, and the import preview shows what will change. 2e97fc84 and 8558bf1f: unchanged notes are not counted as updated, and unreadable files count as skipped. 28f9c45a: an encrypted import is sent with `POST /pages/batch` (`crates/aquamarine-server/src/routes/pages/batch.rs`), which writes each batch of up to 200 sealed pages in one transaction; a refusal after earlier batches shows "N of M notes imported" with Retry. Still present: files other than `.md` are not exported or imported. Notes have no file storage to keep them in (the only stored files are an extension's own, `/extensions/:id/files`, 1 MB, images only), so keeping attachments needs a new table, upload route and rendering in the editor and on published pages.
 - **What happens:** an unchanged note counts as "updated"; files that are not valid UTF-8 are skipped with no count or message; a refusal part way through an encrypted import leaves a partial import (the server path is all or nothing); export writes only `.md` files and import ignores everything else.
 - **Cause:** `app/models/vault_import.rb:44-48`; `clients/app/src/vault_import.ts` (about line 36); `clients/app/src/store.ts` `importNotes` (about 1289-1336).
 - **Drafting status:** not confirmed.
@@ -528,7 +528,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 
 ## 55. Custom domains: CNAME for bare domains, rows do not refresh
 
-- **Status:** still present on main 0bae97d3. `crates/aquamarine-server/src/routes/publishing_domains.rs` always lists a CNAME record, and `clients/app/src/screens/settings/domains.tsx` has no polling.
+- **Status:** fixed. 229acca6: `clients/app/src/screens/settings/domains.tsx` reads the list every minute while a domain waits. 7f12b59c: `crates/aquamarine-server/src/routes/publishing_domains.rs` gives a bare domain `A`/`AAAA` records from `AQUAMARINE_PUBLIC_IPV4`/`AQUAMARINE_PUBLIC_IPV6`, or with neither set an `ALIAS` row and a hint to use the provider's ALIAS, ANAME or flattened CNAME. Verification reads only the TXT record, so an `A` record verifies. Bare domains are detected without a public suffix list: two labels, or three under a two-letter ending with `ac`, `co`, `com`, `edu`, `gov`, `net` or `org` in the middle.
 - **What happens:** the DNS table always shows a CNAME row, which does not work for a bare domain (the guide says to use an A record). A domain verified in the background shows "Waiting for DNS" until "Check now" or reopening Settings.
 - **Cause:** `app/controllers/api/v1/serializer.rb:21`; `clients/app/src/screens/settings/domains.tsx`.
 - **Drafting status:** not confirmed.
