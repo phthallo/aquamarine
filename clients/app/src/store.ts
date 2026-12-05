@@ -1055,6 +1055,9 @@ export class Store extends EventTarget {
         this.write("cursor", feed.cursor);
         more = feed.more === true;
       }
+      // The list is not kept between runs, and a restart resumes from the
+      // feed, which no longer holds the files added before.
+      if (resume || !this.attachments.loaded) void this.attachments.load().catch(() => {});
       const day = dayOf(new Date(), this.pref("timezone") || undefined);
       const newDay = this._syncedDay != null && this._syncedDay !== day;
       const [me, today] = await Promise.all([

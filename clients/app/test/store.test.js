@@ -477,10 +477,13 @@ describe("sync", () => {
       return again;
     };
 
+    // A file added before the feed's cursor, which the feed no longer brings.
+    server.state.attachments.push({ id: "f1", name: "map.png", content_type: "image/png", size: 1, sha256: "x", sealed: false, created_at: "", bytes: new Uint8Array([1]) });
     const recent = await relaunch();
     expect(paths()).not.toContain("/tasks");
     expect(paths()).toEqual(expect.arrayContaining(["/me", "/today"]));
     expect(recent.inbox.map((t) => t.id)).toContain("t9");
+    await vi.waitFor(() => expect(recent.attachments.find("map.png")?.id).toBe("f1"));
 
     store.storage.setItem("refreshed_at", String(Date.now() - 2 * 24 * 60 * 60 * 1000));
     await relaunch();
