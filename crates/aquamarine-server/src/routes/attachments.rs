@@ -16,7 +16,7 @@ use chrono_tz::Tz;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::postgres::PgRow;
-use sqlx::{PgConnection, Row};
+use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::extension_records::uuid_text;
@@ -551,16 +551,90 @@ async fn destroy(
     let mut changes = Changes::new(account);
     changes.deleted("Attachment", id);
     let events = changes.save(&mut tx).await?;
-    if !shared {
-        state
-            .files
-            .delete(account, &sha256)
-            .await
-            .map_err(store_error)?;
-    }
     tx.commit().await?;
     events.send(&state.pool);
+    // After the commit: bytes left without a row are better than a row
+    // without bytes. One left behind here goes in the next sweep.
+    if !shared && let Err(e) = delete_unused(&state.pool, &state.files, account, &sha256).await {
+        tracing::warn!(error = %e, "attachment bytes left for the sweep");
+    }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Deletes the stored bytes unless an attachment names them, under the
+/// lock an upload of the same bytes takes.
+async fn delete_unused(
+    pool: &PgPool,
+    files: &Files,
+    account: Uuid,
+    sha256: &str,
+) -> Result<(), String> {
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    lock(&mut tx, account, sha256)
+        .await
+        .map_err(|e| e.to_string())?;
+    let named: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM attachments WHERE account_id = $1 AND sha256 = $2)",
+    )
+    .bind(account)
+    .bind(sha256)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
+    if !named {
+        files
+            .delete(account, sha256)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    tx.commit().await.map_err(|e| e.to_string())
+}
+
+/// How old an upload's temporary object must be before the sweep takes
+/// it: far longer than any upload runs.
+const STALE_UPLOAD_HOURS: i64 = 24;
+
+/// Deletes stored bytes no attachment names (a delete whose clean-up
+/// failed, a workspace that is gone) and uploads that never finished.
+pub(crate) async fn sweep(pool: &PgPool, files: &Files) -> Result<(), String> {
+    let stale = chrono::Utc::now() - chrono::TimeDelta::hours(STALE_UPLOAD_HOURS);
+    for (key, written) in files.list(None).await.map_err(|e| e.to_string())? {
+        let mut parts = key.splitn(2, '/');
+        let (Some(account), Some(rest)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        let Ok(account) = Uuid::parse_str(account) else {
+            continue;
+        };
+        let result = if rest.starts_with("uploads/") {
+            if written >= stale {
+                continue;
+            }
+            files.remove(&key).await.map_err(|e| e.to_string())
+        } else {
+            delete_unused(pool, files, account, rest).await
+        };
+        if let Err(e) = result {
+            tracing::warn!(error = %e, key, "file sweep");
+        }
+    }
+    Ok(())
+}
+
+/// Deletes every stored object of a workspace that was just deleted.
+pub(crate) async fn delete_workspace_files(files: &Files, account: Uuid) {
+    let keys = match files.list(Some(account)).await {
+        Ok(keys) => keys,
+        Err(e) => {
+            tracing::warn!(error = %e, "workspace files left for the sweep");
+            return;
+        }
+    };
+    for (key, _) in keys {
+        if let Err(e) = files.remove(&key).await {
+            tracing::warn!(error = %e, key, "workspace file left for the sweep");
+        }
+    }
 }
 
 /// A file name `![[name]]` can find: characters links and file systems

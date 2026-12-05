@@ -55,7 +55,24 @@ pub struct AppState {
     pub files: Arc<files::Files>,
 }
 
-pub fn app(pool: PgPool, at_rest: at_rest::Key, files: files::Files) -> Router {
+/// In production, deletes unused attachment bytes at start and then daily
+/// (`routes::attachments::sweep`). Elsewhere the files folder may be shared
+/// with another database, whose files would look unused.
+pub fn sweep_files(pool: PgPool, files: Arc<files::Files>) {
+    if !site::production() {
+        return;
+    }
+    tokio::spawn(async move {
+        loop {
+            if let Err(error) = routes::attachments::sweep(&pool, &files).await {
+                tracing::warn!(%error, "file sweep");
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(24 * 60 * 60)).await;
+        }
+    });
+}
+
+pub fn app(pool: PgPool, at_rest: at_rest::Key, files: Arc<files::Files>) -> Router {
     let api = Router::new()
         .route("/me", get(routes::me).patch(routes::update_me))
         .merge(routes::projects::router())
@@ -97,7 +114,7 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key, files: files::Files) -> Router {
         rate_limits: Arc::default(),
         suggestions: Arc::default(),
         at_rest,
-        files: Arc::new(files),
+        files,
     };
     let site = Router::new()
         .route("/up", get(routes::health))
@@ -177,7 +194,7 @@ pub struct Config {
     pub bind: SocketAddr,
     pub pool_size: u32,
     pub at_rest: at_rest::Key,
-    pub files: files::Files,
+    pub files: Arc<files::Files>,
 }
 
 impl Config {
@@ -205,7 +222,7 @@ impl Config {
             bind,
             pool_size,
             at_rest: at_rest::Key::from_env()?,
-            files: files::Files::from_env()?,
+            files: Arc::new(files::Files::from_env()?),
         })
     }
 }

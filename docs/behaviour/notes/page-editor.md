@@ -110,7 +110,7 @@ After any of these the user is left on the same note in the same mode, or on the
 
 ## Interactions with other systems
 
-**Permissions.** Any member can edit any page. A token scope applies to API clients only. Attachments follow the rules for writing notes: `read:notes` lists and downloads files, `write:notes` uploads and deletes them. The size limit is 25 MB per file by default (server setting `AQUAMARINE_ATTACHMENT_MAX_MB`).
+**Permissions.** Any member can edit any page. A token scope applies to API clients only. Attachments follow the rules for writing notes: `read:notes` lists and downloads files, `write:notes` uploads and deletes them. The size limit is 25 MB per file by default (server setting `AQUAMARINE_ATTACHMENT_MAX_MB`). A deleted attachment's bytes are removed once the delete is saved, unless another attachment has the same bytes. In production the server also removes, at start and then daily, stored bytes no attachment uses and uploads that broke off more than a day ago. Deleting a workspace deletes its files.
 
 **Encryption.** Title and body are sealed together, so a title change sends the body too. Attached files are encrypted on the device before upload ([import and export](import-and-export.md)). See [locked records](../encryption/locked-records.md) and the [privacy model](../../privacy-model.md).
 

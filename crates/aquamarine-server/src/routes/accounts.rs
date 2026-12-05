@@ -359,6 +359,7 @@ async fn destroy(
     guard(&mut tx, account, confirmed).await?;
     delete_account(&mut tx, account).await?;
     tx.commit().await?;
+    super::attachments::delete_workspace_files(&state.files, account).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

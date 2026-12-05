@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use axum::body::Bytes;
+use chrono::{DateTime, Utc};
 use futures_util::{Stream, StreamExt};
 use object_store::aws::AmazonS3Builder;
 use object_store::buffered::BufWriter;
@@ -184,6 +185,30 @@ impl Files {
             other => other,
         }
     }
+
+    /// Every object, or every object of `account`, as its key and when it
+    /// was written.
+    pub async fn list(
+        &self,
+        account: Option<Uuid>,
+    ) -> object_store::Result<Vec<(String, DateTime<Utc>)>> {
+        let prefix = account.map(|a| Path::from(a.to_string()));
+        let mut out = Vec::new();
+        let mut objects = self.store.list(prefix.as_ref());
+        while let Some(meta) = objects.next().await {
+            let meta = meta?;
+            out.push((meta.location.to_string(), meta.last_modified));
+        }
+        Ok(out)
+    }
+
+    /// Deletes the object at `key`, as [`Files::list`] gives it.
+    pub async fn remove(&self, key: &str) -> object_store::Result<()> {
+        match self.store.delete(&Path::from(key)).await {
+            Err(object_store::Error::NotFound { .. }) => Ok(()),
+            other => other,
+        }
+    }
 }
 
 /// Path-style requests, which MinIO needs; plain http only when the
@@ -260,6 +285,16 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+        // The sweep and a workspace's deletion find objects by listing.
+        let keys: Vec<String> = files
+            .list(Some(account))
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect();
+        assert_eq!(keys, [format!("{account}/{}", upload.sha256)]);
+        assert!(files.list(Some(Uuid::new_v4())).await.unwrap().is_empty());
 
         files.delete(account, &upload.sha256).await.unwrap();
         assert!(files.read(account, &upload.sha256).await.unwrap().is_none());
