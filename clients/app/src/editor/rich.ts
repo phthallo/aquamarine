@@ -287,21 +287,44 @@ export interface RichOptions {
   onFiles?: (files: File[], at: number | null) => void;
   // Where an embedded image's bytes are, or null when there is no such file.
   imageUrl?: (name: string) => Promise<string | null>;
+  // Calls `fn` when the files change, so an embed that found none asks
+  // again; returns the unwatch.
+  watchFiles?: (fn: () => void) => () => void;
 }
 
-// `![[photo.png]]`: the link as text, and below it the image once it loads.
+// `![[photo.png]]`: the link as text, and in its place the image once it
+// loads.
 class EmbedView implements NodeView {
   dom: HTMLSpanElement;
-  constructor(node: Node, imageUrl: (name: string) => Promise<string | null>) {
+  private imageUrl: (name: string) => Promise<string | null>;
+  private unwatch: () => void;
+  private asking = false;
+  // The files changed while it asked; ask again once it has the answer.
+  private again = false;
+  private gone = false;
+  constructor(node: Node, imageUrl: (name: string) => Promise<string | null>, watch?: (fn: () => void) => () => void) {
     const raw = String(node.attrs.raw);
-    const name = wikiTarget(raw);
+    this.imageUrl = imageUrl;
     this.dom = document.createElement("span");
     this.dom.className = "wikilink";
-    this.dom.dataset.wiki = name;
+    this.dom.dataset.wiki = wikiTarget(raw);
     this.dom.dataset.embed = "";
     this.dom.textContent = wikiLabel(raw);
-    void imageUrl(name).then((url) => {
-      if (!url || !this.dom.isConnected) return;
+    this.show();
+    this.unwatch = watch?.(() => this.show()) ?? (() => {});
+  }
+  private show() {
+    if (this.gone || this.dom.querySelector("img")) return;
+    if (this.asking) { this.again = true; return; }
+    this.asking = true;
+    const name = this.dom.dataset.wiki!;
+    void this.imageUrl(name).then((url) => {
+      this.asking = false;
+      if (!url) {
+        if (this.again) { this.again = false; this.show(); }
+        return;
+      }
+      if (this.gone || this.dom.querySelector("img")) return;
       const img = document.createElement("img");
       img.src = url;
       img.alt = name;
@@ -310,6 +333,10 @@ class EmbedView implements NodeView {
     });
   }
   ignoreMutation() { return true; }
+  destroy() {
+    this.gone = true;
+    this.unwatch();
+  }
 }
 
 function droppedFiles(data: DataTransfer | null): File[] {
@@ -540,7 +567,7 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
       ...(options.imageUrl ? {
         wikilink: (node: Node) => {
           const raw = String(node.attrs.raw);
-          return raw.startsWith("!") && namesImage(wikiTarget(raw)) ? new EmbedView(node, options.imageUrl!) : (undefined as unknown as NodeView);
+          return raw.startsWith("!") && namesImage(wikiTarget(raw)) ? new EmbedView(node, options.imageUrl!, options.watchFiles) : (undefined as unknown as NodeView);
         }
       } : {})
     },

@@ -686,6 +686,7 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
     add: (file, edit) => { props.store.attachments.add(file, edit, props.noteId); },
     editing: (edit) => (props.noteId ? props.store.attachments.editing(props.noteId, edit) : () => {}),
     imageUrl: (name) => props.store.attachments.url(name),
+    watch: (fn) => props.store.attachments.watch(fn),
     lookup: props.store.attachments.lookup
   };
   const initial = properties(props.body);

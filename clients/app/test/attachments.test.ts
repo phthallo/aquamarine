@@ -225,6 +225,27 @@ describe("rich editor", () => {
   });
 });
 
+describe("rich editor, opened before the file list", () => {
+  it("shows an embedded image once the workspace's files have loaded", async () => {
+    const { srv, attachments } = setUp();
+    await attachments.add(png(), note().edit).sent;
+    const api = new Api({ server: "https://notes.test", token: "t", account: ACCOUNT, fetch: srv.fetch as typeof fetch });
+    const later = new Attachments({ api: () => api, keys: () => plainKeys, account: () => ACCOUNT, changed: () => {}, noteId: (id) => id, editNote: () => {} });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const view = createView(host, createState(fromMarkdown("![[photo.png]]").doc, { placeholder: "" }), {
+      placeholder: "", renderRaw: () => "", onChange: () => {}, onSelection: () => {}, onLinkKey: () => {}, onOpen: () => {},
+      imageUrl: (name) => later.url(name), watchFiles: (fn) => later.watch(fn)
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(view.dom.querySelector("img.attachment-image")).toBeNull();
+
+    await later.load();
+    await vi.waitFor(() => expect(view.dom.querySelector("img.attachment-image")?.getAttribute("src")).toMatch(/^blob:test\//));
+    view.destroy();
+  });
+});
+
 describe("source editor", () => {
   it("hands pasted files to the note and keeps them out of the text", () => {
     const host = document.createElement("div");

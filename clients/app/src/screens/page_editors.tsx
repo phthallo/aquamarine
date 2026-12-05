@@ -56,6 +56,8 @@ export interface AttachmentSource {
   // function is called.
   editing(edit: NoteEdit): () => void;
   imageUrl(name: string): Promise<string | null>;
+  // Calls `fn` when the files change; returns the unwatch.
+  watch(fn: () => void): () => void;
   lookup: AttachmentLookup;
 }
 
@@ -287,6 +289,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       renderRaw: (source) => render(source, { exists: props.exists, attachment: props.attachments?.lookup }),
       onFiles: props.attachments ? addFiles : undefined,
       imageUrl: props.attachments ? (name) => props.attachments!.imageUrl(name) : undefined,
+      watchFiles: props.attachments ? (fn) => props.attachments!.watch(fn) : undefined,
       onChange(doc) {
         rest = toMarkdown(doc, parsed);
         props.onBody(front + rest);

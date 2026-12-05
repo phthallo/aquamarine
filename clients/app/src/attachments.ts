@@ -151,6 +151,20 @@ export class Attachments {
 
   constructor(host: AttachmentHost) { this.host = host; }
 
+  private watchers = new Set<() => void>();
+
+  // Calls `fn` whenever the files or uploads change, until the returned
+  // function is called.
+  watch(fn: () => void) {
+    this.watchers.add(fn);
+    return () => { this.watchers.delete(fn); };
+  }
+
+  private changed() {
+    this.host.changed();
+    for (const fn of [...this.watchers]) fn();
+  }
+
   // Marks `edit` as the editor open on note `page` until the returned
   // function is called.
   editing(page: string, edit: NoteEdit) {
@@ -224,7 +238,7 @@ export class Attachments {
     const kept = new Set(list.map((a) => a.id));
     for (const id of [...this.byId.keys()]) if (!kept.has(id)) this.drop(id);
     for (const a of list) this.put(a);
-    this.host.changed();
+    this.changed();
   }
 
   // A change from the feed.
@@ -235,7 +249,7 @@ export class Attachments {
       const [a] = await this.opened([change.record as unknown as StoredAttachment]);
       if (a) this.put(a);
     }
-    this.host.changed();
+    this.changed();
   }
 
   clear() {
@@ -282,7 +296,7 @@ export class Attachments {
         if (this.byId.get(a.id) !== a) return null;
         const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: a.content_type }));
         this.urls.set(a.id, url);
-        this.host.changed();
+        this.changed();
         return url;
       }).catch(() => null).finally(() => this.loading.delete(a.id));
       this.loading.set(a.id, pending);
@@ -331,11 +345,11 @@ export class Attachments {
     const upload = this.uploads.find((u) => u.id === id);
     this.uploads = this.uploads.filter((u) => u.id !== id);
     if (upload) this.relink(upload, embedMarkdown(upload.name), "");
-    this.host.changed();
+    this.changed();
   }
 
   private async send(upload: Upload) {
-    this.host.changed();
+    this.changed();
     const account = this.host.account();
     try {
       const made = await this.store(upload);
@@ -349,7 +363,7 @@ export class Attachments {
       upload.error = e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e);
       this.uploads = [...this.uploads];
     }
-    this.host.changed();
+    this.changed();
   }
 
   private async store(upload: Upload): Promise<Attachment> {
@@ -401,7 +415,7 @@ export class Attachments {
         failed.push({ name, reason: e instanceof Error ? e.message : String(e) });
       }
     }
-    this.host.changed();
+    this.changed();
     return { placed, added, failed };
   }
 }
