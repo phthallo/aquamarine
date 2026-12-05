@@ -226,6 +226,8 @@ export class Vault extends EventTarget {
   // A task list that read as cut off, kept past the runs its rewrite wakes.
   notice: string | null = null;
   mirroredAt: Date | null = null;
+  // A failed run shows a note; the runs after it stay quiet until one works.
+  private failing = false;
   private queued = false;
   private unwatch: (() => void) | null = null;
   private watchError: string | null = null;
@@ -372,8 +374,13 @@ export class Vault extends EventTarget {
       // pull before it would add the list's new lines again.
       await this.mirror(generation, pulled);
       this.mirroredAt = new Date();
+      this.failing = false;
     } catch (e) {
       this.error = (e as Error)?.message || String(e);
+      if (!this.failing) {
+        this.failing = true;
+        note(`Couldn't write to the workspace folder: ${this.error}`, "error", { label: "Try again", run: () => { void this.run(); } });
+      }
     } finally {
       this.busy = false;
       this.changed();

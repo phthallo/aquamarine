@@ -87,6 +87,32 @@ describe("calendar screen", () => {
   });
 });
 
+describe("calendar reload error", () => {
+  it("shows a failed reload above the grid with Try again, and clears it once a retry loads", async () => {
+    const server = fakeServer();
+    let refuse = false;
+    const fetch = ((url: string, init?: RequestInit) => refuse && new URL(url).pathname.endsWith("/calendar")
+      ? Promise.resolve(new Response(JSON.stringify({ error: "Not allowed" }), { status: 403, headers: { "Content-Type": "application/json" } }))
+      : server.fetch(url, init)) as typeof server.fetch;
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    screen = calendarScreen(store, {} as Nav);
+    document.body.append(screen.el);
+    await vi.waitFor(() => expect(screen!.el.querySelector(".week-wrap")).not.toBeNull());
+
+    refuse = true;
+    screen.el.querySelector<HTMLButtonElement>('.stepper [aria-label^="Next "]')!.click();
+    const alert = () => screen!.el.querySelector<HTMLElement>("[role=alert]");
+    await vi.waitFor(() => expect(alert()?.textContent).toContain("Not allowed"));
+    expect(alert()!.compareDocumentPosition(screen.el.querySelector(".week-wrap")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    refuse = false;
+    [...alert()!.querySelectorAll("button")].find((b) => b.textContent === "Try again")!.click();
+    await vi.waitFor(() => expect(alert()).toBeNull());
+    store.stop();
+  });
+});
+
 describe("event sheet delete", () => {
   it("deletes an event without asking and makes it again on Undo", async () => {
     const event = { id: "e1", title: "Standup", starts_at: at(3, 10), ends_at: at(3, 11), all_day: false, source: "aquamarine", location: "Room 2", tags: ["work"] };

@@ -156,10 +156,17 @@ export function PageTree(props: TreeProps) {
   async function remove(p: Page) {
     const options = await confirmArchive(props.store, p);
     if (!options) return;
+    // Archiving a folder or section moves its children up a level; undo moves back the ones still there.
+    const children = isNote(p) ? [] : [...props.store.pages.values()].filter((c) => c.parent_id === p.id && !c.archived_at).map((c) => c.id);
+    const up = p.parent_id ?? null;
+    const restore = async () => {
+      await props.store.restorePage(p.id);
+      for (const id of children) if ((props.store.pages.get(id)?.parent_id ?? null) === up) props.store.movePage(id, p.id);
+    };
     attempt(async () => {
       await props.store.archivePage(p.id, options);
-      if (isNote(p)) undoNote(`Archived ${p.title || "Untitled"}`, () => props.store.restorePage(p.id), () => props.store.archivePage(p.id, options));
-      else note(`Deleted ${p.title}. Its contents moved up a level.`);
+      const text = isNote(p) ? `Archived ${p.title || "Untitled"}` : `Deleted ${p.title || "Untitled"}. Its contents moved up a level.`;
+      undoNote(text, restore, () => props.store.archivePage(p.id, options));
     });
   }
 

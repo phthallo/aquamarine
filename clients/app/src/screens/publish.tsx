@@ -6,7 +6,7 @@ import { PUBLICATION_DISPLAY, type Page, type Publication, type PublicationCheck
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
-import { attempt, note } from "../notify";
+import { attempt, note, undoNote, undoWindow } from "../notify";
 import { fmtFullDate, fmtRelative } from "../format";
 import { ApiError } from "../api";
 import { confirm } from "./confirm";
@@ -52,6 +52,20 @@ export async function confirmUnpublish(store: Store, page: Page): Promise<{ conf
     body: `Links to it from ${names} turn grey. Publishing again puts it back at the same address.`, action: "Unpublish", danger: true
   });
   return ok ? { confirmTakedown: true } : null;
+}
+
+// Undo publishes again with the publication's kept settings, at the same
+// address unless another page took it meanwhile. It was published with
+// these links before, so it does not ask about them again. A republish
+// snapshots the page as it is now, so there is no Undo when the published
+// copy was behind the note: that would publish the newer text. `shown`
+// gets what Undo and Redo answer, for an open panel.
+export async function unpublishWithUndo(store: Store, pageId: string, confirmTakedown: boolean, shown?: (p: Publication) => void) {
+  const stale = !!store.pages.get(pageId)?.publication?.stale;
+  const publication = await store.unpublish(pageId, confirmTakedown);
+  if (stale) note("Unpublished");
+  else undoNote("Unpublished", async () => shown?.(await store.publish(pageId, {}, true)), async () => shown?.(await store.unpublish(pageId, confirmTakedown)), undoWindow());
+  return publication;
 }
 
 export function copyPublicLink(store: Store, page: Page) {
@@ -165,7 +179,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
     const options = await confirmUnpublish(props.store, props.page);
     if (!options) return;
     setBusy(true);
-    if (await attempt(async () => mutate(await props.store.unpublish(pageId, options.confirmTakedown)))) recheck();
+    if (await attempt(async () => mutate(await unpublishWithUndo(props.store, pageId, options.confirmTakedown, (p) => { mutate(p); recheck(); })))) recheck();
     setBusy(false);
   }
 

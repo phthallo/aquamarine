@@ -4,6 +4,7 @@ import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { Answer, SearchResults } from "../types";
 import { ApiError } from "../api";
+import { errorText } from "../notify";
 import { FileText, Plus, Repeat } from "lucide-solid";
 import { Button, buttonVariants } from "~/ui/button";
 import { Chip } from "~/ui/chip";
@@ -63,7 +64,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
         if (mine !== generation) return;
         // The records on this device answer while the server is unreachable.
         if (e instanceof ApiError && e.unreachable) { setResults(props.store.localSearch(q, f)); setError(""); }
-        else { setResults(null); setError((e as Error).message); entered = false; }
+        else { setResults(null); setError(errorText(e)); entered = false; }
       } finally {
         if (mine === generation) {
           setSearching(false);
@@ -84,7 +85,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
     } catch (e) {
       setAnswer(null);
       if (e instanceof ApiError && e.status === 403) setNotSetUp(true);
-      else setError((e as Error).message);
+      else setError(errorText(e));
     } finally {
       setAsking(false);
     }

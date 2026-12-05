@@ -11,7 +11,7 @@ import { IconButton } from "~/ui/icon-button";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { Field, NEW_PAGE, PageLinkField, linkedPage } from "./shared_fields";
 import { ColorSwatches } from "~/ui/color-swatches";
-import { attempt } from "../notify";
+import { attempt, deleteNote } from "../notify";
 import { draggable } from "../dnd";
 import { fmtClock, fmtDoneAround, fmtSecondsShort, fmtTime } from "../format";
 import { confirm, unsavedGuard } from "./confirm";
@@ -172,9 +172,9 @@ function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => 
     if (await attempt(() => props.store.archiveRoutine(r!.id))) props.onClose();
   }
 
-  async function remove() {
-    if (!(await confirm(`Delete ${r!.name}?`, { body: "Its run history is deleted too.", action: "Delete", danger: true }))) return;
-    if (await attempt(() => props.store.deleteRoutine(r!.id))) props.onClose();
+  function remove() {
+    props.onClose();
+    deleteNote(`Deleted ${r!.name}. Its run history goes with it.`, props.store.holdDelete("routine", r!.id));
   }
 
   return (
