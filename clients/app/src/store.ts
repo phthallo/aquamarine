@@ -9,7 +9,7 @@ import { forgetLinkIndex } from "./link_index";
 import { EVENT_FIELDS, PAGE_FIELDS, Sealing } from "./sealing";
 import { derivedFields, linkTargets } from "./markdown";
 import { referencesIn } from "./references";
-import { readVault, type ImportPlanItem } from "./vault_import";
+import { batches, ImportStopped, readVault, type ImportPlanItem } from "./vault_import";
 import { inTauri } from "./platform";
 import { anyFilter, passes, type SearchFilters } from "./search_filters";
 import type { PublishedText } from "./api";
@@ -1988,39 +1988,67 @@ export class Store extends EventTarget {
       if (result.created || result.updated) await this.refresh();
       return result;
     }
+    // Sends what the outbox holds, so no parent is a page the server lacks,
+    // and reads the pages again: a batch whose answer was lost may have been
+    // written, and matching against it keeps a retry from making it twice.
+    const generation = this._generation;
+    await this.refresh();
     const { notes, skipped } = await this.readImport(files, true);
     const { folders, existing, key } = this.importIndex();
-    const result: ImportResult = { created: 0, updated: 0, skipped };
-    this._batching = true;
-    try {
-      for (const note of notes) {
-        let parent: string | null = null;
-        for (const name of note.folders) {
-          const k = key(parent, name);
-          let folder = folders.get(k);
-          if (!folder) folders.set(k, (folder = this.createPage(name, "", parent, "folder")));
-          parent = folder.id;
-        }
-        const k = key(parent, note.title);
-        const page = existing.get(k);
-        if (page) {
-          if (page.body !== note.body) {
-            await this.updatePage(page.id, { body: note.body });
-            result.updated++;
-          }
-        } else {
-          const created = this.createPage(note.title, note.body, parent);
-          existing.set(k, created);
-          if (!folders.has(k)) folders.set(k, created);
-          result.created++;
-        }
+    const api = this.api;
+    const sealing = api.sealing!;
+    // Sealed here, parents before what they hold, and written in batches
+    // the server takes whole. `counts`: what the write adds to the result.
+    const writes: { item: Record<string, unknown>; counts?: "created" | "updated" }[] = [];
+    const make = async (title: string, body: string, parent: string | null, kind: PageKind) => {
+      const page: Page = { id: crypto.randomUUID(), kind, title, body, parent_id: parent, tags: [], links: [], updated_at: "" };
+      const attrs = { title, body, kind, ...(parent ? { parent_id: parent } : {}) };
+      writes.push({ item: { ...(await sealing.page(page.id, attrs)), id: page.id }, counts: kind === "folder" ? undefined : "created" });
+      return page;
+    };
+    for (const note of notes) {
+      let parent: string | null = null;
+      for (const name of note.folders) {
+        const k = key(parent, name);
+        let folder = folders.get(k);
+        if (!folder) folders.set(k, (folder = await make(name, "", parent, "folder")));
+        parent = folder.id;
       }
+      const k = key(parent, note.title);
+      const page = existing.get(k);
+      if (page) {
+        // A body the bulk load did not bring is read, as the preview does.
+        const body = page.body ?? (await this.loadPage(page.id).catch(() => undefined))?.body;
+        if (body !== note.body) {
+          writes.push({ item: { ...(await sealing.page(page.id, { body: note.body }, { title: page.title }, page.tags)), id: page.id }, counts: "updated" });
+          existing.set(k, { ...page, body: note.body });
+        }
+      } else {
+        const created = await make(note.title, note.body, parent, "page");
+        existing.set(k, created);
+        if (!folders.has(k)) folders.set(k, created);
+      }
+    }
+    const result: ImportResult = { created: 0, updated: 0, skipped };
+    const total = writes.filter((w) => w.counts).length;
+    // Sealed with the keys of the workspace the import started in, so a
+    // switch stops it, with no Retry: that would import into the new one.
+    const switched = () => new ApiError(409, `${result.created + result.updated} of ${total} notes imported. The workspace changed during the import.`);
+    try {
+      for (const run of batches(writes)) {
+        if (this.stale(generation)) throw switched();
+        const pages = await api.writeSealedPages(run.map((w) => w.item));
+        for (const w of run) if (w.counts) result[w.counts]++;
+        if (this.stale(generation)) throw switched();
+        for (const page of pages) if (!this.outbox.some((e) => "id" in e && e.id === page.id)) this.pages.set(page.id, page);
+      }
+    } catch (e) {
+      if ((!result.created && !result.updated) || this.stale(generation)) throw e;
+      throw new ImportStopped(result, total, e as Error);
     } finally {
-      this._batching = false;
       this.snapshot();
       this.changed();
     }
-    await this.flush();
     return result;
   }
 

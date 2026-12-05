@@ -47,7 +47,7 @@ Cancelling the chooser does nothing: no request, no note. Cancelling the desktop
 ### Becoming extended
 
 - **Export.** The pressed button reads "Preparing". Both Download buttons are disabled until it finishes.
-- **Import.** The "Choose files" button reads "Reading" and is disabled while this device reads the files, the zip included, and matches each one against the notes it holds. Nothing is sent. In an encrypted workspace it first waits for the device to open its encrypted notes. In the dialog, "Import" reads "Importing" while it works. A workspace that is not encrypted sends the files to the server then; an encrypted one writes through the outbox.
+- **Import.** The "Choose files" button reads "Reading" and is disabled while this device reads the files, the zip included, and matches each one against the notes it holds. Nothing is sent. In an encrypted workspace it first waits for the device to open its encrypted notes. In the dialog, "Import" reads "Importing" while it works. A workspace that is not encrypted sends the files to the server then; an encrypted one seals the notes on this device and sends them in batches.
 
 ### While extended
 
@@ -67,7 +67,7 @@ The status note joins the counts: "N pages added" ("1 page added" for one), "N u
 
 If both a zip and other files are chosen, only the zip is used. If the file named ".zip" is not an archive, an error note says "That file is not a zip archive.".
 
-> Technical note: on an encrypted workspace the import reads the files on this device and writes pages through the normal queue, sealed. It first waits for this device to open its encrypted pages, so that existing titles can be matched. It needs the key and refuses without it: "Notes are end-to-end encrypted and this device has no key for them." Because it uses the queue, an import of many notes can be partly sent when the window closes; the rest waits in the outbox. Its matching and limits are the same as the server's.
+> Technical note: on an encrypted workspace the import reads the files on this device, seals every folder and note, and sends them with `POST /pages/batch`, which writes each batch in one transaction: all of it or none. A batch holds at most 200 pages and about 12 MB, so most imports are one batch; folders go before the notes in them. It first sends any queued writes and reads the pages again, then waits for this device to open its encrypted pages, so that existing titles can be matched, including notes from a batch whose answer was lost. It needs the key and refuses without it: "Notes are end-to-end encrypted and this device has no key for them." Nothing goes through the outbox. If a batch is refused after earlier ones were written, those stay, and an error note reads "<N> of <total> notes imported. <reason>" with a "Retry" button. Retry imports the same files again; the notes already written now match and are left alone, so only the rest are written. If the first batch is refused, nothing is written and the error note shows the reason. Its matching and limits are the same as the server's.
 
 ## Modifiers
 
@@ -92,9 +92,9 @@ If both a zip and other files are chosen, only the zip is used. If the file name
 | Escape | Closes the chooser or save dialog; nothing happens. | Cannot happen. The dialogs are system ones; the request has no cancel. |
 | Click outside | Cannot happen. | Cannot happen. |
 | Navigate away | Nothing happens. | The request goes on. The result note shows on the new screen. A desktop save dialog still opens. |
-| Switch workspace | Nothing happens. | A server request completes in the old workspace and the note shows. A pending encrypted-import write is dropped with the outbox ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
-| Window hidden or closed | Nothing happens. | A server import that reached the server completes; the result note is lost. An encrypted import continues from the outbox on the next start. An export not yet saved is lost. |
-| Server unreachable | An error note shows; nothing happens. | Export: the error note shows and no file is saved. Import: the error note shows and nothing was imported on the server path. |
+| Switch workspace | Nothing happens. | A server request completes in the old workspace and the note shows. An encrypted import's batch already sent completes in the old workspace and no more are sent; the error note reads "<N> of <total> notes imported. The workspace changed during the import." with no Retry. |
+| Window hidden or closed | Nothing happens. | A server import that reached the server completes; the result note is lost. An encrypted import keeps the batches that were written and sends no more; importing the same files again writes the rest. An export not yet saved is lost. |
+| Server unreachable | An error note shows; nothing happens. | Export: the error note shows and no file is saved. Import: the error note shows. Nothing was imported on the server path; on the encrypted path the batches before the failure stay and the note offers "Retry". |
 | Signed out | Returns to sign-in. | Same; the result is dropped. |
 | Key unavailable | Import is refused with the message above. Markdown export is refused. | Cannot happen. |
 | Changed elsewhere | The export holds what the server holds at the time. | Same. |
@@ -109,7 +109,7 @@ After any of these the user is on the same screen. The button is back to its nor
 
 **Encryption.** See Finishing and the technical note. The server never sees the text of notes imported on an encrypted workspace. See the [privacy model](../../privacy-model.md) and [encrypt a collection](../encryption/encrypt-a-collection.md).
 
-**Offline and sync.** Offline, both fail with an error note on the server path. An encrypted import reads files on this device and queues its writes, so it can be finished offline and sent later; a note imported this way can then cause a [conflict copy](conflict-copies.md) if the existing note changed elsewhere.
+**Offline and sync.** Offline, both fail with an error note, the encrypted import included: it is not queued.
 
 **Other devices and members.** Imported pages arrive on other devices by sync. Nothing tells other members.
 
@@ -145,10 +145,9 @@ After any of these the user is on the same screen. The button is back to its nor
 
 ## Open questions and verification
 
-- **Looks like a bug: a failed encrypted import is partial.** The encrypted path writes through the outbox, so a refusal part way leaves earlier notes imported and later ones missing; the server path is all or nothing.
-- **Looks like a bug: image attachments are lost.** Export writes only `.md` files; import ignores everything else.
+- **Looks like a bug: image attachments are lost.** Export writes only `.md` files; import ignores everything else. Notes have no file storage to keep them in: the only stored files are an extension's own (`/extensions/:id/files`).
 - **Not confirmed.** Any role limit on import or export; whether the web app shows "Saved <name>" when the user cancels the browser's download; what happens to a very long import on a slow connection.
 - **Product call.** Whether there should be a JSON import, an export that includes attachments, a preview before an import overwrites notes, and progress or a cancel button.
-- Kept tests: `crates/aquamarine-contract/tests/cases/settings.rs` cases `settings/import`, `settings/import-vault-zip`, `settings/export`, `settings/export-vault-zip` and `settings/export-zip-refuses-sealed-pages`. The encrypted import is owned by [encrypt a collection](../encryption/encrypt-a-collection.md). No kept test covers the preview dialog, the save dialog or the 5000-entry limit.
+- Kept tests: `crates/aquamarine-contract/tests/cases/settings.rs` cases `settings/import`, `settings/import-vault-zip`, `settings/export`, `settings/export-vault-zip` and `settings/export-zip-refuses-sealed-pages`. The encrypted import is owned by [encrypt a collection](../encryption/encrypt-a-collection.md); `clients/app/test/extensions.test.tsx` "keeps the batches written before a refused one, says how many, and imports the rest on a retry", "does not import notes twice when a written batch's answer was lost" and the contract case `pages/batch-sealed` (with unit tests in `crates/aquamarine-server/src/routes/pages/batch.rs`) cover the batches. No kept test covers the preview dialog, the save dialog or the 5000-entry limit.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

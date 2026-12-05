@@ -272,6 +272,8 @@ variants are in unit 20: until then a request carrying `ciphertext` answers
 - [x] POST /api/v1/pages/:id/restore
 - [x] POST /api/v1/pages/:id/favorite
 - [x] POST /api/v1/pages/:id/duplicate
+- [x] POST /api/v1/pages/batch (sealed pages in one transaction; case
+  `pages/batch-sealed`)
 
 ### Unit 8: Publications and publishing domains (API)
 

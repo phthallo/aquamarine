@@ -29,6 +29,7 @@ use crate::params::{self, Params};
 use crate::webhooks::Events;
 use crate::{ApiError, AppState, site, tags, time};
 
+mod batch;
 pub(crate) mod publications;
 pub(crate) mod text;
 pub mod vault;
@@ -59,6 +60,7 @@ pub fn router() -> Router<AppState> {
         .route("/pages/{id}/favorite", post(favorite))
         .route("/pages/{id}/duplicate", post(duplicate))
         .merge(publications::router())
+        .merge(batch::router())
 }
 
 const KINDS: &[&str] = &["page", "folder", "section"];
