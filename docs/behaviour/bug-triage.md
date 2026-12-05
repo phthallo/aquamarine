@@ -67,7 +67,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 | 57 | Task reordering by drag has no UI | low | product call | fixed |
 | 58 | The browser-drag bridge may not clear | low | fix if confirmed | not a bug |
 | 59 | The sidebar has no Inbox drop, though the code comment says so | low | fix | not a bug |
-| 60 | Capture drops a heading line; an offline multi-line capture shows as one task | low | fix | partly fixed |
+| 60 | Capture drops a heading line; an offline multi-line capture shows as one task | low | fix | fixed |
 | 61 | Reopening a repeating task keeps its new occurrence; a reopened task shows as inbox briefly | low | fix | fixed |
 | 62 | Monthly recurrence drifts to the 28th | low | fix | fixed |
 | 63 | A day word is read inside a longer word | low | fix | fixed |
@@ -566,7 +566,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 
 ## 60. Capture drops a heading line; an offline multi-line capture shows as one task
 
-- **Status:** still present on main 0bae97d3. `routes/captures.rs` keeps only the bulleted lines when any line is bulleted, and the offline path in `store.ts` makes one task titled with the whole text.
+- **Status:** fixed. The offline path in `clients/app/src/store.ts` `capture` shows one local task per line the server will make (`captureLines`), fixed before the 2026-12-05 sweep. On branch `feat/triage-decide-client` (owner decision 2026-12-05), the plain line above a bulleted list is its heading: `crates/aquamarine-server/src/routes/captures.rs` `candidates` and `parse_candidate` put the tasks under it in the project it names (by name or keyword) or else tag them with its words, and `store.ts` shows the same on the local tasks. A heading with no list under it is dropped as before.
 - **Cause:** `app/models/capture.rb:23` keeps only bulleted lines when there are any; `clients/app/src/store.ts:999-1003` shows the whole text as one title until the server splits it.
 - **Drafting status:** heading drop read in code; offline display not confirmed.
 - **Raised by:** [inbox](tasks/inbox.md).

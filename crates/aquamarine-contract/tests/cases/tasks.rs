@@ -658,8 +658,8 @@ fn capture(env: &Env) -> Outcome {
     )
 }
 
-/// A paste makes one task per bullet, its heading line dropped; blank text
-/// is a missing parameter.
+/// A paste makes one task per bullet. Its heading tags them, or puts them
+/// in the project it names. Blank text is a missing parameter.
 fn capture_bullets(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let resp = ws.post(
@@ -671,7 +671,22 @@ fn capture_bullets(env: &Env) -> Outcome {
         return Err(format!("titles: {:?}", resp.pluck("/tasks", "title")));
     }
     resp.same("/tasks/1/duration_minutes", json!(10))?;
-    resp.same("/tasks/2/tags", json!(["home"]))?;
+    resp.same("/tasks/0/tags", json!(["shopping"]))?;
+    let mut bread: Vec<String> =
+        serde_json::from_value(resp.at("/tasks/2/tags").clone()).map_err(|e| e.to_string())?;
+    bread.sort();
+    if bread != ["home", "shopping"] {
+        return Err(format!("bread tags: {bread:?}"));
+    }
+
+    let garden = ws.create("/projects", json!({ "name": "Garden" }))?;
+    let resp = ws.post(
+        "/captures",
+        json!({ "text": "## garden:\n- weed the beds" }),
+    )?;
+    resp.status(201)?;
+    resp.same("/tasks/0/project_id", json!(garden))?;
+    resp.same("/tasks/0/tags", json!([]))?;
     ws.post("/captures", json!({ "text": "  " }))?.status(400)
 }
 

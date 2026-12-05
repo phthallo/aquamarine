@@ -130,11 +130,32 @@ const localId = () => `local-${crypto.randomUUID()}`;
 const madeIds = (e: Extract<Entry, { uid: string }>) => [e.id, ...(e.kind === "capture" ? e.more ?? [] : [])];
 const CAPTURE_BULLET = /^\s*(?:[-*•]|\d+[.)]|\[ \]|\[x\])\s+/i;
 // The server's `candidates` (routes/captures.rs): the lines a capture makes
-// tasks of, the bulleted ones when any line has a bullet.
-function captureLines(text: string) {
+// tasks of, the bulleted ones when any line has a bullet, each with the
+// plain line directly above its list as its heading.
+function captureLines(text: string): { text: string; heading: string | null }[] {
   const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
-  const bulleted = lines.filter((l) => CAPTURE_BULLET.test(l));
-  return (bulleted.length ? bulleted : lines).map((l) => l.replace(CAPTURE_BULLET, ""));
+  if (!lines.some((l) => CAPTURE_BULLET.test(l))) return lines.map((l) => ({ text: l, heading: null }));
+  const picked: { text: string; heading: string | null }[] = [];
+  let heading: string | null = null;
+  lines.forEach((line, i) => {
+    if (CAPTURE_BULLET.test(line)) picked.push({ text: line.replace(CAPTURE_BULLET, ""), heading });
+    else if (CAPTURE_BULLET.test(lines[i + 1] ?? "")) heading = line.replace(/^#+/, "").replace(/[:：]+$/, "").trim() || null;
+  });
+  return picked;
+}
+// The server's `tag_slug`.
+const tagSlug = (text: string) =>
+  [...(text.toLowerCase().match(/[\p{Alphabetic}\p{N}_]+/gu) ?? []).join("-")].slice(0, 40).join("").replace(/-+$/, "");
+// The server's `heading_context`: the project a heading names, or its tag.
+function headingContext(heading: string | null, projects: Iterable<Project>): { project_id: string } | { tag: string } | null {
+  if (!heading) return null;
+  const slug = tagSlug(heading);
+  const lower = heading.toLowerCase();
+  for (const p of projects) {
+    if (p.archived_at) continue;
+    if (p.name.toLowerCase() === lower || (slug && (p.keyword === slug || tagSlug(p.name) === slug))) return { project_id: p.id };
+  }
+  return slug ? { tag: slug } : null;
 }
 // The `extensions` preference with approvals set, or removed where null.
 const withApprovals = (current: unknown, changes: Record<string, unknown>) => {
@@ -1655,8 +1676,14 @@ export class Store extends EventTarget {
   // shows as that list. The server's answer replaces them in order.
   async capture(text: string, from?: JournalSource) {
     const lines = captureLines(text);
-    const titles = lines.length > 1 ? lines : [text];
-    const made: Task[] = titles.map((title) => ({ id: localId(), title, status: "inbox", position: 1e9, tags: [], created_at: new Date().toISOString(), page_id: from?.pageId ?? null, source_anchor: from?.anchor ?? null }));
+    const made: Task[] = (lines.length ? lines : [{ text, heading: null }]).map(({ text: title, heading }) => {
+      const context = headingContext(heading, this.projects.values());
+      return {
+        id: localId(), title, status: "inbox", position: 1e9, created_at: new Date().toISOString(), page_id: from?.pageId ?? null, source_anchor: from?.anchor ?? null,
+        tags: context && "tag" in context ? [context.tag] : [],
+        ...(context && "project_id" in context && { project_id: context.project_id })
+      };
+    });
     for (const task of made) this.tasks.set(task.id, task);
     const more = made.slice(1).map((t) => t.id);
     this.enqueue({ kind: "capture", id: made[0].id, uid: crypto.randomUUID(), text, ...(from && { from }), ...(more.length && { more }) });

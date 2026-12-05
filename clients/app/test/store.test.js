@@ -644,6 +644,27 @@ describe("outbox", () => {
     expect(again.serverId(made[2].id)).toBe(server.state.tasks[2].id);
   });
 
+  it.each([
+    ["## Groceries\n- milk\n- eggs", [["milk", null, ["groceries"]], ["eggs", null, ["groceries"]]]],
+    ["Groceries:\n- milk", [["milk", null, ["groceries"]]]],
+    ["# work stuff\n- email Bob", [["email Bob", null, ["work-stuff"]]]],
+    ["WORK:\n1. email Bob", [["email Bob", "pr1", []]]],
+    ["#work\n- email Bob", [["email Bob", "pr1", []]]],
+    ["🏠 Home\n- vacuum", [["vacuum", "pr2", []]]],
+    ["🛒 Groceries 🥛\n- milk", [["milk", null, ["groceries"]]]],
+    ["## 🛒\n- milk", [["milk", null, []]]],
+    ["## Home\n- vacuum\n\n## Work\n- email Bob", [["vacuum", "pr2", []], ["email Bob", "pr1", []]]],
+    ["## Groceries\nmilk", [["## Groceries", null, []], ["milk", null, []]]],
+    ["- milk\n## Later", [["milk", null, []]]]
+  ])("shows an unsent capture's heading as the project or tag of the tasks under it: %j", async (text, want) => {
+    const projects = [{ id: "pr1", name: "Work", keyword: "work", position: 0, archived_at: null }, { id: "pr2", name: "Home", keyword: null, position: 1, archived_at: null }];
+    const { store, server } = make({ projects }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    server.state.down = true;
+    const made = await store.capture(text);
+    expect(made.map((t) => [t.title, t.project_id ?? null, t.tags])).toEqual(want);
+  });
+
   it("removes every line of a refused list capture", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
