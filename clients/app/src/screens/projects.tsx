@@ -136,7 +136,7 @@ export function projectEditor(store: Store, id?: string): Promise<string | null>
     const guard = unsavedGuard(() => close(null));
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
-        <DialogContent class="project-editor" onInput={guard.touched} onChange={guard.touched}>
+        <DialogContent class="project-editor" sheetAction="Save" onInput={guard.touched} onChange={guard.touched}>
           <Show when={!id || store.projects.get(id)} fallback={<p class="muted">This project was deleted.</p>}>
             <ProjectEditor store={store} project={id ? store.projects.get(id) : undefined} onClose={close} />
           </Show>

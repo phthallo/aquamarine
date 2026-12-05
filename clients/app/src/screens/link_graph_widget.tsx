@@ -250,7 +250,7 @@ export function openGraph(store: Store, nav: GraphNav, pageId: string) {
     const graph = graphAround(store, pageId, 1);
     return (
       <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
-        <DialogContent class={phone ? "link-graph-sheet phone" : "link-graph-sheet"}>
+        <DialogContent class={phone ? "link-graph-sheet phone" : "link-graph-sheet"} sheet={false}>
           <DialogTitle>{page.title || "Untitled"}</DialogTitle>
           <Show when={graph && graph.nodes.length > 1} fallback={<p class="empty">{NO_LINKS}</p>}>
             <span class="link-graph-count">{linkCounts(graph!.out, graph!.in)}</span>

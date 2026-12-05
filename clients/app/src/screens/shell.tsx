@@ -671,7 +671,7 @@ export function Shell(props: { store: Store }) {
         <BottomNav route={route()} trayOpen={chatOpen()} moreOpen={moreOpen()} badge={aiBadge()} onNotes={openNotes} onMore={() => setMoreOpen(true)} />
       </Show>
       <Dialog open={moreOpen()} onOpenChange={setMoreOpen}>
-        <DialogContent class="more-sheet">
+        <DialogContent class="more-sheet" sheet={false}>
           <DialogTitle>More</DialogTitle>
           <nav class="more-list" aria-label="More" onClick={(e) => { if ((e.target as Element).closest("a")) setMoreOpen(false); }}>
             <Show when={store().aiEnabled}>

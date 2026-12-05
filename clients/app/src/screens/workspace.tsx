@@ -8,6 +8,7 @@ import { desktopKeys } from "../platform";
 import { ChevronDown, LayoutGrid, Maximize2, Minimize2, Plus, X } from "lucide-solid";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { keyLabel } from "./palette";
+import { NARROW } from "~/ui/responsive";
 import { normalizeLayout, leaves, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
 import { WIDGETS, widgetByKind as builtinByKind, WidgetIcon, widgetTitle as builtinTitle, pickRecord, type View, type WidgetDef } from "./widgets";
 import { draggable, dropTarget, bridgeTaskDrag, type Payload } from "../dnd";
@@ -46,9 +47,8 @@ export function zoneAt(rect: DOMRect, x: number, y: number): Side {
   return edges.reduce((a, b) => (b[1] < a[1] ? b : a))[0];
 }
 
-// Below this width, and on a phone held sideways, the panes are shown one
-// at a time instead of tiled. The shell sections of app.css repeat it.
-export const NARROW = "(max-width: 767.98px), (pointer: coarse) and (max-height: 500px)";
+// Below NARROW the panes are shown one at a time instead of tiled.
+export { NARROW };
 
 export interface Workspace {
   el: HTMLElement;

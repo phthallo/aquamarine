@@ -102,7 +102,7 @@ export function routineEditor(store: Store, id: string | null = null): Promise<v
     const guard = unsavedGuard(close);
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
-        <DialogContent class="routine-editor max-w-2xl" onInput={guard.touched} onChange={guard.touched}>
+        <DialogContent class="routine-editor max-w-2xl" sheetAction="Save" onInput={guard.touched} onChange={guard.touched}>
           <Show when={!id || store.routines.has(id)} fallback={<p class="muted">This routine was deleted.</p>}>
             <RoutineEditor store={store} routine={id ? store.routines.get(id) : undefined} onClose={close} />
           </Show>
