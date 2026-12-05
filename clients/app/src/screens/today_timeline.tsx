@@ -19,6 +19,7 @@ import { DayTray } from "./today_tray";
 import { Button } from "../ui/button";
 import { Chip } from "../ui/chip";
 import { EmptyState } from "../ui/empty-state";
+import { RoutineIcon } from "./routines";
 import { IconButton } from "../ui/icon-button";
 import { OverflowMenu, type Action } from "../ui/overflow-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
@@ -353,7 +354,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
               <div class="routine-pills">
                 <For each={day().routines}>{(r) => (
                   <button class="routine-pill" onClick={() => props.nav.routine(r.id)} {...draggable({ type: "routine", routine_id: r.id }, r.name)}>
-                    <span class="icon">{r.icon || "◷"}</span>
+                    <span class="icon"><RoutineIcon icon={r.icon} /></span>
                     <span>{r.name}</span>
                     <span class="when">{r.predicted_seconds ? fmtSecondsShort(r.predicted_seconds) : ""}</span>
                   </button>

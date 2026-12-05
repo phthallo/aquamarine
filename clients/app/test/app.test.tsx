@@ -322,7 +322,7 @@ describe("app", () => {
     expect(rows()).toEqual(["HomeNote"]);
     // Few local matches: the server's search adds what the store does not hold, without repeating the page.
     await wait(300);
-    expect(rows()).toEqual(["HomeNote", "●Home insuranceDone"]);
+    expect(rows()).toEqual(["HomeNote", "Home insuranceDone"]);
     store.stop();
   });
 

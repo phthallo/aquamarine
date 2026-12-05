@@ -10,6 +10,7 @@ import { attempt, note, undoNote } from "../notify";
 import { fmtRelative } from "../format";
 import { tagChipClass } from "../views/task_views";
 import { pickIcon } from "./icon_picker";
+import { EmptyState } from "~/ui/empty-state";
 import { confirmArchive } from "./takedown";
 import { renameNote, skippedLinksNote } from "../note_rename";
 import {
@@ -364,11 +365,11 @@ export function PageTree(props: TreeProps) {
           </ContextMenu>
           <Show when={isOpen(section)}>
             <Nodes list={children(section.id)} depth={0} />
-            <Show when={!children(section.id).length}><div class="empty">Drag pages or folders here</div></Show>
+            <Show when={!children(section.id).length}><EmptyState size="line" title="Drag pages or folders here" /></Show>
           </Show>
         </section>
       )}</For>
-      <Show when={!top().length}><div class="empty">No pages yet</div></Show>
+      <Show when={!top().length}><EmptyState size="line" title="No pages yet" /></Show>
     </div>
   );
 }

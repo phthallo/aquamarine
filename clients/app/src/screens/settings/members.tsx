@@ -2,6 +2,7 @@ import { createSignal, For, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { Invitation, Member, Members as MemberList } from "../../types";
 import { Button } from "~/ui/button";
+import { Chip } from "~/ui/chip";
 import { attempt } from "../../notify";
 import { removeItem, Row, SettingsList, useLoad } from "./row";
 
@@ -57,7 +58,7 @@ export function Members(props: { store: Store }) {
       <For each={list().invitations}>{(i) => (
         <Row label={i.email_address}>
           <div class="row">
-            <span class="chip warn">Invited</span>
+            <Chip tone="warn">Invited</Chip>
             <Show when={manager()}><Button size="sm" variant="outline" onClick={() => withdraw(i)}>Withdraw</Button></Show>
           </div>
         </Row>

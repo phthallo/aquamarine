@@ -1,5 +1,5 @@
 import { createSignal, createEffect, createMemo, on, onCleanup, For, Index, Show } from "solid-js";
-import { Sun, ListChecks, CalendarDays, Repeat, FileText, Search, Bell, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, Check, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle, Star, X, LayoutGrid } from "lucide-solid";
+import { Sun, ListChecks, CalendarDays, Repeat, FileText, Search, Bell, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, Check, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle, Star, X, LayoutGrid, Circle, ChevronDown } from "lucide-solid";
 import { hostFor } from "../extensions/host";
 import { viewRoute, VIEW_ICONS } from "../extensions/view";
 import { useStore } from "../solid";
@@ -510,7 +510,7 @@ export function Shell(props: { store: Store }) {
       ...(s.pageList as Page[]).map((p) => ({ label: p.title, kind: "Note", glyph: p.icon || FileText, run: () => nav.page(p.id) })),
       ...st.projectList.map((p: Project) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => nav.open("tasks/list", { filter: { project_id: p.id } }) })),
       ...(s.routineList as Routine[]).map((r) => ({ label: r.name, kind: "Routine", glyph: r.icon || Repeat, run: () => nav.routine(r.id) })),
-      ...(s.openTasks as Task[]).map((t) => ({ label: t.title, kind: "Task", glyph: "○", run: () => taskSheet(s, t.id) }))
+      ...(s.openTasks as Task[]).map((t) => ({ label: t.title, kind: "Task", glyph: Circle, run: () => taskSheet(s, t.id) }))
     ];
   }
   // The app-wide shortcuts, from the palette's own entries so the two agree.
@@ -584,7 +584,7 @@ export function Shell(props: { store: Store }) {
             <Logo size={18} />
             <span class="name">{store().workspaceName || "Workspace"}</span>
             <Show when={store().me?.invitations?.length}><span class="invite-dot" role="img" aria-label="Pending invitation" /></Show>
-            <span class="caret">▾</span>
+            <ChevronDown size={12} class="caret" aria-hidden="true" />
           </button>
           <IconButton label="Search and commands" onClick={() => setPaletteOpen(true)} title={`Search and commands (${keyLabel(paletteKeys())})`} {...draggable({ type: "route", route: "search" }, "Search")}><Search size={16} /></IconButton>
           <Popover open={notifOpen()} onOpenChange={setNotifOpen} placement="bottom-start">

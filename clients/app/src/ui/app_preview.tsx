@@ -1,5 +1,5 @@
 import { createEffect, createSignal, onCleanup, onMount } from "solid-js";
-import { Bell, CalendarClock, LayoutGrid, ListOrdered, MessageCircle, NotebookPen, Plus, RefreshCw, Rows3, Search, FolderPlus, X } from "lucide-solid";
+import { Bell, CalendarClock, ChevronDown, LayoutGrid, ListOrdered, MessageCircle, NotebookPen, Plus, RefreshCw, Rows3, Search, FolderPlus, X } from "lucide-solid";
 import { Store } from "../store";
 import type { CalendarEvent, Page, Task } from "../types";
 import { isoDate } from "../format";
@@ -186,7 +186,7 @@ export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "
         </header>
         <aside class="side">
           <div class="head">
-            <span class="workspace" classList={{ hl: props.highlight === "workspace" }}><Logo size={18} /><span class="name">{props.day.workspace || "Workspace"}</span><span class="caret">▾</span></span>
+            <span class="workspace" classList={{ hl: props.highlight === "workspace" }}><Logo size={18} /><span class="name">{props.day.workspace || "Workspace"}</span><ChevronDown size={12} class="caret" aria-hidden="true" /></span>
             <IconButton label="Search and commands"><Search size={16} /></IconButton>
             <IconButton label="Notifications"><Bell size={16} /></IconButton>
             <IconButton label="Capture"><MessageCircle size={16} /></IconButton>

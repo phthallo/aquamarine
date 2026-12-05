@@ -11,6 +11,7 @@ import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { RecordRow } from "~/ui/record-row";
 import { EmptyState } from "~/ui/empty-state";
+import { RoutineIcon } from "./routines";
 import { Segmented } from "~/ui/segmented";
 import { attempt, note, undoNote } from "../notify";
 import { LoadState } from "./load_state";
@@ -819,7 +820,7 @@ function LinkedRecords(props: { store: Store; nav: PageNav; pageId: string }) {
           )}</For>
           <For each={routines()}>{(r) => (
             <button type="button" class="chip" onClick={() => props.nav.routine(r.routine.id)} title={r.steps.map((s) => s.name).join(", ")}>
-              {r.routine.icon || "◷"} {r.routine.name}
+              <RoutineIcon icon={r.routine.icon} /> {r.routine.name}
             </button>
           )}</For>
         </div>

@@ -293,16 +293,16 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .widget-body.ext button:hover { color: var(--ink); }
 .ext-index { display: grid; gap: 8px; }
 .ext-entry { justify-content: space-between; }
-.widget-body .tag-cloud .tag { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 2px 8px; font-size: var(--text-xs); color: var(--ink-2); cursor: pointer; display: inline-flex; gap: 5px; }
-.widget-body .tag-cloud .tag .count { color: var(--ink-3); }
-.widget-body .tag-cloud .tag:hover { background: color-mix(in srgb, var(--ink) 6%, var(--surface)); color: var(--ink); }
+.widget-body .tag-cloud .chip .count { opacity: 0.7; font-variant-numeric: tabular-nums; }
+.widget-body .tag-cloud .chip:not(.tinted):hover { background: color-mix(in srgb, var(--ink) 6%, var(--surface-2)); }
+.widget-body .tag-cloud .chip.tinted:hover { filter: brightness(0.94); }
 .widget-body .cal-head { display: flex; align-items: center; justify-content: space-between; font-weight: 600; margin-bottom: 6px; }
 .widget-body .cal-head .icon-btn { min-width: 22px; min-height: 22px; }
 .widget-body .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
 .widget-body .cal-grid .dow { font-size: var(--text-2xs); color: var(--ink-3); }
-.widget-body .cal-grid button { border: 0; background: none; border-radius: var(--radius); padding: 4px 0; font-size: var(--text-xs); color: var(--ink-2); cursor: pointer; position: relative; }
+.widget-body .cal-grid button { display: grid; place-items: center; border: 0; background: none; border-radius: var(--radius); padding: 2px 0 6px; font-size: var(--text-xs); color: var(--ink-2); cursor: pointer; position: relative; }
 .widget-body .cal-grid button:hover { background: var(--state-hover); }
-.widget-body .cal-grid button.today { background: var(--accent); color: var(--accent-ink); }
+.widget-body .cal-grid .n { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; font-variant-numeric: tabular-nums; }
 .widget-body .cal-grid button.busy::after { content: ""; position: absolute; left: 50%; bottom: 1px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: currentColor; opacity: 0.6; }
 .simple-tasks { padding: 6px 8px; }
 .simple-tasks .task { margin: 0; padding: 4px 8px; }
@@ -316,7 +316,10 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .this-week .wday-head { display: flex; flex-direction: column; align-items: center; gap: 2px; border: 0; background: none; padding: 0; cursor: pointer; color: var(--ink-3); font-size: var(--text-2xs); }
 .this-week .wday-head .num { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: var(--text-base); color: var(--ink); font-variant-numeric: tabular-nums; }
 .this-week .wday-head:hover .num { background: var(--state-hover); }
-.this-week .wday.today .wday-head .num { background: var(--ink); color: var(--bg); }
+/* Today: an accent circle on the date number, the same in every calendar.
+   :is() takes its strongest selector's weight, so it outranks the hover
+   above and the number rules in application.css. */
+:is(.cal-grid .today .n, .this-week .wday.today .num, .vcol > h2 .today b, .vcal-day.today .n, .week .head.today small) { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
 .this-week .witems { list-style: none; margin: 0; padding: 3px 0 0; display: grid; gap: 4px; min-width: 0; }
 .this-week .witem { display: flex; gap: 6px; align-items: baseline; min-width: 0; font-size: var(--text-xs); line-height: 1.3; }
 .this-week .witem.wevent > button { background: var(--surface-2); color: var(--ink); }
@@ -537,7 +540,7 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
   font-variant-numeric: tabular-nums;
 }
 .side .workspace .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.side .workspace .caret { color: var(--ink-3); font-size: var(--text-2xs); }
+.side .workspace .caret { flex: none; color: var(--ink-3); }
 
 .side nav { flex: none; padding: 4px 8px; }
 .side nav a.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
@@ -546,9 +549,10 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .side nav a, .side nav button.nav {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space);
   width: 100%;
-  padding: 6px 8px;
+  min-height: calc(var(--row) - 8px);
+  padding: calc(var(--space) - 2px) var(--space);
   border-radius: var(--radius);
   color: var(--ink-2);
   text-decoration: none;
@@ -566,7 +570,7 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .side nav a[aria-current="page"] .glyph { color: var(--accent-text); }
 /* Edit mode, from Edit in the drawer head: a handle and a switch per row. */
 .side .head .side-edit { flex: none; }
-.side nav .nav-edit { display: flex; align-items: center; gap: 8px; padding: 2px 8px 2px 0; border-radius: var(--radius); color: var(--ink-2); font-size: var(--text-base); }
+.side nav .nav-edit { display: flex; align-items: center; gap: var(--space); padding: calc(var(--space) / 4) var(--space) calc(var(--space) / 4) 0; border-radius: var(--radius); color: var(--ink-2); font-size: var(--text-base); }
 .side nav .nav-edit.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
 .side nav .nav-edit.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
 /* With touch-action: none, dnd.ts starts the drag at once instead of after a long press. */
@@ -595,8 +599,9 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .tree-row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 6px 4px calc(6px + var(--depth, 0) * 14px);
+  gap: calc(var(--space) - 2px);
+  min-height: calc(var(--row) - 12px);
+  padding: calc(var(--space) / 2) 6px calc(var(--space) / 2) calc(6px + var(--depth, 0) * 14px);
   border-radius: var(--radius);
   color: var(--ink-2);
   font-size: var(--text-sm);
@@ -869,15 +874,16 @@ button.event:not(.block):hover { background: var(--state-hover); }
 /* Today dashboard */
 .page:has(> .dashboard) { --page-max: 1032px; }
 .dashboard { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
-.dashboard > .empty { grid-column: 1 / -1; }
+.dashboard > .empty-state { grid-column: 1 / -1; }
 .card { grid-column: span 1; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); padding: 12px 16px 14px; min-width: 0; position: relative; }
 .card.wide { grid-column: 1 / -1; }
 .card > header { display: flex; align-items: center; gap: 4px; min-height: 28px; margin-bottom: 6px; }
 .card > header h2 { font-size: var(--text-sm); color: var(--ink-2); font-weight: 600; margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-tools { display: flex; gap: 2px; }
 .card .handle { cursor: grab; margin-left: -8px; }
-/* Padded by the rows' negative margin, so their hover background stays inside the scroller. */
-.card-body { max-height: 420px; overflow: auto; padding-inline: 8px; margin-inline: -8px; }
+/* Padded by the rows' negative margin, so their hover background stays inside
+   the scroller. A container, so a board inside sizes its columns from the card. */
+.card-body { max-height: 420px; overflow: auto; padding-inline: 8px; margin-inline: -8px; container-type: inline-size; }
 .card .widget-body { padding: 0; overflow: visible; }
 .card .next-up { border: 0; padding: 0; margin: 0; background: none; cursor: pointer; }
 .week-nav { display: flex; align-items: center; gap: 2px; margin-bottom: 8px; }
@@ -935,6 +941,7 @@ button.event:not(.block):hover { background: var(--state-hover); }
 .plan-bar { flex: none; display: flex; flex-direction: column; gap: 4px; margin: 0 0 8px; }
 .plan-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .plan-count { flex: 1 1 auto; min-width: 0; font-size: var(--text-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.plan-count .link svg { vertical-align: -1px; }
 .left-for-later { font-size: var(--text-sm); }
 .left-for-later h3 { margin: 0 0 2px; font-size: var(--text-xs); font-weight: 600; color: var(--ink-2); }
 .left-for-later ul { list-style: none; margin: 0; padding: 0; }
@@ -1061,13 +1068,11 @@ button.event:not(.block):hover { background: var(--state-hover); }
 
 /* Project bar above the task views */
 .project-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 12px; }
-.project-bar .chip { border: 1px solid transparent; font: inherit; font-size: var(--text-sm); padding: 2px 10px; cursor: pointer; transition: background-color var(--t-state) var(--ease-out), border-color var(--t-state) var(--ease-out); }
-.project-bar .chip:hover { border-color: var(--line); }
-.project-bar .chip[aria-pressed="true"] { background: var(--bg); border-color: var(--ink-3); color: var(--ink); }
 .project-bar .chip .count { font-size: var(--text-2xs); color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.project-bar .chip.add, .project-bar .chip.quiet { background: none; color: var(--ink-3); }
+.project-bar .chip:is(.add, .quiet) { background: none; color: var(--ink-3); }
+.project-bar .chip:is(.add, .quiet):hover { color: var(--ink); }
 .project-bar .chip.drag-source { opacity: 0.4; }
-.project-bar .chip.drop-into { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--bg)); }
+.project-bar .chip.drop-into { box-shadow: inset 0 0 0 1px var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--bg)); }
 .project-bar .chip.drop-before { box-shadow: -3px 0 0 var(--accent); }
 .project-bar .chip.drop-after { box-shadow: 3px 0 0 var(--accent); }
 .project-bar .project-tools { display: inline-flex; gap: 2px; margin-left: auto; }
@@ -1408,8 +1413,7 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .search-chip-words { padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
 .search-chip-words:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
 .ask-answer { margin-top: 24px; font-size: var(--text-lg); line-height: 1.65; }
-.empty.error { color: var(--danger); }
-.empty.load-failed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--ink-2); }
+.load-failed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; font-size: var(--text-base); color: var(--ink-2); }
 .empty.no-match { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; padding: 4px 0; font-size: var(--text-sm); }
 
 /* Settings */
@@ -1495,10 +1499,11 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .row .hint { font-size: var(--text-xs); color: var(--ink-3); }
 .settings .row > div:first-child { min-width: 0; overflow-wrap: anywhere; }
 .settings .row select { min-width: 140px; }
-.segment { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
-.segment button { border: 0; background: none; padding: 4px 10px; font-size: var(--text-sm); color: var(--ink-2); cursor: pointer; }
-.segment button[aria-pressed="true"] { background: var(--accent-soft); color: var(--ink); font-weight: 500; }
-.segment button:disabled { opacity: 0.5; cursor: default; }
+/* .ext-toggle is the extension name for the same control (docs/extensions/guide.md). */
+:is(.segment, .ext-toggle) { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+:is(.segment, .ext-toggle) button { border: 0; background: none; padding: 4px 10px; font-size: var(--text-sm); color: var(--ink-2); cursor: pointer; white-space: nowrap; }
+:is(.segment, .ext-toggle) button[aria-pressed="true"] { background: var(--accent-soft); color: var(--ink); font-weight: 500; }
+:is(.segment, .ext-toggle) button:disabled { opacity: 0.5; cursor: default; }
 
 /* Kit: ui/stepper.tsx and ui/progress.tsx. */
 .stepper { display: inline-flex; align-items: center; gap: 2px; }
@@ -2059,7 +2064,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 .ext-view-body[aria-busy="true"] { cursor: progress; }
 .ext-frame { display: block; width: 100%; border: 0; background: transparent; }
 .widget-body.ext-frame-host { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
-.widget-body.ext-frame-host > .empty { padding: 8px 12px; }
+.widget-body.ext-frame-host > .load-failed { padding: 8px 12px; }
 .widget-body.ext-frame-host > .ext-frame-slot { flex: 1; min-height: 0; display: flex; }
 .widget-body.ext-frame-host > .ext-frame-slot[hidden] { display: none; }
 .widget-body.ext-frame-host .ext-frame { flex: 1; height: 100%; }
@@ -2097,11 +2102,6 @@ span.ai-due { cursor: default; line-height: 22px; }
 .ext-pre { white-space: pre-wrap; margin: 0; max-width: 65ch; }
 
 .ext-foot { display: flex; justify-content: space-between; gap: 16px; margin-top: 40px; font-size: var(--text-base); }
-
-.ext-toggle { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
-.ext-toggle button { border: 0; background: none; font: inherit; font-size: var(--text-sm); min-height: 28px; padding: 0 10px; color: var(--ink-2); cursor: pointer; }
-.ext-toggle button + button { border-left: 1px solid var(--line); }
-.ext-toggle button[aria-pressed="true"] { background: var(--surface-2); color: var(--ink); font-weight: 500; }
 
 .ext-form { display: flex; flex-direction: column; gap: 14px; }
 .ext-field { display: flex; flex-direction: column; gap: 4px; font-size: var(--text-sm); color: var(--ink-2); min-width: 0; }
@@ -2377,7 +2377,6 @@ span.ai-due { cursor: default; line-height: 22px; }
    below), so these follow the pane, not the window. */
 .page > header { flex-wrap: wrap; row-gap: 10px; }
 .page > header .actions { flex-wrap: wrap; }
-.segment button { white-space: nowrap; }
 /* The calendar fills its pane: the header stays and the hours scroll under
    the sticky day names. */
 .calendar-page { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; padding-bottom: 16px; }
@@ -2404,7 +2403,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 .tz-list li.active { background: var(--option-active); }
 .tz-list li[aria-selected="true"] { font-weight: 600; }
 .tz-empty { margin: 6px 8px; font-size: var(--text-sm); color: var(--ink-3); }
-.calendar-page > .empty { flex: none; }
+.calendar-page > :is(.empty, .load-failed) { flex: none; }
 .calendar-page .week-wrap { flex: 1; min-height: 120px; overflow: hidden auto; border: 1px solid var(--line); border-radius: var(--radius-lg); }
 .calendar-page .week { border: 0; border-radius: 0; overflow: visible; }
 .calendar-page .week > .head { position: sticky; top: 0; z-index: var(--z-sticky); }

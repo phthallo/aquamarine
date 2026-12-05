@@ -5,6 +5,7 @@ import type { Project } from "../types";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
+import { Chip } from "~/ui/chip";
 import { Field, PageLinkField, knownTags, linkedPage } from "./shared_fields";
 import { ColorSwatches } from "~/ui/color-swatches";
 import { ChipCombobox } from "~/ui/chip-combobox";
@@ -95,26 +96,26 @@ export function ProjectBar(props: { store: Store; filter: TaskFilter; onFilter: 
 
   return (
     <div class="project-bar" role="toolbar" aria-label="Projects" ref={reorderTarget}>
-      <button type="button" class="chip" aria-pressed={isAll()} onClick={() => pick({})}>All</button>
-      <button type="button" class="chip" aria-pressed={isInbox()} ref={(el) => taskTarget(el, { kind: "inbox" })} onClick={() => pick({ status: "inbox" })}>
+      <Chip size="md" pressed={isAll()} onClick={() => pick({})}>All</Chip>
+      <Chip size="md" pressed={isInbox()} ref={(el: HTMLButtonElement) => taskTarget(el, { kind: "inbox" })} onClick={() => pick({ status: "inbox" })}>
         Unscheduled<Show when={store().inbox.length}><span class="count">{store().inbox.length}</span></Show>
-      </button>
+      </Chip>
       <For each={store().projectList}>{(p) => (
-        <button
-          type="button"
-          class={`chip project c-${p.color || "gray"}`}
-          aria-pressed={f().project_id === p.id}
-          ref={(el) => taskTarget(el, { kind: "project", project_id: p.id })}
+        <Chip
+          size="md"
+          class={`project c-${p.color || "gray"}`}
+          pressed={f().project_id === p.id}
+          ref={(el: HTMLButtonElement) => taskTarget(el, { kind: "project", project_id: p.id })}
           onClick={() => pickProject(p.id)}
           onDblClick={() => edit(p.id)}
           {...draggable({ type: "project", project_id: p.id }, p.name)}
         >
           <span class="dot" />{p.name}<Show when={openCount(p)}><span class="count">{openCount(p)}</span></Show>
-        </button>
+        </Chip>
       )}</For>
-      <button type="button" class="chip add" aria-label="New project" title="New project" onClick={add}><Plus size={13} /></button>
+      <Chip size="md" class="add" aria-label="New project" title="New project" onClick={add}><Plus size={13} /></Chip>
       <Show when={store().archivedProjects.length}>
-        <button type="button" class="chip quiet" onClick={() => archivedProjects(props.store)}>Archived<span class="count">{store().archivedProjects.length}</span></button>
+        <Chip size="md" class="quiet" onClick={() => archivedProjects(props.store)}>Archived<span class="count">{store().archivedProjects.length}</span></Chip>
       </Show>
       <Show when={active()}>{(p) => (
         <span class="project-tools">

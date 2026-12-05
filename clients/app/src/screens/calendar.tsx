@@ -21,7 +21,7 @@ import { openRecord } from "./open_reference";
 import { LoadState } from "./load_state";
 import { PAST, UnplacedList, addLabel, applyPlan, placementEnd, previewPlan } from "./autoplan";
 import { CalendarSources } from "./settings/connections";
-import { CalendarClock, CalendarCog, Clock, Globe, Link2, MapPin, Plus, SlidersHorizontal, Tag, TextAlignStart, Timer, Trash2, Video } from "lucide-solid";
+import { CalendarClock, CalendarCog, ChevronDown, ChevronRight, Clock, Globe, Link2, MapPin, Plus, SlidersHorizontal, Tag, TextAlignStart, Timer, Trash2, Video } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
 import { coreRef } from "../links";
@@ -518,7 +518,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
                 <Show when={p().unplaced.length}>
                   {" · "}
                   <button type="button" class="link" aria-expanded={showUnplaced()} aria-controls="plan-unplaced" onClick={() => setShowUnplaced(!showUnplaced())}>
-                    {p().unplaced.length} left for later {showUnplaced() ? "▾" : "▸"}
+                    {p().unplaced.length} left for later {showUnplaced() ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
                   </button>
                 </Show>
               </Show>
@@ -577,7 +577,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
             </div>
             <For each={dates()}>{(date) => (
               <div
-                class={`col${date === today() ? " today" : ""}`}
+                class="col"
                 data-date={date}
                 style={{ height: `${hours().length * hourHeight()}px` }}
                 onPointerDown={(e) => onColumnDown(e, date)}
