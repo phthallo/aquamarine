@@ -5,6 +5,7 @@ import { Button } from "~/ui/button";
 import { attempt } from "../../notify";
 import { fmtDate, fmtRelative } from "../../format";
 import { CORE, keysFor } from "../../collection_keys";
+import { hostFor } from "../../extensions/hosts";
 import { confirm } from "../confirm";
 import { AddForm, removeItem, Row, Secret, SettingsList, useLoad } from "./row";
 
@@ -12,11 +13,18 @@ const EXPIRY_DAYS = [7, 30, 90, 365];
 
 const label = (d: Device) => d.kind === "browser" ? (d.user_agent || "Browser").slice(0, 60) : d.name || (d.kind === "extension" ? "Extension" : "Device");
 
-function meta(d: Device) {
+// A collection as people know it, such as "People's people".
+function collectionName(store: Store, ext: string, collection: string) {
+  if (ext === CORE) return collection === "pages" ? "Notes" : "Calendar event text";
+  const name = hostFor(store)?.states().find((s) => s.id === ext)?.manifest.name || ext;
+  return `${name}'s ${collection}`;
+}
+
+function meta(store: Store, d: Device) {
   const parts = [`added ${fmtRelative(d.created_at)}`];
   if (d.last_used_at) parts.push(`used ${fmtRelative(d.last_used_at)}${d.last_used_ip ? ` from ${d.last_used_ip}` : ""}`);
   if (d.expires_at) parts.push(`expires ${fmtDate(new Date(d.expires_at))}`);
-  if (d.collection_keys?.length) parts.push(`keys for ${d.collection_keys.map((k) => `${k.extension_id}/${k.collection}`).join(", ")}`);
+  if (d.collection_keys?.length) parts.push(`keys for ${d.collection_keys.map((k) => collectionName(store, k.extension_id, k.collection)).join(", ")}`);
   if (d.kind === "browser" && d.ip_address) parts.unshift(d.ip_address);
   if (d.current) parts.push("this one");
   return parts.join(", ");
@@ -59,9 +67,10 @@ export function Devices(props: { store: Store }) {
   // later. Approved devices are revoked under Encryption instead.
   async function revokeAndRekey(d: Device) {
     const held = [...new Set((d.collection_keys || []).map((k) => `${k.extension_id}/${k.collection}`))];
-    const ok = await confirm(`Revoke ${label(d)} and re-key?`, {
-      body: `${held.join(", ")} get new keys and are re-encrypted on this device. Every other device and token that keeps access gets the new keys.`,
-      action: "Revoke and re-key", danger: true
+    const names = held.map((pair) => collectionName(props.store, ...(pair.split("/") as [string, string])));
+    const ok = await confirm(`Sign out ${label(d)} and replace its keys?`, {
+      body: `${names.join(", ")} get new keys and are re-encrypted on this device. Every other device and token that keeps access gets the new keys.`,
+      action: "Sign out and replace keys", danger: true
     });
     if (!ok) return;
     // The token is signed out with the last one, so a failure part way
@@ -85,10 +94,10 @@ export function Devices(props: { store: Store }) {
           </Row>
         </Show>
         <SettingsList items={list() && apps()} error={error()} retry={load} empty="No device tokens">{(d) => (
-          <Row label={label(d)} hint={meta(d)}>
+          <Row label={label(d)} hint={meta(props.store, d)}>
             <div class="row">
               <Show when={!d.current && d.carries_keys && d.collection_keys?.length && keys().desktop}>
-                <Button size="sm" variant="outline" onClick={() => revokeAndRekey(d)}>Revoke and re-key</Button>
+                <Button size="sm" variant="outline" onClick={() => revokeAndRekey(d)}>Replace keys</Button>
               </Show>
               <Show when={!d.current}><Button size="sm" variant="outline" onClick={() => signOut(d)}>Sign out</Button></Show>
             </div>
@@ -108,7 +117,7 @@ export function Devices(props: { store: Store }) {
         <div class="group">
           <h2>Browsers</h2>
           <For each={browsers()}>{(d) => (
-            <Row label={label(d)} hint={meta(d)}>
+            <Row label={label(d)} hint={meta(props.store, d)}>
               <Show when={!d.current}><Button size="sm" variant="outline" onClick={() => signOut(d)}>Sign out</Button></Show>
             </Row>
           )}</For>
@@ -177,7 +186,7 @@ export function McpAccess(props: { store: Store }) {
                   <label class="row">
                     <input type="checkbox" checked={chosen().includes(`${ext}/${c}`)}
                       onChange={(e) => setChosen(e.currentTarget.checked ? [...chosen(), `${ext}/${c}`] : chosen().filter((x) => x !== `${ext}/${c}`))} />
-                    {ext === CORE ? (c === "pages" ? "Notes" : "Calendar event text") : `${ext}/${c}`}
+                    {collectionName(props.store, ext, c)}
                   </label>
                 )}</For>
                 <label class="row"><input type="checkbox" checked={writes()} onChange={(e) => setWrites(e.currentTarget.checked)} /> Can change records</label>

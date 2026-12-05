@@ -8,7 +8,7 @@ import { IconButton } from "~/ui/icon-button";
 import { TextField, TextFieldInput } from "~/ui/text-field";
 import { Switch as Toggle, SwitchControl, SwitchLabel, SwitchThumb } from "~/ui/switch";
 import { AppPreview, SAMPLE_DAY, type PreviewDay } from "~/ui/app_preview";
-import { attempt } from "../notify";
+import { attempt, errorText } from "../notify";
 import { confirmLeave } from "./confirm";
 import { Gate, GateFoot, SetupSteps } from "./gate";
 import { PREFERENCE_GROUPS } from "../preference_fields.js";
@@ -104,7 +104,7 @@ export function Onboarding(props: { store: Store }) {
       }
       if (state.step === "look" || state.step === "first") setStep(state.step);
     } catch (e) {
-      setLoadError((e as Error)?.message || "Couldn't load where you left off.");
+      setLoadError(errorText(e));
     }
   }
   load();
@@ -149,7 +149,7 @@ export function Onboarding(props: { store: Store }) {
     workdaySave = props.store.onboardingStep("workday", { preferences: workday(), answers: answers(), at: "look" }).then(
       () => true,
       (e) => {
-        setSaveError((e as Error)?.message || "Couldn't save your hours. Try again.");
+        setSaveError(errorText(e));
         setStep("about");
         return false;
       }

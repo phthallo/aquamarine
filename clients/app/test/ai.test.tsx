@@ -265,7 +265,7 @@ describe("AI", () => {
     const { ai, fetch } = aiServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
     await store.refresh();
-    const assistant = await openTab(store, "assistant");
+    const assistant = await openTab(store, "ai");
     fireEvent.change(assistant.querySelector<HTMLInputElement>('[aria-label="Use AI"]')!, { target: { checked: true } });
     await wait();
     expect(store.aiEnabled).toBe(true);
@@ -288,7 +288,7 @@ describe("AI", () => {
     const { ai, fetch } = aiServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
     await store.refresh();
-    const el = await openTab(store, "assistant");
+    const el = await openTab(store, "ai");
     const box = el.querySelector<HTMLTextAreaElement>('textarea[aria-label="Instructions"]')!;
     expect(box.value).toBe("be brief");
     fireEvent.change(box, { target: { value: "answer in french" } });
@@ -342,7 +342,7 @@ describe("AI", () => {
     const keys = keysFor(store);
     keys.ready = async () => {};
     keys.encrypted = () => true;
-    let el = await openTab(store, "assistant");
+    let el = await openTab(store, "ai");
     const toggle = () => [...el.querySelectorAll("label.check")].find((l) => l.textContent === "Check with AI")!.querySelector("input")!;
     const agree = async () => {
       const ask = document.querySelector<HTMLElement>(".confirm")!;
@@ -368,7 +368,7 @@ describe("AI", () => {
     fireEvent.submit(form);
     await wait();
     developer.remove();
-    el = await openTab(store, "assistant");
+    el = await openTab(store, "ai");
     expect(toggle().checked).toBe(false);
     expect(await aiSuggestionsOn(store)).toEqual({ on: false, sealed: true });
 

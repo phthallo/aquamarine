@@ -6,7 +6,7 @@ import { attempt, note } from "../../notify";
 import { fmtRelative } from "../../format";
 import { inTauri, reloadApp } from "../../platform";
 import {
-  CLIENT_VERSION, clearFailures, diagnosticsReport, onFailures, recentFailures, serverNewer, short, staleClient, versionLine,
+  CLIENT_VERSION, clearFailures, diagnosticsReport, onFailures, recentFailures, serverNewer, staleClient, versionLine,
   type Failure, type ServerVersion
 } from "../../diagnostics";
 import { Row } from "./row";
@@ -87,12 +87,12 @@ export function About(props: { store: Store }) {
           <span class="version">{server() ? versionLine(server()!) : serverVersionFailed() ? "Unreachable" : "Loading"}</span>
         </Row>
         <Show when={updateAvailable()}>
-          <Row label="The server has a different version" hint={`This tab runs ${short(CLIENT_VERSION.commit)}. The server has ${short(server()!.web_commit || server()!.commit)}.`}>
+          <Row label="Update available" hint="Reload to use the version the server has.">
             <Button size="sm" onClick={reloadApp}>Reload</Button>
           </Row>
         </Show>
         <Show when={inTauri() && serverNewer(server())}>
-          <Row label="The server is newer than this app" />
+          <Row label="Update available" hint="The server is newer than this app. Install the latest desktop app to match it." />
         </Show>
       </div>
       <div class="group">

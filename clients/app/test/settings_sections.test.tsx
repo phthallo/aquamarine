@@ -3,8 +3,10 @@ import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { settingsScreen } from "../src/screens/settings";
+import { Shell } from "../src/screens/shell";
+import { render } from "solid-js/web";
 
-vi.mock("../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => false }));
+vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), openExternal: vi.fn(), localFs: () => null, inTauri: () => false }));
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -29,6 +31,77 @@ const submit = (form: HTMLFormElement) => form.dispatchEvent(new Event("submit",
 const type = (input: HTMLInputElement, value: string) => { input.value = value; input.dispatchEvent(new Event("input", { bubbles: true })); };
 
 describe("settings sections", () => {
+  it("opens on a list of sections on a phone, and each section has a link back to it", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: true, media: query, addEventListener() {}, removeEventListener() {} }));
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const frame = () => new Promise((r) => requestAnimationFrame(r));
+    try {
+      const el = settingsScreen(store).el;
+      document.body.append(el);
+      await tick();
+      expect(el.querySelector("[role=tablist]")).toBeNull();
+      expect([...el.querySelectorAll(".settings-list-heading")].map((h) => h.textContent)).toEqual(["You", "AI", "Workspace", "Account"]);
+      const row = (name: string) => [...el.querySelectorAll<HTMLAnchorElement>(".settings-list-row")].find((a) => a.textContent === name)!;
+      expect(row("Models and tools").getAttribute("href")).toBe("#/settings/models-and-tools");
+
+      // Outside the main view the route stays, so the section opens in place.
+      row("Developer").click();
+      await frame();
+      expect(el.querySelector("h1")!.textContent).toBe("Developer");
+      expect(el.textContent).toContain("Webhooks");
+      const back = el.querySelector<HTMLAnchorElement>(".settings-back")!;
+      expect(back.getAttribute("href")).toBe("#/settings");
+      expect(document.activeElement).toBe(back);
+      back.click();
+      await frame();
+      expect(document.activeElement).toBe(row("Developer"));
+      row("About").click();
+      await frame();
+      el.querySelector<HTMLButtonElement>(".settings-panel button")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await frame();
+      expect(document.activeElement).toBe(row("About"));
+      el.remove();
+
+      const linked = settingsScreen(store, "about").el;
+      document.body.append(linked);
+      await tick();
+      expect(linked.querySelector("h1")!.textContent).toBe("About");
+      expect(linked.querySelector(".settings-back")).not.toBeNull();
+      linked.remove();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("gives each section on a phone its own address, so Back returns to the list", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: true, media: query, addEventListener() {}, removeEventListener() {} }));
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    location.hash = "#/settings";
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <Shell store={store} />, root);
+    try {
+      const row = (name: string) => [...root.querySelectorAll<HTMLAnchorElement>(".settings-list-row")].find((a) => a.textContent === name);
+      await vi.waitFor(() => expect(row("Workday")).toBeDefined());
+      row("Workday")!.click();
+      await vi.waitFor(() => expect(location.hash).toBe("#/settings/workday"));
+      await vi.waitFor(() => expect(document.activeElement?.classList.contains("settings-back")).toBe(true));
+      expect(root.querySelector(".page.settings h1")!.textContent).toBe("Workday");
+
+      history.back();
+      await vi.waitFor(() => expect(location.hash).toBe("#/settings"));
+      await vi.waitFor(() => expect(document.activeElement).toBe(row("Workday")));
+    } finally {
+      dispose();
+      root.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("shows a new device token once and offers no sign out for the current device", async () => {
     const { el, show } = await open();
     await show("Account");
