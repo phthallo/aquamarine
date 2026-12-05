@@ -16,6 +16,7 @@ pub const CASES: &[Case] = &[
     case("sealed/pages-from-a-device", pages),
     case("sealed/calendar-events-from-a-device", calendar_events),
     case("sealed/attachments-from-a-device", attachments),
+    case("sealed/attachments-move-to-a-new-key", attachments_rekey),
     case("sealed/ai-event-accepted-in-the-app", ai_event),
     case("sealed/key-token-create", key_token_create),
     case("sealed/key-token-opens-and-seals", key_token_ring),
@@ -154,6 +155,84 @@ fn attachments(env: &Env) -> Outcome {
         Body::Raw("application/octet-stream", &bytes),
     )?
     .refused(422, "Key version must be 1, the current key")
+}
+
+/// Moving pages to a new key re-seals each sealed attachment's name, type
+/// and file key with them; the bytes stay as stored.
+fn attachments_rekey(env: &Env) -> Outcome {
+    let sealed = sealed_workspace(env)?;
+    let ws = &sealed.ws;
+    let id = Uuid::new_v4().to_string();
+    let fields = json!({ "name": "photo.png", "content_type": "image/png", "key": "k" });
+    let meta = seal(&sealed.pages, ws, "pages", &id, fields.clone())?;
+    let bytes = crypto::random::<64>().to_vec();
+    ws.call(
+        "POST",
+        &format!("/attachments?id={id}&key_version=1&ciphertext={meta}"),
+        Body::Raw("application/octet-stream", &bytes),
+    )?
+    .status(201)?;
+
+    let path = "/extensions/aquamarine/encryption/pages";
+    let stamped = |read: Resp| -> Result<Vec<Value>, String> {
+        read.body
+            .as_array()
+            .ok_or("records: expected a list")?
+            .iter()
+            .map(|r| Ok(json!({ "id": r["id"], "updated_at": r["updated_at"], "ciphertext": keys::blob()? })))
+            .collect()
+    };
+    let records = stamped(ws.get(&format!("{path}/records"))?)?;
+    let attached = stamped(ws.get(&format!("{path}/attached"))?)?;
+    let grant = keys::key_grant(ws.account_id, &sealed.kim.key, &sealed.kim, "pages", 2)?;
+    let pages = crypto::random::<32>().to_vec();
+    let aad = messages::record_aad(&ws.account(), CORE, "pages", &id, 2);
+    let resealed = crypto::encrypt(&pages, fields.to_string().as_bytes(), &aad)
+        .map_err(|e| e.to_string())?;
+    let put = |attachments: Value| {
+        ws.call(
+            "PUT",
+            path,
+            Body::Json(&json!({
+                "key_version": 2, "records": records, "attached": attached,
+                "attachments": attachments, "grants": [grant],
+            })),
+        )
+    };
+    put(json!([]))?.refused(
+        409,
+        "records changed since they were read; read them again and retry",
+    )?;
+    put(json!([{ "id": id, "ciphertext": resealed }]))?
+        .same("/encrypted_collections/pages", json!(2))?;
+
+    let list = ws.get("/attachments")?;
+    let row = list.body["attachments"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|r| r["id"] == json!(id)))
+        .ok_or("the attachment is gone after the move")?;
+    if row["key_version"] != json!(2) {
+        return Err(format!(
+            "key_version: expected 2, got {}",
+            row["key_version"]
+        ));
+    }
+    let clear = crypto::decrypt(
+        &pages,
+        row["ciphertext"].as_str().ok_or("no ciphertext")?,
+        &aad,
+    )
+    .map_err(|_| "the name does not open with the new key")?;
+    let opened: Value = serde_json::from_slice(&clear).map_err(|e| e.to_string())?;
+    if opened["name"] != json!("photo.png") {
+        return Err(format!("name: got {}", opened["name"]));
+    }
+    let file = ws.get(&format!("/attachments/{id}"))?;
+    file.status(200)?;
+    if file.bytes != bytes {
+        return Err("download after the move: the bytes differ".into());
+    }
+    Ok(())
 }
 
 fn expect_open(

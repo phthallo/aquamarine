@@ -596,6 +596,7 @@ async fn update(
     }
     if install.core() && collection == PAGES.table {
         rewrite_attached(&mut tx, account, version_column, &params).await?;
+        rewrite_attachments(&mut tx, account, version_column, &params).await?;
     }
     sqlx::query(
         "DELETE FROM collection_keys WHERE account_id = $1 AND extension_id = $2 \
@@ -909,6 +910,51 @@ async fn rewrite_attached(
         .bind(now)
         .execute(&mut *tx)
         .await?;
+    }
+    Ok(())
+}
+
+/// The sealed attachments of a pages re-key, each name, type and file key
+/// sealed under the new key; the bytes stay under their own file keys.
+/// Attachments never change once made, so the device must send exactly
+/// the sealed ones stored now.
+async fn rewrite_attachments(
+    tx: &mut PgConnection,
+    account: Uuid,
+    version: i32,
+    params: &Params,
+) -> Result<(), ApiError> {
+    let mut sent: HashMap<String, String> = HashMap::new();
+    for raw in keys::array(params.get("attachments")) {
+        let Value::Object(raw) = raw else {
+            return Err(conflict());
+        };
+        let id = raw.get("id").map(params::to_s).unwrap_or_default();
+        let ciphertext = raw.get("ciphertext").map(params::to_s).unwrap_or_default();
+        sent.insert(id, ciphertext);
+    }
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM attachments WHERE account_id = $1 AND sealed ORDER BY id FOR UPDATE",
+    )
+    .bind(account)
+    .fetch_all(&mut *tx)
+    .await?;
+    if ids.len() != sent.len() {
+        return Err(conflict());
+    }
+    for id in ids {
+        let ciphertext = sent.get(&id.to_string()).ok_or_else(conflict)?;
+        if ciphertext.len() > ATTACHED_MAX_CIPHERTEXT_BYTES || !crypto::well_formed(ciphertext) {
+            return Err(params::invalid(&[
+                "Ciphertext is not an encrypted value".into()
+            ]));
+        }
+        sqlx::query("UPDATE attachments SET ciphertext = $2, key_version = $3 WHERE id = $1")
+            .bind(id)
+            .bind(ciphertext)
+            .bind(version)
+            .execute(&mut *tx)
+            .await?;
     }
     Ok(())
 }

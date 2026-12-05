@@ -36,7 +36,7 @@ On confirm for the core collections, the app first sends the outbox ([records an
 
 ### While extended
 
-The records are read, sealed and sent. A record that changed on the server since this device read it makes the re-encryption refuse. A write checked against the collection's old key state is refused once the collection has moved to a new key.
+The records are read, sealed and sent. Moving notes to a new key also re-seals each encrypted attachment's name, type and file key; the file bytes stay as uploaded, since each file has its own key. A record that changed on the server since this device read it makes the re-encryption refuse. A write checked against the collection's old key state is refused once the collection has moved to a new key.
 
 ### Finishing
 
