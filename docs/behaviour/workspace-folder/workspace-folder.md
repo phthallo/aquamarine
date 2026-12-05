@@ -147,6 +147,7 @@ After any of these the folder holds the last complete write, plus any file edits
 - **Frontmatter** of a file without it is not added to the file, unless the note changes; an adopted note keeps its text as is.
 - **The index deleted.** All notes in the folder are adopted again as new pages, so every note appears twice. Not confirmed.
 - **Hidden entries and other files** are ignored.
+- **Attachments** are written once at the top level of the folder under their own name, and removed when they are deleted in the app. Files added or changed in the folder are not uploaded; the copy goes one way only. A file whose name equals a note's path is not written.
 - **A conflict copy** is written as "<title> (conflict copy).md" at the top level after the next run.
 - **Large folders.** The first run fetches missing bodies six at a time.
 - **Sections.** Deleting a section from `sections.json` archives it, and what it held moves up a level.
