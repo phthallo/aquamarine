@@ -8,7 +8,7 @@
 // under the pages key like a note. The server never sees the name.
 import { ApiError, type Api } from "./api";
 import { encode, decode, randomBytes } from "./collection_crypto";
-import { namesImage } from "./markdown";
+import { namesImage, noteWikilinks } from "./markdown";
 import type { Change, StoredAttachment } from "./types";
 
 const IV_BYTES = 12;
@@ -350,29 +350,31 @@ export class Attachments {
   }
 
   // Adds files read from an imported vault under their own names. A file
-  // whose name and bytes are already here is not sent again. `renamed`
-  // maps a name, lower case, to the one a clash gave it instead.
+  // whose name and bytes are already here is not sent again. `placed` maps
+  // each file's vault path, lower case, to its name in the workspace.
   async importFiles(files: { name: string; file: File }[]) {
-    const renamed = new Map<string, string>();
+    const placed: Placed = new Map();
     const failed: { name: string; reason: string }[] = [];
     let added = 0;
     for (const { name: path, file } of files) {
       const name = cleanName(path.split("/").pop() || path);
-      if (!name) continue;
       const existing = this.find(name);
-      if (existing?.sha256 && existing.sha256 === (await digest(new Uint8Array(await file.arrayBuffer())))) continue;
+      if (existing?.sha256 && existing.sha256 === (await digest(new Uint8Array(await file.arrayBuffer())))) {
+        placed.set(vaultPath(path), existing.name);
+        continue;
+      }
       const upload: Upload = { id: crypto.randomUUID(), file, name: freeName(name, (n) => this.find(n) != null), error: null, edit: { insert() {}, replace() {} }, sent: Promise.resolve() };
       try {
         const made = await this.store(upload);
         this.put(made);
         added++;
-        if (made.name !== name) renamed.set(key(name), made.name);
+        placed.set(vaultPath(path), made.name);
       } catch (e) {
         failed.push({ name, reason: e instanceof Error ? e.message : String(e) });
       }
     }
     this.host.changed();
-    return { renamed, added, failed };
+    return { placed, added, failed };
   }
 }
 
@@ -381,13 +383,37 @@ async function digest(bytes: Uint8Array) {
   return [...hash].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-const LINK = /(!?\[\[)([^\]|#\n]+)/g;
+// An imported vault's files: each path, lower case, and the name the file
+// has in the workspace.
+export type Placed = Map<string, string>;
 
-// Points each wikilink to a file in `renamed` at its new name.
-export function renameLinks(body: string, renamed: Map<string, string>) {
-  if (!renamed.size) return body;
-  return body.replace(LINK, (whole, open: string, title: string) => {
-    const next = renamed.get(key(title));
-    return next ? open + next : whole;
-  });
+const vaultPath = (path: string) => path.replace(/^\/+/, "").trim().toLowerCase();
+const folderOf = (path: string) => path.slice(0, path.lastIndexOf("/") + 1);
+
+// The file a link in the note at `notePath` goes to, as Obsidian finds it:
+// a link with a folder names the file whose path ends with it; a bare name
+// is the file of that name, the one in the note's own folder when there
+// are several, else the one with the shortest path.
+function resolveFile(title: string, notePath: string, placed: Placed): string | undefined {
+  const link = vaultPath(title);
+  const matches = [...placed.keys()].filter((p) => p === link || p.endsWith(`/${link}`));
+  if (!matches.length) return undefined;
+  const here = folderOf(vaultPath(notePath));
+  const best = matches.find((p) => folderOf(p) === here) ?? matches.sort((a, b) => a.length - b.length || (a < b ? -1 : 1))[0];
+  return placed.get(best);
+}
+
+// Points each wikilink to an imported file at the name it was given, when
+// a clash renamed it. Links in code are left as written.
+export function renameLinks(body: string, notePath: string, placed: Placed) {
+  if (!placed.size) return body;
+  let out = "";
+  let at = 0;
+  for (const { title, titleFrom, titleTo } of noteWikilinks(body)) {
+    const name = resolveFile(title, notePath, placed);
+    if (!name || name.toLowerCase() === key(title)) continue;
+    out += body.slice(at, titleFrom) + name;
+    at = titleTo;
+  }
+  return out + body.slice(at);
 }

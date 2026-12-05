@@ -90,4 +90,26 @@ describe("attachments in export and import", () => {
     ]);
     expect(server.state.imported).toEqual({ "Trip.md": "![[photo 1.png|300]] and ![[same.png]] and [[map.pdf]]" });
   });
+
+  it("points each link at the file Obsidian would open when two folders hold files of one name, leaving code alone", async () => {
+    const { server, store } = await plainStore();
+    await store.attachments.load();
+    await store.attachments.add(new File([PHOTO], "photo.png", { type: "image/png" }), none).sent;
+    const code = "`![[photo.png]]`\n```\n![[photo.png]]\n```";
+    const vault = zipSync({
+      "a/photo.png": OTHER,
+      "b/photo.png": strToU8("third"),
+      "a/Note.md": strToU8(`![[photo.png]] ![[b/photo.png]] ${code}`),
+      "b/Note.md": strToU8("![[photo.png]] ![[a/photo.png]]"),
+      "Top.md": strToU8("![[photo.png]]")
+    });
+
+    await store.importNotes([new File([vault], "vault.zip", { type: "application/zip" })]);
+
+    expect(server.state.imported).toEqual({
+      "a/Note.md": `![[photo 1.png]] ![[photo 2.png]] ${code}`,
+      "b/Note.md": "![[photo 2.png]] ![[photo 1.png]]",
+      "Top.md": "![[photo 1.png]]"
+    });
+  });
 });
