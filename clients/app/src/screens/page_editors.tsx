@@ -11,7 +11,7 @@ import { refreshRichSuggestions, refreshSourceSuggestions, richSuggestions, sour
 import { noteSuggestions, type SuggestSource } from "./note_suggestions";
 import { render, splitFrontmatter, type AttachmentLookup } from "../markdown";
 import type { NoteEdit } from "../attachments";
-import { TextSelection } from "prosemirror-state";
+import { NodeSelection, TextSelection } from "prosemirror-state";
 import { parseReference, referenceHref, referenceLabel, referenceMarkdown } from "../references";
 import { referencePicker, WIKILINK_CLAIM, type ReferenceSource } from "./reference_picker";
 import "prosemirror-view/style/prosemirror.css";
@@ -165,7 +165,10 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
   function place(v: RichView) {
     picker.update(typed(v));
     const sel = v.state.selection;
-    const idle = sel.empty || !v.hasFocus() || v.state.doc.nodeAt(sel.from)?.type === schema.nodes.raw;
+    const node = v.state.doc.nodeAt(sel.from);
+    // A selected image has no text to format.
+    const embed = sel instanceof NodeSelection && node?.type === schema.nodes.wikilink && String(node.attrs.raw).startsWith("!");
+    const idle = sel.empty || !v.hasFocus() || node?.type === schema.nodes.raw || embed;
     if (linking() == null && asking() == null && idle) { setMenu(null); return; }
     const start = v.coordsAtPos(sel.from);
     const end = v.coordsAtPos(sel.to);

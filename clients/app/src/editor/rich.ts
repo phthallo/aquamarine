@@ -366,6 +366,18 @@ class EmbedView implements NodeView {
   }
 }
 
+// Enter on a selected image or link starts a new line after it instead of
+// replacing it.
+const enterAfterSelectedNode: Command = (state, dispatch) => {
+  const sel = state.selection;
+  if (!(sel instanceof NodeSelection) || !sel.node.isInline) return false;
+  if (dispatch) {
+    const tr = state.tr.setSelection(TextSelection.create(state.doc, sel.to));
+    dispatch(tr.split(sel.to).scrollIntoView());
+  }
+  return true;
+};
+
 function droppedFiles(data: DataTransfer | null): File[] {
   return data ? [...data.files] : [];
 }
@@ -558,7 +570,7 @@ export function createState(doc: Node, options: Pick<RichOptions, "placeholder">
         "Mod-Shift-z": redo,
         Backspace: chainCommands(undoInputRule, selectWhole(-1)),
         Delete: selectWhole(1),
-        Enter: splitListItem(n.list_item),
+        Enter: chainCommands(enterAfterSelectedNode, splitListItem(n.list_item)),
         "Shift-Enter": chainCommands(exitCode, (state, dispatch) => {
           if (dispatch) dispatch(state.tr.replaceSelectionWith(n.hard_break.create()).scrollIntoView());
           return true;

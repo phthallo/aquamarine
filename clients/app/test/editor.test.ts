@@ -346,6 +346,19 @@ describe("deleting a whole block", () => {
   });
 });
 
+describe("a selected image", () => {
+  it("starts a new line after it on Enter instead of replacing it", () => {
+    const { view, parsed } = viewAt("Trip ![[photo.png]]\n", "Trip");
+    let at = -1;
+    view.state.doc.descendants((node, pos) => { if (node.type === schema.nodes.wikilink) at = pos; });
+    view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, at)));
+    view.someProp("handleKeyDown", (f) => f(view, new KeyboardEvent("keydown", { key: "Enter" })));
+    type(view, "Next");
+    expect(toMarkdown(view.state.doc, parsed)).toBe("Trip ![[photo.png]]\n\nNext\n");
+    view.destroy();
+  });
+});
+
 describe("structural selection", () => {
   it("grows from the word to the line, the list and the page, and shrinks back", () => {
     const { view } = viewAt("- one two\n- three\n", "w");
