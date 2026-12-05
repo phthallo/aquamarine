@@ -22,6 +22,8 @@ export interface Attachment {
   sealed: boolean;
   // A sealed file's key, base64url.
   key?: string;
+  // Of the bytes as added, hex; files sealed before it was kept have none.
+  sha256?: string;
 }
 
 // The pages key, as the store holds it.
@@ -135,6 +137,9 @@ export class Attachments {
   private loading = new Map<string, Promise<string | null>>();
   uploads: Upload[] = [];
 
+  // The server's list has been read since the workspace opened.
+  loaded = false;
+
   constructor(host: AttachmentHost) { this.host = host; }
 
   list(): Attachment[] { return [...this.byId.values()]; }
@@ -164,12 +169,15 @@ export class Attachments {
     const out: Attachment[] = [];
     for (const row of rows) {
       if (!row.sealed) {
-        if (row.name) out.push({ id: row.id, name: row.name, content_type: row.content_type, size: row.size, sealed: false });
+        if (row.name) out.push({ id: row.id, name: row.name, content_type: row.content_type, size: row.size, sealed: false, sha256: row.sha256 });
         continue;
       }
       const d = open.get(row.id);
       if (d && typeof d.name === "string" && typeof d.key === "string") {
-        out.push({ id: row.id, name: d.name, content_type: typeof d.content_type === "string" ? d.content_type : "application/octet-stream", size: row.size, sealed: true, key: d.key });
+        out.push({
+          id: row.id, name: d.name, content_type: typeof d.content_type === "string" ? d.content_type : "application/octet-stream", size: row.size, sealed: true, key: d.key,
+          ...(typeof d.sha256 === "string" ? { sha256: d.sha256 } : {})
+        });
       }
     }
     return out;
@@ -179,6 +187,9 @@ export class Attachments {
   async load() {
     const rows = await this.host.api().attachments();
     const list = await this.opened(rows);
+    this.loaded = true;
+    const same = list.length === this.byId.size && list.every((a) => this.byId.get(a.id)?.name === a.name);
+    if (same) return;
     const kept = new Set(list.map((a) => a.id));
     for (const id of [...this.byId.keys()]) if (!kept.has(id)) this.drop(id);
     for (const a of list) this.put(a);
@@ -198,6 +209,7 @@ export class Attachments {
 
   clear() {
     for (const id of [...this.byId.keys()]) this.drop(id);
+    this.loaded = false;
     this.loading.clear();
     this.uploads = [];
   }
@@ -313,16 +325,60 @@ export class Attachments {
     const type = file.type || "application/octet-stream";
     if (!(await this.host.keys().encrypted())) {
       const row = await api.uploadAttachment(id, { name: upload.name }, file, type);
-      return { id: row.id, name: row.name!, content_type: row.content_type, size: row.size, sealed: false };
+      return { id: row.id, name: row.name!, content_type: row.content_type, size: row.size, sealed: false, sha256: row.sha256 };
     }
     const account = this.host.account();
     if (!account) throw new Error("No workspace is open.");
     // The server cannot see sealed names, so this device keeps them unique.
     const name = freeName(upload.name, (n) => { const a = this.find(n); return a != null && a.id !== id; });
     const raw = randomBytes(KEY_BYTES);
-    const body = await encryptFile(raw, new Uint8Array(await file.arrayBuffer()), aad(account, id));
-    const sealed = await this.host.keys().seal(id, { name, content_type: type, key: encode(raw) });
+    const plain = new Uint8Array(await file.arrayBuffer());
+    const sha256 = await digest(plain);
+    const body = await encryptFile(raw, plain, aad(account, id));
+    const sealed = await this.host.keys().seal(id, { name, content_type: type, key: encode(raw), sha256 });
     const row = await api.uploadAttachment(id, { ciphertext: sealed.ciphertext, key_version: String(sealed.key_version) }, body, "application/octet-stream");
-    return { id: row.id, name, content_type: type, size: file.size, sealed: true, key: encode(raw) };
+    return { id: row.id, name, content_type: type, size: file.size, sealed: true, key: encode(raw), sha256 };
   }
+
+  // Adds files read from an imported vault under their own names. A file
+  // whose name and bytes are already here is not sent again. `renamed`
+  // maps a name, lower case, to the one a clash gave it instead.
+  async importFiles(files: { name: string; file: File }[]) {
+    const renamed = new Map<string, string>();
+    const failed: { name: string; reason: string }[] = [];
+    let added = 0;
+    for (const { name: path, file } of files) {
+      const name = cleanName(path.split("/").pop() || path);
+      if (!name) continue;
+      const existing = this.find(name);
+      if (existing?.sha256 && existing.sha256 === (await digest(new Uint8Array(await file.arrayBuffer())))) continue;
+      const upload: Upload = { id: crypto.randomUUID(), file, name: freeName(name, (n) => this.find(n) != null), error: null, edit: { insert() {}, replace() {} }, sent: Promise.resolve() };
+      try {
+        const made = await this.store(upload);
+        this.put(made);
+        added++;
+        if (made.name !== name) renamed.set(key(name), made.name);
+      } catch (e) {
+        failed.push({ name, reason: e instanceof Error ? e.message : String(e) });
+      }
+    }
+    this.host.changed();
+    return { renamed, added, failed };
+  }
+}
+
+async function digest(bytes: Uint8Array) {
+  const hash = new Uint8Array(await subtle().digest("SHA-256", new Uint8Array(bytes)));
+  return [...hash].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+const LINK = /(!?\[\[)([^\]|#\n]+)/g;
+
+// Points each wikilink to a file in `renamed` at its new name.
+export function renameLinks(body: string, renamed: Map<string, string>) {
+  if (!renamed.size) return body;
+  return body.replace(LINK, (whole, open: string, title: string) => {
+    const next = renamed.get(key(title));
+    return next ? open + next : whole;
+  });
 }
