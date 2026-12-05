@@ -271,7 +271,7 @@ export function Shell(props: { store: Store }) {
   }
 
   function keydown(e: KeyboardEvent) {
-    // The page editor handles its own formatting keys, such as Mod-k.
+    // The page editor handles its own formatting keys, such as Mod-Shift-k.
     if (e.defaultPrevented) return;
     if (e.key === "Escape" && drawer()) { setDrawer(false); return; }
     const mod = e.ctrlKey || e.metaKey;
@@ -503,6 +503,7 @@ export function Shell(props: { store: Store }) {
     { label: "Search and commands", keys: paletteKeys() },
     { label: "Undo", keys: "Mod+Z" },
     { label: "Redo", keys: "Mod+Shift+Z" },
+    { label: "Insert link (editor)", keys: "Mod+Shift+K" },
     ...commands().flatMap((c) => (c.keys ? [{ label: c.label, keys: c.keys }] : []))
   ];
   const current = (key: string) => (head() === key ? "page" : undefined);

@@ -167,7 +167,36 @@ describe("task editor", () => {
     expect(request(server, "PATCH", "/tasks/t1").body).toEqual({ scheduled_at: "2026-11-20T05:45:00.000Z" });
   });
 
-  it("drops a subtask the server refuses from the list", async () => {
+  it("shows why a refused task was not saved, sends it again on Save, and discards it", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    server.state.refuse = true;
+    const draft = await store.createTask({ title: "Pack everything" });
+    const other = await store.createTask({ title: "Unwanted" });
+    await store.flush();
+    server.state.refuse = false;
+
+    let closed = taskEditor(store, { id: draft.id });
+    await wait(0);
+    let dialog = document.querySelector<HTMLElement>(".task-editor")!;
+    expect(q(dialog, ".draft-notice").textContent).toContain("Not saved: Title is too long. Save to try again.");
+    type(q(dialog, "#task-title"), "Pack");
+    submit(dialog);
+    await closed;
+    await vi.waitFor(() => expect(server.state.tasks.map((t: { title: string }) => t.title)).toContain("Pack"));
+    expect(store.draftError(draft.id)).toBeNull();
+
+    closed = taskEditor(store, { id: other.id });
+    await wait(0);
+    dialog = document.querySelector<HTMLElement>(".task-editor")!;
+    button(q(dialog, ".draft-notice"), "Discard").click();
+    await closed;
+    expect(store.tasks.has(other.id)).toBe(false);
+    expect(server.state.tasks.map((t: { title: string }) => t.title)).not.toContain("Unwanted");
+  });
+
+  it("keeps a subtask the server refuses in the list, marked, and sends it once renamed", async () => {
     const tasks = [
       { id: "t1", title: "Pack", status: "inbox", position: 1, tags: [] },
       { id: "t2", title: "Socks", status: "inbox", position: 2, tags: [], parent_id: "t1" }
@@ -175,14 +204,23 @@ describe("task editor", () => {
     const { server, dialog, store, closed } = await open({ id: "t1" }, { tasks });
     await wait(10);
     const names = () => [...dialog.querySelectorAll<HTMLInputElement>(".subtasks .subtask-title")].map((n) => n.value);
+    const marks = () => [...dialog.querySelectorAll<HTMLElement>(".subtasks .draft-error")].map((m) => [m.textContent, m.title]);
     server.state.refuse = true;
     const add = q(dialog, "#task-subtask");
     type(add, "Charger");
     add.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true, bubbles: true }));
     await store.flush();
     await wait(10);
-    expect(names()).toEqual(["Socks"]);
+    expect(names()).toEqual(["Socks", "Charger"]);
+    expect(marks()).toEqual([["Not saved", "Title is too long"]]);
+
     server.state.refuse = false;
+    const charger = dialog.querySelectorAll<HTMLInputElement>(".subtasks .subtask-title")[1];
+    charger.value = "Phone charger";
+    charger.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(server.state.tasks.find((t: { id: string; parent_id?: string }) => t.parent_id === "t1" && t.id !== "t2")?.title).toBe("Phone charger"));
+    await wait(10);
+    expect(marks()).toEqual([]);
     submit(dialog);
     await closed;
   });

@@ -423,25 +423,118 @@ fn squeeze_spaces(text: &str) -> String {
     out
 }
 
+/// A line a capture makes a task of, with the heading it sits under.
+#[derive(Debug, PartialEq)]
+struct Candidate {
+    text: String,
+    heading: Option<String>,
+}
+
 /// `Capture#extract`: one line is one task; otherwise the bulleted lines,
-/// or every line when none is bulleted.
-fn candidates(text: &str) -> Vec<String> {
+/// or every line when none is bulleted. A plain line directly above
+/// bulleted ones is their heading, without its leading "#"s and trailing
+/// ":"; other plain lines among bulleted ones are dropped.
+fn candidates(text: &str) -> Vec<Candidate> {
     let lines: Vec<&str> = text
         .split_inclusive('\n')
         .map(params::strip)
         .filter(|line| !params::blank(line))
         .collect();
     let bullet = &PATTERNS.bullet;
-    let bulleted: Vec<&str> = lines
-        .iter()
-        .copied()
-        .filter(|line| bullet.is_match(line))
-        .collect();
-    let picked = if bulleted.is_empty() { lines } else { bulleted };
+    if !lines.iter().any(|line| bullet.is_match(line)) {
+        return lines
+            .into_iter()
+            .map(|line| Candidate {
+                text: line.to_string(),
+                heading: None,
+            })
+            .collect();
+    }
+    let mut picked = Vec::new();
+    let mut heading: Option<String> = None;
+    for (i, line) in lines.iter().enumerate() {
+        if bullet.is_match(line) {
+            picked.push(Candidate {
+                text: bullet.replace(line, "").into_owned(),
+                heading: heading.clone(),
+            });
+        } else if lines.get(i + 1).is_some_and(|next| bullet.is_match(next)) {
+            let name = line.trim_start_matches('#').trim_end_matches([':', '：']);
+            let name = params::strip(name);
+            heading = (!params::blank(name)).then(|| name.to_string());
+        }
+    }
     picked
-        .into_iter()
-        .map(|line| bullet.replace(line, "").into_owned())
-        .collect()
+}
+
+/// A line parsed, then given its heading's project when it names none of
+/// its own, or its heading's tag.
+fn parse_candidate(
+    line: &Candidate,
+    today: NaiveDate,
+    zone: Tz,
+    projects: &[Project],
+) -> Result<Parsed, ApiError> {
+    let mut parsed = parse_line(&line.text, today, zone, projects)?;
+    match line
+        .heading
+        .as_deref()
+        .and_then(|h| heading_context(h, projects))
+    {
+        Some(Context::Project(id)) => {
+            parsed.project_id.get_or_insert(id);
+        }
+        Some(Context::Tag(tag)) if !parsed.tags.iter().any(|t| tags::normalize(t) == tag) => {
+            parsed.tags.push(tag);
+        }
+        _ => {}
+    }
+    Ok(parsed)
+}
+
+/// What a heading gives the tasks under it: the project it names, by name
+/// or keyword, or else a tag of its words.
+#[derive(Debug, PartialEq)]
+enum Context {
+    Project(Uuid),
+    Tag(String),
+}
+
+fn heading_context(heading: &str, projects: &[Project]) -> Option<Context> {
+    let slug = tag_slug(heading);
+    let lower = heading.to_lowercase();
+    let named = projects.iter().find(|project| {
+        project.name.to_lowercase() == lower
+            || (!slug.is_empty()
+                && (project.keyword.as_deref() == Some(slug.as_str())
+                    || tag_slug(&project.name) == slug))
+    });
+    match named {
+        Some(project) => Some(Context::Project(project.id)),
+        None if slug.is_empty() => None,
+        None => Some(Context::Tag(slug)),
+    }
+}
+
+/// A tag name from free text: lowercase letters, digits and "_" joined by
+/// "-", within a tag's 40 characters.
+fn tag_slug(text: &str) -> String {
+    let mut slug = String::new();
+    for word in text
+        .to_lowercase()
+        .split(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
+        .filter(|word| !word.is_empty())
+    {
+        if !slug.is_empty() {
+            slug.push('-');
+        }
+        slug.push_str(word);
+    }
+    slug.chars()
+        .take(40)
+        .collect::<String>()
+        .trim_end_matches('-')
+        .to_string()
 }
 
 /// `POST /captures`: `Capture.run!`. A repeat of a create with the same
@@ -518,7 +611,10 @@ async fn capture(
     }
     let capture = id.unwrap_or_else(Uuid::new_v4);
     let lines = candidates(text);
-    let projects = if lines.iter().any(|l| l.contains('#')) {
+    let projects = if lines
+        .iter()
+        .any(|l| l.text.contains('#') || l.heading.is_some())
+    {
         active_projects(&mut tx, ws.account_id).await?
     } else {
         Vec::new()
@@ -529,7 +625,7 @@ async fn capture(
     let mut made = Vec::with_capacity(lines.len());
     let mut changes = Changes::new(ws.account_id);
     for (index, line) in lines.iter().enumerate() {
-        let parsed = parse_line(line, today, ws.zone, &projects)?;
+        let parsed = parse_candidate(line, today, ws.zone, &projects)?;
         let mut task = Stored::new();
         task.id = task_id(capture, index);
         task.f = Fields {
@@ -798,20 +894,116 @@ mod tests {
         assert_eq!(parsed("Plan next week").due_on, Some(date(2026, 11, 9)));
     }
 
+    fn texts(text: &str) -> Vec<String> {
+        candidates(text).into_iter().map(|c| c.text).collect()
+    }
+
     #[test]
     fn a_paste_becomes_one_task_per_bullet_or_else_per_line() {
         assert_eq!(
-            candidates("Shopping\n- milk\n- eggs 10m\n* bread #home"),
+            texts("Shopping\n- milk\n- eggs 10m\n* bread #home"),
             ["milk", "eggs 10m", "bread #home"]
         );
         assert_eq!(
-            candidates("Call mum\n\nBook the car in\n"),
+            texts("Call mum\n\nBook the car in\n"),
             ["Call mum", "Book the car in"]
         );
-        assert_eq!(candidates("  - one thing  "), ["one thing"]);
-        assert_eq!(
-            candidates("a\nb\nc\nd\ne\nf"),
-            ["a", "b", "c", "d", "e", "f"]
-        );
+        assert_eq!(texts("  - one thing  "), ["one thing"]);
+        assert_eq!(texts("a\nb\nc\nd\ne\nf"), ["a", "b", "c", "d", "e", "f"]);
+    }
+
+    /// A task's title, project id and tags.
+    type Made = (String, Option<u128>, Vec<String>);
+
+    /// Each task's title, project and tags, for a capture in a workspace
+    /// with the projects Work (keyword "work") and Home (no keyword).
+    fn captured(text: &str) -> Vec<Made> {
+        let mut projects = work();
+        projects.push(Project {
+            id: Uuid::from_u128(2),
+            name: "Home".into(),
+            keyword: None,
+        });
+        candidates(text)
+            .iter()
+            .map(|c| {
+                let p = parse_candidate(c, TUESDAY, Tz::UTC, &projects).expect("a parse");
+                (p.title, p.project_id.map(|id| id.as_u128()), p.tags)
+            })
+            .collect()
+    }
+
+    fn task(title: &str, project: Option<u128>, tags: &[&str]) -> Made {
+        (
+            title.into(),
+            project,
+            tags.iter().map(|t| t.to_string()).collect(),
+        )
+    }
+
+    #[test]
+    fn a_heading_above_a_list_puts_its_tasks_in_the_project_it_names_or_tags_them() {
+        let cases: &[(&str, Vec<Made>)] = &[
+            (
+                "## Groceries\n- milk\n- eggs",
+                vec![
+                    task("milk", None, &["groceries"]),
+                    task("eggs", None, &["groceries"]),
+                ],
+            ),
+            (
+                "Groceries:\n- milk",
+                vec![task("milk", None, &["groceries"])],
+            ),
+            (
+                "# work stuff\n- email Bob",
+                vec![task("email Bob", None, &["work-stuff"])],
+            ),
+            ("# Work\n- email Bob", vec![task("email Bob", Some(1), &[])]),
+            ("WORK:\n1. email Bob", vec![task("email Bob", Some(1), &[])]),
+            ("#work\n- email Bob", vec![task("email Bob", Some(1), &[])]),
+            ("🏠 Home\n- vacuum", vec![task("vacuum", Some(2), &[])]),
+            (
+                "🛒 Groceries 🥛\n- milk",
+                vec![task("milk", None, &["groceries"])],
+            ),
+            ("## 🛒\n- milk", vec![task("milk", None, &[])]),
+            (
+                "Errands, Saturday:\n- post office",
+                vec![task("post office", None, &["errands-saturday"])],
+            ),
+            (
+                "## Home\n- vacuum\n\n## Work\n- email Bob #urgent",
+                vec![
+                    task("vacuum", Some(2), &[]),
+                    task("email Bob", Some(1), &["urgent"]),
+                ],
+            ),
+            // A line's own project wins; the heading's tag is not added twice.
+            (
+                "## Home\n- email Bob #work",
+                vec![task("email Bob", Some(1), &[])],
+            ),
+            (
+                "Groceries\n- milk #groceries",
+                vec![task("milk", None, &["groceries"])],
+            ),
+            // A heading with no list under it is left as it was.
+            (
+                "## Groceries\nmilk\neggs",
+                vec![
+                    task("## Groceries", None, &[]),
+                    task("milk", None, &[]),
+                    task("eggs", None, &[]),
+                ],
+            ),
+            ("- milk\n## Later", vec![task("milk", None, &[])]),
+        ];
+        for (text, want) in cases {
+            assert_eq!(&captured(text), want, "{text:?}");
+        }
+        let long = captured(&format!("{}\n- milk", "word ".repeat(20)));
+        assert!(long[0].2[0].chars().count() <= 40);
+        assert!(!long[0].2[0].ends_with('-'));
     }
 }

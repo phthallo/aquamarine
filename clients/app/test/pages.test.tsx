@@ -845,6 +845,33 @@ describe("pages tree", () => {
     screen.dispose!();
   });
 
+  it("marks a note the server refused, and sends it again from the note's Try again", async () => {
+    const server = fakeServer({ pages: tree });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    server.state.refuse = true;
+    const made = store.createPage("Plan", "Typed text");
+    await store.flush();
+    const list = pagesScreen(store, nav);
+    document.body.append(list.el);
+    await wait(20);
+    const mark = q<HTMLElement>(list.el, ".page-tree .draft-error");
+    expect([mark.textContent, mark.title]).toEqual(["Not saved", "Title is too long"]);
+    list.dispose!();
+
+    server.state.refuse = false;
+    const page = pageScreen(store, nav, made.id);
+    document.body.append(page.el);
+    await wait(20);
+    const notice = q<HTMLElement>(page.el, ".draft-notice");
+    expect(notice.textContent).toContain("Not saved: Title is too long");
+    [...notice.querySelectorAll("button")].find((b) => b.textContent === "Try again")!.click();
+    await vi.waitFor(() => expect(server.state.pages.map((p: { title: string; body?: string }) => [p.title, p.body])).toContainEqual(["Plan", "Typed text"]));
+    await wait(20);
+    expect(page.el.querySelector(".draft-notice")).toBeNull();
+    page.dispose!();
+  });
+
   it("renames a page with F2, and with a double click only when double-click opens a tab is off, but never a locked one", async () => {
     const server = fakeServer({ pages: tree });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });

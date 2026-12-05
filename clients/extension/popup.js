@@ -2,12 +2,16 @@ const $ = (id) => document.getElementById(id);
 
 async function init() {
   const settings = await AquamarineApi.settings();
-  if (!settings.server || !settings.token) {
+  if (!settings.server || (!settings.token && !settings.signedOut)) {
     $("connect").hidden = false;
     $("open-options").addEventListener("click", () => ext.runtime.openOptionsPage());
     return;
   }
   $("app").hidden = false;
+  $("sign-in").addEventListener("click", (event) => {
+    event.preventDefault();
+    ext.runtime.openOptionsPage();
+  });
   $("open").href = settings.server;
 
   const stored = await ext.storage.local.get([ "today", "me" ]);
@@ -23,7 +27,7 @@ async function init() {
     await withStatus("Adding", async () => {
       const result = await AquamarineApi.capture(text);
       $("text").value = "";
-      if (!result) return QUEUED;
+      if (!result) return queued();
       const n = result.tasks.length;
       return n === 1 ? "Added" : `Added ${n}`;
     });
@@ -34,13 +38,17 @@ async function init() {
     const [ tab ] = await ext.tabs.query({ active: true, currentWindow: true });
     if (!tab?.url) return;
     await withStatus("Saving", async () => {
-      return (await AquamarineApi.createTask({ title: (tab.title || tab.url).slice(0, 300), notes: tab.url })) ? "Saved" : QUEUED;
+      return (await AquamarineApi.createTask({ title: (tab.title || tab.url).slice(0, 300), notes: tab.url })) ? "Saved" : queued();
     });
     refresh();
   });
 }
 
-const QUEUED = "The server is not answering. Saved here; it sends when the server is back.";
+async function queued() {
+  return (await AquamarineApi.settings()).signedOut
+    ? "Signed out. Saved here; it sends after you sign in."
+    : "The server is not answering. Saved here; it sends when the server is back.";
+}
 
 async function refresh() {
   try {
@@ -113,6 +121,7 @@ async function withStatus(working, fn) {
 function setStatus(text, kind) {
   $("status").textContent = text;
   $("status").className = kind;
+  AquamarineApi.settings().then(({ signedOut }) => { $("sign-in").hidden = !signedOut; });
 }
 
 const describe = (error) => AquamarineApi.describe(error);

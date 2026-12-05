@@ -650,6 +650,8 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .task .title { display: block; color: var(--ink); min-width: 0; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: var(--text-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task.done .title { color: var(--ink-3); text-decoration: line-through; }
 .task .meta { font-size: var(--text-xs); color: var(--ink-3); display: flex; gap: 8px; align-items: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.draft-error { font-size: var(--text-xs); color: var(--danger); }
+.draft-notice { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: var(--text-sm); color: var(--danger); }
 .task .flag { color: var(--warn); font-size: var(--text-xs); }
 .task.overdue .due { color: var(--danger); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }

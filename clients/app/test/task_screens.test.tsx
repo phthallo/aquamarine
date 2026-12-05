@@ -4,6 +4,7 @@ import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { screenFor } from "../src/screens/routes";
 import { tagScreen } from "../src/screens/tag";
+import { projectEditor } from "../src/screens/projects";
 import type { Nav, Screen } from "../src/screens/shell";
 
 const wait = (ms = 10) => new Promise((r) => setTimeout(r, ms));
@@ -203,5 +204,33 @@ describe("tag screen", () => {
     await wait();
     expect(el.querySelector(".load-failed")).toBeNull();
     expect(el.querySelector<HTMLInputElement>(".tag-edit input")!.value).toBe("home");
+  });
+});
+
+describe("project form", () => {
+  it("stays open with the typed values and the reason when the server refuses a new project", async () => {
+    let refuse = true;
+    const { store, server } = await storeWith({}, (server) => (async (url: string, init?: RequestInit) => {
+      if (refuse && init?.method === "POST" && new URL(url).pathname.endsWith("/projects")) {
+        return new Response(JSON.stringify({ error: "Keyword has already been taken" }), { status: 422, headers: { "Content-Type": "application/json" } });
+      }
+      return server.fetch(url, init);
+    }) as typeof server.fetch);
+    const saved = projectEditor(store);
+    await wait(0);
+    const dialog = document.querySelector<HTMLElement>(".project-editor")!;
+    const name = dialog.querySelector<HTMLInputElement>("#project-name")!;
+    name.value = "Office";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    dialog.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await vi.waitFor(() => expect(dialog.querySelector(".form-error")?.textContent).toBe("Keyword has already been taken"));
+    expect(dialog.isConnected).toBe(true);
+    expect(name.value).toBe("Office");
+    expect(store.projects.size).toBe(0);
+
+    refuse = false;
+    dialog.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(await saved).toBeTruthy();
+    expect(server.state.projects.map((p: { name: string }) => p.name)).toEqual(["Office"]);
   });
 });

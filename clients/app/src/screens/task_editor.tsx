@@ -215,6 +215,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
         props.onCreated?.("task", parentId);
       }
       else if (Object.keys(changes).length) await props.store.updateTask(id, changes);
+      if (id && props.store.draftError(id)) void props.store.retryDraft(id);
       for (const line of pending()) await props.store.createTask({ title: line, parent_id: parentId });
     });
     setStatus("");
@@ -254,6 +255,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     if (!title || title === s.title) { input.value = s.title; return; }
     attempt(async () => {
       await props.store.updateTask(s.id, { title });
+      if (props.store.draftError(s.id)) void props.store.retryDraft(s.id);
       setSubtasks((list) => list.map((x) => (x.id === s.id ? { ...x, title } : x)));
     }).then((ok) => { if (!ok) input.value = s.title; });
   }
@@ -280,6 +282,9 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   // Back to the inbox without a time; the due date stays.
   async function unschedule() {
     if (await attempt(() => props.store.unscheduleTask(id!))) props.onClose(true);
+  }
+  async function discard() {
+    if (await attempt(() => props.store.deleteTask(id!))) props.onClose(true);
   }
   async function remove() {
     if (!(await confirm(`Delete “${existing!.title}”?`, { body: "Its subtasks are deleted too.", action: "Delete", danger: true }))) return;
@@ -327,6 +332,12 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       <DialogTitle class="sr-only">{id ? "Task" : "New task"}</DialogTitle>
       <div class="te-body">
         <div class="te-main">
+          <Show when={id ? store().draftError(id) : null}>{(reason) => (
+            <div class="draft-notice" role="alert">
+              <span>Not saved: {reason()}. Save to try again.</span>
+              <Button variant="ghost" size="sm" onClick={discard}>Discard</Button>
+            </div>
+          )}</Show>
           <Field id="task-title" label="Title" class="title" after={<div class="save-as">{title().trim() ? saveAs() : "Try “call mum tomorrow 5pm @ home #family”"}</div>}>
             <input ref={titleInput} id="task-title" type="text" value={title()} onInput={(e) => onTitle(e.currentTarget.value)} placeholder="Add title" autofocus maxlength="300" autocomplete="off" />
           </Field>
@@ -357,6 +368,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
                       onChange={(e) => renameSubtask(s, e.currentTarget)}
                       onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
                     />
+                    <Show when={store().draftError(s.id)}>{(reason) => <span class="draft-error" title={reason()}>Not saved</span>}</Show>
                     <IconButton size="sm" label={`Remove ${s.title}`} onClick={() => removeSubtask(s)}><X size={14} /></IconButton>
                   </li>
                 )}</For>

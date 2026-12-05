@@ -128,7 +128,10 @@ export function PageTree(props: TreeProps) {
 
   function Title(p: { page: Page }) {
     return (
-      <Show when={renaming() === p.page.id} fallback={<span class="title">{p.page.title || "Untitled"}</span>}>
+      <Show when={renaming() === p.page.id} fallback={<>
+        <span class="title">{p.page.title || "Untitled"}</span>
+        <Show when={store().draftError(p.page.id)}>{(reason) => <span class="draft-error" title={reason()}>Not saved</span>}</Show>
+      </>}>
         <input
           class="rename"
           maxlength={200}

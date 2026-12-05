@@ -47,18 +47,19 @@ In the write box, Enter sends and Shift+Enter starts a new line. A task is made 
 
 ### While extended
 
-The captured text appears among the unscheduled tasks at once, before the server has read it, with no fields. A text of one line shows as one task titled with the whole text. A text of several lines shows as one task per line the server will make, by the same bullet rule below, each titled with its line minus the bullet. Offline, they stay like that until the device can reach the server; each can be completed, edited or deleted meanwhile, and the change follows the capture. When the server answers, its tasks replace these in order.
+The captured text appears among the unscheduled tasks at once, before the server has read it, with no fields. A text of one line shows as one task titled with the line. A text of several lines shows as one task per line the server will make, by the same bullet and heading rules below, each titled with its line minus the bullet and already carrying its heading's project or tag. Offline, they stay like that until the device can reach the server; each can be completed, edited or deleted meanwhile, and the change follows the capture. When the server answers, its tasks replace these in order.
 
 ### Finishing
 
 When the server answers, the entry is replaced by the tasks it made. The text is split like this:
 
 - A text of one line makes one task. A leading bullet, number or check box mark is dropped.
-- A text of several lines makes one task per bullet line. Bullets are "-", "*", "•", "1." or "1)", and "[ ]" or "[x]". Lines without a bullet are dropped in that case, so a heading above a bullet list is not a task.
+- A text of several lines makes one task per bullet line. Bullets are "-", "*", "•", "1." or "1)", and "[ ]" or "[x]". Lines without a bullet make no task in that case.
+- A line without a bullet directly above bullet lines is their heading, read without its leading "#"s and trailing ":". Each task under it, up to the next heading, goes to the project the heading names (by name or keyword, ignoring case and emoji) unless its own line names a project; otherwise the heading becomes a tag on each, in tag form: lowercase words joined by "-", at most 40 characters ("# work stuff" gives `work-stuff`). A heading of only emoji or punctuation gives nothing. Other lines without a bullet, such as a heading with no list under it, are dropped.
 - A text of several lines with no bullet makes one task per line, at any number of lines.
 - Blank lines are ignored.
 
-Each line is then read with the title rules. A line that gives a clock time is scheduled, so it does not stay unscheduled. The task count of each capture is kept with the capture. Text is limited to 20,000 characters; longer text is refused with "Text is too long (maximum is 20000 characters)" and the local entry is removed.
+Each line is then read with the title rules. A line that gives a clock time is scheduled, so it does not stay unscheduled. The task count of each capture is kept with the capture. Text is limited to 20,000 characters; longer text is refused with "Text is too long (maximum is 20000 characters)". A refused capture's local tasks stay as drafts, each showing "Not saved: <reason>" under its title. Saving any of them in the task editor sends the capture again as the drafts' titles now read, one line each, without lines deleted since; "Discard" or deleting a draft removes it ([records and sync](../foundations/records-and-sync.md)).
 
 The count updates as tasks arrive. Nothing marks which tasks are new.
 
@@ -67,7 +68,7 @@ The count updates as tasks arrive. Nothing marks which tasks are new.
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
 | One line | One task. | No effect. |
-| Bulleted list | One task per bullet; unbulleted lines are dropped. | No effect. |
+| Bulleted list | One task per bullet; the line above a list is its heading, giving its tasks a project or tag; other unbulleted lines are dropped. | No effect. |
 | Plain lines, no bullets | One task per line. | No effect. |
 | Offline | One entry holding the whole text, until sent. | Same. |
 | Source | "web", "extension", "desktop", "android" or "api" is stored with the capture. | No effect. |
@@ -130,7 +131,6 @@ The count updates as tasks arrive. Nothing marks which tasks are new.
 
 ## Open questions and verification
 
-- **Looks like a bug (low): a heading line above a bulleted list is dropped** without notice.
-- Kept tests: `clients/app/test/store.test.js` "shows an unsent list capture as one task per line, and a line deleted before sending is deleted once it is" and "removes every line of a refused list capture". `crates/aquamarine-server/src/routes/captures.rs` unit test `a_paste_becomes_one_task_per_bullet_or_else_per_line`. Contract cases `tasks/captures-create`, `tasks/captures-bullets` and `tasks/unschedule`. `clients/app/test/task_screens.test.tsx` "open the Tasks list filtered to the inbox or to that project".
+- Kept tests: `clients/app/test/store.test.js` "shows an unsent list capture as one task per line, and a line deleted before sending is deleted once it is", "shows an unsent capture's heading as the project or tag of the tasks under it" (a table of headings) and "keeps every line of a refused list capture as a draft, and sends the lines as they read once retried". `crates/aquamarine-server/src/routes/captures.rs` unit tests `a_paste_becomes_one_task_per_bullet_or_else_per_line` and `a_heading_above_a_list_puts_its_tasks_in_the_project_it_names_or_tags_them`. Contract cases `tasks/captures-create`, `tasks/captures-bullets` and `tasks/unschedule`. `clients/app/test/task_screens.test.tsx` "open the Tasks list filtered to the inbox or to that project".
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

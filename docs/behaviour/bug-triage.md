@@ -54,7 +54,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 | 44 | The two page trees overwrite each other's expanded state | low | fix | fixed |
 | 45 | Pages cannot be ordered by hand | low | product call | still present |
 | 46 | Archived pages cannot be erased | low | product call | fixed |
-| 47 | A refused create removes the typed text | low | fix | still present |
+| 47 | A refused create removes the typed text | low | fix | fixed |
 | 48 | "Sync failed" stays after a successful refresh | low | fix | not a bug |
 | 49 | Notification kinds that are never created | low | fix | fixed |
 | 50 | Routine pace line counts optional steps | low | fix | fixed |
@@ -67,7 +67,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 | 57 | Task reordering by drag has no UI | low | product call | fixed |
 | 58 | The browser-drag bridge may not clear | low | fix if confirmed | not a bug |
 | 59 | The sidebar has no Inbox drop, though the code comment says so | low | fix | not a bug |
-| 60 | Capture drops a heading line; an offline multi-line capture shows as one task | low | fix | partly fixed |
+| 60 | Capture drops a heading line; an offline multi-line capture shows as one task | low | fix | fixed |
 | 61 | Reopening a repeating task keeps its new occurrence; a reopened task shows as inbox briefly | low | fix | fixed |
 | 62 | Monthly recurrence drifts to the 28th | low | fix | fixed |
 | 63 | A day word is read inside a longer word | low | fix | fixed |
@@ -91,7 +91,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 | 81 | A server with no sign-in method shows an email step that cannot work | low | fix | fixed |
 | 82 | A sign-in code that was never valid is reported as expired | low | fix | fixed |
 | 83 | The "belongs to another workspace" folder check compares paths only | low | fix | fixed |
-| 84 | On macOS the palette shortcut never opens the palette from the page editor | low | fix | still present |
+| 84 | On macOS the palette shortcut never opens the palette from the page editor | low | fix | fixed |
 | 85 | The failed-token limit counts only `aqm_` tokens | low | fix | still present |
 | 86 | The docs pages and the OAuth page name "Settings, Devices", which no longer exists | low | fix | fixed |
 | 87 | "Tasks from the journal" on the Assistant tab is editable by a member, whose save is refused | low | fix | fixed |
@@ -424,7 +424,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 
 ## 41. Browser extension: stale badge, silent failures, 401 handling, partial sync
 
-- **Status:** partly fixed on main 0bae97d3. e51bdb70 queues captures made while the server is unreachable (`popup.js` shows "Saved here; it sends when the server is back", `background.js` `sync` calls `AquamarineApi.flush`), so offline captures are no longer dropped. Sync no longer reads a change feed, so the `more` flag is gone. 4075211f replaced the options page's preference editor with an "Open settings" link. Still present: a failed menu or Alt+Shift+A capture shows only a red "!" (`background.js` `captureFromTab`), a 401 keeps the token and `popup.js` says "The server rejected the token", and the popup's Add, "Save this page" and tick refresh the badge only through a sync that runs when captures are waiting. Not confirmed: whether the badge is stale after a popup Add.
+- **Status:** partly fixed on main 0bae97d3. e51bdb70 queues captures made while the server is unreachable (`popup.js` shows "Saved here; it sends when the server is back", `background.js` `sync` calls `AquamarineApi.flush`), so offline captures are no longer dropped. Sync no longer reads a change feed, so the `more` flag is gone. 4075211f replaced the options page's preference editor with an "Open settings" link. On branch `feat/triage-decide-client` (owner decision 2026-12-05), a 401 clears the stored token (`api.js` `request`), captures made while signed out wait in the outbox and send after sign-in, and the popup shows "Signed out" with a "Sign in again" link to the options. Still present: a failed menu or Alt+Shift+A capture shows only a red "!" (`background.js` `captureFromTab`), and the popup's Add, "Save this page" and tick refresh the badge only through a sync that runs when captures are waiting. Not confirmed: whether the badge is stale after a popup Add.
 - **What happens:** the badge is not refreshed after a popup Add, "Save this page" or tick; a failed menu or Alt+Shift+A capture shows only a red "!"; a 401 keeps the token and only shows "Token rejected. Check Settings > Devices"; sync ignores the change feed's `more` flag (limit 500). Offline captures are dropped.
 - **Cause:** `clients/extension/popup.js`, `clients/extension/background.js` (`captureFromTab`, `sync`), `clients/extension/api.js`.
 - **Drafting status:** not confirmed.
@@ -468,7 +468,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 
 ## 47. A refused create removes the typed text
 
-- **Status:** still present on main 0bae97d3. `clients/app/src/store.ts` `revert` deletes the local record of a create the server refused, text included.
+- **Status:** fixed on branch `feat/triage-decide-client` (owner decision 2026-12-05). In `clients/app/src/store.ts` `runFlush`, a refused note, folder, section, task, subtask or capture create keeps its record as a draft (`refused` on the queued create, `draftError`), marked "Not saved" with the reason in the notes tree, the subtask list, task rows and the note and task editors; `retryDraft` sends it again as it now reads and `discardDraft` (or deleting it) drops it. Drafts stay in the outbox, so an encrypted workspace keeps them sealed. A new project refused on create (#69's path) keeps its form open with the typed values (`projects.tsx` `ProjectEditor`, `store.refusalOf`). Routines and events refused on create still disappear. Before: `revert` deleted the local record, text included.
 - **What happens:** a note, folder or section the server refuses disappears with the user's text; only an error note shows.
 - **Drafting status:** not confirmed.
 - **Raised by:** [create a page](notes/create-a-page.md).
@@ -566,7 +566,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 
 ## 60. Capture drops a heading line; an offline multi-line capture shows as one task
 
-- **Status:** still present on main 0bae97d3. `routes/captures.rs` keeps only the bulleted lines when any line is bulleted, and the offline path in `store.ts` makes one task titled with the whole text.
+- **Status:** fixed. The offline path in `clients/app/src/store.ts` `capture` shows one local task per line the server will make (`captureLines`), fixed before the 2026-12-05 sweep. On branch `feat/triage-decide-client` (owner decision 2026-12-05), the plain line above a bulleted list is its heading: `crates/aquamarine-server/src/routes/captures.rs` `candidates` and `parse_candidate` put the tasks under it in the project it names (by name or keyword) or else tag them with its words, and `store.ts` shows the same on the local tasks. A heading with no list under it is dropped as before.
 - **Cause:** `app/models/capture.rb:23` keeps only bulleted lines when there are any; `clients/app/src/store.ts:999-1003` shows the whole text as one title until the server splits it.
 - **Drafting status:** heading drop read in code; offline display not confirmed.
 - **Raised by:** [inbox](tasks/inbox.md).
@@ -757,7 +757,7 @@ Each is low and not confirmed.
 
 ## 84. On macOS the palette shortcut never opens the palette from the page editor
 
-- **Status:** still present on main 0bae97d3. `clients/app/src/screens/palette.tsx` `isPaletteKey` uses Cmd+K on macOS and Alt+K elsewhere; `clients/app/src/editor/source.ts` binds `Mod-k` to insert a link, and `shell.tsx` returns on `defaultPrevented`. bb2bac0f removed Ctrl/Cmd+P and Ctrl/Cmd+Shift+F, so those no longer open the palette either: on macOS the editor has no keyboard route to the palette.
+- **Status:** fixed on branch `feat/triage-decide-client` (owner decision 2026-12-05). The editor's link command moved to Mod+Shift+K on every platform (`clients/app/src/editor/rich.ts` `handleKeyDown`, `clients/app/src/editor/source.ts` `formatKeymap`), so Cmd+K reaches the shell and opens the palette from the editor. Before: `isPaletteKey` used Cmd+K on macOS and Alt+K elsewhere; `source.ts` bound `Mod-k` to insert a link, and `shell.tsx` returns on `defaultPrevented`. bb2bac0f removed Ctrl/Cmd+P and Ctrl/Cmd+Shift+F, so those no longer open the palette either: on macOS the editor has no keyboard route to the palette.
 - **Where the user meets it:** pressing Cmd+K while typing in a note on macOS.
 - **What happens:** the editor inserts a link. The palette's only chord on macOS is Cmd+K, so it cannot be opened from the editor by keyboard (Ctrl/Cmd+P and Ctrl/Cmd+Shift+F still work).
 - **Cause:** `clients/app/src/screens/palette.tsx:44` uses Cmd+K on macOS; the editor binds `Mod-k` (`clients/app/src/editor/source.ts:28`) and the shell returns early on `defaultPrevented` (`clients/app/src/screens/shell.tsx:200`).

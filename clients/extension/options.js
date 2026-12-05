@@ -19,7 +19,7 @@ async function init() {
     if (saved.server === server) return;
     stopPolling();
     // The token belongs to the old server and must not be sent to this one.
-    await AquamarineApi.save({ server, token: "", account: "" });
+    await AquamarineApi.save({ server, token: "", account: "", signedOut: false });
     $("token").value = "";
     await showSignIn(server);
   });
@@ -181,7 +181,7 @@ async function showConnected(selected) {
 
 async function disconnect() {
   try { await AquamarineApi.request("DELETE", "/session"); } catch {}
-  await AquamarineApi.save({ token: "", account: "", me: null, scoped: false });
+  await AquamarineApi.save({ token: "", account: "", me: null, scoped: false, signedOut: false });
   $("token").value = "";
   await showSignIn(cleanServer());
 }

@@ -56,7 +56,7 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Accepted.** The server applied the write. The record on this device takes the server's version, unless a later write to the same record is still queued.
 
-**Refused.** The server answered the write with an error other than "unreachable" or "signed out" (for example invalid, forbidden, not found). The write is dropped, the record on this device goes back to the server's version, and an error note says why.
+**Refused.** The server answered the write with an error other than "unreachable" or "signed out" (for example invalid, forbidden, not found). The write is dropped, the record on this device goes back to the server's version, and an error note says why. A refused create of a note, task or capture is kept on this device as a draft instead ([records and sync](foundations/records-and-sync.md)).
 
 **Conflict copy.** A new note page titled "<title> (conflict copy)" that holds the server's version of a note's body when this device's queued body edit would otherwise overwrite a body changed elsewhere since this device last saw it. This device's version stays on the original page.
 

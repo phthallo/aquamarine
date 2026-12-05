@@ -509,7 +509,7 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
     },
     handleKeyDown(v, event) {
       if (options.onKey?.(event)) return true;
-      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key === "k") {
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === "k") {
         event.preventDefault();
         options.onLinkKey(v);
         return true;

@@ -17,7 +17,9 @@ stateDiagram-v2
     Blank --> [*]: user leaves (discard, nothing created)
     Typing --> Created: note created once, route moves to it
     Created --> Saved: autosave
-    Created --> Gone: server refuses (record disappears)
+    Created --> Draft: server refuses (kept on this device, marked "Not saved")
+    Draft --> Created: Try again
+    Draft --> [*]: Discard
 ```
 
 ### Starting
@@ -42,7 +44,7 @@ The route moves from `page/new` to the new note, so a second change updates the 
 
 ### Finishing
 
-The create is queued and sent ([records and sync](../foundations/records-and-sync.md)). When the server accepts it, the note takes its server id and the route follows. If the server refuses it, the note disappears from the tree, the editor shows "This page was deleted." and an error note shows the reason. Writes made to the note meanwhile are sent after the create.
+The create is queued and sent ([records and sync](../foundations/records-and-sync.md)). When the server accepts it, the note takes its server id and the route follows. If the server refuses it, an error note shows the reason and the note stays on this device as a draft with its text: its tree row shows "Not saved" (the reason on hover), and the note shows "Not saved: <reason>" with "Try again" and "Discard" above the text. The note can still be edited; "Try again" saves and sends it as it now reads, and "Discard" removes it and opens the Notes screen. Writes made to the note meanwhile are sent after the create ([records and sync](../foundations/records-and-sync.md)).
 
 A new note is created at the top level, or inside the container it was made from, with position 0. The title is not unique: a second note with the same title is allowed.
 
@@ -58,7 +60,7 @@ A new note is created at the top level, or inside the container it was made from
 | Double click on "+" | A new tab opens (preference on). | No effect. |
 | Ctrl, Cmd, Shift or Alt click | Opens at once in the current tab. | No effect. |
 | Encrypted workspace, key on this device | The note is created sealed. | No effect. |
-| Encrypted workspace, no key | Creating is refused by the server. | The note disappears and an error note shows. Not confirmed. |
+| Encrypted workspace, no key | Creating is refused by the server. | The note stays a draft on this device, kept sealed, and an error note shows. Not confirmed. |
 | Narrow window | Same. | No effect. |
 | Web app | Same. | No effect. |
 
@@ -73,7 +75,7 @@ A new note is created at the top level, or inside the container it was made from
 | Window hidden or closed | Nothing was created. | A change on its timer is saved on this device. The create is kept and sent next time. |
 | Server unreachable | No effect. | The note is created and shows at once. The create waits in the outbox. |
 | Signed out | The screen is gone. | The queued create is kept and sent when the same person signs in to the same workspace. |
-| Key unavailable | No effect. | The create is refused and the note disappears. Not confirmed. |
+| Key unavailable | No effect. | The create is refused and the note stays a draft. Not confirmed. |
 | Changed elsewhere | No effect. | No effect. |
 | Deleted elsewhere | Not applicable. | Not applicable until the create is accepted. |
 | Input changes | No effect. | No effect. |
@@ -110,14 +112,13 @@ A new note is created at the top level, or inside the container it was made from
 
 - **Blank note discarded.** A note with an empty title (or "Untitled") and an empty body is discarded when the user leaves it, including a note created by typing and then deleting all the text.
 - **A missing-page link** to the same title clicked twice opens two new note screens; creating both makes two notes with the same title.
-- **Titles over 200 characters** are refused by the server after creation: the note disappears.
+- **Titles over 200 characters** are refused by the server after creation: the note stays as a draft until the title is shortened and sent again, or discarded.
 - **Several "New folder" rows** can exist with the same title.
 - **A wikilink to a title that is then created** resolves at once ([links and backlinks](links-and-backlinks.md)).
 
 ## Open questions and verification
 
 - A note whose title and text were typed and then fully deleted counts as blank (the editor checks that both are empty or the title is "Untitled"), and is discarded when the user leaves it.
-- Looks like a bug: a creating refusal removes the user's typed text with only an error note. See [records and sync](../foundations/records-and-sync.md#open-questions-and-verification).
-- Kept tests: `clients/app/test/pages.test.tsx` "creates a new page once and moves the route to it". The nesting tests are listed in [move a page](move-a-page.md).
+- Kept tests: `clients/app/test/pages.test.tsx` "creates a new page once and moves the route to it" and "marks a note the server refused, and sends it again from the note's Try again". `clients/app/test/outbox.test.js` "keeps a refused note in an encrypted workspace as a draft on this device, never stored unsealed". The nesting tests are listed in [move a page](move-a-page.md).
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeAll } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -11,6 +11,7 @@ const listeners = {};
 const on = (name) => ({ addListener: (fn) => { listeners[name] = fn; } });
 let inbox = 1;
 let status = 200;
+let popup = [];
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
 beforeAll(async () => {
@@ -49,7 +50,12 @@ beforeAll(async () => {
   await import("../../extension/popup.js");
   await import("../../extension/background.js");
   await wait();
+  popup = [...document.body.childNodes];
 });
+
+// The shared setup empties the body after each test; the popup's listeners
+// stay on these nodes.
+beforeEach(() => document.body.replaceChildren(...popup));
 
 describe("browser extension badge", () => {
   it("shows the new unscheduled count after Add in the popup", async () => {
@@ -60,11 +66,25 @@ describe("browser extension badge", () => {
     expect(badge.text).toBe("2");
   });
 
-  it("names the reason for a failed menu capture when the pointer rests on the button", async () => {
+  it("signs out on a rejected token, keeps captures, links to sign in again and sends them after sign-in", async () => {
     status = 401;
     await listeners.menu({ menuItemId: "aquamarine-capture" }, { title: "An article", url: "https://example.com/a" });
-    expect(badge.text).toBe("!");
-    expect(badge.title).toBe("Aquamarine: The server rejected the token. Make a new one under Settings, Account.");
+    expect(stored.token).toBe("");
+    expect(badge.text).toBe("+1");
+
+    document.getElementById("text").value = "Call the bank";
+    document.getElementById("capture").dispatchEvent(new Event("submit", { cancelable: true }));
+    await wait();
+    expect(document.getElementById("status").textContent).toBe("Signed out. 2 captures wait to be sent.");
+    expect(document.getElementById("sign-in").hidden).toBe(false);
+    expect(stored.outbox).toHaveLength(2);
+
     status = 200;
+    const before = inbox;
+    await globalThis.AquamarineApi.save({ token: "tok2" });
+    await new Promise((done) => listeners.message({ type: "sync" }, {}, done));
+    expect(inbox).toBe(before + 2);
+    expect(stored.outbox).toHaveLength(0);
+    expect(badge.text).toBe(String(inbox));
   });
 });

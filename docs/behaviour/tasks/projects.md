@@ -128,7 +128,7 @@ If the server refuses a write, the project returns to the server's version and a
 ## Edge cases
 
 - **Count.** A chip counts open top-level tasks in the project, not subtasks, not done tasks.
-- **Same keyword twice.** The server refuses a keyword another project of the workspace already has, archived projects included, with "Keyword has already been taken". The check ignores case and surrounding spaces, since keywords are saved trimmed and in lower case.
+- **Same keyword twice.** The server refuses a keyword another project of the workspace already has, archived projects included, with "Keyword has already been taken". The check ignores case and surrounding spaces, since keywords are saved trimmed and in lower case. The dialog checks the projects on this device first and stays open with the message under the keyword field. For a new project it also waits for the server's answer when the server can be reached: a refusal keeps the dialog open with the typed values and the server's reason, and nothing is made. Offline, the dialog closes and a later refusal removes the project with an error note.
 - **Keyword and name.** "#garden" matches a project by keyword or by its name with spaces turned into hyphens.
 - **A project chip click keeps the status** filter ("Done", "All"); only "Unscheduled" becomes "Open" ([task filters](task-filters.md)).
 - **Clicking a project name on a task** opens a task list for that project instead of the task.
@@ -140,6 +140,6 @@ If the server refuses a write, the project returns to the server's version and a
 ## Open questions and verification
 
 - **Product question:** should archiving a project ask first, or move its open tasks?
-- Kept tests: `clients/app/test/store.test.js` "reorders and archives projects locally and sends the writes, with the new project's server id, once back online". `clients/app/test/task_screens.test.tsx` "open the Tasks list filtered to the inbox or to that project", "shows every open task after the project it was filtered to is deleted" and "restores an archived project from the project bar". Contract cases `projects/create`, `projects/update`, `projects/keyword-is-unique`, `projects/archive-and-restore`, `projects/reorder` and `projects/show-and-destroy`. No kept test covers chip drops or the keyword field.
+- Kept tests: `clients/app/test/store.test.js` "reorders and archives projects locally and sends the writes, with the new project's server id, once back online". `clients/app/test/task_screens.test.tsx` "open the Tasks list filtered to the inbox or to that project", "shows every open task after the project it was filtered to is deleted", "restores an archived project from the project bar" and "stays open with the typed values and the reason when the server refuses a new project". Contract cases `projects/create`, `projects/update`, `projects/keyword-is-unique`, `projects/archive-and-restore`, `projects/reorder` and `projects/show-and-destroy`. No kept test covers chip drops or the keyword field.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

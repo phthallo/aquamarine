@@ -1,6 +1,7 @@
 // Shared by the popup, the options page and the background worker.
 // Settings live in extension storage: server, token, account, and `scoped`
 // for a token from GitHub sign-in, which has only SCOPES in one workspace.
+// `signedOut` marks a token the server rejected and the extension cleared.
 const ext = globalThis.browser ?? globalThis.chrome;
 
 // Today, tasks, captures (which write:tasks covers) and reading preferences.
@@ -8,17 +9,17 @@ const SCOPES = [ "read:workspace", "read:tasks", "write:tasks", "read:calendar",
 
 const AquamarineApi = {
   async settings() {
-    const { server = "", token = "", account = "", scoped = false } = await ext.storage.local.get([ "server", "token", "account", "scoped" ]);
-    return { server: server.replace(/\/+$/, ""), token, account, scoped };
+    const { server = "", token = "", account = "", scoped = false, signedOut = false } = await ext.storage.local.get([ "server", "token", "account", "scoped", "signedOut" ]);
+    return { server: server.replace(/\/+$/, ""), token, account, scoped, signedOut };
   },
 
   async save(values) {
-    await ext.storage.local.set(values);
+    await ext.storage.local.set(values.token ? { ...values, signedOut: false } : values);
   },
 
   async request(method, path, body) {
-    const { server, token, account } = await this.settings();
-    if (!server || !token) throw new Error("not_connected");
+    const { server, token, account, signedOut } = await this.settings();
+    if (!server || !token) throw new Error(server && signedOut ? "unauthorized" : "not_connected");
     const headers = { Accept: "application/json", Authorization: `Bearer ${token}` };
     if (account) headers["X-Aquamarine-Account"] = account;
     if (body) headers["Content-Type"] = "application/json";
@@ -28,7 +29,11 @@ const AquamarineApi = {
     } catch {
       throw new Error("unreachable");
     }
-    if (response.status === 401) throw new Error("unauthorized");
+    if (response.status === 401) {
+      // A late answer to a request sent before a new sign-in leaves the new token.
+      if ((await this.settings()).token === token) await ext.storage.local.set({ token: "", signedOut: true });
+      throw new Error("unauthorized");
+    }
     if (response.status === 204) return null;
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw Object.assign(new Error(data.error || `http_${response.status}`), { status: response.status });
@@ -67,8 +72,8 @@ const AquamarineApi = {
   capture(text, source = "extension") { return this.send("/captures", { text, source }); },
   createTask(attrs) { return this.send("/tasks", attrs); },
 
-  // A capture made while the server is unreachable or failing waits in
-  // `outbox` and answers null. `flush` sends the waiting ones, oldest first.
+  // A capture made while the server is unreachable or failing, or while
+  // signed out after a rejected token, waits in `outbox` and answers null. `flush` sends the waiting ones, oldest first.
   // Only the background worker flushes, so one entry is never sent twice at
   // once. The client id makes a resend of a capture the server already took
   // answer the first one instead of making it again.
@@ -84,7 +89,7 @@ const AquamarineApi = {
       return null;
     }
   },
-  later(e) { return e.message === "unreachable" || e.status >= 500 || e.status === 429; },
+  later(e) { return e.message === "unreachable" || e.message === "unauthorized" || e.status >= 500 || e.status === 429; },
   async waiting() {
     const { outbox = [] } = await ext.storage.local.get([ "outbox" ]);
     return outbox.length;
@@ -102,7 +107,7 @@ const AquamarineApi = {
       try {
         await this.request("POST", entry.path, entry.body);
       } catch (e) {
-        if (this.later(e) || [ "unauthorized", "not_connected" ].includes(e.message)) throw e;
+        if (this.later(e) || e.message === "not_connected") throw e;
       }
       const { outbox: now = [] } = await ext.storage.local.get([ "outbox" ]);
       await ext.storage.local.set({ outbox: now.filter((e) => e.body.id !== entry.body.id) });
@@ -123,7 +128,7 @@ const AquamarineApi = {
   describe(error) {
     switch (error.message) {
       case "unreachable": return "Can't reach the server";
-      case "unauthorized": return "The server rejected the token. Make a new one under Settings, Account.";
+      case "unauthorized": return "Signed out";
       case "not_connected": return "Not connected";
       default: return error.message;
     }

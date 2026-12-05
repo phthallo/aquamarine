@@ -21,7 +21,7 @@ const KEY_LABEL = Object.fromEntries(Object.entries(KEYS).map(([key, format]) =>
 const looksLikeAddress = (text: string) => /^([a-z][\w+.-]*:|www\.)|^[^\s/]+\.[a-z]{2,}(\/|$)/i.test(text);
 const firstLine = (text: string) => text.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
 const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
-const keyLabel = (key?: string) => key?.replace("Mod", isMac ? "⌘" : "Ctrl").replace("Alt", isMac ? "⌥" : "Alt").replace(/-/g, "+");
+const keyLabel = (key?: string) => key?.replace("Mod", isMac ? "⌘" : "Ctrl").replace("Alt", isMac ? "⌥" : "Alt").replace("Shift", isMac ? "⇧" : "Shift").replace(/-/g, "+");
 
 const BUTTONS: { format: Format; label: string; icon: typeof Bold; key?: string }[][] = [
   [
@@ -29,7 +29,7 @@ const BUTTONS: { format: Format; label: string; icon: typeof Bold; key?: string 
     { format: "italic", label: "Italic", icon: Italic },
     { format: "strike", label: "Strikethrough", icon: Strikethrough },
     { format: "code", label: "Code", icon: Code },
-    { format: "link", label: "Link", icon: Link, key: "Mod-k" }
+    { format: "link", label: "Link", icon: Link, key: "Mod-Shift-k" }
   ],
   [
     { format: "h1", label: "Heading 1", icon: Heading1 },

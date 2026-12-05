@@ -109,7 +109,7 @@ The rich editor (`editor/rich.ts`) and the source editor (`editor/source.ts`) us
 | ⇧⌘. | Ctrl+Shift+. | Quote | text (editor) | `editor/rich.ts:159` | replaced by palette command and Markdown typing; Shift+digit depends on layout |
 | ⌘Z / ⇧⌘Z | Ctrl+Z / Ctrl+Shift+Z, Ctrl+Y | Undo / redo | text (editor) | `editor/rich.ts:298` | |
 | ↩ ⇥ ⇧⇥ | Enter, Tab, Shift+Tab | Split, indent, outdent a list item | text (editor) | `editor/rich.ts:305` | |
-| ⌘K | Ctrl+K | Insert a link | text (editor) | `editor/rich.ts:337`, `editor/source.ts:37` | C1 |
+| ⇧⌘K | Ctrl+Shift+K | Insert a link | text (editor) | `editor/rich.ts` (`handleKeyDown`), `editor/source.ts` (`formatKeymap`) | |
 | ⇧⌘M | Ctrl+Shift+M | Switch between normal and source mode | text (editor) | new in the rewrite: `editor.toggle-source` | Not bound in `clients/app`; Ctrl/Cmd+E (Pages) switches the editor mode there. Ctrl+Shift+E is the IBus emoji picker on Linux |
 | ⇧⌘↩ | Ctrl+Shift+Enter | Pages: turn writing mode on or off (Esc leaves it) | screen (Pages) | `screens/pages.tsx` (`shortcut`) | |
 | ⌥↩ | Alt+Enter | Note suggestions: open the suggestion at the caret | text (editor) | `screens/note_suggestions.tsx` | |
@@ -133,11 +133,11 @@ Community extensions in the repository bind no shortcuts.
 
 - 92 rows (line numbers in the Source column are from an older commit and may have drifted; search the named function): 22 shell and workspace, 29 screens, 18 lists, trees and pickers, 15 editor (one new in the rewrite), 8 extension API (one of them the browser extension, outside the app).
 - 3 removed: Ctrl/Cmd+K, Ctrl/Cmd+P and Ctrl/Cmd+Shift+F as palette chords. Alt+K, and Cmd+K on macOS, stays.
-- 8 conflicts today, C1 to C8.
+- 7 conflicts today, C2 to C8. C1 is resolved.
 
 ## Conflicts today
 
-- **C1. Cmd+K on macOS opens the palette and inserts a link.** The shell skips presses the editor already handled (`shell.tsx:200`), so in the editor Cmd+K inserts a link and elsewhere it opens the palette. The removed Ctrl+K had the same overlap on Windows and Linux. Registry: `editor.link` is a text-field binding that shadows `palette.open`; the palette chord works everywhere outside the editor.
+- **C1 (resolved 2026-12-05). Cmd+K on macOS opened the palette and inserted a link.** The editor's link command moved to Mod+Shift+K on every platform, so Cmd+K opens the palette from the editor too.
 - **C2. Cmd+Tab and Cmd+Shift+Tab on macOS are the system app switcher.** The app never receives them, so workspace tab switching has no working chord on macOS. Registry: these are system chords nobody can bind, and the defaults use Ctrl+Tab and Ctrl+Shift+Tab on every platform.
 - **C3. Mod+E and Mod+S are bound by both Pages and Focus.** Focus listens on the document whenever it is shown in any pane (`focus.tsx:178`), so with Pages and Focus open side by side both handlers run and listener order decides. Registry: the two screens are sibling scopes; only the focused screen's binding runs.
 - **C4. Focus's bare-letter keys run in every pane.** E (finish), and 1 to 9, S, P, A, / and Space, fire whenever Focus is on screen and the keyboard is not in a text field, even with focus in another pane. Focus listens on the document (`focus.tsx:213`) and an extension view on the window (`extensions/view.tsx:148`), so with both on screen Focus takes E first and `ui.crud`'s Edit never runs. Registry: screen bindings only see presses from their own focus chain.
