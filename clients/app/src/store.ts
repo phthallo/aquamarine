@@ -1135,6 +1135,7 @@ export class Store extends EventTarget {
     if (e.unreachable) this.offline = true;
     if (e.unauthenticated && this.signedIn && !this._holding) {
       this.stop();
+      this.commitHolds();
       if (!this.outbox.length) {
         this.dropSession();
         this.changed();
@@ -1230,7 +1231,7 @@ export class Store extends EventTarget {
   // the server's copy is not shown again, but the delete is only queued
   // once `until` settles, so Undo puts back the same record. The server
   // has no restore for these. Closing the page (saveNow), switching the
-  // workspace and signing out end the window early and queue them.
+  // workspace, signing out and a 401 end the window early and queue them.
   private holds = new Map<string, { commit: () => void; handle: { undo: () => void; settled: Promise<void> } }>();
 
   private heldBack(id: string) {

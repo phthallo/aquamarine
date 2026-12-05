@@ -369,6 +369,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
   .app > .mobile-bar { grid-row: 1; display: flex; align-items: center; gap: 2px; min-width: 0; height: calc(48px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) max(4px, env(safe-area-inset-right)) 0 max(4px, env(safe-area-inset-left)); border-bottom: 1px solid var(--line); background: var(--surface-2); }
   .app > .sync-banner { grid-row: 2; grid-column: 1; }
   .app > .content { grid-row: 3; grid-column: 1; padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
+  [data-panels="rounded"] .app > .content { padding-inline: max(var(--gap), env(safe-area-inset-left)) max(var(--gap), env(safe-area-inset-right)); }
   .app > .today-tray { grid-row: 4; grid-column: 1; }
   .app > .today-tray.docked { padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right)); }
   .app > .ai-bar { grid-row: 5; grid-column: 1; max-height: 55vh; }

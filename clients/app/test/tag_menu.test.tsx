@@ -57,6 +57,7 @@ describe("tag menu", () => {
     const open = await vi.waitFor(() => content.querySelector<HTMLElement>(".tag-menu .open")!);
     open.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await vi.waitFor(() => expect(menu()).toBe(false));
+    expect(dialog()).toBe(true);
 
     setMenu(true);
     await vi.waitFor(() => expect(content.querySelector(".tag-menu")).not.toBeNull());

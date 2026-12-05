@@ -677,6 +677,22 @@ describe("held deletes", () => {
       store.stop();
     }
   });
+
+  it("sends a held delete after a 401 inside the Undo window, once the same person signs in again", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "old", account: "a1" });
+    try {
+      await store.refresh();
+      store.holdDelete("task", "t1", new Promise(() => {}));
+      server.state.unauthorized = true;
+      await store.refresh();
+      await vi.waitFor(() => expect(store.signedIn).toBe(false));
+      server.state.unauthorized = false;
+      await store.redeemCode("ada@example.com", "123456");
+      await vi.waitFor(() => expect(server.state.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toContain("/tasks/t1"));
+    } finally {
+      store.stop();
+    }
+  });
 });
 
 describe("outbox", () => {

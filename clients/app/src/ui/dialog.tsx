@@ -80,16 +80,17 @@ const DialogContent = <T extends ValidComponent = "div">(
   const [blocked, setBlocked] = createSignal(false)
   const watchSubmit = (el: HTMLElement) => {
     let observer: MutationObserver | undefined
+    let disposed = false
     // The button is attached to the dialog only after the ref runs.
     queueMicrotask(() => {
       const dialog = el.closest("[role=dialog]")
-      if (!dialog) return
+      if (disposed || !dialog) return
       const read = () => setBlocked(!!dialog.querySelector<HTMLButtonElement>("form button[type=submit]")?.disabled)
       read()
       observer = new MutationObserver(read)
       observer.observe(dialog, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled"] })
     })
-    onCleanup(() => observer?.disconnect())
+    onCleanup(() => { disposed = true; observer?.disconnect() })
   }
   // Kobalte hands focus back to a DialogTrigger on close. A dialog opened
   // without one (an editor, capture) sends it back to what had it on open,
