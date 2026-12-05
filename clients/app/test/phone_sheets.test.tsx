@@ -5,6 +5,7 @@ import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { eventEditor } from "../src/screens/calendar";
 import { confirm } from "../src/screens/confirm";
+import { projectEditor } from "../src/screens/projects";
 import { RichEditor } from "../src/screens/page_editors";
 import { screen } from "./screen_media";
 
@@ -34,6 +35,20 @@ describe("dialogs on a phone", () => {
     expect(await closed).toBe(true);
     await store.flush();
     expect(server.state.requests.some((r: { method: string; path: string }) => r.method === "POST" && r.path === "/calendar_events")).toBe(true);
+    store.stop();
+  });
+
+  it("disable the header Save while the form can't be saved", async () => {
+    screen(390, 844, "coarse");
+    const { store } = await newStore();
+    void projectEditor(store);
+    const sheet = await vi.waitFor(() => document.querySelector<HTMLElement>(".project-editor[data-fullscreen]")!);
+    const save = () => button(sheet.querySelector(".sheet-head")!, "Save")!;
+    await vi.waitFor(() => expect(save().disabled).toBe(true));
+    const name = sheet.querySelector<HTMLInputElement>("form input")!;
+    name.value = "Garden";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(save().disabled).toBe(false));
     store.stop();
   });
 

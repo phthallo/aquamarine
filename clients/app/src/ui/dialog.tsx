@@ -1,5 +1,5 @@
 import type { Component, JSX, ValidComponent } from "solid-js"
-import { Show, splitProps } from "solid-js"
+import { createSignal, onCleanup, Show, splitProps } from "solid-js"
 import { render } from "solid-js/web"
 
 import * as DialogPrimitive from "@kobalte/core/dialog"
@@ -76,6 +76,21 @@ const DialogContent = <T extends ValidComponent = "div">(
     if (button) button.click()
     else form?.requestSubmit()
   }
+  // The header action is disabled whenever the form's own submit button is.
+  const [blocked, setBlocked] = createSignal(false)
+  const watchSubmit = (el: HTMLElement) => {
+    let observer: MutationObserver | undefined
+    // The button is attached to the dialog only after the ref runs.
+    queueMicrotask(() => {
+      const dialog = el.closest("[role=dialog]")
+      if (!dialog) return
+      const read = () => setBlocked(!!dialog.querySelector<HTMLButtonElement>("form button[type=submit]")?.disabled)
+      read()
+      observer = new MutationObserver(read)
+      observer.observe(dialog, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled"] })
+    })
+    onCleanup(() => observer?.disconnect())
+  }
   // Kobalte hands focus back to a DialogTrigger on close. A dialog opened
   // without one (an editor, capture) sends it back to what had it on open,
   // unless whatever closed the dialog moved it somewhere else.
@@ -115,7 +130,7 @@ const DialogContent = <T extends ValidComponent = "div">(
               {local.sheetAction ? "Cancel" : "Close"}
             </DialogPrimitive.CloseButton>
             <Show when={local.sheetAction}>
-              <Button class="sheet-action" onClick={submit}>{local.sheetAction}</Button>
+              <Button class="sheet-action" onClick={submit} disabled={blocked()} ref={watchSubmit}>{local.sheetAction}</Button>
             </Show>
           </div>
         </Show>
