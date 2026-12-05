@@ -556,11 +556,13 @@ export function linkTargets(source: string) {
   return out;
 }
 
-// Words as a reader sees them: a link counts by its label.
+// Words as a reader sees them: a link counts by its label, an embedded file
+// or image not at all.
 export function wordCount(source: string) {
   return withoutFrontmatter(source)
-    .replace(WIKILINK, (_, _embed: string, title: string, label: string | undefined) => (label ?? title).trim())
-    .split(/\s+/).filter(Boolean).length;
+    .replace(WIKILINK, (_, embed: string, title: string, label: string | undefined) => (embed ? " " : (label ?? title).trim()))
+    .replace(/!\[[^\]\n]*\]\([^)\n]*\)/g, " ")
+    .split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
 }
 
 // The headings of a body, for the outline.
