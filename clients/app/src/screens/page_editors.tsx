@@ -9,7 +9,9 @@ import { markPulse } from "../editor/pulse";
 import { createSource, syncSource } from "../editor/source";
 import { refreshRichSuggestions, refreshSourceSuggestions, richSuggestions, sourceSuggestions } from "../editor/suggest";
 import { noteSuggestions, type SuggestSource } from "./note_suggestions";
-import { render, splitFrontmatter } from "../markdown";
+import { render, splitFrontmatter, type AttachmentLookup } from "../markdown";
+import type { NoteEdit } from "../attachments";
+import { TextSelection } from "prosemirror-state";
 import { parseReference, referenceHref, referenceLabel, referenceMarkdown } from "../references";
 import { referencePicker, WIKILINK_CLAIM, type ReferenceSource } from "./reference_picker";
 import { IconButton } from "~/ui/icon-button";
@@ -59,7 +61,14 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 
 // Edit mode: the page formatted as it reads, edited in place. The
 // frontmatter is not part of the editor; the property fields above edit it.
-export function RichEditor(props: { body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; references?: ReferenceSource | null; suggest?: SuggestSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void }) {
+// Files pasted or dropped into a note, and the images it embeds.
+export interface AttachmentSource {
+  add(file: File, edit: NoteEdit): void;
+  imageUrl(name: string): Promise<string | null>;
+  lookup: AttachmentLookup;
+}
+
+export function RichEditor(props: { body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; references?: ReferenceSource | null; suggest?: SuggestSource | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void }) {
   let host!: HTMLDivElement;
   let view: RichView | undefined;
   let parsed: Parsed;
@@ -278,11 +287,42 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     view.focus();
   }
 
+  // The link for each added file goes where it was dropped or pasted.
+  function addFiles(files: File[], at: number | null) {
+    const source = props.attachments;
+    if (!view || !source) return;
+    if (at != null) view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(at))));
+    const removed = () => view == null || view.isDestroyed;
+    for (const file of files) {
+      source.add(file, {
+        insert(markdown) {
+          if (removed()) return;
+          const tr = view!.state.tr.replaceSelectionWith(schema.nodes.wikilink.create({ raw: markdown }), false);
+          view!.dispatch(tr.insertText(" ").scrollIntoView());
+        },
+        replace(markdown, next) {
+          if (removed()) return;
+          let at: number | null = null;
+          view!.state.doc.descendants((node, pos) => {
+            if (at == null && node.type === schema.nodes.wikilink && node.attrs.raw === markdown) at = pos;
+            return at == null;
+          });
+          if (at == null) return;
+          const tr = next ? view!.state.tr.replaceWith(at, at + 1, schema.nodes.wikilink.create({ raw: next })) : view!.state.tr.delete(at, at + 1);
+          view!.dispatch(tr);
+        }
+      });
+    }
+    view.focus();
+  }
+
   onMount(() => {
     parsed = fromMarkdown(rest);
     view = createView(host, createState(parsed.doc, options), {
       ...options,
-      renderRaw: (source) => render(source, { exists: props.exists }),
+      renderRaw: (source) => render(source, { exists: props.exists, attachment: props.attachments?.lookup }),
+      onFiles: props.attachments ? addFiles : undefined,
+      imageUrl: props.attachments ? (name) => props.attachments!.imageUrl(name) : undefined,
       onChange(doc) {
         rest = toMarkdown(doc, parsed);
         props.onBody(front + rest);
@@ -472,7 +512,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
 }
 
 // Source mode: the whole body, frontmatter included, as Markdown text.
-export function SourceEditor(props: { body: string; onBody: (body: string) => void; references?: ReferenceSource | null; suggest?: SuggestSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void }) {
+export function SourceEditor(props: { body: string; onBody: (body: string) => void; references?: ReferenceSource | null; suggest?: SuggestSource | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void }) {
   let host!: HTMLDivElement;
   let view: SourceView | undefined;
   const suggestions = noteSuggestions(() => props.suggest ?? null, {
@@ -519,10 +559,31 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
       coords: (pos: number) => v.coordsAtPos(pos)
     };
   }
+  function addFiles(files: File[], at: number | null) {
+    const source = props.attachments;
+    if (!view || !source) return;
+    if (at != null) view.dispatch({ selection: { anchor: at } });
+    for (const file of files) {
+      source.add(file, {
+        insert(markdown) {
+          if (!view) return;
+          const { from, to } = view.state.selection.main;
+          view.dispatch({ changes: { from, to, insert: `${markdown} ` }, selection: { anchor: from + markdown.length + 1 }, scrollIntoView: true });
+        },
+        replace(markdown, next) {
+          const at = view?.state.doc.toString().indexOf(markdown) ?? -1;
+          if (at >= 0) view!.dispatch({ changes: { from: at, to: at + markdown.length, insert: next } });
+        }
+      });
+    }
+    view.focus();
+  }
+
   onMount(() => {
     view = createSource(host, props.body, {
       placeholder: "Write in Markdown. [[Link]] pages, #tag lines, > [!note] callouts.",
       onChange: (doc) => { if (doc !== props.body) props.onBody(doc); },
+      onFiles: props.attachments ? addFiles : undefined,
       onKey: (e) => picker.key(e) || suggestions.key(e),
       onCursor: (v) => picker.update(typed(v)),
       extensions: [sourceSuggestions(suggestions.hooks)]
@@ -534,6 +595,6 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
     props.ref?.(() => view?.focus());
   });
   createEffect(on(() => props.body, (body) => { if (view) syncSource(view, body); }, { defer: true }));
-  onCleanup(() => view?.destroy());
+  onCleanup(() => { view?.destroy(); view = undefined; });
   return <><div class="source-host" ref={host} />{picker.view}{suggestions.view}</>;
 }

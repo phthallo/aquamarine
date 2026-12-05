@@ -1,0 +1,209 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { Api } from "../src/api";
+import { Attachments, type AttachmentKeys, type NoteEdit } from "../src/attachments";
+import { decrypt, encrypt, randomBytes } from "../src/collection_crypto";
+import { render } from "../src/markdown";
+import { createSource } from "../src/editor/source";
+import type { StoredAttachment } from "../src/types";
+import { Blob as NodeBlob, File as NodeFile } from "node:buffer";
+
+// jsdom's File cannot be read; the browser's can.
+Object.assign(globalThis, { Blob: NodeBlob, File: NodeFile });
+
+const ACCOUNT = "acc-1";
+
+// The attachment routes, kept in memory, as the server answers them.
+function server() {
+  const rows: StoredAttachment[] = [];
+  const bytes = new Map<string, Uint8Array>();
+  const posts: { query: URLSearchParams; type: string; body: Uint8Array }[] = [];
+  let refuse: string | null = null;
+  const json = (status: number, value: unknown) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
+  const fetch = async (input: string, init: RequestInit = {}) => {
+    const url = new URL(input);
+    const path = url.pathname.replace("/api/v1", "");
+    if (init.method === "POST" && path === "/attachments") {
+      const body = init.body instanceof Uint8Array ? init.body : new Uint8Array(await (init.body as Blob).arrayBuffer());
+      const type = (init.headers as Record<string, string>)["Content-Type"];
+      posts.push({ query: url.searchParams, type, body });
+      if (refuse) return json(422, { error: refuse });
+      const q = url.searchParams;
+      const sealed = q.has("ciphertext");
+      let name = q.get("name");
+      if (name) while (rows.some((r) => r.name?.toLowerCase() === name!.toLowerCase())) name = name.replace(/(\.\w+)$/, " 1$1");
+      const row: StoredAttachment = {
+        id: q.get("id")!, name: sealed ? null : name, content_type: sealed ? "application/octet-stream" : type, size: body.length, sha256: "x", sealed,
+        ...(sealed ? { ciphertext: q.get("ciphertext")!, key_version: Number(q.get("key_version")) } : {}), created_at: "2026-12-05T10:00:00Z"
+      };
+      rows.push(row);
+      bytes.set(row.id, body);
+      return json(201, row);
+    }
+    if (path === "/attachments") return json(200, { attachments: rows });
+    const id = path.split("/").pop()!;
+    if (!bytes.has(id)) return json(404, { error: "not found" });
+    return new Response(new Uint8Array(bytes.get(id)!), { status: 200 });
+  };
+  return { rows, bytes, posts, fetch, refuse: (reason: string | null) => { refuse = reason; } };
+}
+
+// The pages key of an encrypted workspace, sealing as the key store does.
+function sealedKeys(): AttachmentKeys {
+  const key = randomBytes(32);
+  const aad = (id: string) => `record|${ACCOUNT}|aquamarine|pages|${id}|1`;
+  return {
+    encrypted: async () => true,
+    seal: async (id, data) => ({ ciphertext: await encrypt(key, JSON.stringify(data), aad(id)), key_version: 1 }),
+    open: (rows) => Promise.all(rows.map(async (r) => JSON.parse(await decrypt(key, r.ciphertext!, aad(r.id)))))
+  };
+}
+
+const plainKeys: AttachmentKeys = { encrypted: async () => false, seal: async () => { throw new Error("plain"); }, open: async (rows) => rows.map(() => null) };
+
+function setUp(keys: AttachmentKeys = plainKeys) {
+  const srv = server();
+  const api = new Api({ server: "https://notes.test", token: "t", account: ACCOUNT, fetch: srv.fetch as typeof fetch });
+  const changed = vi.fn();
+  const attachments = new Attachments({ api: () => api, keys: () => keys, account: () => ACCOUNT, changed });
+  return { srv, attachments, changed };
+}
+
+// A note held as text, edited the way the editors edit it.
+function note(text = "") {
+  const doc = { text };
+  const edit: NoteEdit = {
+    insert: (markdown) => { doc.text += markdown; },
+    replace: (markdown, next) => { doc.text = doc.text.replace(markdown, next); }
+  };
+  return { doc, edit };
+}
+
+// Every upload has been answered.
+const idle = (a: Attachments) => vi.waitFor(() => expect(a.uploads.every((u) => u.error != null)).toBe(true));
+const png = (name = "photo.png") => new File([new Uint8Array([137, 80, 78, 71, 1, 2, 3])], name, { type: "image/png" });
+
+let urls: Map<string, Blob>;
+// jsdom has no blob URLs.
+beforeEach(() => {
+  urls = new Map();
+  Object.assign(URL, {
+    createObjectURL: (blob: Blob) => { const url = `blob:test/${urls.size}`; urls.set(url, blob); return url; },
+    revokeObjectURL: () => {}
+  });
+});
+afterEach(() => {
+  delete (URL as { createObjectURL?: unknown }).createObjectURL;
+  delete (URL as { revokeObjectURL?: unknown }).revokeObjectURL;
+});
+
+describe("attachments", () => {
+  it("links a pasted image at once, uploads it and shows it in the rendered note", async () => {
+    const { srv, attachments } = setUp();
+    const { doc, edit } = note("Trip ");
+    attachments.add(png(), edit);
+    expect(doc.text).toBe("Trip ![[photo.png]]");
+    // The editor asks for the image before the server has it.
+    const early = attachments.url("photo.png");
+    await idle(attachments);
+    expect(srv.posts).toHaveLength(1);
+    expect(srv.posts[0].query.get("name")).toBe("photo.png");
+    expect(srv.posts[0].type).toBe("image/png");
+    expect([...srv.posts[0].body]).toEqual([137, 80, 78, 71, 1, 2, 3]);
+    expect(attachments.uploads).toEqual([]);
+
+    expect(await early).toBe("blob:test/0");
+    const html = render(doc.text, { attachment: attachments.lookup });
+    expect(html).toMatch(/<img src="blob:test\/0" alt="photo.png" class="attachment-image"/);
+    expect(await urls.get("blob:test/0")!.arrayBuffer()).toEqual(new Uint8Array([137, 80, 78, 71, 1, 2, 3]).buffer);
+    // Without the workspace's files the embed reads as before.
+    expect(render(doc.text)).toContain("Image not available");
+  });
+
+  it("names a screenshot by date, numbers a clash, and links other files without embedding", async () => {
+    const { srv, attachments } = setUp();
+    const { doc, edit } = note();
+    attachments.add(new File(["x"], "image.png", { type: "image/png" }), edit);
+    expect(doc.text).toMatch(/^!\[\[Pasted image \d{14}\.png\]\]$/);
+    await idle(attachments);
+    attachments.add(png("Plan.pdf"), edit);
+    attachments.add(png("plan.pdf"), edit);
+    expect(doc.text).toContain("[[Plan.pdf]][[plan 1.pdf]]");
+    await idle(attachments);
+    expect(srv.rows.map((r) => r.name)).toContain("plan 1.pdf");
+    const html = render("[[plan 1.pdf]]", { attachment: attachments.lookup });
+    expect(html).toContain('class="attachment-link" data-attachment="plan 1.pdf"');
+  });
+
+  it("keeps a refused upload with its reason until it is tried again or discarded", async () => {
+    const { srv, attachments } = setUp();
+    srv.refuse("Files can be at most 25 MB");
+    const { doc, edit } = note();
+    const upload = attachments.add(png(), edit);
+    await idle(attachments);
+    expect(attachments.uploads.map((u) => [u.name, u.error])).toEqual([["photo.png", "Files can be at most 25 MB"]]);
+    expect(doc.text).toBe("![[photo.png]]");
+
+    srv.refuse(null);
+    attachments.retry(upload.id);
+    await idle(attachments);
+    expect(attachments.uploads).toEqual([]);
+    expect(attachments.find("photo.png")?.size).toBe(7);
+
+    srv.refuse("file storage is unavailable; try again later");
+    const second = attachments.add(png("other.png"), edit);
+    await idle(attachments);
+    attachments.discard(second.id);
+    expect(doc.text).toBe("![[photo.png]]");
+    expect(attachments.uploads).toEqual([]);
+  });
+
+  it("seals the file and its name in an encrypted workspace and opens them on another device", async () => {
+    const keys = sealedKeys();
+    const { srv, attachments } = setUp(keys);
+    const { edit } = note();
+    attachments.add(png(), edit);
+    await vi.waitFor(() => expect(attachments.uploads).toEqual([]));
+    const post = srv.posts[0];
+    expect(post.query.has("name")).toBe(false);
+    expect(post.type).toBe("application/octet-stream");
+    expect(post.body.length).toBe(7 + 12 + 16);
+    expect(JSON.stringify(srv.rows)).not.toContain("photo.png");
+
+    // Another device with the same key lists and reads it.
+    const api = new Api({ server: "https://notes.test", token: "t", account: ACCOUNT, fetch: srv.fetch as typeof fetch });
+    const other = new Attachments({ api: () => api, keys: () => keys, account: () => ACCOUNT, changed: () => {} });
+    await other.load();
+    const found = other.find("Photo.PNG")!;
+    expect(found.content_type).toBe("image/png");
+    expect([...(await other.bytes(found))]).toEqual([137, 80, 78, 71, 1, 2, 3]);
+  });
+
+  it("follows the change feed", async () => {
+    const { attachments } = setUp();
+    await attachments.apply({ id: 1, type: "Attachment", record_id: "a1", action: "created", record: { id: "a1", name: "map.jpg", content_type: "image/jpeg", size: 3, sha256: "x", sealed: false, created_at: "" } });
+    expect(attachments.find("folder/map.jpg")?.id).toBe("a1");
+    await attachments.apply({ id: 2, type: "Attachment", record_id: "a1", action: "deleted", record: null });
+    expect(attachments.find("map.jpg")).toBeNull();
+  });
+});
+
+describe("source editor", () => {
+  it("hands pasted files to the note and keeps them out of the text", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const files: File[][] = [];
+    const view = createSource(host, "Notes", { placeholder: "", onChange: () => {}, onFiles: (f) => files.push(f) });
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: { files: [png()], getData: () => "" } });
+    view.contentDOM.dispatchEvent(event);
+    expect(files.map((f) => f.map((x) => x.name))).toEqual([["photo.png"]]);
+    expect(event.defaultPrevented).toBe(true);
+    expect(view.state.doc.toString()).toBe("Notes");
+
+    const text = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(text, "clipboardData", { value: { files: [], getData: () => "hello" } });
+    view.contentDOM.dispatchEvent(text);
+    expect(files).toHaveLength(1);
+    view.destroy();
+  });
+});

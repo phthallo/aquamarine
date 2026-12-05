@@ -15,6 +15,7 @@ use super::{Case, case, extensions};
 pub const CASES: &[Case] = &[
     case("sealed/pages-from-a-device", pages),
     case("sealed/calendar-events-from-a-device", calendar_events),
+    case("sealed/attachments-from-a-device", attachments),
     case("sealed/ai-event-accepted-in-the-app", ai_event),
     case("sealed/key-token-create", key_token_create),
     case("sealed/key-token-opens-and-seals", key_token_ring),
@@ -88,6 +89,71 @@ fn open(
     let clear = crypto::decrypt(key, ciphertext, &aad(ws, extension, collection, id))
         .map_err(|_| format!("{id}: the ciphertext does not open with the collection key"))?;
     serde_json::from_slice(&clear).map_err(|e| e.to_string())
+}
+
+/// While pages are encrypted an attachment comes sealed: the server keeps
+/// the bytes and the sealed name as sent and refuses a plain upload.
+fn attachments(env: &Env) -> Outcome {
+    let sealed = sealed_workspace(env)?;
+    let ws = &sealed.ws;
+    ws.call(
+        "POST",
+        &format!("/attachments?id={}&name=photo.png", Uuid::new_v4()),
+        Body::Raw("image/png", b"plain"),
+    )?
+    .refused(
+        403,
+        "notes are end-to-end encrypted, so attachments must be encrypted on the device",
+    )?;
+
+    let id = Uuid::new_v4().to_string();
+    let meta = seal(
+        &sealed.pages,
+        ws,
+        "pages",
+        &id,
+        json!({ "name": "photo.png", "content_type": "image/png" }),
+    )?;
+    let bytes = crypto::random::<64>().to_vec();
+    let made = ws.call(
+        "POST",
+        &format!("/attachments?id={id}&key_version=1&ciphertext={meta}"),
+        Body::Raw("application/octet-stream", &bytes),
+    )?;
+    made.status(201)?;
+    made.same("/name", Value::Null)?;
+    made.same("/sealed", json!(true))?;
+    made.same("/key_version", json!(1))?;
+    made.same("/content_type", json!("application/octet-stream"))?;
+    expect_open(
+        &sealed.pages,
+        ws,
+        (CORE, "pages"),
+        &made.body,
+        "name",
+        json!("photo.png"),
+    )?;
+
+    let file = ws.get(&format!("/attachments/{id}"))?;
+    file.status(200)?;
+    if file.bytes != bytes {
+        return Err("download: the bytes differ".into());
+    }
+    if file
+        .header("content-disposition")
+        .is_none_or(|d| !d.starts_with("attachment;"))
+    {
+        return Err("a sealed file is a download".into());
+    }
+    ws.call(
+        "POST",
+        &format!(
+            "/attachments?id={}&key_version=2&ciphertext={meta}",
+            Uuid::new_v4()
+        ),
+        Body::Raw("application/octet-stream", &bytes),
+    )?
+    .refused(422, "Key version must be 1, the current key")
 }
 
 fn expect_open(

@@ -101,6 +101,8 @@ pub enum Body<'a> {
     Multipart(&'a [(&'a str, &'a str, &'a str)]),
     /// Multipart parts whose contents are bytes, such as a zip.
     Files(&'a [(&'a str, &'a str, &'a [u8])]),
+    /// Bytes sent as they are, with this `Content-Type`.
+    Raw(&'a str, &'a [u8]),
 }
 
 impl Env {
@@ -303,6 +305,10 @@ impl Env {
                 Some(multipart(&parts, &mut headers))
             }
             Body::Files(parts) => Some(multipart(parts, &mut headers)),
+            Body::Raw(content_type, bytes) => {
+                headers.push(("Content-Type".into(), content_type.to_string()));
+                Some(bytes.to_vec())
+            }
         };
         let result = match (method, payload) {
             ("GET", _) => with_headers(self.agent.get(url), &headers).call(),

@@ -85,7 +85,7 @@ fn bad_date() -> ApiError {
 fn family(record_type: &str) -> Option<&'static str> {
     Some(match record_type {
         "Account" => "workspace",
-        "Page" => "notes",
+        "Page" | "Attachment" => "notes",
         "Project" => "projects",
         "Task" => "tasks",
         "CalendarEvent" => "calendar",

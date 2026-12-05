@@ -3,6 +3,7 @@ import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { Vault, pagePath, pageMarkdown, taskLine } from "../src/vault";
 import { undoLast } from "../src/notify";
+import { Blob as NodeBlob, File as NodeFile } from "node:buffer";
 
 // A folder in memory with the shape of platform.js's localFs.
 function memoryFs() {
@@ -51,6 +52,32 @@ async function setup() {
 }
 
 describe("vault", () => {
+  it("writes each attachment once at the top of the folder and removes it when it is deleted", async () => {
+    const { server, store, fs, vault } = await setup();
+    fs.writeBytes = async (p, b) => { fs.files.set(p, b); };
+    await store.attachments.load();
+    // jsdom's File cannot be read.
+    const jsdom = { Blob: globalThis.Blob, File: globalThis.File };
+    Object.assign(globalThis, { Blob: NodeBlob, File: NodeFile });
+    try {
+      await store.attachments.add(new NodeFile([new Uint8Array([1, 2, 3])], "map.png", { type: "image/png" }), { insert() {}, replace() {} }).sent;
+    } finally {
+      Object.assign(globalThis, jsdom);
+    }
+    await vault.run();
+    expect([...fs.files.get("/v/map.png")]).toEqual([1, 2, 3]);
+
+    const downloads = () => server.state.requests.filter((r) => r.path.startsWith("/attachments/")).length;
+    const before = downloads();
+    await vault.run();
+    expect(downloads()).toBe(before);
+
+    const id = server.state.attachments[0].id;
+    await store.attachments.apply({ id: 9, type: "Attachment", record_id: id, action: "deleted", record: null });
+    await vault.run();
+    expect(fs.files.has("/v/map.png")).toBe(false);
+  });
+
   it("names files as the server's export does and fills in frontmatter", () => {
     const byId = new Map(pages.map((p) => [p.id, p]));
     expect(pagePath(byId.get("p2"), byId)).toBe("Trip/Packing.md");

@@ -7,6 +7,7 @@
 // from what was last written, so the next pull tries again.
 //
 //   <vault>/<Parent>/<Title>.md       pages, folders named after parent pages
+//   <vault>/<name>                    attachments, written from the server only
 //   <vault>/Tasks/{Unscheduled,Planned,Done}.md   task lists in Obsidian Tasks form
 //   <vault>/.aquamarine/tasks.json    every task as the server sends it
 //   <vault>/.aquamarine/layout.json   the workspace layout preference
@@ -54,7 +55,8 @@ interface TaskFile { hash: string; lines: { id: string; text: string }[]; head: 
 // `account` is the workspace the folder belongs to. `tasks` is set once the
 // task lists in the folder are the ones this app wrote. `sections` is the
 // hash of the sections.json last written.
-interface Index { pages: Record<string, IndexEntry>; account?: string; tasks?: boolean; taskFiles?: Record<string, TaskFile>; sections?: string }
+// `files`: the name each attachment was written under, by id.
+interface Index { pages: Record<string, IndexEntry>; account?: string; tasks?: boolean; taskFiles?: Record<string, TaskFile>; sections?: string; files?: Record<string, string> }
 interface SectionEntry { id?: string; name?: string; items?: string[] }
 // A task deleted from a list file, with the tasks of the lines around it
 // and the subtasks deleted with it.
@@ -587,7 +589,37 @@ export class Vault extends EventTarget {
     await this.put(`${META}/layout.json`, JSON.stringify(prefs.layout || {}, null, 2));
     await this.put(`${META}/theme.css`, String(prefs.custom_css || ""));
     await this.put(`${META}/settings.json`, JSON.stringify(Object.fromEntries(APPEARANCE.map((k) => [k, prefs[k]])), null, 2));
+    await this.mirrorFiles(index, generation);
     await this.writeIndex(index);
+  }
+
+  // Attachments at the top of the folder by name, each downloaded once and
+  // removed when it is deleted. Files added to the folder are not uploaded.
+  async mirrorFiles(index: Index, generation: number) {
+    const fs = this.fs!;
+    const attachments = this.store.attachments;
+    if (!fs.writeBytes || !attachments.loaded) return;
+    const list = attachments.list();
+    const notes = new Set(Object.values(index.pages).map((e) => e.path.toLowerCase()));
+    const written: Record<string, string> = {};
+    for (const a of list) {
+      if (this.store.stale(generation)) return;
+      if (notes.has(a.name.toLowerCase()) || TASK_PATHS.has(a.name)) continue;
+      if (index.files?.[a.id] === a.name) {
+        written[a.id] = a.name;
+        continue;
+      }
+      // One that can't be downloaded now (offline) is tried on a later run.
+      try {
+        await fs.writeBytes(this.file(a.name), await attachments.bytes(a));
+        written[a.id] = a.name;
+      } catch { /* next run */ }
+    }
+    const live = new Set(list.map((a) => a.id));
+    for (const [id, name] of Object.entries(index.files ?? {})) {
+      if (!live.has(id) && !Object.values(written).includes(name)) await fs.remove(this.file(name));
+    }
+    index.files = written;
   }
 
   // Whether any of these files differs from what the index says was written.

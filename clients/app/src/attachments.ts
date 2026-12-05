@@ -1,0 +1,384 @@
+// Files added to notes: uploaded from the editors, found by `![[name]]`,
+// shown from blob URLs (the attachment route needs the token header, which
+// an <img src> cannot send).
+//
+// In a workspace whose notes are end-to-end encrypted, each file gets a
+// random key. The bytes go up as the IV then AES-GCM ciphertext, bound to
+// the workspace and the attachment id; the name, type and key are sealed
+// under the pages key like a note. The server never sees the name.
+import { ApiError, type Api } from "./api";
+import { encode, decode, randomBytes } from "./collection_crypto";
+import { namesImage } from "./markdown";
+import type { Change, StoredAttachment } from "./types";
+
+const IV_BYTES = 12;
+const KEY_BYTES = 32;
+
+export interface Attachment {
+  id: string;
+  name: string;
+  content_type: string;
+  size: number;
+  sealed: boolean;
+  // A sealed file's key, base64url.
+  key?: string;
+  // Of the bytes as added, hex; files sealed before it was kept have none.
+  sha256?: string;
+}
+
+// The pages key, as the store holds it.
+export interface AttachmentKeys {
+  encrypted(): Promise<boolean>;
+  seal(id: string, data: Record<string, unknown>): Promise<{ ciphertext: string; key_version: number }>;
+  // Each row's sealed data, or null for one this device cannot open.
+  open(rows: StoredAttachment[]): Promise<(Record<string, unknown> | null)[]>;
+}
+
+export interface AttachmentHost {
+  api(): Api;
+  keys(): AttachmentKeys;
+  account(): string | null;
+  changed(): void;
+}
+
+// An upload on its way, or one the server refused, kept with its reason
+// until it is tried again or discarded.
+export interface Upload {
+  id: string;
+  file: File;
+  name: string;
+  error: string | null;
+  edit: NoteEdit;
+  // Settles when the server has answered.
+  sent: Promise<void>;
+}
+
+// How an upload changes the note it was added to: the link goes in at
+// once, and is renamed or taken out later.
+export interface NoteEdit {
+  insert(markdown: string): void;
+  replace(markdown: string, next: string): void;
+}
+
+const aad = (account: string, id: string) => `attachment|${account}|${id}`;
+
+const subtle = () => globalThis.crypto.subtle;
+
+async function fileKey(raw: Uint8Array) {
+  return subtle().importKey("raw", new Uint8Array(raw), "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+
+export async function encryptFile(key: Uint8Array, bytes: Uint8Array, aadText: string): Promise<Uint8Array> {
+  const iv = randomBytes(IV_BYTES);
+  const body = await subtle().encrypt({ name: "AES-GCM", iv, additionalData: new TextEncoder().encode(aadText) }, await fileKey(key), new Uint8Array(bytes));
+  const out = new Uint8Array(IV_BYTES + body.byteLength);
+  out.set(iv);
+  out.set(new Uint8Array(body), IV_BYTES);
+  return out;
+}
+
+export async function decryptFile(key: Uint8Array, sealed: Uint8Array, aadText: string): Promise<Uint8Array> {
+  const iv = sealed.slice(0, IV_BYTES);
+  const body = sealed.slice(IV_BYTES);
+  try {
+    return new Uint8Array(await subtle().decrypt({ name: "AES-GCM", iv, additionalData: new TextEncoder().encode(aadText) }, await fileKey(key), body));
+  } catch {
+    throw new Error("could not decrypt");
+  }
+}
+
+// Characters a link or a file system cannot hold become "-", as the server
+// does for plain uploads.
+export function cleanName(name: string) {
+  const cleaned = name.trim().replace(/[\\/:*?"<>|[\]#^\p{Cc}]/gu, "-").replace(/^\.+/, "").trim();
+  return cleaned || "file";
+}
+
+function splitExtension(name: string): [string, string] {
+  const at = name.lastIndexOf(".");
+  return at > 0 && name.length - at <= 10 ? [name.slice(0, at), name.slice(at)] : [name, ""];
+}
+
+// `photo.png`, then `photo 1.png`, `photo 2.png`, as Obsidian names copies.
+export function freeName(name: string, taken: (name: string) => boolean) {
+  if (!taken(name)) return name;
+  const [stem, ext] = splitExtension(name);
+  for (let n = 1; ; n++) {
+    const candidate = `${stem} ${n}${ext}`;
+    if (!taken(candidate)) return candidate;
+  }
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+// The name a file gets in the note. A pasted screenshot arrives as
+// "image.png"; it gets a dated name, as Obsidian gives one.
+export function uploadName(file: File, now = new Date()) {
+  const name = file.name && !/^image\.\w+$/i.test(file.name) ? file.name : "";
+  if (name) return cleanName(name);
+  const ext = (file.type.split("/")[1] || "png").replace(/\W.*$/, "").replace("jpeg", "jpg");
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  return `Pasted image ${stamp}.${ext}`;
+}
+
+// What goes into the note for a file: images are embedded.
+export function embedMarkdown(name: string) {
+  return namesImage(name) ? `![[${name}]]` : `[[${name}]]`;
+}
+
+// `![[folder/photo.png]]` finds `photo.png`, as Obsidian finds it by name.
+const key = (name: string) => (name.split("/").pop() || name).trim().toLowerCase();
+
+export class Attachments {
+  private host: AttachmentHost;
+  private byId = new Map<string, Attachment>();
+  private byName = new Map<string, Attachment>();
+  private urls = new Map<string, string>();
+  private loading = new Map<string, Promise<string | null>>();
+  uploads: Upload[] = [];
+
+  // The server's list has been read since the workspace opened.
+  loaded = false;
+
+  constructor(host: AttachmentHost) { this.host = host; }
+
+  list(): Attachment[] { return [...this.byId.values()]; }
+
+  find(name: string): Attachment | null { return this.byName.get(key(name)) ?? null; }
+
+  private put(attachment: Attachment) {
+    this.drop(attachment.id);
+    this.byId.set(attachment.id, attachment);
+    this.byName.set(key(attachment.name), attachment);
+  }
+
+  private drop(id: string) {
+    const old = this.byId.get(id);
+    if (!old) return;
+    this.byId.delete(id);
+    if (this.byName.get(key(old.name))?.id === id) this.byName.delete(key(old.name));
+    const url = this.urls.get(id);
+    if (url) URL.revokeObjectURL(url);
+    this.urls.delete(id);
+  }
+
+  private async opened(rows: StoredAttachment[]): Promise<Attachment[]> {
+    const sealed = rows.filter((r) => r.sealed);
+    const data = sealed.length ? await this.host.keys().open(sealed).catch(() => sealed.map(() => null)) : [];
+    const open = new Map(sealed.map((r, i) => [r.id, data[i]]));
+    const out: Attachment[] = [];
+    for (const row of rows) {
+      if (!row.sealed) {
+        if (row.name) out.push({ id: row.id, name: row.name, content_type: row.content_type, size: row.size, sealed: false, sha256: row.sha256 });
+        continue;
+      }
+      const d = open.get(row.id);
+      if (d && typeof d.name === "string" && typeof d.key === "string") {
+        out.push({
+          id: row.id, name: d.name, content_type: typeof d.content_type === "string" ? d.content_type : "application/octet-stream", size: row.size, sealed: true, key: d.key,
+          ...(typeof d.sha256 === "string" ? { sha256: d.sha256 } : {})
+        });
+      }
+    }
+    return out;
+  }
+
+  // Replaces what this device knows with the server's list.
+  async load() {
+    const rows = await this.host.api().attachments();
+    const list = await this.opened(rows);
+    this.loaded = true;
+    const same = list.length === this.byId.size && list.every((a) => this.byId.get(a.id)?.name === a.name);
+    if (same) return;
+    const kept = new Set(list.map((a) => a.id));
+    for (const id of [...this.byId.keys()]) if (!kept.has(id)) this.drop(id);
+    for (const a of list) this.put(a);
+    this.host.changed();
+  }
+
+  // A change from the feed.
+  async apply(change: Change) {
+    if (change.action === "deleted" || change.record == null) {
+      this.drop(change.record_id);
+    } else {
+      const [a] = await this.opened([change.record as unknown as StoredAttachment]);
+      if (a) this.put(a);
+    }
+    this.host.changed();
+  }
+
+  clear() {
+    for (const id of [...this.byId.keys()]) this.drop(id);
+    this.loaded = false;
+    this.loading.clear();
+    this.uploads = [];
+  }
+
+  // The file's bytes as they were added.
+  async bytes(attachment: Attachment): Promise<Uint8Array> {
+    const blob = await this.host.api().attachmentBytes(attachment.id);
+    const raw = new Uint8Array(await blob.arrayBuffer());
+    if (!attachment.sealed) return raw;
+    const account = this.host.account();
+    if (!account || !attachment.key) throw new Error("no key for this file");
+    return decryptFile(decode(attachment.key), raw, aad(account, attachment.id));
+  }
+
+  // For the Markdown renderer: the file `name` names, with its blob URL
+  // once loaded. Asking starts the load; the store changes when it ends.
+  lookup = (name: string): { name: string; url: string | null } | null => {
+    const a = this.find(name);
+    if (!a) return null;
+    const url = this.urls.get(a.id);
+    if (url == null && namesImage(a.name)) void this.url(a.name);
+    return { name: a.name, url: url ?? null };
+  };
+
+  // A blob URL for the file, or null when there is no such file or it
+  // cannot be read.
+  url(name: string): Promise<string | null> {
+    const a = this.find(name);
+    if (!a) {
+      // A file still going up, linked before the server has it.
+      const upload = this.uploads.find((u) => u.error == null && key(u.name) === key(name));
+      return upload ? upload.sent.then(() => (this.find(name) ? this.url(name) : null)) : Promise.resolve(null);
+    }
+    const known = this.urls.get(a.id);
+    if (known) return Promise.resolve(known);
+    let pending = this.loading.get(a.id);
+    if (!pending) {
+      pending = this.bytes(a).then((bytes) => {
+        if (this.byId.get(a.id) !== a) return null;
+        const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: a.content_type }));
+        this.urls.set(a.id, url);
+        this.host.changed();
+        return url;
+      }).catch(() => null).finally(() => this.loading.delete(a.id));
+      this.loading.set(a.id, pending);
+    }
+    return pending;
+  }
+
+  // Saves the file to the person's downloads.
+  async download(name: string) {
+    const a = this.find(name);
+    const url = a && (await this.url(a.name));
+    if (!a || !url) return;
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = a.name;
+    link.click();
+  }
+
+  private taken(name: string) {
+    return this.find(name) != null || this.uploads.some((u) => key(u.name) === key(name));
+  }
+
+  // Puts the link to `file` into the note at once and uploads the file. A
+  // refused upload stays in `uploads` with its reason, its link in place.
+  add(file: File, edit: NoteEdit): Upload {
+    const name = freeName(uploadName(file), (n) => this.taken(n));
+    const upload: Upload = { id: crypto.randomUUID(), file, name, error: null, edit, sent: Promise.resolve() };
+    this.uploads = [...this.uploads, upload];
+    edit.insert(embedMarkdown(name));
+    upload.sent = this.send(upload);
+    return upload;
+  }
+
+  retry(id: string) {
+    const upload = this.uploads.find((u) => u.id === id);
+    if (upload?.error == null) return;
+    upload.error = null;
+    this.uploads = [...this.uploads];
+    upload.sent = this.send(upload);
+  }
+
+  // Gives up on a refused upload and takes its link out of the note.
+  discard(id: string) {
+    const upload = this.uploads.find((u) => u.id === id);
+    this.uploads = this.uploads.filter((u) => u.id !== id);
+    upload?.edit.replace(embedMarkdown(upload.name), "");
+    this.host.changed();
+  }
+
+  private async send(upload: Upload) {
+    this.host.changed();
+    const account = this.host.account();
+    try {
+      const made = await this.store(upload);
+      // The workspace changed while it went up; its note is not open.
+      if (this.host.account() !== account) return;
+      this.put(made);
+      this.uploads = this.uploads.filter((u) => u !== upload);
+      // Another device took the name meanwhile.
+      if (made.name !== upload.name) upload.edit.replace(embedMarkdown(upload.name), embedMarkdown(made.name));
+    } catch (e) {
+      upload.error = e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e);
+      this.uploads = [...this.uploads];
+    }
+    this.host.changed();
+  }
+
+  private async store(upload: Upload): Promise<Attachment> {
+    const { file, id } = upload;
+    const api = this.host.api();
+    const type = file.type || "application/octet-stream";
+    if (!(await this.host.keys().encrypted())) {
+      const row = await api.uploadAttachment(id, { name: upload.name }, file, type);
+      return { id: row.id, name: row.name!, content_type: row.content_type, size: row.size, sealed: false, sha256: row.sha256 };
+    }
+    const account = this.host.account();
+    if (!account) throw new Error("No workspace is open.");
+    // The server cannot see sealed names, so this device keeps them unique.
+    const name = freeName(upload.name, (n) => { const a = this.find(n); return a != null && a.id !== id; });
+    const raw = randomBytes(KEY_BYTES);
+    const plain = new Uint8Array(await file.arrayBuffer());
+    const sha256 = await digest(plain);
+    const body = await encryptFile(raw, plain, aad(account, id));
+    const sealed = await this.host.keys().seal(id, { name, content_type: type, key: encode(raw), sha256 });
+    const row = await api.uploadAttachment(id, { ciphertext: sealed.ciphertext, key_version: String(sealed.key_version) }, body, "application/octet-stream");
+    return { id: row.id, name, content_type: type, size: file.size, sealed: true, key: encode(raw), sha256 };
+  }
+
+  // Adds files read from an imported vault under their own names. A file
+  // whose name and bytes are already here is not sent again. `renamed`
+  // maps a name, lower case, to the one a clash gave it instead.
+  async importFiles(files: { name: string; file: File }[]) {
+    const renamed = new Map<string, string>();
+    const failed: { name: string; reason: string }[] = [];
+    let added = 0;
+    for (const { name: path, file } of files) {
+      const name = cleanName(path.split("/").pop() || path);
+      if (!name) continue;
+      const existing = this.find(name);
+      if (existing?.sha256 && existing.sha256 === (await digest(new Uint8Array(await file.arrayBuffer())))) continue;
+      const upload: Upload = { id: crypto.randomUUID(), file, name: freeName(name, (n) => this.find(n) != null), error: null, edit: { insert() {}, replace() {} }, sent: Promise.resolve() };
+      try {
+        const made = await this.store(upload);
+        this.put(made);
+        added++;
+        if (made.name !== name) renamed.set(key(name), made.name);
+      } catch (e) {
+        failed.push({ name, reason: e instanceof Error ? e.message : String(e) });
+      }
+    }
+    this.host.changed();
+    return { renamed, added, failed };
+  }
+}
+
+async function digest(bytes: Uint8Array) {
+  const hash = new Uint8Array(await subtle().digest("SHA-256", new Uint8Array(bytes)));
+  return [...hash].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+const LINK = /(!?\[\[)([^\]|#\n]+)/g;
+
+// Points each wikilink to a file in `renamed` at its new name.
+export function renameLinks(body: string, renamed: Map<string, string>) {
+  if (!renamed.size) return body;
+  return body.replace(LINK, (whole, open: string, title: string) => {
+    const next = renamed.get(key(title));
+    return next ? open + next : whole;
+  });
+}

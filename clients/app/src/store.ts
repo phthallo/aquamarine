@@ -9,12 +9,13 @@ import { forgetLinkIndex } from "./link_index";
 import { EVENT_FIELDS, NO_PAGE_KEY, PAGE_FIELDS, Sealing } from "./sealing";
 import { derivedFields, linkTargets } from "./markdown";
 import { referencesIn } from "./references";
-import { batches, ImportStopped, readVault, type ImportPlanItem } from "./vault_import";
+import { batches, ImportStopped, readAttachments, readVault, rewriteNotes, type ImportPlanItem } from "./vault_import";
 import { inTauri } from "./platform";
 import { anyFilter, passes, type SearchFilters } from "./search_filters";
 import type { PublishedText } from "./api";
 import { AiSession } from "./ai_session";
 import { CaptureChat } from "./capture";
+import { Attachments, renameLinks } from "./attachments";
 import { outboxDb, storageOutbox, type OutboxDb } from "./outbox_db";
 import { undoWindow } from "./notify";
 
@@ -222,6 +223,19 @@ export class Store extends EventTarget {
   }
   ai = new AiSession(this);
   captureChat = new CaptureChat(this);
+  attachments = new Attachments({
+    api: () => this.api,
+    account: () => this.accountId,
+    changed: () => this.changed(),
+    keys: () => ({
+      encrypted: () => this.api.sealing!.encrypts("pages"),
+      seal: (id, data) => keysFor(this).seal(CORE, "pages", id, data),
+      open: async (rows) => {
+        const records = rows.map((r) => ({ id: r.id, extension_id: CORE, collection: "pages", created_at: r.created_at, updated_at: r.created_at, ciphertext: r.ciphertext, key_version: r.key_version }));
+        return (await keysFor(this).openAll(records)).map((r) => r.data ?? null);
+      }
+    })
+  });
   today: Today | null = null;
   tasks = new Map<string, Task>();
   // Subtasks by parent id, as last loaded or made on this device. They stay
@@ -946,6 +960,8 @@ export class Store extends EventTarget {
       this.snapshot();
       // Best effort: pages open one at a time without it.
       this._encryptedLoad = this.loadEncryptedBodies(generation).catch(() => {});
+      // Notes show without their files until this answers.
+      void this.attachments.load().catch(() => {});
     } catch (e) {
       await this.failSync(e, generation);
     } finally {
@@ -1072,6 +1088,10 @@ export class Store extends EventTarget {
     const { type, record_id: id, record } = change;
     if (type === "ExtensionRecord") {
       this.extensionRecordsVersion++;
+      return false;
+    }
+    if (type === "Attachment") {
+      void this.attachments.apply(change).catch(() => {});
       return false;
     }
     const map = ({
@@ -2219,11 +2239,23 @@ export class Store extends EventTarget {
   // An Obsidian vault: a zip or .md files. Folders become folders, and a note
   // whose title is already in the same folder is updated. Encrypted notes
   // are imported here, as the server cannot write pages it cannot read.
+  // The vault's other files go up first, so the notes can point at the
+  // names a clash gave them.
+  private async importAttachments(files: File[]) {
+    const found = await readAttachments(files);
+    if (!found.length) return { renamed: new Map<string, string>(), counts: {} };
+    await this.attachments.load();
+    const { renamed, added, failed } = await this.attachments.importFiles(found);
+    return { renamed, counts: { files: added, ...(failed.length ? { failed_files: failed.length } : {}) } };
+  }
+
   async importNotes(files: File[]): Promise<ImportResult> {
     if (!(await this.encryptsPages())) {
-      const result = await this.api.importNotes(files);
+      const { renamed, counts } = await this.importAttachments(files);
+      const sent = renamed.size ? await rewriteNotes(files, (body) => renameLinks(body, renamed)) : files;
+      const result = await this.api.importNotes(sent);
       if (result.created || result.updated) await this.refresh();
-      return result;
+      return { ...result, ...counts };
     }
     // Sends what the outbox holds, so no parent is a page the server lacks,
     // and reads the pages again: a batch whose answer was lost may have been
@@ -2231,6 +2263,8 @@ export class Store extends EventTarget {
     const generation = this._generation;
     await this.refresh();
     const { notes, skipped } = await this.readImport(files, true);
+    const { renamed, counts } = await this.importAttachments(files);
+    for (const note of notes) note.body = renameLinks(note.body, renamed);
     const { folders, existing, key } = this.importIndex();
     const api = this.api;
     const sealing = api.sealing!;
@@ -2266,7 +2300,7 @@ export class Store extends EventTarget {
         if (!folders.has(k)) folders.set(k, created);
       }
     }
-    const result: ImportResult = { created: 0, updated: 0, skipped };
+    const result: ImportResult = { created: 0, updated: 0, skipped, ...counts };
     const total = writes.filter((w) => w.counts).length;
     // Sealed with the keys of the workspace the import started in, so a
     // switch stops it, with no Retry: that would import into the new one.
@@ -3136,6 +3170,7 @@ export class Store extends EventTarget {
 
   // Empties the records and the snapshot. The kept outbox stays where it is.
   clearRecords() {
+    this.attachments.clear();
     this.ai.clear();
     this.captureChat.clear();
     this.today = null;

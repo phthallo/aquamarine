@@ -62,7 +62,11 @@ Deploy-time settings are environment variables, listed in `.env.example`.
 The server also reads `DATABASE_URL` (instead of the `AQUAMARINE_DATABASE_*`
 parts), `AQUAMARINE_DB_POOL`, `AQUAMARINE_LOG`, `SECRET_KEY_BASE` and the
 `AQUAMARINE_ENCRYPTION_*` keys, which production requires. Slack, Google
-Calendar and Todoist credentials are read only from the environment. Everything
+Calendar and Todoist credentials are read only from the environment. Note
+attachments go to an S3-compatible bucket when `AQUAMARINE_S3_BUCKET` and the
+other `AQUAMARINE_S3_*` variables are set, and otherwise to
+`AQUAMARINE_FILES_DIR` (default `storage/files`); `AQUAMARINE_ATTACHMENT_MAX_MB`
+caps each file (default 25). Everything
 else a person chooses is per workspace, in Settings.
 
 ## Tests

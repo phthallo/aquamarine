@@ -15,6 +15,8 @@ function summary(result: ImportResult, unread: number) {
   if (result.created) parts.push(`${result.created} ${result.created === 1 ? "page" : "pages"} added`);
   if (result.updated) parts.push(`${result.updated} updated`);
   if (skipped) parts.push(`${skipped} skipped`);
+  if (result.files) parts.push(`${result.files} ${result.files === 1 ? "file" : "files"} added`);
+  if (result.failed_files) parts.push(`${result.failed_files} ${result.failed_files === 1 ? "file" : "files"} not uploaded`);
   return parts.length ? `${parts.join(", ")}.` : "No Markdown notes found.";
 }
 

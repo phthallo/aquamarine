@@ -1,7 +1,7 @@
 // @vitest-environment node
 // fflate takes only this realm's Uint8Array, and jsdom's TextEncoder answers another's.
 import { describe, it, expect } from "vitest";
-import { strFromU8, unzipSync } from "fflate";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { Store } from "../src/store";
 import { markdownExport } from "../src/markdown_export";
 import { fakeServer, memoryStorage } from "./fake_server.js";
@@ -32,5 +32,62 @@ describe("Markdown export", () => {
     });
     expect(file.skipped).toBe(1);
     expect(server.state.requests.slice(from).map((r) => r.path)).not.toContain("/settings/export");
+  });
+});
+
+const PHOTO = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
+const OTHER = new Uint8Array([137, 80, 78, 71, 9, 9]);
+const none = { insert() {}, replace() {} };
+
+async function plainStore() {
+  const server = fakeServer();
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+  await store.refresh();
+  return { server, store };
+}
+
+describe("attachments in export and import", () => {
+  it("puts each file next to the notes, opened on this device when the workspace is encrypted", async () => {
+    const { server, store } = await plainStore();
+    await encryptPages(server, store, "![[photo.png]]");
+    await store.attachments.add(new File([PHOTO], "photo.png", { type: "image/png" }), none).sent;
+    expect(server.state.attachments[0].name).toBeNull();
+
+    const files = unzipSync((await markdownExport(store)).bytes);
+    expect(strFromU8(files["Diary.md"])).toContain("![[photo.png]]");
+    expect([...files["photo.png"]]).toEqual([...PHOTO]);
+  });
+
+  it("adds the files to the server's zip of a plain workspace", async () => {
+    const { store } = await plainStore();
+    await store.attachments.load();
+    await store.attachments.add(new File([PHOTO], "photo.png", { type: "image/png" }), none).sent;
+    const file = await markdownExport(store);
+    expect(file.filename).toBe("ws-notes.zip");
+    const files = unzipSync(file.bytes);
+    expect(Object.keys(files).sort()).toEqual(["Home.md", "photo.png"]);
+    expect([...files["photo.png"]]).toEqual([...PHOTO]);
+  });
+
+  it("imports a vault's files under their names, renaming links only to a file whose name was taken", async () => {
+    const { server, store } = await plainStore();
+    await store.attachments.load();
+    await store.attachments.add(new File([PHOTO], "photo.png", { type: "image/png" }), none).sent;
+    await store.attachments.add(new File([PHOTO], "same.png", { type: "image/png" }), none).sent;
+    const vault = zipSync({
+      "Trip.md": strToU8("![[img/photo.png|300]] and ![[same.png]] and [[map.pdf]]"),
+      "img/photo.png": OTHER,
+      "same.png": PHOTO,
+      "map.pdf": strToU8("%PDF"),
+      ".obsidian/app.json": strToU8("{}")
+    });
+
+    const result = await store.importNotes([new File([vault], "vault.zip", { type: "application/zip" })]);
+
+    expect(result.files).toBe(2);
+    expect(server.state.attachments.map((a: { name: string; content_type: string }) => [a.name, a.content_type])).toEqual([
+      ["photo.png", "image/png"], ["same.png", "image/png"], ["photo 1.png", "image/png"], ["map.pdf", "application/pdf"]
+    ]);
+    expect(server.state.imported).toEqual({ "Trip.md": "![[photo 1.png|300]] and ![[same.png]] and [[map.pdf]]" });
   });
 });

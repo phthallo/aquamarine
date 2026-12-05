@@ -6,7 +6,7 @@ import { history, redo, undo } from "prosemirror-history";
 import { keymap } from "prosemirror-keymap";
 import { InputRule, inputRules, textblockTypeInputRule, wrappingInputRule, undoInputRule } from "prosemirror-inputrules";
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
-import { schema } from "./markdown_doc";
+import { schema, wikiLabel, wikiTarget } from "./markdown_doc";
 import { blockHandles, columnWidths } from "./blocks";
 import { footnotes } from "./footnotes";
 import { pulses } from "./pulse";
@@ -14,7 +14,7 @@ import { growSelection, scopes, shrinkSelection } from "./scopes";
 import { fillPill } from "../extensions/icons";
 import type { Pill } from "../links";
 import { isRawLabel, urlLabel } from "../link_label";
-import { namesFile } from "../markdown";
+import { namesFile, namesImage } from "../markdown";
 import { calloutType } from "../callout";
 
 // Commands, keys and input rules of the rich editor. Every command maps to
@@ -283,6 +283,37 @@ export interface RichOptions {
   referenceLabel?: (href: string, saved: string) => Promise<Pill | null>;
   // The pill shown from the saved label until referenceLabel answers.
   referenceSaved?: (href: string, saved: string) => Pill;
+  // Files pasted or dropped in; `at` is where a drop landed.
+  onFiles?: (files: File[], at: number | null) => void;
+  // Where an embedded image's bytes are, or null when there is no such file.
+  imageUrl?: (name: string) => Promise<string | null>;
+}
+
+// `![[photo.png]]`: the link as text, and below it the image once it loads.
+class EmbedView implements NodeView {
+  dom: HTMLSpanElement;
+  constructor(node: Node, imageUrl: (name: string) => Promise<string | null>) {
+    const raw = String(node.attrs.raw);
+    const name = wikiTarget(raw);
+    this.dom = document.createElement("span");
+    this.dom.className = "wikilink";
+    this.dom.dataset.wiki = name;
+    this.dom.dataset.embed = "";
+    this.dom.textContent = wikiLabel(raw);
+    void imageUrl(name).then((url) => {
+      if (!url || !this.dom.isConnected) return;
+      const img = document.createElement("img");
+      img.src = url;
+      img.alt = name;
+      img.className = "attachment-image";
+      this.dom.replaceChildren(img);
+    });
+  }
+  ignoreMutation() { return true; }
+}
+
+function droppedFiles(data: DataTransfer | null): File[] {
+  return data ? [...data.files] : [];
 }
 
 class ReferenceView implements NodeView {
@@ -505,7 +536,28 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
       list_item: (node, v, getPos) => new TaskView(node, v, getPos),
       raw: (node) => new RawView(node, options.renderRaw),
       callout: (node, v, getPos) => new CalloutView(node, v, getPos),
-      reference: (node) => new ReferenceView(node, options.referenceLabel, options.referenceSaved)
+      reference: (node) => new ReferenceView(node, options.referenceLabel, options.referenceSaved),
+      ...(options.imageUrl ? {
+        wikilink: (node: Node) => {
+          const raw = String(node.attrs.raw);
+          return raw.startsWith("!") && namesImage(wikiTarget(raw)) ? new EmbedView(node, options.imageUrl!) : (undefined as unknown as NodeView);
+        }
+      } : {})
+    },
+    handlePaste(_v, event) {
+      const files = droppedFiles(event.clipboardData);
+      if (!files.length || !options.onFiles) return false;
+      event.preventDefault();
+      options.onFiles(files, null);
+      return true;
+    },
+    handleDrop(v, event) {
+      const files = droppedFiles(event.dataTransfer);
+      if (!files.length || !options.onFiles) return false;
+      event.preventDefault();
+      const at = v.posAtCoords({ left: event.clientX, top: event.clientY });
+      options.onFiles(files, at?.pos ?? null);
+      return true;
     },
     handleKeyDown(v, event) {
       if (options.onKey?.(event)) return true;

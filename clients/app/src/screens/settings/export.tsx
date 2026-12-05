@@ -11,10 +11,15 @@ export function Export(props: { store: Store }) {
   async function download(format: "json" | "zip") {
     setBusy(format);
     await attempt(async () => {
-      const file = format === "zip" ? await markdownExport(props.store) : { ...(await props.store.api.exportWorkspace(format)), skipped: 0 };
+      const file = format === "zip" ? await markdownExport(props.store) : { ...(await props.store.api.exportWorkspace(format)), skipped: 0, missing: 0 };
       if (!(await saveFile(file.filename, file.bytes, file.type))) return;
       const n = file.skipped;
-      note(n ? `Saved ${file.filename}. ${n === 1 ? "1 locked note wasn't" : `${n} locked notes weren't`} included.` : `Saved ${file.filename}`);
+      const m = file.missing;
+      const left = [
+        n ? (n === 1 ? "1 locked note wasn't included." : `${n} locked notes weren't included.`) : "",
+        m ? (m === 1 ? "1 file couldn't be downloaded." : `${m} files couldn't be downloaded.`) : ""
+      ].filter(Boolean);
+      note(left.length ? `Saved ${file.filename}. ${left.join(" ")}` : `Saved ${file.filename}`);
     });
     setBusy(null);
   }

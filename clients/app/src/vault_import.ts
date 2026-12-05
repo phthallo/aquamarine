@@ -2,7 +2,7 @@
 // on the server: a zip or a set of .md files. Used when notes are end-to-end
 // encrypted, since the server cannot write pages it cannot read, and to show
 // what an import will do before it is sent.
-import { unzipSync } from "fflate";
+import { strToU8, unzipSync, zipSync } from "fflate";
 import { ApiError } from "./api";
 
 export const MAX_ENTRIES = 5000;
@@ -52,6 +52,48 @@ export async function readVault(files: File[]): Promise<{ notes: VaultNote[]; sk
     else rejected.push({ path, reason: "no-title" });
   }
   return { notes, skipped, rejected };
+}
+
+// The files of a vault that are not notes, to add as attachments: in a zip,
+// or chosen next to the notes. Hidden files are left out.
+export async function readAttachments(files: File[]): Promise<{ name: string; file: File }[]> {
+  const zip = files.find((f) => f.name.toLowerCase().endsWith(".zip"));
+  if (!zip) return files.filter((f) => !f.name.toLowerCase().endsWith(".md") && !HIDDEN.test(f.name)).map((file) => ({ name: file.name, file }));
+  let count = 0;
+  const entries = unzipSync(new Uint8Array(await zip.arrayBuffer()), {
+    filter: (file) => ++count <= MAX_ENTRIES && !file.name.endsWith("/") && !file.name.endsWith(".md") && !HIDDEN.test(file.name) && file.originalSize <= MAX_FILE_BYTES
+  });
+  return Object.entries(entries)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([path, bytes]) => ({ name: path, file: new File([new Uint8Array(bytes)], path.split("/").pop()!, { type: typeFor(path) }) }));
+}
+
+// The chosen files with `rewrite` applied to the text of each note, the
+// rest as they were.
+export async function rewriteNotes(files: File[], rewrite: (body: string) => string): Promise<File[]> {
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const changed = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => {
+    try { return strToU8(rewrite(decoder.decode(bytes))) as Uint8Array<ArrayBuffer>; } catch { return new Uint8Array(bytes); }
+  };
+  const zip = files.find((f) => f.name.toLowerCase().endsWith(".zip"));
+  if (!zip) {
+    return Promise.all(files.map(async (f) => (f.name.endsWith(".md") ? new File([new Uint8Array(changed(new Uint8Array(await f.arrayBuffer())))], f.name, { type: f.type }) : f)));
+  }
+  const entries = unzipSync(new Uint8Array(await zip.arrayBuffer()), { filter: (file) => file.name.endsWith(".md") });
+  for (const [path, bytes] of Object.entries(entries)) entries[path] = changed(bytes);
+  return [new File([new Uint8Array(zipSync(entries))], zip.name, { type: "application/zip" })];
+}
+
+// Above the server's default cap; the server refuses what is over its own.
+const MAX_FILE_BYTES = 100 * 1024 * 1024;
+
+const TYPES: Record<string, string> = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", bmp: "image/bmp", svg: "image/svg+xml",
+  pdf: "application/pdf", txt: "text/plain", csv: "text/csv", json: "application/json", mp3: "audio/mpeg", m4a: "audio/mp4", wav: "audio/wav", mp4: "video/mp4", webm: "video/webm", mov: "video/quicktime"
+};
+
+export function typeFor(name: string) {
+  return TYPES[name.split(".").pop()!.toLowerCase()] ?? "application/octet-stream";
 }
 
 // The server's limits for one write of sealed pages (POST /pages/batch),

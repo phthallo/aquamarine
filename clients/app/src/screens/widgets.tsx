@@ -436,6 +436,11 @@ function NoteWidget(props: WidgetProps) {
   createEffect(() => ensureBody(props.store, page()));
   function click(e: MouseEvent) {
     const link = (e.target as HTMLElement).closest("a");
+    if (link?.dataset.attachment != null) {
+      e.preventDefault();
+      void props.store.attachments.download(link.dataset.attachment);
+      return;
+    }
     if (!link || link.dataset.wiki == null) return;
     e.preventDefault();
     const target = store().linkTarget(link.dataset.wiki) as Page | null;
@@ -447,7 +452,7 @@ function NoteWidget(props: WidgetProps) {
         <>
           <Show when={p().body != null} fallback={<Empty text="Loading" />}>
             <Show when={p().body!.trim()} fallback={<Empty text="Empty note" />}>
-              <div class="prose" innerHTML={render(p().body!, { exists: (t) => linkTarget()(t) != null })} onClick={click} />
+              <div class="prose" innerHTML={render(p().body!, { exists: (t) => linkTarget()(t) != null, attachment: store().attachments.lookup })} onClick={click} />
             </Show>
           </Show>
           <a class="open" href="#" onClick={(e) => { e.preventDefault(); props.nav.page(p().id); }}>Open</a>

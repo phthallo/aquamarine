@@ -26,6 +26,7 @@ use super::yaml::Yaml;
 use super::{PageRow, json_response, locked, text};
 use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::params::{self, Params, boolean};
+use crate::routes::attachments;
 use crate::webhooks::Events;
 use crate::{ApiError, AppState, preferences, time, token};
 
@@ -227,6 +228,10 @@ impl Publication {
     /// The stored record, read only.
     pub(crate) fn row(&self) -> &Stored {
         &self.row
+    }
+
+    pub(crate) fn account_id(&self) -> Uuid {
+        self.row.account_id
     }
 
     /// `Publication#host`: "" is this server's own host.
@@ -653,6 +658,36 @@ fn link_text(text: &str) -> String {
 }
 
 impl Publication {
+    /// The files the snapshot embeds outside kept code, by name without
+    /// folder, leaving out links that resolved to a note.
+    fn embedded_files(&self) -> Vec<String> {
+        publish::checked_links(&self.row.body)
+            .into_iter()
+            .filter(|link| link.embed && publish::names_file(&link.title))
+            .filter(|link| {
+                !self
+                    .row
+                    .link_targets
+                    .get(link.key())
+                    .is_some_and(Value::is_string)
+            })
+            .map(|link| publish::file_name(&link.title).to_lowercase())
+            .collect()
+    }
+
+    /// The attachment named `name` when the snapshot shows it as an image,
+    /// which is the only way a visitor may fetch it.
+    pub(crate) async fn shown_image(
+        &self,
+        conn: &mut PgConnection,
+        name: &str,
+    ) -> Result<Option<PgRow>, ApiError> {
+        if !self.embedded_files().contains(&name.to_lowercase()) {
+            return Ok(None);
+        }
+        Ok(attachments::public_image(conn, self.row.account_id, name).await?)
+    }
+
     /// `Publication#view`: what the public page renders, the snapshot with
     /// each link resolved against the publications live now, so a private
     /// page's title never leaves the server.
@@ -681,12 +716,21 @@ impl Publication {
             };
             hrefs.insert(linked.try_get("page_id")?, href);
         }
+        let images =
+            attachments::public_images(conn, row.account_id, &self.embedded_files()).await?;
+        let files = format!("{}/files/", self.path());
         let body = publish::view(&row.body, |link| match row.link_targets.get(link.key()) {
             Some(Value::String(id)) => publish::Target::Note {
                 href: Uuid::parse_str(id)
                     .ok()
                     .and_then(|id| hrefs.get(&id).cloned()),
             },
+            _ if link.embed && images.contains(&publish::file_name(&link.title).to_lowercase()) => {
+                publish::Target::Image {
+                    src: files.clone()
+                        + &attachments::path_segment(publish::file_name(&link.title)),
+                }
+            }
             _ => publish::Target::Missing,
         });
         let shows = |key: &str| {
@@ -1112,6 +1156,12 @@ async fn check_items(
     };
     let mut seen: Vec<(bool, &str, Option<&str>)> = Vec::new();
     let links = publish::checked_links(shown);
+    let files: Vec<String> = links
+        .iter()
+        .filter(|l| l.embed && publish::names_file(&l.title))
+        .map(|l| publish::file_name(&l.title).to_string())
+        .collect();
+    let images = attachments::public_images(conn, account, &files).await?;
     let mut items = Vec::new();
     for link in &links {
         // Duplicates are dropped as written, before the title is stripped.
@@ -1130,6 +1180,11 @@ async fn check_items(
             .filter(|id| archived.contains_key(id));
         let reason = match target {
             Some(id) if id == page.id => None,
+            None if link.embed
+                && images.contains(&publish::file_name(&link.title).to_lowercase()) =>
+            {
+                None
+            }
             None if link.embed && publish::names_file(&link.title) => Some("file"),
             None => Some("missing"),
             Some(id) if archived[&id] => Some("archived"),

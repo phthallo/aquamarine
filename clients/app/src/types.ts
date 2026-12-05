@@ -453,6 +453,20 @@ export interface PasskeyOptions {
   [key: string]: unknown;
 }
 
+// A file added to notes, as the server keeps it. A sealed one has no name:
+// its name, type and file key are in `ciphertext`.
+export interface StoredAttachment {
+  id: string;
+  name: string | null;
+  content_type: string;
+  size: number;
+  sha256: string;
+  sealed: boolean;
+  ciphertext?: string;
+  key_version?: number;
+  created_at: string;
+}
+
 export interface Change {
   id: number;
   type: string;
@@ -465,6 +479,9 @@ export interface ImportResult {
   created: number;
   updated: number;
   skipped: number;
+  // Attachments the import added and those refused; counted on the device.
+  files?: number;
+  failed_files?: number;
 }
 
 export interface AskSettings {

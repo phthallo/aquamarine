@@ -118,7 +118,10 @@ update.
   renaming a note from the editor title rewrites links to it. Edit mode
   reads callouts by the core's rule (`src/callout.ts`) and shows footnote
   references and definitions as footnotes. Import (zip or .md files, folders as parent
-  pages, frontmatter tags and aliases) and an export zip. Archived notes
+  pages, frontmatter tags and aliases) and an export zip. Files pasted or
+  dropped into a note upload as attachments (25 MB each by default) and show
+  inline for images; import and export carry them, and a published page shows
+  attached images when the workspace is not encrypted. Archived notes
   can be deleted for good and are searchable. Daily note from a "Daily
   note" template under a "Daily notes" folder, tags that list the notes
   with that tag, heading outline.

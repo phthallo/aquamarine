@@ -6,12 +6,14 @@ use aquamarine_contract::{Env, Outcome, Resp, Workspace};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::attachments::{PNG, upload};
 use super::integrations::Jar;
 use super::signin::{flags_are, page, status};
 use super::{Case, case};
 
 pub const CASES: &[Case] = &[
     case("published/page", shown),
+    case("published/attached-images", attached_images),
     case("published/password", password),
     case("published/password-tries-are-limited", tries_limited),
     case("published/body-is-escaped", escaped),
@@ -234,6 +236,74 @@ fn publish(
         .ok_or("publish: no slug")?
         .to_string();
     Ok((id, slug))
+}
+
+/// An image the note embeds is shown from the page's own address while the
+/// page is published and open to the visitor; other files, other images
+/// and SVG are not.
+fn attached_images(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
+    for (name, kind, bytes) in [
+        ("beach day.png", "image/png", PNG),
+        ("other.png", "image/png", PNG),
+        ("notes.pdf", "application/pdf", PNG),
+        ("logo.svg", "image/svg+xml", &svg[..]),
+    ] {
+        upload(&ws, &Uuid::new_v4().to_string(), name, kind, bytes)?.status(201)?;
+    }
+    let (id, slug) = publish(
+        &ws,
+        "Trip",
+        "![[Trips/Beach Day.png|300]]\n\n![[notes.pdf]]\n\n![[logo.svg]]\n",
+        json!({ "confirm": true }),
+    )?;
+    let mut visitor = Visitor::new(env);
+    let resp = visitor.get(&format!("/p/{slug}"))?;
+    page(&resp)?;
+    has(
+        &resp,
+        &format!(r#"<img src="/p/{slug}/files/Beach%20Day.png" alt="Beach Day.png" />"#),
+    )?;
+    has(&resp, "File not available")?;
+    has(&resp, "Image not available")?;
+    lacks(&resp, "Trips/")?;
+
+    let image = format!("/p/{slug}/files/Beach%20Day.png");
+    let file = visitor.get(&image)?;
+    status(&file, 200)?;
+    if file.bytes != PNG {
+        return Err("the image's bytes differ".into());
+    }
+    for (name, expected) in [
+        ("content-type", "image/png"),
+        ("x-content-type-options", "nosniff"),
+        ("cache-control", "public, max-age=300"),
+    ] {
+        if file.header(name) != Some(expected) {
+            return Err(format!("{name}: {:?}", file.header(name)));
+        }
+    }
+    for other in ["other.png", "notes.pdf", "logo.svg"] {
+        status(&visitor.get(&format!("/p/{slug}/files/{other}"))?, 404)?;
+    }
+
+    let publication = format!("/pages/{id}/publication");
+    ws.made("PATCH", &publication, json!({ "password": "garden" }))?;
+    status(&visitor.get(&image)?, 404)?;
+    let path = format!("/p/{slug}");
+    let locked = visitor.get(&path)?;
+    status(&visitor.unlock(&locked, &path, "garden")?, 303)?;
+    let unlocked = visitor.get(&image)?;
+    status(&unlocked, 200)?;
+    if unlocked.header("cache-control") != Some("private, max-age=300") {
+        return Err(format!(
+            "cache-control: {:?}",
+            unlocked.header("cache-control")
+        ));
+    }
+    ws.delete(&publication)?.ok()?;
+    status(&visitor.get(&image)?, 404)
 }
 
 fn shown(env: &Env) -> Outcome {

@@ -6,3 +6,4 @@
 /screenshots/*.png
 /.claude/worktrees
 /target
+/storage

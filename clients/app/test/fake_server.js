@@ -29,6 +29,9 @@ export function fakeServer(options = {}) {
     records: /** @type {{ id: string, extension_id: string, collection: string, data?: any, tags?: string[], ciphertext?: string, key_version?: number }[]} */ (options.records || []),
     encrypted: /** @type {Record<string, Record<string, number>>} */ ({}),
     files: /** @type {{ id: string, extension_id: string, ciphertext: string }[]} */ ([]),
+    attachments: /** @type {any[]} */ ([]),
+    // What POST /settings/import was sent: the zip's notes by path, or the files.
+    imported: /** @type {Record<string, string> | null} */ (null),
     grants: /** @type {any[]} */ ([]),
     devicePublicKey: /** @type {string | null} */ (null),
     collectionsToRekey: /** @type {{ extension_id: string, collection: string }[]} */ ([]),
@@ -61,10 +64,35 @@ export function fakeServer(options = {}) {
   let clock = 0;
   const stamp = () => new Date(Date.UTC(2026, 10, 1) + ++clock).toISOString();
 
+  // /attachments as the server answers it: a plain name already taken gets
+  // the next number, and the bytes are kept as sent.
+  async function attachments(u, path, method, init) {
+    state.requests.push({ method, path, query: u.search, body: {}, headers: init.headers });
+    if (path === "/attachments" && method === "GET") return json({ attachments: state.attachments.map(({ bytes: _b, ...row }) => row) });
+    if (path === "/attachments" && method === "POST") {
+      const bytes = new Uint8Array(await new Response(init.body).arrayBuffer());
+      const q = u.searchParams;
+      const sealed = q.has("ciphertext");
+      let name = q.get("name");
+      for (let n = 1; name && state.attachments.some((a) => a.name?.toLowerCase() === name.toLowerCase()); n++) name = q.get("name").replace(/(\.\w+)?$/, ` ${n}$1`);
+      const sha256 = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
+      const row = {
+        id: q.get("id"), name: sealed ? null : name, content_type: sealed ? "application/octet-stream" : init.headers["Content-Type"], size: bytes.length, sha256, sealed,
+        ...(sealed ? { ciphertext: q.get("ciphertext"), key_version: Number(q.get("key_version")) } : {}), created_at: stamp(), bytes
+      };
+      state.attachments.push(row);
+      const { bytes: _b, ...shown } = row;
+      return json(shown, 201);
+    }
+    const found = state.attachments.find((a) => a.id === path.split("/").pop());
+    return found ? new Response(found.bytes) : json({ error: "Not found" }, 404);
+  }
+
   async function fetch(url, init = {}) {
     const u = new URL(url);
     const path = u.pathname.replace(/^\/api\/v1/, "");
     const method = init.method || "GET";
+    if (path.startsWith("/attachments")) return attachments(u, path, method, init);
     const body = init.body instanceof FormData ? init.body : init.body ? JSON.parse(init.body) : {};
     state.requests.push({ method, path, query: u.search, body, headers: init.headers });
     if (state.hold) await state.hold;
@@ -130,7 +158,18 @@ export function fakeServer(options = {}) {
       }
       return json({ ...me, cursor: state.cursor });
     }
-    if (path === "/settings/import" && method === "POST") return json({ created: 0, updated: 0, skipped: 0 });
+    if (path === "/settings/import" && method === "POST") {
+      const vault = body.get?.("vault");
+      if (vault) {
+        const { unzipSync, strFromU8 } = await import("fflate");
+        state.imported = Object.fromEntries(Object.entries(unzipSync(new Uint8Array(await vault.arrayBuffer()))).map(([p, b]) => [p, strFromU8(b)]));
+      }
+      return json({ created: 0, updated: 0, skipped: 0 });
+    }
+    if (path === "/settings/export" && method === "GET") {
+      const { zipSync, strToU8 } = await import("fflate");
+      return new Response(zipSync({ "Home.md": strToU8("# Home\n") }), { headers: { "Content-Type": "application/zip", "Content-Disposition": 'attachment; filename="ws-notes.zip"' } });
+    }
     if (path === "/settings/connections" && method === "GET") return json(state.connections);
     if (path === "/settings/connections" && method === "POST") return json({ url: `https://${body.provider}.test/oauth` });
     if (path === "/settings/tags" && method === "GET") {

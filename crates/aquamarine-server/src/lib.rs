@@ -19,6 +19,7 @@ mod dns;
 mod embed;
 mod encryption;
 mod error;
+pub mod files;
 mod integrations;
 mod jobs;
 mod json_schema;
@@ -51,14 +52,16 @@ pub struct AppState {
     pub suggestions: Arc<routes::ai::suggestions::Cache>,
     /// Opens and seals the columns Rails encrypts at rest.
     pub at_rest: at_rest::Key,
+    pub files: Arc<files::Files>,
 }
 
-pub fn app(pool: PgPool, at_rest: at_rest::Key) -> Router {
+pub fn app(pool: PgPool, at_rest: at_rest::Key, files: files::Files) -> Router {
     let api = Router::new()
         .route("/me", get(routes::me).patch(routes::update_me))
         .merge(routes::projects::router())
         .merge(routes::tasks::router())
         .merge(routes::pages::router())
+        .merge(routes::attachments::router())
         .merge(routes::suggestion_decisions::router())
         .merge(routes::page_ai_comments::router())
         .merge(routes::publishing_domains::router())
@@ -94,6 +97,7 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key) -> Router {
         rate_limits: Arc::default(),
         suggestions: Arc::default(),
         at_rest,
+        files: Arc::new(files),
     };
     let site = Router::new()
         .route("/up", get(routes::health))
@@ -173,13 +177,15 @@ pub struct Config {
     pub bind: SocketAddr,
     pub pool_size: u32,
     pub at_rest: at_rest::Key,
+    pub files: files::Files,
 }
 
 impl Config {
     /// `DATABASE_URL` (or the `AQUAMARINE_DATABASE_*` parts, see
     /// `database_url`), `AQUAMARINE_BIND` (default 127.0.0.1:3000),
     /// `AQUAMARINE_DB_POOL` (default 5), the at-rest encryption keys
-    /// (`at_rest::Key::from_env`) and `SECRET_KEY_BASE`, which production
+    /// (`at_rest::Key::from_env`), the attachment store
+    /// (`files::Files::from_env`) and `SECRET_KEY_BASE`, which production
     /// must set.
     pub fn from_env() -> Result<Self, String> {
         verifier::check_secret_key_base()?;
@@ -199,6 +205,7 @@ impl Config {
             bind,
             pool_size,
             at_rest: at_rest::Key::from_env()?,
+            files: files::Files::from_env()?,
         })
     }
 }

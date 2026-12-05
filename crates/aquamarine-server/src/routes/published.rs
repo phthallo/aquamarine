@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use tower_service::Service;
 
+use super::attachments;
 use super::home::nonce;
 use super::pages::publications::{self, Publication};
 use crate::browser::{Browser, Visitor, esc, html, redirect};
@@ -33,6 +34,7 @@ pub fn router() -> Router<AppState> {
             "/p/{slug}",
             get(show_here).post(unlock_here).fallback(super::not_found),
         )
+        .route("/p/{slug}/files/{name}", get(file_here))
         .route(
             "/domains/tls_allowed",
             get(tls_allowed).fallback(super::not_found),
@@ -49,6 +51,7 @@ static DOMAIN: LazyLock<Router<AppState>> = LazyLock::new(|| {
             "/{slug}",
             get(show_there).post(unlock_there).fallback(missing),
         )
+        .route("/{slug}/files/{name}", get(file_there))
         .fallback(missing)
 });
 
@@ -160,6 +163,64 @@ async fn unlock_there(
     params: Result<Params, ApiError>,
 ) -> Response {
     unlock(visitor, state, request_host(&headers), segment, params).await
+}
+
+/// `GET /p/:slug/files/:name`.
+async fn file_here(
+    visitor: Visitor,
+    state: State<AppState>,
+    Path((segment, name)): Path<(String, String)>,
+) -> Response {
+    file(visitor, state, String::new(), segment, name).await
+}
+
+/// `GET /:slug/files/:name` on a domain.
+async fn file_there(
+    visitor: Visitor,
+    state: State<AppState>,
+    headers: HeaderMap,
+    Path((segment, name)): Path<(String, String)>,
+) -> Response {
+    file(visitor, state, request_host(&headers), segment, name).await
+}
+
+/// An image the published note shows, while it is published and open to
+/// this visitor; anything else is 404.
+async fn file(
+    Visitor(mut b): Visitor,
+    State(state): State<AppState>,
+    host: String,
+    slug: String,
+    name: String,
+) -> Response {
+    let r = async {
+        let mut conn = state.pool.acquire().await?;
+        let p = publications::held_by(&mut conn, &host, &slug.to_lowercase())
+            .await?
+            .flatten()
+            .filter(|p| p.row().takedown_reason.as_deref() != Some("archived"))
+            .filter(|p| p.live() && p.host() == host && p.row().slug == slug)
+            .filter(|p| !p.protected() || unlocked(&b, p))
+            .ok_or_else(ApiError::not_found)?;
+        let row = p
+            .shown_image(&mut conn, &name)
+            .await?
+            .ok_or_else(ApiError::not_found)?;
+        drop(conn);
+        let mut response = attachments::serve(&state.files, p.account_id(), &row).await?;
+        // Unpublishing has to reach visitors soon.
+        let cache = if p.protected() {
+            "private, max-age=300"
+        } else {
+            "public, max-age=300"
+        };
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+        Ok(response)
+    }
+    .await;
+    b.finish(r)
 }
 
 /// `show`: the page, or its password form while it is locked.

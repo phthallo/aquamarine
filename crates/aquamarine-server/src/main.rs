@@ -42,7 +42,7 @@ async fn run() -> Result<(), String> {
     tracing::info!(address = %config.bind, "listening");
     let served = axum::serve(
         listener,
-        app(pool, config.at_rest).into_make_service_with_connect_info::<SocketAddr>(),
+        app(pool, config.at_rest, config.files).into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(async {
         use tokio::signal::unix::{SignalKind, signal};

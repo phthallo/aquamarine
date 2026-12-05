@@ -65,6 +65,7 @@ export interface DirEntry {
 export interface LocalFs {
   readText(path: string): Promise<string>;
   writeText(path: string, text: string): Promise<void>;
+  writeBytes?(path: string, bytes: Uint8Array): Promise<void>;
   mkdir(path: string): Promise<void>;
   readDir(path: string): Promise<DirEntry[]>;
   remove(path: string): Promise<void>;
@@ -92,6 +93,7 @@ export function localFs(): LocalFs | null {
   return {
     readText: async (path) => (await fs()).readTextFile(path),
     writeText: async (path, text) => (await fs()).writeTextFile(path, text),
+    writeBytes: async (path, bytes) => (await fs()).writeFile(path, bytes),
     mkdir: async (path) => { const m = await fs(); if (!(await m.exists(path))) await m.mkdir(path, { recursive: true }); },
     readDir: async (path) => (await fs()).readDir(path),
     remove: async (path) => { const m = await fs(); if (await m.exists(path)) await m.remove(path); },

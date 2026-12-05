@@ -36,6 +36,12 @@ set. Outside production the server falls back to fixed development keys.
 `AQUAMARINE_ENV` defaults to `development`. `AQUAMARINE_PUBLIC_IPV4` and
 `AQUAMARINE_PUBLIC_IPV6` are optional: the server's public addresses, shown
 as `A` and `AAAA` records for a custom domain without a subdomain.
+Attachments go to an S3-compatible bucket when `AQUAMARINE_S3_BUCKET`,
+`AQUAMARINE_S3_ACCESS_KEY_ID` and `AQUAMARINE_S3_SECRET_ACCESS_KEY` are set
+(`AQUAMARINE_S3_ENDPOINT` for MinIO, `AQUAMARINE_S3_REGION` defaults to
+`us-east-1`), and otherwise to `AQUAMARINE_FILES_DIR`, default
+`storage/files` under the working directory. `AQUAMARINE_ATTACHMENT_MAX_MB`
+caps each file, default 25.
 
 Run the suite once the server answers `GET /up`:
 
@@ -1053,6 +1059,11 @@ tags and pieces of the rendered HTML. A custom domain is reached with a
 - [x] GET / on a verified custom domain
 - [x] GET /:slug on a verified custom domain
 - [x] POST /:slug on a verified custom domain
+- [x] GET /p/:slug/files/:name and GET /:slug/files/:name on a verified
+  custom domain (new in Rust, case `published/attached-images`): an
+  unsealed raster image attachment that the snapshot embeds, while the page
+  is live and, if it has a password, unlocked for this visitor; 404
+  otherwise. Cached for 5 minutes, so unpublishing reaches visitors soon.
 - [x] ANY /*path on a verified custom domain
 
 `routes/published.rs` holds the routes and the `custom_domain` middleware,
@@ -1308,6 +1319,25 @@ Not covered by a case: the report mails, session cleanup, and each provider job,
 provider. A unit test checks the recurring schedule. The domain check
 `publishing_domains.rs` starts after creating a domain is still a spawned
 task, not a queued job.
+
+### Unit 26: Attachments (new in Rust)
+
+Cases: `attachments/upload-and-download`, `attachments/scoped-to-the-workspace`,
+`attachments/size-limit`, `sealed/attachments-from-a-device`. Rails had no
+attachments. Rows live in `attachments`; the bytes in the file store
+(`files.rs`), an S3 bucket or a local directory, under
+`<account id>/<sha256>`, one object for every attachment in the workspace
+with those bytes. The upload streams the body to a temporary key while
+hashing it, then moves it under the hash inside a transaction that holds an
+advisory lock on that key, which a delete also takes before removing the
+object. Writes add `Attachment` rows to the change feed (family `notes`).
+Unit tests in `files.rs` cover the local and in-memory stores and the size
+cap; `routes/attachments.rs` tests cover names, types and headers.
+
+- [x] GET /api/v1/attachments
+- [x] POST /api/v1/attachments
+- [x] GET /api/v1/attachments/:id
+- [x] DELETE /api/v1/attachments/:id
 
 ## Not yet covered by contract cases
 

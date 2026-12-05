@@ -57,11 +57,13 @@ The user can use the rest of the app. There is no progress bar and no way to can
 
 **Export, JSON.** The file "aquamarine-<workspace name>-<date>.json" holds the workspace name and preferences, every page (including archived ones and the template mark), projects, tasks, calendar events, focus sessions and routines with their steps and runs. It is for keeping; the app has no way to import it. In an encrypted workspace, a row the server cannot read is exported as its ciphertext and key version in place of its text.
 
-**Export, Markdown zip.** The file "<workspace name>-notes-<date>.zip" holds one `.md` file per active note (archived notes are left out; folders and sections are not files). A note's file path is its parents' titles (folders only; sections are not part of the path) then its own title plus ".md". The characters `\ / : * ? " < > |` in a title become `-`, a blank title becomes "Untitled", and two notes with the same path get " (2)", " (3)" and so on before ".md". A note whose body has no frontmatter gets one with its tags, aliases, icon and created and updated dates; a body that already has frontmatter is written unchanged. In an encrypted workspace the server cannot write this file; it refuses with "pages are end-to-end encrypted; the desktop app's workspace folder holds them as Markdown", and an error note shows.
+**Export, Markdown zip.** The file "<workspace name>-notes-<date>.zip" holds one `.md` file per active note (archived notes are left out; folders and sections are not files). A note's file path is its parents' titles (folders only; sections are not part of the path) then its own title plus ".md". The characters `\ / : * ? " < > |` in a title become `-`, a blank title becomes "Untitled", and two notes with the same path get " (2)", " (3)" and so on before ".md". A note whose body has no frontmatter gets one with its tags, aliases, icon and created and updated dates; a body that already has frontmatter is written unchanged. The zip also holds each attachment by its name at the top level, next to the notes, stored uncompressed. In an encrypted workspace the device decrypts them. Files that cannot be downloaded are left out, and the saved message adds "N files couldn't be downloaded." In an encrypted workspace the server cannot write this file; it refuses with "pages are end-to-end encrypted; the desktop app's workspace folder holds them as Markdown", and an error note shows.
 
 After a successful export, the web app shows "Saved <file name>" as soon as the browser has been told to download; it cannot tell if the user then cancels. The desktop app shows the same note only after the file is written.
 
 **Import.** For each `.md` file, hidden paths (any segment starting with ".") are skipped, and a file that is not valid UTF-8 is skipped; the import does not count it, but the result note adds it from the preview. The title is the file name without ".md". Each folder in the path becomes a folder page, matched by name ignoring case under the same parent, or made if missing. If a note with the same title, ignoring case, already exists under the same parent, its body is replaced when different and it counts as "updated"; a note with an identical body is left alone and not counted. Otherwise a new note is made and counts as "added". Titles and folder names are cut to 200 characters. Files over 2 MB are skipped and counted. A zip of more than 5000 entries is refused whole with "The archive has more than 5000 files.". The server's import runs in one step: if it fails part way, nothing is imported.
+
+Files that are not notes (not `.md`, and not hidden like `.obsidian/`) are uploaded as attachments under their own file name, before the notes. A file whose name and bytes already exist is not uploaded again, so re-importing the same vault adds nothing. A file whose name is taken by different bytes gets the next free name, and only links to that file in the imported notes are rewritten to the new name. An encrypted workspace seals the files. The result note adds "N files added" and "N files not uploaded".
 
 The status note joins the counts: "N pages added" ("1 page added" for one), "N updated", "N skipped" (files over 2 MB, not UTF-8 or without a title, as the preview listed them), ending with a full stop. If there is nothing, it reads "No Markdown notes found.". After a result that added or updated anything, this device reloads its pages. The chosen files stay unchanged on disk.
 
@@ -107,7 +109,7 @@ After any of these the user is on the same screen. The button is back to its nor
 
 **Permissions.** Any signed-in member reaches both. An API token needs the scope for settings data. Not confirmed for each scope.
 
-**Encryption.** See Finishing and the technical note. The server never sees the text of notes imported on an encrypted workspace. See the [privacy model](../../privacy-model.md) and [encrypt a collection](../encryption/encrypt-a-collection.md).
+**Encryption.** See Finishing and the technical note. The server never sees the text of notes imported on an encrypted workspace, nor the name or content of imported files. See the [privacy model](../../privacy-model.md) and [encrypt a collection](../encryption/encrypt-a-collection.md).
 
 **Offline and sync.** Offline, both fail with an error note, the encrypted import included: it is not queued.
 
@@ -138,16 +140,15 @@ After any of these the user is on the same screen. The button is back to its nor
 - **Wikilinks** in imported bodies are linked after the import by title or alias, once all notes exist.
 - **Template placeholders** in imported text are left as written.
 - **Several files with one title in one folder** (differing in case): the later one updates the earlier.
-- **Files in the zip not ending ".md"** (images, attachments) are ignored. Images referenced by notes do not come across.
+- **Files in the zip not ending ".md"** (images, other files) are uploaded as attachments, except hidden paths such as `.obsidian/`.
 - **A file name with only spaces before ".md"** has a blank title and is skipped; the result note counts it from the preview.
 - **Export of a very large workspace** builds the whole file in memory on the server before sending.
 - **Same file twice** in one chooser pick: counted once as added; the second copy changes nothing and is not counted.
 
 ## Open questions and verification
 
-- **Looks like a bug: image attachments are lost.** Export writes only `.md` files; import ignores everything else. Notes have no file storage to keep them in: the only stored files are an extension's own (`/extensions/:id/files`).
 - **Not confirmed.** Any role limit on import or export; whether the web app shows "Saved <name>" when the user cancels the browser's download; what happens to a very long import on a slow connection.
-- **Product call.** Whether there should be a JSON import, an export that includes attachments, a preview before an import overwrites notes, and progress or a cancel button.
+- **Product call.** Whether there should be a JSON import, a preview before an import overwrites notes, and progress or a cancel button.
 - Kept tests: `crates/aquamarine-contract/tests/cases/settings.rs` cases `settings/import`, `settings/import-vault-zip`, `settings/export`, `settings/export-vault-zip` and `settings/export-zip-refuses-sealed-pages`. The encrypted import is owned by [encrypt a collection](../encryption/encrypt-a-collection.md); `clients/app/test/extensions.test.tsx` "keeps the batches written before a refused one, says how many, and imports the rest on a retry", "does not import notes twice when a written batch's answer was lost" and the contract case `pages/batch-sealed` (with unit tests in `crates/aquamarine-server/src/routes/pages/batch.rs`) cover the batches. No kept test covers the preview dialog, the save dialog or the 5000-entry limit.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

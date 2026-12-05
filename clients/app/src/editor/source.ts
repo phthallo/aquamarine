@@ -110,14 +110,32 @@ const formatKeymap: KeyBinding[] = [
   bind("Mod-Shift-.", (t, a, b) => toggleBlock(t, a, b, "quote"))
 ];
 
-export function createSource(parent: HTMLElement, doc: string, options: { placeholder: string; onChange: (doc: string) => void; onKey?: (event: KeyboardEvent) => boolean; onCursor?: (view: EditorView) => void; extensions?: Extension[] }) {
+// `onFiles`: files pasted or dropped in; `at` is where a drop landed.
+export function createSource(parent: HTMLElement, doc: string, options: { placeholder: string; onChange: (doc: string) => void; onKey?: (event: KeyboardEvent) => boolean; onCursor?: (view: EditorView) => void; onFiles?: (files: File[], at: number | null) => void; extensions?: Extension[] }) {
+  const files = (data: DataTransfer | null) => (data ? [...data.files] : []);
   return new EditorView({
     parent,
     state: EditorState.create({
       doc,
       extensions: [
         ...(options.extensions ?? []),
-        Prec.highest(EditorView.domEventHandlers({ keydown: (event) => options.onKey?.(event) ?? false })),
+        Prec.highest(EditorView.domEventHandlers({
+          keydown: (event) => options.onKey?.(event) ?? false,
+          paste: (event) => {
+            const found = files(event.clipboardData);
+            if (!found.length || !options.onFiles) return false;
+            event.preventDefault();
+            options.onFiles(found, null);
+            return true;
+          },
+          drop: (event, view) => {
+            const found = files(event.dataTransfer);
+            if (!found.length || !options.onFiles) return false;
+            event.preventDefault();
+            options.onFiles(found, view.posAtCoords({ x: event.clientX, y: event.clientY }));
+            return true;
+          }
+        })),
         history(),
         keymap.of([...formatKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
         indentUnit.of("  "),

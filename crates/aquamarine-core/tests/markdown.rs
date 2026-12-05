@@ -519,6 +519,26 @@ fn private_titles_never_reach_the_visitor() {
     );
 }
 
+#[test]
+fn attached_images_are_shown_from_the_address_given() {
+    let source = "![[Trips/beach (1) `x`.png|300]]\n\n![[report.pdf]]\n";
+    let resolve = |l: &WikiLink| match publish::file_name(&l.title) {
+        "beach (1) `x`.png" => Target::Image {
+            src: "/p/trip/files/beach%20%281%29%20%60x%60.png".into(),
+        },
+        _ => Target::Missing,
+    };
+    let html = publish::render(&publish::snapshot(source), resolve);
+    assert!(
+        html.contains(
+            r#"<img src="/p/trip/files/beach%20%281%29%20%60x%60.png" alt="beach (1) `x`.png" />"#
+        ),
+        "{html}"
+    );
+    assert!(html.contains("File not available"), "{html}");
+    assert!(!html.contains("Trips/"), "{html}");
+}
+
 /// Text built from pieces of Markdown syntax, so random inputs hit the
 /// cases where code, comments and links overlap. A `|` is only part of the
 /// private links: anywhere else it can turn the text after it, private

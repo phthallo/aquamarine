@@ -23,6 +23,9 @@ pub enum Target {
     /// A note, with its public address when it is published and open to
     /// visitors.
     Note { href: Option<String> },
+    /// An image the note embeds, shown from `src`, which must be
+    /// percent-encoded.
+    Image { src: String },
 }
 
 /// The text kept when publishing: the note without comments outside kept
@@ -52,11 +55,16 @@ pub fn view(snapshot: &str, resolve: impl Fn(&WikiLink) -> Target) -> String {
         Kept::Published,
     );
     replace_tokens(&text, |i| match &tokens[i] {
-        Token::Wiki(link) => match link_view(link, &resolve(link)) {
-            LinkView::Href(href) => format!("[{}]({href})", markdown_text(link.text())),
-            LinkView::Off => span("link-off", link.text()),
-            LinkView::EmbedOff(text) => span("embed-off", &text),
-            LinkView::Wiki { .. } => unreachable!("link_view never returns Wiki"),
+        Token::Wiki(link) => match resolve(link) {
+            Target::Image { src } => {
+                format!("![{}]({src})", markdown_text(file_name(&link.title)))
+            }
+            target => match link_view(link, &target) {
+                LinkView::Href(href) => format!("[{}]({href})", markdown_text(link.text())),
+                LinkView::Off => span("link-off", link.text()),
+                LinkView::EmbedOff(text) => span("embed-off", &text),
+                LinkView::Wiki { .. } => unreachable!("link_view never returns Wiki"),
+            },
         },
         Token::Reference(label) => span("link-off", label),
     })
@@ -72,6 +80,15 @@ pub fn checked_links(text: &str) -> Vec<WikiLink> {
 /// (`Publication::FILE`).
 pub fn names_file(title: &str) -> bool {
     file_extension(title).is_some()
+}
+
+/// The file a link title names without its folder, which is how an
+/// attachment is found.
+pub fn file_name(title: &str) -> &str {
+    title
+        .rsplit_once('/')
+        .map_or(title, |(_, name)| name)
+        .trim()
 }
 
 /// HTML for visitors: [`view`] rendered.

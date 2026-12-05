@@ -105,10 +105,12 @@ Search over encrypted records runs on this device. Linked records, mentions, the
 ## Edge cases
 
 - Importing a vault into an encrypted workspace seals its notes on this device and sends them in batches of up to 200, each written whole or not at all ([import and export](../notes/import-and-export.md)).
+- Attached files in an encrypted workspace: the device encrypts each file with its own random key (AES-GCM) before upload and seals the name, content type, key and the file's SHA-256 under the notes key. The server sees only the size. A device without the notes key cannot list names or open files, and a plain upload is refused while notes are encrypted ([page editor](../notes/page-editor.md)).
 - The daily note is made on the device, since the server cannot find it by its encrypted title.
 
 ## Open questions and verification
 
+- Files attached before notes were encrypted stay unencrypted; turning on encryption does not seal them again. Whether it should is open.
 - What a partly finished re-encryption leaves behind after an interrupt: Not confirmed.
 - **Looks like a bug: encrypting an extension collection does not send the outbox first.** The core rows call `store.flush()` before re-keying (`clients/app/src/screens/settings/account_key.tsx` `encryptCore`); the extension rows do not (`clients/app/src/screens/settings/collection_encryption.tsx` `move`), so a queued plain write can be refused once encryption is on (bug triage #36).
 - Kept tests, client (`clients/app/test/extensions.test.tsx`): "opens a sealed calendar event, which carries extension_id like extension records do", "finds what encrypted events link on the device, and next time opens only the events that changed", "sends an encrypted collection's records only as ciphertext and searches them on the device", "saves the kind of record, not its name, when a plain note links an encrypted record", "opens a title and body on this device, sends edits only as ciphertext, and publishes the decrypted text", "resolves links to an encrypted note's title and aliases on this device", "imports a vault on this device and sends its notes only as ciphertext", "makes the daily note on this device, since the server cannot find it by its encrypted title", "finds mentions in encrypted bodies on this device and never sends which records a note refers to".

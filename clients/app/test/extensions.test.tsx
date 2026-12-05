@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { createContext, runInContext } from "node:vm";
 import { createHash } from "node:crypto";
-import { File as NodeFile } from "node:buffer";
+import { Blob as NodeBlob, File as NodeFile } from "node:buffer";
 import { zipSync } from "fflate";
 import { Store } from "../src/store";
 import { BATCH_PAGES, ImportStopped } from "../src/vault_import";
@@ -1127,16 +1127,24 @@ describe("end-to-end encrypted note bodies", () => {
       "Trips/photo.png": u8("png")
     });
     const from = server.state.requests.length;
-    // Node's File: jsdom's has no arrayBuffer().
-    expect(await store.importNotes([new NodeFile([zip as Uint8Array<ArrayBuffer>], "vault.zip") as unknown as File])).toEqual({ created: 1, updated: 1, skipped: 0 });
-    const oslo = store.pageByTitle("Oslo")!;
-    expect(store.pages.get(oslo.parent_id!)).toMatchObject({ title: "Trips", kind: "folder" });
-    expect(store.pages.get(id)!.body).toBe("new text");
-    const sent = server.state.requests.slice(from);
-    expect(sent.map((r) => r.path)).not.toContain("/settings/import");
-    expect(JSON.stringify(sent)).not.toMatch(/Fjords|Oslo|Trips|new text|hidden/);
-    // The same vault again changes nothing, so nothing counts as updated.
-    expect(await store.importNotes([new NodeFile([zip as Uint8Array<ArrayBuffer>], "vault.zip") as unknown as File])).toEqual({ created: 0, updated: 0, skipped: 0 });
+    // Node's File and Blob: jsdom's have no arrayBuffer().
+    const jsdom = { Blob: globalThis.Blob, File: globalThis.File };
+    Object.assign(globalThis, { Blob: NodeBlob, File: NodeFile });
+    try {
+      expect(await store.importNotes([new NodeFile([zip as Uint8Array<ArrayBuffer>], "vault.zip") as unknown as File])).toEqual({ created: 1, updated: 1, skipped: 0, files: 1 });
+      const oslo = store.pageByTitle("Oslo")!;
+      expect(store.pages.get(oslo.parent_id!)).toMatchObject({ title: "Trips", kind: "folder" });
+      expect(store.pages.get(id)!.body).toBe("new text");
+      const sent = server.state.requests.slice(from);
+      expect(sent.map((r) => r.path)).not.toContain("/settings/import");
+      expect(JSON.stringify(sent)).not.toMatch(/Fjords|Oslo|Trips|new text|hidden|photo/);
+      expect(server.state.attachments.map((a: { name: string | null; sealed: boolean }) => [a.name, a.sealed])).toEqual([[null, true]]);
+      // The same vault again changes nothing, so nothing counts as updated.
+      expect(await store.importNotes([new NodeFile([zip as Uint8Array<ArrayBuffer>], "vault.zip") as unknown as File])).toEqual({ created: 0, updated: 0, skipped: 0, files: 0 });
+      expect(server.state.attachments).toHaveLength(1);
+    } finally {
+      Object.assign(globalThis, jsdom);
+    }
   });
 
   it("keeps the batches written before a refused one, says how many, and imports the rest on a retry", async () => {
