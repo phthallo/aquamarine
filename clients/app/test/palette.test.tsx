@@ -30,12 +30,14 @@ async function boot(options: Record<string, unknown> = {}) {
 
 async function run(query: string) {
   fireEvent.keyDown(document, { key: "k", altKey: true });
-  await wait();
-  const input = palette()!.querySelector("input")!;
+  const input = await waitFor(() => palette()!.querySelector("input")!, { timeout: SLOW });
   fireEvent.input(input, { target: { value: query } });
   fireEvent.keyDown(input, { key: "Enter" });
   await wait();
 }
+
+// CI runners under load need well over waitFor's 1 s default for lazy screens.
+const SLOW = 5000;
 
 async function openPage(id: string) {
   location.hash = `#/page/${id}`;
@@ -113,14 +115,13 @@ describe("command palette", () => {
     const reader = () => document.querySelector(".prose:not([contenteditable])");
     await openPage("p1");
     await run("reader");
-    expect(reader()?.textContent?.trim()).toBe("Hello");
+    await waitFor(() => expect(reader()?.textContent?.trim()).toBe("Hello"), { timeout: SLOW });
     await run("edit mode");
-    // The editor is lazy-loaded, so slow runners need longer than run()'s fixed wait.
-    await waitFor(() => expect(document.querySelector(".props-editor")).not.toBeNull());
+    await waitFor(() => expect(document.querySelector(".props-editor")).not.toBeNull(), { timeout: SLOW });
     expect(reader()).toBeNull();
 
     await run("publish page");
-    await waitFor(() => expect(document.querySelector(".publish-panel")?.textContent).toContain("Not published"));
+    await waitFor(() => expect(document.querySelector(".publish-panel")?.textContent).toContain("Not published"), { timeout: SLOW });
   });
 
   it("asks before archiving a published page and archives once confirmed", async () => {
