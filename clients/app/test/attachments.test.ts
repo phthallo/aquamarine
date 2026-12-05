@@ -4,6 +4,8 @@ import { Attachments, type AttachmentKeys, type NoteEdit } from "../src/attachme
 import { decrypt, encrypt, randomBytes } from "../src/collection_crypto";
 import { render } from "../src/markdown";
 import { createSource } from "../src/editor/source";
+import { createState, createView } from "../src/editor/rich";
+import { fromMarkdown, schema } from "../src/editor/markdown_doc";
 import type { StoredAttachment } from "../src/types";
 import { Blob as NodeBlob, File as NodeFile } from "node:buffer";
 
@@ -184,6 +186,25 @@ describe("attachments", () => {
     expect(attachments.find("folder/map.jpg")?.id).toBe("a1");
     await attachments.apply({ id: 2, type: "Attachment", record_id: "a1", action: "deleted", record: null });
     expect(attachments.find("map.jpg")).toBeNull();
+  });
+});
+
+describe("rich editor", () => {
+  it.each([["plain", plainKeys], ["encrypted", sealedKeys()]])("shows a pasted image once its upload ends, without reopening the note (%s)", async (_, keys) => {
+    const { attachments } = setUp(keys);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const view = createView(host, createState(fromMarkdown("Trip").doc, { placeholder: "" }), {
+      placeholder: "", renderRaw: () => "", onChange: () => {}, onSelection: () => {}, onLinkKey: () => {}, onOpen: () => {},
+      imageUrl: (name) => attachments.url(name)
+    });
+    // As the rich editor puts a pasted file's link in.
+    attachments.add(png(), {
+      insert: (markdown) => view.dispatch(view.state.tr.replaceSelectionWith(schema.nodes.wikilink.create({ raw: markdown }), false)),
+      replace: () => {}
+    });
+    await vi.waitFor(() => expect(view.dom.querySelector("img.attachment-image")?.getAttribute("src")).toMatch(/^blob:test\//));
+    view.destroy();
   });
 });
 

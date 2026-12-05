@@ -280,8 +280,10 @@ export class Attachments {
     const name = freeName(uploadName(file), (n) => this.taken(n));
     const upload: Upload = { id: crypto.randomUUID(), file, name, error: null, edit, sent: Promise.resolve() };
     this.uploads = [...this.uploads, upload];
-    edit.insert(embedMarkdown(name));
+    // Before the insert: the editor asks for the image as the link goes in,
+    // and url() waits on `sent`.
     upload.sent = this.send(upload);
+    edit.insert(embedMarkdown(name));
     return upload;
   }
 
