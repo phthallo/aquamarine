@@ -447,8 +447,8 @@ export class Api {
   // Settings
   // Every session of the signed-in identity; the one making the request has `current`.
   devices() { return this.get<Device[]>("/settings/devices"); }
-  // The token is in this answer only.
-  createDevice(name: string) { return this.post<Device>("/settings/devices", { name }); }
+  // The token is in this answer only. Without scopes it has full access.
+  createDevice(name: string, scopes?: string[]) { return this.post<Device>("/settings/devices", { name, scopes }); }
   deleteDevice(id: string) { return this.delete(`/settings/devices/${id}`); }
   webhooks() { return this.get<Webhook[]>("/settings/webhooks"); }
   // The secret is in this answer only.

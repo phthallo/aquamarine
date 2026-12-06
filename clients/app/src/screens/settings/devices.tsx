@@ -11,6 +11,21 @@ import { AddForm, removeItem, Row, Secret, SettingsList, useLoad } from "./row";
 
 const EXPIRY_DAYS = [7, 30, 90, 365];
 
+// Scope families a limited token can be given, as `read:<family>` and `write:<family>`.
+const FAMILIES = [["notes", "Notes"], ["calendar", "Calendar"], ["extensions", "Extensions"]] as const;
+type Family = typeof FAMILIES[number][0];
+const familyScopes = (family: Family, write: boolean) => write ? [`read:${family}`, `write:${family}`] : [`read:${family}`];
+
+// "notes (read and change), calendar (read)".
+function scopeSummary(scopes: string[]) {
+  const verbs = new Map<string, string[]>();
+  for (const scope of scopes) {
+    const [verb, family] = scope.split(":");
+    verbs.set(family, [...(verbs.get(family) || []), verb === "write" ? "change" : verb]);
+  }
+  return [...verbs].map(([family, v]) => `${family} (${v.join(" and ")})`).join(", ");
+}
+
 const label = (d: Device) => d.kind === "browser" ? (d.user_agent || "Browser").slice(0, 60) : d.name || (d.kind === "extension" ? "Extension" : "Device");
 
 // A collection as people know it, such as "People's people".
@@ -24,6 +39,7 @@ function meta(store: Store, d: Device) {
   const parts = [`added ${fmtRelative(d.created_at)}`];
   if (d.last_used_at) parts.push(`used ${fmtRelative(d.last_used_at)}${d.last_used_ip ? ` from ${d.last_used_ip}` : ""}`);
   if (d.expires_at) parts.push(`expires ${fmtDate(new Date(d.expires_at))}`);
+  if (d.scopes) parts.push(d.scopes.length ? `limited to ${scopeSummary(d.scopes)}` : "no access");
   if (d.collection_keys?.length) parts.push(`keys for ${d.collection_keys.map((k) => collectionName(store, k.extension_id, k.collection)).join(", ")}`);
   if (d.kind === "browser" && d.ip_address) parts.unshift(d.ip_address);
   if (d.current) parts.push("this one");
@@ -38,6 +54,11 @@ export function Devices(props: { store: Store }) {
   const [name, setName] = createSignal("");
   const [adding, setAdding] = createSignal(false);
   const [token, setToken] = createSignal<string | null>(null);
+  const [limited, setLimited] = createSignal(false);
+  // 0 no access, 1 read, 2 read and change.
+  const [levels, setLevels] = createSignal<Partial<Record<Family, number>>>({});
+  const level = (f: Family) => levels()[f] || 0;
+  const setLevel = (f: Family, n: number) => setLevels({ ...levels(), [f]: n });
   const api = () => props.store.api;
   const keys = () => keysFor(props.store);
   // Signing out warns about a device approved for the account key, which
@@ -48,12 +69,14 @@ export function Devices(props: { store: Store }) {
   const browsers = () => devices().filter((d) => d.kind === "browser");
   async function add(e: SubmitEvent) {
     e.preventDefault();
+    const scopes = limited() ? FAMILIES.flatMap(([f]) => level(f) ? familyScopes(f, level(f) === 2) : []) : undefined;
+    if (scopes && !scopes.length) return attempt(() => { throw new Error("Choose at least one kind of access."); });
     const ok = await attempt(async () => {
-      const device = await api().createDevice(name().trim());
+      const device = await api().createDevice(name().trim(), scopes);
       setToken(device.token || null);
       setDevices([device, ...devices()]);
     });
-    if (ok) { setName(""); setAdding(false); }
+    if (ok) { setName(""); setLimited(false); setLevels({}); setAdding(false); }
   }
 
   async function signOut(d: Device) {
@@ -104,11 +127,28 @@ export function Devices(props: { store: Store }) {
           </Row>
         )}</SettingsList>
         <AddForm label="Add device token" open={adding()} onOpen={() => setAdding(true)}>
-          <Row label="New device token">
-            <form class="row" onSubmit={add}>
+          <Row label="New device token" block>
+            <form class="stack tight" onSubmit={add}>
               <input type="text" value={name()} placeholder="Device name" aria-label="Device name" maxLength={60} onInput={(e) => setName(e.currentTarget.value)} />
-              <Button size="sm" type="submit">Create</Button>
-              <Button size="sm" variant="outline" type="button" onClick={() => setAdding(false)}>Cancel</Button>
+              <div class="check-list" role="radiogroup" aria-label="Access">
+                <label class="row"><input type="radio" name="device-access" checked={!limited()} onChange={() => setLimited(false)} /> Full access</label>
+                <label class="row"><input type="radio" name="device-access" checked={limited()} onChange={() => setLimited(true)} /> Limited access</label>
+              </div>
+              <Show when={limited()}>
+                <div class="check-list">
+                  <For each={FAMILIES}>{([f, title]) => (
+                    <div class="row" role="group" aria-label={title}>
+                      <span style={{ "min-width": "6rem" }}>{title}</span>
+                      <label class="row"><input type="checkbox" checked={level(f) >= 1} onChange={(e) => setLevel(f, e.currentTarget.checked ? 1 : 0)} /> Read</label>
+                      <label class="row"><input type="checkbox" checked={level(f) === 2} onChange={(e) => setLevel(f, e.currentTarget.checked ? 2 : 1)} /> Change</label>
+                    </div>
+                  )}</For>
+                </div>
+              </Show>
+              <div class="form-actions">
+                <Button size="sm" type="submit">Create</Button>
+                <Button size="sm" variant="outline" type="button" onClick={() => setAdding(false)}>Cancel</Button>
+              </div>
             </form>
           </Row>
         </AddForm>
@@ -160,8 +200,8 @@ export function McpAccess(props: { store: Store }) {
     if (!collections.length) return attempt(() => { throw new Error("Choose at least one collection."); });
     const ok = await attempt(async () => {
       // Pages and calendar events are reached through the notes and calendar scopes.
-      const families = [...new Set(collections.map(([ext, c]) => ext !== CORE ? "extensions" : c === "pages" ? "notes" : "calendar"))];
-      const scopes = families.flatMap((f) => writes() ? [`read:${f}`, `write:${f}`] : [`read:${f}`]);
+      const families = [...new Set(collections.map(([ext, c]): Family => ext !== CORE ? "extensions" : c === "pages" ? "notes" : "calendar"))];
+      const scopes = families.flatMap((f) => familyScopes(f, writes()));
       const made = await keys().createKeyToken(keyName().trim() || "MCP client", collections, scopes, new Date(Date.now() + days() * 86_400_000));
       setToken(made.token);
     });
