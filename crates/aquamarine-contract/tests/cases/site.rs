@@ -291,6 +291,14 @@ fn web_app_policy(resp: &Resp) -> Outcome {
     }
 }
 
+/// The page carries a device token, so no cache may keep it.
+fn not_stored(resp: &Resp) -> Outcome {
+    match resp.header("cache-control") {
+        Some("no-store") => Ok(()),
+        other => Err(format!("{}: cache-control is {other:?}", resp.path)),
+    }
+}
+
 /// The "Web app" device tokens of `identity`.
 fn web_app_tokens(env: &Env, identity: Uuid) -> Result<Vec<String>, String> {
     env.scalar(
@@ -323,6 +331,7 @@ fn web_app(env: &Env) -> Outcome {
     let first = kim.get(&app)?;
     page(&first)?;
     web_app_policy(&first)?;
+    not_stored(&first)?;
     let token = boot(&first)?["token"]
         .as_str()
         .unwrap_or_default()
@@ -360,6 +369,7 @@ fn web_app(env: &Env) -> Outcome {
         let again = kim.get(&path)?;
         page(&again)?;
         web_app_policy(&again)?;
+        not_stored(&again)?;
         if boot(&again)? != expected {
             return Err(format!(
                 "{path}: a reload should reuse the Web app device and name the workspace by its id"

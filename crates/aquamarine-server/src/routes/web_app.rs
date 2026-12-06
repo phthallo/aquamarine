@@ -133,6 +133,10 @@ async fn page(mut b: Browser, state: AppState, account_id: String) -> Response {
             b.csrf_token()
         );
         let mut response = html(page.replacen("<head>", &head, 1));
+        // The boot script holds a device token.
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         set_policy(&mut response, Some(&nonce));
         Ok(response)
     }
