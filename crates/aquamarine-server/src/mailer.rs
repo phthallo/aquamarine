@@ -202,8 +202,12 @@ async fn sign_in(pool: &PgPool, args: &Value) -> Result<Option<Mail>, Failure> {
     let Some(row) = row else {
         return Ok(None);
     };
-    let code = encryption::decrypt_or_plain(&row.try_get::<String, _>("code")?)
-        .map_err(|_| Failure::Fail("the encryption key is not set".into()))?;
+    let code = encryption::decrypt_or_plain(&row.try_get::<String, _>("code")?).map_err(|e| {
+        Failure::Fail(match e {
+            encryption::Error::NoKey => "the encryption key is not set".into(),
+            encryption::Error::Decryption => "the magic link code did not decrypt".into(),
+        })
+    })?;
     let to: String = row.try_get("email_address")?;
     let url = format!(
         "{}/session/magic_link/{code}?{}",

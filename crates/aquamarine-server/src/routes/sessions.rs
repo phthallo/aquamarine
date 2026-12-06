@@ -242,7 +242,14 @@ pub(crate) async fn redeem_magic_link(
     }
     let given = params::strip(code).to_uppercase();
     for (id, _, stored) in live {
-        let stored = encryption::decrypt_or_plain(&stored)?;
+        // A code that does not decrypt matches nothing; the others still can.
+        let stored = match encryption::decrypt_or_plain(&stored) {
+            Err(encryption::Error::Decryption) => {
+                tracing::error!(%id, "a magic link code did not decrypt");
+                continue;
+            }
+            other => other?,
+        };
         if auth::constant_time_eq(stored.as_bytes(), given.as_bytes()) {
             sqlx::query("UPDATE magic_links SET used_at = $2, updated_at = $2 WHERE id = $1")
                 .bind(id)
