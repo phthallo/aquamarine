@@ -124,6 +124,10 @@ pub(super) fn tools() -> Vec<Tool> {
         "location": text,
         "meeting_url": text,
         "description": { "type": "string", "description": "Markdown" },
+        "recurrence": { "type": "string", "description": "How the event repeats, as an iCalendar RRULE: FREQ (DAILY, WEEKLY, MONTHLY or YEARLY), then optionally INTERVAL, BYDAY (weekly only) and UNTIL (YYYYMMDD) or COUNT. A class on Mondays and Wednesdays until 12 December 2026 is FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20261212. starts_at and ends_at are the first occurrence. An empty string stops the event repeating." },
+        "excluded_dates": { "type": "array", "items": { "type": "string" }, "description": "The dates (YYYY-MM-DD) of the occurrences a repeating event skips; send the whole list. To move one occurrence, add its date here and create a separate event at the new time with series_id and original_date." },
+        "series_id": { "type": "string", "description": "On the separate event that replaces one occurrence of a repeating event: that event's id, so deleting the repeating event deletes this one too. Needs original_date." },
+        "original_date": { "type": "string", "description": "With series_id: the date (YYYY-MM-DD) of the occurrence this event replaces." },
         "tags": tags,
         "record_refs": record_refs,
     });
@@ -355,8 +359,8 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "events_delete",
             "write:calendar",
-            "Delete a calendar event.",
-            json!({ "id": id, "confirm": confirm }),
+            "Delete a calendar event. Deleting a repeating event also deletes the events that replace single occurrences of it, unless keep_changed is true.",
+            json!({ "id": id, "keep_changed": { "type": "boolean", "description": "For a repeating event: keep the events that replace single occurrences of it, as events of their own" }, "confirm": confirm }),
             &["id"],
         ),
         tool(
@@ -653,7 +657,17 @@ pub(super) async fn create_sealed_event(
 /// `event_attrs`.
 fn event_params(ws: &Ws, args: &Map<String, Value>) -> Result<Params, ApiError> {
     let mut attrs = Map::new();
-    for key in ["title", "all_day", "location", "meeting_url", "description"] {
+    for key in [
+        "title",
+        "all_day",
+        "location",
+        "meeting_url",
+        "description",
+        "recurrence",
+        "excluded_dates",
+        "series_id",
+        "original_date",
+    ] {
         if let Some(value) = args.get(key) {
             attrs.insert(key.into(), value.clone());
         }
@@ -1403,6 +1417,9 @@ async fn result(
             }
         }
         "events_delete" => {
+            if args.get("keep_changed").and_then(Value::as_bool) == Some(true) {
+                calendar::keep_changed(conn, &mut writes.changes, account, &id).await?;
+            }
             calendar::destroy_event(conn, &mut writes.changes, account, ws.zone, &id, keys).await?
         }
         "tasks_list" => {

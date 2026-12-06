@@ -2,7 +2,7 @@
 
 ## Summary
 
-A calendar event is a titled block of time. The user makes one by clicking or dragging on a day column, or with "New event" in the header; edits it in the event sheet; and deletes it from there. Tasks with a time also show on the calendar and can be scheduled by dragging them onto a column. A timed event made in Aquamarine can be dragged to another time or day. The sheet accepts a sentence ("lunch friday 1pm 90m @ Café Lune #social") and fills in the fields from it. Writes follow [records and sync](../foundations/records-and-sync.md). How the screen draws and moves between days is in [calendar views](calendar-views.md).
+A calendar event is a titled block of time. The user makes one by clicking or dragging on a day column, or with "New event" in the header; edits it in the event sheet; and deletes it from there. Tasks with a time also show on the calendar and can be scheduled by dragging them onto a column. A timed event made in Aquamarine can be dragged to another time or day. An event can repeat daily, weekly, monthly or yearly, and a change or delete asks whether it applies to one event, the following events or all of them. The sheet accepts a sentence ("lunch friday 1pm 90m @ Café Lune #social") and fills in the fields from it, including a repeat such as "every mon and wed". Writes follow [records and sync](../foundations/records-and-sync.md). How the screen draws and moves between days is in [calendar views](calendar-views.md).
 
 ## The simple case
 
@@ -30,10 +30,10 @@ stateDiagram-v2
 - **"New event"** in the header (in the "More actions" menu when the pane is narrow): opens the sheet at the "Workday" start, one hour long, on the day shown in day mode and on today otherwise.
 - **Click on an event block**: opens the sheet filled with the event. An event from an extension opens its own record instead of the sheet.
 - **Drag a task onto a column**: schedules the task at the dropped time.
-- **Drag a timed event in the day or week grid**: moves it to another time or day, the same way a task block moves. While dragging, the dashed placeholder shows the new start and end. On drop the event starts at the quarter hour under the pointer and keeps its length. One queued write changes the start and end, so it works while the server is unreachable. Events from a connected calendar (source other than "aquamarine"), events that belong to an extension's record, and yearly events cannot be dragged. All-day events are not in the grid and cannot be dragged. There is no undo; drag it back. If the calendar's text is encrypted and this device has no key, the move is refused with "Not moved." and the reason.
+- **Drag a timed event in the day or week grid**: moves it to another time or day, the same way a task block moves. While dragging, the dashed placeholder shows the new start and end. On drop the event starts at the quarter hour under the pointer and keeps its length. One queued write changes the start and end, so it works while the server is unreachable. Events from a connected calendar (source other than "aquamarine") and events that belong to an extension's record cannot be dragged. Repeating events can be dragged and ask first, see "Repeating events". All-day events are not in the grid and cannot be dragged. There is no undo; drag it back. If the calendar's text is encrypted and this device has no key, the move is refused with "Not moved." and the reason.
 - **Drag a timed event's bottom edge**: changes its end. The end moves to the end of the quarter hour under the pointer, at least 15 minutes after the start; the dashed placeholder shows the new range. One queued write changes the end. Escape cancels. The same events that cannot be moved have no edge to drag. A refusal for a missing key reads "Not changed." and the reason. There is no undo.
 
-The sheet has "Title" (placeholder "Add title", with the hint "Try “lunch friday 1pm 90m @ Café Lune #social”" while the title is empty), "Kind" (a switch between "Event" and "Task", for new events only), "Starts" and "Ends", "All day", "Event timezone", location ("Add location"), "Linked", "Meeting link" ("Add meeting link"), "Description" ("Add description"), tags ("Add tags"), "Save" and "Delete" (existing events that are not from a connected calendar). The "Starts" and "Ends" fields read in the event's own timezone; picking another timezone keeps the clock times and moves the event. A new event gets the timezone the calendar is shown in ([calendar views](calendar-views.md)). Choosing "Task" opens the task editor with the title, start as the scheduled time and the length as the duration, and the event sheet closes ([task editor](../tasks/task-editor.md)).
+The sheet has "Title" (placeholder "Add title", with the hint "Try “lunch friday 1pm 90m @ Café Lune #social”" while the title is empty), "Kind" (a switch between "Event" and "Task", for new events only), "Starts" and "Ends", "All day", "Event timezone", "Repeat" (under the time row; not shown for an event from a connected calendar or for an event that replaces one occurrence of a repeating event), location ("Add location"), "Linked", "Meeting link" ("Add meeting link"), "Description" ("Add description"), tags ("Add tags"), "Save" and "Delete" (existing events that are not from a connected calendar). The "Starts" and "Ends" fields read in the event's own timezone; picking another timezone keeps the clock times and moves the event. A new event gets the timezone the calendar is shown in ([calendar views](calendar-views.md)). Choosing "Task" opens the task editor with the title, start as the scheduled time and the length as the duration, and the event sheet closes ([task editor](../tasks/task-editor.md)).
 
 For an event from a connected calendar (a source that is set and is not "aquamarine") the fields "Title", "Starts", "Ends", all day, time zone, location, "Meeting link" and the description are disabled, and "Delete" is not shown. "Linked" and tags stay editable. Above the fields the note reads "From <source>. Change its details in that calendar. Tags and linked records are kept here."
 
@@ -43,7 +43,7 @@ Closing the sheet with Escape or the close button without changing a field makes
 
 ### Becoming extended
 
-Typing in "Title" starts a parse after 300 ms without typing: the server reads the sentence and fills the times, length, location and tags it finds, and the line under the title reads "Saved as “<title>”" when the saved title differs. The parse needs the server and a calendar whose text is not encrypted: offline, or with calendar encryption on, the title is kept as typed. An event from a connected calendar is not parsed. A field the user has edited by hand (the times, the location or the tags) is not changed by a later parse.
+Typing in "Title" starts a parse after 300 ms without typing: the server reads the sentence and fills the times (including a range such as "10-11:30am" or "from 2pm to 3:30pm"), length, repeat, location and tags it finds, and the line under the title reads "Saved as “<title>”" when the saved title differs. The parse needs the server and a calendar whose text is not encrypted: offline, or with calendar encryption on, the title is kept as typed. An event from a connected calendar is not parsed. A field the user has edited by hand (the times, the location, the tags or the "Repeat" row) is not changed by a later parse. The hint under an empty title does not change. Examples of repeats it reads are in "Repeating events".
 
 ### While extended
 
@@ -57,11 +57,38 @@ Typing in "Title" starts a parse after 300 ms without typing: the server reads t
 
 For an event from a connected calendar, Save sends only the tags and linked records, and the empty-title and end-after-start checks are skipped.
 
+Saving an event that already repeated asks "Save repeating event" first, see "Repeating events".
+
 If the calendar's text is encrypted and this device cannot seal it, Save stays on the sheet and shows "Not saved." with the reason and an "Open settings" link to the encryption settings.
 
-**Delete** has no confirmation for an ordinary event. It removes the block at once, queues `event.delete` and shows "Deleted <title>" with Undo. Undo makes the event again with the same fields under a new id. An event this device cannot read (encrypted, no key) or an extension's event asks "Delete “<title>”?" first and has no Undo.
+**Delete** has no confirmation for an ordinary event. It removes the block at once, queues `event.delete` and shows "Deleted <title>" with Undo. Undo makes the event again with the same fields under a new id. An event this device cannot read (encrypted, no key) or an extension's event asks "Delete “<title>”?" first and has no Undo. A repeating event asks which events to delete, see "Repeating events".
 
 In an encrypted calendar the title, location and notes are sealed before sending ([locked records](../encryption/locked-records.md)).
+
+## Repeating events
+
+**The "Repeat" row.** A "Repeat" select offers "Does not repeat", "Daily", "Weekly", "Monthly" and "Yearly". A repeat adds "Every" with a number from 1 to 99 and the unit (day, week, month or year). A weekly repeat shows seven weekday toggles, M T W T F S S. At least one stays on, and the default is the weekday the event starts on. "Ends" offers "Never", "On a date" and "After". "On a date" is the last day an occurrence can start on and defaults to 12 weeks after the start. "After" is a number of times from 1 to 999, default 10, and skipped occurrences count.
+
+A new repeating event whose start day is not one of the picked weekdays starts on the first picked weekday on or after that day. Changing "Starts" to another weekday moves the matching weekday toggle with it.
+
+Occurrences keep their clock time in the event's own timezone across daylight-saving changes. A monthly or yearly event on a day a shorter month lacks falls on that month's last day (the 31st becomes the 28th, 29th or 30th) and returns to the original day afterwards.
+
+**Natural language.** The title parse reads repeats and time ranges. These work: "CS101 every mon and wed 10-11:30am @ Room 204 until dec 12 #uni", "Chem lab fortnightly on thursdays starting jan 14 2-5pm", "every weekday", "every other tuesday", "daily", "every 2 weeks", "Mondays and Wednesdays", "for 10 weeks", "5 times" and "from 2pm to 3:30pm". The repeat it finds fills the "Repeat" row, unless the user has already changed that row by hand.
+
+**Saving.** Saving an event that already repeated asks "Save repeating event" with the options "This event", "This and following events" and "All events", and the buttons "Save" and "Cancel". "This event" is not offered when the repeat rule itself was changed. Cancel returns to the sheet with nothing saved.
+
+- "This event": the occurrence's day is skipped on the repeating event and a separate plain event is made in its place. Two writes are queued, `event.update` and `event.create`. The new event does not repeat and its sheet has no "Repeat" row.
+- "This and following events": the repeating event ends the day before, and a new repeating event starts at this occurrence with the changes. Two writes are queued, `event.update` and `event.create`. An "After" count carries over as the number of times left. Events changed on their own from that day on belong to the new repeating event.
+- "All events": one `event.update`. The whole event moves by as much as the edited occurrence moved.
+
+**Dragging.** Dragging an occurrence to another time or day, or dragging its bottom edge, asks "Change repeating event" with "This event" and "All events", and the buttons "Change" and "Cancel". Dragging all events to another weekday moves the weekdays of a weekly rule and the skipped days by the same number of days. An event this device cannot read (encrypted, no key) moves as "All events" without asking.
+
+**Deleting.** Delete on a repeating event asks "Delete “<title>”" with "This event", "This and following events" and "All events", and the buttons "Delete" and "Cancel".
+
+- "This event": the day is skipped. The note reads "Deleted this event" with Undo, which brings the occurrence back.
+- "This and following events": the event ends the day before, and events changed on their own from that day on are deleted too. The note reads "Deleted this and following events" with Undo. If the occurrence is the first one, the whole event is deleted.
+- When single occurrences were changed earlier, separate events stand in for them, and the last option becomes two: "All events, including N changed one(s)" and "All events, but keep N changed one(s)". The first deletes the changed events with the repeating event. The second first makes them ordinary events of their own, then deletes the repeating event. Undo ("Deleted <title>") makes the repeating event again with its skipped days, and the changed events with it when they were deleted.
+- Deleting the event that stands in for one changed occurrence deletes only that event. The occurrence it replaced stays skipped.
 
 ## Modifiers
 
@@ -71,7 +98,7 @@ In an encrypted calendar the title, location and notes are sealed before sending
 | Kind "Event" or "Task" | Chooses what is saved. | Switching changes the form. |
 | Event from Google Calendar | Opens in the sheet with its details disabled; only tags and linked records can change, and there is no "Delete". Edits are not sent back to Google; only tasks are pushed. | No effect. |
 | Event from an extension | Opens its record. | No effect. |
-| Yearly recurring event | Occurrences show as blocks. Not confirmed how editing an occurrence applies. | No effect. |
+| Repeating event | Occurrences show as blocks. Saving, dragging and deleting one ask whether the change applies to this event, this and following events, or all events. | No effect. |
 | Encrypted calendar, key on this device | Text sealed on save. | No effect. |
 | Encrypted calendar, no key | Existing events cannot be opened; new ones are refused. Not confirmed. | No effect. |
 | Member (not owner) | Same. | No effect. |
@@ -102,7 +129,7 @@ In an encrypted calendar the title, location and notes are sealed before sending
 
 **Other devices and members.** Others see the event within 30 seconds. Last write wins.
 
-**History and undo.** Delete shows "Deleted <title>" with "Undo" (not for an encrypted or extension event). A move, a resize and an edit have no undo.
+**History and undo.** Delete shows "Deleted <title>" with "Undo" (not for an encrypted or extension event). A move, a resize and an edit have no undo. Undo of a delete on a repeating event is described in "Repeating events".
 
 **Containers.** Events belong to the workspace. A "Linked" record can be a task, page or project.
 
@@ -112,9 +139,11 @@ In an encrypted calendar the title, location and notes are sealed before sending
 
 **Publishing.** No interaction.
 
-**Extensions.** Extension events open their record.
+**Extensions.** Extension events open their record. Through the extension API an extension can only set `recurrence: "yearly"`.
 
 **AI and MCP.** The AI can propose, update and delete events ([proposed actions](../ai/proposed-actions.md)); accepting one in an encrypted calendar seals it on this device. The read-only rule for connected-calendar events is enforced in the event sheet only. The server never checks an event's source, so the REST API, MCP and AI proposals can still change or delete those events.
+
+`events_create` and `events_update` take `recurrence` (an iCalendar RRULE subset: FREQ=DAILY, WEEKLY, MONTHLY or YEARLY, INTERVAL, BYDAY for weekly, and UNTIL=YYYYMMDD or COUNT; or the words daily, weekdays, weekly, monthly, yearly) and `excluded_dates` (YYYY-MM-DD days to skip). The proposal text names the repeat, for example "Create event “CS101” at …, every week on Mon and Wed". `events_delete` on a repeating event with changed occurrences is proposed as "Delete event “CS101” and its 2 changed events". With `keep_changed: true` it reads "Delete event “CS101”, keeping the 2 changed events", and the changed events stay as ordinary events. Undoing an applied delete restores the repeating event and its changed events, linked as before.
 
 **Notifications and webhooks.** No webhook fires for calendar events; webhooks cover tasks, pages, routine runs and focus sessions. Not confirmed for notifications.
 
@@ -123,13 +152,16 @@ In an encrypted calendar the title, location and notes are sealed before sending
 ## Edge cases
 
 - A pulled Google event does not get pushed back; a task scheduled here is inserted into Google, patched when moved and removed when finished.
-- A click on a block with a pointer movement above 5 px is a drag, not a click. An event from a connected calendar, an extension's event and a yearly event have no drag, so the click still opens them.
+- A click on a block with a pointer movement above 5 px is a drag, not a click. An event from a connected calendar and an extension's event have no drag, so the click still opens them.
 - The parse can move the event to the time, date and length a title names.
+- A repeating event the AI proposes is drawn as one block until it is accepted.
+- In an encrypted calendar the title is not parsed, so the repeat is set with the "Repeat" row.
+- Repeating events from Google Calendar are not supported; the pull is not ported.
+- A drag or resize of a repeating event has no undo.
 
 ## Open questions and verification
 
 - Not confirmed: whether the server should refuse changes to connected-calendar events from the REST API, MCP and AI proposals. It does not today.
-- Not confirmed: how editing one occurrence of a yearly event applies.
-- Kept tests: `clients/app/test/calendar.test.ts` "turns a click in a column into a quarter-hour slot"; "turns a drag in a column into the quarter hours it covers, in either direction"; "moves an event to the time, date and length a parsed title names". `clients/app/test/calendar_screen.test.tsx` "moves an event dragged to another day, keeping its length, and leaves connected, extension and yearly events where they are"; "changes an event's end by dragging its bottom edge, to no less than 15 minutes, and offers no edge on a connected event"; "deletes an event without asking and makes it again on Undo". `clients/app/test/store.test.js` "shows the calendar while the server is down, from the last fetch and the tasks on this device"; "keeps calendar event writes made while the server is down and sends them once it is back". Contract cases `calendar/events-create`, `calendar/events-update-and-show`, `calendar/events-destroy`, `calendar/events-refused-writes` and `sealed/calendar-events-from-a-device`. No kept test covers the Google Calendar pull or push.
+- Kept tests: `clients/app/test/calendar.test.ts` "turns a click in a column into a quarter-hour slot"; "turns a drag in a column into the quarter hours it covers, in either direction"; "moves an event to the time, date and length a parsed title names". `clients/app/test/recurrence.test.ts` (rules, occurrences across a clock change, one, following and all changes and deletes). `clients/app/test/calendar_screen.test.tsx` "moves an event dragged to another day, keeping its length, and leaves connected and extension events where they are"; "deletes one class by skipping its day, and Undo brings it back"; "names the moved class when every class is deleted"; "makes the moved class again with the classes on Undo"; "saves a change to one class as an event in its place"; "changes an event's end by dragging its bottom edge, to no less than 15 minutes, and offers no edge on a connected event"; "deletes an event without asking and makes it again on Undo". `clients/app/test/store.test.js` "shows the calendar while the server is down, from the last fetch and the tasks on this device"; "keeps calendar event writes made while the server is down and sends them once it is back". Contract cases `calendar/events-create`, `calendar/events-update-and-show`, `calendar/events-destroy`, `calendar/events-refused-writes` and `sealed/calendar-events-from-a-device`, `calendar/events-repeat` and `ai/repeating-event-delete-and-undo`. Server unit tests are in `crates/aquamarine-server/src/recurrence.rs`. No kept test covers the Google Calendar pull or push.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

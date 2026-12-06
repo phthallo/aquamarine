@@ -507,7 +507,28 @@ async fn snapshot(
                 }))
             })
             .collect::<Result<Vec<_>, sqlx::Error>>()?;
-            json!({ "kind": "recreate_event", "attrs": event_attrs(conn, event).await?, "links": links })
+            // Deleting a repeating event deletes the events that replace
+            // single occurrences of it, so undo needs them too.
+            let replaced: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM calendar_events WHERE account_id = $1 AND series_id = $2 \
+                 ORDER BY starts_at, id",
+            )
+            .bind(account)
+            .bind(event)
+            .fetch_all(&mut *conn)
+            .await?;
+            let mut occurrences = Vec::with_capacity(replaced.len());
+            for id in replaced {
+                let mut attrs = event_attrs(conn, id).await?;
+                attrs["id"] = Value::String(id.to_string());
+                occurrences.push(attrs);
+            }
+            json!({
+                "kind": "recreate_event",
+                "attrs": event_attrs(conn, event).await?,
+                "links": links,
+                "occurrences": occurrences,
+            })
         }
         _ => return Ok(None),
     }))
@@ -578,7 +599,8 @@ async fn task_attrs(conn: &mut PgConnection, task: &tasks::Stored) -> Result<Val
 async fn event_attrs(conn: &mut PgConnection, id: Uuid) -> Result<Value, sqlx::Error> {
     let row = sqlx::query(
         "SELECT title, starts_at, ends_at, all_day, location, meeting_url, description, \
-         record_refs, source, task_id FROM calendar_events WHERE id = $1",
+         record_refs, source, task_id, recurrence, excluded_dates, timezone, series_id, \
+         original_date FROM calendar_events WHERE id = $1",
     )
     .bind(id)
     .fetch_one(&mut *conn)
@@ -595,6 +617,13 @@ async fn event_attrs(conn: &mut PgConnection, id: Uuid) -> Result<Value, sqlx::E
         "record_refs": refs.split(',').filter(|r| !r.is_empty()).collect::<Vec<_>>(),
         "source": row.try_get::<String, _>("source")?,
         "task_id": row.try_get::<Option<Uuid>, _>("task_id")?.map(|t| t.to_string()),
+        "recurrence": row.try_get::<Option<String>, _>("recurrence")?,
+        "excluded_dates": row.try_get::<String, _>("excluded_dates")?,
+        "timezone": row.try_get::<Option<String>, _>("timezone")?,
+        "series_id": row.try_get::<Option<Uuid>, _>("series_id")?.map(|s| s.to_string()),
+        "original_date": row
+            .try_get::<Option<chrono::NaiveDate>, _>("original_date")?
+            .map(|d| d.to_string()),
         "tag_names": tag_names(conn, "CalendarEvent", id).await?,
     }))
 }
@@ -963,24 +992,26 @@ async fn recreate_event(
     undo: &Value,
     attrs: &Map<String, Value>,
 ) -> Result<(), Failure> {
-    let kept = (
-        attrs
-            .get("source")
-            .and_then(Value::as_str)
-            .unwrap_or("aquamarine")
-            .to_string(),
-        attrs
-            .get("task_id")
-            .and_then(Value::as_str)
-            .and_then(|s| Uuid::parse_str(s).ok()),
-    );
+    let kept = |attrs: &Map<String, Value>| {
+        (
+            attrs
+                .get("source")
+                .and_then(Value::as_str)
+                .unwrap_or("aquamarine")
+                .to_string(),
+            attrs
+                .get("task_id")
+                .and_then(Value::as_str)
+                .and_then(|s| Uuid::parse_str(s).ok()),
+        )
+    };
     let event = calendar::create_event(
         conn,
         changes,
         ws.account_id,
         ws.zone,
         &event_params(attrs),
-        Some(kept),
+        Some(kept(attrs)),
         None,
     )
     .await?;
@@ -989,6 +1020,40 @@ async fn recreate_event(
         .and_then(Value::as_str)
         .and_then(|s| Uuid::parse_str(s).ok())
         .ok_or_else(|| internal("the recreated event has no id"))?;
+    // The events that replaced single occurrences come back under the
+    // recreated event's id; one the delete kept only points at it again.
+    for occurrence in undo
+        .get("occurrences")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object)
+    {
+        let text = |key: &str| occurrence.get(key).and_then(Value::as_str);
+        let was = text("id").and_then(|s| Uuid::parse_str(s).ok());
+        let date =
+            text("original_date").and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
+        if let (Some(was), Some(date)) = (was, date)
+            && calendar::replace_occurrence(conn, changes, ws.account_id, was, event, date).await?
+        {
+            continue;
+        }
+        let mut params = event_params(occurrence);
+        params.0.remove("id");
+        params
+            .0
+            .insert("series_id".into(), Value::String(event.to_string()));
+        calendar::create_event(
+            conn,
+            changes,
+            ws.account_id,
+            ws.zone,
+            &params,
+            Some(kept(occurrence)),
+            None,
+        )
+        .await?;
+    }
     for link in undo
         .get("links")
         .and_then(Value::as_array)

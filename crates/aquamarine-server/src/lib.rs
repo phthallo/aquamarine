@@ -30,6 +30,7 @@ mod outbound;
 mod params;
 mod preferences;
 pub mod queue;
+mod recurrence;
 mod reports;
 mod routes;
 mod site;

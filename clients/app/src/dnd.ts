@@ -15,7 +15,8 @@ export type Payload =
   | { type: "project"; project_id: string }
   | { type: "task"; task_id: string | null }
   // A calendar event moving to another time on the calendar grid.
-  | { type: "event"; event_id: string; minutes: number }
+  // `starts_at`: which occurrence of a repeating event it is.
+  | { type: "event"; event_id: string; starts_at?: string; minutes: number }
   | { type: "tab"; index: number }
   | { type: "routine"; routine_id: string }
   // A card on the Today dashboard, by its place in the saved list.

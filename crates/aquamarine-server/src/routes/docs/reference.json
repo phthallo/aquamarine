@@ -2580,6 +2580,30 @@
           "description": "Markdown"
         },
         {
+          "name": "recurrence",
+          "type": "string",
+          "required": false,
+          "description": "How the event repeats, as an iCalendar RRULE: FREQ (DAILY, WEEKLY, MONTHLY or YEARLY), then optionally INTERVAL, BYDAY (weekly only) and UNTIL (YYYYMMDD) or COUNT. A class on Mondays and Wednesdays until 12 December 2026 is FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20261212. starts_at and ends_at are the first occurrence. An empty string stops the event repeating."
+        },
+        {
+          "name": "excluded_dates",
+          "type": "array of string",
+          "required": false,
+          "description": "The dates (YYYY-MM-DD) of the occurrences a repeating event skips; send the whole list. To move one occurrence, add its date here and create a separate event at the new time with series_id and original_date."
+        },
+        {
+          "name": "series_id",
+          "type": "string",
+          "required": false,
+          "description": "On the separate event that replaces one occurrence of a repeating event: that event's id, so deleting the repeating event deletes this one too. Needs original_date."
+        },
+        {
+          "name": "original_date",
+          "type": "string",
+          "required": false,
+          "description": "With series_id: the date (YYYY-MM-DD) of the occurrence this event replaces."
+        },
+        {
           "name": "tags",
           "type": "array of string",
           "required": false,
@@ -2647,6 +2671,30 @@
           "description": "Markdown"
         },
         {
+          "name": "recurrence",
+          "type": "string",
+          "required": false,
+          "description": "How the event repeats, as an iCalendar RRULE: FREQ (DAILY, WEEKLY, MONTHLY or YEARLY), then optionally INTERVAL, BYDAY (weekly only) and UNTIL (YYYYMMDD) or COUNT. A class on Mondays and Wednesdays until 12 December 2026 is FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20261212. starts_at and ends_at are the first occurrence. An empty string stops the event repeating."
+        },
+        {
+          "name": "excluded_dates",
+          "type": "array of string",
+          "required": false,
+          "description": "The dates (YYYY-MM-DD) of the occurrences a repeating event skips; send the whole list. To move one occurrence, add its date here and create a separate event at the new time with series_id and original_date."
+        },
+        {
+          "name": "series_id",
+          "type": "string",
+          "required": false,
+          "description": "On the separate event that replaces one occurrence of a repeating event: that event's id, so deleting the repeating event deletes this one too. Needs original_date."
+        },
+        {
+          "name": "original_date",
+          "type": "string",
+          "required": false,
+          "description": "With series_id: the date (YYYY-MM-DD) of the occurrence this event replaces."
+        },
+        {
           "name": "tags",
           "type": "array of string",
           "required": false,
@@ -2663,13 +2711,19 @@
     {
       "name": "events_delete",
       "scope": "write:calendar",
-      "description": "Delete a calendar event.",
+      "description": "Delete a calendar event. Deleting a repeating event also deletes the events that replace single occurrences of it, unless keep_changed is true.",
       "arguments": [
         {
           "name": "id",
           "type": "string",
           "required": true,
           "description": "The record's id"
+        },
+        {
+          "name": "keep_changed",
+          "type": "boolean",
+          "required": false,
+          "description": "For a repeating event: keep the events that replace single occurrences of it, as events of their own"
         },
         {
           "name": "confirm",

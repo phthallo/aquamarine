@@ -19,13 +19,12 @@ afterEach(() => {
 });
 
 describe("calendar screen", () => {
-  it("moves an event dragged to another day, keeping its length, and leaves connected, extension and yearly events where they are", async () => {
+  it("moves an event dragged to another day, keeping its length, and leaves connected and extension events where they are", async () => {
     const server = fakeServer({
       events: [
         { id: "e1", title: "Standup", starts_at: at(3, 10), ends_at: at(3, 11), all_day: false, source: "aquamarine" },
         { id: "e2", title: "Dentist", starts_at: at(3, 13), ends_at: at(3, 14), all_day: false, source: "google" },
-        { id: "e3", title: "Dinner", starts_at: at(3, 18), ends_at: at(3, 19), all_day: false, source: "aquamarine", extension_id: "recipes", record_id: "r1" },
-        { id: "e4", title: "Call home", starts_at: at(3, 20), ends_at: at(3, 21), all_day: false, source: "aquamarine", recurrence: "yearly" }
+        { id: "e3", title: "Dinner", starts_at: at(3, 18), ends_at: at(3, 19), all_day: false, source: "aquamarine", extension_id: "recipes", record_id: "r1" }
       ]
     });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
@@ -47,7 +46,7 @@ describe("calendar screen", () => {
     };
     const patches = () => server.state.requests.filter((r: { method: string; path: string }) => r.method === "PATCH" && r.path.startsWith("/calendar_events/"));
 
-    for (const id of ["e2", "e3", "e4"]) await drag(id);
+    for (const id of ["e2", "e3"]) await drag(id);
     expect(patches()).toEqual([]);
 
     await drag("e1");
@@ -131,6 +130,109 @@ describe("event sheet delete", () => {
     await vi.waitFor(() => expect(server.state.requests.some((r: { method: string; path: string }) => r.method === "POST" && r.path === "/calendar_events")).toBe(true));
     const made = server.state.requests.find((r: { method: string; path: string }) => r.method === "POST" && r.path === "/calendar_events")!.body as Record<string, unknown>;
     expect(made).toMatchObject({ title: "Standup", starts_at: event.starts_at, ends_at: event.ends_at, location: "Room 2", tags: ["work"] });
+    store.stop();
+  });
+});
+
+describe("repeating events", () => {
+  // A class every Tuesday and Thursday from 3 November, and the one of
+  // Thursday 5 November moved to the Friday.
+  const lecture = { id: "e1", title: "CS101", starts_at: at(3, 10), ends_at: at(3, 11), all_day: false, source: "aquamarine", recurrence: "FREQ=WEEKLY;BYDAY=TU,TH", excluded_dates: ["2026-11-05"] };
+  const moved = { id: "e2", title: "CS101", starts_at: at(6, 14), ends_at: at(6, 15), all_day: false, source: "aquamarine", series_id: "e1", original_date: "2026-11-05" };
+  const requests = (server: ReturnType<typeof fakeServer>, method: string) => server.state.requests
+    .filter((r: { method: string; path: string }) => r.method === method && r.path.startsWith("/calendar_events"))
+    .map((r: { path: string; body: unknown }) => [r.path, r.body]);
+  const open = async (occurrence: Record<string, unknown>) => {
+    const server = fakeServer({ events: [{ ...lecture }, { ...moved }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const closed = eventEditor(store, { event: occurrence as never });
+    await vi.waitFor(() => expect(document.querySelector(".event-editor form")).not.toBeNull());
+    return { server, store, closed };
+  };
+  const button = (within: string, text: string) => [...document.querySelectorAll<HTMLButtonElement>(`${within} button`)].find((b) => b.textContent?.includes(text))!;
+  const pick = async (label: string) => {
+    await vi.waitFor(() => expect(document.querySelector(".confirm")).not.toBeNull());
+    const options = [...document.querySelectorAll<HTMLLabelElement>(".confirm label")];
+    options.find((l) => l.textContent?.trim() === label)!.querySelector("input")!.click();
+    document.querySelector<HTMLFormElement>(".confirm form")!.requestSubmit();
+  };
+  // The class of Tuesday 10 November, as the calendar draws it.
+  const tenth = { ...lecture, starts_at: at(10, 10), ends_at: at(10, 11), series_starts_at: lecture.starts_at, series_ends_at: lecture.ends_at };
+
+  it("deletes one class by skipping its day, and Undo brings it back", async () => {
+    const { server, store, closed } = await open(tenth);
+    button(".event-editor", "Delete").click();
+    await pick("This event");
+    expect(await closed).toBe(true);
+    await store.flush();
+    expect(requests(server, "DELETE")).toEqual([]);
+    expect(requests(server, "PATCH")).toEqual([["/calendar_events/e1", { excluded_dates: ["2026-11-05", "2026-11-10"] }]]);
+
+    document.querySelector<HTMLButtonElement>("#note button")!.click();
+    await store.flush();
+    expect(requests(server, "PATCH").at(-1)).toEqual(["/calendar_events/e1", { excluded_dates: ["2026-11-05"] }]);
+    store.stop();
+  });
+
+  it.each([
+    ["All events, including 1 changed one", [], []],
+    ["All events, but keep 1 changed one", [["/calendar_events/e2", { series_id: null, original_date: null }]], ["e2"]]
+  ])("names the moved class when every class is deleted: %s", async (label, patches, left) => {
+    const { server, store, closed } = await open(tenth);
+    button(".event-editor", "Delete").click();
+    await pick(label);
+    expect(await closed).toBe(true);
+    await store.flush();
+    expect(requests(server, "PATCH")).toEqual(patches);
+    expect(requests(server, "DELETE").map((r: unknown[]) => r[0])).toEqual(["/calendar_events/e1"]);
+    expect(server.state.events.map((e: { id: string }) => e.id)).toEqual(left);
+    store.stop();
+  });
+
+  it("makes the moved class again with the classes on Undo", async () => {
+    const { server, store, closed } = await open(tenth);
+    button(".event-editor", "Delete").click();
+    await pick("All events, including 1 changed one");
+    await closed;
+    await store.flush();
+    document.querySelector<HTMLButtonElement>("#note button")!.click();
+    await vi.waitFor(() => expect(server.state.events).toHaveLength(2));
+    const [again, changed] = server.state.events;
+    expect(again).toMatchObject({ title: "CS101", starts_at: lecture.starts_at, recurrence: lecture.recurrence, excluded_dates: ["2026-11-05"] });
+    expect(changed).toMatchObject({ starts_at: moved.starts_at, series_id: again.id, original_date: "2026-11-05" });
+    store.stop();
+  });
+
+  it("saves a change to one class as an event in its place", async () => {
+    const { server, store, closed } = await open(tenth);
+    const place = document.querySelector<HTMLInputElement>(".event-editor #event-location")!;
+    place.value = "Room 9";
+    place.dispatchEvent(new Event("input", { bubbles: true }));
+    button(".event-editor", "Save").click();
+    await pick("This event");
+    expect(await closed).toBe(true);
+    await store.flush();
+    expect(requests(server, "PATCH")).toEqual([["/calendar_events/e1", { excluded_dates: ["2026-11-05", "2026-11-10"] }]]);
+    expect(requests(server, "POST")[0][1]).toMatchObject({ title: "CS101", location: "Room 9", starts_at: tenth.starts_at, recurrence: null, series_id: "e1", original_date: "2026-11-10" });
+    store.stop();
+  });
+
+  it("gives a class moved earlier to the event that takes over from this class on", async () => {
+    // Opened on Tuesday 3 November, before the class that was moved.
+    const first = { ...lecture, series_starts_at: lecture.starts_at, series_ends_at: lecture.ends_at };
+    const { server, store, closed } = await open({ ...first, starts_at: at(5, 10), ends_at: at(5, 11), excluded_dates: [] });
+    const place = document.querySelector<HTMLInputElement>(".event-editor #event-location")!;
+    place.value = "Room 9";
+    place.dispatchEvent(new Event("input", { bubbles: true }));
+    button(".event-editor", "Save").click();
+    await pick("This and following events");
+    expect(await closed).toBe(true);
+    await store.flush();
+    const made = server.state.events.find((e: { location?: string }) => e.location === "Room 9");
+    expect(made).toMatchObject({ recurrence: "FREQ=WEEKLY;BYDAY=TU,TH", starts_at: at(5, 10) });
+    expect(server.state.events.find((e: { id: string }) => e.id === "e1")).toMatchObject({ recurrence: "FREQ=WEEKLY;BYDAY=TU,TH;UNTIL=20261104" });
+    expect(server.state.events.find((e: { id: string }) => e.id === "e2")).toMatchObject({ series_id: made.id, original_date: "2026-11-05" });
     store.stop();
   });
 });

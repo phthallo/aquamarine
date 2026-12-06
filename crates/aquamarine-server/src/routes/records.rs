@@ -195,7 +195,7 @@ fn fence_end(text: &str, start: usize) -> Option<usize> {
     Some(text.len())
 }
 
-/// A calendar event, or one yearly occurrence of it with shifted times.
+/// A calendar event, or one occurrence of a repeating one with its times.
 pub(crate) struct Event {
     pub(crate) row: Arc<PgRow>,
     pub(crate) starts_at: NaiveDateTime,
@@ -203,7 +203,8 @@ pub(crate) struct Event {
 }
 
 pub(crate) const EVENT_COLUMNS: &str = "id, title, starts_at, ends_at, all_day, location, meeting_url, \
-    description, source, task_id, extension_id, record_id, recurrence, updated_at, record_refs, ciphertext, key_version";
+    description, source, task_id, extension_id, record_id, recurrence, updated_at, record_refs, ciphertext, key_version, \
+    timezone, excluded_dates, series_id, original_date";
 
 impl Event {
     pub(crate) fn from(row: PgRow) -> Result<Self, sqlx::Error> {
@@ -230,6 +231,8 @@ pub(crate) async fn events(
         let row = &event.row;
         let refs: String = row.try_get("record_refs")?;
         let ciphertext: Option<String> = row.try_get("ciphertext")?;
+        let recurrence: Option<String> = row.try_get("recurrence")?;
+        let excluded: String = row.try_get("excluded_dates")?;
         let mut value = json!({
             "id": id.to_string(),
             "title": row.try_get::<String, _>("title")?,
@@ -243,11 +246,31 @@ pub(crate) async fn events(
             "task_id": row.try_get::<Option<Uuid>, _>("task_id")?.map(|id| id.to_string()),
             "extension_id": row.try_get::<Option<String>, _>("extension_id")?,
             "record_id": row.try_get::<Option<String>, _>("record_id")?,
-            "recurrence": row.try_get::<Option<String>, _>("recurrence")?,
+            "recurrence": recurrence,
+            "excluded_dates": crate::recurrence::excluded(&excluded)
+                .iter()
+                .map(chrono::NaiveDate::to_string)
+                .collect::<Vec<_>>(),
+            "series_id": row.try_get::<Option<Uuid>, _>("series_id")?.map(|id| id.to_string()),
+            "original_date": row
+                .try_get::<Option<chrono::NaiveDate>, _>("original_date")?
+                .map(|date| date.to_string()),
+            "timezone": row.try_get::<Option<String>, _>("timezone")?,
             "updated_at": time::json(row.try_get("updated_at")?, zone),
             "tags": names.get(id).cloned().unwrap_or_default(),
             "record_refs": refs.split(',').filter(|r| !r.is_empty()).collect::<Vec<_>>(),
         });
+        // A repeating event's own times, which an occurrence's differ from;
+        // null on an event that does not repeat.
+        for (key, column) in [
+            ("series_starts_at", "starts_at"),
+            ("series_ends_at", "ends_at"),
+        ] {
+            value[key] = match recurrence {
+                Some(_) => json!(time::json(row.try_get(column)?, zone)),
+                None => Value::Null,
+            };
+        }
         if sealed(&ciphertext) {
             for field in [
                 "title",

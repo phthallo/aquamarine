@@ -18,7 +18,7 @@ use super::tasks::{self, Stored, Ws};
 use super::{projects, routines};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
-use crate::{ApiError, AppState, preferences, reports, time};
+use crate::{ApiError, AppState, preferences, recurrence, reports, time};
 
 pub struct ChangesController;
 
@@ -265,7 +265,7 @@ async fn tasks_where(
 }
 
 /// `CalendarEvent.occurring`: the one-off events overlapping the range and
-/// each yearly event's occurrences in it, by start.
+/// each repeating event's occurrences in it, by start.
 async fn occurring(
     conn: &mut PgConnection,
     ws: &Ws,
@@ -282,7 +282,7 @@ async fn occurring(
     .bind(to)
     .fetch_all(&mut *conn)
     .await?;
-    let yearly = sqlx::query(&format!(
+    let repeating = sqlx::query(&format!(
         "SELECT {} FROM calendar_events WHERE account_id = $1 AND recurrence IS NOT NULL \
          AND starts_at < $2",
         records::EVENT_COLUMNS
@@ -295,11 +295,18 @@ async fn occurring(
         .into_iter()
         .map(Event::from)
         .collect::<Result<Vec<_>, _>>()?;
-    for row in yearly {
+    for row in repeating {
         let event = Event::from(row)?;
-        for (starts_at, ends_at) in
-            tasks::yearly_occurrences(event.starts_at, event.ends_at, from, to, ws.zone)
-        {
+        let rule: Option<String> = event.row.try_get("recurrence")?;
+        let excluded: String = event.row.try_get("excluded_dates")?;
+        let timezone: Option<String> = event.row.try_get("timezone")?;
+        for (starts_at, ends_at) in recurrence::occurrences(
+            rule.as_deref(),
+            &excluded,
+            (event.starts_at, event.ends_at),
+            (from, to),
+            recurrence::zone(timezone.as_deref(), ws.zone),
+        ) {
             events.push(Event {
                 row: event.row.clone(),
                 starts_at,

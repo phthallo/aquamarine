@@ -770,11 +770,16 @@ pub(super) async fn summary(
             "Reopen task {}",
             named(conn, "tasks", "title", account, &arg("id"), "unknown task").await?
         ),
-        "events_create" => format!(
-            "Create event {} at {}",
-            quoted(&arg("title")),
-            moment(&arg("starts_at"), zone)
-        ),
+        "events_create" => {
+            let repeat = crate::recurrence::Rule::parse(&arg("recurrence"))
+                .map(|rule| format!(", {}", rule.describe()))
+                .unwrap_or_default();
+            format!(
+                "Create event {} at {}{repeat}",
+                quoted(&arg("title")),
+                moment(&arg("starts_at"), zone)
+            )
+        }
         "events_update" => format!(
             "Change event {}: {}",
             named(
@@ -788,18 +793,36 @@ pub(super) async fn summary(
             .await?,
             fields(args)
         ),
-        "events_delete" => format!(
-            "Delete event {}",
-            named(
+        "events_delete" => {
+            let name = named(
                 conn,
                 "calendar_events",
                 "title",
                 account,
                 &arg("id"),
-                "unknown event"
+                "unknown event",
             )
-            .await?
-        ),
+            .await?;
+            // The events that replace single occurrences of a repeating one.
+            let changed: i64 = match Uuid::parse_str(&arg("id")) {
+                Ok(id) => sqlx::query_scalar(
+                    "SELECT count(*) FROM calendar_events WHERE account_id = $1 AND series_id = $2",
+                )
+                .bind(account)
+                .bind(id)
+                .fetch_one(&mut *conn)
+                .await?,
+                Err(_) => 0,
+            };
+            let events = if changed == 1 { "event" } else { "events" };
+            match (changed, args.get("keep_changed").and_then(Value::as_bool)) {
+                (0, _) => format!("Delete event {name}"),
+                (_, Some(true)) => {
+                    format!("Delete event {name}, keeping the {changed} changed {events}")
+                }
+                _ => format!("Delete event {name} and its {changed} changed {events}"),
+            }
+        }
         "routines_start" => format!(
             "Start routine {}",
             named(conn, "routines", "name", account, &arg("id"), "").await?
