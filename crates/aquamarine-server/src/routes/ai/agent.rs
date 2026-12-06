@@ -1578,8 +1578,10 @@ publishing still wait for the user. Make only the changes their words support, o
 - A message that only asks you for something (\"help me plan my week\", \"what's on tomorrow?\") isn't about their day:
   call not_journal so it leaves the note. Anything they did, felt, thought or planned stays, even beside a request.
 - Something they did or will do at a time: look for a matching event first and update it, or else create one.
-- People they saw or talked to: when people tools are loaded, find the person and log the interaction. Add a person only
-  when the name matches nobody.
+- Messages are typed or dictated in a hurry: expect typos, misheard words, shorthand and the same thing said many ways.
+  Read what they meant, not the exact words, and use the names and titles already in the workspace.
+- People they saw or talked to: when people tools are loaded, find the person and log the interaction. A misspelt or
+  shortened name, or a nickname, is the person it is close to. Add a person only when the name is like nobody's.
 - A message that is only a task: create the task and nothing else.
 - A checkbox line (\"- [ ] call mum\") is saved as a task before you read it. Create it as usual with the title, date,
   time, tags and project you read; the saved task changes to match instead of a second one being made.
@@ -1611,6 +1613,8 @@ once each. Besides notes, tasks and events, the workspace holds records of insta
 which their own tools read and change. Tools whose names start with another service's prefix act on that service, not on
 Aquamarine.
 {services}
+Requests are often typed fast or dictated, with typos, misheard words and loose phrasing. Work out what the user meant
+and match it to the names and titles in the workspace; ask only when two readings would lead to different changes.
 The <context> says which screen the user is on. When it names an extension, a request there is about that extension's
 records unless the user says otherwise. When you still cannot tell which kind of record a request is about, or a detail
 you need is missing or looks wrong, call ask_user with options instead of guessing or asking in your reply.
