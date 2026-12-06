@@ -553,6 +553,8 @@ fn double_quoted(s: &str, column: usize) -> String {
 #[derive(Default)]
 pub struct Counts {
     pub created: u64,
+    /// Always 0 from a vault: an import never changes an existing note.
+    /// Kept because the import answer and its clients carry it.
     pub updated: u64,
     pub skipped: u64,
 }
@@ -591,34 +593,26 @@ pub async fn import_notes(
         for name in segments {
             parent = Some(folder(conn, account, changes, name, parent).await?);
         }
-        let existing = sqlx::query(&format!(
-            "SELECT {COLUMNS} FROM pages WHERE account_id = $1 AND archived_at IS NULL \
-             AND kind = 'page' AND parent_id IS NOT DISTINCT FROM $2 AND LOWER(title) = $3 LIMIT 1"
-        ))
-        .bind(account)
-        .bind(parent)
-        .bind(title.to_lowercase())
-        .fetch_optional(&mut *conn)
-        .await?;
-        let page = match existing {
-            Some(row) => {
-                let mut page = PageRow::from_row(&row)?;
-                if page.body != body {
-                    let mut save = Save::update(page.clone());
-                    save.page.body = body;
-                    page = save.run(conn, account, changes, None).await?;
-                    counts.updated += 1;
-                }
-                page
-            }
-            None => {
+        // A note of that name with other text is kept as it is; the import
+        // becomes a copy beside it, or matches a copy an earlier import made.
+        let mut title: String = title.chars().take(TITLE_LIMIT).collect();
+        let mut base = None;
+        let mut copy = 1;
+        let page = loop {
+            let Some(page) = same_title(conn, account, parent, &title).await? else {
                 let mut page = PageRow::new();
-                page.title = title.chars().take(200).collect();
+                page.title = title;
                 page.body = body;
                 page.parent_id = parent;
                 counts.created += 1;
-                Save::create(page).run(conn, account, changes, None).await?
+                break Save::create(page).run(conn, account, changes, None).await?;
+            };
+            if page.body == body {
+                break page;
             }
+            let base = base.get_or_insert_with(|| page.title.clone());
+            title = copy_title(base, copy);
+            copy += 1;
         };
         imported.push(page);
     }
@@ -628,6 +622,40 @@ pub async fn import_notes(
         refresh_links(conn, account, page, stamp).await?;
     }
     Ok(())
+}
+
+/// The longest page title.
+const TITLE_LIMIT: usize = 200;
+
+/// An active page titled `title` under `parent`, ignoring case.
+async fn same_title(
+    conn: &mut PgConnection,
+    account: Uuid,
+    parent: Option<Uuid>,
+    title: &str,
+) -> Result<Option<PageRow>, ApiError> {
+    let row = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM pages WHERE account_id = $1 AND archived_at IS NULL \
+         AND kind = 'page' AND parent_id IS NOT DISTINCT FROM $2 AND LOWER(title) = $3 LIMIT 1"
+    ))
+    .bind(account)
+    .bind(parent)
+    .bind(title.to_lowercase())
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(row.map(|row| PageRow::from_row(&row)).transpose()?)
+}
+
+/// The title of the `n`th imported copy of `base`: "Plan (imported)", then
+/// "Plan (imported 2)", within the title limit.
+fn copy_title(base: &str, n: u32) -> String {
+    let suffix = if n == 1 {
+        " (imported)".to_string()
+    } else {
+        format!(" (imported {n})")
+    };
+    let keep = TITLE_LIMIT.saturating_sub(suffix.chars().count());
+    format!("{}{suffix}", base.chars().take(keep).collect::<String>())
 }
 
 /// `VaultImport#folder`: an active page or folder of that name under
@@ -654,7 +682,7 @@ async fn folder(
         return Ok(id);
     }
     let mut page = PageRow::new();
-    page.title = name.chars().take(200).collect();
+    page.title = name.chars().take(TITLE_LIMIT).collect();
     page.parent_id = parent;
     page.kind = "folder".into();
     Ok(Save::create(page)

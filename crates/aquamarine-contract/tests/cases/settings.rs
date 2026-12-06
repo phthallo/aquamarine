@@ -1177,7 +1177,8 @@ fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 /// Folders become folder pages; hidden files are passed over, a note over
-/// 2 MB is skipped, and a note imported again is updated in place.
+/// 2 MB is skipped, and a note imported again with other text is kept
+/// beside the existing one as a copy, once per text.
 fn import_vault(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let big = vec![b'a'; 2 * 1024 * 1024 + 1];
@@ -1199,27 +1200,49 @@ fn import_vault(env: &Env) -> Outcome {
         "/settings/import",
         Body::Files(&[("vault", "vault.zip", &again)]),
     )?;
-    resp.same("", json!({ "created": 0, "updated": 1, "skipped": 0 }))?;
+    resp.same("", json!({ "created": 1, "updated": 0, "skipped": 0 }))?;
     let resp = ws.call(
         "POST",
         "/settings/import",
         Body::Files(&[("vault", "vault.zip", &again)]),
     )?;
     resp.same("", json!({ "created": 0, "updated": 0, "skipped": 0 }))?;
+    let third = zip_of(&[("Folder/Hello.md", b"# Hello a third time")]);
+    let resp = ws.call(
+        "POST",
+        "/settings/import",
+        Body::Files(&[("vault", "vault.zip", &third)]),
+    )?;
+    resp.same("", json!({ "created": 1, "updated": 0, "skipped": 0 }))?;
     let pages = ws.get("/pages")?;
-    let folder = pages.at("/0/id").clone();
-    let shape: Vec<Value> = pages
-        .at("")
-        .as_array()
-        .map(|all| {
-            all.iter()
-                .map(|p| json!([p["kind"], p["title"], p["parent_id"] == folder]))
-                .collect()
-        })
+    let all = pages.at("").as_array().cloned().unwrap_or_default();
+    let folder = all
+        .iter()
+        .find(|p| p["kind"] == "folder")
+        .map(|p| p["id"].clone())
         .unwrap_or_default();
+    let mut shape = Vec::new();
+    for p in &all {
+        let body = if p["kind"] == "page" {
+            ws.get(&format!("/pages/{}", aquamarine_contract::id_of(p)?))?
+                .at("/body")
+                .clone()
+        } else {
+            Value::Null
+        };
+        shape.push(json!([
+            p["kind"],
+            p["title"],
+            p["parent_id"] == folder,
+            body
+        ]));
+    }
+    shape.sort_by_key(|s| s[1].as_str().unwrap_or_default().to_string());
     let expected = vec![
-        json!(["folder", "Folder", false]),
-        json!(["page", "Hello", true]),
+        json!(["folder", "Folder", false, null]),
+        json!(["page", "Hello", true, "# Hello"]),
+        json!(["page", "Hello (imported 2)", true, "# Hello a third time"]),
+        json!(["page", "Hello (imported)", true, "# Hello again"]),
     ];
     if shape != expected {
         return Err(format!("pages after import: {shape:?}"));

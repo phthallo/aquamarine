@@ -61,7 +61,7 @@ The user can use the rest of the app. There is no progress bar and no way to can
 
 After a successful export, the web app shows "Saved <file name>" as soon as the browser has been told to download; it cannot tell if the user then cancels. The desktop app shows the same note only after the file is written.
 
-**Import.** For each `.md` file, hidden paths (any segment starting with ".") are skipped, and a file that is not valid UTF-8 is skipped; the import does not count it, but the result note adds it from the preview. The title is the file name without ".md". Each folder in the path becomes a folder page, matched by name ignoring case under the same parent, or made if missing. If a note with the same title, ignoring case, already exists under the same parent, its body is replaced when different and it counts as "updated"; a note with an identical body is left alone and not counted. Otherwise a new note is made and counts as "added". Titles and folder names are cut to 200 characters. Files over 2 MB are skipped and counted. A zip of more than 5000 entries is refused whole with "The archive has more than 5000 files.". The server's import runs in one step: if it fails part way, nothing is imported.
+**Import.** For each `.md` file, hidden paths (any segment starting with ".") are skipped, and a file that is not valid UTF-8 is skipped; the import does not count it, but the result note adds it from the preview. The title is the file name without ".md". Each folder in the path becomes a folder page, matched by name ignoring case under the same parent, or made if missing. If a note with the same title, ignoring case, already exists under the same parent with an identical body, it is left alone and not counted. On the server path, a note with the same title and a different body is also left alone: the file becomes a new note beside it titled "<title> (imported)", then "<title> (imported 2)" and so on, unless one of those already holds the same body, and counts as "added". The server's import never counts "updated". On the encrypted path the existing body is replaced and counts as "updated". Otherwise a new note is made and counts as "added". Titles and folder names are cut to 200 characters. Files over 2 MB are skipped and counted. A zip of more than 5000 entries is refused whole with "The archive has more than 5000 files.". The server's import runs in one step: if it fails part way, nothing is imported.
 
 Files that are not notes (not `.md`, and not hidden like `.obsidian/`) are uploaded as attachments under their own file name, before the notes. A file whose name and bytes already exist is not uploaded again, so re-importing the same vault adds nothing. A file whose name is taken by different bytes gets the next free name, and only links to that file in the imported notes are rewritten to the new name. Links find files as Obsidian does: a link with a folder (`![[b/photo.png]]`) goes to the file whose path ends with it, and a bare name goes to the file of that name in the note's own folder, else the one with the shortest path. Links inside code spans and code blocks are left as written. An encrypted workspace seals the files. The result note adds "N files added" and "N files not uploaded".
 
@@ -115,7 +115,7 @@ After any of these the user is on the same screen. The button is back to its nor
 
 **Other devices and members.** Imported pages arrive on other devices by sync. Nothing tells other members.
 
-**History and undo.** No undo. An update overwrites the note's body with no copy of the old body when the import runs on the server. To undo an import, delete the added pages one by one ([delete and restore a page](delete-and-restore-a-page.md)).
+**History and undo.** No undo. The server's import changes no existing note, so nothing is lost; the encrypted path overwrites the note's body with no copy of the old body. To undo an import, delete the added pages one by one ([delete and restore a page](delete-and-restore-a-page.md)).
 
 **Containers.** Imported folders are folder pages. Existing sections are not matched; a folder with the same name as a section is made anew. An existing folder or note with the folder's name, in the same parent, is used as the parent.
 
@@ -129,14 +129,14 @@ After any of these the user is on the same screen. The button is back to its nor
 
 **AI and MCP.** No interaction. The AI clients have no import or export tool. Not confirmed.
 
-**Notifications and webhooks.** An import that updates a note fires `page.updated` for it on the server path.
+**Notifications and webhooks.** On the server path an import fires `page.created` for each note it adds and updates none.
 
 **Preferences.** No preference changes either. The JSON file includes the workspace preferences.
 
 ## Edge cases
 
 - **Titles are matched, not paths.** A note imported under a different folder than the existing note of the same title is a new note.
-- **Re-importing the same zip** updates every note in place and adds nothing. A note that was edited since is overwritten.
+- **Re-importing the same zip** adds nothing. On the server path a note edited since is kept, and the file is added once as an "(imported)" copy; a later re-import matches that copy. The app's preview still calls such a file "overwritten". On the encrypted path the edited note is overwritten.
 - **Wikilinks** in imported bodies are linked after the import by title or alias, once all notes exist.
 - **Template placeholders** in imported text are left as written.
 - **Several files with one title in one folder** (differing in case): the later one updates the earlier.

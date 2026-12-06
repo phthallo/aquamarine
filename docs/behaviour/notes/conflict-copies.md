@@ -71,7 +71,7 @@ To resolve a copy, the user reads both notes, copies across what they want, and 
 |---|---|---|
 | Edit made in the page editor | Checked. | No effect. |
 | Edit made in the workspace folder | Checked like an editor edit. The copy is written to the folder as "<title> (conflict copy).md" in the top level after the next sync ([workspace folder](../workspace-folder/workspace-folder.md)). | No effect. |
-| Edit made by import | Checked only for an import done on this device (encrypted workspace). An import done by the server overwrites the body with no check. | No effect. |
+| Edit made by import | Checked only for an import done on this device (encrypted workspace). An import done by the server never changes an existing body; a different one is added as an "(imported)" copy. | No effect. |
 | Title-only, tag-only or move edit | Not checked; the last write wins. | No effect. |
 | Edit made while online and sent at once | Checked in the same way; a copy is possible when another device saved between the last sync and the send. | No effect. |
 | Encrypted workspace, key on this device | Same for the user. The app opens the server's sealed body with the key before comparing. | No effect. |
