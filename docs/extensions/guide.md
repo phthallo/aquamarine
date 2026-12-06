@@ -8,7 +8,7 @@ community index are in [Sharing extensions](../../community/CONTRIBUTING.md).
 
 ## What you need
 
-- The desktop app with a workspace folder chosen (Settings → Workspace →
+- The desktop app with a workspace folder chosen (Settings → Members and folder →
   Folder). Extensions under development load from
   `<workspace folder>/.aquamarine/extensions/<id>/`, and only the desktop
   app reads that folder.

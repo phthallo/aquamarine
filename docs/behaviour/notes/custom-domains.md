@@ -4,7 +4,7 @@
 
 A custom domain lets published notes be served on the workspace owner's own host, for example `notes.example.com`, instead of the app's address. The user adds the host in Settings, adds two DNS records at their DNS provider, and waits until the app finds the verification record. A verified domain then appears as a choice in each note's Publish panel ([publishing](publishing.md)).
 
-Domains are managed in a group "Custom domains" on the "Workspace" tab of Settings. Each domain is a row with its host, a status ("Waiting for DNS", "Verified" or "Failed"), a "Check now" button until it is verified, and a "Remove" button. Below the rows is a form "Add a domain" with a field (placeholder "notes.example.com") and an "Add domain" button. There is no shortcut and no palette entry.
+Domains are managed in a group "Custom domains" on the "Members and folder" tab of Settings. Each domain is a row with its host, a status ("Waiting for DNS", "Verified" or "Failed"), a "Check now" button until it is verified, and a "Remove" button. Below the rows is a form "Add a domain" with a field (placeholder "notes.example.com") and an "Add domain" button. There is no shortcut and no palette entry.
 
 Domains are shared by the whole workspace. Domain requests need the server; nothing is queued ([records and sync](../foundations/records-and-sync.md)).
 

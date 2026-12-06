@@ -2,7 +2,7 @@
 
 ## Summary
 
-The "Account" tab of Settings, under the row "Signed in as <name>" with its "Sign out" button, has three groups about how the user signs in: "Passkeys", "Apps and tokens" and, when there are any, "Browsers". Passkeys can be added, renamed and removed here. "Apps and tokens" lists the device tokens of the user's sign-in identity and makes new ones. "Browsers" lists browser sessions. Both lists sign sessions out. Settings and its tabs are described in [preferences](preferences.md); sign-in is in [sign in](../start/sign-in.md) and signing out the current device in [sign out](../start/sign-out.md).
+The "Sign-in and devices" tab of Settings, under the row "Signed in as <name>" with its "Sign out" button, has three groups about how the user signs in: "Passkeys", "Apps and tokens" and, when there are any, "Browsers". Passkeys can be added, renamed and removed here. "Apps and tokens" lists the device tokens of the user's sign-in identity and makes new ones. "Browsers" lists browser sessions. Both lists sign sessions out. Settings and its tabs are described in [preferences](preferences.md); sign-in is in [sign in](../start/sign-in.md) and signing out the current device in [sign out](../start/sign-out.md).
 
 All three groups belong to the person, not to the workspace: they show the same list in every workspace the person is in. They have no role check, so a member can use them like an admin. Nothing here is queued. Each action goes to the server and waits for its answer.
 
@@ -10,7 +10,7 @@ All three groups belong to the person, not to the workspace: they show the same 
 
 ## The simple case
 
-The user opens Settings, then "Account". Under "Apps and tokens" they press "Add device token", type "Phone" in "Device name" and press "Create". A row "New token" shows a long token once. A row "Phone" appears at the top of the list with a "Sign out" button. The user pastes the token into the phone app and signs in.
+The user opens Settings, then "Sign-in and devices". Under "Apps and tokens" they press "Add device token", type "Phone" in "Device name" and press "Create". A row "New token" shows a long token once. A row "Phone" appears at the top of the list with a "Sign out" button. The user pastes the token into the phone app and signs in.
 
 ## The interaction, event by event
 
@@ -61,7 +61,7 @@ The rest of the screen works. The lists do not refresh by themselves.
 
 **Remove a passkey.** Asks `Remove <name>?` with the body "You can still sign in with an email code.", buttons "Remove" and "Cancel". The row disappears when the server accepts.
 
-**Add a passkey.** In a web browser that supports passkeys, "Add" asks the server for a registration challenge and opens the browser's passkey dialog. When the browser makes the passkey, it is sent to the server and a row named "Passkey" appears; the user can rename it. Cancelling or timing out the dialog changes nothing and shows no note. The server accepts a passkey only from its own web address, so in the desktop app "Open in browser" opens the web app's Account tab (`<server>/<workspace id>/app/settings/account`) in the system browser, where "Add" works if that browser is signed in. The desktop app has no passkey sign-in; passkeys made here sign in on the web ([sign in](../start/sign-in.md)).
+**Add a passkey.** In a web browser that supports passkeys, "Add" asks the server for a registration challenge and opens the browser's passkey dialog. When the browser makes the passkey, it is sent to the server and a row named "Passkey" appears; the user can rename it. Cancelling or timing out the dialog changes nothing and shows no note. The server accepts a passkey only from its own web address, so in the desktop app "Open in browser" opens the web app's Sign-in and devices tab (`<server>/<workspace id>/app/settings/sign-in-and-devices`) in the system browser, where "Add" works if that browser is signed in. The desktop app has no passkey sign-in; passkeys made here sign in on the web ([sign in](../start/sign-in.md)).
 
 **Create a device token.** The server answers with the token once. The row "New token" with the hint "It is shown once." shows it and the new device is added at the top of the list. The token is not shown again after the tab closes. On success the name field clears and the form closes; on a refusal the form is kept.
 
@@ -97,7 +97,7 @@ A refusal shows an error note with the server's message for 6 seconds and leaves
 | Deleted elsewhere | The row stays until the tab is reopened. | The action is refused as not found. |
 | Input changes | No effect. | No effect. |
 
-After any of these the user is left on the Account tab, with the lists as the server last answered. A token shown once is not recoverable; the user makes another.
+After any of these the user is left on the Sign-in and devices tab, with the lists as the server last answered. A token shown once is not recoverable; the user makes another.
 
 ## Interactions with other systems
 

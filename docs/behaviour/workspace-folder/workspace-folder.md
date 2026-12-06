@@ -6,7 +6,7 @@ On the desktop app, every workspace has a folder on disk, the workspace folder. 
 
 The web app has no workspace folder: nothing in this document applies to it, and Settings shows no "Folder" row there.
 
-The folder is chosen before anything else in a desktop workspace (the "Workspace folder" screen, see [navigation](../foundations/navigation.md)). After that it works without being asked: a run happens after changes, and the user can see its state in Settings, "Workspace" tab, in the "Folder" row. Palette entry: "Open workspace folder" (aliases "files", "reveal") opens it in the system file manager; it is listed only on the desktop app.
+The folder is chosen before anything else in a desktop workspace (the "Workspace folder" screen, see [navigation](../foundations/navigation.md)). After that it works without being asked: a run happens after changes, and the user can see its state in Settings, "Members and folder" tab, in the "Folder" row. Palette entry: "Open workspace folder" (aliases "files", "reveal") opens it in the system file manager; it is listed only on the desktop app.
 
 The "Folder" row shows the path (the home directory shortened to "~"), a status line, and the buttons "Open", "Change" and, only when the last run failed, "Try again". The status reads "Not mirrored yet", "Writing", "Mirrored <time ago>", or the error text.
 

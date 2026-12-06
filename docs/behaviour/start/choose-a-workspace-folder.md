@@ -40,7 +40,7 @@ Both buttons are disabled while the app makes the folder if it does not exist. N
 
 ### Finishing
 
-The folder path is saved on this device for this workspace and the screen is replaced by onboarding or the shell at once; the first mirror is written after that. If the folder cannot be made, its error shows as an error note and nothing is saved. If the path is already saved for another workspace on this device, the error note "That folder belongs to <name>. Each workspace needs its own folder." shows and nothing is saved. If it is inside that folder or holds it, the error note is "That folder is inside the folder of <name>, or holds it. Each workspace needs its own folder." The folder can be changed later on the Workspace tab of Settings, in the "Folder" row: "Open", "Change" (a system dialog titled "Move the workspace to another folder"), and "Retry", which appears only when the last mirror failed.
+The folder path is saved on this device for this workspace and the screen is replaced by onboarding or the shell at once; the first mirror is written after that. If the folder cannot be made, its error shows as an error note and nothing is saved. If the path is already saved for another workspace on this device, the error note "That folder belongs to <name>. Each workspace needs its own folder." shows and nothing is saved. If it is inside that folder or holds it, the error note is "That folder is inside the folder of <name>, or holds it. Each workspace needs its own folder." The folder can be changed later on the Members and folder tab of Settings, in the "Folder" row: "Open", "Change" (a system dialog titled "Move the workspace to another folder"), and "Retry", which appears only when the last mirror failed.
 
 ## Modifiers
 

@@ -2,7 +2,7 @@
 
 ## Summary
 
-The "Members" group, on the "Workspace" tab of Settings, lists the people in the workspace and the invitations that have not been accepted. Admins and the owner can invite someone by email address, withdraw an invitation and remove a member. Other members see the list and nothing else. Settings and its tabs are described in [preferences](preferences.md); creating, joining and deleting a workspace is in [workspaces](../start/workspaces.md).
+The "Members" group, on the "Members and folder" tab of Settings, lists the people in the workspace and the invitations that have not been accepted. Admins and the owner can invite someone by email address, withdraw an invitation and remove a member. Other members see the list and nothing else. Settings and its tabs are described in [preferences](preferences.md); creating, joining and deleting a workspace is in [workspaces](../start/workspaces.md).
 
 Unlike preferences, this group is not queued. Each action goes straight to the server and waits for its answer; the list changes only after the server accepts. When the server cannot be reached the action fails with an error note and nothing is kept.
 
@@ -10,7 +10,7 @@ Each member row shows the name (with " (you)" after the user's own), the email a
 
 ## The simple case
 
-An admin opens Settings, then "Workspace". Under "Invite" they type `sam@company.com` and press "Invite". A row for the address appears with the chip "Invited", and an invitation email is sent. The field is cleared. The invited person joins when they accept: if they already have an Aquamarine profile, the invitation shows in their workspace menu with "Join" and "Decline" buttons; otherwise they follow the link in the email.
+An admin opens Settings, then "Members and folder". Under "Invite" they type `sam@company.com` and press "Invite". A row for the address appears with the chip "Invited", and an invitation email is sent. The field is cleared. The invited person joins when they accept: if they already have an Aquamarine profile, the invitation shows in their workspace menu with "Join" and "Decline" buttons; otherwise they follow the link in the email.
 
 ## The interaction, event by event
 
@@ -29,7 +29,7 @@ stateDiagram-v2
 
 ### Starting
 
-Opening the Workspace tab reads the member list. Until it arrives the group shows a "Loading" row and no buttons, because the user's role is not yet known. If the read fails the group shows a "Failed to load" row with the reason and a "Try again" button.
+Opening the Members and folder tab reads the member list. Until it arrives the group shows a "Loading" row and no buttons, because the user's role is not yet known. If the read fails the group shows a "Failed to load" row with the reason and a "Try again" button.
 
 Which controls show depends on the user's role, read from the list: with "admin" or "owner" the user sees "Remove" on every other member who is not the owner, "Withdraw" on each invitation, and the "Invite" row. With "member" none of these show.
 
@@ -90,7 +90,7 @@ When a request is refused, an error note shows the server's message for 6 second
 | Deleted elsewhere | A member or invitation already gone: the action is refused as not found, an error note shows, and the row stays until the tab is reopened. | Same. |
 | Input changes | No effect. | No effect. |
 
-After any of these the user is left on the Workspace tab, with the list as the server last returned it.
+After any of these the user is left on the Members and folder tab, with the list as the server last returned it.
 
 ## Interactions with other systems
 

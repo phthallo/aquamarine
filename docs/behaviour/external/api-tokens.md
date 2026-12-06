@@ -2,13 +2,13 @@
 
 ## Summary
 
-An API token lets another program act in a workspace as the person who made it: the browser extension, a script calling the REST API, or an MCP client ([MCP server](mcp-server.md)). A token is made in the app under Settings, Account, in the "Apps and tokens" group, is shown once, and is pasted into the other program. It can be limited by scopes to some kinds of data and to reading or writing, and it works in one workspace.
+An API token lets another program act in a workspace as the person who made it: the browser extension, a script calling the REST API, or an MCP client ([MCP server](mcp-server.md)). A token is made in the app under Settings, Sign-in and devices, in the "Apps and tokens" group, is shown once, and is pasted into the other program. It can be limited by scopes to some kinds of data and to reading or writing, and it works in one workspace.
 
 This document covers the person's side: making, using and revoking a token, and what a client can do with each scope. The routes and payloads belong to the server's contract tests and are not described here ([README](../README.md)).
 
 ## The simple case
 
-The user opens Settings, Account, presses "Add device token", types "Home server" in "Device name" and presses "Create". A row "New token" appears with the token and the hint "It is shown once." They copy it and paste it into the other program. The program acts as the user in this workspace, with full access. The device appears in the "Apps and tokens" list as "Home server" and can be signed out later.
+The user opens Settings, Sign-in and devices, presses "Add device token", types "Home server" in "Device name" and presses "Create". A row "New token" appears with the token and the hint "It is shown once." They copy it and paste it into the other program. The program acts as the user in this workspace, with full access. The device appears in the "Apps and tokens" list as "Home server" and can be signed out later.
 
 ## The interaction, event by event
 
@@ -27,7 +27,7 @@ stateDiagram-v2
 
 ### Starting
 
-In Settings, Account, the "Apps and tokens" group lists the device tokens (or "No device tokens") and ends with an "Add device token" button. It opens "New device token": a "Device name" field (up to 60 characters), "Create" and "Cancel". Under Settings, Developer, the "MCP clients" group shows "Add MCP token with keys" on the desktop app only, when the workspace has an encrypted collection that this device holds the key for (see Encryption).
+In Settings, Sign-in and devices, the "Apps and tokens" group lists the device tokens (or "No device tokens") and ends with an "Add device token" button. It opens "New device token": a "Device name" field (up to 60 characters), "Create" and "Cancel". Under Settings, Developer, the "MCP clients" group shows "Add MCP token with keys" on the desktop app only, when the workspace has an encrypted collection that this device holds the key for (see Encryption).
 
 A token can also be made through the API itself, by a client that already holds a suitable token, with a name, optional scopes and an optional expiry. That is the only way to make a limited token from the app's own screens other than the key form below.
 

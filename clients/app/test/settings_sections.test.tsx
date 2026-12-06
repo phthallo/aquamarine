@@ -104,7 +104,7 @@ describe("settings sections", () => {
 
   it("shows a new device token once and offers no sign out for the current device", async () => {
     const { el, show } = await open();
-    await show("Account");
+    await show("Sign-in and devices");
     expect(rowOf(el, "This desktop").querySelector("button")).toBeNull();
 
     button(el, "Add device token").click();

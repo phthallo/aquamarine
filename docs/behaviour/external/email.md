@@ -25,7 +25,7 @@ stateDiagram-v2
 ### Starting
 
 - **Sign-in code.** The visitor enters an address on the sign-in screen and asks for a code. The server answers 202 and queues the email. If mail is not set up the server says "Emailed codes are not set up on this server."; an address that is not valid gives "That email address does not look right."
-- **Invitation.** An owner or admin adds an address under Settings, Workspace, Members. Every address that is not a member yet gets a pending invitation and an email, including people who already have a profile; they join when they accept the invitation in the app ([members](../settings/members.md)).
+- **Invitation.** An owner or admin adds an address under Settings, Members and folder, Members. Every address that is not a member yet gets a pending invitation and an email, including people who already have a profile; they join when they accept the invitation in the app ([members](../settings/members.md)).
 - **Daily report.** A check every 15 minutes. It runs once the workspace's end of workday has passed in the workspace's time zone, at the first check at or after that time, and queues one email for each member whose own "Today's summary, at the end of the workday" setting is on (Settings, Workday, "Email me"; default off).
 - **Weekly report.** An hourly check, at ten past the hour. On Sundays at 18:00 in the workspace's time zone it queues one email for each member whose own "Weekly report, on Sunday" setting is on (default on). The email therefore goes out at about 18:10.
 

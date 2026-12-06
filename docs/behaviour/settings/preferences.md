@@ -9,9 +9,9 @@ This document also owns the Settings screen itself: its fourteen tabs and how th
 | Heading | Tabs | Owning documents |
 |---|---|---|
 | "You" | "General", "Appearance", "Workday" | This document; the theme editor on "Appearance" is in [theme](theme.md) |
-| "AI" | "AI", "Models and tools" | [AI bar](../ai/ai-bar.md), [models and servers](../ai/models-and-servers.md), [note suggestions](../ai/note-suggestions.md); the key row is in [ask key](ask-key.md) |
-| "Workspace" | "Workspace", "Tags", "Integrations", "Extensions", "Data" | [members](members.md), [tags](tags.md), [connections](connections.md), [manage extensions](../extensions/manage-extensions.md), [workspaces](../start/workspaces.md) |
-| "Account" | "Account", "Encryption", "Developer", "About" | [passkeys and devices](passkeys-and-devices.md), [webhooks](webhooks.md), [sign out](../start/sign-out.md); "About" is described below |
+| "AI" | "Behaviour", "Models and tools" | [AI bar](../ai/ai-bar.md), [models and servers](../ai/models-and-servers.md), [note suggestions](../ai/note-suggestions.md); the key row is in [ask key](ask-key.md) |
+| "Workspace" | "Members and folder", "Tags", "Integrations", "Extensions", "Data" | [members](members.md), [tags](tags.md), [connections](connections.md), [manage extensions](../extensions/manage-extensions.md), [workspaces](../start/workspaces.md) |
+| "Account" | "Sign-in and devices", "Encryption", "Developer", "About" | [passkeys and devices](passkeys-and-devices.md), [webhooks](webhooks.md), [sign out](../start/sign-out.md); "About" is described below |
 
 Preferences come in two kinds, and the server decides which kind a key is (`MEMBER_KEYS` in `crates/aquamarine-server/src/preferences.rs`).
 
@@ -115,7 +115,7 @@ The daily summary goes to each member who ticked it, at the first check at or af
 
 **"Integrations" tab.** The row "Sync every" (number, "min", 5 to 120, default 15) sets how long the server waits before polling a connected provider again ([connections](connections.md)). It is a workspace preference.
 
-**"AI" tab.** The row "Tasks from the journal" (drop-down: Off, 17:00, 18:00, 19:00, 20:00, 21:00, 22:00; default 18:00; hint "From this time, Capture lists to-dos in the day's journal that aren't tasks yet.") sits under "While writing". Capture reads it to list to-dos the day's journal mentions that are not tasks yet ([quick capture](../shell/quick-capture.md)). It is a workspace preference, so a plain member sees it greyed out under "Only the workspace owner and admins can change these."
+**"Behaviour" tab.** The row "Tasks from the journal" (drop-down: Off, 17:00, 18:00, 19:00, 20:00, 21:00, 22:00; default 18:00; hint "From this time, Capture lists to-dos in the day's journal that aren't tasks yet.") sits under "While writing". Capture reads it to list to-dos the day's journal mentions that are not tasks yet ([quick capture](../shell/quick-capture.md)). It is a workspace preference, so a plain member sees it greyed out under "Only the workspace owner and admins can change these."
 
 **"Models and tools" tab, "Search page answers" section.** "Answer questions typed on the Search page" (switch, default off), "Model" (text, default `claude-opus-5-5`; letters, digits, `.`, `_` and `-` only, at most 80 characters), then the key row in [ask key](ask-key.md). All three are workspace preferences. Ask works only when the switch is on and a key is saved ([ask](../search/ask.md)).
 
@@ -129,7 +129,7 @@ The daily summary goes to each member who ticked it, at the first check at or af
 | Dragging a number spinner | Each step commits as it is made; steps fold into the waiting write. | No effect. |
 | Narrow window | Same screen; the tabs scroll sideways. | No effect. |
 | Web app | Same. | No effect. |
-| Desktop app | Same. The "Workspace" tab shows the folder row; the other tabs do not differ. | No effect. |
+| Desktop app | Same. The "Members and folder" tab shows the folder row; the other tabs do not differ. | No effect. |
 | Encrypted workspace | Same. Preferences are not encrypted. | No effect. |
 | Plain member | The workspace's preferences are greyed out; the member's own work. | No effect. |
 | Owner or admin | Every control works. | No effect. |
