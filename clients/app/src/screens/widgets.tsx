@@ -72,6 +72,7 @@ export const WIDGETS: WidgetDef[] = [
   { kind: "tags", name: "Tags", icon: "M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42zM7.5 7.5h.01", component: TagsWidget },
   { kind: "calendar", name: "Calendar", icon: "M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z", component: CalendarWidget },
   { kind: "week", name: "This week", icon: "M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01", component: WeekWidget },
+  { kind: "week-report", name: "Week report", icon: "M3 3v16a2 2 0 0 0 2 2h16M18 17V9M13 17V5M8 17v-3", component: WeekReportWidget },
   { kind: "tasks", name: "Task list", icon: "M3 17l2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8", component: TasksWidget },
   { kind: "note", name: "Note", icon: "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7zM14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8", needs: "page", component: NoteWidget },
   { kind: "task", name: "Task", icon: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0zM9 12l2 2 4-4", needs: "task", component: TaskWidget },
@@ -267,9 +268,8 @@ function CalendarWidget(props: WidgetProps) {
   );
 }
 
-// Today and the six days after it: each day's events, then its open tasks;
-// below, the week's focus report. Tasks come from the store so edits show
-// at once; events are fetched.
+// Today and the six days after it: each day's events, then its open tasks.
+// Tasks come from the store so edits show at once; events are fetched.
 function WeekWidget(props: WidgetProps) {
   const store = useStore(props.store);
   const today = () => store().today?.date || isoDate(new Date());
@@ -308,11 +308,12 @@ function WeekWidget(props: WidgetProps) {
     return { dow: fmtWeekday(new Date(y, m - 1, d)), date: d };
   };
   const taskTime = (t: Task) => (t.scheduled_at && t.scheduled_at.length > 10 ? store().clock(t.scheduled_at) : "");
+  const empty = (ymd: string) => !(events().get(ymd) || []).length && !(tasks().get(ymd) || []).length;
   return (
-    <div class="widget-body week-widget">
+    <div class="widget-body">
     <div class="this-week" data-size={props.size()}>
       <For each={dates()}>{(ymd) => (
-        <section class="wday" classList={{ today: ymd === today() }}>
+        <section class="wday" classList={{ today: ymd === today(), free: empty(ymd) }}>
           <button
             type="button"
             class="wday-head"
@@ -323,6 +324,7 @@ function WeekWidget(props: WidgetProps) {
             <span class="dow">{label(ymd).dow}</span>
             <span class="num">{label(ymd).date}</span>
           </button>
+          <Show when={!empty(ymd)}>
           <ul class="witems">
             <For each={events().get(ymd) || []}>{(e) => (
               <li class="witem wevent">
@@ -341,12 +343,18 @@ function WeekWidget(props: WidgetProps) {
               </li>
             )}</For>
           </ul>
+          </Show>
         </section>
       )}</For>
     </div>
-    <section class="week-report">
-      <WeekCard store={props.store} />
-    </section>
+    </div>
+  );
+}
+
+function WeekReportWidget(props: WidgetProps) {
+  return (
+    <div class="widget-body week-report">
+      <WeekCard store={props.store} detailed={props.size() === "full"} />
     </div>
   );
 }

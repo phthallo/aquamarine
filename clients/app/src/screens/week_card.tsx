@@ -13,8 +13,9 @@ function localDate(ymd: string): Date {
   return new Date(y, m - 1, d);
 }
 
-// The Today card with a week's focus time, finished tasks and routine runs.
-export function WeekCard(props: { store: Store }) {
+// A week's focus time, finished tasks and routine runs. `detailed: false`
+// leaves out the bars and tables, for a small tile.
+export function WeekCard(props: { store: Store; detailed?: boolean }) {
   const store = useStore(props.store);
   // Undefined means this week in the workspace's timezone; the server picks it.
   const [anchor, setAnchor] = createSignal<string | undefined>(undefined);
@@ -47,13 +48,14 @@ export function WeekCard(props: { store: Store }) {
       </div>
       <Show when={data()} fallback={<LoadState error={error()} retry={load} />}>{(r) => (
         <Show when={!r().empty} fallback={<p class="empty">Nothing recorded this week</p>}>
-          <div class="stats section">
-            <div class="stat"><div class="v">{fmtMinutes(r().focus_minutes) || "0 min"}</div><div class="l">focused</div></div>
-            <div class="stat"><div class="v">{r().flow_sessions}</div><div class="l">flow sessions (25 min+)</div></div>
-            <div class="stat"><div class="v">{r().tasks_done}</div><div class="l">tasks done</div></div>
-            <div class="stat"><div class="v">{r().flow_efficiency}%</div><div class="l">of work hours in flow</div></div>
-            <div class="stat"><div class="v">{r().routines_finished}</div><div class="l">routines finished</div></div>
-          </div>
+          <dl class="week-figures">
+            <div><dt>Focused</dt><dd>{fmtMinutes(r().focus_minutes) || "0 min"}</dd></div>
+            <div><dt>Flow sessions (25 min+)</dt><dd>{r().flow_sessions}</dd></div>
+            <div><dt>Tasks done</dt><dd>{r().tasks_done}</dd></div>
+            <div><dt>Work hours in flow</dt><dd>{r().flow_efficiency}%</dd></div>
+            <div><dt>Routines finished</dt><dd>{r().routines_finished}</dd></div>
+          </dl>
+          <Show when={props.detailed !== false}>
           <section class="section">
             <h3>By day</h3>
             <div class="bars">
@@ -92,6 +94,7 @@ export function WeekCard(props: { store: Store }) {
               </section>
             </Show>
           </div>
+          </Show>
         </Show>
       )}</Show>
     </>

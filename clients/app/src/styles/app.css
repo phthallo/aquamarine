@@ -313,14 +313,19 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .simple-tasks .task { margin: 0; padding: 4px 8px; }
 .simple-tasks .task .when { flex: none; color: var(--ink-3); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 .simple-tasks .task .when.overdue { color: var(--ink); font-weight: 600; }
-.week-widget { display: grid; gap: 16px; align-content: start; }
-.week-report { border-top: 1px solid var(--line); padding-top: 12px; }
 .week-report .bars .bar > span { white-space: nowrap; font-size: var(--text-2xs); }
-.this-week { display: grid; gap: 8px; }
-.this-week .wday { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 10px; align-items: start; }
-.this-week .wday-head { display: flex; flex-direction: column; align-items: center; gap: 2px; border: 0; background: none; padding: 0; cursor: pointer; color: var(--ink-3); font-size: var(--text-2xs); }
-.this-week .wday-head .num { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: var(--text-base); color: var(--ink); font-variant-numeric: tabular-nums; }
-.this-week .wday-head:hover .num { background: var(--state-hover); }
+.week-figures { display: flex; flex-direction: column; margin: 0 0 12px; font-size: var(--text-sm); }
+.week-figures > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 4px 0; }
+.week-figures dt { color: var(--ink-2); }
+.week-figures dd { margin: 0; color: var(--ink); font-weight: 500; font-variant-numeric: tabular-nums; }
+/* One row per day: "Sun 6" in a narrow column, then the day's items. */
+.this-week { display: grid; gap: 2px; }
+.this-week .wday { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 8px; align-items: start; }
+.this-week .wday-head { display: flex; align-items: center; align-self: start; gap: 4px; height: 26px; border: 0; border-radius: var(--radius); background: none; padding: 0 4px; cursor: pointer; color: var(--ink-2); font: inherit; font-size: var(--text-xs); }
+.this-week .wday-head .num { min-width: 22px; height: 22px; padding: 0 3px; border-radius: 999px; display: grid; place-items: center; color: var(--ink); font-variant-numeric: tabular-nums; }
+.this-week .wday-head:hover { background: var(--state-hover); }
+.this-week .wday-head .dow { width: 28px; text-align: left; }
+.this-week .wday.free:not(.today) .wday-head, .this-week .wday.free:not(.today) .wday-head .num { color: var(--ink-3); }
 /* Today: an accent circle on the date number, the same in every calendar.
    :is() takes its strongest selector's weight, so it outranks the hover
    above and the number rules in application.css. */
@@ -335,7 +340,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .this-week .witem .time:empty { display: none; }
 .this-week .witem .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .this-week[data-size="full"] { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
-.this-week[data-size="full"] .wday { grid-template-columns: minmax(0, 1fr); gap: 4px; min-height: 120px; align-content: start; }
+.this-week[data-size="full"] .wday { grid-template-columns: minmax(0, 1fr); gap: 4px; min-height: 64px; align-content: start; }
 .this-week[data-size="full"] :is(.witem, .witem > button) { flex-direction: column; gap: 0; }
 .this-week[data-size="full"] .witem .title { white-space: normal; }
 .widget-body .counts { display: flex; flex-direction: column; }

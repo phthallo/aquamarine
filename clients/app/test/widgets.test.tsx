@@ -23,6 +23,33 @@ async function mountWidget(kind: string, options: Record<string, unknown>, confi
 
 afterEach(() => { document.body.innerHTML = ""; vi.useRealTimers(); });
 
+describe("week widgets", () => {
+  it("lists the next seven days with only the busy ones holding items, and no week report", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
+    const { container, done } = await mountWidget("week", { tasks: [{ id: "t1", title: "Dig", status: "planned", due_on: "2026-11-04", tags: [] }] });
+    const days = [...container.querySelectorAll(".wday")];
+    expect(days.map((d) => d.querySelector(".wday-head")!.textContent)).toEqual(["Tue3", "Wed4", "Thu5", "Fri6", "Sat7", "Sun8", "Mon9"]);
+    expect(days.map((d) => d.querySelector(".witems")?.textContent ?? null)).toEqual([null, "Dig", null, null, null, null, null]);
+    expect(container.textContent).not.toContain("Week of");
+    done();
+  });
+
+  it("shows the week report's figures as a list, with the bars in a full tile", async () => {
+    const report = {
+      week: { start: "2026-11-02", end: "2026-11-08", previous: "2026-10-26", next: "2026-11-09" }, empty: false,
+      focus_minutes: 160, flow_sessions: 3, tasks_done: 11, flow_efficiency: 18, routines_finished: 2, peak_day: null,
+      by_day: [], by_project: [], routine_runs: []
+    };
+    const { container, done } = await mountWidget("week-report", { report });
+    await wait();
+    expect([...container.querySelectorAll(".week-figures > div")].map((row) => [row.querySelector("dt")!.textContent, row.querySelector("dd")!.textContent])).toEqual([
+      ["Focused", "2 h 40 min"], ["Flow sessions (25 min+)", "3"], ["Tasks done", "11"], ["Work hours in flow", "18%"], ["Routines finished", "2"]
+    ]);
+    expect(container.querySelector(".bars")).not.toBeNull();
+    done();
+  });
+});
+
 describe("routine widget", () => {
   const steps = [{ id: "s1", name: "Stretch", estimated_seconds: 300 }, { id: "s2", name: "Coffee", estimated_seconds: 600 }];
   const mountRoutine = (routine: Record<string, unknown>) => {

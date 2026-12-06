@@ -2,13 +2,13 @@
 
 ## Summary
 
-The week report shows one week of work: focus time, flow sessions, tasks done, how much of the work hours were spent in flow, routines finished, and tables by day, by project and by routine run. It is the "This week" pane widget, which any pane can hold, and the server can also send it as a weekly email to each member who turned it on. Today does not show it ([Today](today-dashboard.md)). There is no separate report screen: the old route `report` opens Today.
+The week report shows one week of work: focus time, flow sessions, tasks done, how much of the work hours were spent in flow, routines finished, and tables by day, by project and by routine run. It is the "Week report" pane widget (kind `week-report`), which any pane can hold. The "This week" widget is a separate seven-day agenda (today and the six days after it) and does not hold the report. The server can also send it as a weekly email to each member who turned it on. Today does not show it ([Today](today-dashboard.md)). There is no separate report screen: the old route `report` opens Today.
 
 The widget reads the figures from the server, so it needs a connection. It shows the current week first and has buttons to step back and forward one week at a time.
 
 ## The simple case
 
-The user adds the "This week" widget to a pane, or opens a pane that already holds it. It reads "Week of 3 Nov" with ‹, "This week" and › buttons, then five figures: "2 h 40 min focused", "3 flow sessions (25 min+)", "11 tasks done", "18% of work hours in flow" and "2 routines finished". Bars show focus time for each day, with the busiest day highlighted. They click ‹ and the previous week loads.
+The user adds the "Week report" widget to a pane, or opens a pane that already holds it. It reads "Week of 3 Nov" with ‹, "This week" and › buttons, then a list of five figures, label on the left and value on the right: "Focused" "2 h 40 min", "Flow sessions (25 min+)", "Tasks done", "Work hours in flow" "18%" and "Routines finished". When the widget's tile is full size (the widest tile size), bars show focus time for each day, with the busiest day highlighted, followed by the project and routine tables. In compact and medium tiles only the figure list shows. They click ‹ and the previous week loads.
 
 ## The interaction, event by event
 
@@ -27,7 +27,7 @@ The widget reads the report when it is first shown, and again every time a sync 
 
 ### Ending at once
 
-The widget's "This week" button is disabled while it shows the current week as first opened.
+The Week report widget's "This week" button is disabled while it shows the current week as first opened.
 
 ### Becoming extended
 
@@ -42,17 +42,17 @@ Clicking ‹ or › asks for the previous or next week. The figures on screen st
 
 ### Finishing
 
-When the answer arrives, the widget shows:
+When the answer arrives, the widget shows a list of figures, each with its label on the left and its value on the right:
 
 | Figure | Meaning |
 |---|---|
-| focused | Minutes of finished focus sessions that started in the week, shown as minutes or hours. "0 min" when none. |
-| flow sessions (25 min+) | Finished focus sessions of at least 25 minutes. |
-| tasks done | Tasks completed in the week. |
-| of work hours in flow | Minutes of flow sessions divided by the work hours of the week's work days (from the "Workday" start, end and days preferences), as a rounded percentage. 0 when the week has no work days. |
-| routines finished | Routine runs finished in the week. |
+| Focused | Minutes of finished focus sessions that started in the week, shown as minutes or hours. "0 min" when none. |
+| Flow sessions (25 min+) | Finished focus sessions of at least 25 minutes. |
+| Tasks done | Tasks completed in the week. |
+| Work hours in flow | Minutes of flow sessions divided by the work hours of the week's work days (from the "Workday" start, end and days preferences), as a rounded percentage. 0 when the week has no work days. |
+| Routines finished | Routine runs finished in the week. |
 
-Below them:
+Below the list, only when the widget's tile is full size (the widest tile size). In compact and medium tiles these parts are not shown and only the figure list remains:
 
 - **By day.** One bar per day of the week, scaled to the day with the most focus time. The title of a bar reads "<focus> focused, <n> done". The peak day (most focus time, above zero) is highlighted. Each bar shows its minutes and the weekday.
 - **By project.** Shown when tasks were done: project name, minutes (the tasks' lengths), and "<n> task" or "<n> tasks". Tasks without a project are listed as "No project". Sorted by minutes, largest first.
@@ -73,9 +73,9 @@ The email covers the week that ends on the sending Sunday. With "Week starts" on
 | Week starts Monday or Sunday | Decides the first day and the bars. | Changing the preference changes the next read. |
 | Work days and hours | Decide the flow share. | Same. |
 | Current week or past week | The widget's "This week" button is disabled until the user steps. | Stepping changes it. |
-| Where it shows | Today has no week report. | The "This week" pane widget works in any pane. |
+| Where it shows | Today has no week report. The "This week" widget is only the seven-day agenda and has no report. | The "Week report" pane widget works in any pane. |
 | Offline | The widget cannot read; it keeps the last figures on screen or shows "Loading" or the error. | The next read after reconnecting fills it. |
-| Narrow window or compact widget | Same figures in the widget's width. | Follows the tile. |
+| Narrow window or compact widget | The figure list fits the widget's width. The By day bars and the By project and Routines tables show only in a full-size tile, so compact and medium tiles show the figure list alone. | Follows the tile size. |
 | Encrypted workspace | Figures only; task titles are not shown. | No effect. |
 | Weekly email off for this member (on by default) | No email for them. | No effect. |
 
@@ -134,6 +134,6 @@ The email covers the week that ends on the sending Sunday. With "Week starts" on
 
 - The weekly email is on by default; the daily email is off by default (`crates/aquamarine-server/src/preferences.rs`, defaults). Both are member preferences.
 - **Looks like a bug:** after stepping back to the current week with the widget's "Next week" button, "This week" stays enabled, because it is disabled only while no week is chosen. Pressing it reloads the same week.
-- Kept tests: contract cases `workspace/report-show`, `workspace/report-counts-week` and `settings/preferences-per-member` (a member turns the weekly email off without changing the owner's). The unit test `the_weekly_report_covers_the_week_ending_on_its_sunday` in `crates/aquamarine-server/src/reports.rs`. No client test covers the week widget.
+- Kept tests: contract cases `workspace/report-show`, `workspace/report-counts-week` and `settings/preferences-per-member` (a member turns the weekly email off without changing the owner's). The unit test `the_weekly_report_covers_the_week_ending_on_its_sunday` in `crates/aquamarine-server/src/reports.rs`. The client test "week widgets" in `clients/app/test/widgets.test.tsx` covers the figure list, the bars in a full-size tile, and that the "This week" widget has no report. No client test covers hiding the bars and tables in smaller tiles.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

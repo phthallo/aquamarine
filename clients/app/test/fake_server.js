@@ -235,6 +235,7 @@ export function fakeServer(options = {}) {
       return json(passkey, 201);
     }
     if (path === "/settings/passkeys") return json(state.passkeys);
+    if (path === "/report" && options.report) return json(options.report);
     if (path === "/today") return json({ date: today, scheduled: [], due: [], overdue: [], events: [], routines: [], inbox_count: state.tasks.filter((t) => t.status === "inbox").length, next_task: null });
     if (path === "/calendar") {
       const from = u.searchParams.get("from");
