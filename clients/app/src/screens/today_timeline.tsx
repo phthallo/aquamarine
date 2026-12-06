@@ -79,7 +79,7 @@ type PendingRow = { kind: "ai"; at: number; title: string; action: AiAction };
 // Today's timeline beside the day's note, with arrows to other days. A
 // past day shows what happened; a later day shows what is planned and the
 // free time left. `at` fixes the clock, for the app preview.
-export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: string, isToday: boolean) => Action[]; view?: JSX.Element; at?: number }) {
+export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: string, isToday: boolean) => Action[]; at?: number }) {
   const store = useStore(props.store);
   const [offset, setOffset] = createSignal(0);
   const today = () => store().today?.date;
@@ -98,7 +98,6 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
         <Show when={!isToday()}><Button variant="link" size="sm" class="back-today h-auto p-0" onClick={() => setOffset(0)}>Back to today</Button></Show>
         <Show when={isToday() && store().today}>{(d) => <QuestionChip store={props.store} overdue={d().overdue || []} dismissed={dismissed()} dismiss={(id) => setDismissed(new Set([...dismissed(), id]))} />}</Show>
         <div class="actions tl-head-menu">
-          {props.view}
           <OverflowMenu actions={props.actions(date(), isToday())} />
         </div>
       </header>
@@ -330,7 +329,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
                       <button type="button" class="tl-pick" onClick={() => props.nav.task(t.id)} {...draggable(() => ({ type: "task", task_id: t.id }), () => t.title)}>
                         <span>{t.title}</span><small>{fmtMinutes(minutesOf(t, store()))}</small>
                       </button>
-                      <Button variant="outline" size="sm" onClick={() => setPicked(t.id)}>Do now</Button>
+                      <Button variant="ghost" size="sm" class="tl-do-now" onClick={() => setPicked(t.id)}>Do now</Button>
                     </div>
                   )}</For>
                 </div></li>
