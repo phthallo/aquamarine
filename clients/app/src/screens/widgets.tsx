@@ -3,12 +3,13 @@ import { Portal, render as mount } from "solid-js/web";
 import { useNow, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import type { CalendarEvent, Page, Task } from "../types";
+import type { CalendarEvent, Page, Routine, RoutineStep, Task } from "../types";
 import { addDays } from "../calendar";
 import type { Widget } from "../layout";
 import { attempt, finishTask } from "../notify";
 import { draggable } from "../dnd";
-import { fmtDoneAround, fmtFullDate, fmtMonth, fmtRelative, fmtSecondsShort, fmtWeekday, isoDate } from "../format";
+import { fmtFullDate, fmtMonth, fmtRelative, fmtSecondsShort, fmtTime, fmtWeekday, isoDate } from "../format";
+import { wallClock } from "../zone";
 import { render, outline } from "../markdown";
 import { TaskRow, byDue } from "./tasks";
 import { filterTasks } from "../views/task_filters";
@@ -472,29 +473,61 @@ function TaskWidget(props: WidgetProps) {
   );
 }
 
+const stepSeconds = (s: RoutineStep) => s.predicted_seconds ?? s.estimated_seconds ?? 0;
+
+// Whether a routine started at `now`, before its "HH:MM" finish_by, and
+// taking `seconds` ends after it. Once the time has passed for the day there
+// is nothing left to warn about.
+function finishesLate(finishBy: string | null | undefined, now: number, seconds: number, tz?: string) {
+  const by = /^(\d{1,2}):(\d{2})$/.exec(finishBy || "");
+  if (!by) return false;
+  const limit = Number(by[1]) * 60 + Number(by[2]);
+  const start = wallClock(new Date(now), tz);
+  if (start.hour * 60 + start.minute >= limit) return false;
+  const end = wallClock(new Date(now + seconds * 1000), tz);
+  if (end.year !== start.year || end.month !== start.month || end.day !== start.day) return true;
+  return end.hour * 60 + end.minute > limit;
+}
+
+// The steps as a timeline of the clock times they would start at if the
+// routine started now. The list opens the routine; Start starts it.
 function RoutineWidget(props: WidgetProps) {
   const store = useStore(props.store);
   const routine = () => store().routines.get(props.config.routine_id!) || null;
   const now = useNow();
+  const starts = (steps: RoutineStep[]) => {
+    let at = now();
+    return steps.map((s) => { const start = at; at += stepSeconds(s) * 1000; return new Date(start).toISOString(); });
+  };
+  const total = (r: Routine) => r.predicted_seconds || (r.steps || []).reduce((sum, s) => sum + stepSeconds(s), 0);
+  const open = (e: MouseEvent, r: Routine) => { e.preventDefault(); props.nav.routine(r.id); };
   return (
-    <div class="widget-body">
+    <div class="widget-body routine-widget" data-size={props.size()}>
       <Show when={routine()} fallback={<Empty text="This routine was deleted." />}>{(r) => (
-        <>
-          <ul class="routine-steps">
-            <For each={r().steps || []}>{(s) => (
-              <li>
-                <span>{s.icon ? `${s.icon} ` : ""}{s.name}</span>
-                <Show when={s.estimated_seconds > 0}><span class="dur">{Math.ceil(s.estimated_seconds / 60)} min</span></Show>
-              </li>
-            )}</For>
-          </ul>
+        <Show when={(r().steps || []).length} fallback={
+          <p class="routine-empty">No steps yet. <a href={`#/routines/${r().id}`} onClick={(e) => open(e, r())}>Add a step</a></p>
+        }>
+          <a class="routine-open" href={`#/routines/${r().id}`} aria-label={`Open ${r().name}`} onClick={(e) => open(e, r())}>
+            <ol class="tl routine-tl">
+              <For each={r().steps || []}>{(s, i) => (
+                <li class="tl-row">
+                  <time>{store().clock(starts(r().steps || [])[i()])}</time>
+                  <i aria-hidden="true" />
+                  <span class="tl-title">{s.icon ? `${s.icon} ` : ""}{s.name}</span>
+                  <Show when={stepSeconds(s) > 0}><small>{fmtSecondsShort(stepSeconds(s))}</small></Show>
+                </li>
+              )}</For>
+            </ol>
+          </a>
           <div class="routine-foot">
-            <Show when={r().predicted_seconds}>{(seconds) => (
-              <span class="muted">{fmtSecondsShort(seconds())} · {fmtDoneAround(seconds(), now(), store().timeFormat, store().timezone)}</span>
-            )}</Show>
+            <Show when={finishesLate(r().finish_by, now(), total(r()), store().timezone)} fallback={
+              <span class="muted">Done around {store().clock(new Date(now() + total(r()) * 1000).toISOString())}</span>
+            }>
+              <span class="late">Finishes after {fmtTime(`1970-01-01T${r().finish_by}:00`, store().timeFormat)}</span>
+            </Show>
             <Button size="sm" onClick={() => props.nav.routine(r().id, true)}>Start</Button>
           </div>
-        </>
+        </Show>
       )}</Show>
     </div>
   );
