@@ -420,8 +420,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 [data-panels="rounded"] .bottom-nav { background: none; }
 .bottom-nav > :is(a, button) { position: relative; flex: 1 1 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 0; height: 56px; padding: 0; border: 0; background: none; color: var(--ink-3); font: inherit; font-size: var(--text-xs); font-weight: 500; text-decoration: none; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .bottom-nav > :is(a, button) > span:not(.badge) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* A touch leaves :hover on what it tapped. */
-@media (hover: hover) { .bottom-nav > :is(a, button):hover { color: var(--ink); } }
+.bottom-nav > :is(a, button):hover { color: var(--ink); }
 .bottom-nav > [aria-current="page"] { color: var(--accent-text); }
 .bottom-nav > :is(a, button):focus-visible { outline: 2px solid var(--focus); outline-offset: -4px; border-radius: var(--radius); }
 .bottom-nav .badge { position: absolute; top: 6px; left: calc(50% + 6px); }
@@ -1643,6 +1642,7 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .ai-item[data-status="rejected"] .name, .ai-item[data-status="undone"] .name { color: var(--ink-3); text-decoration: line-through; }
 .ai-item[data-status="applied"] .ai-decide { visibility: hidden; }
 .ai-item[data-status="applied"]:is(:hover, :focus-within) .ai-decide { visibility: visible; }
+@media (hover: none) { .ai-item[data-status="applied"] .ai-decide { visibility: visible; } }
 .ai-item .ai-args { flex-basis: 100%; }
 .ai-more { flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink-3); font: inherit; cursor: pointer; }
 .ai-more:hover, .ai-more[aria-expanded="true"] { color: var(--ink); background: var(--state-hover); }

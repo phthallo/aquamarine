@@ -53,9 +53,39 @@ function removeStaleAssets(): Plugin {
   };
 }
 
+// A touch leaves :hover on whatever it tapped, so the stylesheets' :hover
+// rules only apply where a pointer can hover, as Tailwind's hover: variant
+// already does. A selector list is split so its other selectors still apply.
+// postcss is Vite's own copy, not a dependency, hence the untyped nodes.
+function hoverOnlyWithPointer() {
+  return {
+    postcssPlugin: "hover-only-with-pointer",
+    Once(root: any, { postcss }: any) {
+      root.walkRules((rule: any) => {
+        if (!rule.selector.includes(":hover")) return;
+        for (let p = rule.parent; p; p = p.parent) {
+          if (p.type === "atrule" && (p.name === "keyframes" || /\bhover\b/.test(p.params || ""))) return;
+        }
+        const hover = rule.selectors.filter((s: string) => s.includes(":hover"));
+        const media = postcss.atRule({ name: "media", params: "(hover: hover)" });
+        if (hover.length === rule.selectors.length) {
+          rule.replaceWith(media);
+          media.append(rule);
+        } else {
+          media.append(rule.clone({ selectors: hover }));
+          rule.selectors = rule.selectors.filter((s: string) => !s.includes(":hover"));
+          rule.after(media);
+        }
+      });
+    }
+  };
+}
+hoverOnlyWithPointer.postcss = true;
+
 // Tauri serves the built files from dist and runs the dev server on 1420.
 export default defineConfig({
   plugins: [solid(), tailwindcss(), removeStaleAssets(), versionFile()],
+  css: { postcss: { plugins: [hoverOnlyWithPointer()] } },
   clearScreen: false,
   // Extensions compare their minAppVersion against __APP_VERSION__.
   define: {
