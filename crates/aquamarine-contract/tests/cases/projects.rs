@@ -200,10 +200,25 @@ fn show_and_destroy(env: &Env) -> Outcome {
     other
         .get(&format!("/projects/{id}"))?
         .refused(404, "not found")?;
+    let cursor = ws.get("/me")?.at("/cursor").clone();
     ws.delete(&format!("/projects/{id}"))?.status(204)?;
     ws.get(&format!("/projects/{id}"))?
         .refused(404, "not found")?;
-    // Its tasks stay, without a project.
+    // Its tasks stay, without a project, and other devices learn of that.
     ws.get(&format!("/tasks/{task}"))?
-        .same("/project_id", Value::Null)
+        .same("/project_id", Value::Null)?;
+    let feed = ws.get(&format!("/changes?since={cursor}"))?;
+    let logged: Vec<(Value, Value)> = feed
+        .at("/changes")
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|c| c["record_id"] == json!(task))
+        .map(|c| (c["action"].clone(), c["record"]["project_id"].clone()))
+        .collect();
+    if logged != vec![(json!("updated"), Value::Null)] {
+        return Err(format!("task changes after the delete: {logged:?}"));
+    }
+    Ok(())
 }

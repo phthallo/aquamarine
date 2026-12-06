@@ -441,10 +441,16 @@ pub(crate) async fn delete(
     changes: &mut Changes,
     id: Uuid,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE tasks SET project_id = NULL WHERE project_id = $1")
-        .bind(id)
-        .execute(&mut *conn)
-        .await?;
+    let tasks: Vec<Uuid> = sqlx::query_scalar(
+        "UPDATE tasks SET project_id = NULL, updated_at = $2 WHERE project_id = $1 RETURNING id",
+    )
+    .bind(id)
+    .bind(time::now())
+    .fetch_all(&mut *conn)
+    .await?;
+    for task in tasks {
+        changes.updated("Task", task);
+    }
     sqlx::query("DELETE FROM projects WHERE id = $1")
         .bind(id)
         .execute(&mut *conn)
