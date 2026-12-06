@@ -310,9 +310,20 @@ async fn run(pool: &PgPool, me: Uuid, job: Claimed) {
         let pool = pool.clone();
         let kind = job.kind.clone();
         let args = job.args.clone();
-        tokio::spawn(async move { jobs::perform(&pool, &kind, args).await })
-            .await
-            .unwrap_or_else(|_| Err(Failure::Fail("the job panicked".into())))
+        let limit = jobs::timeout(&kind);
+        let task = tokio::spawn(async move { jobs::perform(&pool, &kind, args).await });
+        let abort = task.abort_handle();
+        match tokio::time::timeout(limit, task).await {
+            Ok(joined) => joined.unwrap_or_else(|_| Err(Failure::Fail("the job panicked".into()))),
+            Err(_) => {
+                // Dropping the handle would leave the job running.
+                abort.abort();
+                Err(Failure::Retry(format!(
+                    "the job ran longer than {} seconds",
+                    limit.as_secs()
+                )))
+            }
+        }
     };
     let now = time::now();
     let saved = match &outcome {

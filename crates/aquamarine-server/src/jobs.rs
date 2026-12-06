@@ -1,5 +1,7 @@
 //! The jobs the queue runs, by the Rails class name each replaces, and the
 //! recurring ones from config/recurring.yml.
+use std::time::Duration;
+
 use serde_json::Value;
 use sqlx::PgPool;
 
@@ -22,6 +24,22 @@ pub(crate) const MAGIC_LINK_MAIL: &str = "MagicLinkMailer#sign_in";
 pub(crate) const INVITATION_MAIL: &str = "InvitationMailer#invite";
 pub(crate) const DAILY_REPORT_MAIL: &str = "ReportMailer#daily";
 pub(crate) const WEEKLY_REPORT_MAIL: &str = "ReportMailer#weekly";
+
+/// How long a job of `kind` may run before the queue stops it.
+pub(crate) fn timeout(kind: &str) -> Duration {
+    let minutes = match kind {
+        MAGIC_LINK_MAIL | INVITATION_MAIL | DAILY_REPORT_MAIL | WEEKLY_REPORT_MAIL => 2,
+        CHECK_PUBLISHING_DOMAIN => 2,
+        // Four HTTP phases of up to a minute each.
+        DELIVER_WEBHOOK => 5,
+        PUSH | SYNC | PROCESS_INBOUND => 5,
+        // The run page calls a run stale after `STALE_AFTER_MINUTES` (15).
+        AI_RUN => 15,
+        SYNC_ALL | DAILY_REPORT | WEEKLY_REPORT | SESSION_CLEANUP => 15,
+        _ => 5,
+    };
+    Duration::from_secs(minutes * 60)
+}
 
 /// Runs one job.
 pub(crate) async fn perform(pool: &PgPool, kind: &str, args: Value) -> Result<(), Failure> {
