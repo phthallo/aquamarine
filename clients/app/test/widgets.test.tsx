@@ -50,6 +50,20 @@ describe("week widgets", () => {
   });
 });
 
+describe("calendar widget", () => {
+  it("marks the days of the month with an open task or an event", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
+    const { container, done } = await mountWidget("calendar", {
+      today: "2026-11-03",
+      tasks: [{ id: "t1", title: "Dig", status: "planned", due_on: "2026-11-04", tags: [] }],
+      events: [{ id: "e1", title: "Dentist", starts_at: "2026-11-12T09:00:00Z", ends_at: "2026-11-12T10:00:00Z", source: "aquamarine" }]
+    });
+    await wait();
+    expect([...container.querySelectorAll(".cal-grid button.busy")].map((b) => b.textContent)).toEqual(["4", "12"]);
+    done();
+  });
+});
+
 describe("routine widget", () => {
   const steps = [{ id: "s1", name: "Stretch", estimated_seconds: 300 }, { id: "s2", name: "Coffee", estimated_seconds: 600 }];
   const mountRoutine = (routine: Record<string, unknown>) => {

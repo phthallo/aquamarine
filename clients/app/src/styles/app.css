@@ -249,8 +249,9 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .widget-body.screen { padding: 0; font-size: inherit; container-type: size; scrollbar-gutter: stable; }
 .widget-body.screen > .page { padding: 16px 16px 48px; }
 .widget-body.screen > .page > header h1 { font-size: var(--text-xl); }
-.widget-body h3 { font-size: var(--text-2xs); font-weight: 600; color: var(--ink-3); margin: 8px 0 4px; text-transform: none; }
-.widget-body h3:first-child { margin-top: 0; }
+/* Section labels in widgets; a note's own headings and a screen's keep their sizes. */
+.widget-body:not(.screen) h3:not(.prose *) { font-size: var(--text-2xs); font-weight: 600; color: var(--ink-3); margin: 8px 0 4px; text-transform: none; }
+.widget-body:not(.screen) h3:not(.prose *):first-child { margin-top: 0; }
 .widget-body:not(.screen) a { display: block; padding: 2px 0; color: var(--ink-2); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .widget-body:not(.screen) a:hover { color: var(--ink); }
 .widget-body:not(.screen) .prose a { display: inline; padding: 0; white-space: normal; }

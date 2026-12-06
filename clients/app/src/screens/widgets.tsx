@@ -227,15 +227,45 @@ function shiftMonth(month: string, by: number) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 
+// The calendar's events by day over `range`, fetched again when the range
+// changes or a sync lands. Tasks come from the store instead, so edits show
+// at once.
+function useEvents(store: Store, range: () => [string, string]) {
+  const s = useStore(store);
+  const [events, setEvents] = createSignal(new Map<string, CalendarEvent[]>());
+  const syncedAt = createMemo(() => s().syncedAt?.getTime());
+  let generation = 0;
+  async function load() {
+    const mine = ++generation;
+    const [from, to] = range();
+    try {
+      const calendar = await store.calendar(from, to);
+      if (mine === generation) setEvents(new Map(calendar.days.map((d) => [d.date, d.events])));
+    } catch {
+      // Events stay as last fetched; the status bar reports the sync error.
+    }
+  }
+  createEffect(on([() => range().join(), syncedAt], load));
+  onCleanup(() => { generation++; });
+  return { events, reload: load };
+}
+
+function monthRange(month: string): [string, string] {
+  const [y, m] = month.split("-").map(Number);
+  return [`${month}-01`, `${month}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}`];
+}
+
 function CalendarWidget(props: WidgetProps) {
   const store = useStore(props.store);
   const today = () => store().today?.date || isoDate(new Date());
   const [month, setMonth] = createSignal(today().slice(0, 7));
   const weekStart = () => (store().pref("week_start") === "sunday" ? 0 : 1);
   const first = () => { const [y, m] = month().split("-").map(Number); return new Date(y, m - 1, 1); };
+  const { events } = useEvents(props.store, () => monthRange(month()));
   const busy = createMemo(() => {
     const days = new Set<string>();
     for (const t of store().tasks.values()) if (t.status !== "done") { const d = taskDay(t, store().pref("timezone")); if (d) days.add(d); }
+    for (const [d, list] of events()) if (list.length) days.add(d);
     return days;
   });
   const cells = () => {
@@ -274,26 +304,12 @@ function WeekWidget(props: WidgetProps) {
   const store = useStore(props.store);
   const today = () => store().today?.date || isoDate(new Date());
   const dates = () => Array.from({ length: 7 }, (_, i) => addDays(today(), i));
-  const [events, setEvents] = createSignal(new Map<string, CalendarEvent[]>());
-  const syncedAt = createMemo(() => store().syncedAt?.getTime());
-  let generation = 0;
-  async function load() {
-    const mine = ++generation;
-    const days = dates();
-    try {
-      const calendar = await props.store.calendar(days[0], days[6]);
-      if (mine === generation) setEvents(new Map(calendar.days.map((d) => [d.date, d.events])));
-    } catch {
-      // Events stay as last fetched; the status bar reports the sync error.
-    }
-  }
-  createEffect(on([today, syncedAt], load));
+  const { events, reload } = useEvents(props.store, () => [today(), addDays(today(), 6)]);
   // As the calendar does: an extension's event opens its record.
   function openEvent(e: CalendarEvent) {
     if (e.extension_id && e.record_id) openRecord(props.store, props.nav, e.extension_id, e.record_id);
-    else eventEditor(props.store, { event: e }).then((changed) => { if (changed) load(); });
+    else eventEditor(props.store, { event: e }).then((changed) => { if (changed) reload(); });
   }
-  onCleanup(() => { generation++; });
   const tasks = createMemo(() => {
     const byDay = new Map<string, Task[]>();
     for (const t of store().tasks.values() as Iterable<Task>) {
