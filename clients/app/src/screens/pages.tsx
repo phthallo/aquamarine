@@ -822,7 +822,7 @@ function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: 
           }}</For>
         </dl>
       </Show>
-      <Show when={props.body.trim()} fallback={<button type="button" class="empty-body" onClick={props.onEdit}>Empty note. Click to write.</button>}>
+      <Show when={props.body.trim()} fallback={<button type="button" class="empty-body" onClick={props.onEdit}>Empty note</button>}>
         <div class="prose" innerHTML={html()} onClick={click} ref={prose} />
       </Show>
       <Show when={heads().length > 1}>

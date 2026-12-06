@@ -318,7 +318,7 @@ describe("AI", () => {
     });
     expect(el.querySelector('[aria-label="Decision API key"]')).toBeNull();
     expect(el.textContent).toContain("Cloudflare Clef");
-    expect(el.textContent).toContain("clef · https://api.cloudflare.com/client/v4/accounts/acct · key saved");
+    expect(el.textContent).toContain("clef · https://api.cloudflare.com/client/v4/accounts/acct");
     expect(el.innerHTML).not.toContain("cf-secret");
 
     await pick(el, "Decision model actions", "Remove");

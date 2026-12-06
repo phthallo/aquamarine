@@ -123,7 +123,7 @@ describe("app", () => {
     const { container } = render(() => <App store={store} />);
     await store.refresh();
     await wait();
-    expect(heading(container)).toBe("Look");
+    expect(heading(container)).toBe("Appearance");
     fireEvent.click(button(container, "Next"));
     await wait();
     expect(heading(container)).toBe("Projects");
@@ -182,7 +182,7 @@ describe("app", () => {
     const workday = server.state.requests.find((r) => r.path === "/onboarding" && r.body.step === "workday")?.body;
     expect(workday.step).toBe("workday");
     expect(workday.preferences.time_format).toBe("12h");
-    expect(heading(container)).toBe("Look");
+    expect(heading(container)).toBe("Appearance");
 
     expect(container.querySelector(".swatch")).toBeNull();
     fireEvent.click(button(container, "Dark"));
@@ -282,7 +282,7 @@ describe("app", () => {
     await store.refresh();
     await wait();
     fireEvent.click(button(container, "Next"));
-    expect(heading(container)).toBe("Look");
+    expect(heading(container)).toBe("Appearance");
     await wait();
     expect(heading(container)).toBe("Welcome, Ada");
     expect(container.querySelector(".onboarding [role=alert]")?.textContent).toBe("Work end must be after work start");

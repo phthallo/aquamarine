@@ -299,7 +299,7 @@ function Providers(props: { store: Store; providers: AiProvider[]; enabled: bool
     if (editing()?.id === p.id) reset();
     props.reload();
   }
-  const hint = (p: AiProvider) => [p.model, p.endpoint, p.key_set ? `key ending ${p.key_hint?.replace("…", "")}` : "no key"].join(" · ");
+  const hint = (p: AiProvider) => [p.model, p.key_set ? p.endpoint : "no key"].join(" · ");
 
   return (
     <div class="group">
@@ -318,7 +318,7 @@ function Providers(props: { store: Store; providers: AiProvider[]; enabled: bool
         <form class="row block ai-form" onSubmit={save}>
           <div>
             <div class="form-title">{editing() ? `Edit ${editing()!.name}` : "Add a model"}</div>
-            <div class="hint">Anthropic, or any OpenAI-compatible server such as OpenRouter, Ollama or LM Studio. The key is stored encrypted.</div>
+            <div class="hint">Anthropic or any OpenAI-compatible server.</div>
           </div>
           <div class="ai-fields">
             <Field label="API">
@@ -417,7 +417,7 @@ function DecisionModel(props: { store: Store; settings: AiSettings; enabled: boo
   }
   const summary = () => {
     const f = DECISION_FORMATS[s().decision_format];
-    return [s().decision_model ?? f.model, s().decision_base_url ?? f.url, s().decision_key_set ? "key saved" : "no key"].join(" · ");
+    return [s().decision_model ?? f.model, s().decision_key_set ? s().decision_base_url ?? f.url : "no key"].join(" · ");
   };
 
   return (
@@ -591,7 +591,7 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
     props.onChange(props.servers.filter((x) => x.id !== s.id));
     if (editing()?.id === s.id) reset();
   }
-  const hint = (s: AiServer) => [s.url, s.tools.length ? `${s.tools.length} ${s.tools.length === 1 ? "tool" : "tools"}` : null, s.last_error].filter(Boolean).join(" · ");
+  const hint = (s: AiServer) => [s.url, s.last_error || (s.tools.length ? `${s.tools.length} ${s.tools.length === 1 ? "tool" : "tools"}` : null)].filter(Boolean).join(" · ");
   const status = (s: AiServer) => (s.enabled ? SERVER_STATUS[s.status] : SERVER_STATUS.disabled);
 
   return (

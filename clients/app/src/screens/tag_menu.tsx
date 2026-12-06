@@ -71,7 +71,7 @@ export function TagMenu(props: { store: Store; name: string; x: number; y: numbe
         onOpenAutoFocus={(e: Event) => { e.preventDefault(); el.querySelector<HTMLElement>(".open")?.focus({ preventScroll: true }); }}
       >
         <button type="button" class="open" onClick={props.onOpen}>Open #{props.name}</button>
-        <Show when={tag()} fallback={<div class="hint">{tag.loading ? "Loading" : store().offline ? "Colouring a tag needs the server." : "Save something with this tag to colour it."}</div>}>
+        <Show when={tag()} fallback={<div class="hint">{tag.loading ? "Loading" : store().offline ? "Colouring a tag needs a connection." : "Save something with this tag to colour it."}</div>}>
           <ColorSwatches colors={TAG_COLORS} value={store().tagColors[props.name] || "gray"} label={`Colour of #${props.name}`} onChange={recolor} />
         </Show>
       </PopoverContent>

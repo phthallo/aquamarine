@@ -54,7 +54,7 @@ export function WorkspaceFolder(props: { store: Store }) {
       <h1>Workspace folder</h1>
       <div class="brand">{name()}</div>
       <div class="stack">
-        <span class="muted">Notes already in a folder are kept.</span>
+        <span class="muted">Your notes are saved here as Markdown files. Notes already in the folder are kept.</span>
         <div class="row">
           <Button size="lg" onClick={() => choose(true)} disabled={busy() || !name()}>New folder</Button>
           <Button size="lg" variant="outline" onClick={() => choose(false)} disabled={busy()}>Use existing folder</Button>
@@ -202,7 +202,7 @@ export function Onboarding(props: { store: Store }) {
 
   const title = () => ({
     about: firstName() ? `Welcome, ${firstName()}` : "Welcome",
-    look: "Look",
+    look: "Appearance",
     first: "Projects"
   })[step()];
 

@@ -42,6 +42,8 @@ const CALL_TIMEOUT = 5000;
 const COMMAND_TIMEOUT = 120_000;
 // A view usually reads its records from the server before it answers.
 const VIEW_TIMEOUT = 20_000;
+const NOT_RUNNING = "The extension is turned off or was removed";
+const NO_VIEW_LEFT = "The extension was updated and no longer has this tab";
 const VIEW_ICONS = ["chef-hat", "users", "book", "heart", "star", "box"];
 // A path inside a view: empty, or segments of letters, digits, dashes and underscores.
 const VIEW_PATH = /^([\w-]+(\/[\w-]+)*)?$/;
@@ -859,7 +861,8 @@ export class ExtensionHost extends EventTarget {
 
   async runCommand(extensionId: string, command: string) {
     const ext = this.running.get(extensionId);
-    if (!ext?.commands.has(command)) throw new Error("That command is gone");
+    if (!ext) throw new Error(NOT_RUNNING);
+    if (!ext.commands.has(command)) throw new Error("The extension was updated and no longer has that command");
     ext.commandsRunning++;
     try {
       await this.ask(ext, { t: "command", command }, COMMAND_TIMEOUT);
@@ -893,7 +896,8 @@ export class ExtensionHost extends EventTarget {
   // The view's HTML for `path`, the part of the route after the view.
   async renderView(extensionId: string, viewId: string, path: string, size: TileSize = "full"): Promise<string> {
     const ext = this.running.get(extensionId);
-    if (!ext?.views.has(viewId)) throw new Error("That tab's extension is not running");
+    if (!ext) throw new Error(NOT_RUNNING);
+    if (!ext.views.has(viewId)) throw new Error(NO_VIEW_LEFT);
     if (!VIEW_PATH.test(path)) throw new Error("That address is not one this tab knows");
     const html = await this.ask(ext, { t: "view", view: viewId, ctx: { path, size } }, VIEW_TIMEOUT);
     return typeof html === "string" ? html.slice(0, RENDER_LIMIT) : "";
@@ -903,7 +907,8 @@ export class ExtensionHost extends EventTarget {
   // path to show next and any status line to show.
   async viewAction(extensionId: string, viewId: string, name: string, data: Record<string, unknown>, path: string): Promise<ViewOutcome> {
     const ext = this.running.get(extensionId);
-    if (!ext?.views.has(viewId)) throw new Error("That tab's extension is not running");
+    if (!ext) throw new Error(NOT_RUNNING);
+    if (!ext.views.has(viewId)) throw new Error(NO_VIEW_LEFT);
     ext.commandsRunning++;
     try {
       const result = await this.ask(ext, { t: "action", view: viewId, name, data, ctx: { path } }, COMMAND_TIMEOUT) as ViewResult | null;

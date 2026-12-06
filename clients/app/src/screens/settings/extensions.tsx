@@ -33,7 +33,7 @@ export function scopeLabel(scope: string) {
 // The prompt before enabling, listing the scopes the token gets.
 export async function confirmEnable(host: ExtensionHost, manifest: Manifest) {
   const scopes = manifest.scopes;
-  const body = scopes.length ? `It asks to: ${scopes.map(scopeLabel).join(", ").toLowerCase()}. It gets a token with only these scopes.` : "It asks for no access to your data.";
+  const body = scopes.length ? `It asks to: ${scopes.map(scopeLabel).join(", ").toLowerCase()}. It can do only these things.` : "It asks for no access to your data.";
   if (await confirm(`Enable ${manifest.name}?`, { body, action: "Enable" })) await attempt(() => host.enable(manifest.id));
 }
 

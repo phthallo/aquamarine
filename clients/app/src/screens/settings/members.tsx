@@ -32,7 +32,7 @@ export function Members(props: { store: Store }) {
   }
 
   const remove = (m: Member) => removeItem(m, (update) => setList({ ...list(), members: update(list().members) }),
-    { title: `Remove ${m.name} from ${props.store.workspaceName}?`, action: "Remove" }, () => api().removeMember(m.id));
+    { title: `Remove ${m.name} from ${props.store.workspaceName}?`, body: "They lose access to its notes, tasks and calendar. What they added stays.", action: "Remove" }, () => api().removeMember(m.id));
 
   const withdraw = (i: Invitation) => removeItem(i, (update) => setList({ ...list(), invitations: update(list().invitations) }),
     { title: `Withdraw the invite to ${i.email_address}?`, body: "The link in their email stops working.", action: "Withdraw" }, () => api().deleteInvitation(i.id));
