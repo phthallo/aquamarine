@@ -10,7 +10,7 @@ The day's data comes from the server in one answer (`/today`), read again when t
 
 ## The simple case
 
-The user opens Today. The heading reads "Today" with the date beside it. Under it, "3 of 8 done" and a progress bar. The first row is the task to do now: "Now · 30 min · done by 10:30 · due today", the task's title, and the buttons "Start focus", "Done" and "Later today". They click "Done"; the task moves into the line "Earlier · 1 done" and the next task takes the Now row. Below Now, "45 min free" lists up to three tasks that fit. On the right, "Today's note" shows what they wrote earlier.
+The user opens Today. The heading reads "Today" with the date beside it. Under it, "3 of 8 done" and a progress bar. The first row is the task to do now: the task's title, "Until 10:30" with "Due today" and a flag beside it, and the buttons "Start focus", "Done" and "Later today". They click "Done"; the task moves into the line "Earlier · 1 done" and the next task takes the Now row. Below Now, "45 min free" lists up to three tasks that fit. On the right, "Today's note" shows what they wrote earlier.
 
 ## The interaction, event by event
 
@@ -52,7 +52,7 @@ Other days: the arrows move one day at a time with no limit. Questions open on c
 | Row | What it shows |
 |---|---|
 | "Earlier · 2 done, 1 event, 3 tasks" | One folded line for done tasks and for events and planned tasks that have ended. Clicking it opens the rows. A done task folds wherever its time falls; a task or event still running stays in view. |
-| Now | "Now · <length> · done by <time>" and, when the task has a due date, "· due today" or the day. The title opens the task and can be dragged. Buttons: "Start focus" (starts a focus session on the task and opens Focus), "Done" (completes it, with the usual note and Undo), "Later today" (moves it out of the Now row for the rest of the day; it can still be suggested). The tray then shows `Moved “<title>” to later today` with "Undo" for the last task put off, while that task is still open; "Undo" puts it back. |
+| Now | The title, then "Until <time>" and, when the task has a due date, a flag with "Due today" or the day. The title opens the task and can be dragged. Buttons: "Start focus" (starts a focus session on the task and opens Focus), "Done" (completes it, with the usual note and Undo), "Later today" (moves it out of the Now row for the rest of the day; it can still be suggested). The tray then shows `Moved “<title>” to later today` with "Undo" for the last task put off, while that task is still open; "Undo" puts it back. |
 | Planned task | Time, title and length. The title opens the task and can be dragged. |
 | Event | Time, title and "event". Opens the event editor; an extension's event opens its record. All-day events are not listed. |
 | Free time | "<length> free", or "Free for the rest of the day · <length>" for the last gap. Free time is the work window ("Workday" start and end on the "Workday" days) from now, between fixed things, and a gap under 15 minutes is left out. Up to three tasks that fit are listed, most urgent first (due soonest, then higher priority, then oldest), each once. A suggestion is not scheduled; clicking it opens the task, its "Do now" button puts it in the Now row, and it can be dragged to the calendar. |

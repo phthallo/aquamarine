@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createResource, createSignal, For, type JSX, Match, onCleanup, Show, Switch } from "solid-js";
-import { CalendarPlus } from "lucide-solid";
+import { CalendarPlus, Flag } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -309,8 +309,11 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
             <Match when={row.kind === "now" && row}>{(r) => (
               <li class="tl-row now" data-row data-task-id={r().task.id}><time>{clock(r().at, tf(), tz())}</time><i />
                 <div class="tl-now">
-                  <div class="tl-meta">Now · {fmtMinutes(r().minutes)} · done by {clock(r().at + r().minutes * 60_000, tf(), tz())}<Show when={r().task.due_on}>{(due) => <> · due {fmtDay(due(), today()).toLowerCase()}</>}</Show></div>
                   <button type="button" class="tl-now-title" onClick={() => props.nav.task(r().task.id)} {...draggable(() => ({ type: "task", task_id: r().task.id }), () => r().task.title)}>{r().task.title}</button>
+                  <div class="tl-meta">
+                    <span>Until {clock(r().at + r().minutes * 60_000, tf(), tz())}</span>
+                    <Show when={r().task.due_on}>{(due) => <span class="tl-due"><Flag size={12} aria-hidden="true" />Due {fmtDay(due(), today())}</span>}</Show>
+                  </div>
                   <div class="tl-actions">
                     <Button size="sm" onClick={() => focus(r().task.id)}>Start focus</Button>
                     <Button variant="outline" size="sm" data-check onClick={() => finishTask(props.store, r().task.id)}>Done</Button>

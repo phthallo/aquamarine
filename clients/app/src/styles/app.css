@@ -848,6 +848,8 @@ button.event:not(.block):hover { background: var(--state-hover); }
 .tl-now { grid-column: 3 / -1; margin-left: 8px; padding: 12px 14px; border: 1px solid var(--accent); border-radius: var(--radius-lg); background: var(--accent-soft); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .tl-now-title { background: none; border: 0; padding: 0; text-align: left; font: inherit; font-size: var(--text-lg); font-weight: 600; color: var(--ink); cursor: pointer; overflow-wrap: anywhere; }
 .tl-meta { color: var(--ink-2); font-size: var(--text-xs); }
+.tl-now .tl-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: var(--text-sm); }
+.tl-due { display: inline-flex; align-items: center; gap: 4px; }
 .tl-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .tl-row.gap { align-items: start; }
 .tl-row.gap time { padding-top: 9px; }
