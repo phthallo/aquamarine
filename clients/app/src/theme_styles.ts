@@ -36,8 +36,8 @@ const ITEM = `:root :is([role^="menuitem"], [role="option"])`;
 const ITEM_ON = `:root :is([role^="menuitem"], [role="option"]):is([data-highlighted], :focus)`;
 const TOOLTIP = `:root [role="tooltip"]`;
 const SWITCH = `:root input[role="switch"] + *`;
-const SEGMENTS = `:is(.segment, .vswitch)`;
-const SEGMENT_ON = `:is(.segment button:is([aria-pressed="true"], [aria-checked="true"]), .vswitch :is(a[aria-current="page"], button[aria-pressed="true"]))`;
+const SEGMENTS = `.segment`;
+const SEGMENT_ON = `.segment button:is([aria-pressed="true"], [aria-checked="true"])`;
 const CARDS = `:is(.card, .kcard, .vcard)`;
 const ROWS = `:is(.task, .page-row, .project-row)`;
 const SECTION_HEADS = `:is(.page > header h1, .section > h2)`;
@@ -419,7 +419,8 @@ ${QUIET}:hover { box-shadow: ${RAISED}; }
 ${DIALOG} { border: 0; background: #c0c0c0; color: #000000; box-shadow: ${RAISED}, 0 0 0 1px #000000; }
 ${DIALOG} h2 { margin: -24px -24px 8px; padding: 4px 8px; background: linear-gradient(90deg, #000080, #0864a6); color: #ffffff; font-size: 13px; font-weight: 700; text-align: left; }
 ${MENU} { border: 0; background: #c0c0c0; color: #000000; padding: 2px; box-shadow: ${RAISED}; }
-:root { --sg-surface: #c0c0c0; --sg-ink: #000000; --sg-line: transparent; --sg-radius: 0; --sg-chip-radius: 0; --sg-shadow: ${RAISED}; }
+:root { --sg-surface: #c0c0c0; --sg-line: transparent; --sg-radius: 0; --sg-chip-radius: 0; --sg-shadow: ${RAISED}; }
+.suggest-menu { --ink: #000000; }
 ${ITEM} { padding-left: 20px; }
 ${ITEM_ON} { background: #000080; color: #ffffff; }
 ${TOOLTIP} { border: 1px solid #000000; background: #ffffe1; color: #000000; box-shadow: none; font-size: 12px; }

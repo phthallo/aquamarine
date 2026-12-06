@@ -9,12 +9,13 @@ import { cva } from "class-variance-authority"
 import { cn } from "~/lib/utils"
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md border-0 font-(--btn-weight) transition-[color,background-color,border-color,transform] duration-150 ease-out active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md border-0 font-(--btn-weight) transition-[color,background-color,border-color,transform,filter] duration-150 ease-out active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-primary/90",
-        destructive: "bg-destructive text-destructive-foreground hover:bg-destructive/90",
+        // Brightened on hover, like .btn-primary and .btn-danger.
+        default: "bg-primary text-primary-foreground hover:brightness-[1.08]",
+        destructive: "bg-destructive text-destructive-foreground hover:brightness-[1.08]",
         "danger-quiet": "bg-transparent text-[color:var(--danger)] hover:bg-accent",
         // Preflight is not loaded, so the backgrounds are explicit.
         // The ink mixes into the opaque fill, like .btn:hover.
