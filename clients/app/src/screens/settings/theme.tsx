@@ -187,7 +187,7 @@ export function ThemeEditor(props: { store: Store }) {
         <div class="token-grid">
           <For each={TOKENS}>{(t) => (
             <div class="token-field">
-              <span class="name" title={`--${t.key}`}>{t.label}</span>
+              <span class="name">{t.label}<code>--{t.key}</code></span>
               <Show when={t.kind === "color"}>
                 <input
                   type="color"

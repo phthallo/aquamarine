@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import { Dialog, DialogContent, DialogTitle, DialogDescription, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 
@@ -8,6 +8,8 @@ export interface ConfirmOptions {
   danger?: boolean;
   // A checkbox under the body; `checked` holds its state when the dialog closes.
   check?: { label: string; checked: boolean };
+  // The action stays off until this text is typed.
+  typed?: string;
 }
 
 // Writes not yet sent stay on this device and go once this person opens the
@@ -72,10 +74,13 @@ export function confirm(title: string, options: ConfirmOptions = {}): Promise<bo
   return openDialog<boolean>((close) => {
     let action: HTMLButtonElement | undefined;
     let cancel: HTMLButtonElement | undefined;
+    let field: HTMLInputElement | undefined;
+    const [typed, setTyped] = createSignal("");
+    const matches = () => options.typed == null || typed().trim() === options.typed.trim();
     // Enter must not confirm something that cannot be undone.
     const focus = (e: Event) => {
       e.preventDefault();
-      (options.danger ? cancel : action)?.focus();
+      (field ?? (options.danger ? cancel : action))?.focus();
     };
     return (
       <Dialog open onOpenChange={(next) => { if (!next) close(false); }}>
@@ -87,8 +92,14 @@ export function confirm(title: string, options: ConfirmOptions = {}): Promise<bo
               <input type="checkbox" checked={check().checked} onChange={(e) => { check().checked = e.currentTarget.checked; }} /> {check().label}
             </label>
           )}</Show>
+          <Show when={options.typed != null}>
+            <label class="stack">
+              <span>Type <strong>{options.typed}</strong> to confirm</span>
+              <input ref={field} type="text" autocomplete="off" spellcheck={false} value={typed()} onInput={(e) => setTyped(e.currentTarget.value)} />
+            </label>
+          </Show>
           <div class="form-actions">
-            <Button ref={action} variant={options.danger ? "destructive" : "default"} onClick={() => close(true)}>{options.action || "OK"}</Button>
+            <Button ref={action} variant={options.danger ? "destructive" : "default"} disabled={!matches()} onClick={() => close(true)}>{options.action || "OK"}</Button>
             <Button ref={cancel} variant="outline" onClick={() => close(false)}>Cancel</Button>
           </div>
         </DialogContent>

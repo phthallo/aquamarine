@@ -51,6 +51,9 @@ export interface ViewOptions {
   // A note's title, for the journal link on tasks made from a journal entry.
   pageTitle?: (id: string) => string | undefined;
   onSource?: (task: Task) => void;
+  // Filters are narrowing the tasks, so an empty List says so instead of
+  // offering a place to add one.
+  filtered?: boolean;
 }
 
 // The classes for a tag chip, tinted when the workspace gave the tag a colour.
@@ -75,6 +78,7 @@ interface Ctx {
   cardExtra?: (task: Task) => JSX.Element;
   pageTitle?: (id: string) => string | undefined;
   onSource?: (task: Task) => void;
+  filtered: boolean;
   // The board's Done column, folded until opened. Held by the view, since
   // every task change draws the columns again.
   doneOpen: boolean;
@@ -109,6 +113,7 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
       cardExtra: props.cardExtra,
       pageTitle: props.pageTitle,
       onSource: props.onSource,
+      filtered: !!props.filtered,
       doneOpen: doneOpen(),
       setDoneOpen
     };
@@ -143,7 +148,7 @@ function list(tasks: Task[], ctx: Ctx) {
     if (hit.length) sections.push(group(name, hit, ctx, add, true));
   }
   // With nothing open there is still one place to add a task.
-  if (!sections.length) sections.push(group("No date", [], ctx, groups[4][2]));
+  if (!sections.length && !ctx.filtered) sections.push(group("No date", [], ctx, groups[4][2]));
   const done = recentlyDone(tasks, 20);
   if (done.length) sections.push(group("Done", done, ctx, null));
   return <div class="vlist">{sections}</div>;

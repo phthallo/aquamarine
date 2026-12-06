@@ -48,7 +48,8 @@ describe("views screen filters", () => {
     document.body.append(pane.el);
     expect(titles(pane.el)).toEqual([]);
     const notice = pane.el.querySelector(".no-match")!;
-    expect(notice.textContent).toContain("No tasks match the filters.");
+    expect(notice.textContent).toContain("Nothing matches these filters");
+    expect(pane.el.querySelector(".vgroup")).toBeNull();
     notice.querySelector("button")!.click();
     expect(titles(pane.el)).toEqual(["Buy milk", "Write report"]);
     expect(pane.el.querySelector(".no-match")).toBeNull();

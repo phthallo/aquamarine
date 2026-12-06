@@ -118,6 +118,8 @@ function PublishPanel(props: { store: Store; page: Page }) {
   const [draft, setDraft] = createSignal<PublicationSettings>({});
   const display = (): PublicationDisplay => ({ ...DEFAULT_DISPLAY, ...full()?.display, ...draft().display });
   const [password, setPassword] = createSignal("");
+  const [changingPassword, setChangingPassword] = createSignal(false);
+  const hasPassword = () => !!(full()?.password || draft().password);
   const [slug, setSlug] = createSignal<string>();
   const [domains] = createResource(async () => {
     try { return (await props.store.api.publishingDomains()).filter((d) => d.status === "verified"); } catch { return []; }
@@ -169,6 +171,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
     if (ok) {
       setDraft({});
       setPassword("");
+      setChangingPassword(false);
       recheck();
       note("Published");
     }
@@ -186,6 +189,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
     if (!password()) return;
     if (await change({ password: password() })) {
       setPassword("");
+      setChangingPassword(false);
       if (published()) note("Password set");
     }
   }
@@ -274,14 +278,26 @@ function PublishPanel(props: { store: Store; page: Page }) {
         </div>
         <label for="publish-password">Password</label>
         <div class="publish-row">
-          <input id="publish-password" type="password" autocomplete="new-password" minLength={4}
-            placeholder={full()?.password || draft().password ? "Set. Type to change" : "None"}
-            value={password()} onInput={(e) => setPassword(e.currentTarget.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); setOrChangePassword(); } }} />
-          <Show when={published() && password()}>
-            <Button size="sm" variant="outline" onClick={setOrChangePassword}>Set</Button>
-          </Show>
-          <Show when={!password() && (full()?.password || draft().password)}>
+          <Show when={hasPassword() && !changingPassword()} fallback={
+            <>
+              <input id="publish-password" type="password" autocomplete="new-password" minLength={4}
+                placeholder={hasPassword() ? "New password" : "None"}
+                value={password()} onInput={(e) => setPassword(e.currentTarget.value)}
+                ref={(el) => { if (changingPassword()) queueMicrotask(() => el.focus()); }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") { e.preventDefault(); setOrChangePassword(); }
+                  if (e.key === "Escape" && changingPassword()) { e.preventDefault(); e.stopPropagation(); setPassword(""); setChangingPassword(false); }
+                }} />
+              <Show when={published() && password()}>
+                <Button size="sm" variant="outline" onClick={setOrChangePassword}>Set</Button>
+              </Show>
+              <Show when={changingPassword()}>
+                <Button size="sm" variant="ghost" onClick={() => { setPassword(""); setChangingPassword(false); }}>Cancel</Button>
+              </Show>
+            </>
+          }>
+            <span class="publish-set">Set</span>
+            <Button size="sm" variant="ghost" onClick={() => setChangingPassword(true)}>Change</Button>
             <Button size="sm" variant="ghost" onClick={() => { setPassword(""); change({ password: "" }); }}>Remove</Button>
           </Show>
         </div>

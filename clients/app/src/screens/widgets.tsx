@@ -513,7 +513,7 @@ function CountsWidget(props: WidgetProps) {
   const dueToday = () => open().filter((t) => taskDay(t, store().pref("timezone")) === today()).length;
   const overdue = () => open().filter((t) => { const d = taskDay(t, store().pref("timezone")); return d && d < today(); }).length;
   const Count = (p: { n: number; label: string; route: string; filter?: Record<string, unknown> }) => (
-    <button class="count" onClick={() => props.nav.open(p.route, p.filter ? { filter: p.filter } : {})} {...draggable({ type: "route", route: p.route, ...(p.filter ? { filter: p.filter } : {}) }, p.label)}><b>{p.n}</b>{p.label}</button>
+    <button class="count" onClick={() => props.nav.open(p.route, p.filter ? { filter: p.filter } : {})} {...draggable({ type: "route", route: p.route, ...(p.filter ? { filter: p.filter } : {}) }, p.label)}><span>{p.label}</span><b>{p.n}</b></button>
   );
   return (
     <div class="widget-body">

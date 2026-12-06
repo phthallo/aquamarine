@@ -143,7 +143,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
               <Show when={filterCount(filter())}><span class="badge" aria-hidden="true">{filterCount(filter())}</span></Show>
             </Button>
             <OverflowMenu actions={[
-              { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: plan },
+              { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Needs a connection" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: plan },
               { label: "Routines", icon: Repeat, collapse: "full", run: () => props.nav.open("routines") },
               { label: "New task", icon: Plus, primary: true, run: () => props.nav.newTask({}) }
             ]} />
@@ -164,7 +164,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
       <PendingTasks store={props.store} bulkKey="tasks" where={(t) => !t.parent_id && filterTasks([t], filter(), store().pref("timezone")).length > 0} />
       <Show when={filterActive(filter()) && tasks().length > 0 && shown().length === 0}>
         <p class="empty no-match" role="status">
-          No tasks match the filters.
+          Nothing matches these filters
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => setFilter({ ...EMPTY_FILTER })}>Clear filters</Button>
         </p>
       </Show>
@@ -176,6 +176,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
       <TaskView
         view={view()}
         tasks={drawn()}
+        filtered={filterActive(filter())}
         today={store().today?.date}
         timezone={store().pref("timezone")}
         anchor={anchor()}

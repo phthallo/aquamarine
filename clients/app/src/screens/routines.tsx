@@ -1,5 +1,5 @@
 import { createSignal, createMemo, createEffect, onCleanup, For, Show } from "solid-js";
-import { mountScreen, useNow, useStore } from "../solid";
+import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { Routine, RoutineAttrs, RoutineStep, RoutineStepAttrs } from "../types";
@@ -48,12 +48,11 @@ interface Run {
 
 export function Routines(props: { store: Store; nav: Pick<Nav, "routine"> }) {
   const store = useStore(props.store);
-  const now = useNow();
-  const meta = (r: Routine) => [
-    `${(r.steps || []).length} ${(r.steps || []).length === 1 ? "step" : "steps"}`,
-    r.predicted_seconds ? fmtSecondsShort(r.predicted_seconds) : "",
-    r.predicted_seconds ? fmtDoneAround(r.predicted_seconds, now(), store().timeFormat, store().timezone) : ""
-  ].filter(Boolean).join(" · ");
+  const meta = (r: Routine) => {
+    const steps = (r.steps || []).length;
+    if (!steps) return "Add a step to start";
+    return [`${steps} ${steps === 1 ? "step" : "steps"}`, r.predicted_seconds ? fmtSecondsShort(r.predicted_seconds) : ""].filter(Boolean).join(" · ");
+  };
   return (
     <>
       <header>

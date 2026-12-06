@@ -19,6 +19,12 @@ import { render } from "../markdown";
 
 const DEBOUNCE = 250;
 
+// The chip menu's words for switching a filter to `f`, its opposite.
+function oppositeWords(f: SearchFilters, key: FilterKey) {
+  if (key === "tag") return `${f.tag!.not ? "Exclude" : "Include"} #${f.tag!.name}`;
+  return `Show ${filterWords(f, key).toLowerCase()}`;
+}
+
 // The server's search over pages, tasks, projects and routines; local
 // records only cover what the store has synced. Enter opens the first
 // result. Ask shows only when the workspace has answers on and a key saved.
@@ -126,18 +132,20 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
           ref={(el) => queueMicrotask(() => el.focus())}
         />
         <Show when={canAsk()}>
-          <Button type="submit" variant="outline" disabled={asking() || !query().trim() || store().offline} title={store().offline ? "Asking needs the server" : undefined}>{asking() ? "Asking" : "Ask"}</Button>
+          <Button type="submit" variant="outline" disabled={asking() || !query().trim() || store().offline} title={store().offline ? "Needs a connection" : undefined}>{asking() ? "Asking" : "Ask"}</Button>
         </Show>
       </form>
       <div class="search-filters" role="group" aria-label="Filters">
         <For each={active()}>{(key) => (
           <Chip size="md" removable removeLabel={`Remove ${filterWords(filters(), key)}`} onRemove={() => drop(key)}>
-            <button
-              type="button"
-              class="search-chip-words"
-              title={flipped(filters(), key) ? "Alt-click for the opposite" : undefined}
-              onClick={(e) => { const opposite = e.altKey && flipped(filters(), key); if (opposite) setFilters(opposite); }}
-            >{filterWords(filters(), key)}</button>
+            <Show when={flipped(filters(), key)} fallback={filterWords(filters(), key)}>{(opposite) => (
+              <DropdownMenu>
+                <DropdownMenuTrigger as="button" type="button" class="search-chip-words">{filterWords(filters(), key)}</DropdownMenuTrigger>
+                <DropdownMenuContent>
+                  <DropdownMenuItem onSelect={() => setFilters(opposite())}>{oppositeWords(opposite(), key)}</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}</Show>
           </Chip>
         )}</For>
         <DropdownMenu>

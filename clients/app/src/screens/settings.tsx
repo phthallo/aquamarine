@@ -149,7 +149,8 @@ function Workspace(props: { store: Store }) {
       `${urls.length === 1 ? "1 published page goes" : `${urls.length} published pages go`} offline permanently: ${shortList(urls)}.`;
     const shown = [...store().pages.values()].filter((p) => p.publication?.live).map((p) => store().publicUrl(p.publication!));
     const title = `Delete the workspace "${store().workspaceName}" and everything in it for every member?`;
-    if (!(await confirm(title, { body: shown.length ? offline(shown) : undefined, action: "Delete workspace", danger: true }))) return;
+    const typed = store().workspaceName?.trim() || undefined;
+    if (!(await confirm(title, { body: shown.length ? offline(shown) : undefined, action: "Delete workspace", danger: true, typed }))) return;
     await attempt(async () => {
       try {
         await props.store.deleteWorkspace();
@@ -363,7 +364,7 @@ function SectionPanel(props: { store: Store; extension?: string }) {
         </div>
         <div class="group"><h2>Theme</h2><ThemeEditor store={props.store} /></div>
         <div class="group">
-          <PrefRow store={props.store} name="custom_css" block hint="Loads after the colours above. Hover a colour's name for its variable, such as --bg." />
+          <PrefRow store={props.store} name="custom_css" block hint="Loads after the colours above." />
           <PrefRow store={props.store} name="custom_css_in_extensions" label="Apply it to extension views and widgets" hint={null} />
         </div>
       </Match>
