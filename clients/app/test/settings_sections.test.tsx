@@ -120,6 +120,37 @@ describe("settings sections", () => {
     expect(rowOf(el, "Phone").querySelector("button")!.textContent).toBe("Sign out");
   });
 
+  it("makes a device token with full access by default, or with only the chosen scopes", async () => {
+    const { el, server, show } = await open();
+    await show("Sign-in and devices");
+    const form = () => rowOf(el, "New device token").querySelector("form")!;
+    const posted = () => server.state.requests.filter((r) => r.path === "/settings/devices" && r.method === "POST").map((r) => r.body);
+    const check = (group: string, box: string) => {
+      const input = [...el.querySelectorAll(`[aria-label="${group}"] label`)].find((l) => l.textContent!.trim() === box)!.querySelector("input")!;
+      input.checked = !input.checked;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+
+    button(el, "Add device token").click();
+    type(form().querySelector("input")!, "Phone");
+    submit(form());
+    await tick();
+    expect(posted()[0].scopes).toBeUndefined();
+
+    button(el, "Add device token").click();
+    type(form().querySelector("input")!, "Widget");
+    check("Access", "Limited access");
+    submit(form());
+    await tick();
+    expect(posted()).toHaveLength(1);
+    check("Notes", "Read");
+    check("Calendar", "Change");
+    submit(form());
+    await tick();
+    expect(posted()[1].scopes).toEqual(["read:notes", "read:calendar", "write:calendar"]);
+    expect(rowOf(el, "Widget").textContent).toContain("limited to notes (read), calendar (read and change)");
+  });
+
   it("shows a new webhook's secret once", async () => {
     const { el, server, show } = await open();
     await show("Developer");
