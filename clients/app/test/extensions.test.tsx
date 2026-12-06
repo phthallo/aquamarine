@@ -1682,11 +1682,8 @@ describe("extension tabs", () => {
     expect(page).toContain("Looms");
     expect(page.match(/data-action="forget"/g)).toHaveLength(1);
 
-    server.state.records.find((r: any) => r.id === grace)!.data.email = "grace@example.test";
-    expect(await host.renderView("people", "people", `${grace}/edit`)).toContain('value="grace@example.test"');
     await act("save", { full_name: "Grace", contact_type: ["email"], contact_label: [""], contact_value: ["grace@example.test"], rel_person: [ada], rel_kind: ["parent"] }, `${grace}/edit`);
     const graceData = server.state.records.find((r: any) => r.id === grace)!.data;
-    expect(graceData.email).toBeUndefined();
     expect(graceData.contacts).toEqual([{ type: "email", value: "grace@example.test" }]);
 
     vi.useFakeTimers({ toFake: ["Date"] });

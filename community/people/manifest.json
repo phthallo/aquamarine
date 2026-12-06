@@ -1,7 +1,7 @@
 {
   "id": "people",
   "name": "People",
-  "version": "2.3.1",
+  "version": "2.4.0",
   "minAppVersion": "0.1.0",
   "description": "A People tab for the people in your life: photos, ways to reach them, how you met, relationships, birthdays on your calendar, hangouts, life events, gift ideas, money owed, notes and a timeline of when you last talked.",
   "author": "Aquamarine",
@@ -23,9 +23,6 @@
           "company": { "type": "string", "maxLength": 120 },
           "job": { "type": "string", "maxLength": 120 },
           "photo": { "type": "string", "maxLength": 200, "description": "Handle of the portrait from files.put" },
-          "email": { "type": "string", "maxLength": 200, "description": "Replaced by contacts; moved there on the next edit" },
-          "phone": { "type": "string", "maxLength": 60, "description": "Replaced by contacts; moved there on the next edit" },
-          "address": { "type": "string", "maxLength": 500, "description": "Replaced by contacts; moved there on the next edit" },
           "contacts": {
             "type": "array",
             "maxItems": 30,
@@ -88,20 +85,6 @@
           "archived": { "type": "boolean", "description": "Hidden from the list, reminders and coming-up dates" },
           "introduced_by": { "type": "string", "description": "The id of the person record who introduced you" },
           "food": { "type": "string", "maxLength": 1000, "description": "Food likes, dislikes and allergies" },
-          "links": {
-            "type": "array",
-            "maxItems": 20,
-            "description": "Replaced by socials; moved there on the next edit",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["label", "value"],
-              "properties": {
-                "label": { "type": "string", "minLength": 1, "maxLength": 40 },
-                "value": { "type": "string", "minLength": 1, "maxLength": 300 }
-              }
-            }
-          },
           "pets": {
             "type": "array",
             "maxItems": 20,

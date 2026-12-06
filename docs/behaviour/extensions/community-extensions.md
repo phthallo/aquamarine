@@ -2,7 +2,7 @@
 
 ## Summary
 
-Four extensions ship in the repository's `community/` folder and appear in the index every server serves at `/extensions/index.json`: Word count 1.0.1, Recipes 1.7.1, People 2.3.1 and Personal 1.0.0. They are installed and turned on like any other extension ([manage extensions](manage-extensions.md)). They return HTML, which the app cleans and draws in a sandboxed frame ([views and widgets](extension-views-and-widgets.md)). They keep their data in records ([extension records](extension-records.md)) and claim reference prefixes for notes ([reference picker](reference-picker.md)). The extension index lists each by name, description and author "Aquamarine". The server's index carries the "Official" badge.
+Four extensions ship in the repository's `community/` folder and appear in the index every server serves at `/extensions/index.json`: Word count 1.0.1, Recipes 1.7.1, People 2.4.0 and Personal 1.0.0. They are installed and turned on like any other extension ([manage extensions](manage-extensions.md)). They return HTML, which the app cleans and draws in a sandboxed frame ([views and widgets](extension-views-and-widgets.md)). They keep their data in records ([extension records](extension-records.md)) and claim reference prefixes for notes ([reference picker](reference-picker.md)). The extension index lists each by name, description and author "Aquamarine". The server's index carries the "Official" badge.
 
 | Extension | Adds | Scopes | Reference prefix |
 |---|---|---|---|
@@ -120,7 +120,7 @@ The person is left on the tab or the record.
 ## Open questions and verification
 
 - Not confirmed: that another member's turned-on state is visible to an admin.
-- The index entry versions in this document (1.0.1, 1.7.1, 2.3.1, 1.0.0) will change when an extension updates; `community/index.json` is the source.
+- The index entry versions in this document (1.0.1, 1.7.1, 2.4.0, 1.0.0) will change when an extension updates; `community/index.json` is the source.
 - Kept tests in `clients/app/test/extensions.test.tsx`: "installs the sample word-count extension from the index and runs it", "registers the recipes extension's collections, saves through its token, and lays a recipe out as a table", "groups a recipe's ingredients by category and filters and sorts the recipe list", "keeps the people extension's log with each person and turns a date into a task", "saves a Personal page and relationship from their forms and draws the page's Markdown and record links", "updates Personal from notes changed since its last run, once a day, and only for the official extension", "sends a backlog of long notes over several Personal updates, within what the route takes", "encrypts a Personal page the assistant proposed when it is accepted, and refuses one already there", "links a recipe from a person's timeline and credits a person on a recipe, naming each only in the app", "puts an extension's yearly event on the calendar and lets it change only its own". Contract case `extensions/community-index` in `crates/aquamarine-contract/tests/cases/extensions.rs`.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

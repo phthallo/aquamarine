@@ -120,20 +120,9 @@ function datesOf(p) {
   return [...(p.birthday ? [{ label: "Birthday", date: p.birthday }] : []), ...(p.dates || [])];
 }
 
-// Contacts and socials, with the fields they replaced read as entries.
-function contactsOf(p) {
-  return [
-    ...(p.contacts || []),
-    ...["email", "phone", "address"].filter((type) => p[type]).map((type) => ({ type, value: p[type] }))
-  ];
-}
+const contactsOf = (p) => p.contacts || [];
 
-function socialsOf(p) {
-  return [
-    ...(p.socials || []),
-    ...(p.links || []).map((l) => ({ network: /^https?:\/\//i.test(l.value) ? "website" : "other", handle: l.value, label: l.label }))
-  ];
-}
+const socialsOf = (p) => p.socials || [];
 
 function contactUrl(c) {
   if (c.type === "email") return `mailto:${c.value.trim()}`;
@@ -665,15 +654,14 @@ function formToDraft(f) {
   };
 }
 
-// The record to save. The fields contacts and socials replaced are cleared,
-// since the form showed them as contacts and socials.
+// The record to save.
 function draftToPerson(d) {
   const { photo_pending, remove_photo, tags, ...person } = d;
   const label = (s) => (s ? { label: s } : {});
   return {
     ...person,
     // Tags live on the record, not in data; null removes tags saved in data before 2.3.
-    email: null, phone: null, address: null, links: null, tags: null,
+    tags: null,
     contacts: d.contacts.filter((c) => c.value).map((c) => ({ type: c.type, value: c.value, ...label(c.label) })),
     socials: d.socials.filter((s) => s.handle).map((s) => ({ network: s.network, handle: s.handle, ...label(s.label) })),
     relationships: d.relationships.filter((r) => r.person_id).map((r) => ({ person_id: r.person_id, kind: r.kind || "friend" })),
