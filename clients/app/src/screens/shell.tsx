@@ -692,14 +692,6 @@ export function Shell(props: { store: Store }) {
               <a class="more-row" href="#/settings/about"><span class="update-dot" aria-hidden="true" /><span class="label">Update available</span></a>
             </Show>
           </nav>
-          <section class="more-sync" classList={{ error: !!syncReason(), offline: store().offline }} aria-label="Sync">
-            <Show when={store().offline} fallback={<RefreshCw size={16} class={store().syncing ? "spin" : ""} aria-hidden="true" />}><CloudOff size={16} aria-hidden="true" /></Show>
-            <p>
-              <span>{syncLabel() || "Not synced yet"}</span>
-              <Show when={syncReason()}><span class="reason">{syncReason()}</span></Show>
-            </p>
-            <Button size="sm" variant="outline" onClick={() => s.refresh()}>Sync now</Button>
-          </section>
           <section class="more-tabs" aria-labelledby="more-tabs-head">
             <h3 id="more-tabs-head">Open tabs</h3>
             <ul>
@@ -719,6 +711,14 @@ export function Shell(props: { store: Store }) {
                 )}</For>
               </ul>
             </Show>
+          </section>
+          <section class="more-sync" classList={{ error: !!syncReason(), offline: store().offline }} aria-label="Sync">
+            <Show when={store().offline} fallback={<RefreshCw size={14} class={store().syncing ? "spin" : ""} aria-hidden="true" />}><CloudOff size={14} aria-hidden="true" /></Show>
+            <p>
+              <span>{syncLabel() || "Not synced yet"}</span>
+              <Show when={syncReason()}><span class="reason">{syncReason()}</span></Show>
+            </p>
+            <Button size="sm" variant="link" onClick={() => s.refresh()}>Sync now</Button>
           </section>
         </DialogContent>
       </Dialog>
