@@ -26,6 +26,7 @@ pub const CASES: &[Case] = &[
     case("ai/refuses-scoped-tokens", scoped),
     case("ai/needs-ai-on", needs_ai_on),
     case("ai/run-refusals", run_refusals),
+    case("ai/runs-are-rate-limited", runs_rate_limited),
     case("ai/action-refusals", action_refusals),
     case("ai/extension-record-undo", extension_record_undo),
     case("ai/project-undo", project_undo),
@@ -1070,6 +1071,21 @@ fn run_refusals(env: &Env) -> Outcome {
         return Err("a refused run was saved".into());
     }
     ws.get("/ai/runs")?.same("/0/runs", json!(30))
+}
+
+/// Each run can spend the user's model key, so a user gets 30 requests a
+/// minute, refused or not; another user is counted apart.
+fn runs_rate_limited(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    for _ in 0..30 {
+        ws.post("/ai/runs", json!({ "prompt": "Plan my week" }))?
+            .status(422)?;
+    }
+    ws.post("/ai/runs", json!({ "prompt": "Plan my week" }))?
+        .refused(429, "Too many requests. Try again in a minute.")?;
+    enabled(env)?
+        .post("/ai/runs", json!({ "prompt": "Plan my week" }))?
+        .status(422)
 }
 
 /// A decided change cannot be decided again, an edit after it blocks undo,

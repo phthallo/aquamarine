@@ -2,6 +2,7 @@
 //! `Ai::Agent.start`): requests to the assistant and their conversations.
 //! Runs belong to the user who asked, in the workspace they asked in.
 use std::collections::HashMap;
+use std::time::Duration;
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -39,6 +40,9 @@ pub fn router() -> Router<AppState> {
 }
 
 const MAX_PER_CONVERSATION: i64 = 30;
+/// Above the pace of a person chatting or capturing, one run per message.
+const RATE: u32 = 30;
+const RATE_WINDOW: Duration = Duration::from_secs(60);
 const PROMPT_LIMIT: usize = 8_000;
 const STALE_AFTER_MINUTES: i64 = 15;
 // `light`: a question about a quote in a note, answered with read-only
@@ -429,6 +433,16 @@ async fn create(
     params: Params,
 ) -> Result<Response, ApiError> {
     require_ai_enabled(&ctx.user)?;
+    // Each run spends the user's model key.
+    if state
+        .rate_limits
+        .exceeded_for("ai/runs", None, Some(ctx.user.id), RATE, RATE_WINDOW)
+    {
+        return Err(ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many requests. Try again in a minute.",
+        ));
+    }
     let mut tx = state.pool.begin().await?;
     let Some(provider) = providers::chosen(&mut tx, ctx.user.id).await? else {
         return Err(ApiError::new(
