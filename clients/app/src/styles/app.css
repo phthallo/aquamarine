@@ -793,8 +793,13 @@ button.event:not(.block):hover { background: var(--state-hover); }
    note stays in view and scrolls on its own. */
 @container (min-width: 1000px) {
   .page:has(> .today-timeline) { --page-max: 1192px; }
+  /* The timeline's grid fills what the header leaves, so a short day doesn't scroll. */
+  /* The bottom padding matches the tray's sticky top, so the tray's
+     max-height below fits the pane. */
+  :is(.main, .widget-body.screen) > .page:has(> .today-timeline) { display: flex; flex-direction: column; min-height: 100%; padding-bottom: 16px; }
+  .page > .today-timeline { flex: 1 0 auto; }
   .today-timeline { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 440px); gap: 56px; align-items: start; }
-  .today-timeline > .today-tray { position: sticky; top: 16px; bottom: auto; height: calc(100cqh - 140px); min-height: 360px; padding: 0 0 0 32px; border-top: 0; border-left: 1px solid var(--line); background: none; }
+  .today-timeline > .today-tray { position: sticky; top: 16px; bottom: auto; align-self: stretch; height: auto; max-height: calc(100cqh - 32px); min-height: 360px; padding: 0 0 0 32px; border-top: 0; border-left: 1px solid var(--line); background: none; }
   .today-tray .tray-log { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 0 4px; }
   .today-tray .tray-log > .tray-entry:first-child { margin-top: auto; }
 }
