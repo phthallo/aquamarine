@@ -73,6 +73,8 @@ export interface Parsed {
   tags: string[];
   project_id: string | null;
   recurrence: string | null;
+  // Only for an event's title: the repeat it names, as a rule.
+  repeat?: string | null;
   location: string | null;
 }
 
@@ -96,8 +98,18 @@ export interface CalendarEvent {
   // An extension's event, linked to one of its records.
   extension_id?: string | null;
   record_id?: string | null;
-  // "yearly": the event shows on the same date every year, keeping its id.
-  recurrence?: "yearly" | null;
+  // The rule a repeating event follows (see recurrence.ts). Each occurrence
+  // keeps the event's id, with its own `starts_at` and `ends_at` and the
+  // event's own in `series_starts_at` and `series_ends_at`.
+  recurrence?: string | null;
+  series_starts_at?: string | null;
+  series_ends_at?: string | null;
+  // Days (YYYY-MM-DD, on the event's clock) whose occurrence is skipped.
+  excluded_dates?: string[];
+  // On an event that replaces one occurrence of a repeating event: that
+  // event's id and the day it replaces.
+  series_id?: string | null;
+  original_date?: string | null;
   // IANA zone the times were entered in; null on imported events.
   timezone?: string | null;
   updated_at?: string;

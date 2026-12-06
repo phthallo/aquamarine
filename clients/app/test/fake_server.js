@@ -256,6 +256,9 @@ export function fakeServer(options = {}) {
       const only = u.searchParams.get("id");
       return json(state.events.filter((e) => e.extension_id === u.searchParams.get("extension_id") && (!record || e.record_id === record) && (!only || e.id === only)));
     }
+    if (path === "/calendar_events" && method === "GET" && u.searchParams.get("series_id")) {
+      return json(state.events.filter((e) => e.series_id === u.searchParams.get("series_id")));
+    }
     if (path === "/calendar_events" && method === "GET" && u.searchParams.get("reference")) {
       const ref = u.searchParams.get("reference");
       return json(state.events.filter((e) => !e.ciphertext && (e.record_refs || []).includes(ref)));
@@ -278,7 +281,8 @@ export function fakeServer(options = {}) {
       const event = state.events.find((e) => e.id === eventMatch[1]);
       if (!event) return json({ error: "Not found" }, 404);
       if (method === "DELETE") {
-        state.events = state.events.filter((e) => e !== event);
+        // With a repeating event go the events that replace its occurrences.
+        state.events = state.events.filter((e) => e !== event && e.series_id !== event.id);
         return json(null, 204);
       }
       Object.assign(event, body, { updated_at: stamp() });

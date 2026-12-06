@@ -14,14 +14,16 @@ import { draggable, dropTarget, type Payload } from "../dnd";
 import { blockMinutes } from "../store";
 import { attempt, undoNote } from "../notify";
 import { moveTask } from "../task_drop";
-import { confirm, unsavedGuard } from "./confirm";
+import { choose, confirm, unsavedGuard } from "./confirm";
+import { RepeatField } from "./repeat_field";
+import { formatRule, occurrenceDate, parseRule, seriesChange, seriesDelete, seriesEnd, seriesStart, weekdayOf, withRule, type Rule, type SeriesWrites } from "../recurrence";
 import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
 import { grow, taskEditor } from "./task_editor";
 import { openRecord } from "./open_reference";
 import { LoadState } from "./load_state";
 import { PAST, UnplacedList, addLabel, applyPlan, placementEnd, previewPlan } from "./autoplan";
 import { CalendarSources } from "./settings/connections";
-import { CalendarClock, CalendarCog, ChevronDown, ChevronRight, Clock, Globe, Link2, MapPin, Plus, SlidersHorizontal, Tag, TextAlignStart, Timer, Trash2, Video } from "lucide-solid";
+import { CalendarClock, CalendarCog, ChevronDown, ChevronRight, Clock, Globe, Link2, MapPin, Plus, Repeat, SlidersHorizontal, Tag, TextAlignStart, Timer, Trash2, Video } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
 import { coreRef } from "../links";
@@ -347,14 +349,26 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
     const task = p.type === "task" && p.task_id ? props.store.tasks.get(p.task_id) : null;
     return task ? blockMinutes(task) : 30;
   };
-  // Events from a connected calendar stay where that calendar put them, an
-  // extension's event follows its record, and a yearly event has one start
-  // for every year.
-  const movable = (event: CalendarEvent) => (event.source == null || event.source === "aquamarine") && !event.extension_id && !event.recurrence;
+  // Events from a connected calendar stay where that calendar put them, and
+  // an extension's event follows its record.
+  const movable = (event: CalendarEvent) => (event.source == null || event.source === "aquamarine") && !event.extension_id;
   const eventDrag = (event: CalendarEvent) => {
     const length = (parseTime(event.ends_at)?.getTime() ?? 0) - (parseTime(event.starts_at)?.getTime() ?? 0);
-    return draggable({ type: "event", event_id: event.id, minutes: Math.max(15, Math.round(length / 60000)) }, event.title);
+    return draggable({ type: "event", event_id: event.id, starts_at: event.starts_at, minutes: Math.max(15, Math.round(length / 60000)) }, event.title);
   };
+  // Gives an event new times. For a repeating one it asks whether this
+  // occurrence or every one moves; without its text (a locked event) a
+  // single occurrence cannot be made, so every one moves.
+  const retime = (event: CalendarEvent | undefined, id: string, times: Partial<CalendarEvent>, refused: string) => attempt(async () => {
+    const problem = await props.store.writeBlocked("calendar_events");
+    if (problem) throw new Error(`${refused}. ${problem}`);
+    if (event && parseRule(event.recurrence)) {
+      const scope = event.locked ? "all" : await choose("Change repeating event", [["one", "This event"], ["all", "All events"]] as const, { action: "Change" });
+      if (!scope) return;
+      applySeries(props.store, event.id, seriesChange(event, times, scope));
+    } else props.store.updateEvent(id, times);
+    reload();
+  });
   const columnTarget = (col: HTMLElement, ymd: string) => {
     const startAt = (e: MouseEvent) => slotAt(ymd, Math.max(0, e.clientY - col.getBoundingClientRect().top), firstHour(), hourHeight(), zone());
     onCleanup(dropTarget(col, {
@@ -364,12 +378,8 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
       drop: (p, e) => {
         const at = startAt(e);
         if (p.type === "event") {
-          attempt(async () => {
-            const problem = await props.store.writeBlocked("calendar_events");
-            if (problem) throw new Error(`Not moved. ${problem}`);
-            props.store.updateEvent(p.event_id, { starts_at: at.toISOString(), ends_at: new Date(at.getTime() + p.minutes * 60000).toISOString() });
-            reload();
-          });
+          const dragged = data()?.days.flatMap((d) => d.events).find((e) => e.id === p.event_id && (!p.starts_at || e.starts_at === p.starts_at));
+          retime(dragged, p.event_id, { starts_at: at.toISOString(), ends_at: new Date(at.getTime() + p.minutes * 60000).toISOString() }, "Not moved");
           return;
         }
         if (p.type !== "task" || !p.task_id) return;
@@ -412,12 +422,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
       const d = dropAt();
       setDropAt(null);
       if (!d || ev.type !== "pointerup") return;
-      attempt(async () => {
-        const problem = await props.store.writeBlocked("calendar_events");
-        if (problem) throw new Error(`Not changed. ${problem}`);
-        props.store.updateEvent(event.id, { ends_at: new Date(start.getTime() + d.minutes * 60000).toISOString() });
-        reload();
-      });
+      retime(event, event.id, { ends_at: new Date(start.getTime() + d.minutes * 60000).toISOString() }, "Not changed");
     };
     const escape = (ev: KeyboardEvent) => { if (ev.key === "Escape") finish(ev); };
     window.addEventListener("pointermove", move);
@@ -676,6 +681,30 @@ export interface EventEditorOptions {
   zone?: string;
 }
 
+// Which occurrences of a repeating event a change applies to.
+const ONE = ["one", "This event"] as const;
+const FOLLOWING = ["following", "This and following events"] as const;
+const ALL = ["all", "All events"] as const;
+
+// Answers the id of the event the writes made, if any.
+function applySeries(store: Store, id: string, writes: SeriesWrites) {
+  if (writes.update) store.updateEvent(id, writes.update);
+  if (writes.remove) store.deleteEvent(id);
+  return writes.create ? store.createEvent(writes.create) : undefined;
+}
+
+// The events that replace single occurrences of the repeating event `id`:
+// the server's list, without waiting long when it is slow to answer, and
+// each event as this device has opened it when it has.
+async function changedOccurrences(store: Store, id: string): Promise<CalendarEvent[]> {
+  const known = store.cachedEvents().filter((e) => e.series_id === id);
+  const listed = await Promise.race([
+    store.api.changedOccurrences(id).catch(() => null),
+    new Promise<null>((done) => setTimeout(() => done(null), 1500))
+  ]);
+  return (listed ?? known).map((e) => known.find((k) => k.id === e.id) ?? e);
+}
+
 // Edits one event, or makes one at `start`..`end`. Resolves true once the
 // event was saved or deleted, false when the dialog was dismissed.
 export async function eventEditor(store: Store, options: EventEditorOptions): Promise<boolean> {
@@ -715,6 +744,24 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   const [status, setStatus] = createSignal("");
   const [blocked, setBlocked] = createSignal("");
   const [parsed, setParsed] = createSignal<(Parsed & { raw: string }) | null>(null);
+  // An event that repeated when it was opened is one occurrence of it: a
+  // save or delete asks which occurrences it applies to.
+  const wasRepeating = !external && !!parseRule(existing?.recurrence);
+  const [repeat, setRepeat] = createSignal<Rule | null>(external ? null : parseRule(existing?.recurrence));
+  const ruleText = () => (repeat() ? formatRule(repeat()!) : null);
+  const startDay = () => starts().slice(0, 10);
+  // Moving the start to another weekday moves the weekday a weekly rule
+  // meets on with it.
+  const moveStart = (value: string) => {
+    const rule = repeat();
+    const [from, to] = [startDay(), value.slice(0, 10)];
+    setStarts(value);
+    if (!rule?.days.length || !from || !to) return;
+    const [was, now] = [weekdayOf(from), weekdayOf(to)];
+    if (was !== now && rule.days.includes(was) && !rule.days.includes(now)) {
+      setRepeat({ ...rule, days: rule.days.map((d) => (d === was ? now : d)).sort((a, b) => a - b) });
+    }
+  };
   let titleInput!: HTMLInputElement;
 
   // As in the task sheet: the typed title is parsed for a date, time,
@@ -733,9 +780,11 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     // The parser reads the title in plain on the server.
     if (await props.store.api.sealing?.encrypts("calendar_events").catch(() => true)) return;
     let p: Parsed;
-    try { p = await props.store.api.parse(raw); } catch { return; }
+    try { p = await props.store.api.parse(raw, "event"); } catch { return; }
     if (title().trim() !== raw) return;
     setParsed({ raw, ...p });
+    const named = parseRule(p.repeat);
+    if (named && !touched.has("repeat")) setRepeat(named);
     if (!touched.has("time") && starts() && ends()) {
       const moved = parsedEventTimes(p, at(starts()), at(ends()), eventZone());
       if (moved) { setStarts(toInput(moved.start, eventZone())); setEnds(toInput(moved.end, eventZone())); }
@@ -795,10 +844,22 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     if (problem) { setStatus(""); return false; }
     await parseNow();
     const a = attrs();
-    if (existing) props.store.updateEvent(existing.id, a);
+    if (existing && wasRepeating) {
+      // A changed rule cannot apply to one occurrence.
+      const changedRule = ruleText() !== formatRule(parseRule(existing.recurrence)!);
+      const scope = await choose("Save repeating event", [...(changedRule ? [] : [ONE]), FOLLOWING, ALL], { action: "Save" });
+      if (!scope) { setStatus(""); return false; }
+      // The events changed on their own from this day on go with the event
+      // that takes over from here.
+      const later = scope === "following"
+        ? (await changedOccurrences(props.store, existing.id)).filter((e) => (e.original_date || "") >= occurrenceDate(existing))
+        : [];
+      const made = applySeries(props.store, existing.id, seriesChange(existing, { ...a, recurrence: ruleText() }, scope));
+      if (made) for (const one of later) props.store.updateEvent(one.id, { series_id: made });
+    } else if (existing) props.store.updateEvent(existing.id, external ? a : withRule(a, repeat()));
     else {
       // Outside the optional call, whose arguments are skipped without a callback.
-      const id = props.store.createEvent(a);
+      const id = props.store.createEvent(withRule(a, repeat()));
       props.options.onCreated?.("event", id);
     }
     props.onClose(true);
@@ -810,12 +871,51 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   async function remove() {
     const event = existing!;
     const remakeable = !event.locked && !event.extension_id;
-    if (!remakeable && !(await confirm(`Delete “${event.title}”?`, { action: "Delete", danger: true }))) return;
+    let changed: CalendarEvent[] = [];
+    // An event whose text this device does not have cannot be made again.
+    const readable = (e: CalendarEvent) => !e.locked && !!e.title;
+    const remade =(e: CalendarEvent): Partial<CalendarEvent> => {
+      const { title, timezone, all_day, location, meeting_url, description, record_refs, tags, recurrence, excluded_dates, series_id, original_date } = e;
+      return { title, starts_at: seriesStart(e), ends_at: seriesEnd(e), timezone, all_day, location, meeting_url, description, record_refs, tags, recurrence, excluded_dates, series_id, original_date };
+    };
+    if (wasRepeating) {
+      // Deleting every event also deletes the ones changed on their own
+      // (the server does it), unless they are kept as plain events first.
+      changed = await changedOccurrences(props.store, event.id);
+      const n = changed.length;
+      const all: (readonly ["all" | "keep", string])[] = n
+        ? [["all", `All events, including ${n} changed ${n === 1 ? "one" : "ones"}`], ["keep", `All events, but keep ${n} changed ${n === 1 ? "one" : "ones"}`]]
+        : [ALL];
+      const picked = await choose(`Delete “${event.title || "event"}”`, [ONE, FOLLOWING, ...all], { action: "Delete", danger: true });
+      if (!picked) return;
+      const scope = picked === "keep" ? "all" : picked;
+      if (picked === "keep") {
+        for (const one of changed) props.store.updateEvent(one.id, { series_id: null, original_date: null });
+        changed = [];
+      }
+      const writes = seriesDelete(event, scope);
+      if (writes.update) {
+        // The following events include the changed ones from this day on.
+        const later = scope === "following" ? changed.filter((e) => (e.original_date || "") >= occurrenceDate(event)) : [];
+        // Undo puts back what the write replaced.
+        const before = "recurrence" in writes.update ? { recurrence: event.recurrence } : { excluded_dates: event.excluded_dates || [] };
+        props.store.updateEvent(event.id, writes.update);
+        for (const one of later) props.store.deleteEvent(one.id);
+        props.onClose(true);
+        undoNote(scope === "one" ? "Deleted this event" : "Deleted this and following events", () => {
+          props.store.updateEvent(event.id, before);
+          for (const one of later.filter(readable)) props.store.createEvent(remade(one));
+        });
+        return;
+      }
+    } else if (!remakeable && !(await confirm(`Delete “${event.title}”?`, { action: "Delete", danger: true }))) return;
     if (!(await attempt(() => props.store.deleteEvent(event.id)))) return;
     props.onClose(true);
     if (!remakeable) return;
-    const { title, starts_at, ends_at, timezone, all_day, location, meeting_url, description, record_refs, tags, recurrence } = event;
-    undoNote(`Deleted ${title || "event"}`, () => props.store.createEvent({ title, starts_at, ends_at, timezone, all_day, location, meeting_url, description, record_refs, tags, recurrence }));
+    undoNote(`Deleted ${event.title || "event"}`, () => {
+      const id = props.store.createEvent(remade(event));
+      for (const one of changed.filter(readable)) props.store.createEvent({ ...remade(one), series_id: id });
+    });
   }
 
   // The same title and time, as a scheduled task instead.
@@ -852,7 +952,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       <EditorRow icon={<Clock />}>
         <span class="range">
         <Field id="event-starts_at" label="Starts">
-          <input id="event-starts_at" type="datetime-local" value={starts()} onInput={(e) => typed("time", setStarts)(e.currentTarget.value)} />
+          <input id="event-starts_at" type="datetime-local" value={starts()} onInput={(e) => typed("time", moveStart)(e.currentTarget.value)} />
         </Field>
         <span class="muted" aria-hidden="true">–</span>
         <Field id="event-ends_at" label="Ends">
@@ -862,6 +962,11 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
         <label class="check"><input type="checkbox" checked={allDay()} onChange={(e) => setAllDay(e.currentTarget.checked)} /> All day</label>
         <TimezonePicker class="vselect zone" label="Event timezone" value={eventZone()} onChange={setEventZone} />
       </EditorRow>
+      <Show when={!external && !existing?.series_id}>
+        <EditorRow icon={<Repeat />}>
+          <RepeatField value={repeat()} start={startDay()} onChange={(rule) => { touched.add("repeat"); setRepeat(rule); }} />
+        </EditorRow>
+      </Show>
       <EditorRow icon={<MapPin />}>
         <LocationField store={props.store} prefix="event" placeholder="Add location" value={location()} onInput={typed("location", setLocation)} seen={props.options.locations} />
       </EditorRow>

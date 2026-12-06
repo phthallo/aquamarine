@@ -22,6 +22,7 @@ pub const CASES: &[Case] = &[
     case("ai/runs", runs),
     case("ai/actions", actions),
     case("ai/events-applied-in-a-row", events_in_a_row),
+    case("ai/repeating-event-delete-and-undo", repeating_event_delete),
     case("ai/refuses-scoped-tokens", scoped),
     case("ai/needs-ai-on", needs_ai_on),
     case("ai/run-refusals", run_refusals),
@@ -872,6 +873,71 @@ fn events_in_a_row(env: &Env) -> Outcome {
         let applied = ws.post(&format!("/ai/actions/{action}/apply"), json!({}))?;
         applied.status(200)?;
         applied.same("/status", json!("applied"))?;
+    }
+    Ok(())
+}
+
+/// Deleting a repeating event deletes the event that replaces one of its
+/// occurrences, or keeps it when asked to; undo puts both back as they were.
+fn repeating_event_delete(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let (_, run) = conversation(&ws)?;
+    for keep in [false, true] {
+        let class = ws.create(
+            "/calendar_events",
+            json!({ "title": "CS101", "starts_at": "2026-11-02T09:00:00Z", "ends_at": "2026-11-02T10:00:00Z",
+                "recurrence": "FREQ=WEEKLY;BYDAY=MO,WE", "excluded_dates": ["2026-11-04"] }),
+        )?;
+        let moved = ws.create(
+            "/calendar_events",
+            json!({ "title": "CS101", "starts_at": "2026-11-05T14:00:00Z", "ends_at": "2026-11-05T15:00:00Z",
+                "series_id": class, "original_date": "2026-11-04" }),
+        )?;
+        let action = ws.env.insert(
+            sqlx::query("INSERT INTO ai_actions (ai_run_id, user_id, account_id, tool, arguments, summary, created_at, updated_at) VALUES ($1, $2, $3, 'events_delete', $4, 'Delete event CS101', now(), now()) RETURNING id")
+                .bind(run)
+                .bind(ws.user_id)
+                .bind(ws.account_id)
+                .bind(json!({ "id": class, "keep_changed": keep })),
+        )?;
+        ws.post(&format!("/ai/actions/{action}/apply"), json!({}))?
+            .same("/status", json!("applied"))?;
+        ws.get(&format!("/calendar_events/{class}"))?
+            .refused(404, "not found")?;
+        let kept = ws.get(&format!("/calendar_events/{moved}"))?;
+        if keep {
+            kept.same("/series_id", json!(null))?;
+            kept.same("/original_date", json!(null))?;
+        } else {
+            kept.refused(404, "not found")?;
+        }
+
+        ws.post(&format!("/ai/actions/{action}/undo"), json!({}))?
+            .same("/status", json!("undone"))?;
+        let week = ws.get("/calendar?from=2026-11-02&to=2026-11-08")?;
+        let events: Vec<serde_json::Value> = week
+            .pluck("/days", "events")
+            .iter()
+            .flat_map(|events| events.as_array().cloned().unwrap_or_default())
+            .collect();
+        let starts: Vec<&serde_json::Value> = events.iter().map(|e| &e["starts_at"]).collect();
+        if starts != ["2026-11-02T09:00:00.000Z", "2026-11-05T14:00:00.000Z"] {
+            return Err(format!("keep {keep}: after undo the week holds {starts:?}"));
+        }
+        let (again, changed) = (&events[0], &events[1]);
+        if changed["series_id"] != again["id"] || changed["original_date"] != "2026-11-04" {
+            return Err(format!(
+                "keep {keep}: the moved event came back as {changed}"
+            ));
+        }
+        if keep && changed["id"] != json!(moved) {
+            return Err("the kept event was made a second time".into());
+        }
+        ws.delete(&format!(
+            "/calendar_events/{}",
+            aquamarine_contract::id_of(again)?
+        ))?
+        .status(204)?;
     }
     Ok(())
 }

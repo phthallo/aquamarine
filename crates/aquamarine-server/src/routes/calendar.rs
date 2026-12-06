@@ -25,7 +25,7 @@ use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::changes::Changes;
 use crate::key_ring::Keys;
 use crate::params::{self, Params};
-use crate::{ApiError, AppState, preferences, tags, time, zones};
+use crate::{ApiError, AppState, preferences, recurrence, tags, time, zones};
 
 pub struct CalendarController;
 
@@ -59,11 +59,13 @@ pub fn router() -> Router<AppState> {
 
 const LIMIT: i64 = 200;
 const SOURCES: &[&str] = &["aquamarine", "google"];
-const RECURRENCES: &[&str] = &["yearly"];
+/// The most occurrences of one event that can be skipped.
+const EXCLUDED_LIMIT: usize = 500;
 
 const COLUMNS: &str = "id, task_id, title, starts_at, ends_at, all_day, location, meeting_url, \
                        source, updated_at, ciphertext, key_version, extension_id, record_id, \
-                       recurrence, record_refs, timezone, description";
+                       recurrence, record_refs, timezone, description, excluded_dates, \
+                       series_id, original_date";
 
 /// A calendar event row. Columns a request may leave unstorable are
 /// options, so validation (or the database) can refuse them.
@@ -84,7 +86,18 @@ struct Event {
     key_version: Option<i32>,
     extension_id: Option<String>,
     record_id: Option<String>,
+    /// The rule a repeating event follows (see `crate::recurrence`).
     recurrence: Option<String>,
+    /// The occurrences skipped: their dates on the event's clock, joined
+    /// with commas.
+    excluded_dates: String,
+    /// On an event that replaces one occurrence of a repeating event: that
+    /// event, and the date it replaces.
+    series_id: Option<Uuid>,
+    original_date: Option<NaiveDate>,
+    /// On one occurrence of a repeating event, whose times are that
+    /// occurrence's: the times the event itself has.
+    series_times: Option<(NaiveDateTime, NaiveDateTime)>,
     /// The refs joined with commas, as the column holds them.
     record_refs: String,
     /// The IANA zone the event's times were entered in; null on events
@@ -124,6 +137,10 @@ impl Event {
             extension_id: row.try_get("extension_id")?,
             record_id: row.try_get("record_id")?,
             recurrence: row.try_get("recurrence")?,
+            excluded_dates: row.try_get("excluded_dates")?,
+            series_id: row.try_get("series_id")?,
+            original_date: row.try_get("original_date")?,
+            series_times: None,
             record_refs: row.try_get("record_refs")?,
             timezone: row.try_get("timezone")?,
             stored: None,
@@ -149,6 +166,10 @@ impl Event {
             extension_id: None,
             record_id: None,
             recurrence: None,
+            excluded_dates: String::new(),
+            series_id: None,
+            original_date: None,
+            series_times: None,
             record_refs: String::new(),
             timezone: None,
             stored: None,
@@ -245,11 +266,26 @@ impl Event {
             "extension_id": self.extension_id,
             "record_id": self.record_id,
             "recurrence": self.recurrence,
+            "excluded_dates": recurrence::excluded(&self.excluded_dates)
+                .iter()
+                .map(NaiveDate::to_string)
+                .collect::<Vec<_>>(),
+            "series_id": self.series_id.map(|id| id.to_string()),
+            "original_date": self.original_date.map(|date| date.to_string()),
             "timezone": self.timezone,
             "updated_at": time::json(self.updated_at, zone),
             "tags": tags,
             "record_refs": self.ref_list(),
         });
+        // A repeating event's own times, which an occurrence's differ from;
+        // null on an event that does not repeat.
+        let (starts, ends) = match (self.recurrence.is_some(), self.series_times) {
+            (false, _) => (None, None),
+            (true, Some((starts, ends))) => (Some(starts), Some(ends)),
+            (true, None) => (self.starts_at, self.ends_at),
+        };
+        out["series_starts_at"] = json!(at(starts));
+        out["series_ends_at"] = json!(at(ends));
         // A sealed field the request cannot open is null, never blank.
         if !self.readable() {
             let presence = |s: Option<&str>| s.filter(|s| !params::blank(s)).map(str::to_string);
@@ -282,9 +318,27 @@ impl Event {
         if self
             .recurrence
             .as_deref()
-            .is_some_and(|r| !RECURRENCES.contains(&r))
+            .is_some_and(|r| recurrence::Rule::parse(r).is_none())
         {
             errors.push("Recurrence is not included in the list".to_string());
+        }
+        let skipped: Vec<&str> = self
+            .excluded_dates
+            .split(',')
+            .filter(|date| !date.is_empty())
+            .collect();
+        if skipped.len() > EXCLUDED_LIMIT
+            || skipped.len() != recurrence::excluded(&self.excluded_dates).len()
+        {
+            errors.push(format!(
+                "Excluded dates must be at most {EXCLUDED_LIMIT} YYYY-MM-DD dates"
+            ));
+        }
+        if self.series_id.is_some() != self.original_date.is_some() {
+            errors.push("Series and original date must be given together".to_string());
+        }
+        if self.series_id.is_some() && self.recurrence.is_some() {
+            errors.push("Recurrence must be blank on a changed occurrence".to_string());
         }
         if self
             .timezone
@@ -405,6 +459,29 @@ impl Event {
             self.recurrence = params::present(value)
                 .then(|| params::string(value))
                 .flatten();
+        }
+        // A list, or the dates joined with commas; sorted, each once.
+        let skipped = match params.list("excluded_dates") {
+            Some(items) => Some(items.iter().map(params::to_s).collect::<Vec<_>>()),
+            None => params
+                .scalar("excluded_dates")
+                .map(|value| params::to_s(value).split(',').map(str::to_string).collect()),
+        };
+        if let Some(skipped) = skipped {
+            let mut dates: Vec<String> = skipped
+                .iter()
+                .map(|date| params::strip(date).to_string())
+                .filter(|date| !date.is_empty())
+                .collect();
+            dates.sort();
+            dates.dedup();
+            self.excluded_dates = dates.join(",");
+        }
+        if let Some(value) = params.scalar("series_id") {
+            self.series_id = Uuid::parse_str(&params::to_s(value)).ok();
+        }
+        if let Some(value) = params.scalar("original_date") {
+            self.original_date = time::parse_date(&params::to_s(value));
         }
         // `RecordRefs.from_param`: stripped, blanks and repeats dropped.
         if let Some(items) = params.list("record_refs") {
@@ -588,9 +665,9 @@ async fn write(
                 "INSERT INTO calendar_events (id, account_id, task_id, title, starts_at, ends_at, \
                  all_day, location, meeting_url, source, extension_id, record_id, recurrence, \
                  record_refs, ciphertext, key_version, created_at, updated_at, timezone, \
-                 description) \
+                 description, excluded_dates, series_id, original_date) \
                  VALUES ($15, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $16, $17, \
-                 $14, $14, $18, $19) RETURNING {COLUMNS}"
+                 $14, $14, $18, $19, $20, $21, $22) RETURNING {COLUMNS}"
             ))
             .bind(account)
             .bind(event.task_id)
@@ -611,6 +688,9 @@ async fn write(
             .bind(event.key_version)
             .bind(&event.timezone)
             .bind(&event.description)
+            .bind(&event.excluded_dates)
+            .bind(event.series_id)
+            .bind(event.original_date)
             .fetch_one(&mut *conn)
             .await?;
             let saved = Event::from_row(&row)?;
@@ -635,7 +715,8 @@ async fn write(
                 "UPDATE calendar_events SET title = $2, starts_at = $3, ends_at = $4, all_day = $5, \
                  location = $6, meeting_url = $7, recurrence = $8, record_id = $9, record_refs = $10, \
                  updated_at = $11, ciphertext = $12, key_version = $13, timezone = $14, \
-                 description = $15 WHERE id = $1 RETURNING {COLUMNS}"
+                 description = $15, excluded_dates = $16, series_id = $17, original_date = $18 \
+                 WHERE id = $1 RETURNING {COLUMNS}"
             ))
             .bind(event.id)
             .bind(title)
@@ -652,6 +733,9 @@ async fn write(
             .bind(event.key_version)
             .bind(&event.timezone)
             .bind(&event.description)
+            .bind(&event.excluded_dates)
+            .bind(event.series_id)
+            .bind(event.original_date)
             .fetch_one(&mut *conn)
             .await?;
             Event::from_row(&row)?
@@ -739,8 +823,9 @@ fn assign_sealed(event: &mut Event, params: &Params) -> Result<bool, ApiError> {
 }
 
 /// `GET /calendar_events`: an extension's events (its token's, or the
-/// `extension_id` asked for), the plain events linking `reference`, or the
-/// events carrying `tag`; newest first.
+/// `extension_id` asked for), the events that replace single occurrences of
+/// the repeating event `series_id`, the plain events linking `reference`,
+/// or the events carrying `tag`; newest first.
 async fn index(
     ctx: EventCtx,
     State(state): State<AppState>,
@@ -767,6 +852,15 @@ async fn index(
         .bind(extension)
         .bind(record)
         .bind(uuid_text(&params.text("id")))
+        .fetch_all(&mut *conn)
+        .await?
+    } else if params.present("series_id") {
+        sqlx::query(&format!(
+            "SELECT {COLUMNS} FROM calendar_events WHERE account_id = $1 AND series_id = $2 \
+             ORDER BY starts_at DESC LIMIT {LIMIT}"
+        ))
+        .bind(account)
+        .bind(uuid_text(&params.text("series_id")))
         .fetch_all(&mut *conn)
         .await?
     } else if params.present("reference") {
@@ -932,13 +1026,8 @@ async fn destroy(
 ) -> Result<StatusCode, ApiError> {
     let mut tx = state.pool.begin().await?;
     let event = find(&mut tx, &ctx, &id).await?;
-    tags::remove_all(&mut tx, "CalendarEvent", event.id).await?;
-    sqlx::query("DELETE FROM calendar_events WHERE id = $1")
-        .bind(event.id)
-        .execute(&mut *tx)
-        .await?;
     let mut changes = Changes::new(ctx.account.id);
-    changes.deleted("CalendarEvent", event.id);
+    delete(&mut tx, &mut changes, ctx.account.id, event.id).await?;
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
     events.send(&state.pool);
@@ -1031,13 +1120,86 @@ pub(crate) async fn destroy_event(
     let mut event = find_in(conn, account, id).await?;
     event.open(keys);
     let body = serialize(conn, &event, zone).await?;
-    tags::remove_all(conn, "CalendarEvent", event.id).await?;
-    sqlx::query("DELETE FROM calendar_events WHERE id = $1")
-        .bind(event.id)
-        .execute(&mut *conn)
-        .await?;
-    changes.deleted("CalendarEvent", event.id);
+    delete(conn, changes, account, event.id).await?;
     Ok(body)
+}
+
+/// Makes the events that replace single occurrences of the repeating event
+/// `id` events of their own, so deleting it leaves them.
+pub(crate) async fn keep_changed(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    account: Uuid,
+    id: &str,
+) -> Result<(), ApiError> {
+    let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
+    let kept: Vec<Uuid> = sqlx::query_scalar(
+        "UPDATE calendar_events SET series_id = NULL, original_date = NULL, \
+         updated_at = now() AT TIME ZONE 'utc' \
+         WHERE account_id = $1 AND series_id = $2 RETURNING id",
+    )
+    .bind(account)
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await?;
+    for id in kept {
+        changes.updated("CalendarEvent", id);
+    }
+    Ok(())
+}
+
+/// Makes the event `id` replace the occurrence of `series` on `date` again;
+/// false when the event is gone.
+pub(crate) async fn replace_occurrence(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    account: Uuid,
+    id: Uuid,
+    series: Uuid,
+    date: NaiveDate,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query(
+        "UPDATE calendar_events SET series_id = $3, original_date = $4, \
+         updated_at = now() AT TIME ZONE 'utc' \
+         WHERE account_id = $1 AND id = $2",
+    )
+    .bind(account)
+    .bind(id)
+    .bind(series)
+    .bind(date)
+    .execute(&mut *conn)
+    .await?;
+    if done.rows_affected() > 0 {
+        changes.updated("CalendarEvent", id);
+    }
+    Ok(done.rows_affected() > 0)
+}
+
+/// Deletes an event and, with a repeating one, the events that replace
+/// single occurrences of it.
+async fn delete(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    account: Uuid,
+    id: Uuid,
+) -> Result<(), sqlx::Error> {
+    let mut ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM calendar_events WHERE account_id = $1 AND series_id = $2",
+    )
+    .bind(account)
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await?;
+    ids.push(id);
+    for id in ids {
+        tags::remove_all(conn, "CalendarEvent", id).await?;
+        sqlx::query("DELETE FROM calendar_events WHERE id = $1")
+            .bind(id)
+            .execute(&mut *conn)
+            .await?;
+        changes.deleted("CalendarEvent", id);
+    }
+    Ok(())
 }
 
 async fn find_in(conn: &mut PgConnection, account: Uuid, id: &str) -> Result<Event, ApiError> {
@@ -1069,9 +1231,9 @@ pub(crate) async fn occurring_json(
     serialize_all(conn, &found, zone).await
 }
 
-/// `CalendarEvent.occurring`: events overlapping `from..to`, a yearly one
-/// once for each year it falls in, in start order. An occurrence keeps the
-/// event's id with that year's times.
+/// `CalendarEvent.occurring`: events overlapping `from..to`, a repeating
+/// one once for each occurrence in it, in start order. An occurrence keeps
+/// the event's id with its own times.
 async fn occurring(
     conn: &mut PgConnection,
     account: Uuid,
@@ -1088,7 +1250,7 @@ async fn occurring(
     .bind(to)
     .fetch_all(&mut *conn)
     .await?;
-    let yearly = sqlx::query(&format!(
+    let repeating = sqlx::query(&format!(
         "SELECT {COLUMNS} FROM calendar_events WHERE account_id = $1 AND recurrence IS NOT NULL \
          AND starts_at < $2"
     ))
@@ -1097,14 +1259,22 @@ async fn occurring(
     .fetch_all(&mut *conn)
     .await?;
     let mut out = events(&once)?;
-    for event in events(&yearly)? {
+    for event in events(&repeating)? {
         let (Some(starts), Some(ends)) = (event.starts_at, event.ends_at) else {
             continue;
         };
-        for (start, finish) in tasks::yearly_occurrences(starts, ends, from, to, zone) {
+        let own = recurrence::zone(event.timezone.as_deref(), zone);
+        for (start, finish) in recurrence::occurrences(
+            event.recurrence.as_deref(),
+            &event.excluded_dates,
+            (starts, ends),
+            (from, to),
+            own,
+        ) {
             let mut copy = event.clone();
             copy.starts_at = Some(start);
             copy.ends_at = Some(finish);
+            copy.series_times = Some((starts, ends));
             out.push(copy);
         }
     }

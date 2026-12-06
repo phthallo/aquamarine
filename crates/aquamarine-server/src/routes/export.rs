@@ -351,6 +351,9 @@ async fn export_json_value(
         ("all_day", Bool),
         ("source", Text),
         ("recurrence", Text),
+        ("excluded_dates", Text),
+        ("series_id", Id),
+        ("original_date", Date),
         ("extension_id", Text),
         ("record_id", Text),
     ];

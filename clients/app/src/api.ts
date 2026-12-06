@@ -223,6 +223,8 @@ export class Api {
   calendar(from: string, to: string, zone?: string) { return this.get<Calendar>("/calendar", zone ? { from, to, zone } : { from, to }); }
   taggedEvents(tag: string) { return this.get<CalendarEvent[]>("/calendar_events", { tag }); }
   event(id: string) { return this.get<CalendarEvent>(`/calendar_events/${id}`); }
+  // The events that replace single occurrences of a repeating event.
+  changedOccurrences(seriesId: string) { return this.get<CalendarEvent[]>("/calendar_events", { series_id: seriesId }); }
   // Plain events only: the device's link index finds the encrypted ones.
   eventsLinking(ref: string) { return this.get<CalendarEvent[]>("/calendar_events", { reference: ref }); }
   // `id`: picked by this device and sent on every attempt, so a retried
@@ -390,7 +392,9 @@ export class Api {
   }
   // Reads dates, times, repeats, places, durations, priorities, tags and
   // project keywords out of one line with the server's capture rules.
-  parse(text: string) { return this.post<Parsed>("/parse", { text }); }
+  // `kind` "event": the text is an event's title, which can also name a
+  // repeat and a time range.
+  parse(text: string, kind?: "event") { return this.post<Parsed>("/parse", kind ? { text, kind } : { text }); }
   // The task with its subtasks.
   task(id: string) { return this.get<Task & { subtasks: Task[] }>(`/tasks/${id}`); }
   createTask(attrs: Partial<Task>, id?: string) { return this.post<Task>("/tasks", id ? { ...attrs, id } : attrs); }

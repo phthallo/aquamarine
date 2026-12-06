@@ -7,6 +7,7 @@ import { dayOf, validTimezone } from "./zone";
 import { CORE, forgetKeys, keysFor, loadedKeys, type Sealer } from "./collection_keys";
 import { forgetLinkIndex } from "./link_index";
 import { EVENT_FIELDS, NO_PAGE_KEY, PAGE_FIELDS, Sealing } from "./sealing";
+import { occurrencesIn, writtenEvent } from "./recurrence";
 import { derivedFields, linkTargets } from "./markdown";
 import { referencesIn } from "./references";
 import { batches, ImportStopped, readAttachments, readVault, rewriteNotes, type ImportPlanItem } from "./vault_import";
@@ -1205,7 +1206,7 @@ export class Store extends EventTarget {
 
   updateEvent(id: string, attrs: Partial<CalendarEvent>) {
     const known = this.findEvent(id, []);
-    if (known) this.placeOnToday(id, { ...known, ...attrs, id });
+    if (known) this.placeOnToday(id, { ...writtenEvent(known, attrs), id });
     const external = known != null && known.source != null && known.source !== "aquamarine";
     // An encrypted event's text is sealed as a whole, so a change to one
     // field sends them all. A connected calendar's event is never sealed.
@@ -1377,7 +1378,7 @@ export class Store extends EventTarget {
       const known = entry.kind === "event.create" ? undefined : this.findEvent(entry.id, days);
       for (const day of days) day.events = day.events.filter((e) => e.id !== entry.id);
       if (entry.kind === "event.create") placeEvent(days, { source: "aquamarine", ...entry.attrs, id: entry.id } as CalendarEvent);
-      else if (entry.kind === "event.update" && known) placeEvent(days, { ...known, ...entry.attrs, id: entry.id });
+      else if (entry.kind === "event.update" && known) placeEvent(days, { ...writtenEvent(known, entry.attrs), id: entry.id });
     }
     return { ...calendar, days };
   }
@@ -1905,6 +1906,7 @@ export class Store extends EventTarget {
         if (entry.attrs.parent_id === local) entry.attrs.parent_id = id;
         if (entry.attrs.project_id === local) entry.attrs.project_id = id;
         if (entry.attrs.page_id === local) entry.attrs.page_id = id;
+        if (entry.attrs.series_id === local) entry.attrs.series_id = id;
         if (entry.kind === "routine.create" || entry.kind === "routine.update") {
           for (const step of entry.attrs.steps_attributes || []) if (step.page_id === local) step.page_id = id;
         }
@@ -3219,16 +3221,21 @@ function within(promise: Promise<unknown>, ms: number): Promise<void> {
   return Promise.race([promise.then(() => {}, () => {}), timeout]).finally(() => clearTimeout(timer));
 }
 
-// Adds an event to each day it overlaps, in start order.
+// Adds an event to each day it overlaps, in start order; a repeating one
+// once for each of its occurrences in the days.
 function placeEvent(days: { date: string; events: CalendarEvent[] }[], event: CalendarEvent) {
-  const start = new Date(event.starts_at).getTime();
-  const end = new Date(event.ends_at).getTime();
-  for (const day of days) {
-    const [y, m, d] = day.date.split("-").map(Number);
-    const dayStart = new Date(y, m - 1, d).getTime();
-    const dayEnd = new Date(y, m - 1, d + 1).getTime();
-    if (start < dayEnd && (end > dayStart || start >= dayStart)) {
-      day.events = [...day.events, event].sort((a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime());
+  if (!days.length) return;
+  const dates = days.map((d) => d.date).sort();
+  for (const one of occurrencesIn(event, dates[0], dates[dates.length - 1])) {
+    const start = new Date(one.starts_at).getTime();
+    const end = new Date(one.ends_at).getTime();
+    for (const day of days) {
+      const [y, m, d] = day.date.split("-").map(Number);
+      const dayStart = new Date(y, m - 1, d).getTime();
+      const dayEnd = new Date(y, m - 1, d + 1).getTime();
+      if (start < dayEnd && (end > dayStart || start >= dayStart)) {
+        day.events = [...day.events, one].sort((a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime());
+      }
     }
   }
 }

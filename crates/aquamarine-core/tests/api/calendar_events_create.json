@@ -28,6 +28,11 @@
     "extension_id": null,
     "record_id": null,
     "recurrence": null,
+    "excluded_dates": [],
+    "series_id": null,
+    "original_date": null,
+    "series_starts_at": null,
+    "series_ends_at": null,
     "timezone": "UTC",
     "updated_at": "2026-11-12T00:00:00.000Z",
     "tags": [

@@ -22,7 +22,7 @@ use super::tasks::{self, Fields, Stored, Ws};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params};
-use crate::{ApiError, AppState, tags, time};
+use crate::{ApiError, AppState, recurrence, tags, time};
 
 pub struct CapturesController;
 
@@ -361,6 +361,111 @@ fn parse_line(
         trimmed.to_string()
     };
     Ok(r)
+}
+
+/// A line typed as a calendar event's title: `parse_line`, and also the
+/// repeat it names (see `recurrence::phrase`) as a rule, and a time range
+/// ("10-11:30am") as the start and the length.
+fn parse_event_line(
+    line: &str,
+    today: NaiveDate,
+    zone: Tz,
+    projects: &[Project],
+) -> Result<(Parsed, Option<String>), ApiError> {
+    let mut text = line.to_string();
+    let mut repeat = None;
+    if let Some(phrase) = recurrence::phrase(line, today) {
+        text = phrase.rest;
+        // Read below as the event's day.
+        if let Some(start) = phrase.start {
+            text.push_str(&format!(" {start}"));
+        }
+        repeat = Some(phrase.rule.to_string());
+    }
+    let length = time_range(&text).map(|(spoken, (hour, minute), minutes)| {
+        // Read below as the event's start.
+        text.replace_range(spoken, &format!(" at {hour:02}:{minute:02} "));
+        minutes
+    });
+    let mut parsed = parse_line(&text, today, zone, projects)?;
+    if length.is_some() {
+        parsed.duration_minutes = length;
+    }
+    parsed.recurrence = None;
+    Ok((parsed, repeat))
+}
+
+/// "10-11:30am", "from 2pm to 3:30pm", "at 9:00 - 10:30".
+static TIME_RANGE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"(?i)\b(?:(?:from|at){S}+)?({D}{{1,2}})(?::({D}{{2}}))?{S}?(am|pm)?{S}*(?:-|–|—|to){S}*({D}{{1,2}})(?::({D}{{2}}))?{S}?(am|pm)?\b"
+    ))
+    .expect("a valid pattern")
+});
+
+/// The first time range in `text`: where it is, its start on the clock and
+/// its length in minutes. One "am" or "pm" covers both ends when that puts
+/// the end after the start ("10-11:30am", "11am-1"); without either, both
+/// ends need minutes ("9:00-10:30"), so "pages 2-4" is not a range.
+fn time_range(text: &str) -> Option<(std::ops::Range<usize>, (u32, u32), i64)> {
+    TIME_RANGE.captures_iter(text).find_map(|c| {
+        let number = |at: usize| c.get(at).and_then(|m| m.as_str().parse::<u32>().ok());
+        let pm = |at: usize| c.get(at).map(|m| m.as_str().eq_ignore_ascii_case("pm"));
+        let (from_hour, to_hour) = (number(1)?, number(4)?);
+        let (from_minute, to_minute) = (number(2), number(5));
+        if from_minute.unwrap_or(0) > 59 || to_minute.unwrap_or(0) > 59 {
+            return None;
+        }
+        let on_dial = |hour: u32| (1..=12).contains(&hour);
+        let at = |hour: u32, minute: Option<u32>, pm: bool| {
+            i64::from((hour % 12 + if pm { 12 } else { 0 }) * 60 + minute.unwrap_or(0))
+        };
+        let (start, mut end) = match (pm(3), pm(6)) {
+            (None, None) => {
+                if from_minute.is_none() || to_minute.is_none() || from_hour > 23 || to_hour > 24 {
+                    return None;
+                }
+                (
+                    i64::from(from_hour * 60 + from_minute.unwrap_or(0)),
+                    i64::from(to_hour * 60 + to_minute.unwrap_or(0)),
+                )
+            }
+            _ if !on_dial(from_hour) || !on_dial(to_hour) => return None,
+            (Some(first), Some(second)) => (
+                at(from_hour, from_minute, first),
+                at(to_hour, to_minute, second),
+            ),
+            (None, Some(second)) => {
+                let end = at(to_hour, to_minute, second);
+                let same = at(from_hour, from_minute, second);
+                let start = if same < end {
+                    same
+                } else {
+                    at(from_hour, from_minute, !second)
+                };
+                (start, end)
+            }
+            (Some(first), None) => {
+                let start = at(from_hour, from_minute, first);
+                let same = at(to_hour, to_minute, first);
+                let end = if same > start {
+                    same
+                } else {
+                    at(to_hour, to_minute, !first)
+                };
+                (start, end)
+            }
+        };
+        // "10pm-2am" ends the next day.
+        if end <= start {
+            end += 1440;
+        }
+        let clock = (
+            u32::try_from(start / 60).ok()?,
+            u32::try_from(start % 60).ok()?,
+        );
+        Some((c.get(0)?.range(), clock, end - start))
+    })
 }
 
 /// Whether the word ending at `at` goes on with an apostrophe and a letter,
@@ -712,8 +817,16 @@ async fn parse(
     } else {
         Vec::new()
     };
-    let r = parse_line(&line, time::today(ctx.zone), ctx.zone, &projects)?;
-    Ok(Json(json!({
+    let today = time::today(ctx.zone);
+    // `kind=event`: the line is an event's title, which can also name a
+    // repeat and a time range.
+    let event = params.text("kind") == "event";
+    let (r, repeat) = if event {
+        parse_event_line(&line, today, ctx.zone, &projects)?
+    } else {
+        (parse_line(&line, today, ctx.zone, &projects)?, None)
+    };
+    let mut body = json!({
         "due_on": r.due_on.map(|d| d.to_string()),
         "scheduled_at": r.scheduled_at.map(|at| time::json(at, ctx.zone)),
         "duration_minutes": r.duration_minutes,
@@ -723,7 +836,11 @@ async fn parse(
         "location": r.location,
         "title": r.title,
         "project_id": r.project_id.map(|id| id.to_string()),
-    })))
+    });
+    if event {
+        body["repeat"] = json!(repeat);
+    }
+    Ok(Json(body))
 }
 
 #[cfg(test)]
@@ -1005,5 +1122,57 @@ mod tests {
         let long = captured(&format!("{}\n- milk", "word ".repeat(20)));
         assert!(long[0].2[0].chars().count() <= 40);
         assert!(!long[0].2[0].ends_with('-'));
+    }
+
+    #[test]
+    fn an_event_title_names_its_class_times_place_and_repeat() {
+        let event = |line: &str| parse_event_line(line, TUESDAY, Tz::UTC, &[]).expect("a parse");
+        let (class, repeat) =
+            event("CS101 every mon and wed 10-11:30am @ Room 204, until dec 12 #uni");
+        assert_eq!(class.title, "CS101");
+        assert_eq!(
+            repeat.as_deref(),
+            Some("FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20261212")
+        );
+        assert_eq!(class.scheduled_at, at(2026, 11, 3, 10, 0));
+        assert_eq!(class.duration_minutes, Some(90));
+        assert_eq!(class.location.as_deref(), Some("Room 204"));
+        assert_eq!(class.tags, ["uni"]);
+        assert_eq!(class.recurrence, None);
+
+        let (lab, repeat) = event("Chem lab fortnightly on thursdays starting jan 14 2-5pm");
+        assert_eq!(lab.title, "Chem lab");
+        assert_eq!(repeat.as_deref(), Some("FREQ=WEEKLY;INTERVAL=2;BYDAY=TH"));
+        assert_eq!(lab.scheduled_at, at(2027, 1, 14, 14, 0));
+        assert_eq!(lab.duration_minutes, Some(180));
+
+        // A task title keeps the words an event title reads.
+        let task = parsed("CS101 every monday 10-11:30am");
+        assert_eq!(task.recurrence, Some("weekly"));
+        assert_eq!(task.duration_minutes, None);
+    }
+
+    #[test]
+    fn time_ranges_give_a_start_and_a_length() {
+        let cases = [
+            ("Tutorial 10-11:30am", Some(((10, 0), 90))),
+            ("Tutorial 10am-12pm", Some(((10, 0), 120))),
+            ("Tutorial 11-1pm", Some(((11, 0), 120))),
+            ("Tutorial 11am-1", Some(((11, 0), 120))),
+            ("Tutorial from 2pm to 3:30pm", Some(((14, 0), 90))),
+            ("Tutorial at 9:00 – 10:30", Some(((9, 0), 90))),
+            ("Tutorial 13:15-14:00", Some(((13, 15), 45))),
+            ("Tutorial 2 PM - 4 PM", Some(((14, 0), 120))),
+            ("Night shift 10pm-2am", Some(((22, 0), 240))),
+            ("Read pages 2-4", None),
+            ("Call 555-1234", None),
+            ("Due 2026-12-01", None),
+            ("Tutorial 14-15pm", None),
+            ("Tutorial 3pm", None),
+        ];
+        for (line, expected) in cases {
+            let read = time_range(line).map(|(_, clock, minutes)| (clock, minutes));
+            assert_eq!(read, expected, "{line}");
+        }
     }
 }

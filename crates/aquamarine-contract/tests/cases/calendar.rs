@@ -14,6 +14,7 @@ pub const CASES: &[Case] = &[
     case("calendar/events-index-by-reference", index_reference),
     case("calendar/events-index-by-tag", index_tag),
     case("calendar/events-destroy", destroy),
+    case("calendar/events-repeat", repeat),
     case("calendar/events-refused-writes", refused_writes),
     case("calendar/events-extension-token", extension_token),
     case("calendar/show", calendar_show),
@@ -172,6 +173,132 @@ fn calendar_show(env: &Env) -> Outcome {
     resp.same("/from", json!(from))?;
     if resp.at("/days").as_array().map(Vec::len) != Some(2) {
         return Err(format!("days: {}", resp.at("/days")));
+    }
+    Ok(())
+}
+
+/// A class on Mondays and Wednesdays at 09:00 in Sydney, whose clocks go
+/// back an hour on 5 April 2026: its occurrences, a skipped one, one moved
+/// to another time, and what deleting the class takes with it.
+fn repeat(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let class = ws.post(
+        "/calendar_events",
+        json!({ "title": "CS101", "timezone": "Australia/Sydney", "starts_at": "2026-03-02T09:00", "ends_at": "2026-03-02T10:00",
+            "recurrence": "freq=weekly;byday=we,mo;until=20260408" }),
+    )?;
+    class.status(201)?;
+    class.same(
+        "/recurrence",
+        json!("freq=weekly;byday=we,mo;until=20260408"),
+    )?;
+    class.same("/series_starts_at", json!("2026-03-01T22:00:00.000Z"))?;
+    let id = aquamarine_contract::id_of(&class.body)?;
+    let path = format!("/calendar_events/{id}");
+    let starts = |from: &str, to: &str| -> Result<Vec<serde_json::Value>, String> {
+        let resp = ws.get(&format!(
+            "/calendar?from={from}&to={to}&zone=Australia%2FSydney"
+        ))?;
+        resp.status(200)?;
+        Ok(resp
+            .pluck("/days", "events")
+            .iter()
+            .flat_map(|events| events.as_array().cloned().unwrap_or_default())
+            .map(|event| json!([event["id"], event["starts_at"]]))
+            .collect())
+    };
+    let own = |start: &str| json!([id, start]);
+
+    // 09:00 on both sides of the clock change; the last class is on the
+    // rule's last day.
+    let around = starts("2026-03-30", "2026-04-12")?;
+    let expected = vec![
+        own("2026-03-30T09:00:00.000+11:00"),
+        own("2026-04-01T09:00:00.000+11:00"),
+        own("2026-04-06T09:00:00.000+10:00"),
+        own("2026-04-08T09:00:00.000+10:00"),
+    ];
+    if around != expected {
+        return Err(format!("occurrences: {around:?}"));
+    }
+
+    // Wednesday 1 April is skipped, and Monday 6 April moves to the afternoon.
+    ws.patch(
+        &path,
+        json!({ "excluded_dates": ["2026-04-06", "2026-04-01", "2026-04-01"] }),
+    )?
+    .same("/excluded_dates", json!(["2026-04-01", "2026-04-06"]))?;
+    let moved = ws.post(
+        "/calendar_events",
+        json!({ "title": "CS101", "timezone": "Australia/Sydney", "starts_at": "2026-04-06T14:00", "ends_at": "2026-04-06T15:00",
+            "series_id": id, "original_date": "2026-04-06" }),
+    )?;
+    moved.status(201)?;
+    moved.same("/series_id", json!(id))?;
+    moved.same("/original_date", json!("2026-04-06"))?;
+    moved.same("/series_starts_at", json!(null))?;
+    let moved = aquamarine_contract::id_of(&moved.body)?;
+    let week = starts("2026-03-30", "2026-04-12")?;
+    let expected = vec![
+        own("2026-03-30T09:00:00.000+11:00"),
+        json!([moved, "2026-04-06T14:00:00.000+10:00"]),
+        own("2026-04-08T09:00:00.000+10:00"),
+    ];
+    if week != expected {
+        return Err(format!("after a skip and a move: {week:?}"));
+    }
+    let changed = ws.get(&format!("/calendar_events?series_id={id}"))?;
+    if changed.pluck("", "id") != vec![json!(moved)] {
+        return Err(format!(
+            "changed occurrences: {:?}",
+            changed.pluck("", "id")
+        ));
+    }
+
+    for (body, message) in [
+        (
+            json!({ "recurrence": "FREQ=HOURLY" }),
+            "Recurrence is not included in the list",
+        ),
+        (
+            json!({ "excluded_dates": ["April 1"] }),
+            "Excluded dates must be at most 500 YYYY-MM-DD dates",
+        ),
+        (
+            json!({ "original_date": "2026-04-06" }),
+            "Series and original date must be given together",
+        ),
+    ] {
+        ws.patch(&path, body)?.refused(422, message)?;
+    }
+    ws.patch(
+        &format!("/calendar_events/{moved}"),
+        json!({ "recurrence": "weekly" }),
+    )?
+    .refused(422, "Recurrence must be blank on a changed occurrence")?;
+
+    // An event made its own again outlives the class.
+    let kept = ws.create(
+        "/calendar_events",
+        json!({ "title": "CS101 revision", "starts_at": "2026-04-01T14:00:00Z", "ends_at": "2026-04-01T15:00:00Z",
+            "series_id": id, "original_date": "2026-04-01" }),
+    )?;
+    let freed = ws.patch(
+        &format!("/calendar_events/{kept}"),
+        json!({ "series_id": null, "original_date": null }),
+    )?;
+    freed.same("/series_id", json!(null))?;
+    freed.same("/original_date", json!(null))?;
+
+    // The class takes the moved one with it.
+    ws.delete(&path)?.status(204)?;
+    ws.get(&format!("/calendar_events/{kept}"))?.status(200)?;
+    ws.delete(&format!("/calendar_events/{kept}"))?
+        .status(204)?;
+    ws.get(&format!("/calendar_events/{moved}"))?
+        .refused(404, "not found")?;
+    if !starts("2026-03-30", "2026-04-12")?.is_empty() {
+        return Err("events left after the class was deleted".into());
     }
     Ok(())
 }

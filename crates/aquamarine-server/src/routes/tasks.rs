@@ -21,7 +21,7 @@ use super::projects::{id_list, page_of};
 use crate::auth::{Account, Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params};
-use crate::{ApiError, AppState, preferences, tags, time};
+use crate::{ApiError, AppState, preferences, recurrence, tags, time};
 
 pub struct TasksController;
 
@@ -1730,8 +1730,15 @@ fn place(
 struct Busy {
     /// Each task's start and length.
     tasks: Vec<(NaiveDateTime, TimeDelta)>,
-    /// Each event's start, end, and whether it repeats yearly.
-    events: Vec<(NaiveDateTime, NaiveDateTime, bool)>,
+    events: Vec<BusyEvent>,
+}
+
+struct BusyEvent {
+    starts: NaiveDateTime,
+    ends: NaiveDateTime,
+    recurrence: Option<String>,
+    excluded_dates: String,
+    zone: Tz,
 }
 
 impl Busy {
@@ -1761,7 +1768,8 @@ impl Busy {
         })
         .collect::<Result<_, sqlx::Error>>()?;
         let events = sqlx::query(
-            "SELECT starts_at, ends_at, recurrence FROM calendar_events WHERE account_id = $1 \
+            "SELECT starts_at, ends_at, recurrence, excluded_dates, timezone \
+             FROM calendar_events WHERE account_id = $1 \
              AND task_id IS NULL AND starts_at < $3 \
              AND (recurrence IS NOT NULL OR ends_at > $2)",
         )
@@ -1772,11 +1780,14 @@ impl Busy {
         .await?
         .iter()
         .map(|row| {
-            Ok((
-                row.try_get("starts_at")?,
-                row.try_get("ends_at")?,
-                row.try_get::<Option<String>, _>("recurrence")?.is_some(),
-            ))
+            let timezone: Option<String> = row.try_get("timezone")?;
+            Ok(BusyEvent {
+                starts: row.try_get("starts_at")?,
+                ends: row.try_get("ends_at")?,
+                recurrence: row.try_get("recurrence")?,
+                excluded_dates: row.try_get("excluded_dates")?,
+                zone: recurrence::zone(timezone.as_deref(), ws.zone),
+            })
         })
         .collect::<Result<_, sqlx::Error>>()?;
         Ok(Self { tasks, events })
@@ -1810,18 +1821,16 @@ fn open_day(
         .map(|&(at, length)| (at, at + length))
         .collect();
     // `CalendarEvent.occurring`, less the events that are task blocks.
-    for &(starts, ends, yearly) in &loaded.events {
-        if starts >= day_end {
+    for event in &loaded.events {
+        if event.starts >= day_end {
             continue;
         }
-        if !yearly {
-            if ends > day_start {
-                busy.push((starts, ends));
-            }
-            continue;
-        }
-        busy.extend(yearly_occurrences(
-            starts, ends, day_start, day_end, ws.zone,
+        busy.extend(recurrence::occurrences(
+            event.recurrence.as_deref(),
+            &event.excluded_dates,
+            (event.starts, event.ends),
+            (day_start, day_end),
+            event.zone,
         ));
     }
     OpenDay {
@@ -1832,39 +1841,6 @@ fn open_day(
         window: end - start,
         busy,
     }
-}
-
-/// The occurrences of a yearly event from `starts` to `ends` that overlap
-/// `from..to`, earliest first.
-pub(crate) fn yearly_occurrences(
-    starts: NaiveDateTime,
-    ends: NaiveDateTime,
-    from: NaiveDateTime,
-    to: NaiveDateTime,
-    zone: Tz,
-) -> impl Iterator<Item = (NaiveDateTime, NaiveDateTime)> {
-    let first = time::date_in(starts, zone).year();
-    (time::date_in(from, zone).year() - 1..=time::date_in(to, zone).year())
-        .map(move |year| year - first)
-        .filter(|shift| *shift >= 0)
-        .map(move |shift| {
-            (
-                advance_years(starts, shift, zone),
-                advance_years(ends, shift, zone),
-            )
-        })
-        .filter(move |(s, e)| *s < to && *e > from)
-}
-
-/// `advance(years:)` in `zone`: Feb 29 falls back to Feb 28.
-pub(crate) fn advance_years(at: NaiveDateTime, years: i32, zone: Tz) -> NaiveDateTime {
-    let local = zone.from_utc_datetime(&at).naive_local();
-    let shifted = if years >= 0 {
-        local.checked_add_months(Months::new(years.unsigned_abs() * 12))
-    } else {
-        local.checked_sub_months(Months::new(years.unsigned_abs() * 12))
-    };
-    time::local(zone, shifted.unwrap_or(local))
 }
 
 /// `Planner#free_slot`: the first gap of `duration` from `from` that ends

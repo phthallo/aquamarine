@@ -2415,6 +2415,12 @@ span.ai-due { cursor: default; line-height: 22px; }
 .form-error { color: var(--danger); font-size: var(--text-sm); margin: 0; }
 .form-error a { color: inherit; text-decoration: underline; }
 .event-editor .zone { min-height: 28px; padding: 0 6px; font-size: var(--text-sm); width: auto; max-width: 14em; }
+.erow .field.repeat-every { flex-direction: row; align-items: center; gap: 4px; }
+.erow .field.repeat-every input { width: 48px; padding-right: 2px; }
+.erow .field.repeat-every .muted { font-size: var(--text-sm); }
+.erow .repeat-days { display: inline-flex; gap: 2px; padding-left: 11px; }
+.erow .repeat-days .chip { justify-content: center; min-width: 26px; min-height: 26px; padding: 0; }
+.confirm label.row { display: flex; align-items: center; gap: 8px; font-size: var(--text-sm); cursor: pointer; }
 .tz-trigger { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; min-height: 36px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .tz-trigger::after { content: ""; flex: none; width: 6px; height: 6px; margin: -3px 0 0 auto; border: solid var(--ink-3); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
 .tz-trigger:hover { background: color-mix(in srgb, var(--ink) 6%, var(--bg)); }
