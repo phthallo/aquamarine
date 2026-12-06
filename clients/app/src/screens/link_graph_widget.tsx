@@ -1,6 +1,6 @@
 // The Links widget: the open note's neighbourhood as a graph, or as two
 // lists when the tile is too narrow to draw it.
-import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, on, Show } from "solid-js";
 import { Calendar, Ellipsis, SquareCheckBig, type LucideProps } from "lucide-solid";
 import type { Component } from "solid-js";
 import { useStore } from "../solid";
@@ -15,7 +15,7 @@ import { EXTENSION_ICONS } from "../extensions/icons";
 import { openRecord } from "./open_reference";
 import { Segmented } from "~/ui/segmented";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
-import { NARROW_WIDTH, SHORT_HEIGHT, TILE_WIDTHS } from "~/ui/responsive";
+import { NARROW_WIDTH, SHORT_HEIGHT, TILE_WIDTHS, useBox } from "~/ui/responsive";
 
 const NO_LINKS = "No links yet. Type [[ in the note to link one.";
 const BAR = 32;
@@ -263,26 +263,10 @@ export function openGraph(store: Store, nav: GraphNav, pageId: string) {
   });
 }
 
-// The size of `el`, kept current. 0 × 0 until it has a layout.
-function useBox(el: () => HTMLElement | undefined) {
-  const [box, setBox] = createSignal({ width: 0, height: 0 }, { equals: (a, b) => a.width === b.width && a.height === b.height });
-  onMount(() => {
-    const node = el();
-    if (!node || typeof ResizeObserver !== "function") return;
-    const observer = new ResizeObserver(() => {
-      const { width, height } = node.getBoundingClientRect();
-      setBox({ width: Math.floor(width), height: Math.floor(height) });
-    });
-    observer.observe(node);
-    onCleanup(() => observer.disconnect());
-  });
-  return box;
-}
-
 export function LinkGraphWidget(props: { store: Store; nav: Nav; page: () => Page | null; config: Widget; tools: { save(): void } }) {
   const store = useStore(props.store);
-  let root: HTMLDivElement | undefined;
-  const box = useBox(() => root);
+  const [root, setRoot] = createSignal<HTMLDivElement>();
+  const box = useBox(root);
   const [depth, setDepth] = createSignal<1 | 2>(props.config.depth === 2 ? 2 : 1);
   // Nothing measured yet, as in a test or before the pane lays out, counts
   // as narrow, so the lists always show something.
@@ -297,7 +281,7 @@ export function LinkGraphWidget(props: { store: Store; nav: Nav; page: () => Pag
     props.tools.save();
   };
   return (
-    <div class="widget-body link-graph" ref={root}>
+    <div class="widget-body link-graph" ref={setRoot}>
       <Show when={!props.page()?.locked && props.page()} fallback={<div class="empty">No note open</div>}>{(p) => (
         <Show when={!narrow()} fallback={<LinkList store={props.store} nav={props.nav} page={p()} />}>
           <Show when={p().body != null} fallback={<div class="empty">Loading</div>}>

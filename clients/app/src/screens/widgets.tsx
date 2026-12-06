@@ -327,7 +327,7 @@ function WeekWidget(props: WidgetProps) {
   const empty = (ymd: string) => !(events().get(ymd) || []).length && !(tasks().get(ymd) || []).length;
   return (
     <div class="widget-body">
-    <div class="this-week" data-size={props.size()}>
+    <div class="this-week">
       <For each={dates()}>{(ymd) => (
         <section class="wday" classList={{ today: ymd === today(), free: empty(ymd) }}>
           <button
@@ -526,7 +526,7 @@ function RoutineWidget(props: WidgetProps) {
   const total = (r: Routine) => r.predicted_seconds || (r.steps || []).reduce((sum, s) => sum + stepSeconds(s), 0);
   const open = (e: MouseEvent, r: Routine) => { e.preventDefault(); props.nav.routine(r.id); };
   return (
-    <div class="widget-body routine-widget" data-size={props.size()}>
+    <div class="widget-body routine-widget">
       <Show when={routine()} fallback={<Empty text="This routine was deleted." />}>{(r) => (
         <Show when={(r().steps || []).length} fallback={
           <p class="routine-empty">No steps yet. <a href={`#/routines/${r().id}`} onClick={(e) => open(e, r())}>Add a step</a></p>
@@ -595,7 +595,7 @@ function ProjectsWidget(props: WidgetProps) {
       <Show when={store().projectList.length} fallback={
         <EmptyState size="line" class="project-empty" title="No projects yet" action={<Button size="sm" variant="outline" onClick={add}>New project</Button>} />
       }>
-        <ul class="project-list" data-size={props.size()}>
+        <ul class="project-list">
           <For each={store().projectList}>{(p) => {
             const route = `project/${p.id}`;
             const open = () => projectTasks(store(), p.id).open.length;
