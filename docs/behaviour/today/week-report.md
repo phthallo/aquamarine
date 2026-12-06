@@ -2,13 +2,13 @@
 
 ## Summary
 
-The week report shows one week of work: focus time, flow sessions, tasks done, how much of the work hours were spent in flow, routines finished, and tables by day, by project and by routine run. It is the "This week" card on the cards layout of Today and the "This week" pane widget, and the server can also send it as a weekly email to each member who turned it on. The default timeline layout of Today does not show it ([Today](today-dashboard.md)). There is no separate report screen: the old route `report` opens Today.
+The week report shows one week of work: focus time, flow sessions, tasks done, how much of the work hours were spent in flow, routines finished, and tables by day, by project and by routine run. It is the "This week" pane widget, which any pane can hold, and the server can also send it as a weekly email to each member who turned it on. Today does not show it ([Today](today-dashboard.md)). There is no separate report screen: the old route `report` opens Today.
 
-The card reads the figures from the server, so it needs a connection. It shows the current week first and has buttons to step back and forward one week at a time. In the cards layout, the "This week" button in Today's header adds the card to the dashboard if it is missing and scrolls to it.
+The widget reads the figures from the server, so it needs a connection. It shows the current week first and has buttons to step back and forward one week at a time.
 
 ## The simple case
 
-The user switches Today to the cards with "Show as cards" and clicks "This week" in its header. The week card is already on the dashboard, so the page scrolls to it. It reads "Week of 3 Nov" with ‹, "This week" and › buttons, then five figures: "2 h 40 min focused", "3 flow sessions (25 min+)", "11 tasks done", "18% of work hours in flow" and "2 routines finished". Bars show focus time for each day, with the busiest day highlighted. They click ‹ and the previous week loads.
+The user adds the "This week" widget to a pane, or opens a pane that already holds it. It reads "Week of 3 Nov" with ‹, "This week" and › buttons, then five figures: "2 h 40 min focused", "3 flow sessions (25 min+)", "11 tasks done", "18% of work hours in flow" and "2 routines finished". Bars show focus time for each day, with the busiest day highlighted. They click ‹ and the previous week loads.
 
 ## The interaction, event by event
 
@@ -23,11 +23,11 @@ stateDiagram-v2
 
 ### Starting
 
-The card reads the report when it is first shown, and again every time a sync finishes (so it follows the data), and each time the user picks another week. The week is chosen by a date; at first no date is sent and the server uses the current week in the workspace's timezone.
+The widget reads the report when it is first shown, and again every time a sync finishes (so it follows the data), and each time the user picks another week. The week is chosen by a date; at first no date is sent and the server uses the current week in the workspace's timezone.
 
 ### Ending at once
 
-The card's "This week" button is disabled while the card shows the current week as first opened. Clicking the header's "This week" when the card is on the dashboard only scrolls to it.
+The widget's "This week" button is disabled while it shows the current week as first opened.
 
 ### Becoming extended
 
@@ -42,7 +42,7 @@ Clicking ‹ or › asks for the previous or next week. The figures on screen st
 
 ### Finishing
 
-When the answer arrives, the card shows:
+When the answer arrives, the widget shows:
 
 | Figure | Meaning |
 |---|---|
@@ -72,10 +72,10 @@ The email covers the week that ends on the sending Sunday. With "Week starts" on
 |---|---|---|
 | Week starts Monday or Sunday | Decides the first day and the bars. | Changing the preference changes the next read. |
 | Work days and hours | Decide the flow share. | Same. |
-| Current week or past week | The card's "This week" button is disabled until the user steps. | Stepping changes it. |
-| Timeline or cards layout | The timeline layout of Today has no week card. | "Show as cards" in Today's header menu; a "This week" pane widget works in any pane. |
-| Offline | The card cannot read; it keeps the last figures on screen or shows "Loading" or the error. | The next read after reconnecting fills it. |
-| Narrow window or compact card | Same figures in the card's width. | Follows the tile. |
+| Current week or past week | The widget's "This week" button is disabled until the user steps. | Stepping changes it. |
+| Where it shows | Today has no week report. | The "This week" pane widget works in any pane. |
+| Offline | The widget cannot read; it keeps the last figures on screen or shows "Loading" or the error. | The next read after reconnecting fills it. |
+| Narrow window or compact widget | Same figures in the widget's width. | Follows the tile. |
 | Encrypted workspace | Figures only; task titles are not shown. | No effect. |
 | Weekly email off for this member (on by default) | No email for them. | No effect. |
 
@@ -85,11 +85,11 @@ The email covers the week that ends on the sending Sunday. With "Week starts" on
 |---|---|---|
 | Escape | No effect. | No effect. A read has no cancel. |
 | Click outside | No effect. | No effect. |
-| Navigate away | The card closes; nothing is kept. | A pending answer is ignored. |
-| Switch workspace | The card reads the new workspace after the switch (not confirmed). | An old answer is ignored. |
+| Navigate away | The widget closes; nothing is kept. | A pending answer is ignored. |
+| Switch workspace | The widget reads the new workspace after the switch (not confirmed). | An old answer is ignored. |
 | Window hidden or closed | Nothing to lose. | Same. |
-| Server unreachable | The card shows the error message, or the last figures. | Same. |
-| Signed out | The card is gone. | Same. |
+| Server unreachable | The widget shows the error message, or the last figures. | Same. |
+| Signed out | The widget is gone. | Same. |
 | Key unavailable | No effect: the figures do not use note text. | No effect. |
 | Changed elsewhere | The next sync triggers a read, so the figures follow. | Same. |
 | Deleted elsewhere | A task deleted elsewhere drops out of the figures on the next read. | Same. |
@@ -133,7 +133,7 @@ The email covers the week that ends on the sending Sunday. With "Week starts" on
 ## Open questions and verification
 
 - The weekly email is on by default; the daily email is off by default (`crates/aquamarine-server/src/preferences.rs`, defaults). Both are member preferences.
-- **Looks like a bug:** after stepping back to the current week with the card's "Next week" button, "This week" stays enabled, because it is disabled only while no week is chosen. Pressing it reloads the same week.
-- Kept tests: contract cases `workspace/report-show`, `workspace/report-counts-week` and `settings/preferences-per-member` (a member turns the weekly email off without changing the owner's). The unit test `the_weekly_report_covers_the_week_ending_on_its_sunday` in `crates/aquamarine-server/src/reports.rs`. No client test covers the week card.
+- **Looks like a bug:** after stepping back to the current week with the widget's "Next week" button, "This week" stays enabled, because it is disabled only while no week is chosen. Pressing it reloads the same week.
+- Kept tests: contract cases `workspace/report-show`, `workspace/report-counts-week` and `settings/preferences-per-member` (a member turns the weekly email off without changing the owner's). The unit test `the_weekly_report_covers_the_week_ending_on_its_sunday` in `crates/aquamarine-server/src/reports.rs`. No client test covers the week widget.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

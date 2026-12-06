@@ -34,7 +34,6 @@ afterEach(() => {
   cleanup();
   document.getElementById("note")?.remove();
   location.hash = "";
-  localStorage.removeItem("today:view");
 });
 
 describe("app", () => {
@@ -426,7 +425,6 @@ describe("app", () => {
   });
 
   it("opens in the current tab on a click and in a new tab on a double click, unless turned off", async () => {
-    localStorage.setItem("today:view", "cards");
     const server = fakeServer({ preferences: { double_click_ms: 150 } });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);
@@ -470,14 +468,6 @@ describe("app", () => {
     click(link("today"), 0);
     await wait();
     expect(tabs()).toEqual(["*Today", "Calendar"]);
-
-    // A button that opens a filtered list retargets the current tab too.
-    const left = button(container, "0Left today");
-    click(left, 1);
-    await settle();
-    expect(tabs()).toHaveLength(2);
-    expect(tabs()[1]).toBe("Calendar");
-    expect(location.hash).toBe("#/tasks/list");
 
     await store.updatePreferences({ double_click_new_tab: false });
     click(link("tasks"), 1);

@@ -1,7 +1,7 @@
 // Keyboard handling shared by the list screens and Focus.
 
 // Rows that arrow keys move between. Each must be focusable.
-export const ROW = ".task, .project-row, .routine-row, .notif, .page-row, .routine-pill, .next-up, [data-row]";
+export const ROW = ".task, .project-row, .routine-row, .notif, .page-row, .routine-pill, [data-row]";
 
 export function isTyping(target: EventTarget | null) {
   return target instanceof Element && !!target.closest("input:not([type=checkbox], [type=radio], [type=button]), textarea, select, [contenteditable=true], .cm-editor");

@@ -723,7 +723,7 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .task, .routine-pill, .page-row, .palette li { transition: background-color var(--t-state) var(--ease-out); }
 .task:hover { background: var(--state-hover); }
 /* Rows the arrow keys move between; see ROW in keys.ts. */
-:is(.task, .project-row, .routine-row, .notif, .page-row, .routine-pill, .next-up, [data-row]):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+:is(.task, .project-row, .routine-row, .notif, .page-row, .routine-pill, [data-row]):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .task .time { width: 58px; font-size: var(--text-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .task .check-btn { flex-shrink: 0; }
 .task .body { flex: 1; min-width: 0; }
@@ -762,8 +762,6 @@ img.attachment-image:not([width]) { width: auto; }
 .dot[class*=" c-"] { background: var(--c, var(--ink-3)); }
 
 /* Today */
-.next-up { border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 14px 16px; background: var(--surface); display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
-.next-up .title { font-size: var(--text-lg); font-weight: 500; }
 .routine-pill { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; margin: 0 -8px; border-radius: var(--radius); cursor: pointer; border: 0; background: none; width: calc(100% + 16px); text-align: left; color: var(--ink); font-size: var(--text-base); }
 .routine-pill:hover { background: var(--state-hover); }
 .routine-pill .icon { width: 24px; text-align: center; }
@@ -911,45 +909,10 @@ button.event:not(.block):hover { background: var(--state-hover); }
 .composer textarea { flex: 1; min-height: 32px; max-height: 40vh; resize: none; border: 0; background: none; font: inherit; color: var(--ink); padding: 6px 0; field-sizing: content; }
 .composer textarea:focus { outline: none; }
 
-/* Today dashboard */
-.page:has(> .dashboard) { --page-max: 1032px; }
-.dashboard { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
-.dashboard > .empty-state { grid-column: 1 / -1; }
-.card { grid-column: span 1; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); padding: 12px 16px 14px; min-width: 0; position: relative; }
-.card.wide { grid-column: 1 / -1; }
-.card > header { display: flex; align-items: center; gap: 4px; min-height: 28px; margin-bottom: 6px; }
-.card > header h2 { font-size: var(--text-sm); color: var(--ink-2); font-weight: 600; margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.card-tools { display: flex; gap: 2px; }
-.card .handle { cursor: grab; margin-left: -8px; }
-/* Padded by the rows' negative margin, so their hover background stays inside
-   the scroller. A container, so a board inside sizes its columns from the card. */
-.card-body { max-height: 420px; overflow: auto; padding-inline: 8px; margin-inline: -8px; container-type: inline-size; }
-.card .widget-body { padding: 0; overflow: visible; }
-.card .next-up { border: 0; padding: 0; margin: 0; background: none; cursor: pointer; }
+/* The sign-in and onboarding card. */
+.card { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); padding: 12px 16px 14px; min-width: 0; position: relative; }
 .week-nav { display: flex; align-items: center; gap: 2px; margin-bottom: 8px; }
 .week-nav > .muted { flex: 1; min-width: 0; }
-.card.kind-week .card-body { max-height: none; }
-.card.kind-week h3 { font-size: var(--text-xs); color: var(--ink-2); font-weight: 600; margin: 0 0 6px; }
-.dashboard.editing .card { border-style: dashed; }
-.dashboard.editing .card-body { pointer-events: none; opacity: 0.7; }
-.card.drop-before::before, .card.drop-after::before { content: ""; position: absolute; background: var(--accent); border-radius: var(--radius-sm); }
-.card:not(.wide).drop-before::before { left: -8px; top: 0; bottom: 0; width: 3px; }
-.card:not(.wide).drop-after::before { right: -8px; top: 0; bottom: 0; width: 3px; }
-.card.wide.drop-before::before { top: -8px; left: 0; right: 0; height: 3px; }
-.card.wide.drop-after::before { bottom: -8px; left: 0; right: 0; height: 3px; }
-.card-picker { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
-.summary .progress-line { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.summary .big { font-size: var(--text-page-title); font-weight: 600; font-variant-numeric: tabular-nums; }
-.summary .big .of { font-size: var(--text-base); font-weight: 400; color: var(--ink-2); }
-.summary .meter { --meter-h: 6px; margin: 8px 0 12px; }
-.summary .counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-.summary .count { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); padding: 8px 10px; text-align: left; font: inherit; font-size: var(--text-xs); color: var(--ink-2); display: flex; flex-direction: column; gap: 2px; cursor: pointer; }
-.summary .count:disabled { cursor: default; }
-.summary .count:not(:disabled):hover { background: color-mix(in srgb, var(--ink) 6%, var(--surface)); }
-.summary .count b { font-size: var(--text-2xl); font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
-.summary .count.warn b { color: var(--warn); }
-:is([data-tile="compact"], [data-tile="medium"]) .dashboard { grid-template-columns: minmax(0, 1fr); }
-:is([data-tile="compact"], [data-tile="medium"]) .summary .counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
 /* Calendar: the week grid itself comes from the Rails stylesheet; here the
    blocks are buttons and an empty slot takes a press or a drag. */

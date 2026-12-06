@@ -431,8 +431,6 @@ button.chip[data-tone="neutral"]:not([aria-pressed="true"]):hover {background: c
 .timeline .item.done { opacity: 0.55; }
 .timeline .item.now { background: var(--accent-soft); }
 .timeline .when { font-variant-numeric: tabular-nums; color: var(--ink-2); font-size: var(--text-sm); }
-.next-up h2 { color: var(--accent-text); font-size: var(--text-sm); font-weight: 500; margin-bottom: 4px; }
-.next-up .big { font-size: var(--text-2xl); font-weight: 600; }
 .routine-pill > span > a { color: var(--c, var(--accent)); font-weight: 500; }
 
 /* Kanban */

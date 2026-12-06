@@ -1,5 +1,5 @@
 import { createEffect, createSignal, onCleanup, onMount } from "solid-js";
-import { Bell, CalendarClock, ChevronDown, LayoutGrid, MessageCircle, NotebookPen, Plus, RefreshCw, Rows3, Search, FolderPlus, X } from "lucide-solid";
+import { Bell, CalendarClock, ChevronDown, MessageCircle, NotebookPen, Plus, RefreshCw, Rows3, Search, FolderPlus, X } from "lucide-solid";
 import { Store } from "../store";
 import type { CalendarEvent, Page, Task } from "../types";
 import { isoDate } from "../format";
@@ -125,8 +125,7 @@ function previewStore(day: PreviewDay) {
 }
 
 const timelineActions = () => [
-  { label: "Autoplan", icon: CalendarClock, collapse: "medium" as const, run: () => {} },
-  { label: "Show as cards", icon: LayoutGrid, collapse: "full" as const, run: () => {} }
+  { label: "Autoplan", icon: CalendarClock, collapse: "medium" as const, run: () => {} }
 ];
 
 // `highlight` rings the part of the app the current answer changes. `bare`
