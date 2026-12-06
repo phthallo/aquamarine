@@ -34,7 +34,7 @@ When today's tray is shown, whether docked or in the Today timeline, it looks fo
 
 ### Ending at once
 
-Enter with text that is empty after trimming does nothing. Escape from inside the tray, the key, the sidebar button and "Close" close the tray. Closing keeps the entries shown; the tray's empty text is "Nothing written yet today.". Entries sent this session are cleared on a workspace switch or sign-out.
+Enter with text that is empty after trimming does nothing. Escape from inside the tray, the key, the sidebar button and "Close" close the tray. Closing keeps the entries shown; with no entries the tray shows only its write box, "Add to today's note". Entries sent this session are cleared on a workspace switch or sign-out.
 
 ### Becoming extended
 

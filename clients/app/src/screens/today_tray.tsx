@@ -70,7 +70,7 @@ export function DayTray(props: {
     </div>
   );
   const heading = () => props.offset === 0 ? "Today's note" : props.offset === -1 ? "Yesterday's note" : props.offset === 1 ? "Tomorrow's note" : `${fmtDate(noon(props.date))} note`;
-  const placeholder = () => props.offset === 0 ? "Write anything: tasks, plans, how the day went"
+  const placeholder = () => props.offset === 0 ? "Add to today's note"
     : props.offset < 0 ? `Add to ${props.offset === -1 ? "yesterday's" : "this day's"} note`
     : `Add to ${props.offset === 1 ? "tomorrow's" : "this day's"} note`;
   let input!: HTMLTextAreaElement;
@@ -125,7 +125,7 @@ export function DayTray(props: {
       <Show when={isToday()}><Found store={props.store} /></Show>
       <div class="tray-log" ref={log} aria-live="polite">
         {/* Index keeps an opened entry open while the note changes around it. */}
-        <Index each={entries()} fallback={<p class="tray-empty">{isToday() ? "Nothing written yet today." : props.offset < 0 ? "Nothing was written this day." : "Nothing written yet."}</p>}>{(e) => (
+        <Index each={entries()}>{(e) => (
           <Entry store={props.store} nav={props.nav} anchor={e().anchor} text={e().text} message={e().message}>
             <Show when={e().message && e().message === last() && reply()}>{(run) => replyFor(run)}</Show>
           </Entry>

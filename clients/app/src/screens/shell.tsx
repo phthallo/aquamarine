@@ -551,10 +551,6 @@ export function Shell(props: { store: Store }) {
   };
   let side: HTMLElement | undefined;
   let app: HTMLDivElement | undefined;
-  const openNotes = () => {
-    setDrawer(true);
-    side?.querySelector("#side-notes")?.scrollIntoView?.({ block: "start" });
-  };
   createEffect(() => {
     if (!chatOpen() || !narrow()) return;
     const tray = app?.querySelector<HTMLElement>(":scope > .today-tray");
@@ -586,7 +582,10 @@ export function Shell(props: { store: Store }) {
             <Show when={store().me?.invitations?.length}><span class="invite-dot" role="img" aria-label="Pending invitation" /></Show>
             <ChevronDown size={12} class="caret" aria-hidden="true" />
           </button>
-          <IconButton label="Search and commands" onClick={() => setPaletteOpen(true)} title={`Search and commands (${keyLabel(paletteKeys())})`} {...draggable({ type: "route", route: "search" }, "Search")}><Search size={16} /></IconButton>
+          {/* Phones have search in the top bar and the capture button over the page. */}
+          <Show when={!narrow()}>
+            <IconButton label="Search and commands" onClick={() => setPaletteOpen(true)} title={`Search and commands (${keyLabel(paletteKeys())})`} {...draggable({ type: "route", route: "search" }, "Search")}><Search size={16} /></IconButton>
+          </Show>
           <Popover open={notifOpen()} onOpenChange={setNotifOpen} placement="bottom-start">
             <PopoverTrigger as={IconButton} label="Notifications">
               <Bell size={16} />
@@ -596,7 +595,9 @@ export function Shell(props: { store: Store }) {
               <Notifications store={s} nav={popNav} />
             </PopoverContent>
           </Popover>
-          <IconButton label="Capture" onClick={toggleTray} title={`Capture (${keyLabel(captureKeys())})`} pressed={chatOpen()}><MessageCircle size={16} /></IconButton>
+          <Show when={!narrow()}>
+            <IconButton label="Capture" onClick={toggleTray} title={`Capture (${keyLabel(captureKeys())})`} pressed={chatOpen()}><MessageCircle size={16} /></IconButton>
+          </Show>
           <Show when={narrow()}>
             <Button ref={editButton} size="sm" variant="ghost" class="side-edit" onClick={() => (editing() ? doneEditing() : setEditing(true))}>{editing() ? "Done" : "Edit"}</Button>
           </Show>
@@ -668,7 +669,7 @@ export function Shell(props: { store: Store }) {
       </footer>
       </Show>
       <Show when={narrow()}>
-        <BottomNav route={route()} trayOpen={chatOpen()} moreOpen={moreOpen()} badge={aiBadge()} onNotes={openNotes} onMore={() => setMoreOpen(true)} />
+        <BottomNav route={route()} trayOpen={chatOpen()} moreOpen={moreOpen()} badge={aiBadge()} onMore={() => setMoreOpen(true)} />
       </Show>
       <Dialog open={moreOpen()} onOpenChange={setMoreOpen}>
         <DialogContent class="more-sheet" sheet={false}>

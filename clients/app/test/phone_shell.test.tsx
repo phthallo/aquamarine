@@ -34,7 +34,7 @@ describe("the phone shell", () => {
     dispose();
   });
 
-  it("goes to Lists from the bottom bar and marks it current", async () => {
+  it("goes to Lists and Notes from the bottom bar and marks each current, Notes also on an open note", async () => {
     screen(390, 844, "coarse");
     const { root, dispose } = await mount();
     const item = (label: string) => [...root.querySelectorAll<HTMLElement>(".bottom-nav > *")].find((el) => el.textContent?.includes(label))!;
@@ -43,6 +43,14 @@ describe("the phone shell", () => {
     await vi.waitFor(() => expect(location.hash).toMatch(/^#\/tasks/));
     await vi.waitFor(() => expect(item("Lists").getAttribute("aria-current")).toBe("page"));
     expect(item("Today").getAttribute("aria-current")).toBeNull();
+    item("Notes").click();
+    await vi.waitFor(() => expect(location.hash).toMatch(/^#\/pages/));
+    await vi.waitFor(() => expect(item("Notes").getAttribute("aria-current")).toBe("page"));
+    expect(root.querySelector(".app.drawer-open")).toBeNull();
+    item("Today").click();
+    await vi.waitFor(() => expect(item("Notes").getAttribute("aria-current")).toBeNull());
+    location.hash = "#/page/p1";
+    await vi.waitFor(() => expect(item("Notes").getAttribute("aria-current")).toBe("page"));
     dispose();
   });
 

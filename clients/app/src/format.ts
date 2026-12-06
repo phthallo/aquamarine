@@ -69,6 +69,15 @@ export function fmtRange(a: Date, b: Date, format = dateFormat) {
   return numeric(format) ? to : `${to} ${b.getFullYear()}`;
 }
 
+// "5–7 Dec" or "30 Nov–2 Dec", without the year, for a narrow header.
+// Numeric formats fall back to month names, which fit, in the same order.
+export function fmtShortRange(a: Date, b: Date, format = dateFormat) {
+  const monthFirst = format === "month_day" || format === "mdy";
+  const day = (d: Date) => fmtDayMonth(d, monthFirst ? "month_day" : "day_month");
+  if (a.getMonth() !== b.getMonth()) return `${day(a)}–${day(b)}`;
+  return monthFirst ? `${day(a)}–${b.getDate()}` : `${a.getDate()}–${day(b)}`;
+}
+
 export function fmtMonth(d: Date) {
   return MONTHS[d.getMonth()];
 }

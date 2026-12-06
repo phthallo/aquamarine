@@ -8,7 +8,7 @@ The card reads the figures from the server, so it needs a connection. It shows t
 
 ## The simple case
 
-The user switches Today to "Cards" and clicks "This week" in its header. The week card is already on the dashboard, so the page scrolls to it. It reads "Week of 3 Nov" with ‹, "This week" and › buttons, then five figures: "2 h 40 min focused", "3 flow sessions (25 min+)", "11 tasks done", "18% of work hours in flow" and "2 routines finished". Bars show focus time for each day, with the busiest day highlighted. They click ‹ and the previous week loads.
+The user switches Today to the cards with "Show as cards" and clicks "This week" in its header. The week card is already on the dashboard, so the page scrolls to it. It reads "Week of 3 Nov" with ‹, "This week" and › buttons, then five figures: "2 h 40 min focused", "3 flow sessions (25 min+)", "11 tasks done", "18% of work hours in flow" and "2 routines finished". Bars show focus time for each day, with the busiest day highlighted. They click ‹ and the previous week loads.
 
 ## The interaction, event by event
 
@@ -73,7 +73,7 @@ The email covers the week that ends on the sending Sunday. With "Week starts" on
 | Week starts Monday or Sunday | Decides the first day and the bars. | Changing the preference changes the next read. |
 | Work days and hours | Decide the flow share. | Same. |
 | Current week or past week | The card's "This week" button is disabled until the user steps. | Stepping changes it. |
-| Timeline or cards layout | The timeline layout of Today has no week card. | The "Layout" switch; a "This week" pane widget works in any pane. |
+| Timeline or cards layout | The timeline layout of Today has no week card. | "Show as cards" in Today's header menu; a "This week" pane widget works in any pane. |
 | Offline | The card cannot read; it keeps the last figures on screen or shows "Loading" or the error. | The next read after reconnecting fills it. |
 | Narrow window or compact card | Same figures in the card's width. | Follows the tile. |
 | Encrypted workspace | Figures only; task titles are not shown. | No effect. |

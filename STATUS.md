@@ -97,8 +97,8 @@ update.
   occurrence copies its subtasks. Unscheduled and Projects are chips on the Lists
   screen.
 - Settings in the client, grouped under You (General, Appearance, Workday),
-  AI (Assistant, Models and tools), Workspace (Workspace, Tags,
-  Integrations, Extensions, Data) and Account (Account, Encryption,
+  AI (Behaviour, Models and tools), Workspace (Members and folder, Tags,
+  Integrations, Extensions, Data) and Account (Sign-in and devices, Encryption,
   Developer, About). Look, layout, click and custom CSS preferences belong
   to each member, as do the daily and weekly report emails. The tabs cover
   theme, accent, font, density, start page and custom CSS, workday,
@@ -189,7 +189,7 @@ update.
   layouts. Every write, and every remote tool the user has not allowed,
   comes back as a proposed action to accept or skip. Accepted workspace
   changes can be undone unless the records were edited since, from the AI
-  bar or from Settings, AI history; undoable actions load at app start, so
+  bar or from Settings, Behaviour, History; undoable actions load at app start, so
   Undo survives a reload. Accepting a note edit that went stale answers 409.
   Pending AI event moves, deletions, events and tasks are drawn on the
   Calendar and the Today timeline. Outbound

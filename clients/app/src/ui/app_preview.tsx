@@ -1,5 +1,5 @@
 import { createEffect, createSignal, onCleanup, onMount } from "solid-js";
-import { Bell, CalendarClock, ChevronDown, LayoutGrid, ListOrdered, MessageCircle, NotebookPen, Plus, RefreshCw, Rows3, Search, FolderPlus, X } from "lucide-solid";
+import { Bell, CalendarClock, ChevronDown, LayoutGrid, MessageCircle, NotebookPen, Plus, RefreshCw, Rows3, Search, FolderPlus, X } from "lucide-solid";
 import { Store } from "../store";
 import type { CalendarEvent, Page, Task } from "../types";
 import { isoDate } from "../format";
@@ -10,7 +10,6 @@ import { SidebarNav } from "../screens/sidebar";
 import { PageTree } from "../screens/page_tree";
 import { TimelineScreen } from "../screens/today_timeline";
 import { IconButton } from "./icon-button";
-import { Segmented } from "./segmented";
 import { Logo } from "./logo";
 
 // The app as it looks for a workspace set up with these answers: the real
@@ -126,12 +125,9 @@ function previewStore(day: PreviewDay) {
 }
 
 const timelineActions = () => [
-  { label: "Autoplan", icon: CalendarClock, collapse: "medium" as const, run: () => {} }
+  { label: "Autoplan", icon: CalendarClock, collapse: "medium" as const, run: () => {} },
+  { label: "Show as cards", icon: LayoutGrid, collapse: "full" as const, run: () => {} }
 ];
-const timelineView = () => (
-  <Segmented class="icon-segment" label="Layout" value="timeline" onChange={() => {}}
-    options={[["timeline", <ListOrdered size={14} aria-hidden="true" />, "Timeline"], ["cards", <LayoutGrid size={14} aria-hidden="true" />, "Cards"]]} />
-);
 
 // `highlight` rings the part of the app the current answer changes. `bare`
 // draws only the Today page, unscaled, for a frame that has its own sidebar
@@ -146,7 +142,7 @@ export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "
     return (
       <div class={`app-preview is-bare ${props.class ?? ""}`} aria-hidden="true" inert>
         <div class="workspace"><div class="leaf main-leaf"><div class="leaf-body"><div class="main"><div class="page">
-          <TimelineScreen store={store} nav={NOOP_NAV} at={now()} actions={timelineActions} view={timelineView()} />
+          <TimelineScreen store={store} nav={NOOP_NAV} at={now()} actions={timelineActions} />
         </div></div></div></div></div>
       </div>
     );
@@ -211,7 +207,7 @@ export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "
               <div class="leaf-body">
                 <div class="main">
                   <div class="page">
-                    <TimelineScreen store={store} nav={NOOP_NAV} at={now()} actions={timelineActions} view={timelineView()} />
+                    <TimelineScreen store={store} nav={NOOP_NAV} at={now()} actions={timelineActions} />
                   </div>
                 </div>
               </div>

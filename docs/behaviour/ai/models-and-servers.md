@@ -2,11 +2,11 @@
 
 ## Summary
 
-The "AI" group of Settings has two tabs. "AI" is where the user turns the assistant on ("Use AI"), picks its layout per device, writes instructions, sets the suggestions shown while writing and reads past conversations ([AI history](ai-history.md)). "Models and tools" is where the user says which model answers ("Models"), which web search it may use ("Web search") and which remote tool servers it may call ("MCP servers"). A decision model for paragraph suggestions is on the "Developer" tab ([note suggestions](note-suggestions.md)). The AI settings belong to the user, not the workspace: another member cannot see or change them. API keys are write-only: once saved they never come back to the screen. The AI bar and proposed actions use this setup ([AI bar](ai-bar.md), [proposed actions](proposed-actions.md)). Ask has its own key ([ask key](../settings/ask-key.md)).
+The "AI" group of Settings has two tabs. "Behaviour" is where the user turns the assistant on ("Use AI"), picks its layout per device, writes instructions, sets the suggestions shown while writing and reads past conversations ([AI history](ai-history.md)). "Models and tools" is where the user says which model answers ("Models"), which web search it may use ("Web search") and which remote tool servers it may call ("MCP servers"). A decision model for paragraph suggestions is on the "Developer" tab ([note suggestions](note-suggestions.md)). The AI settings belong to the user, not the workspace: another member cannot see or change them. API keys are write-only: once saved they never come back to the screen. The AI bar and proposed actions use this setup ([AI bar](ai-bar.md), [proposed actions](proposed-actions.md)). Ask has its own key ([ask key](../settings/ask-key.md)).
 
 ## The simple case
 
-The user opens Settings, AI, and switches "Use AI" on (hint: Ctrl+J opens the AI). On "Models and tools" they click "Add model", choose "Anthropic", type a name, model and API key, and click "Add model". They open the row's "<name> actions" menu and choose "Test". Ctrl+J now opens the AI.
+The user opens Settings, Behaviour, and switches "Use AI" on (hint: Ctrl+J opens the AI). On "Models and tools" they click "Add model", choose "Anthropic", type a name, model and API key, and click "Add model". They open the row's "<name> actions" menu and choose "Test". Ctrl+J now opens the AI.
 
 ## The interaction, event by event
 
@@ -22,7 +22,7 @@ stateDiagram-v2
 
 ### Starting
 
-- **"Use AI"** switches the assistant on for this user. Nothing is sent to any provider while it is off. It sits on the AI tab with "Layout" ("Beside changes", "In place", "Command box", "Docked panel"; saved on this device only) and "Instructions".
+- **"Use AI"** switches the assistant on for this user. Nothing is sent to any provider while it is off. It sits on the Behaviour tab with "Layout" ("Beside changes", "In place", "Command box", "Docked panel"; saved on this device only) and "Instructions".
 - **"Add model"** (Models and tools): choose "Anthropic" or "OpenAI-compatible", then "Name", "Model", "Base URL, optional" and "API key". An empty list reads "No models yet. Add one to use AI."
 - **Web search**: "Add web search" with a service (Brave Search, Tavily, Exa, "Serper (Google)", "SearXNG"), a "Base URL" (required for SearXNG) and an "API key".
 - **MCP servers**: "Add MCP server" with "Name", "Server URL" and "Sign-in" ("OAuth sign-in", "Header or token", "None"); for a header, "Header name" and "Header value". An empty list reads "No MCP servers".

@@ -62,15 +62,15 @@ describe("settings", () => {
     selected().focus();
     press("ArrowDown");
     await tick();
-    expect(selected().textContent).toBe("AI");
+    expect(selected().textContent).toBe("Behaviour");
     expect(document.activeElement).toBe(selected());
-    expect(el.querySelector(`[role=tabpanel][aria-labelledby="${selected().id}"] .settings-title`)!.textContent).toBe("AI");
+    expect(el.querySelector(`[role=tabpanel][aria-labelledby="${selected().id}"] .settings-title`)!.textContent).toBe("Behaviour");
     press("ArrowLeft");
     await tick();
     expect(selected().textContent).toBe("Workday");
     press("ArrowRight");
     await tick();
-    expect(selected().textContent).toBe("AI");
+    expect(selected().textContent).toBe("Behaviour");
     press("ArrowUp");
     await tick();
     expect(selected().textContent).toBe("Workday");
@@ -102,14 +102,14 @@ describe("settings", () => {
     expect(member.el.querySelector("#pref-double_click_ms")!.closest("fieldset")).toBeNull();
     member.show("Workday");
     expect(member.el.querySelector<HTMLInputElement>("#pref-focus_minutes")!.closest("fieldset")!.disabled).toBe(true);
-    member.show("AI");
+    member.show("Behaviour");
     await tick();
     expect(member.el.querySelector<HTMLInputElement>("#pref-journal_sweep")!.closest("fieldset")!.disabled).toBe(true);
     member.el.remove();
 
     const bo = { id: "m2", role: "member", user_id: "u2", name: "Bo", email_address: "bo@example.com", you: false, created_at: "2026-11-02T10:00:00Z" };
     const ada = { id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-01T10:00:00Z" };
-    const { server, el } = await open({}, "workspace", { members: [ada, bo] });
+    const { server, el } = await open({}, "members-and-folder", { members: [ada, bo] });
     await tick();
     const role = el.querySelector<HTMLSelectElement>('select[aria-label="Role of Bo"]')!;
     role.value = "admin";
@@ -128,7 +128,7 @@ describe("settings", () => {
     vi.stubGlobal("PublicKeyCredential", class {});
     Object.defineProperty(navigator, "credentials", { value: { create }, configurable: true });
     try {
-      const { server, el, button } = await open({}, "account");
+      const { server, el, button } = await open({}, "sign-in-and-devices");
       await tick();
       button("Add").click();
       await tick(); await tick(); await tick();
@@ -326,7 +326,7 @@ describe("connections", () => {
 describe("settings lists", () => {
   it("lists an extension token with the device tokens, so it can be signed out", async () => {
     const extension = { id: "d2", kind: "extension", name: null, user_agent: null, ip_address: null, last_used_at: null, created_at: "2026-11-02T10:00:00Z", current: false };
-    const { el, rowOf } = await open({}, "account", { devices: [{ id: "d1", kind: "device", name: "This desktop", user_agent: null, ip_address: null, last_used_at: null, created_at: "2026-11-01T10:00:00Z", current: true }, extension] });
+    const { el, rowOf } = await open({}, "sign-in-and-devices", { devices: [{ id: "d1", kind: "device", name: "This desktop", user_agent: null, ip_address: null, last_used_at: null, created_at: "2026-11-01T10:00:00Z", current: true }, extension] });
     await tick();
     expect([...rowOf("Extension").querySelectorAll("button")].map((b) => b.textContent)).toContain("Sign out");
     el.remove();

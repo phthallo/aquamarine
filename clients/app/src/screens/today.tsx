@@ -16,8 +16,7 @@ import { WIDGETS, widgetByKind, widgetTitle, pickRecord, type WidgetProps } from
 import { taskDay } from "../views/task_views";
 import { dayOf } from "../zone";
 import { observeTile, type TileSize } from "~/ui/responsive";
-import { OverflowMenu } from "~/ui/overflow-menu";
-import { Segmented } from "~/ui/segmented";
+import { OverflowMenu, type Action } from "~/ui/overflow-menu";
 import { Progress } from "~/ui/progress";
 import { IconButton } from "~/ui/icon-button";
 import { Button } from "~/ui/button";
@@ -98,27 +97,28 @@ export function Today(props: { store: Store; nav: Nav }) {
   const [view, setView] = createSignal<"cards" | "timeline">(localStorage.getItem(VIEW_KEY) === "cards" ? "cards" : "timeline");
   const switchView = (to: "cards" | "timeline") => { localStorage.setItem(VIEW_KEY, to); setView(to); setEditing(false); setAdding(false); };
 
-  const viewSwitch = () => (
-    <Segmented class="icon-segment" label="Layout" value={view()} onChange={switchView}
-      options={[["timeline", <ListOrdered size={14} aria-hidden="true" />, "Timeline"], ["cards", <LayoutGrid size={14} aria-hidden="true" />, "Cards"]]} />
-  );
+  // Switched rarely, so it waits in the "More" menu instead of beside the heading.
+  const viewAction = (): Action => view() === "cards"
+    ? { label: "Show as timeline", icon: ListOrdered, collapse: "full", run: () => switchView("timeline") }
+    : { label: "Show as cards", icon: LayoutGrid, collapse: "full", run: () => switchView("cards") };
 
   return (
     <Show when={view() === "cards"} fallback={
-      <TimelineScreen store={props.store} nav={props.nav} view={viewSwitch()} actions={(_, isToday) => [
+      <TimelineScreen store={props.store} nav={props.nav} actions={(_, isToday) => [
         // Autoplan fills today's free time; other days have none to fill from here.
-        ...(isToday ? [{ label: "Autoplan", icon: CalendarClock, collapse: "medium" as const, title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: plan }] : [])
+        ...(isToday ? [{ label: "Autoplan", icon: CalendarClock, collapse: "medium" as const, title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: plan }] : []),
+        viewAction()
       ]} />
     }>
       <header>
         <h1>Today</h1><span class="sub">{fmtDate(date())}</span>
         <div class="actions">
-          <Show when={!editing()}>{viewSwitch()}</Show>
           <OverflowMenu actions={editing() ? [
             { label: "Reset", icon: RotateCcw, run: reset },
             { label: "Add card", icon: Plus, collapse: "never", expanded: adding(), run: () => setAdding(!adding()) },
             { label: "Done", icon: Check, primary: true, run: () => { setEditing(false); setAdding(false); } }
           ] : [
+            viewAction(),
             { label: "This week", icon: ChartColumn, run: showWeek },
             { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: plan },
             { label: "Edit", icon: Pencil, collapse: "never", title: "Add, remove, move and resize cards", disabled: !store().me, run: () => setEditing(true) }

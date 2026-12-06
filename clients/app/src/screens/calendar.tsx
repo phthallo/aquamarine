@@ -29,7 +29,7 @@ import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_
 import { coreRef } from "../links";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { atMost, useTileSize } from "~/ui/responsive";
-import { fmtFullDate, fmtRange, fmtTime, fmtWeekday, parseTime } from "../format";
+import { fmtDate, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, parseTime } from "../format";
 import { HOUR_HEIGHT, addDays, blockStyle, isShort, lanes, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, type Timed } from "../calendar";
 import { dayOf as dayIn, fromInput, instant, showCalendarZone, toInput, validTimezone } from "../zone";
 import { TimezonePicker } from "./timezone_picker";
@@ -284,8 +284,8 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
   const title = () => {
     const a = localDate(range().from);
     const b = localDate(range().to);
-    if (mode() === "day") return fmtFullDate(a);
-    return fmtRange(a, b);
+    if (mode() === "day") return compact() ? fmtDate(a) : fmtFullDate(a);
+    return compact() ? fmtShortRange(a, b) : fmtRange(a, b);
   };
 
   const editEvent = (options: EventEditorOptions) => {
@@ -470,9 +470,10 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
             <Segmented label="View" options={fittingModes().map((m) => [m, MODE_LABEL[m]] as const)} value={mode()} onChange={switchMode} />
           </Show>
           <DropdownMenu>
-            <DropdownMenuTrigger as={Button} size="sm" variant="outline" class="view-picker" title="View options">
+            {/* Compact, the button gives its room to the dates; the grid shows the view. */}
+            <DropdownMenuTrigger as={Button} size="sm" variant="outline" class="view-picker" title="View options" aria-label={compact() ? `View: ${MODE_LABEL[mode()]}` : undefined}>
               <SlidersHorizontal size={14} aria-hidden="true" />
-              <span>{compact() ? MODE_LABEL[mode()] : "View"}</span>
+              <Show when={!compact()}><span>View</span></Show>
             </DropdownMenuTrigger>
             <DropdownMenuContent>
               <Show when={compact()}>

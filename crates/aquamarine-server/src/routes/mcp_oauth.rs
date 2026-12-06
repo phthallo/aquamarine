@@ -561,7 +561,7 @@ fn consent_page(b: &mut Browser, request: &Request, workspaces: &[(Uuid, String)
   <button name="decision" value="allow" type="submit" class="btn-primary">Allow</button>
   <button name="decision" value="deny" type="submit" class="btn">Cancel</button>
 </form>
-<p class="muted" style="margin-top:16px">You can sign it out at any time in Settings, Account, under "Apps and tokens".</p>"#,
+<p class="muted" style="margin-top:16px">You can sign it out at any time in Settings, Sign-in and devices, under "Apps and tokens".</p>"#,
         name = esc(&request.client.name),
         host = esc(&host),
         csrf = b.csrf_field(),

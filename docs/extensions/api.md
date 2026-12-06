@@ -237,7 +237,7 @@ to `/oauth/authorize` with an S256 PKCE challenge, and exchanges the code at
 picked. It has the read and write scopes for notes, tasks, routines,
 calendar and extensions, plus `read:projects`, and `publish:notes` when the
 user ticks it. It does not expire, so no refresh token is issued. The user
-signs it out in Settings, Account, under "Apps and tokens".
+signs it out in Settings, Sign-in and devices, under "Apps and tokens".
 
 ### Tools
 

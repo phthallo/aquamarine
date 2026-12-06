@@ -444,7 +444,8 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     };
     return (
       <Show when={narrow()}>
-        <Show when={panes().length > 1} fallback={<h1 class="pane-title"><span>{title()}</span></h1>}>
+        {/* One pane: the page's own heading names it, so the bar has no title. */}
+        <Show when={panes().length > 1}>
           <DropdownMenu>
             <DropdownMenuTrigger class="pane-title pane-pick" aria-label={`Panes: ${title()}`}>
               <span>{title()}</span><ChevronDown size={16} aria-hidden="true" />

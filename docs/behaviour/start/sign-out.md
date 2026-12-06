@@ -2,11 +2,11 @@
 
 ## Summary
 
-Sign out ends this device's session. The "Sign out" button on the Account tab of Settings and the palette entry "Sign out" ask "Sign out of this device?" first, or "N changes haven't synced yet" when writes are waiting. The "Sign out" buttons on the profile ("Name your workspace"), workspace, workspace folder and onboarding screens sign out at once, and ask only when writes are waiting. A 401 answer from the server signs out without asking. All of them forget the token and the workspace's data on this device. Writes that were still waiting are kept on this device and sent when the same person signs in to the same workspace again.
+Sign out ends this device's session. The "Sign out" button on the Sign-in and devices tab of Settings and the palette entry "Sign out" ask "Sign out of this device?" first, or "N changes haven't synced yet" when writes are waiting. The "Sign out" buttons on the profile ("Name your workspace"), workspace, workspace folder and onboarding screens sign out at once, and ask only when writes are waiting. A 401 answer from the server signs out without asking. All of them forget the token and the workspace's data on this device. Writes that were still waiting are kept on this device and sent when the same person signs in to the same workspace again.
 
 ## The simple case
 
-The user presses "Sign out" on the Account tab of Settings, in the row "Signed in as <name>". A dialog asks "Sign out of this device?" with "Sign out" and "Cancel". They press "Sign out". The app forgets the token, records and keys, shows the sign-in screen, and then tells the server to end the session. The server address is kept. On the web app the browser then goes to the server's sign-in page.
+The user presses "Sign out" on the Sign-in and devices tab of Settings, in the row "Signed in as <name>". A dialog asks "Sign out of this device?" with "Sign out" and "Cancel". They press "Sign out". The app forgets the token, records and keys, shows the sign-in screen, and then tells the server to end the session. The server address is kept. On the web app the browser then goes to the server's sign-in page.
 
 ## The interaction, event by event
 
@@ -22,7 +22,7 @@ stateDiagram-v2
 
 ### Starting
 
-Four ways in: the "Sign out" button on the Account tab of Settings, the palette entry "Sign out" (also found by "log out"), the "Sign out" buttons on the profile, workspace, workspace folder and onboarding screens, and a 401 on any request. The Settings button and the palette entry always ask. The gate and onboarding buttons ask only when writes are waiting, with "N changes haven't synced yet" and the line "It syncs when you sign in again on this device." (or "They sync").
+Four ways in: the "Sign out" button on the Sign-in and devices tab of Settings, the palette entry "Sign out" (also found by "log out"), the "Sign out" buttons on the profile, workspace, workspace folder and onboarding screens, and a 401 on any request. The Settings button and the palette entry always ask. The gate and onboarding buttons ask only when writes are waiting, with "N changes haven't synced yet" and the line "It syncs when you sign in again on this device." (or "They sync").
 
 ### Ending at once
 

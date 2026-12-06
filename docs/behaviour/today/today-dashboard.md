@@ -2,7 +2,7 @@
 
 ## Summary
 
-Today is the first screen in the sidebar. It has two layouts, picked with the "Layout" switch in the header: "Timeline" (the default) and "Cards". The choice is kept on this device only (`localStorage` key `today:view`) and is not synced.
+Today is the first screen in the sidebar. It has two layouts, the timeline (the default) and the cards, switched with "Show as cards" and "Show as timeline" in the header's "More actions" menu. The choice is kept on this device only (`localStorage` key `today:view`) and is not synced.
 
 The timeline shows the day as one list of rows: tasks done, the task to do now, events and scheduled tasks, and the free time between them, with tasks that have no time suggested for the free time. A tray on the right holds the day's note and a box to write to it. Arrows in the header page to other days. The cards layout is the earlier dashboard of cards, which the user can add, remove, move and resize. Its arrangement is the `today_dashboard` preference.
 
@@ -10,7 +10,7 @@ The day's data comes from the server in one answer (`/today`), read again when t
 
 ## The simple case
 
-The user opens Today. The heading reads "Today" with the date beside it. Under it, "3 of 8 done" and a progress bar. The first row is the task to do now: "Now · 30 min · done by 10:30 · due today", the task's title, and the buttons "Start focus", "Done" and "Later today". They click "Done"; the task moves into the line "Earlier · 1 done" and the next task takes the Now row. Below Now, "45 min free" lists up to three tasks that fit. On the right, "Today's note" shows what they wrote earlier.
+The user opens Today. The heading reads "Today" with the date beside it. Under it, "3 of 8 done" and a progress bar. The first row is the task to do now: the task's title, "Until 10:30" with "Due today" and a flag beside it, and the buttons "Start focus", "Done" and "Later today". They click "Done"; the task moves into the line "Earlier · 1 done" and the next task takes the Now row. Below Now, "45 min free" lists up to three tasks that fit. On the right, "Today's note" shows what they wrote earlier.
 
 ## The interaction, event by event
 
@@ -21,8 +21,8 @@ stateDiagram-v2
     OtherDay --> Today: "Back to today"
     Today --> Question: the chip ("2 overdue +1", "1 to decide")
     Question --> Today: answer, or click outside
-    Today --> Cards: "Cards"
-    Cards --> Today: "Timeline"
+    Today --> Cards: "Show as cards"
+    Cards --> Today: "Show as timeline"
     Cards --> Editing: "Edit"
     Editing --> Cards: "Done"
 ```
@@ -33,7 +33,7 @@ The screen opens from the sidebar, Alt+1 in the web app, Mod+1 in the desktop ap
 
 Until the day's data arrives, the screen shows "Loading", or the error text with "Try again" if the store has one.
 
-The header shows the title ("Today"; on other days "Yesterday", "Tomorrow" or the weekday), the date, the day arrows ("Previous day" and "Next day"), the question chip when there are questions, the "Layout" switch, and a menu with "Autoplan" (today only; disabled offline with the title "Autoplan needs the server", and while the preview is loading). When this device's clock zone differs from the workspace's, a notice says "Today uses the workspace's <city> time (<time>). This device is on <city> time." with "Keep <city>" and, for managers, "Use <city>" ([preferences](../settings/preferences.md)). "Keep" hides the notice for that pair of zones on this device.
+The header shows the title ("Today"; on other days "Yesterday", "Tomorrow" or the weekday), the date, the day arrows ("Previous day" and "Next day"), the question chip when there are questions, and a menu with "Show as cards" and "Autoplan" (today only; disabled offline with the title "Autoplan needs the server", and while the preview is loading). When this device's clock zone differs from the workspace's, a notice says "Today uses the workspace's <city> time (<time>). This device is on <city> time." with "Keep <city>" and, for managers, "Use <city>" ([preferences](../settings/preferences.md)). "Keep" hides the notice for that pair of zones on this device.
 
 ### Ending at once
 
@@ -52,11 +52,11 @@ Other days: the arrows move one day at a time with no limit. Questions open on c
 | Row | What it shows |
 |---|---|
 | "Earlier · 2 done, 1 event, 3 tasks" | One folded line for done tasks and for events and planned tasks that have ended. Clicking it opens the rows. A done task folds wherever its time falls; a task or event still running stays in view. |
-| Now | "Now · <length> · done by <time>" and, when the task has a due date, "· due today" or the day. The title opens the task and can be dragged. Buttons: "Start focus" (starts a focus session on the task and opens Focus), "Done" (completes it, with the usual note and Undo), "Later today" (moves it out of the Now row for the rest of the day; it can still be suggested). The tray then shows `Moved “<title>” to later today` with "Undo" for the last task put off, while that task is still open; "Undo" puts it back. |
+| Now | The title, then "Until <time>" and, when the task has a due date, a flag with "Due today" or the day. The title opens the task and can be dragged. Buttons: "Start focus" (starts a focus session on the task and opens Focus), "Done" (completes it, with the usual note and Undo), "Later today" (moves it out of the Now row for the rest of the day; it can still be suggested). The tray then shows `Moved “<title>” to later today` with "Undo" for the last task put off, while that task is still open; "Undo" puts it back. |
 | Planned task | Time, title and length. The title opens the task and can be dragged. |
 | Event | Time, title and "event". Opens the event editor; an extension's event opens its record. All-day events are not listed. |
 | Free time | "<length> free", or "Free for the rest of the day · <length>" for the last gap. Free time is the work window ("Workday" start and end on the "Workday" days) from now, between fixed things, and a gap under 15 minutes is left out. Up to three tasks that fit are listed, most urgent first (due soonest, then higher priority, then oldest), each once. A suggestion is not scheduled; clicking it opens the task, its "Do now" button puts it in the Now row, and it can be dragged to the calendar. |
-| "No time set" | Outside work hours or on a day that is not a work day there is no free time, so the unscheduled tasks show in one row with this label. |
+| "Outside work hours" | Outside work hours or on a day that is not a work day there is no free time, so the unscheduled tasks show in one row with this label. |
 | AI proposal | A dashed row for an event or timed task the AI proposes for today, with accept and skip buttons ([proposed actions](../ai/proposed-actions.md)). It takes no free time until accepted. |
 
 **The Now row** is the task the user picked from the free time; otherwise the scheduled task running now; otherwise the earliest scheduled task whose time has passed and is still open; otherwise an unscheduled task that fits the free time starting now. When it is an unscheduled task, it takes the start of that free time.
@@ -85,7 +85,7 @@ Each answer or button writes the task as described above, through the outbox ([r
 
 ### The cards layout
 
-"Cards" shows the earlier dashboard. Its header has "This week", "Autoplan" and "Edit"; in edit mode these are replaced by "Reset", "Add card" and "Done". "Edit" is disabled until the profile has loaded. The layout switch is hidden while editing, and switching layouts leaves edit mode.
+"Cards" shows the earlier dashboard. Its header has "Show as timeline", "This week", "Autoplan" and "Edit"; in edit mode these are replaced by "Reset", "Add card" and "Done". "Edit" is disabled until the profile has loaded. Switching layouts leaves edit mode.
 
 The default cards are: Task summary (full width), Next up (full width), Schedule, Due today, Overdue, Routines and This week (full width).
 
@@ -116,7 +116,7 @@ The counts in the task summary open a task list in a tab: "Left today" with toda
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Timeline or cards | Timeline unless this device last chose "Cards". | The "Layout" switch. |
+| Timeline or cards | Timeline unless this device last chose "Show as cards". | "Show as cards" and "Show as timeline" in the header menu. |
 | Today or another day | Today. | The day arrows; "Back to today". |
 | Work hours | The "Workday" start, end and days decide the free time. | A change takes effect on the next recalculation. |
 | Tile size (cards) | Each card measures its own size: compact (under 420 px wide), medium (under 640 px) or full. | Follows the card when the window resizes. |
@@ -150,7 +150,7 @@ The counts in the task summary open a task list in a tab: "Left today" with toda
 
 **Offline and sync.** Works offline from this device's copy except "Autoplan". Preference writes fold into the one waiting ([records and sync](../foundations/records-and-sync.md)).
 
-**Other devices and members.** `today_dashboard` belongs to the member and syncs between their devices. The layout switch does not sync. The day's tasks and note are the workspace's.
+**Other devices and members.** `today_dashboard` belongs to the member and syncs between their devices. The layout choice does not sync. The day's tasks and note are the workspace's.
 
 **History and undo.** "Undo" on a question answer, on "Added to the timeline" and on "Card removed". "Done" shows the usual completion note with "Undo". "Drop" and "Reset" have none.
 

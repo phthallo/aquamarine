@@ -34,9 +34,9 @@ import { About, Diagnostics } from "./settings/about";
 
 export const SETTINGS_GROUPS = [
   { name: "You", tabs: ["General", "Appearance", "Workday"] },
-  { name: "AI", tabs: ["AI", "Models and tools"] },
-  { name: "Workspace", tabs: ["Workspace", "Tags", "Integrations", "Extensions", "Data"] },
-  { name: "Account", tabs: ["Account", "Encryption", "Developer", "About"] }
+  { name: "AI", tabs: ["Behaviour", "Models and tools"] },
+  { name: "Workspace", tabs: ["Members and folder", "Tags", "Integrations", "Extensions", "Data"] },
+  { name: "Account", tabs: ["Sign-in and devices", "Encryption", "Developer", "About"] }
 ] as const;
 export type SettingsTab = (typeof SETTINGS_GROUPS)[number]["tabs"][number];
 export const SETTINGS_TABS: readonly SettingsTab[] = SETTINGS_GROUPS.flatMap((g) => g.tabs);
@@ -368,11 +368,11 @@ function SectionPanel(props: { store: Store; extension?: string }) {
         </div>
       </Match>
       <Match when={tab() === "Workday"}><Workday store={props.store} /></Match>
-      <Match when={tab() === "AI"}><AiSettingsPanel store={props.store} /></Match>
+      <Match when={tab() === "Behaviour"}><AiSettingsPanel store={props.store} /></Match>
       <Match when={tab() === "Models and tools"}>
         <ModelsPanel store={props.store}><SearchAnswers store={props.store} /></ModelsPanel>
       </Match>
-      <Match when={tab() === "Workspace"}><Workspace store={props.store} /></Match>
+      <Match when={tab() === "Members and folder"}><Workspace store={props.store} /></Match>
       <Match when={tab() === "Tags"}><div class="group"><Tags store={props.store} /></div></Match>
       <Match when={tab() === "Integrations"}>
         <div class="group">
@@ -389,7 +389,7 @@ function SectionPanel(props: { store: Store; extension?: string }) {
           <Import store={props.store} />
         </div>
       </Match>
-      <Match when={tab() === "Account"}>
+      <Match when={tab() === "Sign-in and devices"}>
         <div class="group">
           <Row label={`Signed in as ${store().userName}`}>
             <Button size="sm" variant="outline" onClick={() => confirmSignOut(props.store)}>Sign out</Button>

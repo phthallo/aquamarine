@@ -400,7 +400,7 @@ data if wrong comes first.
    `notes_publish`; a slug someone else holds is refused (422) instead of
    replaced; the Address field in the publish panel.
 8. Done in the repo; TLS needs the proxy (blocker below). Custom domains
-   live under Settings → Workspace → Custom domains. Anyone can add a host
+   live under Settings → Members and folder → Custom domains. Anyone can add a host
    while it is pending; only one workspace can verify it (partial unique
    index). A verified domain stays verified. Pages move to a domain with
    `domain_id` (panel: Domain select); the old main address 301s to the

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { fmtDay, fmtDayMonth, fmtFullDate, fmtMinutes, fmtRange, fmtSecondsShort, setDateFormat } from "../src/format";
+import { fmtDay, fmtDayMonth, fmtFullDate, fmtMinutes, fmtRange, fmtSecondsShort, fmtShortRange, setDateFormat } from "../src/format";
 
 describe("format", () => {
   it("names today, tomorrow and yesterday relative to the workspace date", () => {
@@ -8,6 +8,18 @@ describe("format", () => {
     expect(fmtDay("2026-11-02", "2026-11-03")).toBe("yesterday");
     expect(fmtDay("2026-11-01", "2026-11-03")).toBe("1 Nov");
     expect(fmtDay("2027-01-09", "2026-11-03")).toBe("9 Jan");
+  });
+
+  it.each([
+    ["day_month", 5, 7, "5–7 Dec"],
+    ["dmy", 5, 7, "5–7 Dec"],
+    ["iso", 5, 7, "5–7 Dec"],
+    ["month_day", 5, 7, "Dec 5–7"],
+    ["mdy", 5, 7, "Dec 5–7"],
+    ["day_month", 29, 35, "29 Dec–4 Jan"],
+    ["mdy", 29, 35, "Dec 29–Jan 4"]
+  ])("shortens a range for a narrow calendar header in %s order: Dec %i to day %i", (format, from, to, shown) => {
+    expect(fmtShortRange(new Date(2026, 11, from), new Date(2026, 11, to), format)).toBe(shown);
   });
 
   it("follows the workspace's date format", () => {

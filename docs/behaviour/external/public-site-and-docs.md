@@ -110,7 +110,7 @@ Typing in quick add updates the reading at once. Ticking boxes works. The page's
 
 ## Edge cases
 
-- **Docs pages differ from the app.** The REST and MCP pages tell the reader to make a token "in the app under Settings → Account → Apps and tokens" and to "give it only the scopes the client needs", but the device token form offers no scope choice ([API tokens](api-tokens.md)).
+- **Docs pages differ from the app.** The REST and MCP pages tell the reader to make a token "in the app under Settings → Sign-in and devices → Apps and tokens" and to "give it only the scopes the client needs", but the device token form offers no scope choice ([API tokens](api-tokens.md)).
 - **The demo's parser is a copy.** It can drift from the app's title parser; it treats every `#word` as a tag.
 - **Unknown docs page** shows a 404.
 - **Missing client build** on the server makes app and published pages answer 503; the home page is separate.

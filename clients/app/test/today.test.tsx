@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { todayScreen } from "../src/screens/today";
@@ -262,6 +263,28 @@ describe("today timeline", () => {
     box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await vi.waitFor(() => expect(server.state.pages.find((p: { title: string }) => p.title === "2026-11-04")?.body).toMatch(/\*\*\d\d:\d\d\*\* dentist at 9/));
     await vi.waitFor(() => expect(screen.el.querySelector(".tray-entry")?.textContent).toContain("dentist at 9"));
+    screen.dispose!();
+  });
+
+  it("switches between the timeline and the cards from the More menu and keeps the choice on this device", async () => {
+    const { screen } = await mount({ tasks }, "timeline");
+    const pick = async (item: string) => {
+      const trigger = screen.el.querySelector<HTMLElement>(".overflow-more")!;
+      trigger.focus();
+      fireEvent.keyDown(trigger, { key: "Enter" });
+      await wait();
+      const entry = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent === item)!;
+      entry.focus();
+      fireEvent.keyDown(entry, { key: "Enter" });
+      await wait(450);
+    };
+    expect(screen.el.querySelector(".today-timeline")).not.toBeNull();
+    await pick("Show as cards");
+    await vi.waitFor(() => expect(titles(screen.el).length).toBeGreaterThan(0));
+    expect(localStorage.getItem("today:view")).toBe("cards");
+    await pick("Show as timeline");
+    await vi.waitFor(() => expect(screen.el.querySelector(".today-timeline")).not.toBeNull());
+    expect(localStorage.getItem("today:view")).toBe("timeline");
     screen.dispose!();
   });
 

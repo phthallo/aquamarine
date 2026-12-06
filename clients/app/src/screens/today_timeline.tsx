@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createResource, createSignal, For, type JSX, Match, onCleanup, Show, Switch } from "solid-js";
-import { CalendarPlus } from "lucide-solid";
+import { CalendarPlus, Flag } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -79,7 +79,7 @@ type PendingRow = { kind: "ai"; at: number; title: string; action: AiAction };
 // Today's timeline beside the day's note, with arrows to other days. A
 // past day shows what happened; a later day shows what is planned and the
 // free time left. `at` fixes the clock, for the app preview.
-export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: string, isToday: boolean) => Action[]; view?: JSX.Element; at?: number }) {
+export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: string, isToday: boolean) => Action[]; at?: number }) {
   const store = useStore(props.store);
   const [offset, setOffset] = createSignal(0);
   const today = () => store().today?.date;
@@ -95,10 +95,9 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
       <header class="tl-head">
         <h1>{title()}</h1><span class="sub">{fmtDate(noon(date()))}</span>
         <Stepper class="day-nav" unit="day" onStep={(d) => setOffset(offset() + d)} />
-        <Show when={!isToday()}><Button variant="link" size="sm" class="h-auto p-0" onClick={() => setOffset(0)}>Back to today</Button></Show>
+        <Show when={!isToday()}><Button variant="link" size="sm" class="back-today h-auto p-0" onClick={() => setOffset(0)}>Back to today</Button></Show>
         <Show when={isToday() && store().today}>{(d) => <QuestionChip store={props.store} overdue={d().overdue || []} dismissed={dismissed()} dismiss={(id) => setDismissed(new Set([...dismissed(), id]))} />}</Show>
         <div class="actions tl-head-menu">
-          {props.view}
           <OverflowMenu actions={props.actions(date(), isToday())} />
         </div>
       </header>
@@ -309,8 +308,11 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
             <Match when={row.kind === "now" && row}>{(r) => (
               <li class="tl-row now" data-row data-task-id={r().task.id}><time>{clock(r().at, tf(), tz())}</time><i />
                 <div class="tl-now">
-                  <div class="tl-meta">Now · {fmtMinutes(r().minutes)} · done by {clock(r().at + r().minutes * 60_000, tf(), tz())}<Show when={r().task.due_on}>{(due) => <> · due {fmtDay(due(), today()).toLowerCase()}</>}</Show></div>
                   <button type="button" class="tl-now-title" onClick={() => props.nav.task(r().task.id)} {...draggable(() => ({ type: "task", task_id: r().task.id }), () => r().task.title)}>{r().task.title}</button>
+                  <div class="tl-meta">
+                    <span>Until {clock(r().at + r().minutes * 60_000, tf(), tz())}</span>
+                    <Show when={r().task.due_on}>{(due) => <span class="tl-due"><Flag size={12} aria-hidden="true" />Due {fmtDay(due(), today())}</span>}</Show>
+                  </div>
                   <div class="tl-actions">
                     <Button size="sm" onClick={() => focus(r().task.id)}>Start focus</Button>
                     <Button variant="outline" size="sm" data-check onClick={() => finishTask(props.store, r().task.id)}>Done</Button>
@@ -321,13 +323,13 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
             <Match when={row.kind === "gap" && row}>{(r) => (
               <li class="tl-row gap"><time>{clock(r().at, tf(), tz())}</time><i />
                 <div class="tl-gap">
-                  <div class="tl-meta">{!r().minutes ? "No time set" : r().last ? `Free for the rest of the day · ${fmtMinutes(r().minutes)}` : `${fmtMinutes(r().minutes)} free`}</div>
+                  <div class="tl-meta">{!r().minutes ? "Outside work hours" : r().last ? `Free for the rest of the day · ${fmtMinutes(r().minutes)}` : `${fmtMinutes(r().minutes)} free`}</div>
                   <For each={r().tasks}>{(t) => (
                     <div class="tl-gap-task">
                       <button type="button" class="tl-pick" onClick={() => props.nav.task(t.id)} {...draggable(() => ({ type: "task", task_id: t.id }), () => t.title)}>
                         <span>{t.title}</span><small>{fmtMinutes(minutesOf(t, store()))}</small>
                       </button>
-                      <Button variant="outline" size="sm" onClick={() => setPicked(t.id)}>Do now</Button>
+                      <Button variant="ghost" size="sm" class="tl-do-now" onClick={() => setPicked(t.id)}>Do now</Button>
                     </div>
                   )}</For>
                 </div></li>
@@ -515,7 +517,7 @@ function OtherDay(props: { store: Store; nav: Nav; date: string; past: boolean }
           <Show when={row.kind === "gap" && row} fallback={<PlainRow store={props.store} nav={props.nav} row={row as Row} />}>{(r) => (
             <li class="tl-row gap"><time>{clock(r().at, store().timeFormat, tz())}</time><i />
               <div class="tl-gap">
-                <div class="tl-meta">{!r().minutes ? "No time set" : r().last ? `Free from ${clock(r().at, store().timeFormat, tz())} · ${fmtMinutes(r().minutes)}` : `${fmtMinutes(r().minutes)} free`}</div>
+                <div class="tl-meta">{!r().minutes ? "Outside work hours" : r().last ? `Free from ${clock(r().at, store().timeFormat, tz())} · ${fmtMinutes(r().minutes)}` : `${fmtMinutes(r().minutes)} free`}</div>
                 <For each={r().tasks}>{(t) => (
                   <button type="button" class="tl-pick" onClick={() => props.nav.task(t.id)} {...draggable(() => ({ type: "task", task_id: t.id }), () => t.title)}>
                     <span>{t.title}</span><small>{fmtMinutes(minutesOf(t, store()))}</small>

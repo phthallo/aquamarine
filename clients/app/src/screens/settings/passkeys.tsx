@@ -22,7 +22,7 @@ export function Passkeys(props: { store: Store }) {
   const here = () => !inTauri() && typeof window.PublicKeyCredential !== "undefined";
 
   async function add() {
-    if (!here()) return openExternal(`${props.store.server}/${props.store.accountId}/app/settings/account`);
+    if (!here()) return openExternal(`${props.store.server}/${props.store.accountId}/app/settings/sign-in-and-devices`);
     await attempt(async () => {
       const { challenge_token, ...options } = await api().passkeyOptions();
       const user = options.user as { id: string; name: string; displayName: string };
