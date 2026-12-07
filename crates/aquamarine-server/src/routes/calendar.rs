@@ -13,6 +13,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use chrono::{Datelike, Days, NaiveDate, NaiveDateTime};
 use chrono_tz::Tz;
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
@@ -24,7 +25,7 @@ use super::{client_ids, sealed};
 use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::changes::Changes;
 use crate::key_ring::Keys;
-use crate::params::{self, Params};
+use crate::params::{self, Params, Patch};
 use crate::{ApiError, AppState, preferences, recurrence, tags, time, zones};
 
 pub struct CalendarController;
@@ -414,13 +415,11 @@ impl Event {
 
     /// `event_params` assigned to the event; answers the tag names when
     /// the request set them.
-    fn assign(&mut self, params: &Params, zone: Tz) -> Option<String> {
-        if let Some(value) = params.scalar("title") {
-            self.title = params::string(value);
-        }
-        if let Some(value) = params.scalar("timezone") {
-            self.timezone =
-                params::present(value).then(|| zones::iana(&params::to_s(value)).to_string());
+    fn assign(&mut self, params: &Params, zone: Tz) -> Result<Option<String>, ApiError> {
+        let p: EventPatch = params.parse()?;
+        p.title.set(&mut self.title);
+        if let Some(timezone) = p.timezone.sent() {
+            self.timezone = params::filled(timezone).map(|z| zones::iana(&z).to_string());
         }
         if self.timezone.is_none() {
             self.timezone = Some(zone.name().to_string());
@@ -431,44 +430,29 @@ impl Event {
             .as_deref()
             .and_then(|z| z.parse().ok())
             .unwrap_or(zone);
-        for (key, field) in [
-            ("starts_at", &mut self.starts_at),
-            ("ends_at", &mut self.ends_at),
-        ] {
-            if let Some(value) = params.scalar(key) {
-                *field = if params::present(value) {
-                    time::parse_time(&params::to_s(value), zone)
-                } else {
-                    None
-                };
-            }
+        // A time that does not parse is assigned as none, which validation refuses.
+        let at =
+            |sent: Option<String>| params::filled(sent).and_then(|t| time::parse_time(&t, zone));
+        if let Some(starts) = p.starts_at.sent() {
+            self.starts_at = at(starts);
         }
-        if let Some(value) = params.scalar("all_day") {
-            self.all_day = params::boolean(value);
+        if let Some(ends) = p.ends_at.sent() {
+            self.ends_at = at(ends);
         }
-        if let Some(value) = params.scalar("location") {
-            self.location = params::string(value);
+        p.all_day.set(&mut self.all_day);
+        p.location.set(&mut self.location);
+        p.meeting_url.set(&mut self.meeting_url);
+        p.description.set(&mut self.description);
+        if let Some(recurrence) = p.recurrence.sent() {
+            self.recurrence = params::filled(recurrence);
         }
-        if let Some(value) = params.scalar("meeting_url") {
-            self.meeting_url = params::string(value);
-        }
-        if let Some(value) = params.scalar("description") {
-            self.description = params::string(value);
-        }
-        if let Some(value) = params.scalar("recurrence") {
-            self.recurrence = params::present(value)
-                .then(|| params::string(value))
-                .flatten();
-        }
-        // A list, or the dates joined with commas; sorted, each once.
-        let skipped = match params.list("excluded_dates") {
-            Some(items) => Some(items.iter().map(params::to_s).collect::<Vec<_>>()),
-            None => params
-                .scalar("excluded_dates")
-                .map(|value| params::to_s(value).split(',').map(str::to_string).collect()),
-        };
-        if let Some(skipped) = skipped {
-            let mut dates: Vec<String> = skipped
+        if let Some(skipped) = p.excluded_dates.sent() {
+            let mut dates: Vec<String> = match skipped {
+                Some(Dates::List(dates)) => dates,
+                Some(Dates::Joined(dates)) => dates.split(',').map(str::to_string).collect(),
+                None => Vec::new(),
+            };
+            dates = dates
                 .iter()
                 .map(|date| params::strip(date).to_string())
                 .filter(|date| !date.is_empty())
@@ -477,29 +461,50 @@ impl Event {
             dates.dedup();
             self.excluded_dates = dates.join(",");
         }
-        if let Some(value) = params.scalar("series_id") {
-            self.series_id = Uuid::parse_str(&params::to_s(value)).ok();
+        if let Some(id) = p.series_id.sent() {
+            self.series_id = id.and_then(|id| Uuid::parse_str(&id).ok());
         }
-        if let Some(value) = params.scalar("original_date") {
-            self.original_date = time::parse_date(&params::to_s(value));
+        if let Some(date) = p.original_date.sent() {
+            self.original_date = date.and_then(|date| time::parse_date(&date));
         }
-        // `RecordRefs.from_param`: stripped, blanks and repeats dropped.
-        if let Some(items) = params.list("record_refs") {
-            let mut refs: Vec<String> = Vec::new();
-            for item in items {
-                let r = params::strip(&params::to_s(item)).to_string();
-                if !r.is_empty() && !refs.contains(&r) {
-                    refs.push(r);
-                }
-            }
-            self.record_refs = refs.join(",");
+        if let Some(sent) = p.record_refs {
+            self.record_refs = tasks::clean_refs(&sent).join(",");
         }
         // `tags` wins over `tag_names`.
-        if let Some(items) = params.list("tags") {
-            return Some(items.iter().map(params::to_s).collect::<Vec<_>>().join(","));
-        }
-        params.scalar("tag_names").map(params::to_s)
+        Ok(match p.tags {
+            Some(names) => Some(names.join(",")),
+            None => p.tag_names.sent().map(Option::unwrap_or_default),
+        })
     }
+}
+
+/// What an event write may set.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct EventPatch {
+    title: Patch<String>,
+    timezone: Patch<String>,
+    starts_at: Patch<String>,
+    ends_at: Patch<String>,
+    all_day: Patch<bool>,
+    location: Patch<String>,
+    meeting_url: Patch<String>,
+    description: Patch<String>,
+    recurrence: Patch<String>,
+    excluded_dates: Patch<Dates>,
+    series_id: Patch<String>,
+    original_date: Patch<String>,
+    record_refs: Option<Vec<String>>,
+    tags: Option<Vec<String>>,
+    tag_names: Patch<String>,
+}
+
+/// Skipped dates as a list, or joined with commas.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Dates {
+    List(Vec<String>),
+    Joined(String),
 }
 
 /// The collection calendar events are sealed under.
@@ -948,7 +953,7 @@ async fn create(
     if let Some(id) = id {
         event.id = id;
     }
-    let tag_names = event.assign(&params, ctx.zone);
+    let tag_names = event.assign(&params, ctx.zone)?;
     event.extension_id = token_extension(&ctx).or_else(|| {
         params
             .get("extension_id")
@@ -992,7 +997,7 @@ async fn update(
     let mut before = find(&mut tx, &ctx, &id).await?;
     before.open(keys.as_ref());
     let mut event = before.clone();
-    let tag_names = event.assign(&params, ctx.zone);
+    let tag_names = event.assign(&params, ctx.zone)?;
     if params.has("record_id") {
         event.record_id = params
             .get("record_id")
@@ -1047,7 +1052,7 @@ pub(crate) async fn create_event(
     keys: Option<&Keys>,
 ) -> Result<Value, ApiError> {
     let mut event = Event::new();
-    let tag_names = event.assign(params, zone);
+    let tag_names = event.assign(params, zone)?;
     if let Some((source, task_id)) = kept {
         event.source = source;
         event.task_id = task_id;
@@ -1067,7 +1072,7 @@ pub(crate) async fn create_sealed_event(
     (id, ciphertext, key_version): (Uuid, String, i32),
 ) -> Result<Value, ApiError> {
     let mut event = Event::new();
-    let tag_names = event.assign(params, zone);
+    let tag_names = event.assign(params, zone)?;
     event.id = id;
     let sealed = Params(Map::from_iter([
         ("ciphertext".to_string(), Value::String(ciphertext)),
@@ -1092,7 +1097,7 @@ pub(crate) async fn update_event(
     let mut before = find_in(conn, account, id).await?;
     before.open(keys);
     let mut event = before.clone();
-    let tag_names = event.assign(params, zone);
+    let tag_names = event.assign(params, zone)?;
     let event = save(
         conn,
         changes,

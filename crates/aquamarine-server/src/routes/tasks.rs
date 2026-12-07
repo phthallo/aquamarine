@@ -12,6 +12,7 @@ use chrono::{
     Datelike, Days, Months, NaiveDate, NaiveDateTime, TimeDelta, TimeZone, Timelike, Weekday,
 };
 use chrono_tz::Tz;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
@@ -20,7 +21,7 @@ use uuid::Uuid;
 use super::projects::{id_list, page_of};
 use crate::auth::{Account, Controller, Ctx, Rule};
 use crate::changes::Changes;
-use crate::params::{self, Params};
+use crate::params::{self, Params, Patch};
 use crate::{ApiError, AppState, preferences, recurrence, tags, time};
 
 pub struct TasksController;
@@ -155,8 +156,6 @@ pub(crate) struct Stored {
     created_at: NaiveDateTime,
     updated_at: NaiveDateTime,
     pub(crate) f: Fields,
-    /// `duration_minutes` as the request sent it, which numericality reads.
-    duration_input: Option<Value>,
     /// `Task#resize_for_focus!`: the new length keeps `duration_before_focus`.
     pub(crate) resizing_for_focus: bool,
 }
@@ -195,7 +194,6 @@ impl Stored {
                 source_anchor: row.try_get("source_anchor")?,
                 created_by: row.try_get("created_by")?,
             },
-            duration_input: None,
             resizing_for_focus: false,
         })
     }
@@ -206,7 +204,6 @@ impl Stored {
             created_at: NaiveDateTime::MIN,
             updated_at: NaiveDateTime::MIN,
             f: Fields::default(),
-            duration_input: None,
             resizing_for_focus: false,
         }
     }
@@ -288,18 +285,8 @@ impl Stored {
         if !f.priority.is_some_and(|p| (0..=3).contains(&p)) {
             errors.push("Priority is not included in the list".to_string());
         }
-        if let Some(minutes) = f.duration_minutes {
-            let sent = match &self.duration_input {
-                Some(input) => params::number(input),
-                None => Some(minutes as f64),
-            };
-            match sent {
-                None => errors.push("Duration minutes is not a number".to_string()),
-                Some(n) if !(1.0..=1440.0).contains(&n) => {
-                    errors.push("Duration minutes must be in 1..1440".to_string())
-                }
-                Some(_) => {}
-            }
+        if f.duration_minutes.is_some_and(|m| !(1..=1440).contains(&m)) {
+            errors.push("Duration minutes must be in 1..1440".to_string());
         }
         if f.recurrence
             .as_deref()
@@ -358,28 +345,25 @@ impl Stored {
         conn: &mut PgConnection,
         ws: &Ws,
     ) -> Result<Option<Vec<String>>, ApiError> {
-        let project_id = match params.scalar("project_id") {
-            Some(v) if params::present(v) => Some(Some(project_of(conn, ws, v).await?)),
-            Some(v) => Some(cast_uuid(v)),
-            None => None,
+        let p: TaskPatch = params.parse()?;
+        // A blank id clears the link; any other must name a record here.
+        let project_id = match p.project_id.sent().map(params::filled) {
+            Some(Some(id)) => Some(Some(project_of(conn, ws, &id).await?)),
+            cleared => cleared.map(|_| None),
         };
-        let parent_id = match params.scalar("parent_id") {
-            Some(v) if params::present(v) => Some(Some(find(conn, ws, &params::to_s(v)).await?.id)),
-            Some(v) => Some(cast_uuid(v)),
-            None => None,
+        let parent_id = match p.parent_id.sent().map(params::filled) {
+            Some(Some(id)) => Some(Some(find(conn, ws, &id).await?.id)),
+            cleared => cleared.map(|_| None),
         };
-        let page_id = match params.scalar("page_id") {
-            Some(v) if params::present(v) => Some(Some(page_of(conn, ws.account_id, v).await?)),
-            Some(v) => Some(cast_uuid(v)),
-            None => None,
+        let page_id = match p.page_id.sent().map(params::filled) {
+            Some(Some(id)) => Some(Some(
+                page_of(conn, ws.account_id, &Value::String(id)).await?,
+            )),
+            cleared => cleared.map(|_| None),
         };
         let f = &mut self.f;
-        if let Some(v) = params.scalar("title") {
-            f.title = params::string(v);
-        }
-        if let Some(v) = params.scalar("notes") {
-            f.notes = params::string(v);
-        }
+        p.title.set(&mut f.title);
+        p.notes.set(&mut f.notes);
         if let Some(id) = project_id {
             f.project_id = id;
         }
@@ -393,72 +377,87 @@ impl Stored {
             }
             f.page_id = id;
         }
-        if let Some(v) = params.scalar("source_anchor") {
-            f.source_anchor = anchor_param(v);
+        if let Some(anchor) = p.source_anchor.sent() {
+            f.source_anchor = params::filled(anchor).map(|a| params::strip(&a).to_string());
         }
         if f.page_id.is_none() {
             f.source_anchor = None;
         }
-        if let Some(v) = params.scalar("priority") {
-            f.priority = params::integer(v);
-        }
-        if let Some(v) = params.scalar("duration_minutes") {
-            f.duration_minutes = params::integer(v);
-            self.duration_input = Some(v.clone());
-        }
+        p.priority.set(&mut f.priority);
+        p.duration_minutes.set(&mut f.duration_minutes);
         // A blank value clears the date; one that does not parse is refused,
         // so a mistyped date cannot remove the stored one.
-        if let Some(v) = params.scalar("due_on") {
-            f.due_on = match v.as_str().and_then(time::parse_date) {
-                None if params::present(v) => {
-                    return Err(params::invalid(&["Due on is not a date".into()]));
-                }
-                date => date,
+        if let Some(day) = p.due_on.sent() {
+            f.due_on = match params::filled(day) {
+                Some(day) => Some(
+                    time::parse_date(&day)
+                        .ok_or_else(|| params::invalid(&["Due on is not a date".into()]))?,
+                ),
+                None => None,
             };
         }
-        if let Some(v) = params.scalar("scheduled_at") {
-            f.scheduled_at = match v.as_str().and_then(|s| time::parse_time(s, ws.zone)) {
-                None if params::present(v) => {
-                    return Err(params::invalid(&["Scheduled at is not a time".into()]));
-                }
-                at => at,
+        if let Some(at) = p.scheduled_at.sent() {
+            f.scheduled_at = match params::filled(at) {
+                Some(at) => Some(
+                    time::parse_time(&at, ws.zone)
+                        .ok_or_else(|| params::invalid(&["Scheduled at is not a time".into()]))?,
+                ),
+                None => None,
             };
         }
-        if let Some(v) = params.scalar("recurrence") {
-            f.recurrence = if params::present(v) {
-                params::string(v)
-            } else {
-                None
-            };
+        if let Some(recurrence) = p.recurrence.sent() {
+            f.recurrence = params::filled(recurrence);
         }
-        if let Some(v) = params.scalar("repeat_from_completion") {
-            f.repeat_from_completion = params::boolean(v).unwrap_or(false);
+        if let Some(on) = p.repeat_from_completion.sent() {
+            f.repeat_from_completion = on.unwrap_or(false);
         }
-        if let Some(v) = params.scalar("board_column") {
-            f.board_column = params::integer(v);
+        p.board_column.set(&mut f.board_column);
+        p.location.set(&mut f.location);
+        p.category.set(&mut f.category);
+        if let Some(sent) = p.record_refs {
+            f.record_refs = clean_refs(&sent);
         }
-        if let Some(v) = params.scalar("location") {
-            f.location = params::string(v);
-        }
-        if let Some(v) = params.scalar("category") {
-            f.category = params::string(v);
-        }
-        if let Some(items) = params.list("record_refs") {
-            let mut refs: Vec<String> = Vec::new();
-            for item in items {
-                let r = params::strip(&params::to_s(item)).to_string();
-                if !r.is_empty() && !refs.contains(&r) {
-                    refs.push(r);
-                }
-            }
-            f.record_refs = refs;
-        }
-        let tags = match params.list("tags") {
-            Some(items) => Some(items.iter().map(params::to_s).collect::<Vec<_>>().join(",")),
-            None => params.scalar("tag_names").map(params::to_s),
+        let tags = match p.tags {
+            Some(names) => Some(names.join(",")),
+            None => p.tag_names.sent().map(Option::unwrap_or_default),
         };
         Ok(tags.map(|t| tags::split(&t)))
     }
+}
+
+/// What a task write may set.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct TaskPatch {
+    title: Patch<String>,
+    notes: Patch<String>,
+    project_id: Patch<String>,
+    parent_id: Patch<String>,
+    page_id: Patch<String>,
+    source_anchor: Patch<String>,
+    priority: Patch<i64>,
+    duration_minutes: Patch<i64>,
+    due_on: Patch<String>,
+    scheduled_at: Patch<String>,
+    recurrence: Patch<String>,
+    repeat_from_completion: Patch<bool>,
+    board_column: Patch<i64>,
+    location: Patch<String>,
+    category: Patch<String>,
+    record_refs: Option<Vec<String>>,
+    tags: Option<Vec<String>>,
+    tag_names: Patch<String>,
+}
+
+/// Sent record refs, stripped, with blanks and repeats dropped.
+pub(crate) fn clean_refs(sent: &[String]) -> Vec<String> {
+    let mut refs: Vec<String> = Vec::new();
+    for r in sent.iter().map(|r| params::strip(r)) {
+        if !r.is_empty() && !refs.iter().any(|kept| kept == r) {
+            refs.push(r.to_string());
+        }
+    }
+    refs
 }
 
 /// `RecordRefs::FORMAT`: `<extension>/<record id>`.
@@ -504,13 +503,8 @@ pub(crate) fn valid_anchor(text: &str) -> bool {
         && (b.len() == 5 || (b[5] == b':' && part(6, "60")))
 }
 
-/// A uuid column's cast: anything that is not one is nil.
-fn cast_uuid(value: &Value) -> Option<Uuid> {
-    Uuid::parse_str(&params::to_s(value)).ok()
-}
-
-async fn project_of(conn: &mut PgConnection, ws: &Ws, value: &Value) -> Result<Uuid, ApiError> {
-    let id = cast_uuid(value).ok_or_else(ApiError::not_found)?;
+async fn project_of(conn: &mut PgConnection, ws: &Ws, id: &str) -> Result<Uuid, ApiError> {
+    let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
     sqlx::query_scalar("SELECT id FROM projects WHERE account_id = $1 AND id = $2")
         .bind(ws.account_id)
         .bind(id)

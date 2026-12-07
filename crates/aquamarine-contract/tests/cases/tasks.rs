@@ -90,7 +90,15 @@ fn update(env: &Env) -> Outcome {
     env.expect(&resp, "tasks_update")?;
     resp.same("/title", json!("Call the bank today"))?;
     resp.same("/notes", json!("About the card"))?;
-    resp.same("/category", json!("errand"))
+    resp.same("/category", json!("errand"))?;
+    // JSON of the wrong type is refused by name and changes nothing.
+    ws.patch(
+        &format!("/tasks/{id}"),
+        json!({ "title": "Skipped", "priority": "high" }),
+    )?
+    .refused(422, "Priority has the wrong type")?;
+    ws.get(&format!("/tasks/{id}"))?
+        .same("/title", json!("Call the bank today"))
 }
 
 /// A token limited to some scopes is an agent's, and the tasks it makes

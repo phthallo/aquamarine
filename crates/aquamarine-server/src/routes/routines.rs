@@ -14,6 +14,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone};
 use chrono_tz::Tz;
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
@@ -23,7 +24,7 @@ use super::client_ids;
 use super::projects::{COLORS, page_of};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
-use crate::params::{self, Params};
+use crate::params::{self, Params, Patch};
 use crate::{ApiError, AppState, preferences, time};
 
 pub struct RoutinesController;
@@ -181,24 +182,31 @@ impl Routine {
     }
 
     /// The routine attributes `routine_params` permits.
-    fn assign(&mut self, params: &Params, zone: Tz) {
-        if let Some(value) = params.scalar("name") {
-            self.name = params::string(value);
+    fn assign(&mut self, params: &Params, zone: Tz) -> Result<(), ApiError> {
+        let p: RoutinePatch = params.parse()?;
+        p.name.set(&mut self.name);
+        p.icon.set(&mut self.icon);
+        p.color.set(&mut self.color);
+        if let Some(at) = p.finish_by.sent() {
+            self.finish_by = clock(&at.map_or(Value::Null, Value::String))
+                .map(|t| time::local(zone, finish_by_date().and_time(t)).time());
         }
-        if let Some(value) = params.scalar("icon") {
-            self.icon = params::string(value);
+        if let Some(days) = p.days {
+            self.days = days;
         }
-        if let Some(value) = params.scalar("color") {
-            self.color = params::string(value);
-        }
-        if let Some(value) = params.scalar("finish_by") {
-            self.finish_by =
-                clock(value).map(|t| time::local(zone, finish_by_date().and_time(t)).time());
-        }
-        if let Some(days) = params.list("days") {
-            self.days = days.iter().map(params::string).collect();
-        }
+        Ok(())
     }
+}
+
+/// What a routine write may set, besides its steps.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct RoutinePatch {
+    name: Patch<String>,
+    icon: Patch<String>,
+    color: Patch<String>,
+    finish_by: Patch<String>,
+    days: Option<Vec<Option<String>>>,
 }
 
 fn finish_by_date() -> NaiveDate {
@@ -878,7 +886,7 @@ async fn create(
         archived_at: None,
         updated_at: time::now(),
     };
-    routine.assign(&params, ctx.zone);
+    routine.assign(&params, ctx.zone)?;
     let edits = nested(&mut tx, None, &inputs).await?;
     let mut changes = Changes::new(ctx.account.id);
     let id = save(
@@ -909,7 +917,7 @@ async fn update(
     let before = find(&mut tx, ctx.account.id, &id).await?;
     let inputs = step_params(&params, &mut tx, ctx.account.id).await?;
     let mut routine = before.clone();
-    routine.assign(&params, ctx.zone);
+    routine.assign(&params, ctx.zone)?;
     let edits = nested(&mut tx, Some(before.id), &inputs).await?;
     let mut changes = Changes::new(ctx.account.id);
     save(

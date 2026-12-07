@@ -35,6 +35,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 serde = "1"
 serde_cbor_2 = "0.13.0"
 serde_json = "1.0.154"
+serde_path_to_error = "0.1"
 sha1 = "0.10.6"
 sha2 = "0.10.9"
 sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "uuid", "chrono", "json"] }

@@ -470,11 +470,13 @@ fn writes_are_recorded(env: &Env) -> Outcome {
     let made = structured(&call_tool(
         &ws,
         "tasks_create",
-        json!({ "title": "Repot the fig" }),
+        // The tool's schema takes a whole number written as a float.
+        json!({ "title": "Repot the fig", "priority": 2.0 }),
     )?)?;
     // The person's own full token marks no creator; an agent's scoped token
     // is named on the task, as on REST.
     if made["title"] != json!("Repot the fig")
+        || made["priority"] != json!(2)
         || made["status"] != json!("inbox")
         || made["created_by"] != Value::Null
     {

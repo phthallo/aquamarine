@@ -3,6 +3,8 @@
 use axum::body::Bytes;
 use axum::extract::{FromRequest, Request};
 use axum::http::{StatusCode, header};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 
 use crate::{ApiError, AppState, preferences};
@@ -85,7 +87,55 @@ fn form(bytes: &[u8]) -> Map<String, Value> {
     params
 }
 
+/// One field of a write: left out, sent as null, or sent with a value.
+#[derive(Default)]
+pub enum Patch<T> {
+    #[default]
+    Keep,
+    Clear,
+    Set(T),
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Patch<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Option::<T>::deserialize(deserializer)?.map_or(Self::Clear, Self::Set))
+    }
+}
+
+impl<T> Patch<T> {
+    /// What the field becomes, or `None` when the request left it out.
+    pub fn sent(self) -> Option<Option<T>> {
+        match self {
+            Self::Keep => None,
+            Self::Clear => Some(None),
+            Self::Set(value) => Some(Some(value)),
+        }
+    }
+
+    pub fn set(self, slot: &mut Option<T>) {
+        if let Some(value) = self.sent() {
+            *slot = value;
+        }
+    }
+}
+
+/// A sent string, unless it is blank.
+pub fn filled(text: Option<String>) -> Option<String> {
+    text.filter(|text| !blank(text))
+}
+
 impl Params {
+    /// The parameters as `T`; a field of the wrong type is a 422 that names it.
+    pub fn parse<T: DeserializeOwned>(&self) -> Result<T, ApiError> {
+        serde_path_to_error::deserialize(Value::Object(self.0.clone())).map_err(|error| {
+            let field = error.path().to_string().replace('_', " ");
+            let mut letters = field.chars();
+            let first = letters.next().map(|c| c.to_ascii_uppercase());
+            let field: String = first.into_iter().chain(letters).collect();
+            invalid(&[format!("{field} has the wrong type")])
+        })
+    }
+
     pub fn has(&self, key: &str) -> bool {
         self.0.contains_key(key)
     }

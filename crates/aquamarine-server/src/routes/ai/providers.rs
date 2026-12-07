@@ -11,6 +11,7 @@ use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use chrono::NaiveDateTime;
 use chrono_tz::Tz;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
@@ -21,8 +22,19 @@ use super::{
     stream, stream_http_config, text_param,
 };
 use crate::auth::{Controller, Ctx, Rule};
-use crate::params::{self, Params};
+use crate::params::{self, Params, Patch};
 use crate::{ApiError, AppState, encryption, outbound, time};
+
+/// What a provider write may set, besides the key.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ProviderPatch {
+    name: Patch<String>,
+    kind: Patch<String>,
+    base_url: Patch<String>,
+    model: Patch<String>,
+    selected: Patch<bool>,
+}
 
 pub struct ProvidersController;
 
@@ -114,22 +126,17 @@ impl Stored {
 
     /// `params.permit(:name, :kind, :base_url, :model, :api_key, :selected)`,
     /// assigned, then `before_validation`. The caller decides about the key.
-    fn assign(&mut self, params: &Params) {
-        for (key, field) in [
-            ("name", &mut self.name),
-            ("kind", &mut self.kind),
-            ("base_url", &mut self.base_url),
-            ("model", &mut self.model),
-        ] {
-            if let Some(value) = text_param(params.scalar(key)) {
-                *field = value;
-            }
-        }
-        // A null or "" casts to nil, which the NOT NULL column refuses with
-        // a 500 in Rails; here it changes nothing.
-        if let Some(selected) = params.scalar("selected").and_then(params::boolean) {
+    fn assign(&mut self, params: &Params) -> Result<(), ApiError> {
+        let p: ProviderPatch = params.parse()?;
+        p.name.set(&mut self.name);
+        p.kind.set(&mut self.kind);
+        p.base_url.set(&mut self.base_url);
+        p.model.set(&mut self.model);
+        // A null changes nothing: the column cannot hold one.
+        if let Some(Some(selected)) = p.selected.sent() {
             self.selected = selected;
         }
+        Ok(())
     }
 
     /// `AiProvider`'s validations, in the order Rails runs them.
@@ -279,7 +286,7 @@ async fn create(
         selected: false,
         created_at: now,
     };
-    provider.assign(&params);
+    provider.assign(&params)?;
     let mut tx = state.pool.begin().await?;
     let any: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM ai_providers WHERE user_id = $1)")
@@ -327,7 +334,7 @@ async fn update(
     let mut tx = state.pool.begin().await?;
     let before = find(&mut tx, ctx.user.id, &id).await?;
     let mut provider = before.clone();
-    provider.assign(&params);
+    provider.assign(&params)?;
     if let Some(key) = params.scalar("api_key")
         && params::present(key)
     {

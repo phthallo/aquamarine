@@ -8,6 +8,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::NaiveDateTime;
 use chrono_tz::Tz;
+use serde::Deserialize;
 use serde_json::Value;
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
@@ -16,7 +17,7 @@ use uuid::Uuid;
 use super::client_ids;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
-use crate::params::{self, Params};
+use crate::params::{self, Params, Patch};
 use crate::{ApiError, AppState, time};
 
 pub struct ProjectsController;
@@ -160,26 +161,30 @@ impl Stored {
         conn: &mut PgConnection,
         account_id: Uuid,
     ) -> Result<(), ApiError> {
-        if let Some(value) = params.scalar("name") {
-            self.name = params::string(value);
+        let p: ProjectPatch = params.parse()?;
+        p.name.set(&mut self.name);
+        p.color.set(&mut self.color);
+        if let Some(keyword) = p.keyword.sent() {
+            self.keyword = params::filled(keyword).map(|k| params::strip(&k).to_lowercase());
         }
-        if let Some(value) = params.scalar("color") {
-            self.color = params::string(value);
-        }
-        if let Some(value) = params.scalar("keyword") {
-            self.keyword = params::string(value)
-                .map(|k| params::strip(&k).to_lowercase())
-                .filter(|k| !params::blank(k));
-        }
-        if let Some(value) = params.scalar("page_id") {
-            self.page_id = if params::present(value) {
-                Some(page_of(conn, account_id, value).await?)
-            } else {
-                None
+        if let Some(page) = p.page_id.sent() {
+            self.page_id = match params::filled(page) {
+                Some(id) => Some(page_of(conn, account_id, &Value::String(id)).await?),
+                None => None,
             };
         }
         Ok(())
     }
+}
+
+/// What a project write may set.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ProjectPatch {
+    name: Patch<String>,
+    color: Patch<String>,
+    keyword: Patch<String>,
+    page_id: Patch<String>,
 }
 
 /// The id of the workspace's page a parameter names (`account.pages.find`).
