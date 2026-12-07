@@ -8,15 +8,13 @@ import { attempt, note } from "../../notify";
 import { openExternal } from "../../platform";
 import { confirm } from "../confirm";
 import { keyLabel } from "../palette";
-import { AddForm, LoadState, MoreMenu, Row, useLoad } from "./row";
+import { AddForm, Field, FormActions, LoadState, MoreMenu, NEEDS_AI, Row, useLoad } from "./row";
 import { AiHistory } from "./ai_history";
+import { Workflows } from "./workflows";
 import { ManagersOnly, PrefRow } from "./prefs";
 import { aiEndpoints, aiEndpointsChanged, endpointsSentence, notesSealed, saveAiSuggestions, saveAutonomy, savedAiHosts, savedAiSuggestions, savedAutonomy, saveSuggestions, suggestionsOn, mistakeChecksOn, saveMistakeChecks, suggestionSaves, aiSuggestionsOn } from "../../suggest_setting";
 import { POLICY_KINDS, type Autonomy, type PolicyKind } from "../../suggest_policy";
 import { AI_LAYOUTS, saveAiLayout, savedAiLayout, type AiLayout } from "../../ai_layout";
-
-// Shown on controls that stay disabled while "Use AI" is off.
-const NEEDS_AI = "Turn on Use AI first.";
 
 const LAYOUT_HINT: Record<AiLayout, string> = {
   anchored: "Answers float beside what they changed. Set per device.",
@@ -103,12 +101,14 @@ export function AiSettingsPanel(props: { store: Store }) {
 }
 
 // The Models and tools tab: what the AI runs on and what it can reach.
-export function ModelsPanel(props: { store: Store; children?: JSX.Element }) {
+// `workflow`: the workflow whose runs open, for a link to one.
+export function ModelsPanel(props: { store: Store; workflow?: string; children?: JSX.Element }) {
   const { value: state, setValue: setState, error, load } = useAiSettings(props.store);
   return (
     <Show when={state()} fallback={<Loading error={error()} retry={load} />}>{(s) => (
       <>
         <WatchEndpoints settings={s()} />
+        <Workflows store={props.store} enabled={s().ai_enabled} servers={s().servers} webSearch={s().web_search} focus={props.workflow} />
         <Providers store={props.store} providers={s().providers} enabled={s().ai_enabled} onChange={(providers) => setState({ ...state()!, providers })} reload={load} />
         <WebSearch store={props.store} search={s().web_search} enabled={s().ai_enabled} onChange={(web_search) => setState({ ...state()!, web_search })} />
         <Servers store={props.store} servers={s().servers} enabled={s().ai_enabled}
@@ -245,19 +245,6 @@ function SuggestionKinds(props: { store: Store }) {
 
 // "Test" in a menu: it calls the model, so it needs "Use AI".
 const testAction = (enabled: boolean, run: () => void) => ({ label: "Test", run, disabled: !enabled, title: enabled ? undefined : NEEDS_AI });
-
-function Field(props: { label: string; children: JSX.Element }) {
-  return <label class="field"><span class="label">{props.label}</span>{props.children}</label>;
-}
-
-function FormActions(props: { submit: string; onCancel: () => void }) {
-  return (
-    <div class="form-actions">
-      <Button size="sm" type="submit">{props.submit}</Button>
-      <Button size="sm" variant="outline" type="button" onClick={() => props.onCancel()}>Cancel</Button>
-    </div>
-  );
-}
 
 function Providers(props: { store: Store; providers: AiProvider[]; enabled: boolean; onChange: (list: AiProvider[]) => void; reload: () => void }) {
   const api = () => props.store.api;

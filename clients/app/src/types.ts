@@ -722,6 +722,44 @@ export type AiBlock =
 // A past conversation as its first run, with how many runs it holds.
 export type AiConversation = Omit<AiRun, "actions"> & { runs: number };
 
+export type WorkflowTrigger = "manual" | "schedule" | "interval" | "change";
+
+// What a workflow form sends. The fields of the other kinds of start are
+// sent as null.
+export interface WorkflowAttrs {
+  name: string;
+  instructions: string;
+  // Changes that can be undone save without asking.
+  saves: boolean;
+  // May fetch web pages.
+  fetches: boolean;
+  remote_server_ids: string[];
+  trigger: WorkflowTrigger;
+  // schedule: "daily", "weekdays", or day codes such as "MO,WE".
+  days: string | null;
+  // schedule: HH:MM in the workspace's time zone.
+  run_at: string | null;
+  // interval: 1 to 168.
+  every_hours: number | null;
+  // change: "Task", "CalendarEvent" or "Page".
+  on_record: string | null;
+  // change: "created", "updated" or "deleted".
+  on_action: string | null;
+}
+
+type WorkflowStart = "days" | "run_at" | "every_hours" | "on_record" | "on_action";
+
+// An automated job the member set up. A server that cannot start workflows
+// in some way may leave that way's fields out.
+export interface Workflow extends Omit<WorkflowAttrs, WorkflowStart>, Partial<Pick<WorkflowAttrs, WorkflowStart>> {
+  id: string;
+  // False while paused; the server pauses a workflow after 3 failed runs in a row.
+  enabled: boolean;
+  failures: number;
+  // `waiting`: the run's changes still to review.
+  last_run: { id: string; status: AiRun["status"]; at: string; error: string | null; waiting: number } | null;
+}
+
 // The journal entry a task came from: the daily note and its HH:MM stamp.
 export interface JournalSource {
   pageId: string;

@@ -9,7 +9,7 @@ import { fmtDay, fmtTime, isoDate, parseTime } from "../format";
 import { acceptVerb, groupActions, itemLabel, mergeContext, pastOf, pastOfAll, pendingTask, type Group, type Thread, type Verb } from "../ai_session";
 import { BulkStatus, marks, showChange } from "./ai_inline";
 import { Button } from "~/ui/button";
-import { ProposalRow } from "~/ui/proposal-row";
+import { Decide, ProposalRow } from "~/ui/proposal-row";
 import { todayDate } from "./tasks";
 import { calendarZone } from "../zone";
 import { followBottom } from "../follow_bottom";
@@ -112,8 +112,10 @@ const STATUS: Record<AiAction["status"], string> = { proposed: "", applied: "Don
 
 // One message of a past conversation: what the user asked, the reply, and
 // what became of the changes it proposed. With `onUndo`, an applied change
-// that can be undone gets an Undo button.
-export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => void }) {
+// that can be undone gets an Undo button. With `store`, each change shows
+// as the AI session now has it, with Accept, Dismiss and Undo.
+export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => void; store?: Store }) {
+  const session = props.store && useStore(props.store);
   return (
     <div class="ai-run">
       <p class="ai-prompt">{props.run.prompt}</p>
@@ -122,26 +124,38 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
       <Show when={props.run.status === "cancelled"}><p class="muted">Stopped</p></Show>
       <Show when={props.run.actions.length}>
         <ul class="ai-actions">
-          <For each={props.run.actions}>{(action) => (
-            <li data-status={action.status}>
-              <span class="summary">{action.summary}</span>
-              <Show when={Object.keys(action.arguments || {}).length}>
-                <details class="ai-args">
-                  <summary>{action.remote ? `Sent to ${action.server}` : "Details"}</summary>
-                  <dl>
-                    <For each={Object.entries(action.arguments)}>{([key, value]) => (
-                      <><dt>{key}</dt><dd>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</dd></>
-                    )}</For>
-                  </dl>
-                </details>
-              </Show>
-              <Show when={action.error}><span class="hint">{action.error}</span></Show>
-              <span class="muted">{STATUS[action.status] || "Dismissed"}</span>
-              <Show when={props.onUndo && action.status === "applied" && action.undoable}>
-                <Button variant="ghost" size="sm" onClick={() => props.onUndo!(action)}>Undo</Button>
-              </Show>
-            </li>
-          )}</For>
+          <For each={props.run.actions}>{(given) => {
+            const action = () => session?.().ai.latest(given) ?? given;
+            return (
+              <li data-status={action().status}>
+                <span class="summary">{action().summary}</span>
+                <Show when={Object.keys(action().arguments || {}).length}>
+                  <details class="ai-args">
+                    <summary>{action().remote ? `Sent to ${action().server}` : "Details"}</summary>
+                    <dl>
+                      <For each={Object.entries(action().arguments)}>{([key, value]) => (
+                        <><dt>{key}</dt><dd>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</dd></>
+                      )}</For>
+                    </dl>
+                  </details>
+                </Show>
+                <Show when={action().error}><span class="hint">{action().error}</span></Show>
+                <Show when={props.store} fallback={
+                  <>
+                    <span class="muted">{STATUS[action().status] || "Dismissed"}</span>
+                    <Show when={props.onUndo && action().status === "applied" && action().undoable}>
+                      <Button variant="ghost" size="sm" onClick={() => props.onUndo!(action())}>Undo</Button>
+                    </Show>
+                  </>
+                }>{(store) => (
+                  <>
+                    <Show when={STATUS[action().status]}><span class="muted">{STATUS[action().status]}</span></Show>
+                    <Decide store={store()} action={action()} />
+                  </>
+                )}</Show>
+              </li>
+            );
+          }}</For>
         </ul>
       </Show>
     </div>

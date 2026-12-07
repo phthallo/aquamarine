@@ -3,7 +3,7 @@ import type {
   SearchResults, StoredAttachment, TagUse, Task, Today, Webhook
 } from "./types";
 import type { GithubWebStart, Onboarding, OnboardingStep, OnboardingUpdate, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
-import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision } from "./types";
+import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs } from "./types";
 import type { Sealing } from "./sealing";
 import { filterParams, type SearchFilters } from "./search_filters";
 import type { SectionEdit } from "./extensions/sections";
@@ -561,6 +561,16 @@ export class Api {
   aiConversations() { return this.get<AiConversation[]>("/ai/runs"); }
   aiConversation(id: string) { return this.get<AiRun[]>(`/ai/runs/${id}/conversation`); }
   deleteAiConversation(id: string) { return this.delete(`/ai/runs/${id}`); }
+  // The member's own workflows in this workspace.
+  workflows() { return this.get<Workflow[]>("/workflows"); }
+  createWorkflow(attrs: WorkflowAttrs) { return this.post<Workflow>("/workflows", attrs); }
+  updateWorkflow(id: string, attrs: Partial<WorkflowAttrs> & { enabled?: boolean }) { return this.patch<Workflow>(`/workflows/${id}`, attrs); }
+  deleteWorkflow(id: string) { return this.delete(`/workflows/${id}`); }
+  // Refused with 422 while a run of it has not finished, and when the run
+  // could not start; that failed run is saved.
+  runWorkflow(id: string) { return this.post<{ run_id: string }>(`/workflows/${id}/run`); }
+  // The last 10 runs, newest first.
+  workflowRuns(id: string) { return this.get<AiRun[]>(`/workflows/${id}/runs`); }
   // A proposed event on an encrypted calendar is encrypted here, under an id this device picks.
   // `record`: a proposed extension record the extension host sealed.
   async applyAiAction(action: AiAction, record: SealedRecord | null = null) {
