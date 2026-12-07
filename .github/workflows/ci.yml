@@ -242,6 +242,11 @@ jobs:
         working-directory: clients/app
         run: pnpm check
 
+      - name: Lint
+        if: ${{ !cancelled() }}
+        working-directory: clients/app
+        run: pnpm lint
+
       - name: Test
         if: ${{ !cancelled() }}
         working-directory: clients/app

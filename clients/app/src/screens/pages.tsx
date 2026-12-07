@@ -243,7 +243,7 @@ function PageEditor(props: PageViewProps) {
           await props.store.updatePage(id, changes, { base: started });
           if (changes.title) savedTitle = changes.title;
         } else {
-          const made = await props.store.createPage(attrs.title, attrs.body, props.parentId ?? null);
+          const made = props.store.createPage(attrs.title, attrs.body, props.parentId ?? null);
           savedTitle = attrs.title;
           created = true;
           setPageId(made.id);

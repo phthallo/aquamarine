@@ -2058,7 +2058,7 @@ export class Store extends EventTarget {
   // under a note or inside itself; a move that breaks that is ignored.
   movePage(id: string, parentId: string | null) {
     const page = this.pages.get(id);
-    if (!page || page.parent_id == parentId) return;
+    if (!page || (page.parent_id ?? null) === parentId) return;
     if (parentId != null) {
       const parent = this.pages.get(parentId);
       if (!parent || page.kind === "section" || (page.kind === "folder" && isNote(parent))) return;
