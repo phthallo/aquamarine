@@ -77,8 +77,7 @@ fn key_changed_message(labels: &str) -> String {
 /// Whether a provider reached over plain http may receive what a keyed run
 /// reads: only in tests, or where private hosts are allowed.
 fn plain_http_allowed() -> bool {
-    std::env::var("AQUAMARINE_ENV").is_ok_and(|env| env == "test")
-        || crate::outbound::private_hosts_allowed()
+    crate::site::test() || crate::outbound::private_hosts_allowed()
 }
 
 /// What a run's error says when its workflow's copies expired.
@@ -170,12 +169,22 @@ struct Copies {
     expires_at: NaiveDateTime,
     unexpired: bool,
     opens: bool,
+    /// Whether some copy still holds a wrapped key, and whether the holder
+    /// key opens at least one of those.
+    wrapped: bool,
+    any_opens: bool,
     web_search: bool,
     provider_host: String,
     search_host: String,
 }
 
 impl Copies {
+    /// The server's primary key changed: no wrapped copy opens. Every seal
+    /// is keyed from the same key, so none of them matches either.
+    fn rotated(&self) -> bool {
+        self.wrapped && !self.any_opens
+    }
+
     fn labels(&self) -> String {
         labels(
             &self
@@ -221,6 +230,7 @@ async fn copies(
         let search_host: String = row.try_get("search_host")?;
         let ephemeral: Option<String> = row.try_get("ephemeral_public_key")?;
         let wrapped: Option<String> = row.try_get("wrapped_key")?;
+        let held = wrapped.is_some();
         // An expired copy has nothing left to open.
         let opens = match (ephemeral, wrapped) {
             (Some(ephemeral), Some(wrapped)) => key_ring::opens(&key_ring::StoredCopy {
@@ -243,6 +253,8 @@ async fn copies(
             expires_at,
             unexpired,
             opens,
+            wrapped: false,
+            any_opens: false,
             web_search,
             provider_host,
             search_host,
@@ -250,6 +262,8 @@ async fn copies(
         copies.expires_at = copies.expires_at.min(expires_at);
         copies.unexpired &= unexpired;
         copies.opens &= opens;
+        copies.wrapped |= held;
+        copies.any_opens |= held && opens;
         copies
             .collections
             .push((extension_id, collection, named, version));
@@ -293,11 +307,13 @@ pub(crate) async fn json_of(
 }
 
 /// What a keyed run may read with: the collections of the copies, and
-/// whether web search is allowed and to which host.
+/// whether web search is allowed, to which host, and the seal of the search
+/// provider the copies were given with.
 pub(crate) struct Held {
     pub(crate) collections: Vec<(String, String)>,
     pub(crate) web_search: bool,
     pub(crate) search_host: String,
+    pub(crate) search_seal: String,
 }
 
 /// How a run stands with its workflow's copies.
@@ -314,10 +330,12 @@ pub(crate) enum Start {
 }
 
 /// Whether a run of `workflow` (owned by `owner` in `account`, defined as
-/// `definition`) with `provider` may read with its copies now. Each copy's
-/// seal must match the live workflow and its hosts, the copies must be
-/// unexpired, the provider must be the one they were given for, unchanged
-/// and reached over https, and the holder key must open them.
+/// `definition`) with `provider` may read with its copies now. The holder
+/// key must open the copies and they must be unexpired; each copy's seal
+/// must match the live workflow and its hosts; the provider must be the one
+/// they were given for, unchanged and reached over https. A changed primary
+/// key is told apart first: it also breaks every seal, and the copies must
+/// not then be deleted as if the workflow had changed.
 pub(crate) async fn verdict(
     conn: &mut PgConnection,
     (workflow, owner, account): (Uuid, Uuid, Uuid),
@@ -327,13 +345,26 @@ pub(crate) async fn verdict(
 ) -> Result<Start, ApiError> {
     let rows = sqlx::query(
         "SELECT account_id, user_id, web_search, provider_host, search_host, provider_id, \
-         provider_seal, definition_digest FROM workflow_keys WHERE workflow_id = $1",
+         provider_seal, search_seal, definition_digest FROM workflow_keys WHERE workflow_id = $1",
     )
     .bind(workflow)
     .fetch_all(&mut *conn)
     .await?;
     if rows.is_empty() || definition.tool {
         return Ok(Start::None);
+    }
+    let Some(copies) = copies(conn, &[workflow]).await?.remove(&workflow) else {
+        return Ok(Start::None);
+    };
+    if copies.rotated() {
+        return Ok(Start::Refused(key_changed_message(&copies.labels())));
+    }
+    if !copies.unexpired {
+        return Ok(Start::Refused(expired_message(
+            &copies.labels(),
+            copies.expires_at,
+            zone,
+        )));
     }
     for row in &rows {
         let provider_host: String = row.try_get("provider_host")?;
@@ -358,16 +389,6 @@ pub(crate) async fn verdict(
             return Ok(Start::Redefined);
         }
     }
-    let Some(copies) = copies(conn, &[workflow]).await?.remove(&workflow) else {
-        return Ok(Start::None);
-    };
-    if !copies.unexpired {
-        return Ok(Start::Refused(expired_message(
-            &copies.labels(),
-            copies.expires_at,
-            zone,
-        )));
-    }
     if let Some(provider) = provider {
         for row in &rows {
             let given: Uuid = row.try_get("provider_id")?;
@@ -383,6 +404,7 @@ pub(crate) async fn verdict(
     if !copies.opens {
         return Ok(Start::Refused(key_changed_message(&copies.labels())));
     }
+    let search_seal: String = rows[0].try_get("search_seal")?;
     Ok(Start::Keyed(Held {
         collections: copies
             .collections
@@ -391,6 +413,7 @@ pub(crate) async fn verdict(
             .collect(),
         web_search: copies.web_search,
         search_host: copies.search_host,
+        search_seal,
     }))
 }
 
@@ -607,16 +630,12 @@ pub(crate) async fn delete_of_collection(
                 kind: "workflow_key_removed",
                 title: &format!("{name} can no longer read {named}: they moved to a new key."),
                 body: None,
-                path: &workflow_path(account, id),
+                path: &super::workflows::path(account, id),
             },
         )
         .await?;
     }
     Ok(())
-}
-
-fn workflow_path(account: Uuid, workflow: Uuid) -> String {
-    format!("/{account}/settings/ai?workflow={workflow}")
 }
 
 /// For the one-minute job: clears the wrapped copies that expired, keeping
@@ -673,7 +692,7 @@ pub(crate) async fn expire(conn: &mut PgConnection) -> Result<(), ApiError> {
                     day(copies.expires_at, zone)
                 ),
                 body: Some("Renew it in Settings > Models and tools to keep it running."),
-                path: &workflow_path(account, workflow),
+                path: &super::workflows::path(account, workflow),
             },
         )
         .await?;
@@ -699,8 +718,7 @@ async fn key_holder(
 
 /// The fixed key outside production is one anyone can compute.
 fn refuse_fallback() -> Result<(), ApiError> {
-    let env = std::env::var("AQUAMARINE_ENV").unwrap_or_default();
-    if key_ring::holder_from_fallback() && env != "test" {
+    if key_ring::holder_from_fallback() && !crate::site::test() {
         return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, NO_HOLDER));
     }
     Ok(())
@@ -784,14 +802,29 @@ async fn locked_workflow(
 
 /// `PUT /workflows/:id/key`: gives the server copies of collection keys for
 /// the member's own workflow, replacing any it had. Answers the workflow.
+/// It locks the workflow and then fails the runs reading with the copies it
+/// replaces, the other order from a run that finishes, so it tries once more
+/// when Postgres ended a deadlock between the two.
 async fn update(
     ctx: Ctx<WorkflowsController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
+    match update_once(&ctx, &state, &id, &params).await {
+        Err(error) if error.deadlock() => update_once(&ctx, &state, &id, &params).await,
+        done => done,
+    }
+}
+
+async fn update_once(
+    ctx: &Ctx<WorkflowsController>,
+    state: &AppState,
+    id: &str,
+    params: &Params,
+) -> Result<Json<Value>, ApiError> {
     let mut tx = state.pool.begin().await?;
-    let workflow = locked_workflow(&mut tx, ctx.account.id, Some(ctx.user.id), &id).await?;
+    let workflow = locked_workflow(&mut tx, ctx.account.id, Some(ctx.user.id), id).await?;
     let row = sqlx::query(
         "SELECT instructions, saves, tool IS NOT NULL AS tool, fetches, \
          cardinality(remote_server_ids) > 0 AS remote FROM workflows WHERE id = $1",
@@ -808,8 +841,8 @@ async fn update(
         remote_servers: row.try_get("remote")?,
     };
     let body = Value::Object(params.0.clone());
-    grant(&mut tx, &ctx, workflow, &definition, &body).await?;
-    let out = super::workflows::one(&mut tx, &ctx, workflow).await?;
+    grant(&mut tx, ctx, workflow, &definition, &body).await?;
+    let out = super::workflows::one(&mut tx, ctx, workflow).await?;
     tx.commit().await?;
     Ok(Json(out))
 }
@@ -929,15 +962,16 @@ pub(crate) async fn grant(
         Some(Value::String(host)) => host.as_str(),
         Some(_) => return Err(keys::refuse("Search host must be a host name")),
     };
+    let mut search_seal = String::new();
     if web_search {
-        match web_search::host(&mut *conn, ctx.user.id).await? {
+        match web_search::host_and_seal(&mut *conn, ctx.user.id).await? {
             None => {
                 errors.push("Add a web search provider in Settings > Models and tools first".into())
             }
-            Some(host) if host != search_host => errors.push(format!(
+            Some((host, _)) if host != search_host => errors.push(format!(
                 "Search host must be {host}, the host of your web search"
             )),
-            Some(_) => {}
+            Some((_, seal)) => search_seal = seal,
         }
     } else if !search_host.is_empty() {
         errors.push("Search host must be empty when web search is off".into());
@@ -1061,7 +1095,7 @@ pub(crate) async fn grant(
         sqlx::query(
             "INSERT INTO workflow_keys (workflow_id, account_id, user_id, extension_id, collection, \
              key_version, ephemeral_public_key, wrapped_key, expires_at, provider_host, web_search, \
-             definition_digest, granted_by_session_id, created_at, search_host, provider_id, \
+             definition_digest, search_seal, created_at, search_host, provider_id, \
              provider_seal) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
         )
@@ -1077,7 +1111,7 @@ pub(crate) async fn grant(
         .bind(provider_host)
         .bind(web_search)
         .bind(&definition_digest)
-        .bind(session.id)
+        .bind(&search_seal)
         .bind(now)
         .bind(search_host)
         .bind(provider.id)
@@ -1138,11 +1172,23 @@ async fn tell_members(
 }
 
 /// `DELETE /workflows/:id/key`: the workflow's owner, or an owner or admin
-/// of the workspace, deletes its copies. A run reading with them fails.
+/// of the workspace, deletes its copies. A run reading with them fails. It
+/// tries once more after a deadlock, as `update` does.
 async fn destroy(
     ctx: Ctx<WorkflowsController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    match destroy_once(&ctx, &state, &id).await {
+        Err(error) if error.deadlock() => destroy_once(&ctx, &state, &id).await,
+        done => done,
+    }
+}
+
+async fn destroy_once(
+    ctx: &Ctx<WorkflowsController>,
+    state: &AppState,
+    id: &str,
 ) -> Result<StatusCode, ApiError> {
     let mut tx = state.pool.begin().await?;
     let manager = matches!(
@@ -1150,7 +1196,7 @@ async fn destroy(
         Some(ADMIN | OWNER)
     );
     let mine = (!manager).then_some(ctx.user.id);
-    let workflow = locked_workflow(&mut tx, ctx.account.id, mine, &id).await?;
+    let workflow = locked_workflow(&mut tx, ctx.account.id, mine, id).await?;
     delete_of_workflow(&mut tx, workflow).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)

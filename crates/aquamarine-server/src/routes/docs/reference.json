@@ -1625,7 +1625,7 @@
           ],
           "path": "/workflows",
           "scope": "full",
-          "description": "The signed-in member's own workflows in this workspace, each with its `last_run` (`id`, `status`, `at`, `error` and `waiting`, the number of changes that run left to review), or null before the first run. `next_run_at` is when a schedule or an interval next starts it, and null while it is paused."
+          "description": "The signed-in member's own workflows in this workspace, each with its `last_run` (`id`, `status`, `at`, `error` and `waiting`, the number of changes that run left to review), or null before the first run. `waiting_for_device` counts the notes its runs wrote that wait for one of the member's devices to encrypt and save them, which deleting the workflow removes. `next_run_at` is when a schedule or an interval next starts it, and null while it is paused."
         },
         {
           "verbs": [
@@ -1657,7 +1657,7 @@
           ],
           "path": "/workflows/:id",
           "scope": "full",
-          "description": "Changes a workflow. `enabled: false` pauses it and clears `next_run_at`; `enabled: true` resumes it and sets `failures` to 0, and answers 403 with AI off unless the workflow has a `tool`. `next_run_at` is worked out again when the trigger's fields change or the workflow is resumed. The `tool` and `tool_arguments` are checked when they or `remote_server_ids` change."
+          "description": "Changes a workflow. `enabled: false` pauses it and clears `next_run_at`; `enabled: true` resumes it and sets `failures` to 0, and answers 403 with AI off unless the workflow has a `tool`. `next_run_at` is worked out again when the trigger's fields change or the workflow is resumed. The `tool` and `tool_arguments` are checked when they or `remote_server_ids` change. For a workflow with a key copy (`key`), an edit of `instructions` or `saves`, or one that gives it a `tool`, deletes the copy and fails a run reading with it, unless the request also sends `key` as `PUT /workflows/:id/key` takes it, which gives a new copy for the edited workflow. An edit that keeps the copy and turns on `fetches` or adds `remote_server_ids` answers 422 \"A workflow that reads encrypted data can't fetch web pages or use remote servers.\" and changes nothing."
         },
         {
           "verbs": [
@@ -1697,7 +1697,7 @@
           ],
           "path": "/workflows/:id/key",
           "scope": "full",
-          "description": "Gives the server copies of collection keys for the member's own workflow, replacing any it had, and answers the workflow with `key`. The body has `collections` (each `extension_id`, `collection`, `key_version`, `ephemeral_public_key`, `wrapped_key`), `expires_at` (UTC, `YYYY-MM-DDTHH:MM:SSZ`, at most 90 days ahead), `provider_host`, `web_search`, `search_host` and `saves`, as the desktop's dialog showed them. `search_host` must be the host of the member's web search when `web_search` is true, and absent, null or empty otherwise. Each key is wrapped with the AAD `workflow-key|<account>|<workflow>|<extension>|<collection>|<version>|<expires_at>|<provider_host>|<search_host>|<1 or 0>` and refused when it does not open with it. Refused when the AI model is not reached over https, except in tests or with private hosts allowed. Only a desktop session that holds the whole account key and the collection's current key may call it; in a shared workspace only an owner or admin, and every other member is notified. Refused for a workflow that runs one tool, fetches web pages or uses remote servers. Replacing a copy fails a run still reading with the old one. `PATCH /workflows/:id` takes the same object as `key` to keep the copy across an edit of the instructions or Changes mode."
+          "description": "Gives the server copies of collection keys for the member's own workflow, replacing any it had, and answers the workflow with `key`. The body has `collections` (each `extension_id`, `collection`, `key_version`, `ephemeral_public_key`, `wrapped_key`), `expires_at` (UTC, `YYYY-MM-DDTHH:MM:SSZ`, at most 90 days ahead), `provider_host`, `web_search`, `search_host` and `saves`, as the desktop's dialog showed them. `search_host` must be the host of the member's web search when `web_search` is true, and absent, null or empty otherwise. Each key is wrapped with the AAD `workflow-key|<account>|<workflow>|<extension>|<collection>|<version>|<expires_at>|<provider_host>|<search_host>|<1 or 0>` and refused when it does not open with it. Refused when the AI model is not reached over https, except in tests or with private hosts allowed. Only a desktop session that holds the whole account key and the collection's current key may call it; in a shared workspace only an owner or admin, and every other member is notified. Refused for a workflow that runs one tool, fetches web pages or uses remote servers. Replacing a copy fails a run still reading with the old one. A run fails, and reads nothing, once the AI model's kind, address, API key or model name changes, or the server's encryption key changes; with web search, a change of the search's kind, address or API key leaves the run without web search. `PATCH /workflows/:id` takes the same object as `key` to keep the copy across an edit of the instructions or Changes mode."
         },
         {
           "verbs": [

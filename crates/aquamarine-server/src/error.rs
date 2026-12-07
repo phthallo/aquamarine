@@ -9,6 +9,9 @@ use serde_json::{Value, json};
 pub struct ApiError {
     status: StatusCode,
     body: Value,
+    /// Postgres stopped the transaction to end a deadlock (40P01), so the
+    /// request may be tried again in a new one.
+    deadlock: bool,
 }
 
 impl ApiError {
@@ -17,7 +20,15 @@ impl ApiError {
     }
 
     pub fn with(status: StatusCode, body: Value) -> Self {
-        Self { status, body }
+        Self {
+            status,
+            body,
+            deadlock: false,
+        }
+    }
+
+    pub fn deadlock(&self) -> bool {
+        self.deadlock
     }
 
     /// What `ActiveRecord::RecordNotFound` becomes.
@@ -51,6 +62,14 @@ impl IntoResponse for ApiError {
 impl From<sqlx::Error> for ApiError {
     fn from(error: sqlx::Error) -> Self {
         tracing::error!(%error, "database error");
-        Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+        let deadlock = error
+            .as_database_error()
+            .and_then(|error| error.code())
+            .as_deref()
+            == Some("40P01");
+        Self {
+            deadlock,
+            ..Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+        }
     }
 }

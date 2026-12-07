@@ -16,6 +16,12 @@ pub fn production() -> bool {
     environment() == "production"
 }
 
+/// Whether the server runs as the test environment, as the contract suite
+/// runs it. A production server never does.
+pub fn test() -> bool {
+    environment() == "test"
+}
+
 pub fn host() -> String {
     std::env::var("AQUAMARINE_HOST").unwrap_or_else(|_| "localhost".into())
 }

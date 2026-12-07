@@ -84,6 +84,31 @@ impl Stored {
         self.endpoint().map(|url| super::providers::url_host(&url))
     }
 
+    /// What a workflow key copy keeps of the search it was given with: a
+    /// seal of its kind, address and key, as `providers::Stored::seal` seals
+    /// the model's provider.
+    fn seal(&self) -> Result<String, ApiError> {
+        let parts = self.sealed_parts();
+        let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+        crate::key_ring::seal(&parts)
+    }
+
+    fn sealed_parts(&self) -> [String; 4] {
+        [
+            "workflow-search".into(),
+            self.kind().into(),
+            self.endpoint().unwrap_or_default(),
+            self.api_key.clone().unwrap_or_default(),
+        ]
+    }
+
+    /// Whether `stored` is [`Stored::seal`] of this search as it is now.
+    pub(super) fn sealed_as(&self, stored: &str) -> Result<bool, ApiError> {
+        let parts = self.sealed_parts();
+        let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+        crate::key_ring::sealed(stored, &parts)
+    }
+
     pub(super) fn json(&self) -> WebSearch {
         WebSearch {
             kind: self.kind().into(),
@@ -144,6 +169,21 @@ pub(super) async fn find(conn: &mut PgConnection, user: Uuid) -> Result<Option<S
 /// The host the user's web search sends queries to, if they have one.
 pub(crate) async fn host(conn: &mut PgConnection, user: Uuid) -> Result<Option<String>, ApiError> {
     Ok(find(conn, user).await?.and_then(|search| search.host()))
+}
+
+/// The host of the user's web search with its [`Stored::seal`], for a
+/// workflow key copy given with web search.
+pub(crate) async fn host_and_seal(
+    conn: &mut PgConnection,
+    user: Uuid,
+) -> Result<Option<(String, String)>, ApiError> {
+    let Some(search) = find(conn, user).await? else {
+        return Ok(None);
+    };
+    let Some(host) = search.host() else {
+        return Ok(None);
+    };
+    Ok(Some((host, search.seal()?)))
 }
 
 /// `PATCH` and `PUT /ai/web_search`: creates or replaces the search.

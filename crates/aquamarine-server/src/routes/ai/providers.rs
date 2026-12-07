@@ -192,20 +192,23 @@ impl Stored {
     }
 
     /// What a workflow key copy keeps of the provider it was given for: a
-    /// seal of its id, address and key, so that pointing the same provider
-    /// row at another server or account no longer matches.
+    /// seal of its id, kind, address, key and model, so that pointing the
+    /// same provider row at another server, account or model no longer
+    /// matches.
     pub(crate) fn seal(&self) -> Result<String, ApiError> {
         let parts = self.sealed_parts();
         let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
         crate::key_ring::seal(&parts)
     }
 
-    fn sealed_parts(&self) -> [String; 4] {
+    fn sealed_parts(&self) -> [String; 6] {
         [
             "workflow-provider".into(),
             self.id.to_string(),
+            self.kind().into(),
             self.endpoint(),
             self.api_key.clone().unwrap_or_default(),
+            self.model.clone().unwrap_or_default(),
         ]
     }
 

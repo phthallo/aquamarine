@@ -100,16 +100,21 @@ const COLUMNS: &str = columns!();
 
 /// A workflow with its latest run. `run_waiting` counts the changes that
 /// wait for the member: one the app applies without asking is not counted.
+/// `waiting_for_device` counts those, of every run: deleting the workflow
+/// deletes them before a device saves them.
 fn select() -> String {
+    let auto_apply = agent::auto_apply_sql();
     format!(
         "SELECT {COLUMNS}, r.id AS run_id, \
          r.status AS run_status, r.created_at AS run_started_at, r.error AS run_error, \
          (SELECT COUNT(*) FROM ai_actions a WHERE a.ai_run_id = r.id AND a.status = 'proposed' \
-         AND NOT {}) AS run_waiting \
+         AND NOT {auto_apply}) AS run_waiting, \
+         (SELECT COUNT(*) FROM ai_actions a JOIN ai_runs wr ON wr.id = a.ai_run_id \
+          WHERE wr.workflow_id = w.id AND a.status = 'proposed' AND {auto_apply}) \
+         AS waiting_for_device \
          FROM workflows w LEFT JOIN LATERAL (SELECT id, status, created_at, error FROM ai_runs \
          WHERE workflow_id = w.id ORDER BY created_at DESC, id DESC LIMIT 1) r ON true \
-         WHERE w.account_id = $1 AND w.user_id = $2",
-        agent::auto_apply_sql()
+         WHERE w.account_id = $1 AND w.user_id = $2"
     )
 }
 
@@ -316,6 +321,7 @@ fn json(row: &PgRow, zone: Tz) -> Result<Value, sqlx::Error> {
         "failures": workflow.failures,
         "may_loop": workflow.may_loop.map(|client| json!({ "client": client })),
         "last_run": last_run,
+        "waiting_for_device": row.try_get::<i64, _>("waiting_for_device")?,
     }))
 }
 
@@ -659,12 +665,26 @@ async fn read_from_now(conn: &mut PgConnection, workflow: Uuid) -> Result<(), sq
 /// change trigger likewise reads on from where it was, and starts from the
 /// changes made after this write only when what it watches changes or the
 /// workflow is resumed: the changes made while it was paused do not start
-/// it.
+/// it. Like `destroy`, it tries once more when Postgres ended a deadlock with
+/// a run that finishes, which locks its own row and then the workflow's:
+/// this locks the workflow and then fails the keyed runs it ends.
 async fn update(
     ctx: Ctx<WorkflowsController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
     params: Params,
+) -> Result<Json<Value>, ApiError> {
+    match update_once(&ctx, &state, &id, &params).await {
+        Err(error) if error.deadlock() => update_once(&ctx, &state, &id, &params).await,
+        done => done,
+    }
+}
+
+async fn update_once(
+    ctx: &Ctx<WorkflowsController>,
+    state: &AppState,
+    id: &str,
+    params: &Params,
 ) -> Result<Json<Value>, ApiError> {
     let mut tx = state.pool.begin().await?;
     let grant = params.get("key").filter(|key| !key.is_null());
@@ -676,16 +696,16 @@ async fn update(
             .execute(&mut *tx)
             .await?;
     }
-    let (unlocked, _) = find(&mut tx, &ctx, &id).await?;
+    let (unlocked, _) = find(&mut tx, ctx, id).await?;
     // A run that fails meanwhile pauses the workflow, and this write must
     // not turn it back on from a row read before that.
     sqlx::query("SELECT 1 FROM workflows WHERE id = $1 FOR UPDATE")
         .bind(unlocked.id)
         .execute(&mut *tx)
         .await?;
-    let (before, _) = find(&mut tx, &ctx, &id).await?;
+    let (before, _) = find(&mut tx, ctx, id).await?;
     let mut workflow = before.clone();
-    workflow.assign(&params)?;
+    workflow.assign(params)?;
     let resumed = workflow.enabled && !before.enabled;
     // A fixed step reaches no model. Other edits need no AI: a run of a
     // workflow with instructions fails when its owner has AI turned off.
@@ -748,7 +768,7 @@ async fn update(
         remote_servers: !workflow.remote_server_ids.is_empty(),
     };
     if let Some(grant) = grant {
-        workflow_keys::grant(&mut tx, &ctx, workflow.id, &definition, grant).await?;
+        workflow_keys::grant(&mut tx, ctx, workflow.id, &definition, grant).await?;
     } else {
         let keyed: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM workflow_keys WHERE workflow_id = $1)",
@@ -768,7 +788,7 @@ async fn update(
     if workflow.watched().is_some() && (resumed || !same_trigger) {
         read_from_now(&mut tx, workflow.id).await?;
     }
-    let (_, out) = find(&mut tx, &ctx, &id).await?;
+    let (_, out) = find(&mut tx, ctx, id).await?;
     tx.commit().await?;
     Ok(Json(out))
 }
@@ -1921,7 +1941,7 @@ async fn notify_waiting(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
 }
 
 /// Where a workflow's notification opens.
-fn path(account: Uuid, workflow: Uuid) -> String {
+pub(crate) fn path(account: Uuid, workflow: Uuid) -> String {
     format!("/{account}/settings/ai?workflow={workflow}")
 }
 

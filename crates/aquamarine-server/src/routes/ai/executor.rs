@@ -85,8 +85,14 @@ pub(super) async fn apply_now(
     conn: &mut PgConnection,
     action: &Action,
     ws: &Ws,
-) -> Result<Events, Failure> {
-    Ok(apply_workspace(conn, action, ws, None, None).await?.0)
+) -> Result<(Events, Option<String>), Failure> {
+    let (events, reply) = apply_workspace(conn, action, ws, None, None).await?;
+    // The change of a keyed run keeps no error once it failed, so the
+    // model is told it from the reply.
+    let error = reply
+        .filter(|reply| reply.error)
+        .map(|reply| reply.text.chars().take(500).collect());
+    Ok((events, error))
 }
 
 /// The change of a workflow's fixed step, saved as its run makes it, under
@@ -339,6 +345,9 @@ async fn apply_workspace(
     let done = apply_logged(conn, action, ws, session, &tool, &args, sealed.as_ref()).await?;
     if sealed.is_some() && done.1.is_some() {
         forget_sealed_text(conn, action).await?;
+        // Again: that wrote back the arguments `finish` trimmed for a failed
+        // change of a keyed run.
+        super::actions::forget_keyed(conn, &[action.id]).await?;
     }
     Ok(done)
 }
@@ -1093,6 +1102,7 @@ pub(super) async fn undo(
             .execute(&mut *conn)
             .await?;
     }
+    super::actions::forget_keyed(conn, &[action.id]).await?;
     let maker = changes.maker();
     let mut events = changes.save(&mut *conn).await?;
     for page in announced {

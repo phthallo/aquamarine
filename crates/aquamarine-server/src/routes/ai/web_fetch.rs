@@ -26,9 +26,8 @@ pub(super) fn run(url: &str, limit: usize) -> Result<String, String> {
     if url.chars().count() > URL_LIMIT {
         return Err("The URL is too long.".into());
     }
-    // The contract suite serves its pages from 127.0.0.1, and a production
-    // server never runs as "test".
-    let loopback = crate::site::environment() == "test";
+    // The contract suite serves its pages from 127.0.0.1.
+    let loopback = crate::site::test();
     let deadline = Instant::now() + TIMEOUT;
     let left = || {
         deadline

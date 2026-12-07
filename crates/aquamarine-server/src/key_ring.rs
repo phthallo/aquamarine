@@ -68,12 +68,10 @@ pub(crate) fn seal(parts: &[&str]) -> Result<String, ApiError> {
 /// Whether `stored` is [`seal`] of `parts`, compared in constant time.
 pub(crate) fn sealed(stored: &str, parts: &[&str]) -> Result<bool, ApiError> {
     let fresh = seal(parts)?;
-    Ok(stored.len() == fresh.len()
-        && stored
-            .bytes()
-            .zip(fresh.bytes())
-            .fold(0u8, |diff, (a, b)| diff | (a ^ b))
-            == 0)
+    Ok(crate::auth::constant_time_eq(
+        stored.as_bytes(),
+        fresh.as_bytes(),
+    ))
 }
 
 /// The holder key's public half, SPKI in base64url, which a desktop wraps

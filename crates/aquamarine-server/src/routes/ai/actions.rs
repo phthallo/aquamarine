@@ -688,14 +688,25 @@ async fn reject_action(
         )));
     }
     set_status(conn, action.id, "rejected").await?;
+    forget_sealed(conn, action, account).await?;
+    // Last: `forget_sealed_text` writes back the arguments as they were.
     forget_keyed(conn, &[action.id]).await?;
+    Ok(())
+}
+
+/// What a skipped change forgets where the collection it writes to is end-
+/// to-end encrypted.
+async fn forget_sealed(
+    conn: &mut PgConnection,
+    action: &Action,
+    account: Uuid,
+) -> Result<(), ApiError> {
     if !action.remote()
         && let Some(tool) =
             toolbox::workspace_tool(conn, account, &action.tool, false, true).await?
         && let Some(declared) = tool.extension.as_ref().filter(|d| d.sealed_create())
     {
-        forget_sealed_record(conn, action, &declared.sealed_summary()).await?;
-        return Ok(());
+        return forget_sealed_record(conn, action, &declared.sealed_summary()).await;
     }
     if action.tool == "events_create"
         && sealed::current_version(conn, account, "calendar_events")
@@ -785,10 +796,11 @@ pub(crate) async fn reject_old_keyed(conn: &mut PgConnection) -> Result<(), ApiE
     Ok(())
 }
 
-/// A change of a keyed workflow run that was skipped, replaced or failed
-/// keeps nothing the run may have read from an encrypted collection: its
-/// arguments only the ids they name, its summary only the tool, and no
-/// result or error. Changes of other runs, and those still waiting or
+/// A change of a keyed workflow run that was skipped, replaced, failed or
+/// undone keeps nothing the run may have read from an encrypted collection:
+/// its arguments only the ids they name (`id`, `…_id` or `…_ids` holding a
+/// UUID or a list of them), its summary only the tool, and no result, error
+/// or undo record. Changes of other runs, and those still waiting or
 /// applied, are left as they are.
 pub(super) async fn forget_keyed(
     conn: &mut PgConnection,
@@ -797,18 +809,25 @@ pub(super) async fn forget_keyed(
     if actions.is_empty() {
         return Ok(());
     }
-    sqlx::query(
+    const UUID: &str =
+        "'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'";
+    sqlx::query(&format!(
         "UPDATE ai_actions a SET arguments = CASE WHEN jsonb_typeof(a.arguments) = 'object' \
-         THEN (SELECT COALESCE(jsonb_object_agg(e.key, e.value), '{}'::jsonb) \
+         THEN (SELECT COALESCE(jsonb_object_agg(e.key, e.value), '{{}}'::jsonb) \
                FROM jsonb_each(a.arguments) e \
-               WHERE e.key = 'id' OR e.key LIKE '%\\_id' OR e.key LIKE '%\\_ids') \
-         ELSE '{}'::jsonb END, \
+               WHERE (e.key = 'id' OR e.key LIKE '%\\_id' OR e.key LIKE '%\\_ids') \
+               AND CASE jsonb_typeof(e.value) \
+                   WHEN 'string' THEN e.value #>> '{{}}' ~ {UUID} \
+                   WHEN 'array' THEN NOT EXISTS (SELECT 1 FROM jsonb_array_elements(e.value) x \
+                        WHERE jsonb_typeof(x) <> 'string' OR NOT (x #>> '{{}}' ~ {UUID})) \
+                   ELSE false END) \
+         ELSE '{{}}'::jsonb END, \
          summary = upper(left(replace(a.tool, '_', ' '), 1)) || substr(replace(a.tool, '_', ' '), 2), \
-         result = NULL, error = NULL, updated_at = $2 \
-         WHERE a.id = ANY($1) AND a.status IN ('rejected', 'replaced', 'failed') \
+         result = NULL, error = NULL, undo = NULL, updated_at = $2 \
+         WHERE a.id = ANY($1) AND a.status IN ('rejected', 'replaced', 'failed', 'undone') \
          AND EXISTS (SELECT 1 FROM ai_runs r WHERE r.id = a.ai_run_id \
-                     AND r.context @> '{\"keyed\": true}'::jsonb)",
-    )
+                     AND r.context @> '{{\"keyed\": true}}'::jsonb)"
+    ))
     .bind(actions)
     .bind(time::now())
     .execute(&mut *conn)

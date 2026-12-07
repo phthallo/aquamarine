@@ -654,6 +654,11 @@ async fn drive(
                 }
                 results.push(result(&call.id, told, false));
             } else {
+                // A copy may have ended, or the provider changed, since the
+                // turn began.
+                if let Some(workflow) = reads {
+                    keyed_reads(&mut conn, run, workflow, &provider, ws.zone).await?;
+                }
                 let now = saves.then_some(pool);
                 results.push(handle(&mut conn, &ws, run, &tools, &mut seen, call, now).await?);
             }
@@ -1643,11 +1648,18 @@ async fn handle(
             .await?;
     }
     // The server holds no key for the notes, so it never saves this itself.
+    // The app saves it without asking only for an unattended run
+    // (`auto_apply_sql`); capture's waits for the user.
     if sealed_note && save.is_some() && saves_at_once(tool) {
+        let who = if mode(&run.context).unattended {
+            "The app saves it: the notes are end-to-end encrypted, and one of the person's devices encrypts it."
+        } else {
+            "It waits for the user to add it: the notes are end-to-end encrypted, and the person's device encrypts it when they do."
+        };
         return Ok(result(
             &call.id,
             format!(
-                "Waiting as change {action}: {summary}. The app saves it: the notes are end-to-end encrypted, and one of the person's devices encrypts it. Don't make it again, and don't use ids from it."
+                "Waiting as change {action}: {summary}. {who} Don't make it again, and don't use ids from it."
             ),
             false,
         ));
@@ -1656,14 +1668,15 @@ async fn handle(
         let mut tx = pool.begin().await?;
         let row = actions::reload(&mut tx, action).await?;
         match executor::apply_now(&mut tx, &row, ws).await {
-            Ok(events) => {
+            Ok((events, failed)) => {
                 tx.commit().await?;
                 events.send(pool);
                 let row = actions::reload(conn, action).await?;
                 if row.status == "applied" {
                     return Ok(result(&call.id, saved_text(action, &summary, &row), false));
                 }
-                let error = row.error.unwrap_or_default();
+                // Only a record that was gone fails with no reply.
+                let error = failed.or(row.error).unwrap_or_else(|| "not found".into());
                 return Ok(result(
                     &call.id,
                     format!("The change failed: {error}"),
@@ -1674,15 +1687,10 @@ async fn handle(
             // encrypts it; it stays proposed until then.
             Err(executor::Failure::Refused(message)) => {
                 tx.rollback().await?;
-                let who = if tool.action_tool() == "events_create" {
-                    "The app saves it"
-                } else {
-                    "It waits for the user"
-                };
                 return Ok(result(
                     &call.id,
                     format!(
-                        "Waiting as change {action}: {summary}. {who} ({message}). Don't make it again, and don't use ids from it."
+                        "Waiting as change {action}: {summary}. It waits for the user ({message}). Don't make it again, and don't use ids from it."
                     ),
                     false,
                 ));

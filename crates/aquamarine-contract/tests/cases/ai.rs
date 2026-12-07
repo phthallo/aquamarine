@@ -3688,6 +3688,7 @@ fn workflow_json(id: &str, name: &str, saves: bool, enabled: bool, servers: Valu
         "trigger": "manual", "days": null, "run_at": null, "every_hours": null,
         "on_record": null, "on_action": null, "tool": null, "tool_arguments": null,
         "next_run_at": null, "failures": 0, "may_loop": null, "last_run": null, "key": null,
+        "waiting_for_device": 0,
     })
 }
 
@@ -4033,10 +4034,6 @@ fn workflow_run_now(env: &Env) -> Outcome {
             stop.clone(),
             Box::leak(answers.into_boxed_slice()),
         )?);
-        ws.create(
-            "/ai/providers",
-            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3984/v1", "model": "llama3" }),
-        )?;
         let mut servers = Vec::new();
         for name in ["Allowed tools", "Other tools"] {
             let server = ws.create(
@@ -4052,9 +4049,16 @@ fn workflow_run_now(env: &Env) -> Outcome {
             "/workflows",
             json!({ "name": "Garden", "instructions": "Plan the garden.", "remote_server_ids": [servers[0]] }),
         )?;
-        env.exec(
-            sqlx::query("UPDATE workflows SET failures = 2 WHERE id = $1")
-                .bind(Uuid::parse_str(&asks).map_err(|e| e.to_string())?),
+        // Two runs fail before there is a model; the run that is done below
+        // starts the count again.
+        for _ in 0..2 {
+            ws.post(&format!("/workflows/{asks}/run"), json!({}))?
+                .status(422)?;
+        }
+        ws.get("/workflows")?.same("/0/failures", json!(2))?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3984/v1", "model": "llama3" }),
         )?;
         let started = ws.post(&format!("/workflows/{asks}/run"), json!({}))?;
         started.status(201)?;
@@ -4093,7 +4097,9 @@ fn workflow_run_now(env: &Env) -> Outcome {
         let listed = ws.get(&format!("/workflows/{asks}/runs"))?;
         listed.same("/0/id", json!(run))?;
         listed.same("/0/actions/0/status", json!("proposed"))?;
-        listed.same("/1", Value::Null)?;
+        listed.same("/1/status", json!("failed"))?;
+        listed.same("/2/status", json!("failed"))?;
+        listed.same("/3", Value::Null)?;
         let last = ws.get("/workflows")?;
         last.same("/0/last_run/id", json!(run))?;
         last.same("/0/last_run/status", json!("done"))?;
@@ -5208,31 +5214,36 @@ fn watcher(name: &str, record: &str, action: &str) -> Value {
     })
 }
 
-/// The change rows of `record` after row `mark`: how many, and how many of
-/// them the app's own AI did not make.
-fn changes_since(env: &Env, record: &str, mark: i64) -> Result<(i64, i64), String> {
-    let record = Uuid::parse_str(record).map_err(|e| e.to_string())?;
-    let all: i64 = env.scalar(
-        sqlx::query_scalar("SELECT COUNT(*) FROM changes WHERE record_id = $1 AND id > $2")
-            .bind(record)
-            .bind(mark),
-    )?;
-    let others: i64 = env.scalar(
-        sqlx::query_scalar(
-            "SELECT COUNT(*) FROM changes WHERE record_id = $1 AND id > $2 \
-             AND origin IS DISTINCT FROM 'agent'",
-        )
-        .bind(record)
-        .bind(mark),
-    )?;
-    Ok((all, others))
+/// The workspace's change rows after `since`, as a device's sync reads them,
+/// and the cursor after the last one.
+fn changes_after(ws: &Workspace, since: i64) -> Result<(Vec<Value>, i64), String> {
+    let mut since = since;
+    let mut rows = Vec::new();
+    loop {
+        let page = ws.get(&format!("/changes?since={since}"))?;
+        page.status(200)?;
+        rows.extend(page.at("/changes").as_array().cloned().unwrap_or_default());
+        since = page
+            .at("/cursor")
+            .as_i64()
+            .ok_or("the changes have no cursor")?;
+        if page.at("/more") != &json!(true) {
+            return Ok((rows, since));
+        }
+    }
 }
 
-fn newest_change(env: &Env, ws: &Workspace) -> Result<i64, String> {
-    env.scalar(
-        sqlx::query_scalar("SELECT COALESCE(max(id), 0) FROM changes WHERE account_id = $1")
-            .bind(ws.account_id),
-    )
+/// How many change rows of `record` a device syncing from `mark` reads.
+fn changes_since(ws: &Workspace, record: &str, mark: i64) -> Result<usize, String> {
+    let (rows, _) = changes_after(ws, mark)?;
+    Ok(rows
+        .iter()
+        .filter(|row| row["record_id"] == json!(record))
+        .count())
+}
+
+fn newest_change(ws: &Workspace) -> Result<i64, String> {
+    Ok(changes_after(ws, 0)?.1)
 }
 
 /// A workflow that starts when a note is changed is started by nothing the
@@ -5268,14 +5279,12 @@ fn workflow_agent_origin(env: &Env) -> Outcome {
                 _ => Err(format!("{what} started the workflow")),
             }
         };
-        // At least `rows` rows were logged for `record` after `mark`, all as
-        // the agent's.
-        let by_agent = |what: &str, record: &str, mark: i64, rows: i64| -> Outcome {
-            match changes_since(env, record, mark)? {
-                (all, 0) if all >= rows => Ok(()),
-                (all, others) => Err(format!(
-                    "{what} logged {all} rows for the note, {others} not as the agent's"
-                )),
+        // At least `rows` rows were logged for `record` after `mark`. That
+        // they are the agent's is what `quiet` then shows.
+        let logged = |what: &str, record: &str, mark: i64, rows: usize| -> Outcome {
+            match changes_since(&ws, record, mark)? {
+                all if all >= rows => Ok(()),
+                all => Err(format!("{what} logged {all} rows for the note")),
             }
         };
 
@@ -5289,12 +5298,12 @@ fn workflow_agent_origin(env: &Env) -> Outcome {
         let publish = asked["actions"][0]["id"]
             .as_str()
             .ok_or("the run proposed nothing")?;
-        let mark = newest_change(env, &ws)?;
+        let mark = newest_change(&ws)?;
         ws.post(&format!("/ai/actions/{publish}/apply"), json!({}))?
             .same("/status", json!("applied"))?;
         ws.get(&format!("/pages/{note}/publication"))?
             .same("/live", json!(true))?;
-        by_agent("the accepted notes_publish", &note, mark, 1)?;
+        logged("the accepted notes_publish", &note, mark, 1)?;
         quiet("the workflow's own accepted notes_publish", 1)?;
 
         // A person archives the note, which takes its page off the web: one
@@ -5332,7 +5341,7 @@ fn workflow_agent_origin(env: &Env) -> Outcome {
         done.same("/actions/0/tool", json!("notes_restore"))?;
         done.same("/actions/1/tool", json!("notes_append"))?;
         let proposed = done.pluck("/actions", "id");
-        let mark = newest_change(env, &ws)?;
+        let mark = newest_change(&ws)?;
         let accepted = ws.post(
             "/ai/actions/batch",
             json!({ "ids": proposed, "decision": "accept" }),
@@ -5340,19 +5349,19 @@ fn workflow_agent_origin(env: &Env) -> Outcome {
         accepted.same("/results/0/action/status", json!("applied"))?;
         accepted.same("/results/1/action/status", json!("applied"))?;
         // The restore puts the page back on the web, which logs a second row.
-        by_agent("the accepted restore of a published note", &note, mark, 2)?;
+        logged("the accepted restore of a published note", &note, mark, 2)?;
         quiet("AI bar changes accepted in a batch", 2)?;
 
-        let mark = newest_change(env, &ws)?;
+        let mark = newest_change(&ws)?;
         ws.post(
             "/ai/actions/batch",
             json!({ "ids": [proposed[1]], "decision": "undo" }),
         )?
         .same("/results/0/action/status", json!("undone"))?;
-        by_agent("Undo of an AI bar change", &other, mark, 1)?;
+        logged("Undo of an AI bar change", &other, mark, 1)?;
         quiet("Undo of an AI bar change", 2)?;
 
-        let mark = newest_change(env, &ws)?;
+        let mark = newest_change(&ws)?;
         super::mcp::rpc(
             &ws,
             &ws.token,
@@ -5360,6 +5369,8 @@ fn workflow_agent_origin(env: &Env) -> Outcome {
             json!({ "name": "notes_unpublish", "arguments": { "id": note } }),
         )?
         .same("/result/isError", json!(false))?;
+        // Read in the database: which client made a change is seen from
+        // outside only once five runs in a row look like a loop.
         let origins: Vec<Option<String>> = env.scalar(
             sqlx::query_scalar(
                 "SELECT array_agg(origin) FROM changes WHERE record_id = $1 AND id > $2",
@@ -5518,17 +5529,14 @@ fn workflow_change_kinds(env: &Env) -> Outcome {
 
 /// A workflow whose changes cannot start it keeps them and tries again on
 /// the next two ticks. On the third it is moved past them, also when the
-/// failed run that tells its owner cannot be saved either. When that run can
-/// be saved, the owner is told. The next change starts it as before.
+/// failed run that tells its owner cannot be saved either, and the count of
+/// failed starts begins again. When that run can be saved, the owner is
+/// told. Changes it was moved past start nothing later; the next change
+/// starts it as before.
 fn workflow_start_failures(env: &Env) -> Outcome {
     let ws = enabled(env)?;
     let id = ws.create("/workflows", watcher("Log", "Task", "created"))?;
     let workflow = Uuid::parse_str(&id).map_err(|e| e.to_string())?;
-    let cursor = || -> Result<i64, String> {
-        env.scalar(
-            sqlx::query_scalar("SELECT last_change_id FROM workflows WHERE id = $1").bind(workflow),
-        )
-    };
     let drop_trigger = || {
         env.exec(sqlx::query(
             "DROP TRIGGER IF EXISTS contract_refuse_run ON ai_runs",
@@ -5539,7 +5547,8 @@ fn workflow_start_failures(env: &Env) -> Outcome {
          $$ BEGIN RAISE EXCEPTION 'contract: no run starts'; END $$ LANGUAGE plpgsql",
     ))?;
     // The database refuses the runs of this workflow that `refused` names.
-    // After three ticks the workflow has `saved` runs and is past the changes.
+    // The workflow has the same runs after two ticks and `saved` runs after
+    // the third and a fourth.
     let three_ticks = |refused: &str, task: &str, saved: usize| -> Outcome {
         drop_trigger()?;
         env.exec(sqlx::query(&format!(
@@ -5547,40 +5556,32 @@ fn workflow_start_failures(env: &Env) -> Outcome {
              WHEN (NEW.workflow_id = '{workflow}'{refused}) \
              EXECUTE FUNCTION contract_refuse_run()"
         )))?;
-        let before = cursor()?;
         let runs = workflow_runs(&ws, &id)?.len();
         ws.create("/tasks", json!({ "title": task }))?;
         for tick in 1..=2 {
             workflows_job(env)?;
-            if workflow_runs(&ws, &id)?.len() != runs || cursor()? != before {
+            if workflow_runs(&ws, &id)?.len() != runs {
                 return Err(format!("tick {tick} gave up the changes"));
             }
         }
-        workflows_job(env)?;
-        if cursor()? <= before {
-            return Err("the workflow was not moved past the changes".into());
+        for tick in 3..=4 {
+            workflows_job(env)?;
+            match workflow_runs(&ws, &id)?.len() {
+                found if found == saved => {}
+                found => return Err(format!("after tick {tick} the workflow has {found} runs")),
+            }
         }
-        workflows_job(env)?;
-        match workflow_runs(&ws, &id)?.len() {
-            found if found == saved => Ok(()),
-            found => Err(format!(
-                "after the skip and one more tick the workflow has {found} runs"
-            )),
-        }
+        Ok(())
     };
     let result = (|| {
         // No run can be saved, the failed one included.
         three_ticks("", "Buy seeds", 0)?;
-        let failures: i32 = env.scalar(
-            sqlx::query_scalar("SELECT start_failures FROM workflows WHERE id = $1").bind(workflow),
-        )?;
-        if failures != 0 {
-            return Err(format!("the count of failed starts is {failures}"));
-        }
         if !notified(&ws, &ws.token, "workflow_failed")?.is_empty() {
             return Err("the owner was told of a run that was not saved".into());
         }
 
+        // Only the failed run can be saved. It comes on the third tick, so
+        // the count started again after the skip above.
         three_ticks(" AND NEW.status = 'running'", "Buy soil", 1)?;
         let runs = workflow_runs(&ws, &id)?;
         if runs[0]["status"] != json!("failed")
@@ -5599,6 +5600,11 @@ fn workflow_start_failures(env: &Env) -> Outcome {
     })();
     drop_trigger()?;
     result?;
+    // The skipped changes are not read again once runs can start.
+    workflows_job(env)?;
+    if workflow_runs(&ws, &id)?.len() != 1 {
+        return Err("changes the workflow was moved past started a run".into());
+    }
     ws.create("/tasks", json!({ "title": "Water the beds" }))?;
     workflows_job(env)?;
     let started = step_run(&ws, &id, 2)?;
@@ -5630,11 +5636,7 @@ fn workflow_daily_limit(env: &Env) -> Outcome {
         .bind(ws.account_id)
         .bind(workflow),
     )?;
-    let cursor = || -> Result<i64, String> {
-        env.scalar(
-            sqlx::query_scalar("SELECT last_change_id FROM workflows WHERE id = $1").bind(workflow),
-        )
-    };
+    // Counted in the database: the list of runs shows the newest 10.
     let runs = || -> Result<i64, String> {
         env.scalar(
             sqlx::query_scalar("SELECT COUNT(*) FROM ai_runs WHERE workflow_id = $1")
@@ -5647,12 +5649,11 @@ fn workflow_daily_limit(env: &Env) -> Outcome {
     if runs()? != 24 {
         return Err("a change below the daily limit did not start the 24th run".into());
     }
-    let before = cursor()?;
     ws.create("/tasks", json!({ "title": "Buy seeds" }))?;
     for _ in 0..2 {
         workflows_job(env)?;
-        if runs()? != 24 || cursor()? != before {
-            return Err("a run started, or the changes were read, at the daily limit".into());
+        if runs()? != 24 {
+            return Err("a run started at the daily limit".into());
         }
     }
     let told = notified(&ws, &ws.token, "workflow_limit")?;
@@ -5675,8 +5676,9 @@ fn workflow_daily_limit(env: &Env) -> Outcome {
         )
         .bind(workflow),
     )?;
+    // Had the changes been read at the limit, nothing would start this run.
     workflows_job(env)?;
-    if runs()? != 25 || cursor()? <= before {
+    if runs()? != 25 {
         return Err("the waiting changes started no run a day later".into());
     }
     ws.delete(&format!("/workflows/{id}"))?.status(204)
@@ -5810,8 +5812,9 @@ fn workflow_encrypted_workspace(env: &Env) -> Outcome {
         if !notified(&ws, &ws.token, "workflow_review")?.is_empty() {
             return Err("changes the app applies were sent for review".into());
         }
-        ws.get("/workflows")?
-            .same("/0/last_run/waiting", json!(0))?;
+        let listed = ws.get("/workflows")?;
+        listed.same("/0/last_run/waiting", json!(0))?;
+        listed.same("/0/waiting_for_device", json!(5))?;
 
         let waiting = ws.get("/ai/actions?auto_apply=1")?;
         waiting.status(200)?;
@@ -6498,6 +6501,24 @@ fn workflow_key(env: &Env) -> Outcome {
         if shown["expired"] != json!(true) {
             return Err(format!("a copy that no longer opens is shown as {shown}"));
         }
+        // After the server's key changed, no seal matches either. The run is
+        // refused as above, and the copy stays for the owner to confirm.
+        env.exec(
+            sqlx::query(
+                "UPDATE workflow_keys SET definition_digest = 'other', provider_seal = 'other' \
+                 WHERE workflow_id = $1",
+            )
+            .bind(workflow_id),
+        )?;
+        let refused = keyed.run()?;
+        refused.same("/status", json!("failed"))?;
+        refused.same(
+            "/error",
+            json!("This server's encryption key changed, so this workflow's access to Notes no longer works. Confirm it again in Settings."),
+        )?;
+        if keyed.key()?["expired"] != json!(true) {
+            return Err("a copy the server's key no longer opens was deleted".into());
+        }
 
         // Editing the instructions ends the copy; removing it does too.
         ws.patch(
@@ -6574,11 +6595,11 @@ fn workflow_key(env: &Env) -> Outcome {
 }
 
 /// What a copy was given for binds it, against someone who can write to the
-/// database but not read the server's key: web search goes only to the host
-/// the copy names; a digest recomputed as a plain SHA-256 does not pass; a
-/// run row inserted with another prompt reads nothing; another provider, or
-/// the same one with another key, gets nothing; and a provider's error text
-/// is not kept.
+/// database but not read the server's key: web search goes only to the
+/// search the copy was given with; a digest recomputed as a plain SHA-256
+/// does not pass; a run row inserted with another prompt reads nothing;
+/// another provider, or the same one with another key or model, gets
+/// nothing; and a provider's error text is not kept.
 fn workflow_key_bound(env: &Env) -> Outcome {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -6619,7 +6640,7 @@ fn workflow_key_bound(env: &Env) -> Outcome {
             "This workflow's access was given for 127.0.0.1:3962. Confirm it again in Settings.";
         let redefined = "This workflow changed after it was given access to encrypted data. Confirm it again in Settings.";
 
-        // Web search goes only to the host the copy was given for.
+        // Web search goes only to the search the copy was given with.
         ws.patch(
             "/ai/web_search",
             json!({ "kind": "searxng", "base_url": "http://127.0.0.1:3963", "api_key": "" }),
@@ -6650,14 +6671,18 @@ fn workflow_key_bound(env: &Env) -> Outcome {
         if !offered(0)?.iter().any(|t| t == "web_search") {
             return Err("a copy given with web search was not offered it".into());
         }
+        // Another search on the same host is not the one the copy was given
+        // with.
         ws.patch(
             "/ai/web_search",
-            json!({ "kind": "searxng", "base_url": "http://127.0.0.1:3964", "api_key": "" }),
+            json!({ "kind": "searxng", "base_url": "http://127.0.0.1:3963/other", "api_key": "" }),
         )?
         .ok()?;
+        ws.get("/workflows/key_holder")?
+            .same("/search_host", json!("127.0.0.1:3963"))?;
         keyed.run()?.same("/status", json!("done"))?;
         if offered(1)?.iter().any(|t| t == "web_search") {
-            return Err("web search to another host was offered".into());
+            return Err("web search to another address was offered".into());
         }
 
         // Instructions changed in the database, with the digest recomputed
@@ -6741,8 +6766,15 @@ fn workflow_key_bound(env: &Env) -> Outcome {
         )?
         .ok()?;
         failed_with(other_provider)?;
+        keyed.give(&keyed.given(false))?;
+        ws.patch(
+            &format!("/ai/providers/{}", keyed.provider),
+            json!({ "model": "llama3-other" }),
+        )?
+        .ok()?;
+        failed_with(other_provider)?;
         if sent()?.len() != 3 {
-            return Err("a run for another provider reached the model".into());
+            return Err("a run for another provider or model reached the model".into());
         }
 
         // The provider's own error text may quote a note, so it is replaced.
@@ -6766,7 +6798,7 @@ fn workflow_key_bound(env: &Env) -> Outcome {
 }
 
 /// What a keyed run writes keeps no text it may have read once decided: a
-/// skipped or failed change keeps only ids and the tool's name. A change to
+/// skipped, failed or undone change keeps only ids and the tool's name. A change to
 /// a published note waits for the member even in "Save at once". The copy
 /// ends when its owner is demoted, removed or turns AI off.
 fn workflow_key_text(env: &Env) -> Outcome {
@@ -6802,6 +6834,7 @@ fn workflow_key_text(env: &Env) -> Outcome {
             .bind(Uuid::parse_str(&published).map_err(|e| e.to_string())?),
         )?;
         let missing = Uuid::new_v4().to_string();
+        let gone = Uuid::new_v4().to_string();
         let call = |id: &str, name: &str, arguments: Value| json!({ "id": id, "type": "function", "function": { "name": name, "arguments": arguments.to_string() } });
         let calls = |calls: Vec<Value>| json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": calls } }] });
         let done = json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Done." } }] });
@@ -6812,10 +6845,11 @@ fn workflow_key_text(env: &Env) -> Outcome {
                     "tasks_create",
                     json!({ "title": "MARK-SKIPPED from the plans" }),
                 ),
+                // An id field that holds text, not an id, is not kept either.
                 call(
                     "call_fail",
                     "tasks_update",
-                    json!({ "id": missing, "title": "MARK-FAILED from the plans" }),
+                    json!({ "id": missing, "title": "MARK-FAILED from the plans", "project_id": "MARK-PROJECT" }),
                 ),
             ]),
             done.clone(),
@@ -6829,6 +6863,16 @@ fn workflow_key_text(env: &Env) -> Outcome {
                     "call_private",
                     "notes_append",
                     json!({ "id": unpublished, "text": "MARK-PRIVATE" }),
+                ),
+                call(
+                    "call_task",
+                    "tasks_create",
+                    json!({ "title": "MARK-TASK from the plans" }),
+                ),
+                call(
+                    "call_gone",
+                    "tasks_update",
+                    json!({ "id": gone, "title": "MARK-GONE from the plans" }),
                 ),
             ]),
             done,
@@ -6892,6 +6936,37 @@ fn workflow_key_text(env: &Env) -> Outcome {
         saved.same("/actions/0/auto_apply", json!(false))?;
         saved.same("/actions/1/arguments/id", json!(unpublished))?;
         saved.same("/actions/1/auto_apply", json!(true))?;
+        // The server saved the task at once; Undo then leaves only ids. The
+        // update failed, and the model was told why although the change
+        // keeps no error.
+        saved.same("/actions/2/status", json!("applied"))?;
+        saved.same("/actions/3/status", json!("failed"))?;
+        {
+            let sent = requests.lock().map_err(|e| e.to_string())?;
+            let told = sent.get(3).map(|r| r.body.as_str()).unwrap_or_default();
+            if !told.contains("The change failed: not found") {
+                return Err(format!(
+                    "the model was not told why the change failed: {}",
+                    aquamarine_contract::excerpt(
+                        &serde_json::from_str(told).unwrap_or(Value::Null)
+                    )
+                ));
+            }
+        }
+        let task = saved
+            .at("/actions/2/id")
+            .as_str()
+            .ok_or("no change")?
+            .to_string();
+        ws.post(&format!("/ai/actions/{task}/undo"), json!({}))?
+            .same("/status", json!("undone"))?;
+        if stored(&task)? != cut(json!({}), "Tasks create") {
+            return Err(format!("an undone change kept {}", stored(&task)?));
+        }
+        let failed = saved.at("/actions/3/id").as_str().ok_or("no change")?;
+        if stored(failed)? != cut(json!({ "id": gone }), "Tasks update") {
+            return Err(format!("a failed saved change kept {}", stored(failed)?));
+        }
         let left: String = env.scalar(
             sqlx::query_scalar(
                 "SELECT coalesce(string_agg(concat_ws(' ', a.arguments::text, a.result::text, \
