@@ -21,10 +21,10 @@ export function keyProblem(collection: "pages" | "calendar_events", e: unknown):
   const detail = e instanceof Error ? e.message : String(e);
   const what = COLLECTION_NAMES[collection];
   if (/before account keys/.test(detail)) {
-    return `This workspace's ${what} still use an old encryption key, so this device can't save them. Move them to a new key in the desktop app (Settings → Encryption).`;
+    return `This workspace's ${what} still use an old encryption key, so this device can't save them. Move them to a new key in the desktop app (Settings > Encryption).`;
   }
   if (/no key/.test(detail)) {
-    return `This device doesn't have the key for this workspace's encrypted ${what}, so it can't save them. Approve it from the desktop app in Settings → Encryption.`;
+    return `This device doesn't have the key for this workspace's encrypted ${what}, so it can't save them. Approve it from the desktop app in Settings > Encryption.`;
   }
   // The key store's own sentences (keychain locked, key lost) say what to do.
   if (/^[A-Z].*\.$/s.test(detail)) return detail;
@@ -32,7 +32,7 @@ export function keyProblem(collection: "pages" | "calendar_events", e: unknown):
   return "Couldn't encrypt this. Reload the app, then try again.";
 }
 
-export const NO_PAGE_KEY = "This note is end-to-end encrypted and this device has no key for it. Approve this device in Settings → Encryption.";
+export const NO_PAGE_KEY = "This note is end-to-end encrypted and this device has no key for it. Approve this device in Settings > Encryption.";
 
 // Which collection a sealed object from the API belongs to. Extension
 // records carry `collection` and are opened by the extension host; calendar

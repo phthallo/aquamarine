@@ -448,14 +448,43 @@ describe("settings sections", () => {
   it("shows a run's error once when it is the error of one of its changes", async () => {
     vi.useFakeTimers();
     try {
-      const failed = { id: "x1", tool: "events_create", summary: "Create event", arguments: {}, status: "failed", auto_apply: false, error: "starts_at is not a time", remote: false, server: null, undoable: false, client: null, created_at: "2026-12-07T07:00:00Z" };
-      const run = { id: "r1", conversation_id: "r1", prompt: "Create an event", reply: null, status: "failed", error: "starts_at is not a time", question: null, actions: [failed], created_at: "2026-12-07T07:00:00Z" };
+      const failed = { id: "x1", tool: "events_create", summary: "Create event", arguments: {}, status: "failed", auto_apply: false, error: "Starts at is not a time", remote: false, server: null, undoable: false, client: null, created_at: "2026-12-07T07:00:00Z" };
+      const run = { id: "r1", conversation_id: "r1", prompt: "Create an event", reply: null, status: "failed", error: "Starts at is not a time", question: null, actions: [failed], created_at: "2026-12-07T07:00:00Z" };
       const other = { ...run, id: "r2", error: "Local returned an error (500).", actions: [] };
       const { el, wait } = await workflows({ workflows: [{ ...saved, id: "e1", name: "Event", trigger: "manual" }], workflowRuns: { e1: [run, other] } });
       button(rowOf(el, "Event"), "Runs").click();
       await wait();
-      expect(el.querySelector(".ai-history-thread")!.textContent!.split("starts_at is not a time")).toHaveLength(2);
+      expect(el.querySelector(".ai-history-thread")!.textContent!.split("Starts at is not a time")).toHaveLength(2);
       expect([...el.querySelectorAll(".ai-history-thread .ai-error")].map((p) => p.textContent)).toEqual(["Local returned an error (500)."]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves out a fixed step's reply that only restates its change, and keeps one with a reason", async () => {
+    vi.useFakeTimers();
+    try {
+      const change = (id: string, status: string, auto_apply = false) => ({ id, tool: "tasks_create", summary: "Create task “Water”", arguments: { title: "Water" }, status, auto_apply, error: null, remote: false, server: null, undoable: false, client: null, created_at: "2026-12-07T07:00:00Z" });
+      const step = (id: string, reply: string, action: ReturnType<typeof change>) => ({ id, conversation_id: id, prompt: "Create a task", reply, status: "done", error: null, question: null, actions: [action], created_at: "2026-12-07T07:00:00Z" });
+      const runs = [
+        step("r1", "Done: Create task “Water”.", change("x1", "applied")),
+        step("r2", "Waiting for you: Create task “Water”.", change("x2", "proposed")),
+        step("r3", "Waiting for one of your devices: Create task “Water”.", change("x3", "proposed", true)),
+        step("r4", "Waiting for you: Create task “Water”. Your calendar is end-to-end encrypted.", change("x4", "proposed")),
+        step("r5", "Not saved (Title is too long). It waits for you: Create task “Water”.", change("x5", "proposed")),
+        // Applied by a device, an append named by its day is renamed "Add to a note".
+        step("r6", "Waiting for one of your devices: Add to the daily note for 8 Dec.", { ...change("x6", "applied", true), tool: "notes_append", summary: "Add to a note" })
+      ];
+      const { el, wait } = await workflows({ workflows: [{ ...saved, id: "e1", name: "Water", trigger: "manual" }], workflowRuns: { e1: runs } });
+      button(rowOf(el, "Water"), "Runs").click();
+      await wait();
+      expect([...el.querySelectorAll(".ai-history-thread .ai-run")].map((r) => r.querySelector(".ai-reply")?.textContent!.trim() ?? null)).toEqual([
+        null, null, null,
+        "Waiting for you: Create task “Water”. Your calendar is end-to-end encrypted.",
+        "Not saved (Title is too long). It waits for you: Create task “Water”.",
+        null
+      ]);
+      expect(el.querySelector(".ai-history-thread")!.textContent!.split("Waiting for one of your devices")).toHaveLength(2);
     } finally {
       vi.useRealTimers();
     }
@@ -570,13 +599,12 @@ describe("settings sections", () => {
         { ...plain, name: "Ask", instructions: "Do it", tool: null, tool_arguments: null, remote_server_ids: ["s1"] }
       ]);
 
-      // Its run is headed by when it started, and has the server's reply and the one change.
+      // Its run is headed by when it started, and has the one change.
       await pick("Morning", "Run now");
       button(rowOf(el, "Morning"), "Runs").click();
       await wait();
       const run = el.querySelector(".ai-history-thread .ai-run")!;
       expect(run.firstElementChild!.textContent).toMatch(/^Today at \d\d:\d\d$/);
-      expect(run.querySelector(".ai-reply")!.textContent!.trim()).toBe("Waiting for you: Start a routine.");
       expect([...run.querySelectorAll(".ai-actions .summary")].map((s) => s.textContent)).toEqual(["Start a routine"]);
     } finally {
       vi.useRealTimers();

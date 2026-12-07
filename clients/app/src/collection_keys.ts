@@ -323,7 +323,7 @@ export class CollectionKeys {
   private async ensureApproved() {
     await this.ready(true, true);
     if (this.lostDeviceKey) throw new Error(LOST_DEVICE_KEY);
-    if (this.status?.state !== "approved") throw new Error("Set up or approve your account key in Settings → Encryption, then try again.");
+    if (this.status?.state !== "approved") throw new Error("Set up or approve your account key in Settings > Encryption, then try again.");
   }
 
   // Turns on end-to-end encryption for a collection, or moves it to a new

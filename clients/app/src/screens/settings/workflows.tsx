@@ -28,6 +28,9 @@ const ACTIONS = [["created", "is added", "add"], ["updated", "is changed", "chan
 // The server pauses a workflow after this many failed runs in a row.
 const FAILURES_TO_PAUSE = 3;
 const RUNNING_POLL_MS = 3000;
+// How a fixed step's reply starts (`fixed_step::run` on the server).
+const DEVICE_REPLY = "Waiting for one of your devices";
+const STEP_REPLIES = ["Done", "Waiting for you", DEVICE_REPLY];
 
 function startText(w: Workflow, timeFormat?: string) {
   if (w.trigger === "schedule") {
@@ -462,7 +465,19 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     return [text.charAt(0).toUpperCase() + text.slice(1), r.keyed && keyedRun(w), state].filter(Boolean).join(" · ");
   };
   // A run that failed on one change's error shows it on that change only.
-  const unrepeated = (r: AiRun) => (r.error && r.actions.some((a) => a.error === r.error) ? { ...r, error: null } : r);
+  // A fixed step's reply that only restates its one change is left out: the
+  // change's row shows the same summary and its status. A reply with a reason stays.
+  // A device's write never has one, and its summary may be shortened once applied.
+  const restates = (r: AiRun) => r.actions.length === 1 && (
+    STEP_REPLIES.some((head) => r.reply === `${head}: ${r.actions[0].summary}.`) ||
+    (r.actions[0].auto_apply && !!r.reply?.startsWith(`${DEVICE_REPLY}: `))
+  );
+  const unrepeated = (r: AiRun) => {
+    let shown = r;
+    if (r.error && r.actions.some((a) => a.error === r.error)) shown = { ...shown, error: null };
+    if (restates(r)) shown = { ...shown, reply: null };
+    return shown;
+  };
   const toolHint = () => (tools() && toolName() && !tool() ? "This tool is no longer available." : tool()?.description);
   const toolOption = (t: WorkflowTool) => <option value={t.name} selected={t.name === toolName()}>{t.label}</option>;
 

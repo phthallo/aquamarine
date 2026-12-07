@@ -579,7 +579,9 @@ export function fakeServer(options = {}) {
       return json(run || { id: cancelled[1], status: workflow.last_run.status, actions: [] });
     }
     // Workflows. A run ends at once, and no next start is worked out.
-    if (path === "/workflows" && method === "GET") return json(state.workflows);
+    // `waiting_for_device` counts, across its runs, the changes a device applies by itself.
+    const waitingForDevice = (/** @type {any} */ w) => (state.workflowRuns[w.id] || []).flatMap((r) => r.actions || []).filter((a) => a.auto_apply && a.status === "proposed").length;
+    if (path === "/workflows" && method === "GET") return json(state.workflows.map((w) => ({ waiting_for_device: waitingForDevice(w), ...w })));
     if (path === "/workflows/tools" && method === "GET") return json(state.workflowTools);
     // A workflow has instructions or one tool to run, never both. The tool
     // must be offered, with its required arguments, and a remote one's
@@ -590,8 +592,11 @@ export function fakeServer(options = {}) {
       const tool = state.workflowTools.find((t) => t.name === w.tool);
       if (!tool) return `The tool ${w.tool} ${w.tool.includes("__") ? "is no longer available" : "can't be run here"}`;
       if (tool.server_id && !(w.remote_server_ids || []).includes(tool.server_id)) return `Remote servers must include ${tool.server} to run its tool`;
-      const missing = (tool.input_schema.required || []).filter((key) => w.tool_arguments?.[key] === undefined);
-      return missing.length ? `Tool arguments must include ${missing.join(", ")}` : null;
+      // Named as the form labels them, as the server does.
+      const missing = (tool.input_schema.required || []).filter((key) => w.tool_arguments?.[key] === undefined)
+        .map((key) => tool.input_schema.properties?.[key]?.title || (key.charAt(0).toUpperCase() + key.slice(1)).replace(/[_-]+/g, " "));
+      if (!missing.length) return null;
+      return missing.length === 1 ? `${missing[0]} is required` : `${missing.slice(0, -1).join(", ")} and ${missing.at(-1)} are required`;
     };
     const stepSent = (/** @type {any} */ b) => ["instructions", "tool", "tool_arguments"].some((key) => key in b);
     if (path === "/workflows" && method === "POST") {
@@ -653,6 +658,7 @@ export function fakeServer(options = {}) {
       const runs = (state.workflowRuns[workflow.id] ||= []);
       if (workflowMatch[2] === "runs") return json(runs.slice(0, 10));
       if (workflowMatch[2] === "run") {
+        if (workflow.last_run?.status === "running") return json({ error: "This workflow is already running." }, 422);
         const created_at = new Date().toISOString();
         // A workflow with a tool runs it once with no model. The reply
         // says whether the change was made or waits.
