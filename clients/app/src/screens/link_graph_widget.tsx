@@ -1,6 +1,6 @@
 // The Links widget: the open note's neighbourhood as a graph, or as two
 // lists when the tile is too narrow to draw it.
-import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, on, Show } from "solid-js";
 import { Calendar, Ellipsis, SquareCheckBig, type LucideProps } from "lucide-solid";
 import type { Component } from "solid-js";
 import { useStore } from "../solid";
@@ -15,14 +15,14 @@ import { EXTENSION_ICONS } from "../extensions/icons";
 import { openRecord } from "./open_reference";
 import { Segmented } from "~/ui/segmented";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
-import { NARROW_WIDTH, SHORT_HEIGHT, TILE_WIDTHS } from "~/ui/responsive";
+import { NARROW_WIDTH, SHORT_HEIGHT, TILE_WIDTHS, useBox } from "~/ui/responsive";
 
-const NO_LINKS = "No links yet. Type [[ in the note to link one.";
+const NO_LINKS = "No links";
 const BAR = 32;
 const MIN_HEIGHT = 200;
 
 export function linkCounts(out: number, linkedIn: number) {
-  return `${out} out · ${linkedIn} in`;
+  return `Links out ${out} · Linked from ${linkedIn}`;
 }
 
 function nodeIcon(store: Store, node: GraphNode): Component<LucideProps> | null {
@@ -34,7 +34,7 @@ function nodeIcon(store: Store, node: GraphNode): Component<LucideProps> | null 
   return name && Object.hasOwn(EXTENSION_ICONS, name) ? EXTENSION_ICONS[name] : null;
 }
 
-const RELATION: Record<string, string> = { centre: "this note", out: "linked from this note", in: "links to this note" };
+const RELATION: Record<string, string> = { centre: "this note", out: "a link out of this note", in: "links to this note" };
 
 function describe(node: GraphNode) {
   if (node.kind === "missing") return `${node.label}, not created yet`;
@@ -157,7 +157,7 @@ export function LinkGraph(props: LinkGraphProps) {
                 <Show when={p.label}>{(label) => (
                   <span class="glabel" aria-hidden="true" style={{
                     left: `${label().anchor === "start" ? label().x - p.x + p.r : label().anchor === "end" ? label().x - label().width - p.x + p.r : label().x - label().width / 2 - p.x + p.r}px`,
-                    top: `${label().y - p.y + p.r - 7}px`, width: `${label().width}px`, "text-align": label().anchor === "middle" ? "center" : label().anchor === "end" ? "right" : "left", "font-size": `${LABEL_SIZE}px`
+                    top: `${label().y - p.y + p.r - 7 * label().lines}px`, width: `${label().width}px`, "text-align": label().anchor === "middle" ? "center" : label().anchor === "end" ? "right" : "left", "font-size": `${LABEL_SIZE}px`
                   }}>{label().text}</span>
                 )}</Show>
               </a>
@@ -180,10 +180,10 @@ function GraphText(props: { nodes: GraphNode[]; activate: (e: MouseEvent, node: 
     const of = (side: GraphNode["side"], step: number) => props.nodes.filter((n) => n.side === side && n.step === step);
     const all: [string, GraphNode[]][] = [
       ["This note", of("centre", 0)],
-      ["Links to this note", of("in", 1)],
-      ["Links to this note, 2 steps", of("in", 2)],
-      ["Linked from this note", of("out", 1)],
-      ["Linked from this note, 2 steps", of("out", 2)]
+      ["Linked from", of("in", 1)],
+      ["Linked from, 2 steps", of("in", 2)],
+      ["Links out", of("out", 1)],
+      ["Links out, 2 steps", of("out", 2)]
     ];
     return all.filter(([, nodes]) => nodes.length);
   };
@@ -263,26 +263,10 @@ export function openGraph(store: Store, nav: GraphNav, pageId: string) {
   });
 }
 
-// The size of `el`, kept current. 0 × 0 until it has a layout.
-function useBox(el: () => HTMLElement | undefined) {
-  const [box, setBox] = createSignal({ width: 0, height: 0 }, { equals: (a, b) => a.width === b.width && a.height === b.height });
-  onMount(() => {
-    const node = el();
-    if (!node || typeof ResizeObserver !== "function") return;
-    const observer = new ResizeObserver(() => {
-      const { width, height } = node.getBoundingClientRect();
-      setBox({ width: Math.floor(width), height: Math.floor(height) });
-    });
-    observer.observe(node);
-    onCleanup(() => observer.disconnect());
-  });
-  return box;
-}
-
 export function LinkGraphWidget(props: { store: Store; nav: Nav; page: () => Page | null; config: Widget; tools: { save(): void } }) {
   const store = useStore(props.store);
-  let root: HTMLDivElement | undefined;
-  const box = useBox(() => root);
+  const [root, setRoot] = createSignal<HTMLDivElement>();
+  const box = useBox(root);
   const [depth, setDepth] = createSignal<1 | 2>(props.config.depth === 2 ? 2 : 1);
   // Nothing measured yet, as in a test or before the pane lays out, counts
   // as narrow, so the lists always show something.
@@ -297,7 +281,7 @@ export function LinkGraphWidget(props: { store: Store; nav: Nav; page: () => Pag
     props.tools.save();
   };
   return (
-    <div class="widget-body link-graph" ref={root}>
+    <div class="widget-body link-graph" ref={setRoot}>
       <Show when={!props.page()?.locked && props.page()} fallback={<div class="empty">No note open</div>}>{(p) => (
         <Show when={!narrow()} fallback={<LinkList store={props.store} nav={props.nav} page={p()} />}>
           <Show when={p().body != null} fallback={<div class="empty">Loading</div>}>

@@ -65,7 +65,7 @@ it("keeps the drawn tree consistent through random drags, drops, resizes and rem
   for (let i = 0; i < 300; i++) {
     const op = rand(9);
     let step = "";
-    if (op === 0) { const c = pick(tray().filter((c) => ["Table of contents", "Links", "Tags", "Counts", "Recent pages", "Calendar"].includes(c.textContent))); step = `chip ${c.textContent}`; c.click(); }
+    if (op === 0) { const c = pick(tray().filter((c) => ["Table of contents", "Links", "Tags", "Counts", "Recent notes", "Calendar"].includes(c.textContent))); step = `chip ${c.textContent}`; c.click(); }
     else if (op === 1 && q('[aria-label="Remove"]').length) { step = "remove"; pick(q('[aria-label="Remove"]')).click(); }
     else if (op === 2 && q(".divider").length) { step = "resize"; const d = pick(q(".divider")); d.dispatchEvent(pointer("pointerdown", 50, 50)); d.dispatchEvent(pointer("pointermove", 50 + rand(60) - 30, 50 + rand(60) - 30)); d.dispatchEvent(pointer("pointerup", 50, 50)); }
     else if ((op === 3 || op === 4) && q(".wtab").length) step = "widget to " + dropOn(pick(q(".wtab")), pick(targets()));

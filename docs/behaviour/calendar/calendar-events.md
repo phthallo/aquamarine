@@ -43,7 +43,7 @@ Closing the sheet with Escape or the close button without changing a field makes
 
 ### Becoming extended
 
-Typing in "Title" starts a parse after 300 ms without typing: the server reads the sentence and fills the times (including a range such as "10-11:30am" or "from 2pm to 3:30pm"), length, repeat, location and tags it finds, and the line under the title reads "Saved as “<title>”" when the saved title differs. The parse needs the server and a calendar whose text is not encrypted: offline, or with calendar encryption on, the title is kept as typed. An event from a connected calendar is not parsed. A field the user has edited by hand (the times, the location, the tags or the "Repeat" row) is not changed by a later parse. The hint under an empty title does not change. Examples of repeats it reads are in "Repeating events".
+Typing in "Title" starts a parse after 300 ms without typing: the server reads the sentence and fills the times (including a range such as "10-11:30am" or "from 2pm to 3:30pm"), length, repeat, location and tags it finds, and the line under the title reads "Saved as “<title>”" when the saved title differs. The parse needs the server and a calendar whose text is not encrypted: offline, or with calendar encryption on, the title is kept as typed. An event from a connected calendar is not parsed, and neither is the title of a saved event until the user changes it. A field the user has edited by hand (the times, the location, the tags or the "Repeat" row) is not changed by a later parse. The hint under an empty title does not change. Examples of repeats it reads are in "Repeating events".
 
 ### While extended
 
@@ -69,7 +69,7 @@ In an encrypted calendar the title, location and notes are sealed before sending
 
 **The "Repeat" row.** A "Repeat" select offers "Does not repeat", "Daily", "Weekly", "Monthly" and "Yearly". A repeat adds "Every" with a number from 1 to 99 and the unit (day, week, month or year). A weekly repeat shows seven weekday toggles, M T W T F S S. At least one stays on, and the default is the weekday the event starts on. "Ends" offers "Never", "On a date" and "After". "On a date" is the last day an occurrence can start on and defaults to 12 weeks after the start. "After" is a number of times from 1 to 999, default 10, and skipped occurrences count.
 
-A new repeating event whose start day is not one of the picked weekdays starts on the first picked weekday on or after that day. Changing "Starts" to another weekday moves the matching weekday toggle with it.
+A new repeating event whose start day is not one of the picked weekdays starts on the first picked weekday on or after that day. Changing "Starts" to another weekday moves the matching weekday toggle with it. On an event that already repeated the toggles stay as they are, because the new day may be for this occurrence alone.
 
 Occurrences keep their clock time in the event's own timezone across daylight-saving changes. A monthly or yearly event on a day a shorter month lacks falls on that month's last day (the 31st becomes the 28th, 29th or 30th) and returns to the original day afterwards.
 
@@ -80,6 +80,8 @@ Occurrences keep their clock time in the event's own timezone across daylight-sa
 - "This event": the occurrence's day is skipped on the repeating event and a separate plain event is made in its place. Two writes are queued, `event.update` and `event.create`. The new event does not repeat and its sheet has no "Repeat" row.
 - "This and following events": the repeating event ends the day before, and a new repeating event starts at this occurrence with the changes. Two writes are queued, `event.update` and `event.create`. An "After" count carries over as the number of times left. Events changed on their own from that day on belong to the new repeating event.
 - "All events": one `event.update`. The whole event moves by as much as the edited occurrence moved.
+
+When the occurrence was moved to another day and the rule was left alone, "This and following events" and "All events" move the weekdays of a weekly rule, its last day and the skipped days by the same number of days. On the first occurrence, "This and following events" changes the whole event.
 
 **Dragging.** Dragging an occurrence to another time or day, or dragging its bottom edge, asks "Change repeating event" with "This event" and "All events", and the buttons "Change" and "Cancel". Dragging all events to another weekday moves the weekdays of a weekly rule and the skipped days by the same number of days. An event this device cannot read (encrypted, no key) moves as "All events" without asking.
 

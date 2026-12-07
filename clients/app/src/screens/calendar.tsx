@@ -7,7 +7,6 @@ import { movedEvent, pendingEvent } from "../ai_session";
 import { Decide, ProposalBar, marks } from "./ai_inline";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
-import { Chip } from "~/ui/chip";
 import { Stepper } from "~/ui/stepper";
 import { Segmented } from "~/ui/segmented";
 import { draggable, dropTarget, type Payload } from "../dnd";
@@ -28,7 +27,7 @@ import { OverflowMenu } from "~/ui/overflow-menu";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
 import { coreRef } from "../links";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
-import { atMost, useTileSize } from "~/ui/responsive";
+import { atMost, useTileSize, WIDE_WIDTH, type TileSize } from "~/ui/responsive";
 import { fmtDate, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, parseTime } from "../format";
 import { HOUR_HEIGHT, addDays, blockStyle, isShort, lanes, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, type Timed } from "../calendar";
 import { dayOf as dayIn, fromInput, instant, showCalendarZone, toInput, validTimezone } from "../zone";
@@ -86,7 +85,9 @@ function storedZone() {
 }
 const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-export function CalendarView(props: { store: Store; nav: Nav }) {
+// `date`: the day to open on. `onDate` hears each day shown after it, or
+// null back on today, so the tab that opened it keeps the day it shows.
+export function CalendarView(props: { store: Store; nav: Nav; date?: string; onDate?: (date: string | null) => void }) {
   const store = useStore(props.store);
   const startsOnSunday = () => store().pref("week_start") === "sunday";
   const [picked, setPicked] = createSignal<Mode>(lastMode);
@@ -98,6 +99,9 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
   let head: HTMLElement | undefined;
   const size = useTileSize(() => head);
   const compact = () => atMost(size(), "medium");
+  // Below this the header has no room for Autoplan and Focus beside the
+  // dates and would wrap, so they move into the More menu.
+  const secondary = (): TileSize => (width() && width() < WIDE_WIDTH ? "full" : "medium");
   const workspaceZone = () => validTimezone(store().pref("timezone")) || deviceZone();
   const [pickedZone, setPickedZone] = createSignal(storedZone());
   const zone = () => pickedZone() || workspaceZone();
@@ -111,7 +115,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
       else localStorage.removeItem(ZONE_KEY);
     } catch { /* storage unavailable */ }
   };
-  const [anchor, setAnchor] = createSignal(store().today?.date || dayIn(new Date(), zone()));
+  const [anchor, setAnchor] = createSignal(props.date || store().today?.date || dayIn(new Date(), zone()));
   const [data, setData] = createSignal<Calendar | null>(null);
   const [error, setError] = createSignal("");
   const [version, setVersion] = createSignal(0);
@@ -145,6 +149,8 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
     }
   }));
   onCleanup(() => { generation++; });
+
+  createEffect(on(anchor, (day) => props.onDate?.(day === today() ? null : day), { defer: true }));
 
   const reload = () => setVersion((v) => v + 1);
   const step = (by: number) => setAnchor(addDays(range().from, by * DAYS[mode()]));
@@ -454,15 +460,10 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
       <header ref={measure} classList={{ compact: compact() }}>
         <div class="title-group">
           <h1>{title()}</h1>
-          <Stepper unit={STEP_LABEL[mode()]} onStep={step}>
-            <Show when={!compact()}>
-              <Button size="sm" variant="outline" class="today-btn" onClick={() => setAnchor(today())}>Today</Button>
-            </Show>
-          </Stepper>
           <Show when={pickedZone()}>{(z) => (
-            <Chip tone="warn" class="zone-chip" title="Change the timezone the calendar is shown in" onClick={() => setZoneOpen(true)}>
+            <button type="button" class="zone-status" aria-label={`Shown in ${z()}`} title="Change the timezone the calendar is shown in" onClick={() => setZoneOpen(true)}>
               <Globe size={12} aria-hidden="true" /><span>Shown in {z()}</span>
-            </Chip>
+            </button>
           )}</Show>
         </div>
         <div class="actions">
@@ -492,17 +493,22 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
             </DropdownMenuContent>
           </DropdownMenu>
           <OverflowMenu actions={[
-            { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into the free time of the days shown", disabled: store().offline || planning(), run: planRange },
-            { label: "Focus", icon: Timer, collapse: "medium", title: "Focus on the task scheduled now", run: focusNow },
+            { label: "Autoplan", icon: CalendarClock, collapse: secondary(), title: store().offline ? "Needs a connection" : "Schedule unscheduled tasks into the free time of the days shown", disabled: store().offline || planning(), run: planRange },
+            { label: "Focus", icon: Timer, collapse: secondary(), title: "Focus on the task scheduled now", run: focusNow },
             { label: "Calendars", icon: CalendarCog, collapse: "full", title: "Connected calendars", run: () => setSourcesOpen(true) },
             { label: "New event", icon: Plus, primary: true, run: newEvent }
           ]} />
+          {/* Last, so the arrows keep their place when the title changes length. */}
+          <Stepper unit={STEP_LABEL[mode()]} onStep={step}>
+            <Show when={!compact()}>
+              <Button size="sm" variant="outline" class="today-btn" onClick={() => setAnchor(today())}>Today</Button>
+            </Show>
+          </Stepper>
         </div>
       </header>
       <Dialog open={zoneOpen()} onOpenChange={setZoneOpen}>
         <DialogContent class="zone-dialog">
           <DialogTitle>Timezone</DialogTitle>
-          <p class="hint">The timezone this calendar is shown in, on this device.</p>
           <TimezonePicker class="vselect zone" label="Timezone" value={zone()} onChange={pickZone} />
           <Show when={pickedZone()}>
             <Button variant="link" size="sm" class="h-auto self-start p-0" onClick={() => pickZone(workspaceZone())}>Use the workspace timezone ({workspaceZone()})</Button>
@@ -752,12 +758,14 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   const ruleText = () => (repeat() ? formatRule(repeat()!) : null);
   const startDay = () => starts().slice(0, 10);
   // Moving the start to another weekday moves the weekday a weekly rule
-  // meets on with it.
+  // meets on with it. An event that already repeats keeps its rule here,
+  // because the move may be for this occurrence alone; the save moves the
+  // rule once it is known to be for more.
   const moveStart = (value: string) => {
     const rule = repeat();
     const [from, to] = [startDay(), value.slice(0, 10)];
     setStarts(value);
-    if (!rule?.days.length || !from || !to) return;
+    if (wasRepeating || !rule?.days.length || !from || !to) return;
     const [was, now] = [weekdayOf(from), weekdayOf(to)];
     if (was !== now && rule.days.includes(was) && !rule.days.includes(now)) {
       setRepeat({ ...rule, days: rule.days.map((d) => (d === was ? now : d)).sort((a, b) => a - b) });
@@ -778,6 +786,9 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   async function parseNow() {
     const raw = title().trim();
     if (external || !raw || parsed()?.raw === raw || unparsed(raw)) return;
+    // A saved title is not read again: "Weekly review" would lose its first
+    // word and start repeating on a save that changed something else.
+    if (existing && raw === (existing.title || "").trim()) return;
     // The parser reads the title in plain on the server.
     if (await props.store.api.sealing?.encrypts("calendar_events").catch(() => true)) return;
     let p: Parsed;
@@ -785,7 +796,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     if (title().trim() !== raw) return;
     setParsed({ raw, ...p });
     const named = parseRule(p.repeat);
-    if (named && !touched.has("repeat")) setRepeat(named);
+    if (named && !touched.has("repeat") && !existing?.series_id) setRepeat(named);
     if (!touched.has("time") && starts() && ends()) {
       const moved = parsedEventTimes(p, at(starts()), at(ends()), eventZone());
       if (moved) { setStarts(toInput(moved.start, eventZone())); setEnds(toInput(moved.end, eventZone())); }
@@ -855,7 +866,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       const later = scope === "following"
         ? (await changedOccurrences(props.store, existing.id)).filter((e) => (e.original_date || "") >= occurrenceDate(existing))
         : [];
-      const made = applySeries(props.store, existing.id, seriesChange(existing, { ...a, recurrence: ruleText() }, scope));
+      const made = applySeries(props.store, existing.id, seriesChange(existing, changedRule ? { ...a, recurrence: ruleText() } : a, scope));
       if (made) for (const one of later) props.store.updateEvent(one.id, { series_id: made });
     } else if (existing) props.store.updateEvent(existing.id, external ? a : withRule(a, repeat()));
     else {
@@ -1018,6 +1029,6 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
 }
 
 
-export function calendarScreen(store: Store, nav: Nav): Screen {
-  return mountScreen(() => <CalendarView store={store} nav={nav} />, "page wide calendar-page");
+export function calendarScreen(store: Store, nav: Nav, date?: string, onDate?: (date: string | null) => void): Screen {
+  return mountScreen(() => <CalendarView store={store} nav={nav} date={date} onDate={onDate} />, "page wide calendar-page");
 }

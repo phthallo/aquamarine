@@ -106,6 +106,22 @@ describe("changes to a repeating event", () => {
     expect(writes.update).toEqual({ starts_at: "2026-03-02T22:00:00.000Z", ends_at: "2026-03-02T23:00:00.000Z", recurrence: "FREQ=WEEKLY;BYDAY=TU,TH", excluded_dates: ["2026-03-05"] });
   });
 
+  it("moves the weekdays, last day and later skipped days with this and the following ones", () => {
+    const ending = on11th(lecture({ recurrence: "FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20260325", excluded_dates: ["2026-03-04", "2026-03-18"] }));
+    // Moved to Thursday 12 March at 09:00.
+    const writes = seriesChange(ending, { starts_at: "2026-03-11T22:00:00.000Z", ends_at: "2026-03-11T23:00:00.000Z" }, "following");
+    expect(writes.update).toEqual({ recurrence: "FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20260310" });
+    expect(writes.create).toMatchObject({ starts_at: "2026-03-11T22:00:00.000Z", recurrence: "FREQ=WEEKLY;BYDAY=TU,TH;UNTIL=20260326", excluded_dates: ["2026-03-19"] });
+  });
+
+  it("changes the whole event from this one on when no occurrence comes before it", () => {
+    // The event's own start is a Sunday, a day its rule does not meet on.
+    const first = occurrencesIn(lecture({ starts_at: "2026-02-28T22:00:00.000Z", ends_at: "2026-02-28T23:00:00.000Z" }), "2026-03-02", "2026-03-02")
+      .find((e) => e.starts_at === "2026-03-01T22:00:00.000Z")!;
+    expect(seriesChange(first, { location: "Room 9" }, "following").create).toBeUndefined();
+    expect(seriesDelete(first, "following")).toEqual({ remove: true });
+  });
+
   it.each([
     ["one", { update: { excluded_dates: ["2026-03-04", "2026-03-11"] } }],
     ["following", { update: { recurrence: "FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20260310" } }],

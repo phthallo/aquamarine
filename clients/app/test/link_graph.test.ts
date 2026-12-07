@@ -131,6 +131,9 @@ describe("layoutLocal", () => {
     const graph = fixedGraph(4, false);
     const across = layoutLocal(graph, 600, 500).nodes;
     for (const [w, h, o] of sizes) expect(layoutLocal(graph, w, h, o).nodes.map((p) => p.label?.text.length ?? 0).every((n) => n > 3), `${w}×${h}`).toBe(true);
+    // Too long for one line between the rings, the whole title takes two.
+    expect(across[0].label?.lines).toBe(2);
+    expect(across[0].label?.text.replace("\n", " ")).toBe("The note in the middle of it all");
     expect(across.filter((p) => p.node.side === "out").every((p) => p.x > across[0].x)).toBe(true);
     expect(across.filter((p) => p.node.side === "in").every((p) => p.x < across[0].x)).toBe(true);
     const stacked = layoutLocal(graph, 390, 420, "stacked").nodes;
@@ -167,8 +170,8 @@ describe("Links widget", () => {
 
   it("draws the graph in a wide tile, opens a note on click and keeps two steps in the widget's config", async () => {
     const { view, nav, config, save } = mount(600, 500);
-    await view.findByText("2 out · 0 in");
-    fireEvent.click(view.getByLabelText("Packing, linked from this note"));
+    await view.findByText("Links out 2 · Linked from 0");
+    fireEvent.click(view.getByLabelText("Packing, a link out of this note"));
     expect(nav.page).toHaveBeenCalledWith("packing");
     fireEvent.click(view.getByLabelText("Visa, not created yet"), { ctrlKey: true });
     expect(nav.newPage).toHaveBeenCalledWith("Visa");
@@ -176,16 +179,16 @@ describe("Links widget", () => {
     fireEvent.click(view.getByRole("button", { name: "2 steps" }));
     expect(config.depth).toBe(2);
     expect(save).toHaveBeenCalled();
-    expect(view.getByLabelText("Gear, linked from this note")).toBeTruthy();
+    expect(view.getByLabelText("Gear, a link out of this note")).toBeTruthy();
   });
 
   it("lists the drawn nodes as text links by side and step, kept in step with the graph", async () => {
     const { view, nav } = mount(600, 500);
-    const canvas = await view.findByRole("group", { name: "Link graph of Trip: 2 out · 0 in" });
+    const canvas = await view.findByRole("group", { name: "Link graph of Trip: Links out 2 · Linked from 0" });
     const text = () => [...canvas.querySelectorAll(".link-graph-text :is(h4, a)")].map((el) => el.textContent);
-    expect(text()).toEqual(["This note", "Trip", "Linked from this note", "Packing", "Visa, not created yet"]);
+    expect(text()).toEqual(["This note", "Trip", "Links out", "Packing", "Visa, not created yet"]);
     fireEvent.click(view.getByRole("button", { name: "2 steps" }));
-    expect(text()).toEqual(["This note", "Trip", "Linked from this note", "Packing", "Visa, not created yet", "Linked from this note, 2 steps", "Gear"]);
+    expect(text()).toEqual(["This note", "Trip", "Links out", "Packing", "Visa, not created yet", "Links out, 2 steps", "Gear"]);
     const link = view.getByRole("link", { name: "Gear" });
     link.focus();
     expect(document.activeElement).toBe(link);

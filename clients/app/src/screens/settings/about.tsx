@@ -10,6 +10,7 @@ import {
   type Failure, type ServerVersion
 } from "../../diagnostics";
 import { Row } from "./row";
+import { unencrypted, UNENCRYPTED } from "../../api";
 
 export function reportFor(store: Store, server: ServerVersion | null) {
   return diagnosticsReport({
@@ -97,7 +98,7 @@ export function About(props: { store: Store }) {
       </div>
       <div class="group">
         <h2>Sync</h2>
-        <Row label={store().server} hint={store().error || status()}>
+        <Row label={<>{store().server}<Show when={unencrypted(store().server)}><span class="unencrypted-note">{UNENCRYPTED}</span></Show></>} hint={store().error || status()}>
           <Button size="sm" variant="outline" onClick={() => props.store.refresh()} disabled={store().syncing}>{store().syncing ? "Syncing" : "Sync now"}</Button>
         </Row>
       </div>

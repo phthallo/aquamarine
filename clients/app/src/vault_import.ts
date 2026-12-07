@@ -54,6 +54,13 @@ export async function readVault(files: File[]): Promise<{ notes: VaultNote[]; sk
   return { notes, skipped, rejected };
 }
 
+// The title of the `n`th imported copy of `base`, as the server names it:
+// "Plan (imported)", then "Plan (imported 2)", within 200 characters.
+export function copyTitle(base: string, n: number) {
+  const suffix = n === 1 ? " (imported)" : ` (imported ${n})`;
+  return Array.from(base).slice(0, 200 - suffix.length).join("") + suffix;
+}
+
 // The files of a vault that are not notes, to add as attachments: in a zip,
 // or chosen next to the notes. Hidden files are left out.
 export async function readAttachments(files: File[]): Promise<{ name: string; file: File }[]> {
@@ -126,7 +133,7 @@ export class ImportStopped extends Error {
   }
 }
 
-// What importing one file does. "replaced": a later file has the same
-// folders and title, so its text is the one kept.
-export type ImportOutcome = "create" | "overwrite" | "unchanged" | "replaced" | RejectedFile["reason"];
+// What importing one file does. "copy": a note of that name has other text,
+// so the file comes in as a copy beside it.
+export type ImportOutcome = "create" | "copy" | "unchanged" | RejectedFile["reason"];
 export interface ImportPlanItem { path: string; outcome: ImportOutcome }

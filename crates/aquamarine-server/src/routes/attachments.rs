@@ -160,13 +160,15 @@ pub(crate) fn json(row: &PgRow, zone: Tz) -> Result<Value, sqlx::Error> {
 /// The workspace's attachments with these ids, for the change feed.
 pub(crate) async fn by_ids(
     conn: &mut PgConnection,
+    account: Uuid,
     zone: Tz,
     ids: &[Uuid],
 ) -> Result<Vec<(Uuid, Value)>, sqlx::Error> {
     let rows = sqlx::query(&format!(
-        "SELECT {COLUMNS} FROM attachments WHERE id = ANY($1)"
+        "SELECT {COLUMNS} FROM attachments WHERE id = ANY($1) AND account_id = $2"
     ))
     .bind(ids)
+    .bind(account)
     .fetch_all(&mut *conn)
     .await?;
     rows.iter()

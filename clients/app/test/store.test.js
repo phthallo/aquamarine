@@ -27,13 +27,13 @@ describe("connection", () => {
     expect(store.connected).toBe(false);
   });
 
-  it("refuses plain http except to this machine or the local network", async () => {
+  it("connects over http or https to any host and refuses other addresses", async () => {
     const { store } = make({ signIn: { email: true } });
-    for (const address of ["http://notes.example", "http://172.32.0.5", "http://8.8.8.8", "http://[2001:db8::1]", "http://local.example.com"]) {
+    for (const address of ["notes.example", "ftp://notes.example", "file:///srv/notes"]) {
       await expect(store.setServer(address), address).rejects.toThrow("https://");
     }
     expect(store.server).toBeFalsy();
-    for (const address of ["http://localhost:3000", "http://192.168.1.20:3000", "http://10.0.0.7", "http://172.16.4.2", "http://nas.local", "http://[fd12:3456::1]"]) {
+    for (const address of ["http://notes.example", "http://8.8.8.8", "http://[2001:db8::1]", "http://localhost:3000", "http://192.168.1.20:3000", "http://nas.local", "https://notes.example"]) {
       await store.setServer(address);
       expect(store.server).toBe(address);
     }

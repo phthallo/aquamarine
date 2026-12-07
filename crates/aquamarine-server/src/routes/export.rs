@@ -42,8 +42,10 @@ impl Controller for ImportsController {
     const WRITE: Rule = Rule::All(&["write:notes"]);
 }
 
-/// Rails takes uploads of any size; this server holds one in memory.
-const MAX_UPLOAD_BYTES: usize = 256 * 1024 * 1024;
+/// Rails takes uploads of any size; this server holds one in memory, and
+/// the notes read from a zip as well, each up to this size.
+const MAX_UPLOAD_BYTES: usize = 100 * 1024 * 1024;
+const MAX_UPLOAD_MB: usize = MAX_UPLOAD_BYTES / (1024 * 1024);
 const MAX_ENTRIES: usize = 5_000;
 const MAX_NOTE_BYTES: u64 = 2 * 1024 * 1024;
 
@@ -522,6 +524,43 @@ fn unprocessable(message: &str) -> ApiError {
     ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
 }
 
+fn too_large() -> ApiError {
+    ApiError::new(
+        StatusCode::PAYLOAD_TOO_LARGE,
+        format!("The upload is larger than {MAX_UPLOAD_MB} MB."),
+    )
+}
+
+/// The workspaces with an import in this process, so that each holds at
+/// most one upload in memory at a time.
+static IMPORTING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<Uuid>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// A workspace's place in `IMPORTING`, given up when the import ends or
+/// its request is dropped.
+struct Importing(Uuid);
+
+impl Importing {
+    fn start(account: Uuid) -> Option<Self> {
+        let mut running = IMPORTING.lock().unwrap_or_else(|e| e.into_inner());
+        // A guard made and dropped here would relock the mutex.
+        if running.insert(account) {
+            Some(Self(account))
+        } else {
+            None
+        }
+    }
+}
+
+impl Drop for Importing {
+    fn drop(&mut self) {
+        IMPORTING
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.0);
+    }
+}
+
 /// `POST /settings/import`: `vault` is a zip, or each `notes[]` is a
 /// Markdown file. Answers the counts.
 async fn import(
@@ -529,6 +568,20 @@ async fn import(
     State(state): State<AppState>,
     request: Request,
 ) -> Result<Response, ApiError> {
+    let declared = request
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok());
+    if declared.is_some_and(|n| n > MAX_UPLOAD_BYTES as u64) {
+        return Err(too_large());
+    }
+    let Some(_importing) = Importing::start(ctx.account.id) else {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "An import is already running in this workspace. Try again when it finishes.",
+        ));
+    };
     let content_type = request
         .headers()
         .get(header::CONTENT_TYPE)
@@ -537,12 +590,9 @@ async fn import(
         .to_string();
     let (vault, notes) = match boundary(&content_type) {
         Some(boundary) => {
-            let body = Bytes::from_request(request, &state).await.map_err(|_| {
-                ApiError::new(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    "The upload is larger than 256 MB.",
-                )
-            })?;
+            let body = Bytes::from_request(request, &state)
+                .await
+                .map_err(|_| too_large())?;
             let mut vault = None;
             let mut notes = Vec::new();
             for (name, field) in multipart(&body, &boundary).ok_or_else(params::bad_request)? {
@@ -650,9 +700,9 @@ fn read_zip(bytes: &[u8]) -> Result<(Vec<NamedFile>, u64), ApiError> {
         // Every note is held in memory until the import ends.
         total += contents.len();
         if total > MAX_UPLOAD_BYTES {
-            return Err(unprocessable(
-                "The notes in the archive are larger than 256 MB together.",
-            ));
+            return Err(unprocessable(&format!(
+                "The notes in the archive are larger than {MAX_UPLOAD_MB} MB together."
+            )));
         }
         files.push((name, contents));
     }

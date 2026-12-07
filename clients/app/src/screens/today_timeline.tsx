@@ -94,11 +94,12 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
     <>
       <header class="tl-head">
         <h1>{title()}</h1><span class="sub">{fmtDate(noon(date()))}</span>
-        <Stepper class="day-nav" unit="day" onStep={(d) => setOffset(offset() + d)} />
         <Show when={!isToday()}><Button variant="link" size="sm" class="back-today h-auto p-0" onClick={() => setOffset(0)}>Back to today</Button></Show>
         <Show when={isToday() && store().today}>{(d) => <QuestionChip store={props.store} overdue={d().overdue || []} dismissed={dismissed()} dismiss={(id) => setDismissed(new Set([...dismissed(), id]))} />}</Show>
         <div class="actions tl-head-menu">
           <OverflowMenu actions={props.actions(date(), isToday())} />
+          {/* Last: the actions differ between today and other days. */}
+          <Stepper class="day-nav" unit="day" onStep={(d) => setOffset(offset() + d)} />
         </div>
       </header>
       <ZoneNotice store={props.store} />

@@ -30,7 +30,8 @@ stateDiagram-v2
 
 ### Starting
 
-- **Tray.** The "Widgets" button toggles a row of tiles: Table of contents, Links, Tags, Calendar, This week, Task list, Note, Task, Routine, Counts, Recent pages, Projects, and the widgets of installed extensions. The "Links" widget draws the open note's link graph ("1 step" or "2 steps" out, when the tile has room) and, in a tile narrower than about a phone, lists links out and in as text; with no note open it says "No note open", and a note with no links says "No links yet. Type [[ in the note to link one." The same graph opens over the app from the note's palette row "Show graph for this note" as a dialog, or as a bottom sheet on a phone. Clicking a tile adds that widget as a new pane on the right edge of the whole window. A tile can also be dragged to any place.
+- **Tray.** The "Widgets" button toggles a row of tiles: Table of contents, Links, Tags, Calendar, This week, Task list, Note, Task, Routine, Counts, Recent notes, Projects, and the widgets of installed extensions. The "Links" widget draws the open note's link graph ("1 step" or "2 steps" out, when the tile has room; larger in a larger tile) under the counts "Links out N · Linked from N" and, in a tile narrower than about a phone, lists "Links out" and "Linked from" as text; with no note open it says "No note open", and a note with no links says "No links". The same graph opens over the app from the note's palette row "Show graph for this note" as a dialog, or as a bottom sheet on a phone. Clicking a tile adds that widget as a new pane on the right edge of the whole window. A tile can also be dragged to any place.
+- **Open the full screen.** A widget that summarises a screen has an arrow button in its pane header: "Open note", "Open task", "Open routine", "Open calendar" (Calendar and This week), "Open list" (Task list, with its filter) and "Open notes" (Recent notes). On a narrow screen the header shows only these buttons, beside the pane picker.
 - **Drag from elsewhere.** A page, task, routine, project, route (such as a sidebar entry or its filter) or a tab can be dragged onto the window. A page becomes a note widget, a task a task widget, a routine a routine widget, a project a task list filtered to it, and a route a task list or a whole-screen widget. Dragging a tab turns it into a widget and closes the tab.
 - **Drag a widget** by its small tab in the pane header (title "Drag to move. Shift+arrows dock it to an edge of the screen. Delete removes it.").
 - **Resize** by pressing on a divider (labelled "Resize panes") or by focusing it and using the arrow keys.
@@ -92,7 +93,7 @@ Widgets that follow what is open: a table of contents, links and tags widget sho
 | Signed out | The panes are gone. | Same. |
 | Key unavailable | A note widget on a locked note says it cannot be read on this device. | Same. |
 | Changed elsewhere | A layout from another device replaces this one only if this device has no unsaved change and no divider drag. | An in-progress divider drag keeps its result. |
-| Deleted elsewhere | A note, task or routine widget for a deleted record shows a message (for a routine, "This routine was deleted."). | Same. |
+| Deleted elsewhere | A note, task or routine widget for a deleted record shows "Note deleted", "Task deleted" or "Routine deleted". | Same. |
 | Input changes | No effect. | A pointer cancel ends the drag with nothing moved. |
 
 ## Interactions with other systems

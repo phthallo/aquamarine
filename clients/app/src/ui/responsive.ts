@@ -1,4 +1,4 @@
-import { createSignal, onCleanup, onMount, type Accessor } from "solid-js";
+import { createEffect, createSignal, onCleanup, onMount, type Accessor } from "solid-js";
 
 // How much room a tile (a pane of the workspace layout or a dashboard card)
 // gives its content. These constants are the only breakpoints the app uses
@@ -79,6 +79,39 @@ export function observeTile(el: HTMLElement, onChange?: (size: TileSize) => void
   });
   observer.observe(el);
   return () => observer.disconnect();
+}
+
+// Pane widgets: a widget's root (`.widget-body`) is the tile's direct child,
+// so its CSS keys off `[data-tile="…"] > .widget-body` and
+// `[data-tile-short] > .widget-body`, and its code off the `size` prop. The
+// helpers below cover what neither gives: the widget's own box in pixels,
+// for drawings and for lists cut to the rows that fit.
+
+// The size of `el`, kept current. 0 × 0 until it has a layout.
+export function useBox(el: Accessor<Element | undefined>): Accessor<{ width: number; height: number }> {
+  const [box, setBox] = createSignal({ width: 0, height: 0 }, { equals: (a, b) => a.width === b.width && a.height === b.height });
+  createEffect(() => {
+    const node = el();
+    if (!node || typeof ResizeObserver !== "function") return;
+    const observer = new ResizeObserver(() => {
+      const { width, height } = node.getBoundingClientRect();
+      setBox({ width: Math.floor(width), height: Math.floor(height) });
+    });
+    observer.observe(node);
+    onCleanup(() => observer.disconnect());
+  });
+  return box;
+}
+
+// How many rows `row` pixels tall fit in `height` pixels, at least one.
+// An unmeasured box (height 0, as in a test) fits `fallback`.
+export function rowsThatFit(height: number, row: number, fallback: number) {
+  return height > 0 ? Math.max(1, Math.floor(height / row)) : fallback;
+}
+
+// True when `size` is `limit` or larger.
+export function atLeast(size: TileSize, limit: TileSize) {
+  return ORDER.indexOf(size) >= ORDER.indexOf(limit);
 }
 
 // The size class of the tile holding `el`, for components that need more

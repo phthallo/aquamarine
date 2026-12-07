@@ -732,10 +732,13 @@ pub(super) fn reply(result: Result<Value, ApiError>) -> Result<Reply, ApiError> 
 }
 
 /// JSON for the model to read: compact, and without null fields, which
-/// every later turn would read again.
+/// every later turn would read again. A record whose text is sealed
+/// carries a note that it is encrypted instead of its ciphertext.
 pub(super) fn compact(data: &Value) -> String {
     serde_json::to_string(&without_nulls(data)).unwrap_or_default()
 }
+
+const SEALED_NOTE: &str = "End-to-end encrypted: its text can't be read here.";
 
 /// What the agent's model reads of a reply: a JSON answer without its nulls.
 pub(super) fn for_model(reply: Reply) -> (String, bool) {
@@ -748,15 +751,36 @@ pub(super) fn for_model(reply: Reply) -> (String, bool) {
     }
 }
 
+/// `value` for a reader that holds no keys: each sealed record carries a
+/// note that it is encrypted instead of its ciphertext.
+pub(super) fn without_ciphertext(value: &Value) -> Value {
+    sealed_noted(value, false)
+}
+
 fn without_nulls(value: &Value) -> Value {
+    sealed_noted(value, true)
+}
+
+/// `value` with each sealed record's `ciphertext` and `key_version`
+/// replaced by [`SEALED_NOTE`], and its null fields left out with `drop_nulls`.
+fn sealed_noted(value: &Value, drop_nulls: bool) -> Value {
     match value {
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .filter(|(_, v)| !v.is_null())
-                .map(|(k, v)| (k.clone(), without_nulls(v)))
-                .collect(),
-        ),
-        Value::Array(items) => Value::Array(items.iter().map(without_nulls).collect()),
+        Value::Object(map) => {
+            let sealed = map.get("ciphertext").is_some_and(|c| !c.is_null());
+            let hidden = |k: &str| sealed && matches!(k, "ciphertext" | "key_version");
+            let mut out: Map<String, Value> = map
+                .iter()
+                .filter(|(k, v)| (!drop_nulls || !v.is_null()) && !hidden(k))
+                .map(|(k, v)| (k.clone(), sealed_noted(v, drop_nulls)))
+                .collect();
+            if sealed {
+                out.insert("encrypted".into(), json!(SEALED_NOTE));
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => {
+            Value::Array(items.iter().map(|v| sealed_noted(v, drop_nulls)).collect())
+        }
         other => other.clone(),
     }
 }
@@ -1167,6 +1191,16 @@ fn without_body(mut page: Value) -> Value {
     page
 }
 
+/// How much of a search query is searched for: a model can send any length.
+const QUERY_CHARS: usize = 200;
+
+/// An ILIKE pattern for text holding the first `QUERY_CHARS` characters of
+/// `query`, taken literally.
+fn holding(query: &str) -> String {
+    let query: String = params::strip(query).chars().take(QUERY_CHARS).collect();
+    format!("%{}%", like_escape(&query))
+}
+
 /// `Page.matching` on the plain columns: active pages whose title or body
 /// holds the query, newest first. A sealed page's text is not searched.
 async fn matching(
@@ -1176,7 +1210,7 @@ async fn matching(
     query: &str,
     limit: i64,
 ) -> Result<Vec<Value>, ApiError> {
-    let pattern = format!("%{}%", like_escape(params::strip(query)));
+    let pattern = holding(query);
     let ids: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM pages WHERE account_id = $1 AND archived_at IS NULL \
          AND (title ILIKE $2 OR body ILIKE $2) ORDER BY updated_at DESC LIMIT $3",
@@ -1206,8 +1240,7 @@ async fn result(
             if present(args, "query") && !archived {
                 Value::Array(matching(conn, ws, keys, &text(args, "query"), limit).await?)
             } else {
-                let pattern = present(args, "query")
-                    .then(|| format!("%{}%", like_escape(params::strip(&text(args, "query")))));
+                let pattern = present(args, "query").then(|| holding(&text(args, "query")));
                 let ids: Vec<Uuid> = sqlx::query_scalar(
                     "SELECT id FROM pages WHERE account_id = $1 AND (archived_at IS NOT NULL) = $3 \
                      AND ($4::text IS NULL OR title ILIKE $4 OR body ILIKE $4) \
@@ -1615,22 +1648,21 @@ pub(super) async fn search(
     } else {
         Vec::new()
     };
+    let pattern = holding(query);
     let tasks = if reads("read:tasks") {
-        let tasks_pattern = format!("%{}%", like_escape(params::strip(query)));
         let rows = sqlx::query(&format!(
             "SELECT {} FROM tasks WHERE account_id = $1 AND (title ILIKE $2 OR notes ILIKE $2) \
              ORDER BY status ASC, updated_at DESC LIMIT 20",
             tasks::COLUMNS
         ))
         .bind(account)
-        .bind(&tasks_pattern)
+        .bind(&pattern)
         .fetch_all(&mut *conn)
         .await?;
         task_values(conn, ws, &tasks::rows(&rows)?).await?
     } else {
         json!([])
     };
-    let pattern = format!("%{}%", like_escape(query));
     let projects: Vec<Value> = if reads("read:projects") {
         let rows = sqlx::query(&format!(
             "SELECT {} FROM projects WHERE account_id = $1 AND archived_at IS NULL AND name ILIKE $2 \

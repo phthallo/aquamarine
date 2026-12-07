@@ -27,7 +27,7 @@ stateDiagram-v2
 
 - **Drag.** Press on a note or folder row and move 5 px or more ([actions and input](../foundations/actions-and-input.md#starting)). Section rows cannot be dragged. A press on a text field, close button or an open rename field never starts one.
 - **"Move to".** Opens a list of places the page may go: the top level, each section, each folder. Places the rules forbid are not listed. A section has no "Move to".
-- **From elsewhere.** A page dragged from a list on another screen, such as search results or the Recent pages widget, can be dropped onto the tree and moves the same way.
+- **From elsewhere.** A page dragged from a list on another screen, such as search results or the Recent notes widget, can be dropped onto the tree and moves the same way.
 
 ### Ending at once
 

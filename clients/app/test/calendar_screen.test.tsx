@@ -218,6 +218,40 @@ describe("repeating events", () => {
     store.stop();
   });
 
+  const type = (id: string, value: string) => {
+    const input = document.querySelector<HTMLInputElement>(`.event-editor #${id}`)!;
+    input.value = value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+
+  it.each([
+    ["This event", "FREQ=WEEKLY;BYDAY=TU,TH", { recurrence: null, series_id: "e1", original_date: "2026-11-10" }],
+    ["This and following events", "FREQ=WEEKLY;BYDAY=TU,TH;UNTIL=20261109", { recurrence: "FREQ=WEEKLY;BYDAY=WE,FR" }]
+  ])("moves a class to the next day for: %s", async (label, kept, made) => {
+    const { server, store, closed } = await open(tenth);
+    type("event-starts_at", "2026-11-11T10:00");
+    type("event-ends_at", "2026-11-11T11:00");
+    button(".event-editor", "Save").click();
+    await pick(label);
+    expect(await closed).toBe(true);
+    await store.flush();
+    expect(server.state.events.find((e: { id: string }) => e.id === "e1")).toMatchObject({ recurrence: kept });
+    expect(requests(server, "POST")[0][1]).toMatchObject({ starts_at: at(11, 10), ...made });
+    store.stop();
+  });
+
+  it("does not read a saved title again on a save that leaves it alone", async () => {
+    // The fake parser takes "#work" out of a title, as the server takes "Weekly" out for a repeat.
+    const review = { id: "e3", title: "Weekly review #work", starts_at: at(4, 9), ends_at: at(4, 10), all_day: false, source: "aquamarine" };
+    const { server, store, closed } = await open(review);
+    type("event-location", "Room 9");
+    button(".event-editor", "Save").click();
+    expect(await closed).toBe(true);
+    await store.flush();
+    expect(requests(server, "PATCH")).toEqual([["/calendar_events/e3", expect.objectContaining({ title: "Weekly review #work", recurrence: null })]]);
+    store.stop();
+  });
+
   it("gives a class moved earlier to the event that takes over from this class on", async () => {
     // Opened on Tuesday 3 November, before the class that was moved.
     const first = { ...lecture, series_starts_at: lecture.starts_at, series_ends_at: lecture.ends_at };

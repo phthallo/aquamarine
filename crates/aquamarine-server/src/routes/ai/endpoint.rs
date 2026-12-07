@@ -104,6 +104,28 @@ impl Caller {
         Ws::new(&self.account, self.zone)
     }
 
+    /// `data` as this caller may read it: a token without keys gets a note
+    /// that a sealed record is encrypted instead of its ciphertext, which it
+    /// could not open.
+    fn readable(&self, data: Value) -> Value {
+        if self.session.token_secret().is_some() {
+            data
+        } else {
+            workspace::without_ciphertext(&data)
+        }
+    }
+
+    fn readable_reply(&self, mut reply: Reply) -> Reply {
+        if reply.error || !reply.text.contains("\"ciphertext\"") {
+            return reply;
+        }
+        if let Ok(data) = serde_json::from_str::<Value>(&reply.text) {
+            reply.text = serde_json::to_string(&self.readable(data)).unwrap_or_default();
+        }
+        reply.structured = reply.structured.map(|s| self.readable(s));
+        reply
+    }
+
     fn timezone(&self) -> String {
         preferences::get(&self.account.preferences, "timezone")
             .as_str()
@@ -597,7 +619,7 @@ impl ServerHandler for Handler {
             Served::Extension(declared) => call_extension(&caller, &declared, args).await,
         };
         let reply = reply.map_err(internal)?;
-        tool_result(reply)
+        tool_result(caller.readable_reply(reply))
     }
 
     async fn list_resources(
@@ -671,7 +693,8 @@ impl ServerHandler for Handler {
             Err(error) if error.status() == StatusCode::NOT_FOUND => return Err(not_found()),
             Err(error) => return Err(internal(error)),
         };
-        let text = serde_json::to_string_pretty(&record).map_err(|_| internal_error())?;
+        let text =
+            serde_json::to_string_pretty(&caller.readable(record)).map_err(|_| internal_error())?;
         let read: ReadResourceResult = result(json!({
             "contents": [{ "uri": uri, "mimeType": "application/json", "text": text }],
         }))?;

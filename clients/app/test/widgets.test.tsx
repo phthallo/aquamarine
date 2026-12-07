@@ -12,13 +12,14 @@ const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 async function mountWidget(kind: string, options: Record<string, unknown>, config: Record<string, unknown> = {}) {
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: fakeServer(options).fetch });
   await store.refresh();
-  const nav = { openTab: vi.fn(), go: vi.fn(), open: vi.fn(), task: vi.fn(), routine: vi.fn() } as unknown as Nav;
+  const nav = { openTab: vi.fn(), go: vi.fn(), open: vi.fn(), task: vi.fn(), routine: vi.fn(), page: vi.fn() } as unknown as Nav;
+  const head = document.body.appendChild(document.createElement("header"));
   const { container, unmount } = render(() => (
     <Dynamic component={widgetByKind(kind)!.component} store={store} nav={nav} config={{ kind, ...config }}
-      view={() => ({ route: "today", pageId: null })} tools={{ save: () => {} }} size={() => "full" as const} head={() => undefined} />
+      view={() => ({ route: "today", pageId: null })} tools={{ save: () => {} }} size={() => "full" as const} head={() => head} />
   ));
   await wait();
-  return { store, nav, container, done: () => { unmount(); store.stop(); } };
+  return { store, nav, container, head, done: () => { unmount(); store.stop(); } };
 }
 
 afterEach(() => { document.body.innerHTML = ""; vi.useRealTimers(); });
@@ -34,6 +35,26 @@ describe("week widgets", () => {
     done();
   });
 
+  it("orders a day's events and tasks by time, with all-day events first and untimed tasks last", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
+    const at = (hh: string) => `2026-11-03T${hh}:00.000Z`;
+    const { container, done } = await mountWidget("week", {
+      preferences: { timezone: "UTC", time_format: "24h" },
+      events: [
+        { id: "e1", title: "Lunch", starts_at: at("12:30"), ends_at: at("13:30"), all_day: false, tags: [] },
+        { id: "e2", title: "Holiday", starts_at: "2026-11-03", ends_at: "2026-11-03", all_day: true, tags: [] }
+      ],
+      tasks: [
+        { id: "t1", title: "Tax", status: "planned", scheduled_at: at("09:30"), tags: [] },
+        { id: "t2", title: "Dig", status: "planned", due_on: "2026-11-03", tags: [] }
+      ]
+    });
+    await wait(50);
+    const titles = [...container.querySelector(".wday")!.querySelectorAll(".witem .title")].map((t) => t.textContent);
+    expect(titles).toEqual(["Holiday", "Tax", "Lunch", "Dig"]);
+    done();
+  });
+
   it("shows the week report's figures as a list, with the bars in a full tile", async () => {
     const report = {
       week: { start: "2026-11-02", end: "2026-11-08", previous: "2026-10-26", next: "2026-11-09" }, empty: false,
@@ -46,6 +67,20 @@ describe("week widgets", () => {
       ["Focused", "2 h 40 min"], ["Flow sessions (25 min+)", "3"], ["Tasks done", "11"], ["Work hours in flow", "18%"], ["Routines finished", "2"]
     ]);
     expect(container.querySelector(".bars")).not.toBeNull();
+    done();
+  });
+});
+
+describe("calendar widget", () => {
+  it("marks the days of the month with an open task or an event, named in a full tile", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
+    const { container, done } = await mountWidget("calendar", {
+      today: "2026-11-03",
+      tasks: [{ id: "t1", title: "Dig", status: "planned", due_on: "2026-11-04", tags: [] }],
+      events: [{ id: "e1", title: "Dentist", starts_at: "2026-11-12T09:00:00Z", ends_at: "2026-11-12T10:00:00Z", source: "aquamarine" }]
+    });
+    await wait();
+    expect([...container.querySelectorAll(".cal-grid button.busy")].map((b) => [b.querySelector(".n")!.textContent, b.querySelector(".cal-items")?.textContent])).toEqual([["4", "Dig"], ["12", "Dentist"]]);
     done();
   });
 });
@@ -87,20 +122,53 @@ describe("routine widget", () => {
   });
 });
 
+describe("note widget", () => {
+  it("opens the note from the pane header", async () => {
+    const { nav, head, done } = await mountWidget("note", { pages: [{ id: "p1", title: "Trip", body: "## Packing" }] }, { page_id: "p1" });
+    head.querySelector<HTMLButtonElement>('[aria-label="Open note"]')!.click();
+    expect(nav.page).toHaveBeenCalledWith("p1");
+    done();
+  });
+});
+
+describe("task widget", () => {
+  it("shows the task with its subtasks, opens it from its title and ticks a subtask", async () => {
+    const { store, nav, container, done } = await mountWidget("task", {
+      tasks: [
+        { id: "t1", title: "Email Sam", status: "planned", tags: ["email"], notes: "Ask about **matte**" },
+        { id: "s1", title: "Check proofs", status: "planned", tags: [], parent_id: "t1" }
+      ]
+    }, { task_id: "t1" });
+    expect(container.querySelector(".task-notes strong")?.textContent).toBe("matte");
+    container.querySelector<HTMLButtonElement>(".task-title")!.click();
+    expect(nav.task).toHaveBeenCalledWith("t1");
+    container.querySelector<HTMLButtonElement>(".task-subtasks .check-btn")!.click();
+    await wait();
+    expect(store.tasks.get("s1")?.status).toBe("done");
+    done();
+  });
+});
+
 describe("projects widget", () => {
   it("lists active projects with their open tasks", async () => {
     const { nav, container, done } = await mountWidget("projects", {
       projects: [
         { id: "pr1", name: "Garden", color: "green", keyword: null, archived_at: null, position: 1 },
-        { id: "pr2", name: "Old", color: "gray", keyword: null, archived_at: "2026-10-01T00:00:00Z", position: 2 }
+        { id: "pr2", name: "Old", color: "gray", keyword: null, archived_at: "2026-10-01T00:00:00Z", position: 2 },
+        { id: "pr3", name: "Shed", color: "blue", keyword: null, archived_at: null, position: 3 }
       ],
       tasks: [
-        { id: "t1", title: "Dig", status: "planned", project_id: "pr1", tags: [] },
-        { id: "t2", title: "Seed", status: "inbox", project_id: "pr1", tags: [] },
+        { id: "t1", title: "Dig", status: "planned", project_id: "pr1", tags: [], due_on: "2026-11-09" },
+        { id: "t2", title: "Seed", status: "inbox", project_id: "pr1", tags: [], due_on: "2026-11-05" },
         { id: "t3", title: "Plan", status: "done", project_id: "pr1", completed_at: "2026-11-01T10:00:00Z", tags: [] }
       ]
     });
-    expect([...container.querySelectorAll("a")].map((a) => a.textContent)).toEqual(["Garden2 open"]);
+    expect([...container.querySelectorAll(".project-list > li > a")].map((a) => a.textContent)).toEqual(["Garden2 open", "Shed"]);
+    // A full tile lists each project's open tasks, soonest first.
+    const next = [...container.querySelectorAll<HTMLButtonElement>(".project-next button")];
+    expect(next.map((b) => b.textContent)).toEqual(["Seed", "Dig"]);
+    next[0].click();
+    expect(nav.task).toHaveBeenCalledWith("t2");
     container.querySelector("a")!.click();
     expect(nav.open).toHaveBeenCalledWith("project/pr1");
     done();

@@ -20,6 +20,31 @@ export function secureAddress(address: string) {
   }
 }
 
+// A server may be reached over plain http anywhere; `unencrypted` flags it.
+// Extension code still needs `secureAddress`, since a swapped download runs.
+export function serverAddress(address: string) {
+  try {
+    const url = new URL(address);
+    return url.protocol === "https:" || url.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+export const UNENCRYPTED ="Not encrypted: anyone on the network can read what's sent.";
+
+// Plain http to a host other than this machine or a `.local` name, so that
+// others on the network can read what is sent.
+export function unencrypted(address: string | null | undefined) {
+  try {
+    const url = new URL(address || "");
+    const host = url.hostname;
+    return url.protocol === "http:" && !(host === "localhost" || host.endsWith(".localhost") || host === "127.0.0.1" || host === "[::1]" || host.endsWith(".local"));
+  } catch {
+    return false;
+  }
+}
+
 // Loopback, private IPv4 ranges, IPv6 unique-local and link-local, and
 // `.local` (mDNS) names.
 function localHost(host: string) {

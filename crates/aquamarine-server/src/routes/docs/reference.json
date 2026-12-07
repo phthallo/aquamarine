@@ -1527,7 +1527,7 @@
           ],
           "path": "/ai/runs",
           "scope": "full",
-          "description": "Asks the AI `prompt`, with optional `context` (`selection`, `page_id`, `screen`, `extension_id`, `task_ids`, `event_ids`, `page_ids`). With `conversation_id` it replies in that conversation with the `context` sent now, keeping the kind of run of its first message, and answers any `question`. Answers 409 while its last run is still running. Runs in the background and answers 202 with the run."
+          "description": "Asks the AI `prompt`, with optional `context` (`selection`, `page_id`, `screen`, `extension_id`, `task_ids`, `event_ids`, `page_ids`). With `conversation_id` it replies in that conversation with the `context` sent now, keeping the kind of run of its first message, and answers any `question`. Answers 409 while its last run is still running, and 429 past 30 runs a minute for the user. Runs in the background and answers 202 with the run."
         },
         {
           "verbs": [
@@ -1849,7 +1849,7 @@
           "scope": [
             "write:notes"
           ],
-          "description": "Imports Markdown, as a multipart `vault` zip or `notes[]` files."
+          "description": "Imports Markdown, as a multipart `vault` zip or `notes[]` files. Answers 413 for an upload over 100 MB, and 409 while another import of the workspace is running."
         }
       ]
     },

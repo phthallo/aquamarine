@@ -4,6 +4,7 @@ import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { App } from "../src/app";
+import { About } from "../src/screens/settings/about";
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
@@ -13,6 +14,33 @@ const field = (root: HTMLElement, label: string) =>
 const buttons = (root: HTMLElement) => [...root.querySelectorAll("button")].map((b) => b.textContent?.trim());
 
 afterEach(() => cleanup());
+
+describe("a plain http server address", () => {
+  const warning = "Not encrypted: anyone on the network can read what's sent.";
+
+  it.each([
+    ["http://192.168.1.5:3000", true],
+    ["http://notes.lan.example", true],
+    ["https://notes.example.com", false],
+    ["http://localhost:3000", false],
+    ["http://127.0.0.1:3000", false],
+    ["http://[::1]:3000", false],
+    ["http://nas.local", false]
+  ])("%s shows the warning under the field: %s", (address, shown) => {
+    const store = new Store(memoryStorage({}), { fetch: fakeServer().fetch });
+    const { container } = render(() => <App store={store} />);
+    fireEvent.input(field(container, "Server"), { target: { value: address } });
+    expect(container.textContent!.includes(warning)).toBe(shown);
+    store.stop();
+  });
+
+  it("is flagged in About beside the connected server", async () => {
+    const store = new Store(memoryStorage({ server: "http://192.168.1.5:3000", token: "tok", account: "a1" }), { fetch: fakeServer().fetch });
+    const { container } = render(() => <About store={store} />);
+    expect(container.textContent).toContain(warning);
+    store.stop();
+  });
+});
 
 describe("sign-in gate", () => {
   it("checks the server once when Enter is pressed again during the check", async () => {
