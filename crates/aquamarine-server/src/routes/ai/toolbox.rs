@@ -429,6 +429,19 @@ impl Toolbox {
         self.journal = true;
     }
 
+    /// For a run nobody watches: without `ask_user` and the display blocks,
+    /// and with other services' tools only from `servers`. A remote tool its
+    /// server's allow list allows runs without a proposal, so the rest are
+    /// dropped, loaded or not.
+    pub(super) fn unattended(&mut self, servers: &[Uuid]) {
+        self.bare = true;
+        self.remote
+            .retain(|t| t.server.as_ref().is_some_and(|s| servers.contains(&s.id)));
+        let remote = &self.remote;
+        self.loaded
+            .retain(|name| remote.iter().any(|t| &t.name == name));
+    }
+
     /// Keeps only the workspace's own tools that change nothing, for an
     /// answer shown as text.
     pub(super) fn read_only(&mut self) {
