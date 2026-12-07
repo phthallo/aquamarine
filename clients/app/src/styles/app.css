@@ -1922,6 +1922,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 .workflows .ai-history-thread { border-bottom: 1px solid var(--line); }
 .ai-run-when { margin: 8px 0; font-size: var(--text-sm); color: var(--ink-3); }
 .workflows .ai-error { margin: 8px 0; font-size: var(--text-sm); color: var(--danger); overflow-wrap: anywhere; }
+.workflows .row .row.key-status { justify-content: space-between; }
 .ai-tools { list-style: none; margin: 0 0 8px; padding: 0 0 0 12px; display: grid; gap: 4px; font-size: var(--text-sm); }
 
 /* Publish panel */

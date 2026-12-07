@@ -3,7 +3,8 @@ import type {
   SearchResults, StoredAttachment, TagUse, Task, Today, Webhook
 } from "./types";
 import type { GithubWebStart, Onboarding, OnboardingStep, OnboardingUpdate, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
-import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowTool } from "./types";
+import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool } from "./types";
+import type { WorkflowKeyGrant } from "./account_keys";
 import type { Sealing } from "./sealing";
 import { filterParams, type SearchFilters } from "./search_filters";
 import type { SectionEdit } from "./extensions/sections";
@@ -567,7 +568,19 @@ export class Api {
   // The member's own workflows in this workspace.
   workflows() { return this.get<Workflow[]>("/workflows"); }
   createWorkflow(attrs: WorkflowAttrs) { return this.post<Workflow>("/workflows", attrs); }
-  updateWorkflow(id: string, attrs: Partial<WorkflowAttrs> & { enabled?: boolean }) { return this.patch<Workflow>(`/workflows/${id}`, attrs); }
+  // With `key`, the edit also replaces the server's copies of collection
+  // keys; without it, changing the instructions or `saves`, or setting a
+  // tool, deletes them.
+  updateWorkflow(id: string, attrs: Partial<WorkflowAttrs> & { enabled?: boolean; key?: WorkflowKeyGrant }) { return this.patch<Workflow>(`/workflows/${id}`, attrs); }
+  // The public key a desktop wraps a workflow's copies to, and the hosts the
+  // confirmation names. 422 when the server has no encryption key of its own.
+  workflowKeyHolder() { return this.get<WorkflowKeyHolder>("/workflows/key_holder"); }
+  // Replaces the workflow's copies; answers the workflow.
+  grantWorkflowKey(id: string, grant: WorkflowKeyGrant) { return this.put<Workflow>(`/workflows/${id}/key`, grant); }
+  // The workflow's owner, or an owner or admin, deletes its copies.
+  removeWorkflowKey(id: string) { return this.delete(`/workflows/${id}/key`); }
+  // Every workflow in the workspace that holds copies, for any member.
+  workflowKeys() { return this.get<WorkflowKeyEntry[]>("/workflows/keys"); }
   deleteWorkflow(id: string) { return this.delete(`/workflows/${id}`); }
   // The tools a workflow may run by itself, with no AI.
   workflowTools() { return this.get<WorkflowTool[]>("/workflows/tools"); }

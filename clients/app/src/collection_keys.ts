@@ -6,7 +6,7 @@ import type { Api } from "./api";
 import type { Device } from "./types";
 import * as cc from "./collection_crypto";
 import { deviceKeys, type DeviceKey } from "./device_key";
-import { desktopBackend, webBackend, type IdentityIndex, type IdentityKey, type KeyBackend, type KeyStatus, type SignedGrant, type TokenHolder } from "./account_keys";
+import { desktopBackend, webBackend, type IdentityIndex, type IdentityKey, type KeyBackend, type KeyStatus, type SignedGrant, type TokenHolder, type WorkflowKeyRequest } from "./account_keys";
 import { inTauri } from "./platform";
 import { note } from "./notify";
 
@@ -386,6 +386,21 @@ export class CollectionKeys {
       }
     });
     return { device, token: cc.keyToken(device.id, parts.secret) };
+  }
+
+  // This is the desktop app and it holds the whole account key: the only
+  // device that can give the server a key for a workflow.
+  get grantsWorkflowKeys() { return this.backend.desktop && this.status?.state === "approved" && !!this.status.full; }
+
+  // Asks in a native dialog, then answers the grant for a workflow, with the
+  // collections' current key versions.
+  async workflowKey(request: Omit<WorkflowKeyRequest, "account_id" | "collections"> & { collections: [string, string][] }) {
+    const collections = request.collections.map(([extensionId, collection]): [string, string, number] => {
+      const version = this.version(extensionId, collection);
+      if (version == null) throw new Error(`${extensionId}'s ${collection} are not end-to-end encrypted`);
+      return [extensionId, collection, version];
+    });
+    return this.backend.workflowKey({ ...request, account_id: this.accountId(), collections });
   }
 
   encryptedCollections(): [string, string][] {

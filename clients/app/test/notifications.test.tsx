@@ -20,6 +20,9 @@ describe("follow", () => {
     expect(nav.go).toHaveBeenLastCalledWith("routines/r1");
     expect(follow(nav, "/a1/settings/connections")).toBe(true);
     expect(nav.go).toHaveBeenLastCalledWith("settings");
+    // A workflow_key notification: a member gave the server a key.
+    expect(follow(nav, "/a1/settings/encryption")).toBe(true);
+    expect(nav.go).toHaveBeenLastCalledWith("settings/encryption");
     expect(follow(nav, "/a1/pages/p1")).toBe(true);
     expect(nav.go).toHaveBeenLastCalledWith("page/p1");
     expect(follow(nav, "/a1/tasks/t1")).toBe(true);

@@ -1,0 +1,209 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
+import { Store } from "../src/store";
+import { fakeServer, memoryStorage } from "./fake_server.js";
+import { settingsScreen } from "../src/screens/settings";
+import { CORE, keysFor } from "../src/collection_keys";
+import { KeyError, type KeyBackend, type WorkflowKeyGrant, type WorkflowKeyRequest } from "../src/account_keys";
+
+vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), openExternal: vi.fn(), localFs: () => null, inTauri: () => false }));
+
+const saved = { instructions: "Summarise yesterday's notes", saves: false, fetches: false, remote_server_ids: [], enabled: true, failures: 0, last_run: null, next_run_at: null, trigger: "manual", days: null, run_at: null, every_hours: null, on_record: null, on_action: null, tool: null, tool_arguments: null };
+const notesKey = (expires_at: string, expired = false) => ({
+  collections: [{ extension_id: CORE, collection: "pages", key_version: 1, label: "Notes" }], expires_at, expired, web_search: false, provider_host: "api.anthropic.com", search_host: null
+});
+const brave = { kind: "brave", base_url: null, endpoint: "https://api.search.brave.com/res/v1/web/search", key_set: true, key_hint: "abcd" };
+
+const rowOf = (el: ParentNode, text: string) => [...el.querySelectorAll<HTMLElement>(".row")].find((r) => r.querySelector("label")?.textContent === text)!;
+const button = (el: ParentNode, text: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
+const wait = (ms = 20) => vi.advanceTimersByTimeAsync(ms);
+
+// The grant the desktop's command answers, valid for the fake server.
+function wrapped(request: WorkflowKeyRequest): WorkflowKeyGrant {
+  const expires_at = new Date(Date.now() + request.days * 86_400_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+  return {
+    collections: request.collections.map(([extension_id, collection, key_version]) => ({ extension_id, collection, key_version, ephemeral_public_key: "eph", wrapped_key: "v1.a.b" })),
+    expires_at, provider_host: request.provider_host, web_search: request.web_search, saves: request.saves,
+    ...(request.web_search ? { search_host: request.search_host! } : {})
+  };
+}
+
+// Settings with Notes end-to-end encrypted in workspace a1. `desktop`: the
+// app runs on a desktop that holds the whole account key and the Notes key,
+// and its native dialog answers with `dialog`.
+async function open(options: Record<string, unknown> & { desktop?: boolean; dialog?: (r: WorkflowKeyRequest) => Promise<WorkflowKeyGrant>; section?: string } = {}) {
+  const { desktop, dialog, section = "models-and-tools", ...rest } = options;
+  const server = fakeServer({ ai: {}, ...rest });
+  server.state.encrypted[CORE] = { pages: 1 };
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+  await store.refresh();
+  const keys = keysFor(store);
+  const backend = (keys as unknown as { backend: KeyBackend }).backend;
+  const command = vi.fn(dialog ?? (async (r: WorkflowKeyRequest) => wrapped(r)));
+  if (desktop) {
+    vi.spyOn(keys, "holds").mockReturnValue(true);
+    vi.spyOn(keys, "grantsWorkflowKeys", "get").mockReturnValue(true);
+    backend.workflowKey = command;
+  }
+  const el = settingsScreen(store, section).el;
+  document.body.append(el);
+  await wait();
+  const form = () => el.querySelector<HTMLFormElement>("form:has(#workflow-name)")!;
+  const box = (label: string) => [...form().querySelectorAll("label")].find((l) => l.textContent === label)?.querySelector("input") ?? null;
+  const sent = (method: string, path: string) => server.state.requests.filter((r) => r.method === method && r.path === path).map((r) => r.body);
+  const section_ = () => form().querySelector<HTMLElement>("[aria-labelledby=workflow-encrypted]");
+  const type = (name: string, value: string) => {
+    const field = form().querySelector<HTMLInputElement | HTMLTextAreaElement>(name)!;
+    field.value = value;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const submit = async () => { form().dispatchEvent(new Event("submit", { cancelable: true })); await wait(); };
+  const edit = async (name: string) => {
+    const trigger = el.querySelector<HTMLElement>(`[aria-label="${name} actions"]`)!;
+    trigger.focus();
+    trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await wait();
+    const entry = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].filter((i) => i.textContent === "Edit").at(-1)!;
+    entry.focus();
+    entry.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await wait(450);
+  };
+  const answer = async (action: string) => {
+    const ask = document.querySelector<HTMLElement>(".confirm")!;
+    button(ask, action).click();
+    await wait();
+  };
+  return { server, store, el, form, box, sent, section: section_, type, submit, edit, answer, command };
+}
+
+describe("a workflow's key to encrypted data", () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] }); });
+  afterEach(() => { vi.useRealTimers(); document.body.innerHTML = ""; });
+
+  it("makes a workflow, asks in the desktop's dialog and sends what the dialog stated as the grant", async () => {
+    const { el, box, form, sent, type, submit, command } = await open({ desktop: true, ai: { web_search: brave } });
+    button(el, "Add workflow").click();
+    await wait();
+    type("#workflow-name", "Morning news");
+    type("textarea", "Summarise yesterday's notes");
+    box("Fetch web pages")!.click();
+    // A workflow that fetches pages can't be given a key, and one being given a key can't fetch.
+    expect(box("Notes")!.disabled).toBe(true);
+    box("Fetch web pages")!.click();
+    box("Notes")!.click();
+    expect(box("Fetch web pages")!.disabled).toBe(true);
+    const days = form().querySelector<HTMLSelectElement>("[aria-labelledby=workflow-encrypted] select")!;
+    days.value = "7";
+    days.dispatchEvent(new Event("change", { bubbles: true }));
+    box("Allow web search")!.click();
+    await submit();
+
+    expect(command.mock.calls.map(([r]) => r)).toEqual([{
+      account_id: "a1", workflow_id: "w1", workflow_name: "Morning news", collections: [[CORE, "pages", 1]], days: 7,
+      provider_host: "api.anthropic.com", holder_public_key: "holder-public-key", web_search: true, search_host: "api.search.brave.com", saves: false, shared: false
+    }]);
+    expect(sent("POST", "/workflows")[0]).toMatchObject({ name: "Morning news", fetches: false, remote_server_ids: [] });
+    expect(sent("PUT", "/workflows/w1/key")).toEqual([await command.mock.results[0].value]);
+    expect(rowOf(el, "Morning news").querySelector(".hint")!.textContent).toMatch(/ · reads encrypted Notes until \d+ \w{3} \d{4}$/);
+  });
+
+  it("saves nothing of the grant when the dialog is cancelled, and says so", async () => {
+    const cancel = async () => { throw new KeyError("declined", "cancelled"); };
+    const { el, box, sent, type, submit, edit, server } = await open({ desktop: true, dialog: cancel, workflows: [{ ...saved, id: "w1", name: "Digest" }] });
+    await edit("Digest");
+    type("textarea", "Summarise this week's notes");
+    box("Notes")!.click();
+    await submit();
+    expect(sent("PATCH", "/workflows/w1")).toEqual([]);
+    expect(document.body.textContent).toContain("Nothing was saved: you cancelled giving the server the key.");
+
+    button(el, "Cancel").click();
+    await wait();
+    button(el, "Add workflow").click();
+    await wait();
+    type("#workflow-name", "Morning news");
+    type("textarea", "Summarise yesterday's notes");
+    box("Notes")!.click();
+    await submit();
+    expect(server.state.workflows.map((w: { name: string; key?: unknown }) => [w.name, w.key ?? null])).toEqual([["Digest", null], ["Morning news", null]]);
+    expect(sent("PUT", "/workflows/w2/key")).toEqual([]);
+    expect(document.body.textContent).toContain("Created Morning news. It can't read encrypted data: you cancelled giving the server the key.");
+  });
+
+  it("shows an active copy on the row, in the form, on the collection's row in Encryption and on each keyed run", async () => {
+    const key = notesKey("2027-01-06T11:00:00.000+11:00");
+    const run = { id: "r1", conversation_id: "r1", prompt: "", reply: "Done.", status: "done", error: null, question: null, actions: [], created_at: "2026-12-07T07:00:00Z", keyed: true };
+    const { el, box, section, edit } = await open({ desktop: true, workflows: [{ ...saved, id: "w1", name: "Morning news", key }], workflowRuns: { w1: [run, { ...run, id: "r2", keyed: false }] } });
+    expect(rowOf(el, "Morning news").querySelector(".hint")!.textContent).toBe("Only when you run it · reads encrypted Notes until 6 Jan 2027");
+
+    button(rowOf(el, "Morning news"), "Runs").click();
+    await wait();
+    expect([...el.querySelectorAll(".ai-history-thread .ai-run-when")].map((p) => p.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual([" · read encrypted Notes", ""]);
+
+    await edit("Morning news");
+    expect(section()!.textContent).toContain("Reads encrypted Notes until 6 Jan 2027");
+    expect(section()!.textContent).toContain("With the key it can open and list encrypted notes, but not search them.");
+    // Until Renew, the choices stay closed; fetching and remote servers stay off.
+    expect(box("Notes")).toBeNull();
+    expect(box("Fetch web pages")!.disabled).toBe(true);
+    expect(document.body.textContent).not.toContain("A workflow can't read them");
+  });
+
+  it("lists every workflow's copy on the collection's row in Encryption, with Remove where this member may", async () => {
+    const { el, server, answer } = await open({
+      section: "encryption",
+      workflows: [{ ...saved, id: "w1", name: "Morning news", key: notesKey("2027-01-06T11:00:00.000+11:00") }],
+      otherWorkflowKeys: [{ workflow_id: "w9", workflow_name: "Team digest", owner_name: "Bob", ...notesKey("2026-12-01T11:00:00.000+11:00", true), removable: false }]
+    });
+    const lines = () => [...el.querySelectorAll<HTMLElement>(".row")].filter((r) => r.querySelector(":scope > .hint")?.textContent?.includes("this key"));
+    expect(lines().map((r) => [r.textContent!.replace("Remove", ""), !!button(r, "Remove")])).toEqual([
+      ["The server holds a copy of this key for the workflow \"Morning news\" until 6 Jan 2027.", true],
+      ["The server's copy of this key for Bob's workflow \"Team digest\" ended on 1 Dec 2026.", false]
+    ]);
+    button(lines()[0], "Remove").click();
+    await wait();
+    await answer("Remove");
+    await wait();
+    expect(server.state.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toEqual(["/workflows/w1/key"]);
+    expect(lines()).toHaveLength(1);
+  });
+
+  it("in the browser says the desktop app is needed, shows the copy and still offers Turn off", async () => {
+    const { el, box, section, edit, answer, sent } = await open({ workflows: [{ ...saved, id: "w1", name: "Morning news", key: notesKey("2027-01-06T11:00:00.000+11:00") }] });
+    await edit("Morning news");
+    expect(section()!.textContent).toContain("Reading encrypted data needs the desktop app on a device that holds the key.");
+    expect(box("Notes")).toBeNull();
+    expect(button(section()!, "Renew")).toBeUndefined();
+    button(section()!, "Turn off").click();
+    await wait();
+    await answer("Turn off");
+    expect(sent("DELETE", "/workflows/w1/key")).toHaveLength(1);
+    expect(section()!.textContent).not.toContain("Reads encrypted Notes");
+    expect(rowOf(el, "Morning news").querySelector(".hint")!.textContent).toBe("Only when you run it");
+  });
+
+  it("renews an expired copy with the same dialog and sends the grant with the edit", async () => {
+    const { el, box, section, edit, submit, sent, command } = await open({ desktop: true, workflows: [{ ...saved, id: "w1", name: "Morning news", key: notesKey("2026-12-01T11:00:00.000+11:00", true) }] });
+    expect(rowOf(el, "Morning news").querySelector(".hint")!.textContent).toBe("Only when you run it · access to encrypted Notes ended 1 Dec 2026");
+    await edit("Morning news");
+    expect(section()!.textContent).toContain("Access to encrypted Notes ended 1 Dec 2026");
+    button(section()!, "Renew").click();
+    await wait();
+    expect(box("Notes")!.checked).toBe(true);
+    await submit();
+    expect(command).toHaveBeenCalledTimes(1);
+    expect(sent("PATCH", "/workflows/w1")).toEqual([expect.objectContaining({ instructions: saved.instructions, key: await command.mock.results[0].value })]);
+    expect(rowOf(el, "Morning news").querySelector(".hint")!.textContent).toMatch(/reads encrypted Notes until/);
+  });
+
+  it("says before saving that an edit of the instructions removes the copy, and the server then drops it", async () => {
+    const { el, form, type, edit, submit, sent } = await open({ desktop: true, workflows: [{ ...saved, id: "w1", name: "Morning news", key: notesKey("2027-01-06T11:00:00.000+11:00") }] });
+    await edit("Morning news");
+    expect(form().textContent).not.toContain("Saving removes");
+    type("textarea", "Summarise this week's notes");
+    expect(form().textContent).toContain("Saving removes the server's copy of the key, because the instructions or Changes setting changed. Renew to keep it.");
+    await submit();
+    expect(sent("PATCH", "/workflows/w1")[0].key).toBeUndefined();
+    expect(rowOf(el, "Morning news").querySelector(".hint")!.textContent).toBe("Only when you run it");
+  });
+});

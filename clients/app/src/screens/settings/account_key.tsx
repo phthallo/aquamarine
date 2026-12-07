@@ -7,6 +7,8 @@ import { Button } from "~/ui/button";
 import { attempt } from "../../notify";
 import { confirm } from "../confirm";
 import { LoadState, Row } from "./row";
+import { ServerKeyCopies } from "./workflow_keys";
+import type { WorkflowKeyEntry } from "../../types";
 
 type CoreCollection = "pages" | "calendar_events";
 const CORE_COLLECTIONS: { collection: CoreCollection; label: string; body: string }[] = [
@@ -20,7 +22,7 @@ const CORE_COLLECTIONS: { collection: CoreCollection; label: string; body: strin
 // setting it up, approving devices, replacing it, and checking other
 // members' keys. Only the desktop app holds the whole key; a browser reads
 // and writes with what an approved desktop gave it.
-export function AccountKey(props: { store: Store }) {
+export function AccountKey(props: { store: Store; copies: WorkflowKeyEntry[]; onCopiesChange: () => void }) {
   const keys = () => keysFor(props.store);
   const [numbers, setNumbers] = createSignal<Record<string, string>>({});
   // The device key is made only once the person starts, since reading the
@@ -192,8 +194,13 @@ export function AccountKey(props: { store: Store }) {
               </Show>
             </Row>
           )}</For>
-          <h2 class="spaced">Notes and calendar</h2>
-          <For each={CORE_COLLECTIONS}>{({ collection, label: name, body }) => (
+        </Match>
+      </Switch>
+      {/* Shown on every device, so each member sees a key the server holds for a workflow. */}
+      <Show when={loaded() === true && !keys().lostDeviceKey}>
+        <h2 class="spaced">Notes and calendar</h2>
+        <For each={CORE_COLLECTIONS}>{({ collection, label: name, body }) => (
+          <>
             <Row label={name} hint={coreHint(collection)}>
               <Show when={full()}>
                 <Show when={keys().encrypted(CORE, collection)} fallback={
@@ -205,27 +212,28 @@ export function AccountKey(props: { store: Store }) {
                 </Show>
               </Show>
             </Row>
-          )}</For>
-          <Show when={keys().identity?.members.length}>
-            <h2 class="spaced">Members' keys</h2>
-            <p class="muted">Compare safety numbers in person or on a call before you verify. Only verified members get keys from you.</p>
-            <For each={keys().identity!.members}>{(m) => (
-              <Row label={m.name || m.email_address || "Member"} hint={!memberKey(m) ? "No account key yet" : verified(m) ? `Verified${numbers()[m.identity_id] ? `, ${numbers()[m.identity_id]}` : ""}` : numbers()[m.identity_id] ?? "Not verified"}>
-                <Show when={full() && memberKey(m)}>
-                  <div class="row">
-                    <Show when={!numbers()[m.identity_id]}>
-                      <Button size="sm" variant="outline" onClick={() => showNumber(m)}>Safety number</Button>
-                    </Show>
-                    <Show when={!verified(m)} fallback={<Button size="sm" variant="outline" onClick={() => share(m)}>Share keys</Button>}>
-                      <Button size="sm" variant="outline" onClick={() => run(() => keys().verifyMember(m.identity_id))}>Verify</Button>
-                    </Show>
-                  </div>
+            <ServerKeyCopies store={props.store} extensionId={CORE} collection={collection} copies={props.copies} onChange={props.onCopiesChange} />
+          </>
+        )}</For>
+      </Show>
+      <Show when={loaded() === true && status()?.state === "approved" && keys().identity?.members.length}>
+        <h2 class="spaced">Members' keys</h2>
+        <p class="muted">Compare safety numbers in person or on a call before you verify. Only verified members get keys from you.</p>
+        <For each={keys().identity!.members}>{(m) => (
+          <Row label={m.name || m.email_address || "Member"} hint={!memberKey(m) ? "No account key yet" : verified(m) ? `Verified${numbers()[m.identity_id] ? `, ${numbers()[m.identity_id]}` : ""}` : numbers()[m.identity_id] ?? "Not verified"}>
+            <Show when={full() && memberKey(m)}>
+              <div class="row">
+                <Show when={!numbers()[m.identity_id]}>
+                  <Button size="sm" variant="outline" onClick={() => showNumber(m)}>Safety number</Button>
                 </Show>
-              </Row>
-            )}</For>
-          </Show>
-        </Match>
-      </Switch>
+                <Show when={!verified(m)} fallback={<Button size="sm" variant="outline" onClick={() => share(m)}>Share keys</Button>}>
+                  <Button size="sm" variant="outline" onClick={() => run(() => keys().verifyMember(m.identity_id))}>Verify</Button>
+                </Show>
+              </div>
+            </Show>
+          </Row>
+        )}</For>
+      </Show>
     </div>
   );
 }

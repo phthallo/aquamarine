@@ -7,10 +7,12 @@ import { Button } from "~/ui/button";
 import { attempt } from "../../notify";
 import { confirm } from "../confirm";
 import { Row } from "./row";
+import { ServerKeyCopies } from "./workflow_keys";
+import type { WorkflowKeyEntry } from "../../types";
 
 // Per collection: turn on end-to-end encryption. The records are
 // re-encrypted on this device and the server keeps only ciphertext.
-export function CollectionEncryption(props: { store: Store; states: ExtensionState[] }) {
+export function CollectionEncryption(props: { store: Store; states: ExtensionState[]; copies: WorkflowKeyEntry[]; onCopiesChange: () => void }) {
   const keys = () => keysFor(props.store);
   const collections = () => props.states.filter((s) => s.enabled).flatMap((s) => Object.keys(s.manifest.collections).map((c) => ({ state: s, collection: c })));
   // Holds the error message when loading failed.
@@ -59,7 +61,7 @@ export function CollectionEncryption(props: { store: Store; states: ExtensionSta
   return (
     <Show when={collections().length}>
       <h2 class="spaced">Extension data encryption</h2>
-      <For each={collections()}>{({ state, collection }) => (
+      <For each={collections()}>{({ state, collection }) => (<>
         <Row label={`${state.manifest.name}: ${collection}`} hint={hint(state.id, collection)}>
           <Show when={loaded() === true && keys().desktop && !keys().encrypted(state.id, collection)}>
             <Button size="sm" variant="outline" disabled={moving() != null} onClick={() => encrypt(state, collection)}>{isMoving(state.id, collection) ? "Encrypting" : "Encrypt end to end"}</Button>
@@ -68,7 +70,8 @@ export function CollectionEncryption(props: { store: Store; states: ExtensionSta
             <Button size="sm" variant="outline" disabled={moving() != null} onClick={() => rekey(state, collection)}>{isMoving(state.id, collection) ? "Re-encrypting" : "Move to a new key"}</Button>
           </Show>
         </Row>
-      )}</For>
+        <ServerKeyCopies store={props.store} extensionId={state.id} collection={collection} copies={props.copies} onChange={props.onCopiesChange} />
+      </>)}</For>
     </Show>
   );
 }
