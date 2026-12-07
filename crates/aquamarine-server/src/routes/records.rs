@@ -323,10 +323,11 @@ fn ids_of(rows: &[PgRow]) -> Result<Vec<Uuid>, sqlx::Error> {
     rows.iter().map(|r| r.try_get("id")).collect()
 }
 
-/// The records of one type the change feed names, serialized and keyed by
-/// id; ids with no row are left out. `None` for a type Rails has no class
-/// for. `user`: the member asking, whose notifications and reads are shown;
-/// without one, only notifications for every member, unread.
+/// The workspace's records of one type the change feed names, serialized
+/// and keyed by id; ids with no row in the workspace are left out. `None`
+/// for a type Rails has no class for. `user`: the member asking, whose
+/// notifications and reads are shown; without one, only notifications for
+/// every member, unread.
 pub(crate) async fn by_ids(
     conn: &mut PgConnection,
     ws: &tasks::Ws,
@@ -337,16 +338,15 @@ pub(crate) async fn by_ids(
     let zone = ws.zone;
     macro_rules! fetch {
         ($sql:expr $(,)?) => {
-            sqlx::query(&$sql).bind(ids)
+            sqlx::query(&$sql).bind(ids).bind(ws.account_id)
         };
     }
     let (found, values): (Vec<Uuid>, Vec<Value>) = match record_type {
         "Task" => {
-            let rows = sqlx::query(&format!(
-                "SELECT {} FROM tasks WHERE id = ANY($1)",
+            let rows = fetch!(format!(
+                "SELECT {} FROM tasks WHERE id = ANY($1) AND account_id = $2",
                 tasks::COLUMNS
             ))
-            .bind(ids)
             .fetch_all(&mut *conn)
             .await?;
             let stored = tasks::rows(&rows)?;
@@ -357,11 +357,10 @@ pub(crate) async fn by_ids(
             )
         }
         "Project" => {
-            let rows = sqlx::query(&format!(
-                "SELECT {} FROM projects WHERE id = ANY($1)",
+            let rows = fetch!(format!(
+                "SELECT {} FROM projects WHERE id = ANY($1) AND account_id = $2",
                 projects::COLUMNS
             ))
-            .bind(ids)
             .fetch_all(&mut *conn)
             .await?;
             let stored = rows
@@ -375,7 +374,7 @@ pub(crate) async fn by_ids(
         }
         "Page" => {
             let rows = fetch!(format!(
-                "SELECT {PAGE_COLUMNS} FROM pages WHERE id = ANY($1)"
+                "SELECT {PAGE_COLUMNS} FROM pages WHERE id = ANY($1) AND account_id = $2"
             ))
             .fetch_all(&mut *conn)
             .await?;
@@ -383,7 +382,7 @@ pub(crate) async fn by_ids(
         }
         "CalendarEvent" => {
             let rows = fetch!(format!(
-                "SELECT {EVENT_COLUMNS} FROM calendar_events WHERE id = ANY($1)"
+                "SELECT {EVENT_COLUMNS} FROM calendar_events WHERE id = ANY($1) AND account_id = $2"
             ))
             .fetch_all(&mut *conn)
             .await?;
@@ -397,7 +396,7 @@ pub(crate) async fn by_ids(
         "FocusSession" => {
             let rows = fetch!(format!(
                 "SELECT {} FROM focus_sessions f LEFT JOIN tasks t ON t.id = f.task_id \
-                 WHERE f.id = ANY($1)",
+                 WHERE f.id = ANY($1) AND f.account_id = $2",
                 focus::COLUMNS
             ))
             .fetch_all(&mut *conn)
@@ -410,7 +409,7 @@ pub(crate) async fn by_ids(
         }
         "Routine" => {
             let rows = fetch!(format!(
-                "SELECT {} FROM routines WHERE id = ANY($1)",
+                "SELECT {} FROM routines WHERE id = ANY($1) AND account_id = $2",
                 routines::COLUMNS
             ))
             .fetch_all(&mut *conn)
@@ -420,7 +419,7 @@ pub(crate) async fn by_ids(
         "RoutineStep" => {
             let rows = fetch!(
                 "SELECT id, routine_id, name, icon, estimated_seconds, optional, position, page_id \
-                 FROM routine_steps WHERE id = ANY($1)"
+                 FROM routine_steps WHERE id = ANY($1) AND account_id = $2"
             )
             .fetch_all(&mut *conn)
             .await?;
@@ -429,7 +428,7 @@ pub(crate) async fn by_ids(
         }
         "RoutineRun" => {
             let rows = fetch!(format!(
-                "SELECT {} FROM routine_runs WHERE id = ANY($1)",
+                "SELECT {} FROM routine_runs WHERE id = ANY($1) AND account_id = $2",
                 routines::RUN_COLUMNS
             ))
             .fetch_all(&mut *conn)
@@ -438,9 +437,10 @@ pub(crate) async fn by_ids(
             (ids_of(&rows)?, values.iter().map(|r| json!(r)).collect())
         }
         "Tag" => {
-            let rows = fetch!("SELECT id, name, color FROM tags WHERE id = ANY($1)")
-                .fetch_all(&mut *conn)
-                .await?;
+            let rows =
+                fetch!("SELECT id, name, color FROM tags WHERE id = ANY($1) AND account_id = $2")
+                    .fetch_all(&mut *conn)
+                    .await?;
             let values = rows
                 .iter()
                 .map(|row| {
@@ -453,7 +453,7 @@ pub(crate) async fn by_ids(
                 .collect::<Result<Vec<_>, sqlx::Error>>()?;
             (ids_of(&rows)?, values)
         }
-        "Attachment" => super::attachments::by_ids(conn, zone, ids)
+        "Attachment" => super::attachments::by_ids(conn, ws.account_id, zone, ids)
             .await?
             .into_iter()
             .unzip(),
@@ -488,7 +488,7 @@ pub(crate) async fn by_ids(
         "ExtensionRecord" => {
             let rows = fetch!(format!(
                 "SELECT id, extension_id, collection, created_at, updated_at, ciphertext, key_version, \
-                 {} FROM extension_records WHERE id = ANY($1)",
+                 {} FROM extension_records WHERE id = ANY($1) AND account_id = $2",
                 super::extension_records::TAG_NAMES
             ))
             .fetch_all(&mut *conn)

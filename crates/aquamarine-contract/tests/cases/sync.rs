@@ -10,6 +10,10 @@ pub const CASES: &[Case] = &[
     case("sync/create-repeats-answer-the-record", create_repeats),
     case("sync/page-update-refuses-stale-base", page_stale_base),
     case("sync/changes-reset-after-prune", changes_reset),
+    case(
+        "sync/changes-answer-no-record-of-another-workspace",
+        changes_of_another_workspace,
+    ),
 ];
 
 /// A create sent twice with one client id makes one record and answers it
@@ -72,6 +76,61 @@ fn changes_reset(env: &Env) -> Outcome {
     let after = ws.get("/changes?since=0")?;
     after.same("/changes/0/record_id", json!(newest))?;
     resp.same("/cursor", after.at("/cursor").clone())
+}
+
+/// A change row that names another workspace's record answers it as null.
+fn changes_of_another_workspace(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let other = env.workspace()?;
+    let cursor = ws.get("/me")?.at("/cursor").as_i64().unwrap_or_default();
+    let records = [
+        (
+            "Task",
+            other.create("/tasks", json!({ "title": "Secret task" }))?,
+        ),
+        (
+            "Project",
+            other.create("/projects", json!({ "name": "Secret project" }))?,
+        ),
+        (
+            "Page",
+            other.create("/pages", json!({ "title": "Secret page", "body": "x" }))?,
+        ),
+        (
+            "Routine",
+            other.create("/routines", json!({ "name": "Secret routine" }))?,
+        ),
+        (
+            "CalendarEvent",
+            other.create(
+                "/calendar_events",
+                json!({ "title": "Secret event", "starts_at": format!("{}T12:00:00Z", today()),
+                    "ends_at": format!("{}T13:00:00Z", today()) }),
+            )?,
+        ),
+    ];
+    for (record_type, id) in &records {
+        env.exec(
+            sqlx::query(
+                "INSERT INTO changes (account_id, record_type, record_id, action, created_at) \
+                 VALUES ($1, $2, $3, 'updated', now())",
+            )
+            .bind(ws.account_id)
+            .bind(*record_type)
+            .bind(Uuid::parse_str(id).map_err(|e| e.to_string())?),
+        )?;
+    }
+    let resp = ws.get(&format!("/changes?since={cursor}"))?;
+    let changes = resp.at("/changes").as_array().cloned().unwrap_or_default();
+    if changes.len() != records.len() {
+        return Err(format!("expected {} changes: {}", records.len(), resp.body));
+    }
+    for change in &changes {
+        if !change["record"].is_null() {
+            return Err(format!("another workspace's record: {change}"));
+        }
+    }
+    Ok(())
 }
 
 fn page_stale_base(env: &Env) -> Outcome {
