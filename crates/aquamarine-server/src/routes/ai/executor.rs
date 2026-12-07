@@ -9,16 +9,22 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use super::actions::{Action, VALID, forget_sealed_record, forget_sealed_text, saved};
+use super::actions::{
+    Action, SEALED_PAGE_UNDO, VALID, forget_sealed_note, forget_sealed_record, forget_sealed_text,
+    saved,
+};
 use super::extension_tools;
-use super::toolbox::{RESULT_LIMIT, Tool, workspace_tool};
+use super::toolbox::{RESULT_LIMIT, Tool, seals_note, workspace_tool};
 use super::workspace::{self, SealedEvent, Writes};
 use super::{internal, servers};
 use crate::auth::Session;
 use crate::changes::Changes;
 use crate::params::{self, Params};
 use crate::routes::pages::publications::Publisher;
-use crate::routes::pages::{announce, archive_page, find_or_create_daily, restore_page, save_page};
+use crate::routes::pages::{
+    Restored, announce, archive_page, create_sealed, find_or_create_daily, replace_sealed,
+    restore_page, restore_sealed, save_page,
+};
 use crate::routes::sealed;
 use crate::routes::tasks::{self, Ws};
 use crate::routes::{calendar, projects};
@@ -265,6 +271,17 @@ async fn apply_workspace(
         forget_sealed_record(conn, action, &declared.sealed_summary()).await?;
         return Ok(done);
     }
+    // Only the app's own changes: an MCP client's write to encrypted notes
+    // runs unlogged with the client's keys and never comes here.
+    if app && tool.extension.is_none() && seals_note(conn, account, name).await? {
+        let Some(sealed) = sealed else {
+            return Err(refused(
+                "Your notes are end-to-end encrypted. Accept this change in the Aquamarine app, which encrypts it.",
+            ));
+        };
+        let events = apply_sealed_note(conn, action, ws, &args, &sealed).await?;
+        return Ok((events, None));
+    }
     let sealed = sealed.filter(|_| name == "events_create");
     // This server holds no key ring, so an encrypted calendar always needs
     // the app to encrypt the event.
@@ -283,6 +300,145 @@ async fn apply_workspace(
         forget_sealed_text(conn, action).await?;
     }
     Ok(done)
+}
+
+/// A `notes_create` or `notes_append` in a workspace whose notes are
+/// end-to-end encrypted, saved as the page the app sealed. The server
+/// cannot read `sealed`, so it checks only that the page is the one the
+/// change names. Applied or failed, the change then keeps none of its text.
+/// A refusal the app can retry leaves the change waiting with its text.
+async fn apply_sealed_note(
+    conn: &mut PgConnection,
+    action: &Action,
+    ws: &Ws,
+    args: &Map<String, Value>,
+    sealed: &SealedEvent,
+) -> Result<Events, Failure> {
+    let account = ws.account_id;
+    let sent = &sealed.page;
+    let creates = action.tool == "notes_create";
+    let named = args
+        .get("id")
+        .filter(|id| params::present(id))
+        .map(params::to_s);
+    // An append that names its note by `date`: the app finds or makes that
+    // day's note, whose title the server cannot read.
+    let daily = !creates && named.is_none();
+    let unprocessable = |message: &str| Failure::Api(params::invalid(&[message.to_string()]));
+    if creates && !sent.created {
+        return Err(unprocessable("Sealed must be a new page for a new note"));
+    }
+    if let Some(named) = &named
+        && (sent.created || Uuid::parse_str(named).ok() != Some(sealed.id))
+    {
+        return Err(unprocessable("Sealed is not the note this change adds to"));
+    }
+    let mut written = Map::new();
+    written.insert("ciphertext".into(), json!(sealed.ciphertext));
+    written.insert("key_version".into(), json!(sealed.key_version));
+    written.insert("category".into(), json!(sent.category));
+    written.insert("date".into(), json!(sent.date));
+    if let Some(names) = &sent.tag_names {
+        written.insert("tag_names".into(), json!(names));
+    }
+    let written = Params(written);
+    let mut attrs = Map::new();
+    if creates {
+        for key in ["parent_id", "kind"] {
+            if let Some(value) = args.get(key).filter(|v| params::present(v)) {
+                attrs.insert(key.into(), value.clone());
+            }
+        }
+    } else if let Some(parent) = sent.parent_id.as_deref().filter(|_| sent.created) {
+        match workspace::find_id(conn, "pages", account, parent).await {
+            Ok(parent) => attrs.insert("parent_id".into(), json!(parent.to_string())),
+            Err(error) if error.status() == StatusCode::NOT_FOUND => {
+                return Err(unprocessable("Parent is not a page of this workspace"));
+            }
+            Err(error) => return Err(error.into()),
+        };
+    }
+    let base = match sent.base_updated_at.as_deref() {
+        _ if sent.created => None,
+        Some(base) => Some(time::parse_time(base, ws.zone).ok_or_else(params::bad_request)?),
+        None => return Err(params::bad_request().into()),
+    };
+    sqlx::query("SAVEPOINT executor")
+        .execute(&mut *conn)
+        .await?;
+    let mut changes = Changes::new(account);
+    let id = sealed.id.to_string();
+    let saved = match base {
+        None => create_sealed(
+            conn,
+            account,
+            &mut changes,
+            sealed.id,
+            &Params(attrs),
+            &written,
+        )
+        .await
+        .map(|()| Some(json!({ "kind": "archive_page", "id": id }))),
+        Some(base) => {
+            replace_sealed(
+                conn,
+                account,
+                &mut changes,
+                sealed.id,
+                base,
+                daily,
+                &written,
+            )
+            .await
+            .map(|was| {
+                // Undo puts the earlier ciphertext back. The server
+                // cannot read it, and it is deleted when Undo ends.
+                Some(json!({
+                    "kind": SEALED_PAGE_UNDO,
+                    "id": id,
+                    "ciphertext": was.ciphertext?,
+                    "key_version": was.key_version?,
+                    "updated_at": at_text(was.updated_at),
+                }))
+            })
+        }
+    };
+    let mut undo = match saved {
+        Ok(undo) => undo,
+        Err(error) => {
+            sqlx::query("ROLLBACK TO SAVEPOINT executor")
+                .execute(&mut *conn)
+                .await?;
+            return match error.status() {
+                // The note, or the folder a new note goes in, is gone.
+                StatusCode::NOT_FOUND => {
+                    finish(conn, action.id, "failed", None, None, Some("not found")).await?;
+                    forget_sealed_note(conn, action.id, None).await?;
+                    Ok(Events::new(account))
+                }
+                StatusCode::CONFLICT => Err(Failure::Refused(
+                    error
+                        .body()
+                        .get("error")
+                        .map(params::to_s)
+                        .unwrap_or_default(),
+                )),
+                _ => Err(error.into()),
+            };
+        }
+    };
+    sqlx::query("RELEASE SAVEPOINT executor")
+        .execute(&mut *conn)
+        .await?;
+    let events = changes.save(&mut *conn).await?;
+    if let Some(Value::Object(fields)) = undo.as_mut().filter(|undo| undo["kind"] == "archive_page")
+    {
+        let digest = stamp(conn, ws, &Value::Object(fields.clone())).await?;
+        fields.insert("stamp".into(), json!(digest));
+    }
+    finish(conn, action.id, "applied", None, undo, None).await?;
+    forget_sealed_note(conn, action.id, Some(sealed.id)).await?;
+    Ok(events)
 }
 
 /// The run with its undo record, and the action marked applied or failed.
@@ -837,14 +993,17 @@ pub(super) async fn undo(
         return Err(refused("This change cannot be undone."));
     }
     let undo = action.undo.clone().unwrap_or_default();
+    let kept_ciphertext = undo["kind"] == SEALED_PAGE_UNDO;
+    // The job that deletes the kept ciphertext runs once a minute.
+    if kept_ciphertext && action.undo_expired() {
+        return Err(refused("This change cannot be undone."));
+    }
     if let Some(expected) = undo.get("stamp").filter(|s| !s.is_null()) {
         let Some(current) = stamp(conn, ws, &undo).await? else {
             return Err(gone());
         };
         if expected.as_str() != Some(current.as_str()) {
-            return Err(refused(
-                "This was edited after the change, so undo would lose that edit.",
-            ));
+            return Err(refused(EDITED_SINCE));
         }
     }
     let mut changes = Changes::new(ws.account_id);
@@ -868,6 +1027,12 @@ pub(super) async fn undo(
             StatusCode::UNPROCESSABLE_ENTITY => refused("Undo failed: Ai run can't be blank"),
             _ => Failure::Api(error),
         })?;
+    if kept_ciphertext {
+        sqlx::query("UPDATE ai_actions SET undo = NULL WHERE id = $1")
+            .bind(action.id)
+            .execute(&mut *conn)
+            .await?;
+    }
     let mut events = changes.save(&mut *conn).await?;
     for page in announced {
         events.extend(announce(conn, ws.account_id, page).await?);
@@ -878,6 +1043,8 @@ pub(super) async fn undo(
 fn gone() -> Failure {
     refused("What this change touched no longer exists.")
 }
+
+const EDITED_SINCE: &str = "This was edited after the change, so undo would lose that edit.";
 
 fn field(undo: &Value, key: &str) -> String {
     undo.get(key).map(params::to_s).unwrap_or_default()
@@ -931,6 +1098,38 @@ async fn revert(
             let (page, taken_down) = archive_page(conn, account, changes, None, &id, false).await?;
             if taken_down {
                 announced.push(page);
+            }
+        }
+        Some(SEALED_PAGE_UNDO) => {
+            let kept = (
+                Uuid::parse_str(&id).ok(),
+                undo.get("updated_at").and_then(read_at),
+                undo.get("ciphertext").and_then(Value::as_str),
+                undo.get("key_version")
+                    .and_then(Value::as_i64)
+                    .and_then(|version| i32::try_from(version).ok()),
+            );
+            let (Some(page), Some(saved_at), Some(ciphertext), Some(key_version)) = kept else {
+                return Err(refused("This change cannot be undone."));
+            };
+            let restored = restore_sealed(
+                conn,
+                account,
+                changes,
+                page,
+                saved_at,
+                ciphertext,
+                key_version,
+            )
+            .await?;
+            match restored {
+                Restored::Done => {}
+                Restored::Edited => return Err(refused(EDITED_SINCE)),
+                Restored::Rekeyed => {
+                    return Err(refused(
+                        "The notes moved to a new key after the change, so it can no longer be undone.",
+                    ));
+                }
             }
         }
         Some("task") => {

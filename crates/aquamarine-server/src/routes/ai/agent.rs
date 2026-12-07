@@ -103,7 +103,7 @@ fn mode(context: &Map<String, Value>) -> Mode {
 /// both from its row. The transcript goes too, as it holds the same text
 /// and what the tools read; the next message of the conversation then
 /// starts from the earlier replies (`opening`). The reply and the question
-/// the client shows stay.
+/// the client shows stay. An unattended run there loses its transcript only.
 pub(crate) async fn forget_sealed_text(
     conn: &mut PgConnection,
     run: Uuid,
@@ -115,41 +115,68 @@ pub(crate) async fn forget_sealed_text(
     let Some(Value::Object(context)) = context else {
         return Ok(());
     };
+    const SEALED_NOTES: &str = "EXISTS (SELECT 1 FROM extension_installs i \
+         WHERE i.account_id = r.account_id AND i.extension_id = 'aquamarine' \
+         AND COALESCE(i.encrypted_collections -> 'pages', 'null'::jsonb) <> 'null'::jsonb)";
+    // An unattended run keeps its prompt, which is its workflow's
+    // instructions. Its transcript holds what it wrote to notes.
+    if unattended(&context) {
+        sqlx::query(&format!(
+            "UPDATE ai_runs r SET transcript = '[]'::jsonb \
+             WHERE r.id = $1 AND r.status <> 'running' AND {SEALED_NOTES}"
+        ))
+        .bind(run)
+        .execute(&mut *conn)
+        .await?;
+        return Ok(());
+    }
     if !capture(&context) && !light(&context) {
         return Ok(());
     }
-    sqlx::query(
+    sqlx::query(&format!(
         "UPDATE ai_runs r SET prompt = '', context = r.context - 'selection', \
          transcript = '[]'::jsonb, question = CASE WHEN jsonb_typeof(r.question) = 'object' \
          THEN r.question - 'results' - 'call_id' ELSE r.question END \
-         WHERE r.id = $1 AND r.status <> 'running' AND EXISTS (SELECT 1 FROM extension_installs i \
-         WHERE i.account_id = r.account_id AND i.extension_id = 'aquamarine' \
-         AND COALESCE(i.encrypted_collections -> 'pages', 'null'::jsonb) <> 'null'::jsonb)",
-    )
+         WHERE r.id = $1 AND r.status <> 'running' AND {SEALED_NOTES}"
+    ))
     .bind(run)
     .execute(&mut *conn)
     .await?;
     Ok(())
 }
 
+/// Changes a saving run leaves for the user, besides every delete.
+const WAITS: &[&str] = &[
+    "notes_archive",
+    "notes_move",
+    "notes_publish",
+    "notes_unpublish",
+    "projects_archive",
+    "routines_start",
+    "routines_advance",
+    "routines_defer",
+    "routines_abandon",
+];
+
 /// Changes a capture run saves at once. The rest can't be undone, or lose
 /// something, so they wait for the user.
 fn saves_at_once(tool: &toolbox::Tool) -> bool {
     let name = tool.action_tool();
-    tool.server.is_none()
-        && !name.ends_with("_delete")
-        && !matches!(
-            name.as_str(),
-            "notes_archive"
-                | "notes_move"
-                | "notes_publish"
-                | "notes_unpublish"
-                | "projects_archive"
-                | "routines_start"
-                | "routines_advance"
-                | "routines_defer"
-                | "routines_abandon"
-        )
+    tool.server.is_none() && !name.ends_with("_delete") && !WAITS.contains(&name.as_str())
+}
+
+/// SQL for whether the action `a` is one a workflow run with "Save at once"
+/// makes without asking: [`saves_at_once`] for its tool, in a run whose
+/// context has `unattended` and `saves`.
+pub(crate) fn auto_apply_sql() -> String {
+    let waits: Vec<String> = WAITS.iter().map(|name| format!("'{name}'")).collect();
+    format!(
+        "(a.remote_mcp_server_id IS NULL AND position('__' in a.tool) = 0 \
+         AND a.tool NOT LIKE '%\\_delete' AND a.tool NOT IN ({}) \
+         AND EXISTS (SELECT 1 FROM ai_runs r WHERE r.id = a.ai_run_id \
+         AND r.context @> '{{\"unattended\": true, \"saves\": true}}'::jsonb))",
+        waits.join(", ")
+    )
 }
 
 /// The part of `body` a light run reads: the quote with `LIGHT_AROUND`
@@ -1453,6 +1480,8 @@ async fn handle(
         }
     }
     let summary = toolbox::summary(conn, tool, &args, run.account_id, ws.zone, None).await?;
+    let sealed_note =
+        tool.server.is_none() && toolbox::seals_note(conn, run.account_id, &tool.name).await?;
     let now = time::now();
     // A change to the same record, or a new page or task of the same title,
     // still waiting from earlier in the conversation is replaced by this one.
@@ -1464,12 +1493,19 @@ async fn handle(
     };
     let mut replaced: Vec<String> = Vec::new();
     if let Some((key, Some(value))) = same.filter(|_| tool.server.is_none()) {
-        replaced = sqlx::query_scalar(
-            "UPDATE ai_actions SET status = 'replaced', updated_at = $5 \
+        // A replaced note for an encrypted workspace is decided, so its text
+        // goes, as when it is accepted or skipped.
+        let forget = if sealed_note {
+            ", arguments = '{}'::jsonb, result = NULL"
+        } else {
+            ""
+        };
+        replaced = sqlx::query_scalar(&format!(
+            "UPDATE ai_actions SET status = 'replaced', updated_at = $5{forget} \
              WHERE status = 'proposed' AND user_id = $1 AND tool = $2 AND arguments -> $3 = $4 \
              AND ai_run_id IN (SELECT id FROM ai_runs WHERE conversation_id = $6) AND ai_run_id <> $7 \
-             RETURNING summary",
-        )
+             RETURNING summary"
+        ))
         .bind(run.user_id)
         .bind(tool.action_tool())
         .bind(key)
@@ -1511,6 +1547,16 @@ async fn handle(
     .bind(page)
     .fetch_one(&mut *conn)
     .await?;
+    // The server holds no key for the notes, so it never saves this itself.
+    if sealed_note && save.is_some() && saves_at_once(tool) {
+        return Ok(result(
+            &call.id,
+            format!(
+                "Waiting as change {action}: {summary}. The app saves it: the notes are end-to-end encrypted, and one of the person's devices encrypts it. Don't make it again, and don't use ids from it."
+            ),
+            false,
+        ));
+    }
     if let Some(pool) = save.filter(|_| saves_at_once(tool)) {
         let mut tx = pool.begin().await?;
         let row = actions::reload(&mut tx, action).await?;

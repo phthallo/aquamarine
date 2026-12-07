@@ -37,6 +37,7 @@ const KINDS: &[&str] = &[
     "sync_error",
     "workflow_failed",
     "workflow_review",
+    "workflow_waiting",
 ];
 
 /// What a notification for one member says.

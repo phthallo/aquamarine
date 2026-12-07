@@ -1036,6 +1036,130 @@ pub(crate) async fn create_page(
         .id)
 }
 
+async fn find_for_update(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: Uuid,
+) -> Result<PageRow, ApiError> {
+    sqlx::query("SELECT 1 FROM pages WHERE account_id = $1 AND id = $2 FOR UPDATE")
+        .bind(account)
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    find(conn, account, &id.to_string()).await
+}
+
+/// A page whose title and body a device sealed, made as `POST /pages` makes
+/// one. `attrs` holds its `parent_id` and `kind`; `sealed` holds what
+/// `assign_sealed` reads. An id that is taken answers 409.
+pub(crate) async fn create_sealed(
+    conn: &mut PgConnection,
+    account: Uuid,
+    changes: &mut Changes,
+    id: Uuid,
+    attrs: &Params,
+    sealed: &Params,
+) -> Result<(), ApiError> {
+    if client_ids::made(conn, "pages", account, id).await? {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "a record with that id already exists",
+        ));
+    }
+    let mut save = Save::create(PageRow::new());
+    save.assign(conn, account, attrs, true).await?;
+    save.page.id = id;
+    save.assign_sealed(sealed)?;
+    if !save.client_sealed {
+        return Err(params::bad_request());
+    }
+    save.run(conn, account, changes, None).await?;
+    Ok(())
+}
+
+/// What a sealed page held before a device's write replaced it, and when
+/// that write was saved.
+pub(crate) struct Replaced {
+    pub(crate) ciphertext: Option<String>,
+    pub(crate) key_version: Option<i32>,
+    pub(crate) updated_at: NaiveDateTime,
+}
+
+/// The title and body of page `id` replaced by what a device sealed, as
+/// `PATCH /pages/:id` does with `base_updated_at`: a page saved since `base`
+/// answers 409. `note`: the page must be an active note, not a folder,
+/// section or template.
+pub(crate) async fn replace_sealed(
+    conn: &mut PgConnection,
+    account: Uuid,
+    changes: &mut Changes,
+    id: Uuid,
+    base: NaiveDateTime,
+    note: bool,
+    sealed: &Params,
+) -> Result<Replaced, ApiError> {
+    let page = find_for_update(conn, account, id).await?;
+    if note && (page.container() || page.template || page.archived_at.is_some()) {
+        return Err(params::invalid(&["Page is not a daily note".to_string()]));
+    }
+    if changed_since(page.updated_at, base) {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "This page changed since base_updated_at.",
+        ));
+    }
+    let ciphertext = page.ciphertext.clone();
+    let key_version = page.key_version;
+    let mut save = Save::update(page);
+    save.assign_sealed(sealed)?;
+    if !save.client_sealed {
+        return Err(params::bad_request());
+    }
+    let saved = save.run(conn, account, changes, None).await?;
+    Ok(Replaced {
+        ciphertext,
+        key_version,
+        updated_at: saved.updated_at,
+    })
+}
+
+pub(crate) enum Restored {
+    Done,
+    /// The page was saved after `saved_at`.
+    Edited,
+    /// The pages moved to another key.
+    Rekeyed,
+}
+
+/// Puts back the ciphertext a page held before the write saved at
+/// `saved_at`. The page's category, date and tags stay as that write left
+/// them: they come from the text, which only a device can read.
+pub(crate) async fn restore_sealed(
+    conn: &mut PgConnection,
+    account: Uuid,
+    changes: &mut Changes,
+    id: Uuid,
+    saved_at: NaiveDateTime,
+    ciphertext: &str,
+    key_version: i32,
+) -> Result<Restored, ApiError> {
+    let page = find_for_update(conn, account, id).await?;
+    if page.updated_at != saved_at {
+        return Ok(Restored::Edited);
+    }
+    // Checked here because `Save::run` answers an older key as locked.
+    let current = sealed::current_version(conn, account, SEALED).await?;
+    if current != Some(i64::from(key_version)) {
+        return Ok(Restored::Rekeyed);
+    }
+    let mut save = Save::update(page);
+    save.client_sealed = true;
+    save.page.ciphertext = Some(ciphertext.into());
+    save.page.key_version = Some(key_version);
+    save.run(conn, account, changes, None).await?;
+    Ok(Restored::Done)
+}
+
 /// Whether a page saved at `stored` is newer than the `updated_at` a device
 /// last read, which the API sends to the millisecond.
 fn changed_since(stored: NaiveDateTime, base: NaiveDateTime) -> bool {

@@ -16,7 +16,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
-use super::ai::{agent, providers, require_ai_enabled, runs};
+use super::ai::{actions, agent, providers, require_ai_enabled, runs};
 use super::notifications::{self, ForMember};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params, Patch};
@@ -787,6 +787,8 @@ async fn begin(
 pub(crate) async fn run_due(pool: &PgPool) -> Result<(), Failure> {
     let mut tx = pool.begin().await?;
     runs::fail_stale(&mut tx, runs::Stale::Workflows).await?;
+    actions::forget_expired_undo(&mut tx).await?;
+    notify_waiting(&mut tx).await?;
     tx.commit().await?;
     let now = time::now();
     let due: Vec<Uuid> = sqlx::query_scalar(
@@ -802,6 +804,57 @@ pub(crate) async fn run_due(pool: &PgPool) -> Result<(), Failure> {
         }
     }
     Ok(())
+}
+
+/// How long a change waits for one of its owner's devices before the owner
+/// is told.
+const WAITING_AFTER: TimeDelta = TimeDelta::days(1);
+
+/// Tells a workflow's owner once that changes it saves at once have waited
+/// `WAITING_AFTER` for a device to apply them, as happens with notes that
+/// are end-to-end encrypted. A change that began waiting after the last such
+/// notification is told about again.
+async fn notify_waiting(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+    // Two runs of the job at once would each find nothing told yet.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('workflows:waiting', 0))")
+        .execute(&mut *conn)
+        .await?;
+    let rows = sqlx::query(&format!(
+        "SELECT DISTINCT w.id, w.account_id, w.user_id, w.name FROM ai_actions a \
+         JOIN ai_runs made ON made.id = a.ai_run_id JOIN workflows w ON w.id = made.workflow_id \
+         WHERE a.status = 'proposed' AND a.created_at <= $1 AND {} \
+         AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.account_id = w.account_id \
+         AND n.user_id = w.user_id AND n.kind = 'workflow_waiting' \
+         AND n.path = '/' || w.account_id::text || '/settings/ai?workflow=' || w.id::text \
+         AND n.created_at >= a.created_at)",
+        agent::auto_apply_sql()
+    ))
+    .bind(time::now() - WAITING_AFTER)
+    .fetch_all(&mut *conn)
+    .await?;
+    for row in rows {
+        let workflow: Uuid = row.try_get("id")?;
+        let account: Uuid = row.try_get("account_id")?;
+        let name: String = row.try_get("name")?;
+        notifications::notify_member(
+            conn,
+            ForMember {
+                account,
+                user: row.try_get("user_id")?,
+                kind: "workflow_waiting",
+                title: &format!("{name} is waiting for one of your devices"),
+                body: None,
+                path: &path(account, workflow),
+            },
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Where a workflow's notification opens.
+fn path(account: Uuid, workflow: Uuid) -> String {
+    format!("/{account}/settings/ai?workflow={workflow}")
 }
 
 /// The start of the minute `at` is in. The job starts some seconds into its
@@ -904,11 +957,14 @@ pub(crate) async fn ended(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
 }
 
 async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
-    let row = sqlx::query(
-        "SELECT r.status, r.error, w.id, w.account_id, w.user_id, w.name, \
-         (SELECT COUNT(*) FROM ai_actions a WHERE a.ai_run_id = r.id AND a.status = 'proposed') \
-         AS waiting FROM ai_runs r JOIN workflows w ON w.id = r.workflow_id WHERE r.id = $1",
-    )
+    // A change the app applies without asking is not one to review.
+    let row = sqlx::query(&format!(
+        "SELECT ended.status, ended.error, w.id, w.account_id, w.user_id, w.name, \
+         (SELECT COUNT(*) FROM ai_actions a WHERE a.ai_run_id = ended.id \
+          AND a.status = 'proposed' AND NOT {}) AS waiting \
+         FROM ai_runs ended JOIN workflows w ON w.id = ended.workflow_id WHERE ended.id = $1",
+        agent::auto_apply_sql()
+    ))
     .bind(run)
     .fetch_optional(&mut *conn)
     .await?;
@@ -916,7 +972,7 @@ async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
     let workflow: Uuid = row.try_get("id")?;
     let account: Uuid = row.try_get("account_id")?;
     let name: String = row.try_get("name")?;
-    let path = format!("/{account}/settings/ai?workflow={workflow}");
+    let path = path(account, workflow);
     let status: String = row.try_get("status")?;
     let (kind, title, body) = match status.as_str() {
         "done" => {

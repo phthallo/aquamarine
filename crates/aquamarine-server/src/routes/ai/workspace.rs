@@ -615,11 +615,29 @@ pub(super) async fn change_publication(
 }
 
 /// An event's id, ciphertext and key version, sealed by the app when the
-/// user accepted an events_create on an encrypted calendar.
+/// user accepted an events_create on an encrypted calendar. An extension
+/// record and a note are sent the same way.
 pub(super) struct SealedEvent {
     pub(super) id: Uuid,
     pub(super) ciphertext: String,
     pub(super) key_version: i32,
+    pub(super) page: SealedPage,
+}
+
+/// What the app sends with a note it sealed, besides the ciphertext.
+#[derive(Default)]
+pub(super) struct SealedPage {
+    /// What the app parsed from the body before sealing it.
+    pub(super) category: Option<String>,
+    pub(super) date: Option<String>,
+    /// Comma-separated.
+    pub(super) tag_names: Option<String>,
+    /// The page's `updated_at` as the app read it.
+    pub(super) base_updated_at: Option<String>,
+    /// The page does not exist yet.
+    pub(super) created: bool,
+    /// The folder a new daily note goes in.
+    pub(super) parent_id: Option<String>,
 }
 
 /// `CalendarEvent.sealed_fields`.

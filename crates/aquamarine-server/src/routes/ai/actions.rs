@@ -15,8 +15,8 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::executor::{self, Failure};
-use super::workspace::{SEALED_EVENT_FIELDS, SealedEvent};
-use super::{require_ai_enabled, toolbox};
+use super::workspace::{SEALED_EVENT_FIELDS, SealedEvent, SealedPage};
+use super::{agent, require_ai_enabled, toolbox};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
 use crate::routes::pages::publications::Publisher;
@@ -42,11 +42,20 @@ pub fn router() -> Router<AppState> {
         .route("/ai/actions/{id}/undo", post(undo))
 }
 
-const COLUMNS: &str = "a.id, a.ai_run_id, a.user_id, a.remote_mcp_server_id, a.tool, a.arguments, \
-    a.summary, a.status, a.result, a.undo, a.error, a.applied_at, a.client, a.created_at, \
-    a.page_updated_at, s.name AS server_name, (SELECT w.name FROM ai_runs r \
-    JOIN workflows w ON w.id = r.workflow_id WHERE r.id = a.ai_run_id) AS workflow_name";
+fn columns() -> String {
+    format!(
+        "a.id, a.ai_run_id, a.user_id, a.remote_mcp_server_id, a.tool, a.arguments, \
+         a.summary, a.status, a.result, a.undo, a.error, a.applied_at, a.client, a.created_at, \
+         a.page_updated_at, s.name AS server_name, (SELECT w.name FROM ai_runs r \
+         JOIN workflows w ON w.id = r.workflow_id WHERE r.id = a.ai_run_id) AS workflow_name, \
+         {} AS auto_apply",
+        agent::auto_apply_sql()
+    )
+}
 const FROM: &str = "ai_actions a LEFT JOIN remote_mcp_servers s ON s.id = a.remote_mcp_server_id";
+
+/// The `kind` of the undo record that holds a note's earlier ciphertext.
+pub(crate) const SEALED_PAGE_UNDO: &str = "sealed_page";
 
 pub(super) struct Action {
     pub(super) id: Uuid,
@@ -66,6 +75,9 @@ pub(super) struct Action {
     server_name: Option<String>,
     /// The workflow whose run made the change.
     workflow_name: Option<String>,
+    /// A workflow run with "Save at once" made it, so the app applies it
+    /// without asking when it is still waiting.
+    auto_apply: bool,
 }
 
 impl Action {
@@ -87,6 +99,7 @@ impl Action {
             page_updated_at: row.try_get("page_updated_at")?,
             server_name: row.try_get("server_name")?,
             workflow_name: row.try_get("workflow_name")?,
+            auto_apply: row.try_get("auto_apply")?,
         })
     }
 
@@ -97,6 +110,12 @@ impl Action {
     /// `undoable?`.
     pub(super) fn undoable(&self) -> bool {
         self.status == "applied" && self.undo.as_ref().is_some_and(params::present)
+    }
+
+    /// Whether the change is past the time the app offers its Undo.
+    pub(super) fn undo_expired(&self) -> bool {
+        self.applied_at
+            .is_none_or(|at| at <= time::now() - UNDO_KEPT)
     }
 
     /// `workflow_name` is answered only for a workflow's change.
@@ -115,6 +134,7 @@ impl Action {
             "applied_at": self.applied_at.map(|at| time::json(at, zone)),
             "client": self.client,
             "created_at": time::json(self.created_at, zone),
+            "auto_apply": self.auto_apply,
         });
         if let Some(name) = &self.workflow_name {
             out["workflow_name"] = json!(name);
@@ -129,7 +149,8 @@ pub(super) async fn of_runs(
     runs: &[Uuid],
 ) -> Result<Vec<(Uuid, Action)>, sqlx::Error> {
     let rows = sqlx::query(&format!(
-        "SELECT {COLUMNS} FROM {FROM} WHERE a.ai_run_id = ANY($1) ORDER BY a.created_at, a.id"
+        "SELECT {} FROM {FROM} WHERE a.ai_run_id = ANY($1) ORDER BY a.created_at, a.id",
+        columns()
     ))
     .bind(runs)
     .fetch_all(&mut *conn)
@@ -148,8 +169,9 @@ async fn locked(
 ) -> Result<Action, ApiError> {
     let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
     let row = sqlx::query(&format!(
-        "SELECT {COLUMNS} FROM {FROM} WHERE a.id = $1 AND a.user_id = $2 AND a.account_id = $3 \
-         FOR UPDATE OF a"
+        "SELECT {} FROM {FROM} WHERE a.id = $1 AND a.user_id = $2 AND a.account_id = $3 \
+         FOR UPDATE OF a",
+        columns()
     ))
     .bind(id)
     .bind(user)
@@ -161,7 +183,7 @@ async fn locked(
 }
 
 pub(super) async fn reload(conn: &mut PgConnection, id: Uuid) -> Result<Action, ApiError> {
-    let row = sqlx::query(&format!("SELECT {COLUMNS} FROM {FROM} WHERE a.id = $1"))
+    let row = sqlx::query(&format!("SELECT {} FROM {FROM} WHERE a.id = $1", columns()))
         .bind(id)
         .fetch_one(&mut *conn)
         .await?;
@@ -172,24 +194,44 @@ pub(super) async fn reload(conn: &mut PgConnection, id: Uuid) -> Result<Action, 
 /// `status=proposed`, the changes the assistant proposed in this workspace
 /// that are still waiting, so the app can show them again after a reload.
 /// With `status=undoable`, the ones applied in the last `UNDO_KEPT` that
-/// can still be undone, so their Undo comes back too.
+/// can still be undone, so their Undo comes back too. With `auto_apply=1`,
+/// the waiting changes of workflow runs that save at once, oldest first, for
+/// the app to apply without asking.
 async fn index(
     ctx: Ctx<ActionsController>,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Json<Vec<Value>>, ApiError> {
     let status = params.get("status").and_then(Value::as_str);
-    let filter = match status {
-        Some("proposed") => "a.ai_run_id IS NOT NULL AND a.status = 'proposed'",
-        Some("undoable") => {
+    let waiting = params.get("auto_apply").and_then(params::boolean) == Some(true);
+    let (filter, order) = match status {
+        _ if waiting => (
+            format!(
+                "a.ai_run_id IS NOT NULL AND a.status = 'proposed' AND {}",
+                agent::auto_apply_sql()
+            ),
+            "a.created_at, a.id",
+        ),
+        Some("proposed") => (
+            "a.ai_run_id IS NOT NULL AND a.status = 'proposed'".into(),
+            "a.created_at DESC, a.id DESC",
+        ),
+        Some("undoable") => (
             "a.ai_run_id IS NOT NULL AND a.status = 'applied' AND a.undo IS NOT NULL \
              AND a.undo <> 'null'::jsonb AND a.applied_at > $3"
-        }
-        _ => "a.client IS NOT NULL AND a.status IN ('applied', 'undone')",
+                .into(),
+            "a.created_at DESC, a.id DESC",
+        ),
+        _ => (
+            "a.client IS NOT NULL AND a.status IN ('applied', 'undone')".into(),
+            "a.created_at DESC, a.id DESC",
+        ),
     };
+    let status = status.filter(|_| !waiting);
     let sql = format!(
-        "SELECT {COLUMNS} FROM {FROM} WHERE a.user_id = $1 AND a.account_id = $2 \
-         AND {filter} ORDER BY a.created_at DESC, a.id DESC LIMIT 100"
+        "SELECT {} FROM {FROM} WHERE a.user_id = $1 AND a.account_id = $2 \
+         AND {filter} ORDER BY {order} LIMIT 100",
+        columns()
     );
     let mut query = sqlx::query(&sql).bind(ctx.user.id).bind(ctx.account.id);
     if status == Some("undoable") {
@@ -227,11 +269,28 @@ fn sealed_event(sealed: Option<&Value>) -> Result<Option<SealedEvent>, ApiError>
         .get("key_version")
         .map(crate::preferences::integer)
         .unwrap_or_default();
+    let filled = |key: &str| Some(field(key)).filter(|text| !params::blank(text));
+    // The app sends a note's tags as a list; a page write takes them joined.
+    let tag_names = match sealed.get("tag_names") {
+        Some(Value::Array(names)) => {
+            Some(names.iter().map(params::to_s).collect::<Vec<_>>().join(","))
+        }
+        Some(Value::Null) | None => None,
+        Some(names) => Some(params::to_s(names)),
+    };
     Ok(Some(SealedEvent {
         id: Uuid::parse_str(&id).map_err(|_| params::bad_request())?,
         ciphertext: field("ciphertext"),
         key_version: i32::try_from(key_version)
             .map_err(|_| super::internal("key_version out of range"))?,
+        page: SealedPage {
+            category: filled("category"),
+            date: filled("date"),
+            tag_names,
+            base_updated_at: filled("base_updated_at"),
+            created: sealed.get("created").and_then(params::boolean) == Some(true),
+            parent_id: filled("parent_id"),
+        },
     }))
 }
 
@@ -600,9 +659,48 @@ async fn reject_action(
     {
         forget_sealed_text(conn, action).await?;
     }
+    if !action.remote() && toolbox::seals_note(conn, account, &action.tool).await? {
+        forget_sealed_note(conn, action.id, None).await?;
+    }
     Ok(())
 }
 
+/// A decided note change in a workspace whose notes are end-to-end
+/// encrypted keeps only the note's id: `page` when the change made or found
+/// it, else the id it named. Its summary never held the text.
+pub(super) async fn forget_sealed_note(
+    conn: &mut PgConnection,
+    action: Uuid,
+    page: Option<Uuid>,
+) -> Result<(), ApiError> {
+    let done = sqlx::query(&format!(
+        "UPDATE ai_actions SET arguments = CASE \
+         WHEN $2::text IS NOT NULL THEN jsonb_build_object('id', $2::text) \
+         WHEN jsonb_typeof(arguments) = 'object' AND arguments ? 'id' \
+         THEN jsonb_build_object('id', arguments -> 'id') ELSE '{{}}'::jsonb END, \
+         result = NULL, updated_at = $3 WHERE id = $1 AND {VALID}"
+    ))
+    .bind(action)
+    .bind(page.map(|page| page.to_string()))
+    .bind(time::now())
+    .execute(&mut *conn)
+    .await?;
+    saved(&done)
+}
+
+/// Deletes the earlier ciphertext kept for Undo from the changes applied
+/// more than `UNDO_KEPT` ago, which the app no longer offers to undo.
+pub(crate) async fn forget_expired_undo(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE ai_actions SET undo = NULL \
+         WHERE status = 'applied' AND undo ->> 'kind' = $1 AND applied_at <= $2",
+    )
+    .bind(SEALED_PAGE_UNDO)
+    .bind(time::now() - UNDO_KEPT)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
 pub(super) async fn set_status(
     conn: &mut PgConnection,
     id: Uuid,

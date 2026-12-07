@@ -625,7 +625,8 @@ action runs `Ai::Executor`, which writes records, so their callbacks run.
 - [x] POST /api/v1/ai/runs (enqueues `Ai::RunJob`)
 - [x] DELETE /api/v1/ai/runs/:id
 - [x] GET /api/v1/ai/runs/:id/conversation
-- [x] GET /api/v1/ai/actions (`status=proposed` lists waiting proposals)
+- [x] GET /api/v1/ai/actions (`status=proposed` lists waiting proposals;
+  `auto_apply=1` lists the waiting changes of workflow runs that save at once)
 - [x] POST /api/v1/ai/actions/batch (Rust only)
 - [x] PATCH /api/v1/ai/actions/:id (Rust only)
 - [x] POST /api/v1/ai/actions/:id/apply
@@ -1411,6 +1412,30 @@ changes, saves a `workflow_review` notification. A failed run adds 1 to
 changing, pausing and deleting do not. Deleting a workflow deletes its runs
 and their actions; what those runs saved stays. Removing a member from a
 workspace deletes the workflows they made in it.
+
+Notes that are end-to-end encrypted (case `ai/workflows-encrypted-workspace`).
+There the assistant is offered `notes_create` and `notes_append` only, and
+the server never applies either, in any mode: the change stays `proposed`. An
+action answers `auto_apply: true` when a workflow run with "Save at once"
+made it with a tool such a run saves; `GET /ai/actions?auto_apply=1` lists the
+member's waiting ones, oldest first, and `ended` does not count them as
+changes to review. A device accepts one with
+`POST /ai/actions/:id/apply {sealed: {id, ciphertext, key_version, category,
+date, tag_names, base_updated_at | created, parent_id?}}`. `created: true`
+makes the page in the accept's transaction: a `notes_create` takes
+`parent_id` and `kind` from the action, and an append named by `date` may
+send the `parent_id` of a page of the workspace. Otherwise `base_updated_at`
+is required and `id` must be the note the action names. Refusals that leave
+the action `proposed` with its text: 409 `{error, action}` when the page was
+saved since `base_updated_at`, when the id is taken, or when no `sealed` was
+sent; 422 when `sealed` is not the page the action names; the pages route's
+own errors for a ciphertext under another key. A second accept answers 409
+"This change was already applied." with the action. A missing note fails the
+action. Undo of an accepted append puts the note's earlier ciphertext back;
+it is refused with 409 when the note was saved since, when the pages moved to
+a new key, or 24 hours after the accept, when the kept ciphertext is deleted.
+The job that runs each minute also saves one `workflow_waiting` notification
+for the owner when such a change has waited a day for a device.
 
 - [x] GET /api/v1/workflows
 - [x] POST /api/v1/workflows

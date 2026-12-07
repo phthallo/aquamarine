@@ -595,6 +595,15 @@ async fn update(
         redact_ai_history(&mut tx, account, &install, &collection).await?;
     }
     if install.core() && collection == PAGES.table {
+        // An earlier ciphertext kept for the Undo of an AI change is under
+        // the key this move drops.
+        sqlx::query(
+            "UPDATE ai_actions SET undo = NULL WHERE account_id = $1 AND undo ->> 'kind' = $2",
+        )
+        .bind(account)
+        .bind(super::ai::actions::SEALED_PAGE_UNDO)
+        .execute(&mut *tx)
+        .await?;
         rewrite_attached(&mut tx, account, version_column, &params).await?;
         rewrite_attachments(&mut tx, account, version_column, &params).await?;
     }

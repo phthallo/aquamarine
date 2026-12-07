@@ -47,6 +47,28 @@ const SEALED_TEXT_TOOLS: &[(&str, &str)] = &[
     ("events_delete", "calendar_events"),
 ];
 
+/// The note tools that stay available where notes are end-to-end encrypted.
+/// They need none of the old text, and the server never applies them: the
+/// app seals what they write when the change is accepted.
+const SEALED_NOTE_TOOLS: &[&str] = &["notes_create", "notes_append"];
+
+const SEALED_WRITE_NOTE: &str = "Notes here are end-to-end encrypted: you cannot read or \
+    search the ones already saved, and one of the person's devices encrypts what you write \
+    before it is saved.";
+
+/// Whether the workspace tool `name` writes a note that only the app can
+/// save, because the workspace's notes are end-to-end encrypted.
+pub(super) async fn seals_note(
+    conn: &mut PgConnection,
+    account: Uuid,
+    name: &str,
+) -> Result<bool, ApiError> {
+    Ok(SEALED_NOTE_TOOLS.contains(&name)
+        && sealed::current_version(conn, account, "pages")
+            .await?
+            .is_some())
+}
+
 #[derive(Clone)]
 pub(super) struct Tool {
     pub(super) name: String,
@@ -315,6 +337,10 @@ impl Toolbox {
             };
             if !sealed {
                 tools.push(from_workspace(tool));
+            } else if SEALED_NOTE_TOOLS.contains(&tool.name) {
+                let mut tool = from_workspace(tool);
+                tool.description = format!("{} {SEALED_WRITE_NOTE}", tool.description);
+                tools.push(tool);
             }
         }
         // The in-app assistant has no key ring.
@@ -692,7 +718,13 @@ pub(super) async fn summary(
     }
     let arg = |key: &str| args.get(key).map(params::to_s).unwrap_or_default();
     let has = |key: &str| args.get(key).is_some_and(params::present);
+    // The summary outlives the change, so it names no title where the notes
+    // are end-to-end encrypted and the caller holds no key.
+    let sealed_note = session.is_none_or(|s| s.token_secret().is_none())
+        && seals_note(conn, account, &tool.name).await?;
     let text = match tool.name.as_str() {
+        "notes_create" if sealed_note => "Add a note".into(),
+        "notes_append" if sealed_note && has("id") => "Add to a note".into(),
         "notes_create" => {
             let parent = if has("parent_id") {
                 format!(" in {}", page(conn, account, &arg("parent_id")).await?)
