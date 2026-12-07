@@ -22,22 +22,21 @@ function summary(result: ImportResult, unread: number) {
 
 const RESULT: Record<ImportOutcome, string> = {
   create: "New note",
-  overwrite: "Replaces the note's text",
+  copy: "Imported as a copy beside the existing note",
   unchanged: "Unchanged",
   "too-large": "Skipped: over 2 MB",
   "not-text": "Skipped: not UTF-8 text",
-  "no-title": "Skipped: no title",
-  replaced: "Skipped: a later file has this name"
+  "no-title": "Skipped: no title"
 };
 
-// "3 new notes, 1 overwritten, 2 unchanged, 1 skipped."
+// "3 new notes, 1 as a copy, 2 unchanged, 1 skipped."
 function planSummary(items: ImportPlanItem[]) {
   const count = (outcome: ImportOutcome) => items.filter((i) => i.outcome === outcome).length;
-  const [created, overwritten, unchanged] = [count("create"), count("overwrite"), count("unchanged")];
-  const skipped = items.length - created - overwritten - unchanged;
+  const [created, copies, unchanged] = [count("create"), count("copy"), count("unchanged")];
+  const skipped = items.length - created - copies - unchanged;
   const parts = [
     created ? `${created} new ${created === 1 ? "note" : "notes"}` : "",
-    overwritten ? `${overwritten} overwritten` : "",
+    copies ? `${copies} as ${copies === 1 ? "a copy" : "copies"}` : "",
     unchanged ? `${unchanged} unchanged` : "",
     skipped ? `${skipped} skipped` : ""
   ].filter(Boolean);
@@ -48,8 +47,7 @@ export function Import(props: { store: Store }) {
   const [busy, setBusy] = createSignal<"" | "Reading" | "Importing">("");
   const [plan, setPlan] = createSignal<{ files: File[]; items: ImportPlanItem[] } | null>(null);
   let input!: HTMLInputElement;
-  const overwrites = () => plan()?.items.filter((i) => i.outcome === "overwrite").length ?? 0;
-  const writes = () => plan()?.items.some((i) => i.outcome === "create" || i.outcome === "overwrite") ?? false;
+  const writes = () => plan()?.items.some((i) => i.outcome === "create" || i.outcome === "copy") ?? false;
 
   async function chosen() {
     const files = [...(input.files || [])];
@@ -96,16 +94,13 @@ export function Import(props: { store: Store }) {
   }
 
   return (
-    <Row label="Markdown zip or files" hint="Folders become subpages and a note with the same name as a page updates it.">
+    <Row label="Markdown zip or files" hint="Folders become subpages, and a note with the same name as a different note is imported as a copy.">
       <input ref={input} type="file" accept=".zip,.md,application/zip,text/markdown" multiple hidden onChange={chosen} />
       <Button size="sm" variant="outline" disabled={!!busy()} onClick={() => input.click()}>{busy() || "Choose files"}</Button>
       <Dialog open={!!plan()} onOpenChange={(open) => { if (!open && busy() !== "Importing") setPlan(null); }}>
         <DialogContent class="import-plan max-w-[640px]">
           <DialogTitle>Import notes</DialogTitle>
           <DialogDescription>{planSummary(plan()?.items ?? [])}</DialogDescription>
-          <Show when={overwrites()}>
-            <p class="import-warning">{overwrites() === 1 ? "1 note will have its text replaced." : `${overwrites()} notes will have their text replaced.`}</p>
-          </Show>
           <table class="import-plan-table">
             <thead><tr><th>File</th><th>Result</th></tr></thead>
             <tbody>

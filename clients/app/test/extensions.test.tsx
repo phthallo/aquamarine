@@ -1131,17 +1131,24 @@ describe("end-to-end encrypted note bodies", () => {
     const jsdom = { Blob: globalThis.Blob, File: globalThis.File };
     Object.assign(globalThis, { Blob: NodeBlob, File: NodeFile });
     try {
-      expect(await store.importNotes([new NodeFile([zip as Uint8Array<ArrayBuffer>], "vault.zip") as unknown as File])).toEqual({ created: 1, updated: 1, skipped: 0, files: 1 });
+      expect(await store.importNotes([new NodeFile([zip as Uint8Array<ArrayBuffer>], "vault.zip") as unknown as File])).toEqual({ created: 2, updated: 0, skipped: 0, files: 1 });
       const oslo = store.pageByTitle("Oslo")!;
       expect(store.pages.get(oslo.parent_id!)).toMatchObject({ title: "Trips", kind: "folder" });
-      expect(store.pages.get(id)!.body).toBe("new text");
+      // Diary has other text, so it stays and the file comes in as a copy.
+      expect(store.pages.get(id)!.body).toBe("old text");
+      expect(store.pageByTitle("Diary (imported)")?.body).toBe("new text");
       const sent = server.state.requests.slice(from);
       expect(sent.map((r) => r.path)).not.toContain("/settings/import");
       expect(JSON.stringify(sent)).not.toMatch(/Fjords|Oslo|Trips|new text|hidden|photo/);
       expect(server.state.attachments.map((a: { name: string | null; sealed: boolean }) => [a.name, a.sealed])).toEqual([[null, true]]);
-      // The same vault again changes nothing, so nothing counts as updated.
+      // The same vault again matches the copy, so nothing is written.
       expect(await store.importNotes([new NodeFile([zip as Uint8Array<ArrayBuffer>], "vault.zip") as unknown as File])).toEqual({ created: 0, updated: 0, skipped: 0, files: 0 });
       expect(server.state.attachments).toHaveLength(1);
+      // Other text again makes the next copy.
+      const newer = zipSync({ "Diary.md": u8("newer text") });
+      expect(await store.importNotes([new NodeFile([newer as Uint8Array<ArrayBuffer>], "vault.zip") as unknown as File])).toEqual({ created: 1, updated: 0, skipped: 0 });
+      expect(store.pageByTitle("Diary (imported 2)")?.body).toBe("newer text");
+      expect(store.pages.get(id)!.body).toBe("old text");
     } finally {
       Object.assign(globalThis, jsdom);
     }

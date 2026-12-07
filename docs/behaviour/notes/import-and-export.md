@@ -4,7 +4,7 @@
 
 Export saves the workspace's data as a file. Import reads Markdown notes from a zip or from separate files and turns them into pages. Both are on the "Data" tab of Settings, in two groups, "Export" and "Import". There is no keyboard shortcut and no palette entry for either.
 
-Export offers two rows. "Everything as JSON" has a "Download" button. "Pages as Markdown" (hint: "A zip that opens in Obsidian, one folder per page with subpages.") has a "Download" button. Import has one row, "Markdown zip or files" (hint: "Folders become subpages and a note with the same name as a page updates it."), with a "Choose files" button. After files are chosen, a dialog "Import notes" previews what the import would do before anything is written.
+Export offers two rows. "Everything as JSON" has a "Download" button. "Pages as Markdown" (hint: "A zip that opens in Obsidian, one folder per page with subpages.") has a "Download" button. Import has one row, "Markdown zip or files" (hint: "Folders become subpages, and a note with the same name as a different note is imported as a copy."), with a "Choose files" button. After files are chosen, a dialog "Import notes" previews what the import would do before anything is written.
 
 Both need the server to be reachable, except in an encrypted workspace, where the Markdown export and the import run on this device. Neither is queued: they wait for the server and are not part of the outbox ([records and sync](../foundations/records-and-sync.md)). The desktop app's continuous copy of the notes as files is a separate feature, the [workspace folder](../workspace-folder/workspace-folder.md).
 
@@ -12,7 +12,7 @@ Both need the server to be reachable, except in an encrypted workspace, where th
 
 The user opens Settings, then "Data", and presses "Download" on "Pages as Markdown". The button reads "Preparing" for a moment. On the web, the browser saves a file named like "my-notes-2026-11-11.zip". In the desktop app, a save dialog titled "Save export" opens with that name; the user picks a place and confirms. A status note says "Saved my-notes-2026-11-11.zip". Opening the zip shows one Markdown file per note, in folders named after the note's parents.
 
-For import, the user presses "Choose files" and picks that zip. The button reads "Reading" while the app works out what each file would do, then the "Import notes" dialog opens with a summary such as "12 new notes, 3 overwritten, 2 unchanged." and a table of each file's path and result. A line "3 notes will have their text replaced." shows when any would be overwritten. The user presses "Import", the button reads "Importing", and a status note says "12 pages added, 3 updated." The new notes are in the page tree.
+For import, the user presses "Choose files" and picks that zip. The button reads "Reading" while the app works out what each file would do, then the "Import notes" dialog opens with a summary such as "12 new notes, 3 as copies, 2 unchanged." and a table of each file's path and result. A file whose note has other text reads "Imported as a copy beside the existing note". The user presses "Import", the button reads "Importing", and a status note says "15 pages added." The new notes are in the page tree.
 
 ## The interaction, event by event
 
@@ -42,7 +42,7 @@ Export asks the server for the file, except the Markdown zip of an encrypted wor
 
 ### Ending at once
 
-Cancelling the chooser does nothing: no request, no note. Cancelling the desktop save dialog after the export is ready discards the file and shows no note. Choosing no files does nothing. Pressing Cancel or Escape in the "Import notes" dialog writes nothing; the "Import" button is disabled when no file would create or overwrite a note.
+Cancelling the chooser does nothing: no request, no note. Cancelling the desktop save dialog after the export is ready discards the file and shows no note. Choosing no files does nothing. Pressing Cancel or Escape in the "Import notes" dialog writes nothing; the "Import" button is disabled when no file would add a note.
 
 ### Becoming extended
 
@@ -61,11 +61,11 @@ The user can use the rest of the app. There is no progress bar and no way to can
 
 After a successful export, the web app shows "Saved <file name>" as soon as the browser has been told to download; it cannot tell if the user then cancels. The desktop app shows the same note only after the file is written.
 
-**Import.** For each `.md` file, hidden paths (any segment starting with ".") are skipped, and a file that is not valid UTF-8 is skipped; the import does not count it, but the result note adds it from the preview. The title is the file name without ".md". Each folder in the path becomes a folder page, matched by name ignoring case under the same parent, or made if missing. If a note with the same title, ignoring case, already exists under the same parent with an identical body, it is left alone and not counted. On the server path, a note with the same title and a different body is also left alone: the file becomes a new note beside it titled "<title> (imported)", then "<title> (imported 2)" and so on, unless one of those already holds the same body, and counts as "added". The server's import never counts "updated". On the encrypted path the existing body is replaced and counts as "updated". Otherwise a new note is made and counts as "added". Titles and folder names are cut to 200 characters. Files over 2 MB are skipped and counted. A zip of more than 5000 entries is refused whole with "The archive has more than 5000 files.". The server refuses an upload over 100 MB with "The upload is larger than 100 MB.", and the notes read from one zip may not add up to more than 100 MB. While one import of a workspace is running, another is refused with "An import is already running in this workspace. Try again when it finishes.". The server's import runs in one step: if it fails part way, nothing is imported.
+**Import.** For each `.md` file, hidden paths (any segment starting with ".") are skipped, and a file that is not valid UTF-8 is skipped; the import does not count it, but the result note adds it from the preview. The title is the file name without ".md". Each folder in the path becomes a folder page, matched by name ignoring case under the same parent, or made if missing. If a note with the same title, ignoring case, already exists under the same parent with an identical body, it is left alone and not counted. A note with the same title and a different body is also left alone: the file becomes a new note beside it titled "<title> (imported)", then "<title> (imported 2)" and so on, unless one of those already holds the same body, and counts as "added". The encrypted path does the same on this device. An import never counts "updated". Otherwise a new note is made and counts as "added". Titles and folder names are cut to 200 characters. Files over 2 MB are skipped and counted. A zip of more than 5000 entries is refused whole with "The archive has more than 5000 files.". The server refuses an upload over 100 MB with "The upload is larger than 100 MB.", and the notes read from one zip may not add up to more than 100 MB. While one import of a workspace is running, another is refused with "An import is already running in this workspace. Try again when it finishes.". The server's import runs in one step: if it fails part way, nothing is imported.
 
 Files that are not notes (not `.md`, and not hidden like `.obsidian/`) are uploaded as attachments under their own file name, before the notes. A file whose name and bytes already exist is not uploaded again, so re-importing the same vault adds nothing. A file whose name is taken by different bytes gets the next free name, and only links to that file in the imported notes are rewritten to the new name. Links find files as Obsidian does: a link with a folder (`![[b/photo.png]]`) goes to the file whose path ends with it, and a bare name goes to the file of that name in the note's own folder, else the one with the shortest path. Links inside code spans and code blocks are left as written. An encrypted workspace seals the files. The result note adds "N files added" and "N files not uploaded".
 
-The status note joins the counts: "N pages added" ("1 page added" for one), "N updated", "N skipped" (files over 2 MB, not UTF-8 or without a title, as the preview listed them), ending with a full stop. If there is nothing, it reads "No Markdown notes found.". After a result that added or updated anything, this device reloads its pages. The chosen files stay unchanged on disk.
+The status note joins the counts: "N pages added" ("1 page added" for one), "N skipped" (files over 2 MB, not UTF-8 or without a title, as the preview listed them), ending with a full stop. If there is nothing, it reads "No Markdown notes found.". After a result that added anything, this device reloads its pages. The chosen files stay unchanged on disk.
 
 If both a zip and other files are chosen, only the zip is used. If the file named ".zip" is not an archive, an error note says "That file is not a zip archive.".
 
@@ -115,15 +115,15 @@ After any of these the user is on the same screen. The button is back to its nor
 
 **Other devices and members.** Imported pages arrive on other devices by sync. Nothing tells other members.
 
-**History and undo.** No undo. The server's import changes no existing note, so nothing is lost; the encrypted path overwrites the note's body with no copy of the old body. To undo an import, delete the added pages one by one ([delete and restore a page](delete-and-restore-a-page.md)).
+**History and undo.** No undo. An import changes no existing note, so nothing is lost. To undo an import, delete the added pages one by one ([delete and restore a page](delete-and-restore-a-page.md)).
 
 **Containers.** Imported folders are folder pages. Existing sections are not matched; a folder with the same name as a section is made anew. An existing folder or note with the folder's name, in the same parent, is used as the parent.
 
-**Archived and locked state.** Matching ignores archived pages, so a note with the same title that is archived is not updated; a new one is made. Locked notes are not matched on the server path (it cannot read them); on the encrypted path they are not open on this device and so are not matched either.
+**Archived and locked state.** Matching ignores archived pages, so a note with the same title that is archived is not matched; a new one is made. Locked notes are not matched on the server path (it cannot read them); on the encrypted path they are not open on this device and so are not matched either.
 
 **Workspace folder.** The Markdown zip uses the same file names and frontmatter as the workspace folder ([workspace folder](../workspace-folder/workspace-folder.md)). Import and the workspace folder are separate: importing never writes to the folder directly, though the new pages reach it after the next sync.
 
-**Publishing.** Imported notes are not published. An update to a published note shows "Changes not published" ([publishing](publishing.md)).
+**Publishing.** Imported notes are not published, and an import changes no published note ([publishing](publishing.md)).
 
 **Extensions.** Export JSON holds core records only; extension records are not in it. Not confirmed for extensions that keep their own export.
 
@@ -136,19 +136,19 @@ After any of these the user is on the same screen. The button is back to its nor
 ## Edge cases
 
 - **Titles are matched, not paths.** A note imported under a different folder than the existing note of the same title is a new note.
-- **Re-importing the same zip** adds nothing. On the server path a note edited since is kept, and the file is added once as an "(imported)" copy; a later re-import matches that copy. The app's preview still calls such a file "overwritten". On the encrypted path the edited note is overwritten.
+- **Re-importing the same zip** adds nothing. A note edited since is kept, and the file is added once as an "(imported)" copy; a later re-import matches that copy.
 - **Wikilinks** in imported bodies are linked after the import by title or alias, once all notes exist.
 - **Template placeholders** in imported text are left as written.
 - **Several files with one title in one folder** (differing in case): the later one updates the earlier.
 - **Files in the zip not ending ".md"** (images, other files) are uploaded as attachments, except hidden paths such as `.obsidian/`.
 - **A file name with only spaces before ".md"** has a blank title and is skipped; the result note counts it from the preview.
 - **Export of a very large workspace** builds the whole file in memory on the server before sending.
-- **Same file twice** in one chooser pick: counted once as added; the second copy changes nothing and is not counted.
+- **Same file twice** in one chooser pick: counted once as added; the second copy changes nothing and is not counted. Two files whose names differ only in case and whose text differs: the first is added and the second comes in as its "(imported)" copy, as the preview says.
 
 ## Open questions and verification
 
 - **Not confirmed.** Any role limit on import or export; whether the web app shows "Saved <name>" when the user cancels the browser's download; what happens to a very long import on a slow connection.
-- **Product call.** Whether there should be a JSON import, a preview before an import overwrites notes, and progress or a cancel button.
-- Kept tests: `crates/aquamarine-contract/tests/cases/settings.rs` cases `settings/import`, `settings/import-vault-zip`, `settings/export`, `settings/export-vault-zip` and `settings/export-zip-refuses-sealed-pages`. The encrypted import is owned by [encrypt a collection](../encryption/encrypt-a-collection.md); `clients/app/test/extensions.test.tsx` "keeps the batches written before a refused one, says how many, and imports the rest on a retry", "does not import notes twice when a written batch's answer was lost" and the contract case `pages/batch-sealed` (with unit tests in `crates/aquamarine-server/src/routes/pages/batch.rs`) cover the batches. No kept test covers the preview dialog, the save dialog or the 5000-entry limit.
+- **Product call.** Whether there should be a JSON import, and progress or a cancel button.
+- Kept tests: `crates/aquamarine-contract/tests/cases/settings.rs` cases `settings/import`, `settings/import-vault-zip`, `settings/export`, `settings/export-vault-zip` and `settings/export-zip-refuses-sealed-pages`. The encrypted import is owned by [encrypt a collection](../encryption/encrypt-a-collection.md); `clients/app/test/extensions.test.tsx` "imports a vault on this device and sends its notes only as ciphertext" covers its "(imported)" copies, and "keeps the batches written before a refused one, says how many, and imports the rest on a retry", "does not import notes twice when a written batch's answer was lost" and the contract case `pages/batch-sealed` (with unit tests in `crates/aquamarine-server/src/routes/pages/batch.rs`) cover the batches. `clients/app/test/settings_sections.test.tsx` "shows what an import will do and sends nothing until it is confirmed" covers the preview dialog. No kept test covers the save dialog or the 5000-entry limit.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

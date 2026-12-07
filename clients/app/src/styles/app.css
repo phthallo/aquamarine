@@ -1960,7 +1960,6 @@ span.ai-due { cursor: default; line-height: 22px; }
 .import-plan-table { width: 100%; border-collapse: collapse; font-size: var(--text-xs); }
 .import-plan-table th { text-align: left; font-weight: 500; color: var(--ink-2); padding: 4px 8px 4px 0; }
 .import-plan-table td { padding: 4px 8px 4px 0; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
-.import-plan .import-warning { margin: 0; padding: 8px 10px; border-radius: var(--radius); background: var(--warn-bg); color: var(--warn); font-size: var(--text-sm); }
 .publish-check { padding: 8px 10px; border-radius: var(--radius); background: var(--warn-bg); }
 .publish-check p { margin: 0 0 6px; }
 .publish-check .publish-check-note { margin: 6px 0 0; color: var(--ink-2); }

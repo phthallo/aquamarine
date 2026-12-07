@@ -10,7 +10,7 @@ import { EVENT_FIELDS, NO_PAGE_KEY, PAGE_FIELDS, Sealing } from "./sealing";
 import { occurrencesIn, writtenEvent } from "./recurrence";
 import { derivedFields, linkTargets } from "./markdown";
 import { referencesIn } from "./references";
-import { batches, ImportStopped, readAttachments, readVault, rewriteNotes, type ImportPlanItem } from "./vault_import";
+import { batches, copyTitle, ImportStopped, readAttachments, readVault, rewriteNotes, type ImportPlanItem } from "./vault_import";
 import { inTauri } from "./platform";
 import { anyFilter, passes, type SearchFilters } from "./search_filters";
 import type { PublishedText } from "./api";
@@ -2287,7 +2287,7 @@ export class Store extends EventTarget {
     const sealing = api.sealing!;
     // Sealed here, parents before what they hold, and written in batches
     // the server takes whole. `counts`: what the write adds to the result.
-    const writes: { item: Record<string, unknown>; counts?: "created" | "updated" }[] = [];
+    const writes: { item: Record<string, unknown>; counts?: "created" }[] = [];
     const make = async (title: string, body: string, parent: string | null, kind: PageKind) => {
       const page: Page = { id: crypto.randomUUID(), kind, title, body, parent_id: parent, tags: [], links: [], updated_at: "" };
       const attrs = { title, body, kind, ...(parent ? { parent_id: parent } : {}) };
@@ -2302,17 +2302,10 @@ export class Store extends EventTarget {
         if (!folder) folders.set(k, (folder = await make(name, "", parent, "folder")));
         parent = folder.id;
       }
-      const k = key(parent, note.title);
-      const page = existing.get(k);
-      if (page) {
-        // A body the bulk load did not bring is read, as the preview does.
-        const body = page.body ?? (await this.loadPage(page.id).catch(() => undefined))?.body;
-        if (body !== note.body) {
-          writes.push({ item: { ...(await sealing.page(page.id, { body: note.body }, { title: page.title }, page.tags)), id: page.id }, counts: "updated" });
-          existing.set(k, { ...page, body: note.body });
-        }
-      } else {
-        const created = await make(note.title, note.body, parent, "page");
+      const match = await this.importMatch(existing, key, parent, note.title, note.body);
+      if (!match.page) {
+        const k = key(parent, match.title);
+        const created = await make(match.title, note.body, parent, "page");
         existing.set(k, created);
         if (!folders.has(k)) folders.set(k, created);
       }
@@ -2346,28 +2339,46 @@ export class Store extends EventTarget {
     const { notes, rejected } = await this.readImport(files, await this.encryptsPages());
     const { folders, existing, key } = this.importIndex();
     const items: ImportPlanItem[] = rejected.map(({ path, reason }) => ({ path, outcome: reason }));
-    // Lowercased folders and title to the item planned for them, the note
-    // it writes (null: a new one) and that note's text before the import.
-    const planned = new Map<string, { item: ImportPlanItem; page: Page | null; base: string | undefined }>();
+    // The folders and notes the import would make are added as it goes, as
+    // the import does, so a later file matches them.
+    const planned = (k: string, title: string, kind: PageKind, body: string) =>
+      ({ id: `planned\n${k}`, kind, title, body, parent_id: null, tags: [], links: [], updated_at: "" }) as Page;
     for (const note of notes) {
-      const id = [...note.folders, note.title].map((s) => s.toLowerCase()).join("\n");
-      const earlier = planned.get(id);
-      let page: Page | null, base: string | undefined;
-      if (earlier) {
-        earlier.item.outcome = "replaced";
-        ({ page, base } = earlier);
-      } else {
-        // undefined once a folder on the path does not exist yet.
-        let parent: string | null | undefined = null;
-        for (const name of note.folders) parent = parent === undefined ? undefined : folders.get(key(parent, name))?.id;
-        page = parent === undefined ? null : existing.get(key(parent, note.title)) ?? null;
-        base = page ? (page.body ?? (await this.loadPage(page.id).catch(() => undefined))?.body ?? undefined) : undefined;
+      let parent: string | null = null;
+      for (const name of note.folders) {
+        const k = key(parent, name);
+        let folder = folders.get(k);
+        if (!folder) folders.set(k, (folder = planned(k, name, "folder", "")));
+        parent = folder.id;
       }
-      const item: ImportPlanItem = { path: note.path, outcome: !page ? "create" : base === note.body ? "unchanged" : "overwrite" };
-      planned.set(id, { item, page, base });
-      items.push(item);
+      const match = await this.importMatch(existing, key, parent, note.title, note.body);
+      if (!match.page) {
+        const k = key(parent, match.title);
+        const page = planned(k, match.title, "page", note.body);
+        existing.set(k, page);
+        if (!folders.has(k)) folders.set(k, page);
+      }
+      items.push({ path: note.path, outcome: match.page ? "unchanged" : match.copy ? "copy" : "create" });
     }
     return items.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  }
+
+  // Where an imported note goes, as the server's import decides: the note of
+  // that title when it has the same text, else the first free or identical
+  // "Title (imported)", "Title (imported 2)"... An existing note is never
+  // changed. `page`: the note it matches; null when one titled `title` is made.
+  private async importMatch(existing: Map<string, Page>, key: (parent: string | null, title: string) => string, parent: string | null, title: string, body: string) {
+    let name = title;
+    let base: string | null = null;
+    for (let n = 1; ; n++) {
+      const page = existing.get(key(parent, name));
+      if (!page) return { page: null, title: name, copy: base !== null };
+      // A body the bulk load did not bring is read.
+      const text = page.body ?? (await this.loadPage(page.id).catch(() => undefined))?.body;
+      if (text === body) return { page, title: name, copy: base !== null };
+      base ??= page.title;
+      name = copyTitle(base, n);
+    }
   }
 
   private async readImport(files: File[], encrypted: boolean) {

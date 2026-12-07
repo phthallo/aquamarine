@@ -171,22 +171,23 @@ describe("settings sections", () => {
     const file = (part: string | Uint8Array<ArrayBuffer>, name: string) => Object.assign(new File([part], name), {
       arrayBuffer: () => Promise.resolve(typeof part === "string" ? new TextEncoder().encode(part).buffer : part.buffer)
     });
-    const files = [file("# Hello\n\nSee [[Other]]", "Home.md"), file("new", "Ideas.md"), file(new Uint8Array([0xff]), "Bad.md")];
+    // ideas.md has the name of the note Ideas.md makes, with other text.
+    const files = [file("# Hello\n\nSee [[Other]]", "Home.md"), file("new", "Ideas.md"), file("other", "ideas.md"), file(new Uint8Array([0xff]), "Bad.md")];
     Object.defineProperty(input, "files", { value: files, configurable: true });
     input.dispatchEvent(new Event("change", { bubbles: true }));
     await vi.waitFor(() => expect(document.querySelector(".import-plan")).not.toBeNull());
     const dialog = document.querySelector<HTMLElement>(".import-plan")!;
     expect([...dialog.querySelectorAll("tbody tr")].map((r) => [...r.querySelectorAll("td")].map((c) => c.textContent))).toEqual([
-      ["Bad.md", "Skipped: not UTF-8 text"], ["Home.md", "Unchanged"], ["Ideas.md", "New note"]
+      ["Bad.md", "Skipped: not UTF-8 text"], ["Home.md", "Unchanged"], ["Ideas.md", "New note"], ["ideas.md", "Imported as a copy beside the existing note"]
     ]);
-    expect(dialog.textContent).toContain("1 new note, 1 unchanged, 1 skipped.");
+    expect(dialog.textContent).toContain("1 new note, 1 as a copy, 1 unchanged, 1 skipped.");
     expect(server.state.requests.some((r) => r.path === "/settings/import")).toBe(false);
     expect(server.state.pages.map((p: { title: string }) => p.title)).toEqual(["Home"]);
 
     [...dialog.querySelectorAll("button")].find((b) => b.textContent === "Import")!.click();
     await vi.waitFor(() => expect(server.state.requests.some((r) => r.path === "/settings/import")).toBe(true));
     const sent = server.state.requests.find((r) => r.path === "/settings/import")!.body as FormData;
-    expect(sent.getAll("notes[]").map((f) => (f as File).name)).toEqual(["Home.md", "Ideas.md", "Bad.md"]);
+    expect(sent.getAll("notes[]").map((f) => (f as File).name)).toEqual(["Home.md", "Ideas.md", "ideas.md", "Bad.md"]);
     // The server passes over Bad.md without counting it; the result still does.
     await vi.waitFor(() => expect(document.getElementById("note")?.textContent).toContain("1 skipped."));
   });
