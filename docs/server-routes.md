@@ -1339,6 +1339,40 @@ cap; `routes/attachments.rs` tests cover names, types and headers.
 - [x] GET /api/v1/attachments/:id
 - [x] DELETE /api/v1/attachments/:id
 
+### Unit 27: Workflows (new in Rust)
+
+Cases: `ai/workflows`, `ai/workflows-refusals`, `ai/workflows-run-now`,
+`ai/workflows-pause-after-failures`. Rails had no workflows. A workflow
+belongs to the member who made it, in the workspace they made it in: other
+members get 404, and every scoped token is refused. A member has at most 20
+in a workspace. Only `trigger: "manual"` is accepted so far, so a workflow
+runs when its owner presses "Run now".
+
+A run is an `ai_runs` row with `workflow_id`, made by `start` in
+`routes/workflows.rs` and driven by the agent's unattended mode
+(`routes/ai/agent.rs`) as the owner, on their AI model, with only the MCP
+servers the workflow names. `start` refuses a second run while one is
+running. When the owner has left the workspace, has AI turned off or has no
+model, it saves the run as failed instead. `GET /ai/runs` and the
+conversation routes leave workflow runs out; `GET /ai/runs/:id`, its cancel
+and its delete still reach them.
+
+`ended` in `routes/workflows.rs` runs once when a workflow run becomes `done`
+or `failed`. A finished run sets `failures` to 0 and, if it left proposed
+changes, saves a `workflow_review` notification. A failed run adds 1 to
+`failures`, pauses the workflow at 3 and saves a `workflow_failed`
+notification. Both are for the owner only. Resuming a workflow sets
+`failures` to 0. Creating, resuming and running need AI turned on; listing,
+changing, pausing and deleting do not. Deleting a workflow deletes its runs
+and their actions; what those runs saved stays.
+
+- [x] GET /api/v1/workflows
+- [x] POST /api/v1/workflows
+- [x] PATCH /api/v1/workflows/:id
+- [x] DELETE /api/v1/workflows/:id
+- [x] POST /api/v1/workflows/:id/run
+- [x] GET /api/v1/workflows/:id/runs
+
 ## Not yet covered by contract cases
 
 ### Crypto

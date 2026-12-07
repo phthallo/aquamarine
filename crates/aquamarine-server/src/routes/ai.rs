@@ -53,7 +53,7 @@ pub fn router() -> Router<AppState> {
 }
 
 /// `Api::V1::Ai::BaseController#require_ai_enabled`.
-fn require_ai_enabled(user: &crate::auth::User) -> Result<(), ApiError> {
+pub(crate) fn require_ai_enabled(user: &crate::auth::User) -> Result<(), ApiError> {
     if user.ai_enabled {
         Ok(())
     } else {

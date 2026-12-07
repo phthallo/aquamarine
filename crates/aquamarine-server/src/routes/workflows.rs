@@ -1,0 +1,579 @@
+//! `/workflows`: automated jobs a member sets up for themselves. A workflow
+//! belongs to the member who made it, in the workspace they made it in;
+//! nobody else sees, edits or runs it, and a scoped token is refused. A run
+//! is an `ai_runs` row with `workflow_id`, driven by the agent's unattended
+//! mode as the workflow's owner.
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, patch, post};
+use axum::{Json, Router};
+use chrono::NaiveDateTime;
+use chrono_tz::Tz;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use super::ai::{agent, providers, require_ai_enabled, runs};
+use super::notifications::{self, ForMember};
+use crate::auth::{Controller, Ctx, Rule};
+use crate::params::{self, Params, Patch};
+use crate::{ApiError, AppState, time};
+
+pub struct WorkflowsController;
+
+impl Controller for WorkflowsController {
+    const PATH: &'static str = "workflows";
+    const READ: Rule = Rule::Refused;
+    const WRITE: Rule = Rule::Refused;
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/workflows", get(index).post(create))
+        .route("/workflows/{id}", patch(update).delete(destroy))
+        .route("/workflows/{id}/run", post(run_now))
+        .route("/workflows/{id}/runs", get(runs_index))
+}
+
+const NAME_LIMIT: usize = 80;
+const INSTRUCTIONS_LIMIT: usize = 4_000;
+/// Per member, per workspace.
+const MAX_WORKFLOWS: i64 = 20;
+/// Consecutive failed runs after which a workflow is paused.
+const MAX_FAILURES: i32 = 3;
+const TRIGGERS: &[&str] = &["manual"];
+
+/// A workflow with its latest run.
+const SELECT: &str = "SELECT w.id, w.name, w.instructions, w.saves, w.enabled, \
+     w.remote_server_ids, w.fetches, w.failures, w.trigger, r.id AS run_id, \
+     r.status AS run_status, r.created_at AS run_at, r.error AS run_error, \
+     (SELECT COUNT(*) FROM ai_actions a WHERE a.ai_run_id = r.id AND a.status = 'proposed') \
+     AS run_waiting \
+     FROM workflows w LEFT JOIN LATERAL (SELECT id, status, created_at, error FROM ai_runs \
+     WHERE workflow_id = w.id ORDER BY created_at DESC, id DESC LIMIT 1) r ON true \
+     WHERE w.account_id = $1 AND w.user_id = $2";
+
+#[derive(Clone)]
+struct Workflow {
+    id: Uuid,
+    name: String,
+    instructions: String,
+    saves: bool,
+    enabled: bool,
+    remote_server_ids: Vec<Uuid>,
+    fetches: bool,
+    failures: i32,
+    trigger: String,
+}
+
+impl Workflow {
+    fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            name: row.try_get("name")?,
+            instructions: row.try_get("instructions")?,
+            saves: row.try_get("saves")?,
+            enabled: row.try_get("enabled")?,
+            remote_server_ids: row.try_get("remote_server_ids")?,
+            fetches: row.try_get("fetches")?,
+            failures: row.try_get("failures")?,
+            trigger: row.try_get("trigger")?,
+        })
+    }
+}
+
+/// A workflow as the API answers it. The schedule, change and fixed-step
+/// fields have no columns yet and are answered null.
+fn json(row: &PgRow, zone: Tz) -> Result<Value, sqlx::Error> {
+    let workflow = Workflow::from(row)?;
+    let last_run = match row.try_get::<Option<Uuid>, _>("run_id")? {
+        Some(id) => json!({
+            "id": id.to_string(),
+            "status": row.try_get::<String, _>("run_status")?,
+            "at": time::json(row.try_get::<NaiveDateTime, _>("run_at")?, zone),
+            "error": row.try_get::<Option<String>, _>("run_error")?,
+            "waiting": row.try_get::<i64, _>("run_waiting")?,
+        }),
+        None => Value::Null,
+    };
+    let servers: Vec<String> = workflow
+        .remote_server_ids
+        .iter()
+        .map(Uuid::to_string)
+        .collect();
+    Ok(json!({
+        "id": workflow.id.to_string(),
+        "name": workflow.name,
+        "instructions": workflow.instructions,
+        "saves": workflow.saves,
+        "enabled": workflow.enabled,
+        "remote_server_ids": servers,
+        "fetches": workflow.fetches,
+        "trigger": workflow.trigger,
+        "days": null,
+        "run_at": null,
+        "every_hours": null,
+        "on_record": null,
+        "on_action": null,
+        "tool": null,
+        "tool_arguments": null,
+        "next_run_at": null,
+        "failures": workflow.failures,
+        "last_run": last_run,
+    }))
+}
+
+/// The member's own workflow in this workspace, as stored and as answered.
+async fn find(
+    conn: &mut PgConnection,
+    ctx: &Ctx<WorkflowsController>,
+    id: &str,
+) -> Result<(Workflow, Value), ApiError> {
+    let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
+    let row = sqlx::query(&format!("{SELECT} AND w.id = $3"))
+        .bind(ctx.account.id)
+        .bind(ctx.user.id)
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    Ok((Workflow::from(&row)?, json(&row, ctx.zone)?))
+}
+
+/// What a write may set.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct WorkflowPatch {
+    name: Patch<String>,
+    instructions: Patch<String>,
+    saves: Patch<bool>,
+    enabled: Patch<bool>,
+    fetches: Patch<bool>,
+    trigger: Patch<String>,
+    remote_server_ids: Option<Vec<Value>>,
+}
+
+impl Workflow {
+    /// The sent fields assigned. A null changes nothing for a column that
+    /// cannot hold one, except the two texts, which it blanks.
+    fn assign(&mut self, params: &Params) -> Result<(), ApiError> {
+        let p: WorkflowPatch = params.parse()?;
+        if let Some(name) = p.name.sent() {
+            self.name = params::strip(&name.unwrap_or_default()).to_string();
+        }
+        if let Some(instructions) = p.instructions.sent() {
+            self.instructions = params::strip(&instructions.unwrap_or_default()).to_string();
+        }
+        if let Some(Some(saves)) = p.saves.sent() {
+            self.saves = saves;
+        }
+        if let Some(Some(enabled)) = p.enabled.sent() {
+            self.enabled = enabled;
+        }
+        if let Some(Some(fetches)) = p.fetches.sent() {
+            self.fetches = fetches;
+        }
+        if let Some(Some(trigger)) = p.trigger.sent() {
+            self.trigger = trigger;
+        }
+        if let Some(ids) = p.remote_server_ids {
+            let mut servers = Vec::new();
+            for id in &ids {
+                let id = id
+                    .as_str()
+                    .and_then(|id| Uuid::parse_str(id).ok())
+                    .ok_or_else(|| params::invalid(&[NOT_OWN_SERVER.to_string()]))?;
+                if !servers.contains(&id) {
+                    servers.push(id);
+                }
+            }
+            self.remote_server_ids = servers;
+        }
+        Ok(())
+    }
+
+    async fn validate(&self, conn: &mut PgConnection, user: Uuid) -> Result<(), ApiError> {
+        let mut errors = Vec::new();
+        if self.name.is_empty() {
+            errors.push("Name can't be blank".to_string());
+        }
+        if self.name.chars().count() > NAME_LIMIT {
+            errors.push(format!(
+                "Name is too long (maximum is {NAME_LIMIT} characters)"
+            ));
+        }
+        if self.instructions.is_empty() {
+            errors.push("Instructions can't be blank".to_string());
+        }
+        if self.instructions.chars().count() > INSTRUCTIONS_LIMIT {
+            errors.push(format!(
+                "Instructions is too long (maximum is {INSTRUCTIONS_LIMIT} characters)"
+            ));
+        }
+        if !TRIGGERS.contains(&self.trigger.as_str()) {
+            errors.push("Trigger is not included in the list".to_string());
+        }
+        let own: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM remote_mcp_servers WHERE user_id = $1 AND id = ANY($2)",
+        )
+        .bind(user)
+        .bind(&self.remote_server_ids)
+        .fetch_one(&mut *conn)
+        .await?;
+        if usize::try_from(own).ok() != Some(self.remote_server_ids.len()) {
+            errors.push(NOT_OWN_SERVER.to_string());
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(params::invalid(&errors))
+        }
+    }
+}
+
+const NOT_OWN_SERVER: &str = "Remote servers can only name your own MCP servers";
+
+async fn index(
+    ctx: Ctx<WorkflowsController>,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<Value>>, ApiError> {
+    let rows = sqlx::query(&format!("{SELECT} ORDER BY w.created_at, w.id"))
+        .bind(ctx.account.id)
+        .bind(ctx.user.id)
+        .fetch_all(&state.pool)
+        .await?;
+    Ok(Json(
+        rows.iter()
+            .map(|row| json(row, ctx.zone))
+            .collect::<Result<Vec<_>, _>>()?,
+    ))
+}
+
+/// `POST /workflows`.
+async fn create(
+    ctx: Ctx<WorkflowsController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    require_ai_enabled(&ctx.user)?;
+    let mut workflow = Workflow {
+        id: Uuid::new_v4(),
+        name: String::new(),
+        instructions: String::new(),
+        saves: false,
+        enabled: true,
+        remote_server_ids: Vec::new(),
+        fetches: false,
+        failures: 0,
+        trigger: "manual".into(),
+    };
+    workflow.assign(&params)?;
+    let mut tx = state.pool.begin().await?;
+    workflow.validate(&mut tx, ctx.user.id).await?;
+    let count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM workflows WHERE account_id = $1 AND user_id = $2")
+            .bind(ctx.account.id)
+            .bind(ctx.user.id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if count >= MAX_WORKFLOWS {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("You can have at most {MAX_WORKFLOWS} workflows. Delete one first."),
+        ));
+    }
+    sqlx::query(
+        "INSERT INTO workflows (id, account_id, user_id, name, instructions, saves, enabled, \
+         remote_server_ids, fetches, trigger, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)",
+    )
+    .bind(workflow.id)
+    .bind(ctx.account.id)
+    .bind(ctx.user.id)
+    .bind(&workflow.name)
+    .bind(&workflow.instructions)
+    .bind(workflow.saves)
+    .bind(workflow.enabled)
+    .bind(&workflow.remote_server_ids)
+    .bind(workflow.fetches)
+    .bind(&workflow.trigger)
+    .bind(time::now())
+    .execute(&mut *tx)
+    .await?;
+    let (_, out) = find(&mut tx, &ctx, &workflow.id.to_string()).await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(out)))
+}
+
+/// `PATCH /workflows/:id`. Pausing and resuming are `enabled`; resuming
+/// starts the count of failed runs again.
+async fn update(
+    ctx: Ctx<WorkflowsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let (before, _) = find(&mut tx, &ctx, &id).await?;
+    let mut workflow = before.clone();
+    workflow.assign(&params)?;
+    let resumed = workflow.enabled && !before.enabled;
+    if resumed {
+        require_ai_enabled(&ctx.user)?;
+        workflow.failures = 0;
+    }
+    workflow.validate(&mut tx, ctx.user.id).await?;
+    sqlx::query(
+        "UPDATE workflows SET name = $2, instructions = $3, saves = $4, enabled = $5, \
+         remote_server_ids = $6, fetches = $7, trigger = $8, \
+         failures = CASE WHEN $9 THEN 0 ELSE failures END, updated_at = $10 WHERE id = $1",
+    )
+    .bind(workflow.id)
+    .bind(&workflow.name)
+    .bind(&workflow.instructions)
+    .bind(workflow.saves)
+    .bind(workflow.enabled)
+    .bind(&workflow.remote_server_ids)
+    .bind(workflow.fetches)
+    .bind(&workflow.trigger)
+    .bind(resumed)
+    .bind(time::now())
+    .execute(&mut *tx)
+    .await?;
+    let (_, out) = find(&mut tx, &ctx, &id).await?;
+    tx.commit().await?;
+    Ok(Json(out))
+}
+
+/// `DELETE /workflows/:id`. The foreign keys delete its runs and their
+/// actions; what those runs saved stays.
+async fn destroy(
+    ctx: Ctx<WorkflowsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let (workflow, _) = find(&mut conn, &ctx, &id).await?;
+    sqlx::query("DELETE FROM workflows WHERE id = $1")
+        .bind(workflow.id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /workflows/:id/run`: starts a run now, whether or not the workflow
+/// is paused. A run that could not start is saved as failed and answered
+/// 422 with its id.
+async fn run_now(
+    ctx: Ctx<WorkflowsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    require_ai_enabled(&ctx.user)?;
+    runs::rate_limited(&state, ctx.user.id)?;
+    let mut tx = state.pool.begin().await?;
+    let (workflow, _) = find(&mut tx, &ctx, &id).await?;
+    let started = start(&mut tx, workflow.id, time::now(), None).await?;
+    tx.commit().await?;
+    let unprocessable = |body: Value| (StatusCode::UNPROCESSABLE_ENTITY, Json(body));
+    Ok(match started {
+        Started::Run(run) => (
+            StatusCode::CREATED,
+            Json(json!({ "run_id": run.to_string() })),
+        )
+            .into_response(),
+        Started::AlreadyRunning => {
+            unprocessable(json!({ "error": "This workflow is already running." })).into_response()
+        }
+        Started::Failed { run, error } => {
+            unprocessable(json!({ "error": error, "run_id": run.to_string() })).into_response()
+        }
+    })
+}
+
+/// `GET /workflows/:id/runs`: the last ten runs, newest first, with their
+/// actions.
+async fn runs_index(
+    ctx: Ctx<WorkflowsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<Value>>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let (workflow, _) = find(&mut conn, &ctx, &id).await?;
+    Ok(Json(
+        runs::of_workflow(&mut conn, workflow.id, ctx.zone).await?,
+    ))
+}
+
+pub(crate) enum Started {
+    Run(Uuid),
+    /// A run of this workflow has not finished, so none was started.
+    AlreadyRunning,
+    /// The run was saved as failed because the owner cannot run it now.
+    Failed {
+        run: Uuid,
+        error: String,
+    },
+}
+
+/// Starts a run of a workflow. Every trigger calls this, inside its own
+/// transaction, which the caller commits whatever the answer. `extra_prompt`
+/// follows the instructions in the run's prompt.
+pub(crate) async fn start(
+    conn: &mut PgConnection,
+    workflow_id: Uuid,
+    now: NaiveDateTime,
+    extra_prompt: Option<String>,
+) -> Result<Started, ApiError> {
+    let row = sqlx::query(
+        "SELECT account_id, user_id, instructions, saves, remote_server_ids FROM workflows \
+         WHERE id = $1 FOR UPDATE",
+    )
+    .bind(workflow_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    let running: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM ai_runs WHERE workflow_id = $1 AND status = 'running')",
+    )
+    .bind(workflow_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    if running {
+        return Ok(Started::AlreadyRunning);
+    }
+    let account: Uuid = row.try_get("account_id")?;
+    let user: Uuid = row.try_get("user_id")?;
+    let servers: Vec<String> = row
+        .try_get::<Vec<Uuid>, _>("remote_server_ids")?
+        .iter()
+        .map(Uuid::to_string)
+        .collect();
+    let mut prompt: String = row.try_get("instructions")?;
+    if let Some(extra) = extra_prompt {
+        prompt.push_str("\n\n");
+        prompt.push_str(&extra);
+    }
+    let context = json!({
+        "unattended": true,
+        "saves": row.try_get::<bool, _>("saves")?,
+        "remote_servers": servers,
+    });
+    // `ai_enabled` is null when the owner is no longer a member.
+    let ai_enabled: Option<bool> = sqlx::query_scalar(
+        "SELECT u.ai_enabled FROM memberships m JOIN users u ON u.id = m.user_id \
+         WHERE m.account_id = $1 AND m.user_id = $2",
+    )
+    .bind(account)
+    .bind(user)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let provider = providers::chosen(conn, user).await?;
+    let provider = match (ai_enabled, provider) {
+        (None, _) => Err("The workflow's owner is no longer a member of this workspace."),
+        (Some(false), _) => {
+            Err("The workflow's owner has AI turned off. Turn it on in Settings > Assistant.")
+        }
+        (Some(true), None) => {
+            Err("The workflow's owner has no AI model. Add one in Settings > AI.")
+        }
+        (Some(true), Some(provider)) => Ok(provider),
+    };
+    let run = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO ai_runs (id, user_id, account_id, ai_provider_id, prompt, context, \
+         conversation_id, workflow_id, status, error, transcript, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $1, $7, $8, $9, '[]'::jsonb, $10, $10)",
+    )
+    .bind(run)
+    .bind(user)
+    .bind(account)
+    .bind(provider.ok())
+    .bind(&prompt)
+    .bind(context)
+    .bind(workflow_id)
+    .bind(if provider.is_ok() {
+        "running"
+    } else {
+        "failed"
+    })
+    .bind(provider.err())
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    match provider {
+        Ok(_) => {
+            agent::enqueue(conn, run).await?;
+            Ok(Started::Run(run))
+        }
+        Err(error) => {
+            ended(conn, run).await?;
+            Ok(Started::Failed {
+                run,
+                error: error.into(),
+            })
+        }
+    }
+}
+
+/// What follows a workflow run reaching `done` or `failed`; nothing for a
+/// run that is not a workflow's. Called once per run, in the transaction
+/// that gave the run its final state.
+pub(crate) async fn ended(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
+    let row = sqlx::query(
+        "SELECT r.status, r.error, w.id, w.account_id, w.user_id, w.name, \
+         (SELECT COUNT(*) FROM ai_actions a WHERE a.ai_run_id = r.id AND a.status = 'proposed') \
+         AS waiting FROM ai_runs r JOIN workflows w ON w.id = r.workflow_id WHERE r.id = $1",
+    )
+    .bind(run)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(row) = row else { return Ok(()) };
+    let workflow: Uuid = row.try_get("id")?;
+    let account: Uuid = row.try_get("account_id")?;
+    let name: String = row.try_get("name")?;
+    let path = format!("/{account}/settings/ai?workflow={workflow}");
+    let status: String = row.try_get("status")?;
+    let (kind, title, body) = match status.as_str() {
+        "done" => {
+            sqlx::query("UPDATE workflows SET failures = 0 WHERE id = $1")
+                .bind(workflow)
+                .execute(&mut *conn)
+                .await?;
+            let title = match row.try_get::<i64, _>("waiting")? {
+                0 => return Ok(()),
+                1 => format!("{name} has 1 change to review"),
+                waiting => format!("{name} has {waiting} changes to review"),
+            };
+            ("workflow_review", title, None)
+        }
+        "failed" => {
+            sqlx::query(
+                "UPDATE workflows SET failures = failures + 1, \
+                 enabled = enabled AND failures + 1 < $2 WHERE id = $1",
+            )
+            .bind(workflow)
+            .bind(MAX_FAILURES)
+            .execute(&mut *conn)
+            .await?;
+            let error: Option<String> = row.try_get("error")?;
+            ("workflow_failed", format!("{name} failed"), error)
+        }
+        _ => return Ok(()),
+    };
+    notifications::notify_member(
+        conn,
+        ForMember {
+            account,
+            user: row.try_get("user_id")?,
+            kind,
+            title: &title,
+            body: body.as_deref(),
+            path: &path,
+        },
+    )
+    .await
+}

@@ -1617,6 +1617,59 @@
       ]
     },
     {
+      "title": "Workflows",
+      "endpoints": [
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/workflows",
+          "scope": "full",
+          "description": "The signed-in member's own workflows in this workspace, each with its `last_run` (`id`, `status`, `at`, `error` and `waiting`, the number of changes that run left to review), or null before the first run."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/workflows",
+          "scope": "full",
+          "description": "Adds a workflow from `name` (at most 80 characters), `instructions` (at most 4,000), `saves`, `enabled`, `remote_server_ids` (the member's own MCP servers) and `trigger`, which must be \"manual\". A member has at most 20 in a workspace. Answers 201, 403 with AI off and 422 for an invalid workflow."
+        },
+        {
+          "verbs": [
+            "PATCH"
+          ],
+          "path": "/workflows/:id",
+          "scope": "full",
+          "description": "Changes a workflow. `enabled: false` pauses it; `enabled: true` resumes it and sets `failures` to 0, and answers 403 with AI off."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/workflows/:id",
+          "scope": "full",
+          "description": "Removes a workflow with its runs and their proposed changes. What its runs saved stays. Answers 204."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/workflows/:id/run",
+          "scope": "full",
+          "description": "Starts a run now and answers 201 with its `run_id`, which `GET /ai/runs/:id` reads. Answers 403 with AI off, 429 past 30 runs a minute, and 422 when a run of the workflow is still running. Without an AI model it answers 422 with the `run_id` of a run saved as failed."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/workflows/:id/runs",
+          "scope": "full",
+          "description": "The workflow's last 10 runs, newest first, each as `GET /ai/runs/:id` answers a run, with its actions."
+        }
+      ]
+    },
+    {
       "title": "Settings: Passkeys",
       "endpoints": [
         {

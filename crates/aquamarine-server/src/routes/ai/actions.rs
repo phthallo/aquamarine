@@ -44,7 +44,8 @@ pub fn router() -> Router<AppState> {
 
 const COLUMNS: &str = "a.id, a.ai_run_id, a.user_id, a.remote_mcp_server_id, a.tool, a.arguments, \
     a.summary, a.status, a.result, a.undo, a.error, a.applied_at, a.client, a.created_at, \
-    a.page_updated_at, s.name AS server_name";
+    a.page_updated_at, s.name AS server_name, (SELECT w.name FROM ai_runs r \
+    JOIN workflows w ON w.id = r.workflow_id WHERE r.id = a.ai_run_id) AS workflow_name";
 const FROM: &str = "ai_actions a LEFT JOIN remote_mcp_servers s ON s.id = a.remote_mcp_server_id";
 
 pub(super) struct Action {
@@ -63,6 +64,8 @@ pub(super) struct Action {
     created_at: NaiveDateTime,
     page_updated_at: Option<NaiveDateTime>,
     server_name: Option<String>,
+    /// The workflow whose run made the change.
+    workflow_name: Option<String>,
 }
 
 impl Action {
@@ -83,6 +86,7 @@ impl Action {
             created_at: row.try_get("created_at")?,
             page_updated_at: row.try_get("page_updated_at")?,
             server_name: row.try_get("server_name")?,
+            workflow_name: row.try_get("workflow_name")?,
         })
     }
 
@@ -95,8 +99,9 @@ impl Action {
         self.status == "applied" && self.undo.as_ref().is_some_and(params::present)
     }
 
+    /// `workflow_name` is answered only for a workflow's change.
     pub(super) fn json(&self, zone: Tz) -> Value {
-        json!({
+        let mut out = json!({
             "id": self.id.to_string(),
             "tool": self.tool,
             "summary": self.summary,
@@ -110,7 +115,11 @@ impl Action {
             "applied_at": self.applied_at.map(|at| time::json(at, zone)),
             "client": self.client,
             "created_at": time::json(self.created_at, zone),
-        })
+        });
+        if let Some(name) = &self.workflow_name {
+            out["workflow_name"] = json!(name);
+        }
+        out
     }
 }
 

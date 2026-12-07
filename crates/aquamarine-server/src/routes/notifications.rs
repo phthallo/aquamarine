@@ -32,7 +32,45 @@ pub fn router() -> Router<AppState> {
         .route("/notifications/{id}", patch(update).put(update))
 }
 
-const KINDS: &[&str] = &["routine_due", "sync_error"];
+const KINDS: &[&str] = &[
+    "routine_due",
+    "sync_error",
+    "workflow_failed",
+    "workflow_review",
+];
+
+/// What a notification for one member says.
+pub(crate) struct ForMember<'a> {
+    pub(crate) account: Uuid,
+    pub(crate) user: Uuid,
+    pub(crate) kind: &'a str,
+    pub(crate) title: &'a str,
+    pub(crate) body: Option<&'a str>,
+    pub(crate) path: &'a str,
+}
+
+/// Saves a notification only `user` sees. A row without `user_id` is shown
+/// to every member ([`VISIBLE`]).
+pub(crate) async fn notify_member(
+    conn: &mut PgConnection,
+    notification: ForMember<'_>,
+) -> Result<(), sqlx::Error> {
+    let cut = |text: &str| text.chars().take(200).collect::<String>();
+    sqlx::query(
+        "INSERT INTO notifications (account_id, user_id, kind, title, body, path, created_at, \
+         updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7)",
+    )
+    .bind(notification.account)
+    .bind(notification.user)
+    .bind(notification.kind)
+    .bind(cut(notification.title))
+    .bind(notification.body.map(cut))
+    .bind(notification.path)
+    .bind(time::now())
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
 
 /// The notifications member `$2` of workspace `$1` sees, with their own
 /// `read_at`.

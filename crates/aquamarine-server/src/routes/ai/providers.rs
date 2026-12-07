@@ -220,7 +220,7 @@ pub(super) async fn all(
 }
 
 /// `User#ai_provider`: the selected provider, or else the oldest.
-pub(super) async fn chosen(conn: &mut PgConnection, user: Uuid) -> Result<Option<Uuid>, ApiError> {
+pub(crate) async fn chosen(conn: &mut PgConnection, user: Uuid) -> Result<Option<Uuid>, ApiError> {
     Ok(sqlx::query_scalar(
         "SELECT id FROM ai_providers WHERE user_id = $1 ORDER BY selected DESC, created_at, id LIMIT 1",
     )

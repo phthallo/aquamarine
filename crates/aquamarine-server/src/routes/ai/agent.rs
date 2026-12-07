@@ -27,6 +27,7 @@ use crate::params;
 use crate::preferences;
 use crate::queue::{self, Failure, Job};
 use crate::routes::tasks::Ws;
+use crate::routes::workflows;
 use crate::{ApiError, jobs, time};
 
 pub(super) const MAX_TURNS: usize = 10;
@@ -229,7 +230,7 @@ fn result(id: &Value, content: impl Into<String>, error: bool) -> Value {
 }
 
 /// `Ai::RunJob.perform_later`, in the transaction that made the run.
-pub(super) async fn enqueue(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
+pub(crate) async fn enqueue(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
     let job = Job::new(jobs::AI_RUN, json!({ "run_id": run }));
     queue::enqueue(conn, job).await
 }
@@ -260,7 +261,7 @@ pub(crate) async fn discarded(pool: &PgPool, args: &Value) {
     };
     let failed = async {
         let mut tx = pool.begin().await?;
-        sqlx::query(
+        let stopped = sqlx::query(
             "UPDATE ai_runs SET status = 'failed', error = $2, updated_at = $3 \
              WHERE id = $1 AND status = 'running'",
         )
@@ -270,6 +271,9 @@ pub(crate) async fn discarded(pool: &PgPool, args: &Value) {
         .execute(&mut *tx)
         .await?;
         forget_sealed_text(&mut tx, run).await?;
+        if stopped.rows_affected() > 0 {
+            workflows::ended(&mut tx, run).await?;
+        }
         tx.commit().await
     }
     .await;
@@ -327,7 +331,7 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
         }
         Err(Stop::Cancelled) => return Ok(()),
     };
-    sqlx::query(
+    let finished = sqlx::query(
         "UPDATE ai_runs SET transcript = $2, status = $3, reply = COALESCE($4, reply), \
          question = COALESCE($5, question), error = $6, updated_at = $7, loaded_tools = $8, \
          blocks = $9 WHERE id = $1 AND status = 'running'",
@@ -344,6 +348,9 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     .execute(&mut *tx)
     .await?;
     forget_sealed_text(&mut tx, id).await?;
+    if finished.rows_affected() > 0 {
+        workflows::ended(&mut tx, id).await?;
+    }
     tx.commit().await
 }
 

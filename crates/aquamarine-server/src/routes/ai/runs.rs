@@ -20,7 +20,7 @@ use super::agent::{self, SELECTION_LIMIT};
 use super::{actions, blocks, providers, require_ai_enabled};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
-use crate::routes::tasks;
+use crate::routes::{tasks, workflows};
 use crate::{ApiError, AppState, time};
 
 pub struct RunsController;
@@ -165,6 +165,41 @@ async fn with_actions(
         .collect())
 }
 
+/// The last ten runs of a workflow, newest first, each as a run of a
+/// conversation is answered.
+pub(crate) async fn of_workflow(
+    conn: &mut PgConnection,
+    workflow: Uuid,
+    zone: Tz,
+) -> Result<Vec<Value>, ApiError> {
+    let rows = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM ai_runs WHERE workflow_id = $1 \
+         ORDER BY created_at DESC, id DESC LIMIT 10"
+    ))
+    .bind(workflow)
+    .fetch_all(&mut *conn)
+    .await?;
+    let runs = rows
+        .iter()
+        .map(AiRun::from)
+        .collect::<Result<Vec<_>, _>>()?;
+    with_actions(conn, &runs, zone).await
+}
+
+/// Each run spends the user's model key.
+pub(crate) fn rate_limited(state: &AppState, user: Uuid) -> Result<(), ApiError> {
+    if state
+        .rate_limits
+        .exceeded_for("ai/runs", None, Some(user), RATE, RATE_WINDOW)
+    {
+        return Err(ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many requests. Try again in a minute.",
+        ));
+    }
+    Ok(())
+}
+
 /// `runs.find(id)`: the user's runs in this workspace.
 async fn find(
     conn: &mut PgConnection,
@@ -172,9 +207,30 @@ async fn find(
     account: Uuid,
     id: &str,
 ) -> Result<AiRun, ApiError> {
+    found(conn, user, account, id, "").await
+}
+
+/// [`find`] for a conversation the user can read and reply to. A workflow's
+/// run is not one: a reply would start an attended run in it.
+async fn find_conversation(
+    conn: &mut PgConnection,
+    user: Uuid,
+    account: Uuid,
+    id: &str,
+) -> Result<AiRun, ApiError> {
+    found(conn, user, account, id, "AND workflow_id IS NULL").await
+}
+
+async fn found(
+    conn: &mut PgConnection,
+    user: Uuid,
+    account: Uuid,
+    id: &str,
+    filter: &str,
+) -> Result<AiRun, ApiError> {
     let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
     let row = sqlx::query(&format!(
-        "SELECT {COLUMNS} FROM ai_runs WHERE user_id = $1 AND account_id = $2 AND id = $3"
+        "SELECT {COLUMNS} FROM ai_runs WHERE user_id = $1 AND account_id = $2 AND id = $3 {filter}"
     ))
     .bind(user)
     .bind(account)
@@ -186,7 +242,7 @@ async fn find(
 }
 
 /// `GET /ai/runs`: the latest conversations, each by its first run, with how
-/// many runs it holds.
+/// many runs it holds. Workflow runs are listed with their workflow instead.
 async fn index(
     ctx: Ctx<RunsController>,
     State(state): State<AppState>,
@@ -194,7 +250,7 @@ async fn index(
     let mut conn = state.pool.acquire().await?;
     let rows = sqlx::query(&format!(
         "SELECT {COLUMNS} FROM ai_runs WHERE user_id = $1 AND account_id = $2 \
-         AND id = conversation_id ORDER BY created_at DESC LIMIT 50"
+         AND id = conversation_id AND workflow_id IS NULL ORDER BY created_at DESC LIMIT 50"
     ))
     .bind(ctx.user.id)
     .bind(ctx.account.id)
@@ -235,25 +291,29 @@ async fn show(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     require_ai_enabled(&ctx.user)?;
-    let mut conn = state.pool.acquire().await?;
-    let mut run = find(&mut conn, ctx.user.id, ctx.account.id, &id).await?;
+    let mut tx = state.pool.begin().await?;
+    let mut run = find(&mut tx, ctx.user.id, ctx.account.id, &id).await?;
     if run.status == "running"
         && run.created_at < time::now() - TimeDelta::minutes(STALE_AFTER_MINUTES)
     {
         let error = "The request took too long and was stopped.";
-        sqlx::query(
-            "UPDATE ai_runs SET status = 'failed', error = $2, updated_at = $3 WHERE id = $1",
+        let stopped = sqlx::query(
+            "UPDATE ai_runs SET status = 'failed', error = $2, updated_at = $3 \
+             WHERE id = $1 AND status = 'running'",
         )
         .bind(run.id)
         .bind(error)
         .bind(time::now())
-        .execute(&mut *conn)
+        .execute(&mut *tx)
         .await?;
-        agent::forget_sealed_text(&mut conn, run.id).await?;
-        run.status = "failed".into();
-        run.error = Some(error.into());
+        if stopped.rows_affected() > 0 {
+            agent::forget_sealed_text(&mut tx, run.id).await?;
+            workflows::ended(&mut tx, run.id).await?;
+        }
+        run = find(&mut tx, ctx.user.id, ctx.account.id, &id).await?;
     }
-    let mut out = with_actions(&mut conn, std::slice::from_ref(&run), ctx.zone).await?;
+    let mut out = with_actions(&mut tx, std::slice::from_ref(&run), ctx.zone).await?;
+    tx.commit().await?;
     Ok(Json(out.pop().unwrap_or_default()))
 }
 
@@ -293,7 +353,7 @@ async fn conversation(
     Path(id): Path<String>,
 ) -> Result<Json<Vec<Value>>, ApiError> {
     let mut conn = state.pool.acquire().await?;
-    let run = find(&mut conn, ctx.user.id, ctx.account.id, &id).await?;
+    let run = find_conversation(&mut conn, ctx.user.id, ctx.account.id, &id).await?;
     let rows = sqlx::query(&format!(
         "SELECT {COLUMNS} FROM ai_runs WHERE user_id = $1 AND account_id = $2 \
          AND conversation_id = $3 ORDER BY created_at, id"
@@ -433,16 +493,7 @@ async fn create(
     params: Params,
 ) -> Result<Response, ApiError> {
     require_ai_enabled(&ctx.user)?;
-    // Each run spends the user's model key.
-    if state
-        .rate_limits
-        .exceeded_for("ai/runs", None, Some(ctx.user.id), RATE, RATE_WINDOW)
-    {
-        return Err(ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "Too many requests. Try again in a minute.",
-        ));
-    }
+    rate_limited(&state, ctx.user.id)?;
     let mut tx = state.pool.begin().await?;
     let Some(provider) = providers::chosen(&mut tx, ctx.user.id).await? else {
         return Err(ApiError::new(
@@ -459,7 +510,9 @@ async fn create(
         ));
     }
     let conversation = match params.get("conversation_id").filter(|c| params::present(c)) {
-        Some(id) => Some(find(&mut tx, ctx.user.id, ctx.account.id, &params::to_s(id)).await?),
+        Some(id) => {
+            Some(find_conversation(&mut tx, ctx.user.id, ctx.account.id, &params::to_s(id)).await?)
+        }
         None => None,
     };
     let mut context = permitted(params.get("context"));
