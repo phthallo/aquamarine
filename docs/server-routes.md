@@ -1368,7 +1368,8 @@ Cases: `ai/workflows`, `ai/workflows-refusals`, `ai/workflows-run-now`,
 `ai/workflows-due`, `ai/workflows-on-change`, `ai/workflows-loop-flag`,
 `ai/workflows-fixed-step`, `ai/workflows-agent-origin`,
 `ai/workflows-sync-echo`, `ai/workflows-change-kinds`,
-`ai/workflows-start-failures`, `ai/workflows-daily-limit`. Rails
+`ai/workflows-start-failures`, `ai/workflows-daily-limit`,
+`ai/workflows-key`. Rails
 had no workflows. A
 workflow belongs to the member who made it, in the workspace they made it
 in: other members get 404, and every scoped token is refused. A member has
@@ -1655,6 +1656,23 @@ logged with origin `agent`, so it starts no workflow.
 - [x] DELETE /api/v1/workflows/:id
 - [x] POST /api/v1/workflows/:id/run
 - [x] GET /api/v1/workflows/:id/runs
+- [x] GET /api/v1/workflows/key_holder
+- [x] GET /api/v1/workflows/keys
+- [x] PUT /api/v1/workflows/:id/key
+- [x] DELETE /api/v1/workflows/:id/key
+
+Workflow key copies (case `ai/workflows-key`, `routes/workflow_keys.rs`). A
+member's desktop that holds the whole account key and a collection's current
+key may give the server a copy of that key for one of the member's own
+workflows, wrapped to the holder key `GET /workflows/key_holder` answers, with
+the AAD `workflow-key|<account>|<workflow>|<extension>|<collection>|<version>|<expires_at>`.
+The server checks only the shape of the wrapped key when it is given. A run
+of a workflow that holds a live copy is made with `context.keyed` (only
+`begin` sets it); its reads open the copy (`Keys::for_workflow`), its
+writes do not, it has no `web_fetch` or remote tools and `web_search` only
+when the grant allows it, and its transcript is written as `[]`. The
+one-minute job clears expired copies, tells each owner three days before a
+copy ends, and rejects a keyed run's changes that waited 30 days.
 
 ## Not yet covered by contract cases
 

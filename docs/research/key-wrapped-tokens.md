@@ -8,7 +8,7 @@ An extension collection (for example `recipes/recipes`) can be switched to end-t
 
 MCP clients and API scripts read and write encrypted collections with a key token, `aqm_<session uuid>.<secret>`, created in Settings > Devices > "New MCP token with keys". The token carries keys for the chosen collections only.
 
-Trust model: the server never stores a key it can use on its own, but it does see a key token's secret on every request.
+Trust model: the server never stores a key it can use on its own, except a workflow key copy (`workflow_keys`, see `docs/privacy-model.md` section 2), and it does see a key token's secret on every request. While a workflow key copy exists, the server can open that collection on its own.
 
 ## Key hierarchy
 
