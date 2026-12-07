@@ -566,6 +566,8 @@ export interface AiSettings {
   decision_base_url: string | null;
   decision_model: string | null;
   decision_key_set: boolean;
+  // The kinds of start a workflow may have. An older server leaves it out.
+  workflow_triggers?: WorkflowTrigger[];
 }
 
 export interface AiAction {
@@ -747,15 +749,15 @@ export interface WorkflowAttrs {
   on_action: string | null;
 }
 
-type WorkflowStart = "days" | "run_at" | "every_hours" | "on_record" | "on_action";
-
-// An automated job the member set up. A server that cannot start workflows
-// in some way may leave that way's fields out.
-export interface Workflow extends Omit<WorkflowAttrs, WorkflowStart>, Partial<Pick<WorkflowAttrs, WorkflowStart>> {
+// An automated job the member set up.
+export interface Workflow extends WorkflowAttrs {
   id: string;
   // False while paused; the server pauses a workflow after 3 failed runs in a row.
   enabled: boolean;
   failures: number;
+  // The next start by time, with its offset. Null for a paused workflow and
+  // for one no time starts.
+  next_run_at?: string | null;
   // `waiting`: the run's changes still to review.
   last_run: { id: string; status: AiRun["status"]; at: string; error: string | null; waiting: number } | null;
 }

@@ -4,20 +4,18 @@ import type { AiRun, AiServer, AiWebSearch, Workflow, WorkflowAttrs, WorkflowTri
 import { Button } from "~/ui/button";
 import { useStore } from "../../solid";
 import { attempt, deleteNote, note, undoWindow } from "../../notify";
-import { fmtDay, fmtTime, isoDate } from "../../format";
+import { fmtDay, fmtTime } from "../../format";
+import { dayOf } from "../../zone";
 import { notesSealed } from "../../suggest_setting";
 import { AiRunView } from "../ai_bar";
 import { AddForm, Field, FormActions, MoreMenu, NEEDS_AI, Row, SettingsList, useLoad } from "./row";
 
-const STARTS: { value: WorkflowTrigger; label: string; fields: (keyof Workflow)[] }[] = [
-  { value: "manual", label: "Only when I run it", fields: [] },
-  { value: "schedule", label: "On days at a time", fields: ["days", "run_at"] },
-  { value: "interval", label: "Every few hours", fields: ["every_hours"] },
-  { value: "change", label: "When something changes", fields: ["on_record", "on_action"] }
+const STARTS: { value: WorkflowTrigger; label: string }[] = [
+  { value: "manual", label: "Only when I run it" },
+  { value: "schedule", label: "On days at a time" },
+  { value: "interval", label: "Every few hours" },
+  { value: "change", label: "When something changes" }
 ];
-
-// A kind of start is left out when the server's workflows come without its fields.
-const startsOffered = (list: Workflow[]) => STARTS.filter((s) => s.fields.every((f) => list.every((w) => f in w)));
 
 const DAYS = [["MO", "Mon"], ["TU", "Tue"], ["WE", "Wed"], ["TH", "Thu"], ["FR", "Fri"], ["SA", "Sat"], ["SU", "Sun"]] as const;
 const RECORDS = [["Task", "Task", "a task"], ["CalendarEvent", "Calendar event", "a calendar event"], ["Page", "Note", "a note"]] as const;
@@ -46,13 +44,15 @@ function oneLine(error: string | null | undefined) {
   return line.length > ERROR_CHARS ? `${line.slice(0, ERROR_CHARS)}…` : line;
 }
 
-// When the workflow starts, then how its last run went.
-function workflowHint(w: Workflow, timeFormat?: string) {
+// When the workflow starts, how its last run went, then its next start. The
+// days and times are on the workspace's clock, as `run_at` is.
+function workflowHint(w: Workflow, timeFormat?: string, tz?: string) {
   const run = w.last_run;
   const error = oneLine(run?.error);
   const because = (text: string) => (error ? `${text}: ${error}` : text);
   if (!w.enabled && w.failures >= FAILURES_TO_PAUSE) return because(`Paused after ${w.failures} failures`);
-  const at = () => `${fmtDay(isoDate(new Date(run!.at)))} at ${fmtTime(run!.at, timeFormat)}`;
+  const when = (iso: string) => `${fmtDay(dayOf(new Date(iso), tz), dayOf(new Date(), tz))} at ${fmtTime(iso, timeFormat, tz)}`;
+  const at = () => when(run!.at);
   const status = !w.enabled ? "paused"
     : !run ? null
     : run.status === "running" ? "running"
@@ -60,13 +60,16 @@ function workflowHint(w: Workflow, timeFormat?: string) {
     : run.status === "cancelled" ? `stopped ${at()}`
     : run.waiting ? `${run.waiting} ${run.waiting === 1 ? "change" : "changes"} to review`
     : `ran ${at()}`;
-  return [startText(w, timeFormat), status].filter(Boolean).join(" · ");
+  // A start that is due stays in `next_run_at` until the server's job takes it.
+  const upcoming = w.enabled && w.trigger !== "manual" && run?.status !== "running" && w.next_run_at && new Date(w.next_run_at).getTime() > Date.now();
+  return [startText(w, timeFormat), status, upcoming && `next ${when(w.next_run_at!)}`].filter(Boolean).join(" · ");
 }
 
 // The member's own workflows: jobs that start at a time, on an interval, on
 // a change or by hand, and run with nobody watching. `focus`: the workflow
-// whose runs open once the list has loaded.
-export function Workflows(props: { store: Store; enabled: boolean; servers: AiServer[]; webSearch: AiWebSearch | null; focus?: string }) {
+// whose runs open once the list has loaded. `triggers`: the kinds of start
+// the server accepts; an older server names none and accepts only "manual".
+export function Workflows(props: { store: Store; enabled: boolean; servers: AiServer[]; webSearch: AiWebSearch | null; triggers?: WorkflowTrigger[]; focus?: string }) {
   const api = () => props.store.api;
   const store = useStore(props.store);
   const { value: loaded, setValue: setList, error, load } = useLoad(() => api().workflows());
@@ -219,7 +222,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   }
   onCleanup(() => { for (const commit of [...held.values()]) void commit(); });
 
-  const starts = () => startsOffered(loaded() ?? []);
+  // The kind of the workflow being edited stays, so the form shows it.
+  const starts = () => STARTS.filter((s) => (props.triggers ?? ["manual"]).includes(s.value) || s.value === editing()?.trigger);
   const risky = () => saves() && fetches() && servers().some((id) => props.servers.some((s) => s.id === id));
 
   return (
@@ -228,7 +232,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       <SettingsList items={ids()} error={error()} retry={load} empty="No workflows yet">{(id) => (
         <Show when={byId(id)}>{(w) => (
           <>
-            <Row label={w().name} hint={workflowHint(w(), props.store.timeFormat)} ref={(el) => rows.set(id, el)}>
+            <Row label={w().name} hint={workflowHint(w(), props.store.timeFormat, props.store.timezone)} ref={(el) => rows.set(id, el)}>
               <div class="row">
                 <Button size="sm" variant="outline" aria-expanded={open() === id} onClick={() => (open() === id ? setOpen(null) : showRuns(id))}>Runs</Button>
                 <MoreMenu label={`${w().name} actions`} actions={[
