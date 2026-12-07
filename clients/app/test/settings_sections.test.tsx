@@ -344,7 +344,7 @@ describe("settings sections", () => {
       const { pick, hint } = await workflows({
         workflows: [{ ...saved, id: "l1", name: "Sort", trigger: "change", on_record: "Task", on_action: "created", enabled: false, may_loop: { client: "Claude" } }]
       });
-      expect(hint("Sort")).toBe("Paused: may be in a loop with Claude. Its last 3 runs each started from a change Claude made minutes after the previous run.");
+      expect(hint("Sort")).toBe("Paused: may be in a loop with Claude. Its last 5 runs each started from a change Claude made minutes after the previous run.");
 
       await pick("Sort", "Resume");
       expect(hint("Sort")).toBe("When a task is added");

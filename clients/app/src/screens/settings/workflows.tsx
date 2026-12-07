@@ -52,7 +52,7 @@ function workflowHint(w: Workflow, timeFormat?: string, tz?: string) {
   const error = oneLine(run?.error);
   const because = (text: string) => (error ? `${text}: ${error}` : text);
   const loop = !w.enabled && w.may_loop?.client;
-  if (loop) return `Paused: may be in a loop with ${loop}. Its last 3 runs each started from a change ${loop} made minutes after the previous run.`;
+  if (loop) return `Paused: may be in a loop with ${loop}. Its last 5 runs each started from a change ${loop} made minutes after the previous run.`;
   if (!w.enabled && w.failures >= FAILURES_TO_PAUSE) return because(`Paused after ${w.failures} failures`);
   const when = (iso: string) => `${fmtDay(dayOf(new Date(iso), tz), dayOf(new Date(), tz))} at ${fmtTime(iso, timeFormat, tz)}`;
   const at = () => when(run!.at);
