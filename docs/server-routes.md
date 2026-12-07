@@ -1199,7 +1199,7 @@ extensions. Tools reuse unit 16's `workspace.rs` and `executor.rs`:
   `created_by` set for a scoped token as before. When the write saves a
   change that one of the token owner's enabled workflows watches for, the
   result has a second text block after the tool's JSON: `This starts the
-  workflow "<name>".` When that workflow's last 2 runs were each started by
+  workflow "<name>".` When that workflow's last 4 runs were each started by
   this client's changes soon after the run before, and the last of them
   ended no more than 10 minutes ago or is still running, the block instead
   reads `This starts the workflow "<name>", which already ran after your
@@ -1530,7 +1530,9 @@ the queue could not save how that job ended.
 or `failed`. A finished run sets `failures` to 0 and, if it left proposed
 changes, saves a `workflow_review` notification. `last_run.waiting` in a
 workflow's answer counts the same changes: those of its last run that wait
-for the member, without the ones the app applies by itself (`auto_apply`). A failed run adds 1 to
+for the member, without the ones the app applies by itself (`auto_apply`).
+`waiting_for_device` counts those, across all its runs: deleting the
+workflow deletes them before a device saves them. A failed run adds 1 to
 `failures`, pauses the workflow at 3 (which clears `next_run_at`) and saves a
 `workflow_failed` notification. Both are for the owner only. Resuming a workflow sets
 `failures` to 0. Creating, resuming and running a workflow with instructions
@@ -1678,19 +1680,24 @@ refuses one that does not open ("Wrapped key does not open for this
 workflow, collection, key version, expiry and hosts"). Outside the test
 environment, and unless private hosts are allowed, it refuses a model that
 is not reached over https ("Your AI model must be reached over https to read
-encrypted data"). The copy keeps an HMAC of the workflow's definition and
-one of the provider's id, address and key.
+encrypted data"). The copy keeps an HMAC of the workflow's definition, one
+of the provider's id, kind, address, key and model name, and, with web
+search, one of the search's kind, address and key.
 
 A run of a workflow that holds a live copy is made with `context.keyed`
-(only `begin` sets it). Before its first read and before each turn, `drive`
-checks the run row and the copy again (`workflow_keys::for_run`) and fails
-the run, before any tool call, with:
+(only `begin` sets it). Before its first read, before each turn and before
+each tool call that reads or writes, `drive` checks the run row, the copy
+and the provider's row again (`workflow_keys::for_run`) and fails the run
+with one of these; a copy the server's key no longer
+opens is told apart before the seals, which that change breaks too, and is
+not deleted:
 
 - "This workflow changed after it was given access to encrypted data.
   Confirm it again in Settings." when the run's prompt is not one `begin`
   builds or the definition's HMAC does not match;
 - "This workflow's access was given for <host>. Confirm it again in
-  Settings." when the provider is another one or its address or key changed;
+  Settings." when the provider is another one or its kind, address, key or
+  model changed;
 - "This workflow reads encrypted data, so its AI model must be reached over
   https. Change the model's address in Settings > Models and tools." for a
   plain http model;
@@ -1704,7 +1711,8 @@ the run, before any tool call, with:
 
 The run's reads open the copy (`Keys::for_workflow`) and its writes do not.
 It has no `web_fetch` or remote tools, and `web_search` only when the grant
-allows it and the search provider still has the copy's host. It is not given
+allows it and the search provider is still the one the copy was given with
+(same host and seal). It is not given
 the member's own AI instructions or memory note. Its transcript is written as
 `[]`, and a change to a published note waits for the member in every mode.
 The one-minute job clears expired copies, tells each owner three days before
