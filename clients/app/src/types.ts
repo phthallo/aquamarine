@@ -4,7 +4,7 @@
 export interface Task {
   id: string;
   title: string;
-  status: "inbox" | "planned" | "done" | string;
+  status: "inbox" | "planned" | "done";
   position?: number;
   parent_id?: string | null;
   project_id?: string | null;
@@ -25,6 +25,8 @@ export interface Task {
   board_column?: number;
   due_on?: string | null;
   scheduled_at?: string | null;
+  // When the block ends: the start plus the duration, or the default block.
+  scheduled_end?: string | null;
   duration_minutes?: number | null;
   recurrence?: string | null;
   // The next occurrence counts from the completion day, not the due date.
@@ -33,7 +35,6 @@ export interface Task {
   paused_at?: string | null;
   created_at?: string;
   updated_at?: string;
-  [key: string]: unknown;
 }
 
 // `POST /tasks/autoplan`: the tasks given a time (or that would be, in a
@@ -48,7 +49,7 @@ export interface AutoplanUnplaced {
   id: string;
   title: string;
   duration_minutes: number;
-  reason: "too_long" | "no_room" | string;
+  reason: "too_long" | "no_room" | "hours_over" | "no_work_days" | "due_date";
 }
 export interface Autoplan {
   from: string;
@@ -113,7 +114,6 @@ export interface CalendarEvent {
   // IANA zone the times were entered in; null on imported events.
   timezone?: string | null;
   updated_at?: string;
-  [key: string]: unknown;
 }
 
 // One day of the calendar endpoint: events, tasks scheduled that day and
@@ -155,7 +155,6 @@ export interface Project {
   position?: number;
   archived_at?: string | null;
   updated_at?: string;
-  [key: string]: unknown;
 }
 
 export type PageKind = "page" | "folder" | "section";
@@ -235,7 +234,12 @@ export interface Page {
   aliases?: string[];
   // End-to-end encrypted, and this device has no key: `body` is null.
   locked?: boolean;
-  [key: string]: unknown;
+  position?: number;
+  // From the frontmatter.
+  category?: string | null;
+  date?: string | null;
+  // Client only: the body is being fetched.
+  loading?: boolean;
 }
 
 export interface RoutineStep {
@@ -266,7 +270,6 @@ export interface Routine {
   predicted_seconds?: number;
   archived_at?: string | null;
   updated_at?: string;
-  [key: string]: unknown;
 }
 
 // What create and update send; steps go as `steps_attributes`.
@@ -277,7 +280,6 @@ export interface RoutineAttrs {
   finish_by?: string | null;
   days?: string[];
   steps_attributes?: RoutineStepAttrs[];
-  [key: string]: unknown;
 }
 
 export type FocusThen = "done" | "done_now" | "pause";
@@ -462,7 +464,8 @@ export interface Passkey {
 export interface PasskeyOptions {
   challenge: string;
   challenge_token: string;
-  [key: string]: unknown;
+  user: { id: string; name: string; displayName: string };
+  excludeCredentials?: { type: "public-key"; id: string }[];
 }
 
 // A file added to notes, as the server keeps it. A sealed one has no name:

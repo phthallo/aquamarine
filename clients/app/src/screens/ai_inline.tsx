@@ -224,7 +224,7 @@ function fieldChange(store: Store, task: Task, key: string, next: unknown): { la
   };
   const label = LABELS[key] || key;
   if (key === "notes") return { label, from: "", to: "edited" };
-  const from = show(task[key]), to = show(next);
+  const from = show(task[key as keyof Task]), to = show(next);
   return from === to ? null : { label, from, to };
 }
 

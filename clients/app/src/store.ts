@@ -1903,10 +1903,8 @@ export class Store extends EventTarget {
       if ("parent_id" in entry && entry.parent_id === local) entry.parent_id = id;
       if (entry.kind === "capture" && entry.from?.pageId === local) entry.from.pageId = id;
       if ("attrs" in entry) {
-        if (entry.attrs.parent_id === local) entry.attrs.parent_id = id;
-        if (entry.attrs.project_id === local) entry.attrs.project_id = id;
-        if (entry.attrs.page_id === local) entry.attrs.page_id = id;
-        if (entry.attrs.series_id === local) entry.attrs.series_id = id;
+        const attrs = entry.attrs as Record<string, unknown>;
+        for (const key of ["parent_id", "project_id", "page_id", "series_id"]) if (attrs[key] === local) attrs[key] = id;
         if (entry.kind === "routine.create" || entry.kind === "routine.update") {
           for (const step of entry.attrs.steps_attributes || []) if (step.page_id === local) step.page_id = id;
         }
@@ -3321,7 +3319,7 @@ const KIND_ORDER: Record<string, number> = { section: 0, folder: 1, page: 2 };
 
 function byTreeOrder(a: Page, b: Page) {
   return KIND_ORDER[a.kind || "page"] - KIND_ORDER[b.kind || "page"]
-    || ((a.position as number) ?? 0) - ((b.position as number) ?? 0)
+    || (a.position ?? 0) - (b.position ?? 0)
     || a.title.localeCompare(b.title);
 }
 

@@ -313,7 +313,7 @@ export class Api {
   // `tags`: the page's tags before this write, kept beside those parsed from an encrypted body.
   // `baseUpdatedAt`: the updated_at the edit started from; the server
   // answers 409 with the current page when the page has changed since.
-  async updatePage(id: string, attrs: Partial<Page>, tags: string[] = [], baseUpdatedAt?: string) {
+  async updatePage(id: string, attrs: Partial<Page> & { tag_names?: string }, tags: string[] = [], baseUpdatedAt?: string) {
     const base = baseUpdatedAt ? { base_updated_at: baseUpdatedAt } : {};
     if (!this.sealing || !("title" in attrs || "body" in attrs) || !(await this.sealing.encrypts("pages"))) return this.patch<Page>(`/pages/${id}`, { ...attrs, ...base });
     // An encrypted title and body are sent together, so the one this write
