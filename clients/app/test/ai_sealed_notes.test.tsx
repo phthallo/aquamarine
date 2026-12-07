@@ -303,3 +303,29 @@ describe("an agent's note writes in an encrypted workspace", () => {
     store.stop();
   });
 });
+
+describe("a rename of an encrypted note", () => {
+  it("keeps text appended to the note after the rename read it and before the rename was saved", async () => {
+    const server = fakeServer();
+    // What another device does just before this one's next save of a note arrives.
+    let before: (() => Promise<unknown>) | null = null;
+    const fetch = async (input: unknown, init: { method?: string } = {}) => {
+      const play = init.method === "PATCH" && new URL(String(input)).pathname.includes("/pages/") ? before : null;
+      if (play) { before = null; await play(); }
+      return server.fetch(input, init);
+    };
+    const store = new Store(memoryStorage(signedIn), { fetch });
+    onTestFinished(() => store.stop());
+    await store.refresh();
+    const { id, pagesKey } = await encryptPages(server, store, "Lunch with Anna");
+    await store.loadPage(id);
+    const aad = cc.recordAad("a1", CORE, "pages", id, 1);
+    const saved = () => server.state.pages.find((p: { id: string }) => p.id === id);
+    before = async () => Object.assign(saved(), { ciphertext: await cc.encrypt(pagesKey, JSON.stringify({ title: "Diary", body: `Lunch with Anna\n\n${TEXT}\n` }), aad), updated_at: server.stamp() });
+
+    await store.updatePage(id, { title: "Journal" });
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+    expect(JSON.parse(await cc.decrypt(pagesKey, saved().ciphertext, aad))).toEqual({ title: "Journal", body: `Lunch with Anna\n\n${TEXT}\n` });
+    expect(store.pages.get(id)).toMatchObject({ title: "Journal", body: `Lunch with Anna\n\n${TEXT}\n` });
+  });
+});

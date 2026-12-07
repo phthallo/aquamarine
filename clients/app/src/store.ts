@@ -190,16 +190,27 @@ function appended(body: string, text: string) {
   return kept ? `${kept}\n\n${added}\n` : `${added}\n`;
 }
 
-// `mine` with the lines `theirs` added after `base`, when that is all
-// `theirs` changed: `theirs` is `base`, less the white space at its end,
-// followed by text that starts on a new line. A blank `base` counts, with
-// all of `theirs` as the added lines. Null for any other change.
-function withAddedLines(base: string, theirs: string, mine: string) {
-  const kept = base.trimEnd();
+// What `theirs` has after `text`, when it is `text`, less the white space
+// at its end, followed by lines of its own. Null otherwise.
+function linesAfter(text: string, theirs: string) {
+  const kept = text.trimEnd();
   if (!theirs.startsWith(kept)) return null;
-  const added = kept ? theirs.slice(kept.length) : `\n\n${theirs.trimStart()}`;
-  if (!added.startsWith("\n") || !added.trim()) return null;
-  return mine.trim() ? `${mine.trimEnd()}${added}` : added.replace(/^\n+/, "");
+  const added = theirs.slice(kept.length);
+  return /^\r?\n/.test(added) && added.trim() ? added : null;
+}
+
+// `mine` with the lines `theirs` added after `base`, when that is all
+// `theirs` changed. Null for any other change.
+function withAddedLines(base: string, theirs: string, mine: string) {
+  const sent = mine.trimEnd();
+  // `mine` already reached the server (the answer was lost) and the lines
+  // were added to it there. Text cut from the end of `base` is not that.
+  if (sent && !base.trimEnd().startsWith(sent) && linesAfter(mine, theirs) != null) return theirs;
+  // Where the text of a note that was blank goes among other text is a guess.
+  if (!base.trim()) return sent ? null : theirs;
+  const added = linesAfter(base, theirs);
+  if (added == null) return null;
+  return sent ? `${sent}${added}` : added.replace(/^(\r?\n)+/, "");
 }
 
 // One store for the whole app: connection, the signed-in user, the
@@ -1467,10 +1478,13 @@ export class Store extends EventTarget {
         this.snapshot();
       }
       try {
+        this._sending = entry;
         await this.send(entry, generation);
+        this._sending = null;
         if (this.stale(generation)) return;
         this.offline = false;
       } catch (e) {
+        this._sending = null;
         if (this.stale(generation)) return;
         if (!(e instanceof ApiError)) throw e;
         // Another device turned on end-to-end encryption since this one
@@ -1639,13 +1653,17 @@ export class Store extends EventTarget {
   // write's own answer, so an older answer never undoes a newer edit.
   // A record whose delete is held back stays out.
   private accept<T extends { id: string }>(map: Map<string, T>, record: T) {
-    if (this.heldBack(record.id) || this.outbox.slice(1).some((e) => "id" in e && e.id === record.id)) return;
+    if (this.heldBack(record.id) || this.outbox.some((e) => e !== this._sending && "id" in e && e.id === record.id)) return;
     map.set(record.id, record);
   }
 
+  // The entry `send` is sending. A refused create ahead of it stays in the
+  // outbox, so it is not always the first.
+  private _sending: Entry | null = null;
+
   private acceptTask(task: Task) {
     if (task.parent_id == null) this.accept(this.tasks, task);
-    else if (!this.outbox.slice(1).some((e) => "id" in e && e.id === task.id)) this.keepSubtask(task);
+    else if (!this.outbox.some((e) => e !== this._sending && "id" in e && e.id === task.id)) this.keepSubtask(task);
   }
 
   // Puts a subtask in its parent's list when that list is on this device.
@@ -1728,7 +1746,8 @@ export class Store extends EventTarget {
       case "page.create": {
         const page = await api.createPage(entry.title, entry.body, entry.parent_id, entry.page_kind, entry.uid);
         this.adopt(entry.id, page.id);
-        this.rebase(page.id, page.updated_at, entry.body);
+        // A create sent again is answered with the page as it is now.
+        this.rebase(page.id, page.updated_at, page.body);
         this.accept(this.pages, page);
         break;
       }
@@ -1743,7 +1762,8 @@ export class Store extends EventTarget {
           } catch (e) {
             // The page changed since base_updated_at; the answer has it as it is now.
             if (!(e instanceof ApiError && e.status === 409 && e.data?.page) || attempt >= 2) throw e;
-            await this.settleConflict(api, entry, (await api.sealing?.open(e.data.page)) ?? e.data.page);
+            // A write with no body is sent again on the page as it is now.
+            if (body) await this.settleConflict(api, entry, (await api.sealing?.open(e.data.page)) ?? e.data.page);
           }
         }
         this.rebase(page.id, page.updated_at, entry.attrs.body ?? page.body);
@@ -1833,7 +1853,7 @@ export class Store extends EventTarget {
         const event = await api.createEvent(entry.attrs, entry.uid);
         const local = entry.id;
         this.adopt(local, event.id);
-        const deleted = this.outbox.slice(1).some((e) => e.kind === "event.delete" && e.id === event.id);
+        const deleted = this.outbox.some((e) => e !== this._sending && e.kind === "event.delete" && e.id === event.id);
         this.settleEvent([local, event.id], deleted ? null : event);
         break;
       }
@@ -1882,8 +1902,8 @@ export class Store extends EventTarget {
   // write was merged with lines added elsewhere, or the body is unknown)
   // loses its stamp, so its send reads the server's body and settles first.
   private rebase(id: string, updatedAt: string | undefined, body?: string | null) {
-    for (const entry of this.outbox.slice(1)) {
-      if (entry.kind !== "page.update" || entry.id !== id || entry.base_body == null) continue;
+    for (const entry of this.outbox) {
+      if (entry === this._sending || entry.kind !== "page.update" || entry.id !== id || entry.base_body == null) continue;
       if (body != null && entry.base_body === body) entry.base_updated_at = updatedAt;
       else delete entry.base_updated_at;
     }

@@ -1355,8 +1355,9 @@ describe("outbox", () => {
     ["after the last line", "Lunch\n", "Lunch\n\nNews: rain\n", "Lunch with Carl\n", "Lunch with Carl\n\nNews: rain\n"],
     ["to a note that ended without a line break", "Lunch", "Lunch\n\nNews: rain\n", "Lunch with Carl", "Lunch with Carl\n\nNews: rain\n"],
     ["past blank lines the server trimmed", "Lunch\n\n\n", "Lunch\n\nNews: rain\n", "Lunch with Carl\n\n\n", "Lunch with Carl\n\nNews: rain\n"],
-    ["to a blank note", "", "News: rain\n", "Lunch with Carl", "Lunch with Carl\n\nNews: rain\n"],
-    ["while this device emptied the note", "Lunch\n", "Lunch\n\nNews: rain\n", "", "News: rain\n"]
+    ["while this device emptied the note", "Lunch\n", "Lunch\n\nNews: rain\n", "", "News: rain\n"],
+    ["to a note with Windows line breaks", "Lunch\r\n", "Lunch\r\n\r\nNews: rain\r\n", "Lunch with Carl\r\n", "Lunch with Carl\r\n\r\nNews: rain\r\n"],
+    ["while this device changed the frontmatter", "---\ntags: [a]\n---\nLunch\n", "---\ntags: [a]\n---\nLunch\n\nNews: rain\n", "---\ntags: [a, b]\n---\nLunch\n", "---\ntags: [a, b]\n---\nLunch\n\nNews: rain\n"]
   ])("adds lines that were added elsewhere %s to this device's edit, with no conflict copy", async (_where, base, theirs, mine, merged) => {
     const { server, store, elsewhere, notes } = await withNote(base);
     server.state.down = true;
@@ -1372,7 +1373,10 @@ describe("outbox", () => {
   it.each([
     ["changed a line and added lines", "One\nTwo\n", "One\n2\n\nNews\n", "1\nTwo\n"],
     ["added to the last line", "Lunch", "Lunch at noon", "Lunch with Carl"],
-    ["added only blank lines", "Lunch", "Lunch\n\n\n", "Lunch with Carl"]
+    ["added only blank lines", "Lunch", "Lunch\n\n\n", "Lunch with Carl"],
+    ["wrote indented text in a note that was blank", "", "    code\n", "Lunch with Carl"],
+    ["wrote under a blank line in a note that was blank", "", "\nNews: rain\n", "Lunch with Carl"],
+    ["wrote frontmatter in a note that was blank", "", "---\ntags: [a]\n---\nNews: rain\n", "Lunch with Carl"]
   ])("still keeps a note as a conflict copy when the other side %s", async (_change, base, theirs, mine) => {
     const { server, store, elsewhere, notes } = await withNote(base);
     server.state.down = true;
@@ -1422,5 +1426,41 @@ describe("outbox", () => {
     await store.flush();
     expect(store.pending).toBe(0);
     expect(notes()).toEqual([["Home", "Lunch with Carl\n\nNews: rain\n"]]);
+  });
+
+  it("writes this device's lines once when the answer to their save was lost and lines were added after them", async () => {
+    const mine = "Lunch\n- call Carl\n";
+    const { store, elsewhere, notes } = await withNote("Lunch\n", async (save, send) => {
+      if (save !== 1) return null;
+      await send();
+      elsewhere(`${mine}\nNews: rain\n`);
+      throw new TypeError("fetch failed");
+    });
+    await store.updatePage("p1", { body: mine });
+    await store.flush();
+    expect(store.pending).toBe(1);
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(notes()).toEqual([["Home", `${mine}\nNews: rain\n`]]);
+  });
+
+  it("keeps lines added to a new note before its create was answered, under the edit that waited behind it", async () => {
+    const server = fakeServer();
+    let lost = true;
+    const fetch = async (url, init = {}) => {
+      if (!lost || init.method !== "POST" || !new URL(url).pathname.endsWith("/pages")) return server.fetch(url, init);
+      lost = false;
+      await server.fetch(url, init);
+      Object.assign(server.state.pages.at(-1), { body: "Lunch\n\nNews: rain\n", updated_at: "2026-11-04T10:00:00Z" });
+      throw new TypeError("fetch failed");
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const draft = store.createPage("Diary", "Lunch\n");
+    await store.flush();
+    await store.updatePage(draft.id, { body: "Lunch with Carl\n" });
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(server.state.pages.map((p) => [p.title, p.body]).slice(1)).toEqual([["Diary", "Lunch with Carl\n\nNews: rain\n"]]);
   });
 });
