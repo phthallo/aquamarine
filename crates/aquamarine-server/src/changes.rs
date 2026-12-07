@@ -26,6 +26,32 @@ pub struct Changes {
     client: Option<String>,
 }
 
+/// Who makes a change, as `changes.origin` and `changes.client` keep it. The
+/// default is a person or an API client.
+#[derive(Clone, Default)]
+pub struct Maker {
+    origin: Option<&'static str>,
+    client: Option<String>,
+}
+
+impl Maker {
+    /// The app's own AI.
+    pub fn agent() -> Self {
+        Self {
+            origin: Some("agent"),
+            client: None,
+        }
+    }
+
+    /// The MCP client of this name.
+    pub fn mcp_client(name: &str) -> Self {
+        Self {
+            origin: Some("mcp"),
+            client: Some(name.to_string()),
+        }
+    }
+}
+
 struct Entry {
     record_type: &'static str,
     id: Uuid,
@@ -65,6 +91,24 @@ impl Changes {
     pub fn by_mcp_client(&mut self, name: &str) {
         self.origin = Some("mcp");
         self.client = Some(name.to_string());
+    }
+
+    /// Who these changes are marked as made by, for a row logged apart from
+    /// them in the same write.
+    pub fn maker(&self) -> Maker {
+        Maker {
+            origin: self.origin,
+            client: self.client.clone(),
+        }
+    }
+
+    /// An empty log for the same workspace whose changes `maker` makes.
+    pub fn by(account_id: Uuid, maker: &Maker) -> Self {
+        Self {
+            origin: maker.origin,
+            client: maker.client.clone(),
+            ..Self::new(account_id)
+        }
     }
 
     pub fn created(&mut self, record_type: &'static str, id: Uuid) {

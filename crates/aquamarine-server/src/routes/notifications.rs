@@ -36,6 +36,7 @@ const KINDS: &[&str] = &[
     "routine_due",
     "sync_error",
     "workflow_failed",
+    "workflow_limit",
     "workflow_loop",
     "workflow_review",
     "workflow_waiting",

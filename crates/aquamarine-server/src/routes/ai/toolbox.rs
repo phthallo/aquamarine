@@ -12,6 +12,7 @@ use super::extension_tools::{self, Declared};
 use super::workspace::{self, Writes};
 use super::{internal, servers, web_fetch, web_search};
 use crate::auth::Session;
+use crate::changes::Maker;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
 use crate::routes::tasks::Ws;
@@ -651,6 +652,7 @@ impl Toolbox {
                 user_name: &self.author.name,
                 zone: ws.zone,
                 full_session: true,
+                maker: Maker::agent(),
             };
             let reply = workspace::publication(&self.author.pool, &by, &tool.name, &args).await?;
             workspace::for_model(reply)

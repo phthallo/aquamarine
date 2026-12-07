@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 use super::{client_ids, sealed};
 use crate::auth::{Controller, Ctx, Rule, Storage};
-use crate::changes::Changes;
+use crate::changes::{Changes, Maker};
 use crate::key_ring::Keys;
 use crate::params::{self, Params, Patch};
 use crate::webhooks::Events;
@@ -832,13 +832,16 @@ async fn refresh_links(
 }
 
 /// `Tracked#announce_change`, which a publication's commit sends for its
-/// page after the page's own change row.
+/// page after the page's own change row. `maker` is who made the change
+/// that is announced: a row logged as a person's would start the workflows
+/// that the app's own AI must not start.
 pub(crate) async fn announce(
     conn: &mut PgConnection,
     account: Uuid,
     page: Uuid,
+    maker: &Maker,
 ) -> Result<Events, ApiError> {
-    let mut changes = Changes::new(account);
+    let mut changes = Changes::by(account, maker);
     changes.updated("Page", page);
     Ok(changes.save(conn).await?)
 }
@@ -1239,6 +1242,11 @@ async fn update(
     let page = save
         .run(&mut tx, account, &mut changes, keys.as_ref())
         .await?;
+    if page.sealed() {
+        // Undo of an earlier AI change is refused from here on, so the
+        // ciphertext kept for it goes now and not with the daily clean-up.
+        crate::routes::ai::actions::forget_page_undo_text(&mut tx, account, page.id).await?;
+    }
     let events = changes.save(&mut tx).await?;
     let out = serialize(&mut tx, &page, ctx.zone).await?;
     tx.commit().await?;
@@ -1449,7 +1457,7 @@ async fn archive(
         archive_page(&mut tx, account, &mut changes, keys, &id, confirmed).await?;
     let mut events = changes.save(&mut tx).await?;
     if taken_down {
-        events.extend(announce(&mut tx, account, page).await?);
+        events.extend(announce(&mut tx, account, page, &Maker::default()).await?);
     }
     let mut page = reload(&mut tx, page).await?;
     page.open(keys);
@@ -1589,7 +1597,7 @@ async fn restore(
     let (page, revived) = restore_page(&mut tx, account, &mut changes, keys, &id).await?;
     let mut events = changes.save(&mut tx).await?;
     if revived {
-        events.extend(announce(&mut tx, account, page).await?);
+        events.extend(announce(&mut tx, account, page, &Maker::default()).await?);
     }
     let mut page = reload(&mut tx, page).await?;
     page.open(keys);

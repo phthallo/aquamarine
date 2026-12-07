@@ -183,9 +183,10 @@ pub(super) async fn run_unlogged(
     sqlx::query("RELEASE SAVEPOINT executor")
         .execute(&mut *conn)
         .await?;
+    let maker = writes.changes.maker();
     let mut events = writes.changes.save(&mut *conn).await?;
     for page in writes.announce {
-        events.extend(announce(conn, ws.account_id, page).await?);
+        events.extend(announce(conn, ws.account_id, page, &maker).await?);
     }
     Ok((events, reply))
 }
@@ -528,9 +529,10 @@ async fn apply_logged(
     sqlx::query("RELEASE SAVEPOINT executor")
         .execute(&mut *conn)
         .await?;
+    let maker = writes.changes.maker();
     let mut events = writes.changes.save(&mut *conn).await?;
     for page in writes.announce {
-        events.extend(announce(conn, account, page).await?);
+        events.extend(announce(conn, account, page, &maker).await?);
     }
     finish(
         conn,
@@ -1083,9 +1085,10 @@ pub(super) async fn undo(
             .execute(&mut *conn)
             .await?;
     }
+    let maker = changes.maker();
     let mut events = changes.save(&mut *conn).await?;
     for page in announced {
-        events.extend(announce(conn, ws.account_id, page).await?);
+        events.extend(announce(conn, ws.account_id, page, &maker).await?);
     }
     Ok(events)
 }
@@ -1151,6 +1154,10 @@ async fn revert(
             }
         }
         Some(SEALED_PAGE_UNDO) => {
+            // `forget_page_undo_text` deleted it when a device saved the note.
+            if undo.get("ciphertext").is_none() {
+                return Err(refused(EDITED_SINCE));
+            }
             let kept = (
                 Uuid::parse_str(&id).ok(),
                 undo.get("updated_at").and_then(read_at),

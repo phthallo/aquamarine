@@ -40,6 +40,7 @@ use super::extension_tools::{self, Declared};
 use super::workspace::{self, AI_TOOLS, ANY_READ, ANY_WRITE, Reply, Writes};
 use super::{actions, toolbox};
 use crate::auth::{self, ALL_SCOPES, Account, READ_SCOPES, Session, User};
+use crate::changes::Maker;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
 use crate::routes::tasks::Ws;
@@ -1073,6 +1074,7 @@ async fn publication(
         user_name: &caller.user.name,
         zone: caller.zone,
         full_session: caller.session.full(),
+        maker: Maker::mcp_client(caller.session.client_name()),
     };
     workspace::publication(&caller.state.pool, &by, name, args).await
 }

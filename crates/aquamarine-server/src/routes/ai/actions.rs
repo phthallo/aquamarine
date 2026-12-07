@@ -18,6 +18,7 @@ use super::executor::{self, Failure};
 use super::workspace::{SEALED_EVENT_FIELDS, SealedEvent, SealedPage};
 use super::{agent, require_ai_enabled, toolbox};
 use crate::auth::{Controller, Ctx, Rule};
+use crate::changes::Maker;
 use crate::params::{self, Params};
 use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
@@ -423,6 +424,8 @@ async fn decide_one(
                 user_name: &ctx.user.name,
                 zone: ctx.zone,
                 full_session: ctx.session.full(),
+                // The member accepts it, but the app's own AI proposed it.
+                maker: Maker::agent(),
             };
             let before = match page_of(&action) {
                 Some(page) => page_updated_at(&mut tx, ctx.account.id, page).await?,
@@ -782,6 +785,25 @@ pub(crate) async fn forget_page_undo(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(&format!(
         "UPDATE ai_actions SET undo = NULL WHERE account_id = $1 \
+         AND undo ->> 'kind' = '{SEALED_PAGE_UNDO}' AND undo ->> 'id' = $2"
+    ))
+    .bind(account)
+    .bind(page.to_string())
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// After a device saved `page` itself: deletes the earlier ciphertexts kept
+/// for Undo, which that save put out of use. The rest of each record stays
+/// until it expires, so that Undo still answers that the note was edited.
+pub(crate) async fn forget_page_undo_text(
+    conn: &mut PgConnection,
+    account: Uuid,
+    page: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(&format!(
+        "UPDATE ai_actions SET undo = undo - 'ciphertext' WHERE account_id = $1 \
          AND undo ->> 'kind' = '{SEALED_PAGE_UNDO}' AND undo ->> 'id' = $2"
     ))
     .bind(account)

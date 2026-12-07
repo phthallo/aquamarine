@@ -1366,7 +1366,9 @@ Cases: `ai/workflows`, `ai/workflows-refusals`, `ai/workflows-run-now`,
 `ai/workflows-daily-note`, `ai/workflows-web-fetch`,
 `ai/workflows-pause-after-failures`, `ai/workflows-schedule`,
 `ai/workflows-due`, `ai/workflows-on-change`, `ai/workflows-loop-flag`,
-`ai/workflows-fixed-step`. Rails
+`ai/workflows-fixed-step`, `ai/workflows-agent-origin`,
+`ai/workflows-sync-echo`, `ai/workflows-change-kinds`,
+`ai/workflows-start-failures`, `ai/workflows-daily-limit`. Rails
 had no workflows. A
 workflow belongs to the member who made it, in the workspace they made it
 in: other members get 404, and every scoped token is refused. A member has
@@ -1417,31 +1419,55 @@ oldest first, until they name 50 different records, and starts one run for
 them. The run's prompt is the instructions followed by a note and a
 `<changed_records>` block with one line per record, `<kind> <id> <action>`,
 each record once. A `sync` row is left out when the change made to the same
-record just before it, no more than 10 minutes earlier, was the agent's: an
-event the agent edits is pushed to the provider and pulled back.
-`last_change_id` moves to the newest row read. What holds a start back:
+record just before it, no more than 10 minutes earlier, was not a `sync` row
+itself: a task or event changed here, by anyone, is pushed to the provider
+and pulled back (case `ai/workflows-sync-echo`). A change really made at the
+provider inside those 10 minutes is left out with it.
+`last_change_id` moves to the newest row read. What holds a start back, each
+checked before any row is read:
 
 - A run of the workflow is still running: nothing is read, and the changes
   start a run later.
 - A run that a change started began less than 5 minutes ago: nothing is
   read, so the changes of those minutes start one run together.
-- 24 runs that changes started began in the last 24 hours: the rows are
-  read and no run starts.
+- 24 runs that changes started began in the last 24 hours: nothing is read
+  and no run starts, until the oldest of those runs is 24 hours old. The
+  first time in 24 hours, the owner gets a `workflow_limit` notification,
+  "<name> reached 24 runs today" with the body "It carries on tomorrow with
+  the changes that are waiting." (`workflows.limit_notified_at`; case
+  `ai/workflows-daily-limit`).
 - The owner cannot run it (left the workspace, AI off, no model): the rows
   are read and the run is saved as failed.
-- Starting it fails with an error: `last_change_id` moves to the workspace's
-  newest change.
+- Starting it fails with an error: `last_change_id` stays, and the next tick
+  tries again. After 3 ticks in a row that fail (`workflows.start_failures`),
+  it moves past the rows that tick read and a failed run is saved with "This
+  workflow could not be started 3 times in a row. The changes it had not
+  read were skipped.", which tells the owner like any failed run (case
+  `ai/workflows-start-failures`).
+
+A publication that changes logs a second `Page updated` row for its page
+(`announce` in `routes/pages.rs`). That row carries the origin of the change
+that caused it: `agent` for an accepted `notes_publish`, `notes_unpublish`,
+`notes_archive` or `notes_restore` and for an Undo, `mcp` for an MCP
+client's (case `ai/workflows-agent-origin`).
 
 Loops through an MCP client. A run that changes started keeps
 `ai_runs.started_by` (`person`, `sync`, `mcp:<client name>`, or `mixed`) and
 `started_soon`, true when every one of those changes was made after the
 workflow's previous run started and no later than 10 minutes after it ended.
-When a workflow's last 3 runs were each started by the same MCP client's
+When a workflow's last 5 runs were each started by the same MCP client's
 changes with `started_soon` true, the workflow is paused, `may_loop` answers
-`{"client": "<name>"}` and its owner gets one `workflow_loop` notification.
-The third run still runs. Resuming sets `may_loop` to null. The server cannot
+`{"client": "<name>"}` and its owner gets one `workflow_loop` notification,
+"<name> may be in a loop with <client>" with the body "Its last 5 runs each
+started from a change <client> made minutes after the previous run. It is
+paused." The fifth run still runs, and the client's write that starts it is
+answered "This starts the workflow "<name>", which already ran after your
+last writes. This may be a loop: stop unless a person asked for this
+change." Resuming sets `may_loop` to null and `workflows.resumed_at`; runs
+from before the resume no longer count. The server cannot
 tell a client that reacts by itself from a person asking it to, so this is a
-guess. `GET /workflows/writers?record=Task` answers `{"mcp_writers":
+guess. Only changes logged as `mcp` are counted: a loop through the REST API
+or a webhook is not flagged, only held to 24 runs in 24 hours. `GET /workflows/writers?record=Task` answers `{"mcp_writers":
 [names]}`: the member's own tokens that are limited to scopes or to a
 workspace, are not an extension's, may write that record kind in this
 workspace, have not expired and were used in the last 30 days. The server
@@ -1535,7 +1561,10 @@ Undo of an accepted append puts back the note's earlier ciphertext with the
 category, date and tags it had then. It is refused with 409 when the note was
 saved since, when the pages moved to a new key, 24 hours after the accept, or
 after a later accepted change to the same note: each of the last three
-deletes the kept ciphertext, as deleting the note does.
+deletes the kept ciphertext, as deleting the note does. A device that saves
+the note itself (`PATCH /pages/:id`) deletes the kept ciphertext at once and
+leaves the rest of the record until it expires, so Undo still answers that
+the note was edited.
 
 The job that runs each minute does three things for these changes before it
 starts workflows, each in a savepoint, so that one that fails is logged and

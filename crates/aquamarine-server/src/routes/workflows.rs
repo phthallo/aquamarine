@@ -76,7 +76,12 @@ const READ_LIMIT: i64 = 500;
 const LOOP_WINDOW: TimeDelta = TimeDelta::minutes(10);
 /// This many runs in a row, each started by one MCP client's reaction to
 /// the run before, pause the workflow.
-const LOOP_RUNS: usize = 3;
+const LOOP_RUNS: usize = 5;
+/// Ticks of the job in a row on which a workflow's changes fail to start it
+/// before they are skipped.
+const MAX_START_FAILURES: i32 = 3;
+const NOT_STARTED: &str = "This workflow could not be started 3 times in a row. The changes \
+    it had not read were skipped.";
 /// The codes `days` may list, Monday first.
 const DAY_CODES: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
 /// An interval is at least an hour and at most a week.
@@ -681,7 +686,8 @@ async fn update(
          failures = CASE WHEN $9 THEN 0 ELSE failures END, updated_at = $10, days = $11, \
          run_at = $12, every_hours = $13, next_run_at = $14, on_record = $15, on_action = $16, \
          may_loop_client = CASE WHEN $9 THEN NULL ELSE may_loop_client END, tool = $17, \
-         tool_arguments = $18 WHERE id = $1",
+         tool_arguments = $18, resumed_at = CASE WHEN $9 THEN $10 ELSE resumed_at END \
+         WHERE id = $1",
     )
     .bind(workflow.id)
     .bind(&workflow.name)
@@ -930,7 +936,8 @@ async fn begin(
     let row = sqlx::query(
         "SELECT account_id, user_id, name, instructions, tool, saves, remote_server_ids, fetches, \
          enabled AND next_run_at <= $2 AS due, enabled AND trigger = 'change' AS watches, \
-         on_record, on_action, last_change_id FROM workflows WHERE id = $1 FOR UPDATE",
+         on_record, on_action, last_change_id, limit_notified_at FROM workflows \
+         WHERE id = $1 FOR UPDATE",
     )
     .bind(workflow_id)
     .bind(now)
@@ -941,7 +948,8 @@ async fn begin(
         return Ok(None);
     }
     let account: Uuid = row.try_get("account_id")?;
-    let batch = if trigger == Trigger::Changed {
+    let user: Uuid = row.try_get("user_id")?;
+    let watched = if trigger == Trigger::Changed {
         let watched = (
             row.try_get::<Option<String>, _>("on_record")?,
             row.try_get::<Option<String>, _>("on_action")?,
@@ -952,16 +960,7 @@ async fn begin(
         else {
             return Ok(None);
         };
-        let rows = unhandled(conn, account, &record, &action, cursor).await?;
-        let (read_to, batch) = batch(&rows);
-        let Some(batch) = batch else {
-            // Nothing in them starts a run, so they are not read again.
-            if let Some(read_to) = read_to {
-                read_on(conn, workflow_id, read_to).await?;
-            }
-            return Ok(None);
-        };
-        Some((batch, record, action))
+        Some((record, action, cursor))
     } else {
         None
     };
@@ -977,7 +976,9 @@ async fn begin(
     }
     let mut extra_prompt = None;
     let mut started_by = None;
-    if let Some((batch, record, action)) = &batch {
+    // The changes are read only once a run may start: a workflow that waits
+    // would otherwise read the same rows every minute.
+    if let Some((record, action, cursor)) = &watched {
         let starts: Vec<NaiveDateTime> = sqlx::query_scalar(
             "SELECT created_at FROM ai_runs WHERE workflow_id = $1 AND started_by IS NOT NULL \
              AND created_at > $2",
@@ -986,13 +987,27 @@ async fn begin(
         .bind(now - TimeDelta::days(1))
         .fetch_all(&mut *conn)
         .await?;
-        match limit(now, &starts) {
-            Limit::Start => {}
-            Limit::Wait => return Ok(None),
-            Limit::Skip => {
-                read_on(conn, workflow_id, batch.read_to).await?;
-                return Ok(None);
+        let allowed = limit(now, &starts);
+        if allowed == Limit::Wait {
+            return Ok(None);
+        }
+        let told: Option<NaiveDateTime> = row.try_get("limit_notified_at")?;
+        if allowed == Limit::Capped && told.is_some_and(|at| now - at < TimeDelta::days(1)) {
+            return Ok(None);
+        }
+        let rows = unhandled(conn, account, record, action, *cursor).await?;
+        let (read_to, batch) = batch(&rows);
+        let Some(batch) = batch else {
+            // Nothing in them starts a run, so they are not read again.
+            if let Some(read_to) = read_to {
+                read_on(conn, workflow_id, read_to).await?;
             }
+            return Ok(None);
+        };
+        if allowed == Limit::Capped {
+            let name: String = row.try_get("name")?;
+            notify_capped(conn, workflow_id, account, user, &name, now).await?;
+            return Ok(None);
         }
         // Read on now: whether the run starts or is saved as failed, these
         // changes have had their run.
@@ -1006,12 +1021,9 @@ async fn begin(
         .fetch_optional(&mut *conn)
         .await?;
         extra_prompt = Some(changed_prompt(record, action, &batch.records));
-        started_by = Some((
-            batch.started_by.clone(),
-            soon_after(previous, batch.from, batch.until),
-        ));
+        let soon = soon_after(previous, batch.from, batch.until);
+        started_by = Some((batch.started_by, soon));
     }
-    let user: Uuid = row.try_get("user_id")?;
     let servers: Vec<String> = row
         .try_get::<Vec<Uuid>, _>("remote_server_ids")?
         .iter()
@@ -1193,8 +1205,8 @@ async fn settle(
 }
 
 /// Starts one workflow for the changes it has not read. When starting it
-/// fails, it is moved past every change so far, in a transaction of its
-/// own: left where it was, it would fail the same way every minute.
+/// fails, the changes stay unread and are tried again on the next tick; see
+/// [`not_started`] for a workflow that keeps failing.
 async fn start_changed(pool: &PgPool, workflow: Uuid, now: NaiveDateTime) -> Result<(), ApiError> {
     let tried = async {
         let mut tx = pool.begin().await?;
@@ -1203,16 +1215,117 @@ async fn start_changed(pool: &PgPool, workflow: Uuid, now: NaiveDateTime) -> Res
             Err(error) if error.status() == StatusCode::NOT_FOUND => return Ok(()),
             other => other?,
         };
+        sqlx::query("UPDATE workflows SET start_failures = 0 WHERE id = $1 AND start_failures > 0")
+            .bind(workflow)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         Ok::<(), ApiError>(())
     }
     .await;
     if tried.is_err() {
         let mut tx = pool.begin().await?;
-        read_from_now(&mut tx, workflow).await?;
+        not_started(&mut tx, workflow, now).await?;
         tx.commit().await?;
     }
     tried
+}
+
+/// Counts a tick on which a workflow's changes could not start it, in a
+/// transaction of its own. On the `MAX_START_FAILURES`th in a row the
+/// workflow is moved past the changes that tick read, and a failed run is
+/// saved so that its owner is told: left where it was, it would fail the
+/// same way every minute.
+async fn not_started(
+    conn: &mut PgConnection,
+    workflow: Uuid,
+    now: NaiveDateTime,
+) -> Result<(), ApiError> {
+    let row = sqlx::query(
+        "UPDATE workflows SET start_failures = start_failures + 1 WHERE id = $1 \
+         RETURNING start_failures, account_id, user_id, instructions, tool, on_record, \
+         on_action, last_change_id",
+    )
+    .bind(workflow)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(row) = row else { return Ok(()) };
+    if row.try_get::<i32, _>("start_failures")? < MAX_START_FAILURES {
+        return Ok(());
+    }
+    let account: Uuid = row.try_get("account_id")?;
+    let watched = (
+        row.try_get::<Option<String>, _>("on_record")?,
+        row.try_get::<Option<String>, _>("on_action")?,
+        row.try_get::<Option<i64>, _>("last_change_id")?,
+    );
+    let read_to = match watched {
+        (Some(record), Some(action), Some(cursor)) => {
+            batch(&unhandled(conn, account, &record, &action, cursor).await?).0
+        }
+        _ => None,
+    };
+    sqlx::query(
+        "UPDATE workflows SET start_failures = 0, \
+         last_change_id = COALESCE($2, last_change_id) WHERE id = $1",
+    )
+    .bind(workflow)
+    .bind(read_to)
+    .execute(&mut *conn)
+    .await?;
+    let prompt = match row.try_get::<Option<String>, _>("tool")? {
+        Some(tool) => fixed_step::prompt(&tool),
+        None => row
+            .try_get::<Option<String>, _>("instructions")?
+            .unwrap_or_default(),
+    };
+    let run = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO ai_runs (id, user_id, account_id, prompt, context, conversation_id, \
+         workflow_id, status, error, transcript, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $1, $6, 'failed', $7, '[]'::jsonb, $8, $8)",
+    )
+    .bind(run)
+    .bind(row.try_get::<Uuid, _>("user_id")?)
+    .bind(account)
+    .bind(prompt)
+    .bind(json!({ "unattended": true }))
+    .bind(workflow)
+    .bind(NOT_STARTED)
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    ended(conn, run).await?;
+    Ok(())
+}
+
+/// Tells a workflow's owner, once in 24 hours, that it has started
+/// `MAX_PER_DAY` runs and waits. The changes stay unread.
+async fn notify_capped(
+    conn: &mut PgConnection,
+    workflow: Uuid,
+    account: Uuid,
+    user: Uuid,
+    name: &str,
+    now: NaiveDateTime,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE workflows SET limit_notified_at = $2 WHERE id = $1")
+        .bind(workflow)
+        .bind(now)
+        .execute(&mut *conn)
+        .await?;
+    notifications::notify_member(
+        conn,
+        ForMember {
+            account,
+            user,
+            kind: "workflow_limit",
+            title: &format!("{name} reached {MAX_PER_DAY} runs today"),
+            body: Some("It carries on tomorrow with the changes that are waiting."),
+            path: &path(account, workflow),
+        },
+    )
+    .await
 }
 
 /// A row of `changes` that a change trigger reads.
@@ -1224,9 +1337,10 @@ struct Change {
     /// The MCP client's name.
     client: Option<String>,
     at: NaiveDateTime,
-    /// For a `sync` change: the origin of the change made to the same record
-    /// just before it, when that was no more than `LOOP_WINDOW` earlier.
-    earlier_origin: Option<String>,
+    /// For a `sync` change: whether the change made to the same record just
+    /// before it, no more than `LOOP_WINDOW` earlier, was made here and not
+    /// pulled from a provider.
+    echo: bool,
 }
 
 /// The changes a workflow has not read, oldest first: those after `cursor`
@@ -1241,10 +1355,10 @@ async fn unhandled(
 ) -> Result<Vec<Change>, sqlx::Error> {
     let rows = sqlx::query(
         "SELECT c.id, c.record_id, c.origin, c.client, c.created_at, \
-         CASE WHEN c.origin = 'sync' THEN (SELECT p.origin FROM changes p \
-         WHERE p.account_id = c.account_id AND p.record_id = c.record_id \
+         c.origin IS NOT DISTINCT FROM 'sync' AND COALESCE((SELECT p.origin IS DISTINCT FROM 'sync' \
+         FROM changes p WHERE p.account_id = c.account_id AND p.record_id = c.record_id \
          AND p.record_type = c.record_type AND p.id < c.id AND p.created_at >= c.created_at - $5 \
-         ORDER BY p.id DESC LIMIT 1) END AS earlier_origin \
+         ORDER BY p.id DESC LIMIT 1), false) AS echo \
          FROM changes c WHERE c.account_id = $1 AND c.record_type = $2 AND c.action = $3 \
          AND c.id > $4 AND c.origin IS DISTINCT FROM 'agent' ORDER BY c.id LIMIT $6",
     )
@@ -1264,7 +1378,7 @@ async fn unhandled(
                 origin: row.try_get("origin")?,
                 client: row.try_get("client")?,
                 at: row.try_get("created_at")?,
-                earlier_origin: row.try_get("earlier_origin")?,
+                echo: row.try_get("echo")?,
             })
         })
         .collect()
@@ -1288,9 +1402,9 @@ struct Batch {
 /// What a workflow does with the changes it has not read, oldest first: the
 /// newest one it reads, and the run to start for them, if any. It reads
 /// rows until they name `MAX_RECORDS` different records and leaves the rest
-/// for the next run. A change pulled from a provider just after the app's
-/// own AI changed the same record is that change coming back, and starts
-/// nothing: an event the AI edits is pushed to the provider and pulled again.
+/// for the next run. A change pulled from a provider just after the same
+/// record was changed here is that change coming back, and starts nothing:
+/// a task or event edited here is pushed to the provider and pulled again.
 fn batch(rows: &[Change]) -> (Option<i64>, Option<Batch>) {
     let mut seen = HashSet::new();
     let mut records = Vec::new();
@@ -1302,9 +1416,7 @@ fn batch(rows: &[Change]) -> (Option<i64>, Option<Batch>) {
             break;
         }
         read_to = Some(row.id);
-        let came_back =
-            row.origin.as_deref() == Some("sync") && row.earlier_origin.as_deref() == Some("agent");
-        if came_back {
+        if row.echo {
             continue;
         }
         if seen.insert(row.record) {
@@ -1377,9 +1489,9 @@ enum Limit {
     /// A run started less than `MIN_GAP` ago. The changes stay unread and
     /// start one run together once the gap has passed.
     Wait,
-    /// `MAX_PER_DAY` runs started in the last 24 hours. The changes are
-    /// read without a run, so that they do not all start runs a day late.
-    Skip,
+    /// `MAX_PER_DAY` runs started in the last 24 hours. The changes stay
+    /// unread until one of those runs is a day old.
+    Capped,
 }
 
 /// `starts`: when the workflow's runs that changes started, in the last 24
@@ -1391,7 +1503,7 @@ fn limit(now: NaiveDateTime, starts: &[NaiveDateTime]) -> Limit {
         .filter(|start| since(start) < TimeDelta::days(1))
         .count();
     if today >= MAX_PER_DAY {
-        Limit::Skip
+        Limit::Capped
     } else if starts.iter().any(|start| since(start) < MIN_GAP) {
         Limit::Wait
     } else {
@@ -1435,15 +1547,26 @@ fn reacting(runs: &[Reason]) -> Option<(&str, usize)> {
     (count > 0).then_some((client, count))
 }
 
-/// The newest `count` runs of a workflow, newest first.
+/// The MCP client to pause a workflow for: the one its newest `LOOP_RUNS`
+/// runs all reacted to.
+fn looping(runs: &[Reason]) -> Option<&str> {
+    reacting(runs)
+        .filter(|(_, count)| *count >= LOOP_RUNS)
+        .map(|(client, _)| client)
+}
+
+/// The newest `count` runs of a workflow, newest first, leaving out those
+/// from before it was last resumed: its owner has looked at those.
 async fn reasons(
     conn: &mut PgConnection,
     workflow: Uuid,
     count: usize,
 ) -> Result<Vec<Reason>, sqlx::Error> {
     let rows: Vec<(Option<String>, Option<bool>)> = sqlx::query_as(
-        "SELECT started_by, started_soon FROM ai_runs WHERE workflow_id = $1 \
-         ORDER BY created_at DESC, id DESC LIMIT $2",
+        "SELECT r.started_by, r.started_soon FROM ai_runs r \
+         JOIN workflows w ON w.id = r.workflow_id WHERE r.workflow_id = $1 \
+         AND (w.resumed_at IS NULL OR r.created_at > w.resumed_at) \
+         ORDER BY r.created_at DESC, r.id DESC LIMIT $2",
     )
     .bind(workflow)
     .bind(i64::try_from(count).unwrap_or(i64::MAX))
@@ -1469,12 +1592,9 @@ async fn pause_if_looping(
     name: &str,
 ) -> Result<(), sqlx::Error> {
     let runs = reasons(conn, workflow, LOOP_RUNS).await?;
-    let Some((client, count)) = reacting(&runs) else {
+    let Some(client) = looping(&runs) else {
         return Ok(());
     };
-    if count < LOOP_RUNS {
-        return Ok(());
-    }
     sqlx::query(
         "UPDATE workflows SET enabled = false, next_run_at = NULL, may_loop_client = $2 \
          WHERE id = $1",
@@ -1920,7 +2040,7 @@ mod tests {
             origin: origin.map(str::to_string),
             client: (origin == Some("mcp")).then(|| "Claude".to_string()),
             at: utc(&format!("2026-12-07 10:{minute:02}")),
-            earlier_origin: None,
+            echo: false,
         }
     }
 
@@ -1964,9 +2084,9 @@ mod tests {
     }
 
     #[test]
-    fn a_synced_change_that_follows_the_agents_own_starts_nothing_and_is_read() {
+    fn a_synced_change_that_comes_back_starts_nothing_and_is_read() {
         let came_back = |id| Change {
-            earlier_origin: Some("agent".into()),
+            echo: true,
             ..change(id, 1, Some("sync"), 0)
         };
         assert_eq!(batch(&[came_back(7), came_back(9)]), (Some(9), None));
@@ -1975,12 +2095,6 @@ mod tests {
         assert_eq!(read_to, Some(9));
         assert_eq!(run.records, vec![record(2)]);
         assert_eq!(run.started_by, "sync");
-        // After a person's change, a synced one is news.
-        let after_person = Change {
-            earlier_origin: None,
-            ..change(3, 1, Some("sync"), 0)
-        };
-        assert_eq!(batch(&[after_person]).1.unwrap().records, vec![record(1)]);
     }
 
     #[test]
@@ -2021,11 +2135,11 @@ mod tests {
                 .collect()
         };
         assert_eq!(limit(now, &hourly(23)), Limit::Start);
-        assert_eq!(limit(now, &hourly(24)), Limit::Skip);
-        // Over the limit and inside the gap, the changes are still dropped.
+        assert_eq!(limit(now, &hourly(24)), Limit::Capped);
+        // Over the limit and inside the gap, the owner is still told.
         let mut busy = hourly(24);
         busy.push(now - TimeDelta::minutes(1));
-        assert_eq!(limit(now, &busy), Limit::Skip);
+        assert_eq!(limit(now, &busy), Limit::Capped);
         // The oldest of 24 is now more than 24 hours ago.
         assert_eq!(
             limit(now + TimeDelta::minutes(25), &hourly(24)),
@@ -2041,15 +2155,17 @@ mod tests {
     }
 
     #[test]
-    fn three_runs_in_a_row_that_react_to_one_mcp_client_may_be_a_loop() {
+    fn five_runs_in_a_row_that_react_to_one_mcp_client_may_be_a_loop() {
         let claude = Some("mcp:Claude");
-        let three = [
-            reason(claude, true),
-            reason(claude, true),
-            reason(claude, true),
-        ];
-        assert_eq!(reacting(&three), Some(("Claude", 3)));
-        assert_eq!(reacting(&three[..2]), Some(("Claude", 2)));
+        let five: Vec<Reason> = (0..5).map(|_| reason(claude, true)).collect();
+        assert_eq!(reacting(&five), Some(("Claude", 5)));
+        assert_eq!(looping(&five), Some("Claude"));
+        assert_eq!(reacting(&five[..4]), Some(("Claude", 4)));
+        assert_eq!(looping(&five[..4]), None);
+        // The fifth newest run was a person's.
+        let mut broken = five;
+        broken[4] = reason(Some("person"), true);
+        assert_eq!(looping(&broken), None);
 
         // A person's change among them.
         for by in [Some("person"), Some("mixed"), Some("sync"), None] {
