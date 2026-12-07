@@ -175,8 +175,11 @@ save (`src/routes/ai/workspace.rs`, `run` and `opened`). The resource
 (`src/routes/ai/endpoint.rs`, `find_record`). The ring reaches
 these tools only on reads and on the writes `/mcp` runs without an undo
 snapshot (`src/routes/ai/executor.rs`, `run_unlogged`), so no opened text is
-kept in `ai_actions`. A token without the keys still gets ciphertext, and its
-writes to sealed text are refused as locked. Search (`notes_list` with a
+kept in `ai_actions`. A token without the keys gets no ciphertext: each sealed
+record's `ciphertext` and `key_version` give way to `"encrypted": "End-to-end
+encrypted: its text can't be read here."`, in tool answers and resource reads
+(`src/routes/ai/endpoint.rs`, `Caller::readable`). Its writes to sealed text
+are refused as locked. Search (`notes_list` with a
 query, and `search`) still reads only the plain columns, so it does not find
 sealed pages. A key token may write plain tasks and events from what it
 read; the plain-copy guard that stops extensions doing so is not applied to
@@ -364,6 +367,6 @@ server keeps the pending sign-in and tokens encrypted
 | 14 | Android storage of the device key is not in this repo yet. It needs a row in section 2 when built. |
 | 15 | The API and the export handle an unreadable sealed row differently: `serialize_all` in `src/routes/pages.rs` answers a blank sealed field as null plus the ciphertext, and `src/routes/export.rs` (`add_sealed`) adds only the ciphertext to the row it already built from the stored columns. Check which plain columns each one writes for a page sealed after its title was set, and make the core crate's rule the same for both. |
 | 16 | Closed for the Rust server. REST search and MCP search both read the plain columns and skip sealed pages (section 5, Server search); nothing decrypts in the server to search, also for a key token on `/mcp` (17). |
-| 17 | Closed. Owner decision 2026-11-17: an AI client given the keys may read encrypted notes, and may write plain tasks and events from them, with no plain-copy guard on `/mcp`. The MCP notes and events tools now open and seal with the key token's ring as the REST controllers do (section 3.1; `src/routes/ai/workspace.rs`, `run`). A token without the keys still reads ciphertext. Contract case `sealed/key-token-opens-notes-through-mcp`. |
+| 17 | Closed. Owner decision 2026-11-17: an AI client given the keys may read encrypted notes, and may write plain tasks and events from them, with no plain-copy guard on `/mcp`. The MCP notes and events tools now open and seal with the key token's ring as the REST controllers do (section 3.1; `src/routes/ai/workspace.rs`, `run`). A token without the keys gets a note that a sealed record is encrypted in place of its ciphertext (owner decision 2026-12-07). Contract cases `sealed/key-token-opens-notes-through-mcp` and `sealed/mcp-token-without-keys-gets-no-ciphertext`. |
 | 18 | Closed. A finished capture or "Ask about this" run in a workspace whose notes are sealed, and every finished run when the notes become sealed, keeps no transcript: it is cleared with `prompt` and `context.selection` in the transaction that ends the run (`src/routes/ai/agent.rs`, `forget_sealed_text`; `src/routes/extension_encryptions.rs`, `redact_ai_history`). A later reply in that conversation starts from the earlier replies, not the earlier text (`opening`, `retold`). Contract case `ai/capture-in-encrypted-notes-keeps-no-prompt`. |
 | 19 | Accepted. `tasks.source_anchor` and `page_id` tell the server which daily note and entry time a task came from, even when the note is sealed. They stay: tasks link notes in plain elsewhere too, and task titles are plain (6). |

@@ -737,22 +737,36 @@ pub(super) fn for_model(reply: Reply) -> (String, bool) {
     }
 }
 
+/// `value` for a reader that holds no keys: each sealed record carries a
+/// note that it is encrypted instead of its ciphertext.
+pub(super) fn without_ciphertext(value: &Value) -> Value {
+    sealed_noted(value, false)
+}
+
 fn without_nulls(value: &Value) -> Value {
+    sealed_noted(value, true)
+}
+
+/// `value` with each sealed record's `ciphertext` and `key_version`
+/// replaced by [`SEALED_NOTE`], and its null fields left out with `drop_nulls`.
+fn sealed_noted(value: &Value, drop_nulls: bool) -> Value {
     match value {
         Value::Object(map) => {
             let sealed = map.get("ciphertext").is_some_and(|c| !c.is_null());
             let hidden = |k: &str| sealed && matches!(k, "ciphertext" | "key_version");
             let mut out: Map<String, Value> = map
                 .iter()
-                .filter(|(k, v)| !v.is_null() && !hidden(k))
-                .map(|(k, v)| (k.clone(), without_nulls(v)))
+                .filter(|(k, v)| (!drop_nulls || !v.is_null()) && !hidden(k))
+                .map(|(k, v)| (k.clone(), sealed_noted(v, drop_nulls)))
                 .collect();
             if sealed {
                 out.insert("encrypted".into(), json!(SEALED_NOTE));
             }
             Value::Object(out)
         }
-        Value::Array(items) => Value::Array(items.iter().map(without_nulls).collect()),
+        Value::Array(items) => {
+            Value::Array(items.iter().map(|v| sealed_noted(v, drop_nulls)).collect())
+        }
         other => other.clone(),
     }
 }

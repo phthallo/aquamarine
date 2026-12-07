@@ -25,7 +25,48 @@ pub const CASES: &[Case] = &[
         "sealed/assistant-model-gets-no-ciphertext",
         assistant_no_ciphertext,
     ),
+    case(
+        "sealed/mcp-token-without-keys-gets-no-ciphertext",
+        keyless_mcp_no_ciphertext,
+    ),
 ];
+
+/// An MCP token without keys could not open a sealed note, so it gets a
+/// note that the record is encrypted in place of the ciphertext.
+fn keyless_mcp_no_ciphertext(env: &Env) -> Outcome {
+    let Sealed { ws, pages: key, .. } = sealed_workspace(env)?;
+    let id = Uuid::new_v4().to_string();
+    let ciphertext = seal(
+        &key,
+        &ws,
+        "pages",
+        &id,
+        json!({ "title": "Diary", "body": "Dear diary" }),
+    )?;
+    ws.post(
+        "/pages",
+        json!({ "id": id, "ciphertext": ciphertext, "key_version": 1 }),
+    )?
+    .status(201)?;
+    let plain = ws.scoped(&["read:notes"])?;
+    let tool = mcp_tool(&ws, &plain, "notes_get", json!({ "id": id }))?;
+    let resource = mcp_text(
+        &ws,
+        &plain,
+        "resources/read",
+        json!({ "uri": format!("aquamarine://notes/{id}") }),
+        "/result/contents/0/text",
+    )?;
+    for (read, what) in [(tool, "notes_get"), (resource, "resources/read")] {
+        if read.contains(&ciphertext) || read.contains("key_version") {
+            return Err(format!("{what} sent the ciphertext: {read}"));
+        }
+        if !read.contains("can't be read here") {
+            return Err(format!("{what} is not marked encrypted: {read}"));
+        }
+    }
+    Ok(())
+}
 
 const CORE: &str = "aquamarine";
 
