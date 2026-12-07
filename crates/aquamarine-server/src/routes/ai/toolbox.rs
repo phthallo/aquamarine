@@ -697,7 +697,10 @@ pub(super) async fn summary(
                 format!("Edit {name}: {}", parts.join(", "))
             }
         }
-        "notes_append" => format!("Add to {}", page(conn, account, &arg("id")).await?),
+        "notes_append" => match workspace::daily_date(args, zone) {
+            Ok(Some(day)) => format!("Add to the daily note for {}", day.format("%-d %b")),
+            _ => format!("Add to {}", page(conn, account, &arg("id")).await?),
+        },
         "notes_replace_section" => format!(
             "Edit {}: rewrite {}",
             page(conn, account, &arg("id")).await?,

@@ -5,7 +5,8 @@
 //! `extension_tools.rs`.
 use std::collections::HashMap;
 
-use chrono::{Days, NaiveTime};
+use chrono::{Days, NaiveDate, NaiveTime};
+use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -226,9 +227,13 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_append",
             "write:notes",
-            "Add Markdown to the end of a note, keeping what it holds.",
-            json!({ "id": id, "text": body }),
-            &["id", "text"],
+            "Add Markdown to the end of a note, keeping what it holds. Name the note by `id`, or give `date` for a daily note.",
+            json!({
+                "id": id,
+                "date": { "type": "string", "description": "In place of id: YYYY-MM-DD, or today, for that day's daily note, which is made when missing" },
+                "text": body,
+            }),
+            &["text"],
         ),
         tool(
             "notes_replace_section",
@@ -852,6 +857,29 @@ fn present(args: &Map<String, Value>, key: &str) -> bool {
 
 fn text(args: &Map<String, Value>, key: &str) -> String {
     args.get(key).map(params::to_s).unwrap_or_default()
+}
+
+/// The day whose daily note a `notes_append` names with `date`; `None` when
+/// it names its note by `id`. `today` is today in `zone`. `Err` is what the
+/// tool answers when it names no note.
+pub(super) fn daily_date(
+    args: &Map<String, Value>,
+    zone: Tz,
+) -> Result<Option<NaiveDate>, &'static str> {
+    if present(args, "id") {
+        return Ok(None);
+    }
+    if !present(args, "date") {
+        return Err("give the note's id, or the date of a daily note");
+    }
+    let date = text(args, "date");
+    let date = date.trim();
+    if date.eq_ignore_ascii_case("today") {
+        return Ok(Some(time::today(zone)));
+    }
+    NaiveDate::parse_from_str(date, "%Y-%m-%d")
+        .map(Some)
+        .map_err(|_| "date must be YYYY-MM-DD or today")
 }
 
 /// `body` with `text` after it, a blank line between them.
@@ -1873,6 +1901,27 @@ mod tests {
             "# Log\n- one\n\n- two\n"
         );
         assert_eq!(appended("", "- two\n"), "- two\n");
+    }
+
+    #[test]
+    fn an_append_names_its_note_by_id_or_by_the_date_of_a_daily_note() {
+        let zone = time::zone("Australia/Sydney");
+        let day = |args: Value| daily_date(args.as_object().unwrap(), zone);
+        let date = NaiveDate::from_ymd_opt(2026, 12, 7);
+        assert_eq!(day(json!({ "date": "2026-12-07" })), Ok(date));
+        assert_eq!(day(json!({ "id": " ", "date": " 2026-12-07 " })), Ok(date));
+        assert_eq!(day(json!({ "date": "Today" })), Ok(Some(time::today(zone))));
+        assert_eq!(day(json!({ "id": "p1", "date": "2026-12-07" })), Ok(None));
+        for bad in ["tomorrow", "07/12/2026", "2026-13-01", "2026-12-07T09:00"] {
+            assert_eq!(
+                day(json!({ "date": bad })),
+                Err("date must be YYYY-MM-DD or today"),
+            );
+        }
+        assert_eq!(
+            day(json!({ "date": null })),
+            Err("give the note's id, or the date of a daily note"),
+        );
     }
 
     #[test]

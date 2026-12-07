@@ -1417,6 +1417,20 @@ async fn handle(
             },
         }
     }
+    if tool.server.is_none() && tool.name == "notes_append" {
+        // The day is stored, so a change accepted on a later day still goes
+        // to the note the run meant by "today".
+        match workspace::daily_date(&args, ws.zone) {
+            Ok(Some(day)) => {
+                args.remove("id");
+                args.insert("date".into(), json!(day.format("%Y-%m-%d").to_string()));
+            }
+            Ok(None) => {
+                args.remove("date");
+            }
+            Err(message) => return Ok(result(&call.id, message, true)),
+        }
+    }
     if tool.server.is_none() && replaces_body(&tool.name, &args) {
         if seen.notes.only_sections(&args) {
             return Ok(result(&call.id, SECTIONS_ONLY_REFUSED, true));

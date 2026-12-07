@@ -18,7 +18,7 @@ use crate::auth::Session;
 use crate::changes::Changes;
 use crate::params::{self, Params};
 use crate::routes::pages::publications::Publisher;
-use crate::routes::pages::{announce, archive_page, restore_page, save_page};
+use crate::routes::pages::{announce, archive_page, find_or_create_daily, restore_page, save_page};
 use crate::routes::sealed;
 use crate::routes::tasks::{self, Ws};
 use crate::routes::{calendar, projects};
@@ -139,7 +139,13 @@ pub(super) async fn run_unlogged(
         .execute(&mut *conn)
         .await?;
     let mut writes = Writes::new(ws.account_id);
-    let reply = run(conn, ws, Some(session), true, &mut writes, tool, args).await?;
+    let reply = match daily_note(conn, ws, Some(session), &mut writes, tool, args).await? {
+        Ok(dated) => {
+            let args = dated.as_ref().unwrap_or(args);
+            run(conn, ws, Some(session), true, &mut writes, tool, args).await?
+        }
+        Err(refusal) => refusal,
+    };
     if reply.error {
         sqlx::query("ROLLBACK TO SAVEPOINT executor")
             .execute(&mut *conn)
@@ -154,6 +160,42 @@ pub(super) async fn run_unlogged(
         events.extend(announce(conn, ws.account_id, page).await?);
     }
     Ok((events, reply))
+}
+
+/// For a `notes_append` that names its note by `date`: the arguments with
+/// the id of that day's daily note, which is made when missing. `None` for
+/// any other call; `Err` is the tool's failure. `session`: a caller whose
+/// token may carry the pages keys, without which an end-to-end encrypted
+/// workspace is refused.
+async fn daily_note(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    session: Option<&Session>,
+    writes: &mut Writes,
+    tool: &Tool,
+    args: &Map<String, Value>,
+) -> Result<Result<Option<Map<String, Value>>, workspace::Reply>, ApiError> {
+    if tool.extension.is_some() || tool.name != "notes_append" {
+        return Ok(Ok(None));
+    }
+    let day = match workspace::daily_date(args, ws.zone) {
+        Ok(None) => return Ok(Ok(None)),
+        Ok(Some(day)) => day,
+        Err(message) => return Ok(Err(workspace::failure(message, Map::new()))),
+    };
+    let keys = match session {
+        Some(session) => sealed::keys(conn, session, ws.account_id, "pages").await?,
+        None => None,
+    };
+    let changes = &mut writes.changes;
+    match find_or_create_daily(conn, ws.account_id, day, keys.as_ref(), changes).await {
+        Ok(id) => {
+            let mut args = args.clone();
+            args.insert("id".into(), json!(id.to_string()));
+            Ok(Ok(Some(args)))
+        }
+        Err(error) => workspace::reply(Err(error)).map(Err),
+    }
 }
 
 /// A workspace or extension tool run now. `unlogged`: nothing keeps a copy
@@ -309,6 +351,11 @@ async fn run_workspace(
     sealed: Option<&SealedEvent>,
 ) -> Result<Option<(workspace::Reply, Option<Value>)>, ApiError> {
     let name = tool.name.as_str();
+    let dated = match daily_note(conn, ws, None, writes, tool, args).await? {
+        Ok(dated) => dated,
+        Err(refusal) => return Ok(Some((refusal, None))),
+    };
+    let args = dated.as_ref().unwrap_or(args);
     let id = args.get("id").map(params::to_s).unwrap_or_default();
     let before = match &tool.extension {
         Some(declared) => {

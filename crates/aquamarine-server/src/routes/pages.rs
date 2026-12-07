@@ -1138,71 +1138,92 @@ async fn titled(
     Ok(None)
 }
 
-/// `GET /pages/daily`: today's note in the workspace's zone, under "Daily
-/// notes" and from the "Daily note" template, made when missing (201).
-async fn daily(ctx: PageCtx, State(state): State<AppState>) -> Result<Response, ApiError> {
-    let account = ctx.account.id;
-    let day = time::today(ctx.zone);
+/// The id of the daily note for `day`, made when missing. Without `keys`,
+/// a workspace whose notes are end-to-end encrypted is refused as locked:
+/// its daily note cannot be found by title, nor a new one sealed.
+pub(crate) async fn find_or_create_daily(
+    conn: &mut PgConnection,
+    account: Uuid,
+    day: NaiveDate,
+    keys: Option<&Keys>,
+    changes: &mut Changes,
+) -> Result<Uuid, ApiError> {
+    if keys.is_none()
+        && sealed::current_version(conn, account, SEALED)
+            .await?
+            .is_some()
+    {
+        return Err(locked(
+            "this note is end-to-end encrypted; change it on a device that holds the key",
+        ));
+    }
+    Ok(daily_note(conn, account, day, keys, changes).await?.0.id)
+}
+
+/// The note titled with `day` as `YYYY-MM-DD`, and whether it was made now:
+/// under "Daily notes" and from the "Daily note" template. Holds a lock on
+/// the workspace's daily notes until the transaction ends.
+async fn daily_note(
+    conn: &mut PgConnection,
+    account: Uuid,
+    day: NaiveDate,
+    keys: Option<&Keys>,
+    changes: &mut Changes,
+) -> Result<(PageRow, bool), ApiError> {
     let title = day.format("%Y-%m-%d").to_string();
-    let mut tx = state.pool.begin().await?;
     // Two requests at once would each find no note and each make one.
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
         .bind(format!("daily:{account}"))
-        .execute(&mut *tx)
+        .execute(&mut *conn)
         .await?;
-    let keys = ring(&mut tx, &ctx).await?;
-    let keys = keys.as_ref();
     let existing = titled(
-        &mut tx,
+        conn,
         account,
         keys,
         "AND kind = 'page' AND template = false",
         &title,
     )
     .await?;
-    let mut changes = Changes::new(account);
-    let (page, created) = match existing {
-        Some(page) => (page, false),
+    if let Some(page) = existing {
+        return Ok((page, false));
+    }
+    let folder = titled(
+        conn,
+        account,
+        keys,
+        "AND parent_id IS NULL AND template = false AND kind = 'folder'",
+        DAILY_FOLDER,
+    )
+    .await?;
+    let folder = match folder {
+        Some(folder) => folder,
         None => {
-            let folder = titled(
-                &mut tx,
-                account,
-                keys,
-                "AND parent_id IS NULL AND template = false AND kind = 'folder'",
-                DAILY_FOLDER,
-            )
-            .await?;
-            let folder = match folder {
-                Some(folder) => folder,
-                None => {
-                    let mut page = PageRow::new();
-                    page.title = DAILY_FOLDER.into();
-                    page.kind = "folder".into();
-                    Save::create(page)
-                        .run(&mut tx, account, &mut changes, keys)
-                        .await?
-                }
-            };
-            let template = titled(
-                &mut tx,
-                account,
-                keys,
-                "AND template = true",
-                DAILY_TEMPLATE,
-            )
-            .await?;
             let mut page = PageRow::new();
-            page.body = template
-                .map(|t| t.rendered_body(&title, day))
-                .unwrap_or_default();
-            page.title = title;
-            page.parent_id = Some(folder.id);
-            let page = Save::create(page)
-                .run(&mut tx, account, &mut changes, keys)
-                .await?;
-            (page, true)
+            page.title = DAILY_FOLDER.into();
+            page.kind = "folder".into();
+            Save::create(page).run(conn, account, changes, keys).await?
         }
     };
+    let template = titled(conn, account, keys, "AND template = true", DAILY_TEMPLATE).await?;
+    let mut page = PageRow::new();
+    page.body = template
+        .map(|t| t.rendered_body(&title, day))
+        .unwrap_or_default();
+    page.title = title;
+    page.parent_id = Some(folder.id);
+    let page = Save::create(page).run(conn, account, changes, keys).await?;
+    Ok((page, true))
+}
+
+/// `GET /pages/daily`: today's note in the workspace's zone, made when
+/// missing (201).
+async fn daily(ctx: PageCtx, State(state): State<AppState>) -> Result<Response, ApiError> {
+    let account = ctx.account.id;
+    let day = time::today(ctx.zone);
+    let mut tx = state.pool.begin().await?;
+    let keys = ring(&mut tx, &ctx).await?;
+    let mut changes = Changes::new(account);
+    let (page, created) = daily_note(&mut tx, account, day, keys.as_ref(), &mut changes).await?;
     let events = changes.save(&mut tx).await?;
     let mut out = serialize(&mut tx, &page, ctx.zone).await?;
     tx.commit().await?;

@@ -2153,13 +2153,19 @@
     {
       "name": "notes_append",
       "scope": "write:notes",
-      "description": "Add Markdown to the end of a note, keeping what it holds.",
+      "description": "Add Markdown to the end of a note, keeping what it holds. Name the note by `id`, or give `date` for a daily note.",
       "arguments": [
         {
           "name": "id",
           "type": "string",
-          "required": true,
+          "required": false,
           "description": "The record's id"
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "required": false,
+          "description": "In place of id: YYYY-MM-DD, or today, for that day's daily note, which is made when missing"
         },
         {
           "name": "text",
