@@ -51,13 +51,9 @@ function readText(file: File): Promise<string> {
   });
 }
 
+// Presets keep the default accent, so a preset's style names it instead.
 function describe(snap: ThemeSnapshot) {
-  const overrides = Object.values(snap.tokens).reduce((n, t) => n + Object.keys(t).length, 0);
-  const parts = [snap.look.theme, snap.look.accent, snap.look.font];
-  if (overrides) parts.push(`${overrides} ${overrides === 1 ? "override" : "overrides"}`);
-  if (snap.style) parts.push(`${snap.style} style`);
-  if (snap.css.trim()) parts.push("custom CSS");
-  return parts.join(" · ");
+  return `${snap.look.theme} · ${snap.style ? `${snap.style} style` : snap.look.accent}`;
 }
 
 // Every change saves as it is made. Dragging a colour picker previews
