@@ -9,10 +9,9 @@ use uuid::Uuid;
 use super::executor::Failure;
 use super::toolbox::quoted;
 use super::workspace::{self, Reply, SealedEvent};
-use crate::auth::Session;
 use crate::changes::Changes;
 use crate::json_schema::ruby_to_s;
-use crate::key_ring::Keys;
+use crate::key_ring::{KeySource, Keys};
 use crate::routes::extension_records::{self, LIST_LIMIT, Narrow, Records};
 use crate::routes::extensions::{self, Install};
 use crate::{ApiError, encryption, params, tags};
@@ -37,7 +36,7 @@ impl Declared {
         self.field("action")
     }
 
-    fn collection(&self) -> String {
+    pub(super) fn collection(&self) -> String {
         self.field("collection")
     }
 
@@ -153,19 +152,19 @@ pub(super) async fn declared(
     Ok(out)
 }
 
-/// `install.records(collection)` with the key ring of `session`, which only
-/// an MCP client's aqm_ token has.
+/// `install.records(collection)` with the keys of `keys_from`: an MCP
+/// client's aqm_ token, or a keyed workflow run's copies for a read.
 async fn records(
     conn: &mut PgConnection,
     account: Uuid,
     zone: Tz,
-    session: Option<&Session>,
+    keys_from: Option<KeySource<'_>>,
     install: Install,
     collection: String,
 ) -> Result<Records, ApiError> {
-    let keys = match session {
-        Some(session) => {
-            Keys::load(conn, session, account, &install.extension_id, &collection).await?
+    let keys = match keys_from {
+        Some(source) => {
+            Keys::from_source(conn, source, account, &install.extension_id, &collection).await?
         }
         None => None,
     };
@@ -183,11 +182,19 @@ async fn records_of(
     conn: &mut PgConnection,
     account: Uuid,
     zone: Tz,
-    session: Option<&Session>,
+    keys_from: Option<KeySource<'_>>,
     declared: &Declared,
 ) -> Result<Records, ApiError> {
     let install = declared.install.clone();
-    records(conn, account, zone, session, install, declared.collection()).await
+    records(
+        conn,
+        account,
+        zone,
+        keys_from,
+        install,
+        declared.collection(),
+    )
+    .await
 }
 
 /// `McpWorkspace#run_extension`, answered as `run` answers it.
@@ -196,24 +203,24 @@ pub(super) async fn run(
     conn: &mut PgConnection,
     account: Uuid,
     zone: Tz,
-    session: Option<&Session>,
+    keys_from: Option<KeySource<'_>>,
     changes: &mut Changes,
     declared: &Declared,
     args: &Map<String, Value>,
 ) -> Result<Reply, ApiError> {
-    workspace::reply(execute(conn, account, zone, session, changes, declared, args).await)
+    workspace::reply(execute(conn, account, zone, keys_from, changes, declared, args).await)
 }
 
 async fn execute(
     conn: &mut PgConnection,
     account: Uuid,
     zone: Tz,
-    session: Option<&Session>,
+    keys_from: Option<KeySource<'_>>,
     changes: &mut Changes,
     declared: &Declared,
     args: &Map<String, Value>,
 ) -> Result<Value, ApiError> {
-    let records = records_of(conn, account, zone, session, declared).await?;
+    let records = records_of(conn, account, zone, keys_from, declared).await?;
     // A token that carries keys reaches only the collections it has keys for.
     let encrypted = declared.encrypted();
     let holds = encrypted && records.sealing_version().is_some();
@@ -326,14 +333,14 @@ pub(super) async fn summary(
     conn: &mut PgConnection,
     account: Uuid,
     zone: Tz,
-    session: Option<&Session>,
+    keys_from: Option<KeySource<'_>>,
     declared: &Declared,
     args: &Map<String, Value>,
 ) -> Result<String, ApiError> {
     let truthy = |v: &&Value| !matches!(v, Value::Null | Value::Bool(false));
     let mut label: Option<Value> = None;
     if args.get("id").is_some_and(params::present) {
-        let records = records_of(conn, account, zone, session, declared).await?;
+        let records = records_of(conn, account, zone, keys_from, declared).await?;
         let id = args.get("id").map(params::to_s);
         let found = match extension_records::find(conn, &records, id.as_deref()).await {
             Ok(record) => Some(record),
@@ -378,7 +385,7 @@ pub(super) async fn snapshot(
     conn: &mut PgConnection,
     account: Uuid,
     zone: Tz,
-    session: Option<&Session>,
+    keys_from: Option<KeySource<'_>>,
     declared: &Declared,
     id: &str,
 ) -> Result<Option<Value>, ApiError> {
@@ -386,7 +393,7 @@ pub(super) async fn snapshot(
     if action != "update" && action != "delete" {
         return Ok(None);
     }
-    let records = records_of(conn, account, zone, session, declared).await?;
+    let records = records_of(conn, account, zone, keys_from, declared).await?;
     let record = extension_records::find(conn, &records, Some(id)).await?;
     if record.sealed() {
         return Ok(None);

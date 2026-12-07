@@ -8,12 +8,11 @@ use uuid::Uuid;
 
 use super::extension_records::{uuid_text, well_formed};
 use super::pages::locked;
-use crate::auth::Session;
-use crate::key_ring::Keys;
+use crate::key_ring::{KeySource, Keys};
 use crate::params::{self, Params};
 use crate::{ApiError, preferences};
 
-const CORE: &str = "aquamarine";
+pub(crate) const CORE: &str = "aquamarine";
 const MAX_CIPHERTEXT_BYTES: usize = 8 * 1024 * 1024;
 
 /// `core_key_version`: the collection's current key, or `None` while the
@@ -46,14 +45,15 @@ async fn version(
         .map(|v| preferences::integer(&v)))
 }
 
-/// The collection keys the request's aqm_ token carries, if it is one.
+/// The collection keys `source` holds: the request's aqm_ token's, if it is
+/// one, or a keyed workflow run's copy.
 pub(crate) async fn keys(
     conn: &mut PgConnection,
-    session: &Session,
+    source: KeySource<'_>,
     account: Uuid,
     collection: &str,
 ) -> Result<Option<Keys>, ApiError> {
-    Keys::load(conn, session, account, CORE, collection).await
+    Keys::from_source(conn, source, account, CORE, collection).await
 }
 
 pub(crate) fn locked_message(collection: &str) -> String {

@@ -10,11 +10,12 @@ use aes_gcm::{Aes256Gcm, Nonce};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hkdf::Hkdf;
+use p256::PublicKey;
+pub use p256::SecretKey;
 use p256::ecdsa::signature::{Signer, Verifier};
 use p256::ecdsa::{DerSignature, Signature, SigningKey, VerifyingKey};
 use p256::elliptic_curve::Generate;
 use p256::pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey};
-use p256::{PublicKey, SecretKey};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
@@ -104,6 +105,23 @@ fn hkdf(ikm: &[u8], salt: &[u8], info: &str) -> Zeroizing<[u8; KEY_BYTES]> {
         .expand(info.as_bytes(), okm.as_mut())
         .expect("32 bytes is a valid HKDF length");
     okm
+}
+
+// A P-256 key that is the same every time for the same `secret` and `info`:
+// HKDF-SHA256 with no salt. About one output in 2^32 is not a valid scalar;
+// the next try appends "|1", "|2" and so on to `info`.
+pub fn derived_secret(secret: &[u8], info: &str) -> SecretKey {
+    let mut attempt = 0u32;
+    loop {
+        let info = match attempt {
+            0 => info.to_string(),
+            n => format!("{info}|{n}"),
+        };
+        if let Ok(key) = SecretKey::from_slice(hkdf(secret, &[], &info).as_ref()) {
+            return key;
+        }
+        attempt += 1;
+    }
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {

@@ -136,6 +136,14 @@ pub(super) async fn find(conn: &mut PgConnection, user: Uuid) -> Result<Option<S
     .transpose()
 }
 
+/// The host the user's web search sends queries to, if they have one.
+pub(crate) async fn host(conn: &mut PgConnection, user: Uuid) -> Result<Option<String>, ApiError> {
+    Ok(find(conn, user)
+        .await?
+        .and_then(|search| search.endpoint())
+        .map(|url| super::providers::url_host(&url)))
+}
+
 /// `PATCH` and `PUT /ai/web_search`: creates or replaces the search.
 async fn update(
     ctx: Ctx<WebSearchesController>,

@@ -186,6 +186,11 @@ impl Stored {
             .unwrap_or_else(|| default_base_url(self.kind()).into())
     }
 
+    /// The host requests go to, which a workflow key copy is given for.
+    pub(crate) fn host(&self) -> String {
+        url_host(&self.endpoint())
+    }
+
     fn json(&self, zone: Tz) -> Provider {
         Provider {
             id: self.id.to_string(),
@@ -227,6 +232,30 @@ pub(crate) async fn chosen(conn: &mut PgConnection, user: Uuid) -> Result<Option
     .bind(user)
     .fetch_optional(&mut *conn)
     .await?)
+}
+
+/// The host of a URL with its port when it has one, or the URL itself when
+/// it does not parse.
+pub(crate) fn url_host(url: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(parsed) => match (parsed.host_str(), parsed.port()) {
+            (Some(host), Some(port)) => format!("{host}:{port}"),
+            (Some(host), None) => host.to_string(),
+            _ => url.to_string(),
+        },
+        Err(_) => url.to_string(),
+    }
+}
+
+/// The host of the user's chosen provider, if they have one.
+pub(crate) async fn chosen_host(
+    conn: &mut PgConnection,
+    user: Uuid,
+) -> Result<Option<String>, ApiError> {
+    let Some(id) = chosen(conn, user).await? else {
+        return Ok(None);
+    };
+    Ok(load(conn, id).await?.map(|provider| provider.host()))
 }
 
 /// A provider by id, whoever owns it.

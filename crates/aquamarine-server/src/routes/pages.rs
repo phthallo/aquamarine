@@ -25,7 +25,7 @@ use uuid::Uuid;
 use super::{client_ids, sealed};
 use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::changes::{Changes, Maker};
-use crate::key_ring::Keys;
+use crate::key_ring::{KeySource, Keys};
 use crate::params::{self, Params, Patch};
 use crate::webhooks::Events;
 use crate::{ApiError, AppState, site, tags, time};
@@ -940,7 +940,7 @@ async fn index(
 
 /// The pages keys the request's aqm_ token carries.
 async fn ring(conn: &mut PgConnection, ctx: &PageCtx) -> Result<Option<Keys>, ApiError> {
-    sealed::keys(conn, &ctx.session, ctx.account.id, SEALED).await
+    sealed::keys(conn, KeySource::Token(&ctx.session), ctx.account.id, SEALED).await
 }
 
 /// `set_page`, opening a sealed page with the request's keys.

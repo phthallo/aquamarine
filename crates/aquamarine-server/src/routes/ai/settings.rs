@@ -154,12 +154,17 @@ async fn update(
     if let Some(value) = params.scalar("ai_enabled").and_then(params::boolean)
         && value != enabled
     {
+        let mut tx = sqlx::Connection::begin(&mut *conn).await?;
         sqlx::query("UPDATE users SET ai_enabled = $2, updated_at = $3 WHERE id = $1")
             .bind(ctx.user.id)
             .bind(value)
             .bind(time::now())
-            .execute(&mut *conn)
+            .execute(&mut *tx)
             .await?;
+        if !value {
+            crate::routes::workflow_keys::delete_of_user(&mut tx, ctx.user.id).await?;
+        }
+        tx.commit().await?;
         enabled = value;
     }
     Ok(Json(

@@ -236,12 +236,18 @@ async fn update_member(
         }
     };
     if role != current {
-        sqlx::query("UPDATE memberships SET role = $2, updated_at = $3 WHERE id = $1")
-            .bind(id)
-            .bind(role)
-            .bind(time::now())
-            .execute(&mut *tx)
-            .await?;
+        let user: Uuid = sqlx::query_scalar(
+            "UPDATE memberships SET role = $2, updated_at = $3 WHERE id = $1 RETURNING user_id",
+        )
+        .bind(id)
+        .bind(role)
+        .bind(time::now())
+        .fetch_one(&mut *tx)
+        .await?;
+        // Only an owner or admin may hold a workflow key in a shared workspace.
+        if role < ADMIN {
+            super::workflow_keys::delete_of_member(&mut tx, account, user).await?;
+        }
     }
     let out = payload(&mut tx, &ctx).await?;
     tx.commit().await?;

@@ -1,0 +1,959 @@
+//! Workflow keys: a copy of a collection key that a workflow's owner gives
+//! the server from a desktop, so that the workflow's runs can read that
+//! end-to-end encrypted collection while no device is on. The desktop wraps
+//! each key to the server's holder key (`key_ring`) with an AAD that binds
+//! the workspace, workflow, collection, key version and expiry; the server
+//! stores the wrapped copy and nothing that signs in anywhere. A keyed run
+//! opens it for reads only (`Keys::for_workflow`).
+use std::collections::HashMap;
+
+use aquamarine_core::crypto;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::routing::{get, put};
+use axum::{Json, Router};
+use chrono::{NaiveDateTime, TimeDelta};
+use chrono_tz::Tz;
+use serde_json::{Map, Value, json};
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use super::ai::{providers, web_search};
+use super::keys;
+use super::notifications::{self, ForMember};
+use super::workflows::WorkflowsController;
+use super::{ADMIN, OWNER};
+use crate::auth::Ctx;
+use crate::key_ring;
+use crate::params::{self, Params};
+use crate::{ApiError, AppState, preferences, time};
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/workflows/key_holder", get(key_holder))
+        .route("/workflows/keys", get(index))
+        .route("/workflows/{id}/key", put(update).delete(destroy))
+}
+
+/// The longest a copy may be kept: 90 days, with a day for the device's
+/// clock.
+const MAX_DAYS: i64 = 91;
+/// How long before a copy expires its workflow's owner is told.
+const ENDING_NOTICE: TimeDelta = TimeDelta::days(3);
+
+pub(crate) const NO_OUTBOUND: &str =
+    "A workflow that reads encrypted data can't fetch web pages or use remote servers.";
+const NO_TOOL: &str = "A workflow that runs one tool can't read encrypted data.";
+const NOT_A_DESKTOP: &str = "Only the app on a desktop that holds the whole account key can give \
+    the server a key.";
+const SHARED: &str = "Ask an owner or admin: this gives the server a key to everyone's notes.";
+const NO_HOLDER: &str = "This server has no encryption key of its own \
+    (AQUAMARINE_ENCRYPTION_PRIMARY_KEY), so it can't hold a key for a workflow.";
+const CHANGED: &str = "This workflow's Changes setting changed since you confirmed. Confirm again.";
+/// A running run's error when its copies are deleted.
+pub(crate) const REMOVED: &str = "Access to encrypted data was removed during the run.";
+/// A run's error when the workflow changed after the copy was given.
+pub(crate) const REDEFINED: &str = "This workflow changed after it was given access to encrypted \
+    data. Confirm it again in Settings.";
+
+/// What a run's error says when its workflow's copies expired.
+pub(crate) fn expired_message(labels: &str, expires_at: NaiveDateTime, zone: Tz) -> String {
+    format!(
+        "This workflow's access to {labels} ended on {}. Renew it in Settings > Models and tools.",
+        day(expires_at, zone)
+    )
+}
+
+/// What a run's error says when its provider is not the one the copy was
+/// given for.
+pub(crate) fn other_host_message(host: &str) -> String {
+    format!("This workflow's access was given for {host}. Confirm it again in Settings.")
+}
+
+fn day(at: NaiveDateTime, zone: Tz) -> String {
+    use chrono::TimeZone;
+    zone.from_utc_datetime(&at).format("%-d %b %Y").to_string()
+}
+
+/// What the workflow is, as far as a copy depends on it.
+pub(crate) struct Definition<'a> {
+    pub(crate) instructions: Option<&'a str>,
+    pub(crate) saves: bool,
+    pub(crate) tool: bool,
+    pub(crate) fetches: bool,
+    pub(crate) remote_servers: bool,
+}
+
+/// What a copy is given for: the instructions, the "Changes" mode and
+/// whether web search is allowed. A run whose workflow no longer matches
+/// does not read.
+pub(crate) fn digest(instructions: Option<&str>, saves: bool, web_search: bool) -> String {
+    let text = format!(
+        "workflow-definition|{}|{saves}|{web_search}",
+        instructions.unwrap_or_default()
+    );
+    crypto::sha256_hex(text.as_bytes())
+}
+
+/// The name a member sees for a collection.
+fn label(extension_id: &str, collection: &str, install: Option<&str>) -> String {
+    match (extension_id, collection) {
+        ("aquamarine", "pages") => "Notes".into(),
+        ("aquamarine", "calendar_events") => "Calendar".into(),
+        _ => format!(
+            "{} {}",
+            install.unwrap_or(extension_id),
+            collection.replace('_', " ")
+        ),
+    }
+}
+
+/// Labels joined as a sentence: "Notes and Calendar".
+fn labels(names: &[String]) -> String {
+    params::sentence(names)
+}
+
+/// The collections a workflow's copies are for, as `(extension, collection,
+/// label)`, with the expiry, whether they still open, web search and the
+/// provider's host.
+struct Copies {
+    collections: Vec<(String, String, String, i32)>,
+    expires_at: NaiveDateTime,
+    live: bool,
+    web_search: bool,
+    provider_host: String,
+}
+
+impl Copies {
+    fn labels(&self) -> String {
+        labels(
+            &self
+                .collections
+                .iter()
+                .map(|(_, _, label, _)| label.clone())
+                .collect::<Vec<_>>(),
+        )
+    }
+}
+
+/// The copies of each workflow in `workflows`.
+async fn copies(
+    conn: &mut PgConnection,
+    workflows: &[Uuid],
+) -> Result<HashMap<Uuid, Copies>, ApiError> {
+    let rows = sqlx::query(
+        "SELECT k.workflow_id, k.extension_id, k.collection, k.key_version, k.expires_at, \
+         k.wrapped_key IS NOT NULL AND k.expires_at > $2 AS live, k.web_search, k.provider_host, \
+         i.name AS install FROM workflow_keys k LEFT JOIN extension_installs i \
+         ON i.account_id = k.account_id AND i.extension_id = k.extension_id \
+         WHERE k.workflow_id = ANY($1) ORDER BY k.extension_id = 'aquamarine' DESC, \
+         k.extension_id, k.collection",
+    )
+    .bind(workflows)
+    .bind(time::now())
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut out: HashMap<Uuid, Copies> = HashMap::new();
+    for row in rows {
+        let extension_id: String = row.try_get("extension_id")?;
+        let collection: String = row.try_get("collection")?;
+        let install: Option<String> = row.try_get("install")?;
+        let named = label(&extension_id, &collection, install.as_deref());
+        let version: i32 = row.try_get("key_version")?;
+        let expires_at: NaiveDateTime = row.try_get("expires_at")?;
+        let live: bool = row.try_get("live")?;
+        let web_search: bool = row.try_get("web_search")?;
+        let provider_host: String = row.try_get("provider_host")?;
+        let copies = out.entry(row.try_get("workflow_id")?).or_insert(Copies {
+            collections: Vec::new(),
+            expires_at,
+            live,
+            web_search,
+            provider_host,
+        });
+        copies.expires_at = copies.expires_at.min(expires_at);
+        copies.live &= live;
+        copies
+            .collections
+            .push((extension_id, collection, named, version));
+    }
+    Ok(out)
+}
+
+/// `key` in a workflow's JSON for each of `workflows` that has copies.
+pub(crate) async fn json_of(
+    conn: &mut PgConnection,
+    workflows: &[Uuid],
+    zone: Tz,
+) -> Result<HashMap<Uuid, Value>, ApiError> {
+    Ok(copies(conn, workflows)
+        .await?
+        .into_iter()
+        .map(|(id, copies)| {
+            let collections: Vec<Value> = copies
+                .collections
+                .iter()
+                .map(|(extension_id, collection, label, version)| {
+                    json!({
+                        "extension_id": extension_id,
+                        "collection": collection,
+                        "key_version": version,
+                        "label": label,
+                    })
+                })
+                .collect();
+            let key = json!({
+                "collections": collections,
+                "expires_at": time::json(copies.expires_at, zone),
+                "expired": !copies.live,
+                "web_search": copies.web_search,
+                "provider_host": copies.provider_host,
+            });
+            (id, key)
+        })
+        .collect())
+}
+
+/// What a keyed run may read with: the collections whose copies still
+/// open, whether web search is allowed and the provider's host. `None`
+/// when the workflow has no copy that is unexpired.
+pub(crate) struct Held {
+    pub(crate) collections: Vec<(String, String)>,
+    pub(crate) web_search: bool,
+    pub(crate) provider_host: String,
+}
+
+pub(crate) async fn held(
+    conn: &mut PgConnection,
+    workflow: Uuid,
+) -> Result<Option<Held>, ApiError> {
+    let found = copies(conn, &[workflow]).await?.remove(&workflow);
+    Ok(found.filter(|c| c.live).map(|copies| Held {
+        collections: copies
+            .collections
+            .into_iter()
+            .map(|(extension_id, collection, _, _)| (extension_id, collection))
+            .collect(),
+        web_search: copies.web_search,
+        provider_host: copies.provider_host,
+    }))
+}
+
+/// How a run that is starting stands with its workflow's copies.
+pub(crate) enum Start {
+    /// No copies: the run is not keyed.
+    None,
+    /// The run reads with the copies.
+    Keyed,
+    /// The run fails with this error.
+    Refused(String),
+}
+
+/// For `begin`: whether a run of the workflow starting now is keyed. Copies
+/// given for another definition are deleted and the run fails.
+pub(crate) async fn at_start(
+    conn: &mut PgConnection,
+    workflow: Uuid,
+    definition: &Definition<'_>,
+    zone: Tz,
+) -> Result<Start, ApiError> {
+    let rows = sqlx::query(
+        "SELECT DISTINCT definition_digest, web_search FROM workflow_keys WHERE workflow_id = $1",
+    )
+    .bind(workflow)
+    .fetch_all(&mut *conn)
+    .await?;
+    if rows.is_empty() || definition.tool {
+        return Ok(Start::None);
+    }
+    for row in &rows {
+        let stored: String = row.try_get("definition_digest")?;
+        let web_search: bool = row.try_get("web_search")?;
+        if stored != digest(definition.instructions, definition.saves, web_search) {
+            delete_of_workflow(conn, workflow).await?;
+            return Ok(Start::Refused(REDEFINED.into()));
+        }
+    }
+    let Some(copies) = copies(conn, &[workflow]).await?.remove(&workflow) else {
+        return Ok(Start::None);
+    };
+    if !copies.live {
+        return Ok(Start::Refused(expired_message(
+            &copies.labels(),
+            copies.expires_at,
+            zone,
+        )));
+    }
+    Ok(Start::Keyed)
+}
+
+/// Whether the workflow still has a copy that opens, which a keyed run
+/// checks before each turn.
+pub(crate) async fn live(conn: &mut PgConnection, workflow: Uuid) -> Result<bool, ApiError> {
+    Ok(held(conn, workflow).await?.is_some())
+}
+
+/// Deletes the copies `rows` (ids of `workflow_keys`), fails the keyed runs
+/// of their workflows that are running, and answers the workflows that lost
+/// copies with their account, owner and name.
+async fn delete(
+    conn: &mut PgConnection,
+    rows: &[Uuid],
+) -> Result<Vec<(Uuid, Uuid, Uuid, String)>, ApiError> {
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let workflows: Vec<Uuid> = sqlx::query_scalar(
+        "WITH gone AS (DELETE FROM workflow_keys WHERE id = ANY($1) RETURNING workflow_id) \
+         SELECT DISTINCT workflow_id FROM gone",
+    )
+    .bind(rows)
+    .fetch_all(&mut *conn)
+    .await?;
+    if workflows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let stopped: Vec<Uuid> = sqlx::query_scalar(
+        "UPDATE ai_runs SET status = 'failed', error = $2, updated_at = $3 \
+         WHERE workflow_id = ANY($1) AND status = 'running' \
+         AND context @> '{\"keyed\": true}'::jsonb RETURNING id",
+    )
+    .bind(&workflows)
+    .bind(REMOVED)
+    .bind(time::now())
+    .fetch_all(&mut *conn)
+    .await?;
+    for run in stopped {
+        super::ai::agent::forget_sealed_text(conn, run).await?;
+        super::workflows::ended(conn, run).await?;
+    }
+    let rows = sqlx::query(
+        "SELECT id, account_id, user_id, name FROM workflows WHERE id = ANY($1) ORDER BY id",
+    )
+    .bind(&workflows)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|row| {
+            Ok((
+                row.try_get("id")?,
+                row.try_get("account_id")?,
+                row.try_get("user_id")?,
+                row.try_get("name")?,
+            ))
+        })
+        .collect::<Result<_, sqlx::Error>>()?)
+}
+
+/// The ids of the copies of one workflow.
+async fn rows_of_workflow(conn: &mut PgConnection, workflow: Uuid) -> Result<Vec<Uuid>, ApiError> {
+    Ok(
+        sqlx::query_scalar("SELECT id FROM workflow_keys WHERE workflow_id = $1")
+            .bind(workflow)
+            .fetch_all(&mut *conn)
+            .await?,
+    )
+}
+
+/// A workflow's copies, when it is edited so that they no longer apply or
+/// someone removes them.
+pub(crate) async fn delete_of_workflow(
+    conn: &mut PgConnection,
+    workflow: Uuid,
+) -> Result<(), ApiError> {
+    let rows = rows_of_workflow(conn, workflow).await?;
+    delete(conn, &rows).await?;
+    Ok(())
+}
+
+/// The copies a member gave in a workspace, when they stop being an admin.
+pub(crate) async fn delete_of_member(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+) -> Result<(), ApiError> {
+    let rows: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM workflow_keys WHERE account_id = $1 AND user_id = $2")
+            .bind(account)
+            .bind(user)
+            .fetch_all(&mut *conn)
+            .await?;
+    delete(conn, &rows).await?;
+    Ok(())
+}
+
+/// Every copy a user gave, in any workspace, when they turn AI off.
+pub(crate) async fn delete_of_user(conn: &mut PgConnection, user: Uuid) -> Result<(), ApiError> {
+    let rows: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM workflow_keys WHERE user_id = $1")
+        .bind(user)
+        .fetch_all(&mut *conn)
+        .await?;
+    delete(conn, &rows).await?;
+    Ok(())
+}
+
+/// Every copy the users of an identity gave, when its account key is reset.
+pub(crate) async fn delete_of_identity(
+    conn: &mut PgConnection,
+    identity: Uuid,
+) -> Result<(), ApiError> {
+    let rows: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT k.id FROM workflow_keys k JOIN users u ON u.id = k.user_id \
+         WHERE u.identity_id = $1",
+    )
+    .bind(identity)
+    .fetch_all(&mut *conn)
+    .await?;
+    delete(conn, &rows).await?;
+    Ok(())
+}
+
+/// Every copy of a collection's key, whatever its version, in the
+/// transaction that moves the collection to a new key. Each workflow's
+/// owner is told.
+pub(crate) async fn delete_of_collection(
+    conn: &mut PgConnection,
+    account: Uuid,
+    extension_id: &str,
+    collection: &str,
+    install: &str,
+) -> Result<(), ApiError> {
+    let rows: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM workflow_keys WHERE account_id = $1 AND extension_id = $2 \
+         AND collection = $3",
+    )
+    .bind(account)
+    .bind(extension_id)
+    .bind(collection)
+    .fetch_all(&mut *conn)
+    .await?;
+    let named = label(extension_id, collection, Some(install));
+    for (id, account, user, name) in delete(conn, &rows).await? {
+        notifications::notify_member(
+            conn,
+            ForMember {
+                account,
+                user,
+                kind: "workflow_key_removed",
+                title: &format!("{name} can no longer read {named}: they moved to a new key."),
+                body: None,
+                path: &workflow_path(account, id),
+            },
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+fn workflow_path(account: Uuid, workflow: Uuid) -> String {
+    format!("/{account}/settings/ai?workflow={workflow}")
+}
+
+/// For the one-minute job: clears the wrapped copies that expired, keeping
+/// their rows so that the owner can renew them, and tells each owner once
+/// when their workflow's copies end within three days.
+pub(crate) async fn expire(conn: &mut PgConnection) -> Result<(), ApiError> {
+    let now = time::now();
+    sqlx::query(
+        "UPDATE workflow_keys SET wrapped_key = NULL, ephemeral_public_key = NULL \
+         WHERE wrapped_key IS NOT NULL AND expires_at <= $1",
+    )
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    let ending: Vec<Uuid> = sqlx::query_scalar(
+        "UPDATE workflow_keys SET expiry_notified_at = $1 WHERE expiry_notified_at IS NULL \
+         AND wrapped_key IS NOT NULL AND expires_at <= $2 RETURNING workflow_id",
+    )
+    .bind(now)
+    .bind(now + ENDING_NOTICE)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut ending = ending;
+    ending.sort();
+    ending.dedup();
+    let mut found = copies(conn, &ending).await?;
+    for workflow in ending {
+        let Some(copies) = found.remove(&workflow) else {
+            continue;
+        };
+        let row = sqlx::query(
+            "SELECT w.account_id, w.user_id, w.name, a.preferences FROM workflows w \
+             JOIN accounts a ON a.id = w.account_id WHERE w.id = $1",
+        )
+        .bind(workflow)
+        .fetch_one(&mut *conn)
+        .await?;
+        let account: Uuid = row.try_get("account_id")?;
+        let name: String = row.try_get("name")?;
+        let zone = time::zone(
+            preferences::get(&row.try_get("preferences")?, "timezone")
+                .as_str()
+                .unwrap_or("UTC"),
+        );
+        notifications::notify_member(
+            conn,
+            ForMember {
+                account,
+                user: row.try_get("user_id")?,
+                kind: "workflow_key_ending",
+                title: &format!(
+                    "{name} can read {} until {}",
+                    copies.labels(),
+                    day(copies.expires_at, zone)
+                ),
+                body: Some("Renew it in Settings > Models and tools to keep it running."),
+                path: &workflow_path(account, workflow),
+            },
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// `GET /workflows/key_holder`: the public key a desktop wraps copies to,
+/// with the hosts the confirmation names: the member's AI model and web
+/// search.
+async fn key_holder(
+    ctx: Ctx<WorkflowsController>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, ApiError> {
+    refuse_fallback()?;
+    let mut conn = state.pool.acquire().await?;
+    Ok(Json(json!({
+        "public_key": key_ring::holder_public_key()?,
+        "provider_host": providers::chosen_host(&mut conn, ctx.user.id).await?,
+        "search_host": web_search::host(&mut conn, ctx.user.id).await?,
+    })))
+}
+
+/// The fixed key outside production is one anyone can compute.
+fn refuse_fallback() -> Result<(), ApiError> {
+    let env = std::env::var("AQUAMARINE_ENV").unwrap_or_default();
+    if key_ring::holder_from_fallback() && env != "test" {
+        return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, NO_HOLDER));
+    }
+    Ok(())
+}
+
+/// `GET /workflows/keys`: every workflow in the workspace whose runs can
+/// read encrypted data, for each member's Settings > Encryption. It names
+/// the workflow and its owner, never its instructions.
+async fn index(
+    ctx: Ctx<WorkflowsController>,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<Value>>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let manager = matches!(
+        super::role(&mut conn, ctx.user.id, ctx.account.id).await?,
+        Some(ADMIN | OWNER)
+    );
+    let rows = sqlx::query(
+        "SELECT w.id, w.name, w.user_id, u.name AS owner FROM workflows w \
+         JOIN users u ON u.id = w.user_id WHERE w.account_id = $1 \
+         AND EXISTS (SELECT 1 FROM workflow_keys k WHERE k.workflow_id = w.id) \
+         ORDER BY w.created_at, w.id",
+    )
+    .bind(ctx.account.id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let ids: Vec<Uuid> = rows
+        .iter()
+        .map(|row| row.try_get("id"))
+        .collect::<Result<_, _>>()?;
+    let mut keys = json_of(&mut conn, &ids, ctx.zone).await?;
+    let mut out = Vec::new();
+    for row in &rows {
+        let id: Uuid = row.try_get("id")?;
+        let owner: Uuid = row.try_get("user_id")?;
+        let Some(Value::Object(key)) = keys.remove(&id) else {
+            continue;
+        };
+        let mut item = Map::new();
+        item.insert("workflow_id".into(), json!(id.to_string()));
+        item.insert(
+            "workflow_name".into(),
+            json!(row.try_get::<String, _>("name")?),
+        );
+        item.insert(
+            "owner_name".into(),
+            json!(row.try_get::<String, _>("owner")?),
+        );
+        item.extend(key);
+        item.insert("removable".into(), json!(manager || owner == ctx.user.id));
+        out.push(Value::Object(item));
+    }
+    Ok(Json(out))
+}
+
+/// The member's own workflow, locked, with what a grant checks of it.
+async fn locked_workflow(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Option<Uuid>,
+    id: &str,
+) -> Result<Uuid, ApiError> {
+    let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
+    // The workspace before the workflow, as a re-key and a member's removal
+    // take them.
+    sqlx::query("SELECT 1 FROM accounts WHERE id = $1 FOR KEY SHARE")
+        .bind(account)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query_scalar(
+        "SELECT id FROM workflows WHERE id = $1 AND account_id = $2 \
+         AND ($3::uuid IS NULL OR user_id = $3) FOR UPDATE",
+    )
+    .bind(id)
+    .bind(account)
+    .bind(user)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(ApiError::not_found)
+}
+
+/// `PUT /workflows/:id/key`: gives the server copies of collection keys for
+/// the member's own workflow, replacing any it had. Answers the workflow.
+async fn update(
+    ctx: Ctx<WorkflowsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let workflow = locked_workflow(&mut tx, ctx.account.id, Some(ctx.user.id), &id).await?;
+    let row = sqlx::query(
+        "SELECT instructions, saves, tool IS NOT NULL AS tool, fetches, \
+         cardinality(remote_server_ids) > 0 AS remote FROM workflows WHERE id = $1",
+    )
+    .bind(workflow)
+    .fetch_one(&mut *tx)
+    .await?;
+    let instructions: Option<String> = row.try_get("instructions")?;
+    let definition = Definition {
+        instructions: instructions.as_deref(),
+        saves: row.try_get("saves")?,
+        tool: row.try_get("tool")?,
+        fetches: row.try_get("fetches")?,
+        remote_servers: row.try_get("remote")?,
+    };
+    let body = Value::Object(params.0.clone());
+    grant(&mut tx, &ctx, workflow, &definition, &body).await?;
+    let out = super::workflows::one(&mut tx, &ctx, workflow).await?;
+    tx.commit().await?;
+    Ok(Json(out))
+}
+
+/// Checks and stores a grant for `workflow`, which the caller has locked,
+/// after the workspace, in this transaction. `body` is the `PUT` body, or
+/// `key` of a `PATCH` that edits the workflow in the same request.
+pub(crate) async fn grant(
+    conn: &mut PgConnection,
+    ctx: &Ctx<WorkflowsController>,
+    workflow: Uuid,
+    definition: &Definition<'_>,
+    body: &Value,
+) -> Result<(), ApiError> {
+    refuse_fallback()?;
+    let session = &ctx.session;
+    if !session.full()
+        || session.kind() == "extension"
+        || session.extension_id().is_some()
+        || session.key_token()
+    {
+        return Err(ApiError::forbidden(NOT_A_DESKTOP));
+    }
+    // A reset of the account key waits for this grant, then deletes it.
+    sqlx::query("SELECT 1 FROM identities WHERE id = $1 FOR SHARE")
+        .bind(session.identity_id)
+        .execute(&mut *conn)
+        .await?;
+    let signer = keys::current_key(&mut *conn, session.identity_id).await?;
+    let full = match &signer {
+        Some(key) => keys::full_grant(&mut *conn, key.id, session.id).await?,
+        None => false,
+    };
+    if !full {
+        return Err(ApiError::forbidden(NOT_A_DESKTOP));
+    }
+    let members: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM memberships WHERE account_id = $1")
+        .bind(ctx.account.id)
+        .fetch_one(&mut *conn)
+        .await?;
+    // Shared locks: a demotion or turning AI off waits for this grant, then
+    // deletes what it stored.
+    let role: Option<i32> = sqlx::query_scalar(
+        "SELECT role FROM memberships WHERE account_id = $1 AND user_id = $2 FOR SHARE",
+    )
+    .bind(ctx.account.id)
+    .bind(ctx.user.id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if members > 1 && !matches!(role, Some(ADMIN | OWNER)) {
+        return Err(ApiError::forbidden(SHARED));
+    }
+    let ai_enabled: bool =
+        sqlx::query_scalar("SELECT ai_enabled FROM users WHERE id = $1 FOR SHARE")
+            .bind(ctx.user.id)
+            .fetch_one(&mut *conn)
+            .await?;
+    if !ai_enabled {
+        return Err(ApiError::forbidden(
+            "Turn on AI in Settings > Assistant first.",
+        ));
+    }
+    if definition.tool {
+        return Err(params::invalid(&[NO_TOOL.to_string()]));
+    }
+    if definition.fetches || definition.remote_servers {
+        return Err(params::invalid(&[NO_OUTBOUND.to_string()]));
+    }
+    let body = body
+        .as_object()
+        .ok_or_else(|| keys::refuse("key must be an object"))?;
+    let saves = body.get("saves").and_then(Value::as_bool);
+    if saves != Some(definition.saves) {
+        return Err(ApiError::new(StatusCode::CONFLICT, CHANGED));
+    }
+    let web_search = match body.get("web_search") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(on)) => *on,
+        Some(_) => return Err(keys::refuse("Web search must be true or false")),
+    };
+    let mut errors = Vec::new();
+    let now = time::now();
+    let expires_at = body
+        .get("expires_at")
+        .and_then(Value::as_str)
+        .and_then(|text| NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%SZ").ok())
+        .filter(|at| *at > now && *at <= now + TimeDelta::days(MAX_DAYS));
+    if expires_at.is_none() {
+        errors.push(
+            "Expires at must be a time in UTC such as 2027-01-06T00:00:00Z, within the next 90 days"
+                .to_string(),
+        );
+    }
+    let provider_host = body
+        .get("provider_host")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    match providers::chosen_host(&mut *conn, ctx.user.id).await? {
+        None => errors.push("Add an AI model in Settings > Models and tools first".into()),
+        Some(host) if host != provider_host => {
+            errors.push(format!(
+                "Provider host must be {host}, the host of your AI model"
+            ));
+        }
+        Some(_) => {}
+    }
+    let sent = match body.get("collections") {
+        Some(Value::Array(items)) if !items.is_empty() => items.clone(),
+        _ => {
+            errors.push("Collections must list at least one collection".into());
+            Vec::new()
+        }
+    };
+    if !errors.is_empty() {
+        return Err(params::invalid(&errors));
+    }
+    let expires_at = expires_at.unwrap_or(now);
+    let mut copies: Vec<(String, String, i32, String, String)> = Vec::new();
+    for item in &sent {
+        let text = |name: &str| item.get(name).and_then(Value::as_str).map(str::to_string);
+        let (Some(extension_id), Some(collection)) = (text("extension_id"), text("collection"))
+        else {
+            return Err(keys::refuse(
+                "each collection needs an extension_id and a collection",
+            ));
+        };
+        if copies
+            .iter()
+            .any(|(e, c, ..)| *e == extension_id && *c == collection)
+        {
+            return Err(keys::refuse(format!(
+                "{extension_id}'s {collection} is listed twice"
+            )));
+        }
+        // Shared lock: a move to a new key waits until this commits, then
+        // deletes what it stored; or this waits and reads the new version.
+        let current: Option<Option<String>> = sqlx::query_scalar(
+            "SELECT encrypted_collections ->> $3 FROM extension_installs \
+             WHERE account_id = $1 AND extension_id = $2 FOR SHARE",
+        )
+        .bind(ctx.account.id)
+        .bind(&extension_id)
+        .bind(&collection)
+        .fetch_optional(&mut *conn)
+        .await?;
+        let Some(current) = current
+            .flatten()
+            .and_then(|v| v.parse::<i32>().ok())
+            .filter(|v| *v > 0)
+        else {
+            return Err(keys::refuse(format!(
+                "{extension_id}'s {collection} is not end-to-end encrypted"
+            )));
+        };
+        let version = item.get("key_version").and_then(Value::as_i64);
+        if version != Some(i64::from(current)) {
+            return Err(keys::refuse(format!(
+                "key version must be {current}, the collection's current key"
+            )));
+        }
+        let holds = keys::holds(
+            &mut *conn,
+            session.id,
+            session.identity_id,
+            ctx.account.id,
+            &extension_id,
+            &collection,
+            i64::from(current),
+        )
+        .await?;
+        if !holds {
+            return Err(ApiError::forbidden(
+                "this device can only pass on keys it holds",
+            ));
+        }
+        let ephemeral = text("ephemeral_public_key").unwrap_or_default();
+        let wrapped = text("wrapped_key").unwrap_or_default();
+        if crypto::public_key(&ephemeral).is_err() {
+            return Err(keys::refuse(
+                "Ephemeral public key is not a P-256 public key",
+            ));
+        }
+        if !crypto::well_formed(&wrapped) {
+            return Err(keys::refuse("Wrapped key is not an encrypted value"));
+        }
+        copies.push((extension_id, collection, current, ephemeral, wrapped));
+    }
+    // Replaced, not removed: a run reading with the old copies goes on.
+    sqlx::query("DELETE FROM workflow_keys WHERE workflow_id = $1")
+        .bind(workflow)
+        .execute(&mut *conn)
+        .await?;
+    let definition_digest = digest(definition.instructions, definition.saves, web_search);
+    for (extension_id, collection, version, ephemeral, wrapped) in &copies {
+        sqlx::query(
+            "INSERT INTO workflow_keys (workflow_id, account_id, user_id, extension_id, collection, \
+             key_version, ephemeral_public_key, wrapped_key, expires_at, provider_host, web_search, \
+             definition_digest, granted_by_session_id, created_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
+        )
+        .bind(workflow)
+        .bind(ctx.account.id)
+        .bind(ctx.user.id)
+        .bind(extension_id)
+        .bind(collection)
+        .bind(version)
+        .bind(ephemeral)
+        .bind(wrapped)
+        .bind(expires_at)
+        .bind(provider_host)
+        .bind(web_search)
+        .bind(&definition_digest)
+        .bind(session.id)
+        .bind(now)
+        .execute(&mut *conn)
+        .await?;
+    }
+    tell_members(conn, ctx, workflow, expires_at).await
+}
+
+/// Tells every other member of the workspace that the server holds a key
+/// for the workflow.
+async fn tell_members(
+    conn: &mut PgConnection,
+    ctx: &Ctx<WorkflowsController>,
+    workflow: Uuid,
+    expires_at: NaiveDateTime,
+) -> Result<(), ApiError> {
+    let Some(copies) = copies(conn, &[workflow]).await?.remove(&workflow) else {
+        return Ok(());
+    };
+    let name: String = sqlx::query_scalar("SELECT name FROM workflows WHERE id = $1")
+        .bind(workflow)
+        .fetch_one(&mut *conn)
+        .await?;
+    let others: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT user_id FROM memberships WHERE account_id = $1 AND user_id <> $2 ORDER BY user_id",
+    )
+    .bind(ctx.account.id)
+    .bind(ctx.user.id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let labels = copies.labels();
+    let title = format!(
+        "{} gave the server a key to {labels} for the workflow {name}",
+        ctx.user.name
+    );
+    let body = format!(
+        "Until {}, the server can read every record in {labels}, other members' too. \
+         Settings > Encryption shows it.",
+        day(expires_at, ctx.zone)
+    );
+    for user in others {
+        notifications::notify_member(
+            conn,
+            ForMember {
+                account: ctx.account.id,
+                user,
+                kind: "workflow_key",
+                title: &title,
+                body: Some(&body),
+                path: &format!("/{}/settings/encryption", ctx.account.id),
+            },
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// `DELETE /workflows/:id/key`: the workflow's owner, or an owner or admin
+/// of the workspace, deletes its copies. A run reading with them fails.
+async fn destroy(
+    ctx: Ctx<WorkflowsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let manager = matches!(
+        super::role(&mut tx, ctx.user.id, ctx.account.id).await?,
+        Some(ADMIN | OWNER)
+    );
+    let mine = (!manager).then_some(ctx.user.id);
+    let workflow = locked_workflow(&mut tx, ctx.account.id, mine, &id).await?;
+    delete_of_workflow(&mut tx, workflow).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_digest_changes_with_the_instructions_the_mode_and_web_search() {
+        let base = digest(Some("Summarise my notes."), false, false);
+        assert_eq!(base, digest(Some("Summarise my notes."), false, false));
+        for other in [
+            digest(Some("Summarise my notes!"), false, false),
+            digest(Some("Summarise my notes."), true, false),
+            digest(Some("Summarise my notes."), false, true),
+            digest(None, false, false),
+        ] {
+            assert_ne!(base, other);
+        }
+    }
+
+    #[test]
+    fn collections_are_named_as_the_app_names_them() {
+        assert_eq!(label("aquamarine", "pages", None), "Notes");
+        assert_eq!(label("aquamarine", "calendar_events", None), "Calendar");
+        assert_eq!(
+            label("com.example.people", "people_notes", Some("People")),
+            "People people notes"
+        );
+    }
+}

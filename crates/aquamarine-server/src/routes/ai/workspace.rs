@@ -12,9 +12,8 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::toolbox::RESULT_LIMIT;
-use crate::auth::Session;
 use crate::changes::Changes;
-use crate::key_ring::Keys;
+use crate::key_ring::{KeySource, Keys};
 use crate::params::{self, Params};
 use crate::routes::pages::publications::{self, DISPLAY, Publisher};
 use crate::routes::pages::{archive_page, like_escape, restore_page, save_page};
@@ -486,14 +485,15 @@ pub(super) fn tools() -> Vec<Tool> {
 }
 
 /// Runs one tool. A refusal the API would answer with a 4xx status is the
-/// tool's failure; anything else is an error. `session`: an MCP client's,
-/// whose aqm_ token may carry the keys of end-to-end encrypted notes and
-/// events, which the tool then reads and writes as the REST controllers do.
-/// Only callers that keep no copy of the text pass it.
+/// tool's failure; anything else is an error. `keys_from`: an MCP client's
+/// aqm_ token, or a keyed workflow run's copies, which may hold the keys of
+/// end-to-end encrypted notes and events; the tool then reads and writes
+/// them as the REST controllers do. Only callers that keep no copy of the
+/// text pass it, and a workflow's copies only for a read.
 pub(super) async fn run(
     conn: &mut PgConnection,
     ws: &Ws,
-    session: Option<&Session>,
+    keys_from: Option<KeySource<'_>>,
     writes: &mut Writes,
     name: &str,
     args: &Map<String, Value>,
@@ -505,9 +505,9 @@ pub(super) async fn run(
     } else {
         None
     };
-    let keys = match (session, collection) {
-        (Some(session), Some(collection)) => {
-            sealed::keys(conn, session, ws.account_id, collection).await?
+    let keys = match (keys_from, collection) {
+        (Some(source), Some(collection)) => {
+            sealed::keys(conn, source, ws.account_id, collection).await?
         }
         _ => None,
     };

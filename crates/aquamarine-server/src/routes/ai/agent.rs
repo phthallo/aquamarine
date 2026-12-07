@@ -27,7 +27,7 @@ use crate::params;
 use crate::preferences;
 use crate::queue::{self, Failure, Job};
 use crate::routes::tasks::Ws;
-use crate::routes::workflows;
+use crate::routes::{workflow_keys, workflows};
 use crate::{ApiError, jobs, time};
 
 pub(super) const MAX_TURNS: usize = 10;
@@ -71,6 +71,12 @@ fn fetches(context: &Map<String, Value>) -> bool {
     context.get("fetches").and_then(params::boolean) == Some(true)
 }
 
+/// Whether a workflow run reads with the key copies its workflow held when
+/// the run was made. Only `workflows::begin` sets it.
+fn keyed(context: &Map<String, Value>) -> bool {
+    context.get("keyed").and_then(params::boolean) == Some(true)
+}
+
 /// The kind of run a context asks for. An unattended run is never light or
 /// capture.
 #[derive(Debug, PartialEq)]
@@ -82,6 +88,9 @@ struct Mode {
     saves: bool,
     /// `web_fetch` is offered. Only an unattended run can have it.
     fetches: bool,
+    /// Reads open the workflow's key copies; the transcript is never
+    /// stored. Only an unattended run can have it.
+    keyed: bool,
 }
 
 fn mode(context: &Map<String, Value>) -> Mode {
@@ -94,6 +103,7 @@ fn mode(context: &Map<String, Value>) -> Mode {
         unattended,
         saves: capture || (unattended && saves(context)),
         fetches: unattended && fetches(context),
+        keyed: unattended && keyed(context),
     }
 }
 
@@ -227,8 +237,13 @@ fn status_words(status: &str) -> &str {
 
 /// Why a run stopped early.
 enum Stop {
-    /// `Ai::ProviderError`: its message is the run's error.
+    /// The server's own sentence for why the run stopped, which is the
+    /// run's error.
     Provider(String),
+    /// `Ai::ProviderError` from the provider's call: its message, which may
+    /// hold the provider's own text, is the run's error, except for a keyed
+    /// run.
+    Model(String),
     /// Anything else, answered with a fixed message.
     Broken(&'static str),
     /// The user stopped the run, which `cancel` already marked.
@@ -251,6 +266,7 @@ struct Run {
     id: Uuid,
     user_id: Uuid,
     account_id: Uuid,
+    workflow_id: Option<Uuid>,
     ai_provider_id: Option<Uuid>,
     prompt: String,
     context: Map<String, Value>,
@@ -331,14 +347,16 @@ pub(crate) async fn discarded(pool: &PgPool, args: &Value) {
 }
 
 const BROKEN: &str = "The model's answer could not be read.";
+/// A keyed run's error in place of the provider's own text.
+const MODEL_ERROR: &str = "The AI provider answered with an error.";
 const NOBODY_HERE: &str = "Nobody is here to answer or see this. Decide for yourself and carry on.";
 
 /// `run!`.
 async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     let mut conn = pool.acquire().await?;
     let row = sqlx::query(
-        "SELECT id, user_id, account_id, ai_provider_id, prompt, context, transcript, status, \
-         conversation_id, created_at FROM ai_runs WHERE id = $1",
+        "SELECT id, user_id, account_id, workflow_id, ai_provider_id, prompt, context, \
+         transcript, status, conversation_id, created_at FROM ai_runs WHERE id = $1",
     )
     .bind(id)
     .fetch_optional(&mut *conn)
@@ -355,6 +373,7 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
         id: row.try_get("id")?,
         user_id: row.try_get("user_id")?,
         account_id: row.try_get("account_id")?,
+        workflow_id: row.try_get("workflow_id")?,
         ai_provider_id: row.try_get("ai_provider_id")?,
         prompt: row.try_get("prompt")?,
         context: row
@@ -385,11 +404,19 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
         }
         None => drive(pool, &run, &mut transcript, &mut loaded, &mut shown).await,
     };
+    // A keyed run's transcript holds what it read from encrypted data, so
+    // it is never written, and the provider's error text may quote it.
+    let keyed = mode(&run.context).keyed;
+    if keyed {
+        transcript.clear();
+    }
     // One transaction, so a poll never sees the run finished with its prompt.
     let mut tx = pool.begin().await?;
     let (status, reply, question, error) = match outcome {
         Ok((reply, question)) => ("done", Some(reply), question, None),
         Err(Stop::Provider(message)) => ("failed", None, None, Some(message)),
+        Err(Stop::Model(_)) if keyed => ("failed", None, None, Some(MODEL_ERROR.to_string())),
+        Err(Stop::Model(message)) => ("failed", None, None, Some(message)),
         Err(Stop::Broken(reason)) => {
             tracing::error!(%id, reason, "an AI run failed");
             ("failed", None, None, Some(BROKEN.to_string()))
@@ -488,6 +515,7 @@ async fn drive(
         unattended,
         saves,
         fetches,
+        keyed,
     } = mode(&run.context);
     let previous = previous_run(&mut conn, run).await?;
     let mut tools = Toolbox::load(&mut conn, author, run.account_id).await?;
@@ -506,6 +534,26 @@ async fn drive(
     if fetches {
         tools.fetching();
     }
+    // Last, so that nothing above adds a tool that sends data out.
+    let reads = match (keyed, run.workflow_id) {
+        (false, _) => None,
+        (true, None) => return Err(Stop::Broken("a keyed run has no workflow")),
+        (true, Some(workflow)) => {
+            let held = workflow_keys::held(&mut conn, workflow)
+                .await?
+                .ok_or_else(|| Stop::Provider(workflow_keys::REMOVED.into()))?;
+            let host = provider.host();
+            if host != held.provider_host {
+                return Err(Stop::Provider(workflow_keys::other_host_message(
+                    &held.provider_host,
+                )));
+            }
+            tools
+                .keyed(&mut conn, run.account_id, workflow, &held)
+                .await?;
+            Some(workflow)
+        }
+    };
     *loaded = tools.loaded().to_vec();
     *transcript = opening(&mut conn, &ws, run, &provider, previous).await?;
     let instructions = super::settings::instructions(&mut conn, run.user_id).await?;
@@ -522,6 +570,12 @@ async fn drive(
     let mut seen = Seen::default();
     for _ in 0..if light { LIGHT_TURNS } else { MAX_TURNS } {
         still_running(pool, run.id).await?;
+        if let Some(workflow) = reads {
+            let mut conn = pool.acquire().await?;
+            if !workflow_keys::live(&mut conn, workflow).await? {
+                return Err(Stop::Provider(workflow_keys::REMOVED.into()));
+            }
+        }
         let definitions = tools.definitions();
         let turn = turn(
             pool,
@@ -716,7 +770,7 @@ async fn turn(
     let answer = match answer {
         Ok(Ok(turn)) => return Ok(turn),
         Ok(Err(_)) if stopped.load(Ordering::Relaxed) => return Err(Stop::Cancelled),
-        Ok(Err(message)) => Stop::Provider(message),
+        Ok(Err(message)) => Stop::Model(message),
         Err(_) => Stop::Broken("the provider call panicked"),
     };
     // A failed reset is skipped so that the provider's error still reaches
@@ -2055,48 +2109,52 @@ mod tests {
 
     #[test]
     fn an_unattended_run_is_never_light_or_capture_and_saves_only_when_told_to() {
-        // (context) => (light, capture, unattended, saves, fetches)
+        // (context) => (light, capture, unattended, saves, fetches, keyed)
+        let f = false;
         let cases = [
-            (json!({}), (false, false, false, false, false)),
-            (json!({ "light": true }), (true, false, false, false, false)),
-            (
-                json!({ "capture": true }),
-                (false, true, false, true, false),
-            ),
+            (json!({}), (f, f, f, f, f, f)),
+            (json!({ "light": true }), (true, f, f, f, f, f)),
+            (json!({ "capture": true }), (f, true, f, true, f, f)),
             (
                 json!({ "light": true, "capture": true }),
-                (true, false, false, false, false),
+                (true, f, f, f, f, f),
             ),
             (
                 json!({ "saves": true, "fetches": true }),
-                (false, false, false, false, false),
+                (f, f, f, f, f, f),
             ),
-            (
-                json!({ "unattended": true }),
-                (false, false, true, false, false),
-            ),
+            (json!({ "unattended": true }), (f, f, true, f, f, f)),
             (
                 json!({ "unattended": true, "saves": true }),
-                (false, false, true, true, false),
+                (f, f, true, true, f, f),
             ),
             (
                 json!({ "unattended": true, "fetches": true }),
-                (false, false, true, false, true),
+                (f, f, true, f, true, f),
             ),
             (
                 json!({ "unattended": true, "saves": false, "light": true, "capture": true }),
-                (false, false, true, false, false),
+                (f, f, true, f, f, f),
             ),
             (
                 json!({ "unattended": false, "saves": true, "fetches": true }),
-                (false, false, false, false, false),
+                (f, f, f, f, f, f),
             ),
             (
                 json!({ "capture": true, "fetches": true }),
-                (false, true, false, true, false),
+                (f, true, f, true, f, f),
+            ),
+            (
+                json!({ "unattended": true, "keyed": true }),
+                (f, f, true, f, f, true),
+            ),
+            (json!({ "keyed": true }), (f, f, f, f, f, f)),
+            (
+                json!({ "capture": true, "keyed": true }),
+                (f, true, f, true, f, f),
             ),
         ];
-        for (context, (light, capture, unattended, saves, fetches)) in cases {
+        for (context, (light, capture, unattended, saves, fetches, keyed)) in cases {
             assert_eq!(
                 mode(context.as_object().unwrap()),
                 Mode {
@@ -2105,6 +2163,7 @@ mod tests {
                     unattended,
                     saves,
                     fetches,
+                    keyed,
                 },
                 "{context}"
             );

@@ -41,6 +41,7 @@ use super::workspace::{self, AI_TOOLS, ANY_READ, ANY_WRITE, Reply, Writes};
 use super::{actions, toolbox};
 use crate::auth::{self, ALL_SCOPES, Account, READ_SCOPES, Session, User};
 use crate::changes::Maker;
+use crate::key_ring::KeySource;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
 use crate::routes::tasks::Ws;
@@ -741,7 +742,13 @@ async fn find_record(
     if record_type != "Page" {
         return Ok(record);
     }
-    let keys = sealed::keys(conn, &caller.session, caller.account.id, "pages").await?;
+    let keys = sealed::keys(
+        conn,
+        KeySource::Token(&caller.session),
+        caller.account.id,
+        "pages",
+    )
+    .await?;
     Ok(workspace::opened(record, keys.as_ref()))
 }
 
@@ -821,7 +828,7 @@ async fn call_extension(
             &mut conn,
             ws.account_id,
             ws.zone,
-            session,
+            session.map(KeySource::Token),
             &mut writes.changes,
             declared,
             &args,
@@ -942,8 +949,8 @@ async fn call(
             let mut conn = pool.acquire().await?;
             // Reads only: whatever a read logs is dropped.
             let mut writes = Writes::new(ws.account_id);
-            let session = Some(&caller.session);
-            return workspace::run(&mut conn, &ws, session, &mut writes, name, &args)
+            let keys_from = Some(KeySource::Token(&caller.session));
+            return workspace::run(&mut conn, &ws, keys_from, &mut writes, name, &args)
                 .await
                 .map(alone);
         }

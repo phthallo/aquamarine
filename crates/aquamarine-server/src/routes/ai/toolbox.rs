@@ -13,9 +13,10 @@ use super::workspace::{self, Writes};
 use super::{internal, servers, web_fetch, web_search};
 use crate::auth::Session;
 use crate::changes::Maker;
+use crate::key_ring::KeySource;
 use crate::routes::pages::publications::Publisher;
-use crate::routes::sealed;
 use crate::routes::tasks::Ws;
+use crate::routes::{sealed, workflow_keys};
 use crate::{ApiError, params, time};
 
 pub(super) const ASK: &str = "ask_user";
@@ -361,7 +362,13 @@ pub(super) struct Toolbox {
     bare: bool,
     /// With `journal_note`, for a capture run.
     journal: bool,
+    /// The workflow whose key copies reads open, for a keyed run.
+    reads: Option<Uuid>,
 }
+
+const KEYED_NOTE: &str = "This workflow can open and list the end-to-end encrypted records \
+    here, but not search them. What you write is encrypted by one of the person's devices \
+    before it is saved.";
 
 /// The tools of `user`'s servers that are turned on and signed in, each
 /// under the name the model is given: the server's slug, `__` and the tool's
@@ -459,7 +466,71 @@ impl Toolbox {
             author,
             bare: false,
             journal: false,
+            reads: None,
         })
+    }
+
+    /// For a keyed run, after every other mode: reads of the collections in
+    /// `held` open them with the workflow's copies. Nothing that sends data
+    /// anywhere but the model stays, whatever the context asked for: no
+    /// remote servers, no `web_fetch`, and `web_search` only when the grant
+    /// allows it.
+    pub(super) async fn keyed(
+        &mut self,
+        conn: &mut PgConnection,
+        account: Uuid,
+        workflow: Uuid,
+        held: &workflow_keys::Held,
+    ) -> Result<(), ApiError> {
+        self.reads = Some(workflow);
+        self.remote.clear();
+        self.loaded.clear();
+        self.tools
+            .retain(|t| t.name != WEB_FETCH && t.server.is_none());
+        if !held.web_search {
+            self.tools.retain(|t| t.name != WEB_SEARCH);
+            self.search = None;
+        }
+        let holds = |extension: &str, collection: &str| {
+            held.collections
+                .iter()
+                .any(|(e, c)| e == extension && c == collection)
+        };
+        for tool in &mut self.tools {
+            let collection = if tool.name.starts_with("notes_") {
+                "pages"
+            } else if tool.name.starts_with("events_") {
+                "calendar_events"
+            } else {
+                continue;
+            };
+            if holds(sealed::CORE, collection) {
+                let base = tool
+                    .description
+                    .replace(SEALED_WRITE_NOTE, "")
+                    .trim_end()
+                    .to_string();
+                tool.description = format!("{base} {KEYED_NOTE}");
+            }
+        }
+        let mut taken: HashSet<String> = self.tools.iter().map(|t| t.name.clone()).collect();
+        taken.extend(RESERVED.iter().map(|n| n.to_string()));
+        for declared in extension_tools::declared(conn, account).await? {
+            if declared.write()
+                || !declared.encrypted()
+                || !holds(&declared.install.extension_id, &declared.collection())
+                || !taken.insert(declared.name.clone())
+            {
+                continue;
+            }
+            let mut tool = Tool::of_extension(declared);
+            tool.description = format!("{} {KEYED_NOTE}", tool.description)
+                .chars()
+                .take(1_200)
+                .collect();
+            self.tools.push(tool);
+        }
+        Ok(())
     }
 
     /// The tools sent to the model: `ask_user`, the answer's lists and
@@ -633,8 +704,14 @@ impl Toolbox {
         input: &Value,
     ) -> Result<(String, bool), ApiError> {
         let args = tool.sent_args(input);
-        let (text, error) = if let (Some(server), Some(remote)) = (&tool.server, &tool.remote_name)
-        {
+        // A write never gets the copies: the device path seals what it saves.
+        let keys_from = self.reads.filter(|_| !tool.write).map(KeySource::Workflow);
+        let outbound = tool.server.is_some()
+            || tool.name == WEB_FETCH
+            || (tool.name == WEB_SEARCH && self.search.is_none());
+        let (text, error) = if self.reads.is_some() && outbound {
+            (format!("There is no tool called {}.", tool.name), true)
+        } else if let (Some(server), Some(remote)) = (&tool.server, &tool.remote_name) {
             servers::call_tool(conn, server, remote, Value::Object(args))
                 .await?
                 .unwrap_or_else(|message| (message, true))
@@ -645,7 +722,7 @@ impl Toolbox {
                 conn,
                 ws.account_id,
                 ws.zone,
-                None,
+                keys_from,
                 &mut writes.changes,
                 declared,
                 &args,
@@ -671,7 +748,7 @@ impl Toolbox {
         } else {
             // Reads only: whatever a read logs is dropped.
             let mut writes = Writes::new(ws.account_id);
-            let reply = workspace::run(conn, ws, None, &mut writes, &tool.name, &args).await?;
+            let reply = workspace::run(conn, ws, keys_from, &mut writes, &tool.name, &args).await?;
             workspace::for_model(reply)
         };
         Ok((text.chars().take(RESULT_LIMIT).collect(), error))
@@ -740,7 +817,8 @@ pub(super) async fn summary(
     session: Option<&Session>,
 ) -> Result<String, ApiError> {
     if let Some(declared) = &tool.extension {
-        return extension_tools::summary(conn, account, zone, session, declared, args).await;
+        let keys_from = session.map(KeySource::Token);
+        return extension_tools::summary(conn, account, zone, keys_from, declared, args).await;
     }
     if let (Some(server), Some(remote)) = (&tool.server, &tool.remote_name) {
         let hint = args

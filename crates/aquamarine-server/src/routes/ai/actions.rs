@@ -764,6 +764,38 @@ pub(crate) async fn reject_old_sealed_notes(conn: &mut PgConnection) -> Result<(
     Ok(())
 }
 
+/// Skips every change a keyed workflow run left that has waited
+/// `SEALED_NOTE_WAITS`: its arguments may hold text the run read from an
+/// encrypted collection. It keeps the id it named, and a summary that
+/// quotes nothing.
+pub(crate) async fn reject_old_keyed(conn: &mut PgConnection) -> Result<(), ApiError> {
+    let old: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT a.id FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
+         WHERE a.status = 'proposed' AND a.created_at <= $1 \
+         AND r.context @> '{\"keyed\": true}'::jsonb FOR UPDATE OF a",
+    )
+    .bind(time::now() - SEALED_NOTE_WAITS)
+    .fetch_all(&mut *conn)
+    .await?;
+    for action in old {
+        set_status(conn, action, "rejected").await?;
+        let done = sqlx::query(&format!(
+            "UPDATE ai_actions SET arguments = CASE \
+             WHEN jsonb_typeof(arguments) = 'object' AND arguments ? 'id' \
+             THEN jsonb_build_object('id', arguments -> 'id') ELSE '{{}}'::jsonb END, \
+             summary = upper(left(replace(tool, '_', ' '), 1)) \
+             || substr(replace(tool, '_', ' '), 2), \
+             result = NULL, updated_at = $2 WHERE id = $1 AND {VALID}"
+        ))
+        .bind(action)
+        .bind(time::now())
+        .execute(&mut *conn)
+        .await?;
+        saved(&done)?;
+    }
+    Ok(())
+}
+
 /// Deletes the earlier ciphertext kept for Undo from the changes applied
 /// more than `UNDO_KEPT` ago, which the app no longer offers to undo.
 pub(crate) async fn forget_expired_undo(conn: &mut PgConnection) -> Result<(), sqlx::Error> {

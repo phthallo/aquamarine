@@ -19,6 +19,7 @@ use super::workspace::{self, SealedEvent, Writes};
 use super::{internal, servers};
 use crate::auth::Session;
 use crate::changes::Changes;
+use crate::key_ring::KeySource;
 use crate::params::{self, Params};
 use crate::routes::pages::publications::Publisher;
 use crate::routes::pages::{
@@ -232,7 +233,9 @@ async fn daily_note(
         Err(message) => return Ok(Err(workspace::failure(message, Map::new()))),
     };
     let keys = match session {
-        Some(session) => sealed::keys(conn, session, ws.account_id, "pages").await?,
+        Some(session) => {
+            sealed::keys(conn, KeySource::Token(session), ws.account_id, "pages").await?
+        }
         None => None,
     };
     let changes = &mut writes.changes;
@@ -264,7 +267,7 @@ async fn run(
                 conn,
                 ws.account_id,
                 ws.zone,
-                session,
+                session.map(KeySource::Token),
                 &mut writes.changes,
                 declared,
                 args,
@@ -272,7 +275,7 @@ async fn run(
             .await
         }
         None => {
-            let keys_from = session.filter(|_| unlogged);
+            let keys_from = session.filter(|_| unlogged).map(KeySource::Token);
             workspace::run(conn, ws, keys_from, writes, &tool.name, args).await
         }
     }
@@ -567,7 +570,8 @@ async fn run_workspace(
     let id = args.get("id").map(params::to_s).unwrap_or_default();
     let before = match &tool.extension {
         Some(declared) => {
-            extension_tools::snapshot(conn, ws.account_id, ws.zone, session, declared, &id).await
+            let keys_from = session.map(KeySource::Token);
+            extension_tools::snapshot(conn, ws.account_id, ws.zone, keys_from, declared, &id).await
         }
         // The append made the note, so its undo removes the note, as the
         // undo of `notes_create` does.

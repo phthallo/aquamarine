@@ -607,6 +607,14 @@ async fn update(
         rewrite_attached(&mut tx, account, version_column, &params).await?;
         rewrite_attachments(&mut tx, account, version_column, &params).await?;
     }
+    super::workflow_keys::delete_of_collection(
+        &mut tx,
+        account,
+        &extension_id,
+        &collection,
+        &install.name,
+    )
+    .await?;
     sqlx::query(
         "DELETE FROM collection_keys WHERE account_id = $1 AND extension_id = $2 \
          AND collection = $3 AND key_version < $4",

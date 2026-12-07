@@ -77,3 +77,18 @@ pub fn key_token(account_id: &str, public_key: &str) -> String {
 pub fn token_aad(public_key: &str) -> String {
     format!("token|{public_key}")
 }
+
+// What a collection key wrapped for a workflow is bound to. `expires_at` is
+// UTC as `2027-01-06T00:00:00Z`.
+pub fn workflow_key_aad(
+    account_id: &str,
+    workflow_id: &str,
+    extension_id: &str,
+    collection: &str,
+    version: u32,
+    expires_at: &str,
+) -> String {
+    format!(
+        "workflow-key|{account_id}|{workflow_id}|{extension_id}|{collection}|{version}|{expires_at}"
+    )
+}

@@ -1681,7 +1681,39 @@
           ],
           "path": "/workflows/:id/runs",
           "scope": "full",
-          "description": "The workflow's last 10 runs, newest first, each as `GET /ai/runs/:id` answers a run, with its actions."
+          "description": "The workflow's last 10 runs, newest first, each as `GET /ai/runs/:id` answers a run, with its actions and `keyed`, true for a run that read encrypted data with the workflow's key copy."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/workflows/key_holder",
+          "scope": "full",
+          "description": "The server's holder key (`public_key`, P-256 SPKI in unpadded base64url) that a desktop wraps a workflow key copy to, with `provider_host` (the host and port of the member's AI model) and `search_host` (of their web search provider, or null). Answers 422 when the server's encryption key is the development fallback, except in tests."
+        },
+        {
+          "verbs": [
+            "PUT"
+          ],
+          "path": "/workflows/:id/key",
+          "scope": "full",
+          "description": "Gives the server copies of collection keys for the member's own workflow, replacing any it had, and answers the workflow with `key`. The body has `collections` (each `extension_id`, `collection`, `key_version`, `ephemeral_public_key`, `wrapped_key`), `expires_at` (UTC, `YYYY-MM-DDTHH:MM:SSZ`, within 90 days), `provider_host`, `web_search` and `saves`, as the desktop's dialog showed them. Only a desktop session that holds the whole account key and the collection's current key may call it; in a shared workspace only an owner or admin, and every other member is notified. Refused for a workflow that runs one tool, fetches web pages or uses remote servers. `PATCH /workflows/:id` takes the same object as `key` to keep the copy across an edit of the instructions or Changes mode."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/workflows/:id/key",
+          "scope": "full",
+          "description": "Deletes a workflow's key copies. The workflow's owner may, and an owner or admin may for any workflow in the workspace. A run reading with them fails. Answers 204."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/workflows/keys",
+          "scope": "full",
+          "description": "Every workflow in the workspace that holds key copies, for any member: `workflow_id`, `workflow_name`, `owner_name`, `collections` (with `label`), `expires_at`, `expired`, `web_search`, `provider_host` and `removable`. Never the instructions."
         }
       ]
     },

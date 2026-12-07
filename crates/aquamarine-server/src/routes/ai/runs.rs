@@ -187,7 +187,11 @@ pub(crate) async fn of_workflow(
         .iter()
         .map(AiRun::from)
         .collect::<Result<Vec<_>, _>>()?;
-    with_actions(conn, &runs, zone).await
+    let mut out = with_actions(conn, &runs, zone).await?;
+    for (json, run) in out.iter_mut().zip(&runs) {
+        json["keyed"] = json!(run.context.get("keyed").and_then(params::boolean) == Some(true));
+    }
+    Ok(out)
 }
 
 /// Each run spends the user's model key.
@@ -697,7 +701,7 @@ mod tests {
     #[test]
     fn a_client_cannot_ask_for_an_unattended_run() {
         let sent = json!({
-            "unattended": true, "saves": true, "fetches": true, "fixed": true,
+            "unattended": true, "saves": true, "fetches": true, "fixed": true, "keyed": true,
             "remote_servers": ["3f2b8c1e-6d1a-4c57-9a52-0e3f7b1d2c44"], "capture": true,
         });
         assert_eq!(

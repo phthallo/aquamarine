@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 use super::ai::{actions, agent, fixed_step, providers, require_ai_enabled, runs};
 use super::notifications::{self, ForMember};
+use super::workflow_keys::{self, Definition};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params, Patch};
 use crate::queue::Failure;
@@ -332,7 +333,19 @@ async fn find(
         .fetch_optional(&mut *conn)
         .await?
         .ok_or_else(ApiError::not_found)?;
-    Ok((Workflow::from(&row)?, json(&row, ctx.zone)?))
+    let mut out = json(&row, ctx.zone)?;
+    let mut keys = workflow_keys::json_of(conn, &[id], ctx.zone).await?;
+    out["key"] = keys.remove(&id).unwrap_or(Value::Null);
+    Ok((Workflow::from(&row)?, out))
+}
+
+/// The member's own workflow as the API answers it.
+pub(crate) async fn one(
+    conn: &mut PgConnection,
+    ctx: &Ctx<WorkflowsController>,
+    id: Uuid,
+) -> Result<Value, ApiError> {
+    Ok(find(conn, ctx, &id.to_string()).await?.1)
 }
 
 /// What a write may set.
@@ -518,16 +531,24 @@ async fn index(
     ctx: Ctx<WorkflowsController>,
     State(state): State<AppState>,
 ) -> Result<Json<Vec<Value>>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
     let rows = sqlx::query(&format!("{} ORDER BY w.created_at, w.id", select()))
         .bind(ctx.account.id)
         .bind(ctx.user.id)
-        .fetch_all(&state.pool)
+        .fetch_all(&mut *conn)
         .await?;
-    Ok(Json(
-        rows.iter()
-            .map(|row| json(row, ctx.zone))
-            .collect::<Result<Vec<_>, _>>()?,
-    ))
+    let ids: Vec<Uuid> = rows
+        .iter()
+        .map(|row| row.try_get("id"))
+        .collect::<Result<_, _>>()?;
+    let mut keys = workflow_keys::json_of(&mut conn, &ids, ctx.zone).await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for (row, id) in rows.iter().zip(&ids) {
+        let mut workflow = json(row, ctx.zone)?;
+        workflow["key"] = keys.remove(id).unwrap_or(Value::Null);
+        out.push(workflow);
+    }
+    Ok(Json(out))
 }
 
 /// `POST /workflows`.
@@ -646,6 +667,15 @@ async fn update(
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
     let mut tx = state.pool.begin().await?;
+    let grant = params.get("key").filter(|key| !key.is_null());
+    if grant.is_some() {
+        // A grant takes the workspace before the workflow, as a re-key and
+        // a member's removal do.
+        sqlx::query("SELECT 1 FROM accounts WHERE id = $1 FOR KEY SHARE")
+            .bind(ctx.account.id)
+            .execute(&mut *tx)
+            .await?;
+    }
     let (unlocked, _) = find(&mut tx, &ctx, &id).await?;
     // A run that fails meanwhile pauses the workflow, and this write must
     // not turn it back on from a row read before that.
@@ -710,6 +740,31 @@ async fn update(
     .bind(&workflow.tool_arguments)
     .execute(&mut *tx)
     .await?;
+    let definition = Definition {
+        instructions: workflow.instructions.as_deref(),
+        saves: workflow.saves,
+        tool: workflow.tool.is_some(),
+        fetches: workflow.fetches,
+        remote_servers: !workflow.remote_server_ids.is_empty(),
+    };
+    if let Some(grant) = grant {
+        workflow_keys::grant(&mut tx, &ctx, workflow.id, &definition, grant).await?;
+    } else {
+        let keyed: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM workflow_keys WHERE workflow_id = $1)",
+        )
+        .bind(workflow.id)
+        .fetch_one(&mut *tx)
+        .await?;
+        let redefined = workflow.instructions != before.instructions
+            || workflow.saves != before.saves
+            || workflow.tool.is_some();
+        if keyed && redefined {
+            workflow_keys::delete_of_workflow(&mut tx, workflow.id).await?;
+        } else if keyed && (definition.fetches || definition.remote_servers) {
+            return Err(params::invalid(&[workflow_keys::NO_OUTBOUND.to_string()]));
+        }
+    }
     if workflow.watched().is_some() && (resumed || !same_trigger) {
         read_from_now(&mut tx, workflow.id).await?;
     }
@@ -1055,6 +1110,33 @@ async fn begin(
     if tool.is_some() {
         fixed_step::mark(&mut context);
     }
+    // Only here does a run become keyed: the copies held when it is made
+    // are the ones it may read with, and a client cannot ask for it.
+    let instructions: Option<String> = row.try_get("instructions")?;
+    let definition = Definition {
+        instructions: instructions.as_deref(),
+        saves: row.try_get("saves")?,
+        tool: tool.is_some(),
+        fetches: row.try_get("fetches")?,
+        remote_servers: !servers.is_empty(),
+    };
+    let preferences: Value = sqlx::query_scalar("SELECT preferences FROM accounts WHERE id = $1")
+        .bind(account)
+        .fetch_one(&mut *conn)
+        .await?;
+    let zone = time::zone(
+        preferences::get(&preferences, "timezone")
+            .as_str()
+            .unwrap_or("UTC"),
+    );
+    let keyed = match workflow_keys::at_start(conn, workflow_id, &definition, zone).await? {
+        workflow_keys::Start::None => Ok(()),
+        workflow_keys::Start::Keyed => {
+            context["keyed"] = json!(true);
+            Ok(())
+        }
+        workflow_keys::Start::Refused(error) => Err(error),
+    };
     // `ai_enabled` is null when the owner is no longer a member.
     let ai_enabled: Option<bool> = sqlx::query_scalar(
         "SELECT u.ai_enabled FROM memberships m JOIN users u ON u.id = m.user_id \
@@ -1081,6 +1163,9 @@ async fn begin(
         }
         (Some(true), Some(provider), false) => Ok(Some(provider)),
     };
+    let provider = provider
+        .map_err(String::from)
+        .and_then(|p| keyed.map(|()| p));
     let run = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO ai_runs (id, user_id, account_id, ai_provider_id, prompt, context, \
@@ -1091,7 +1176,7 @@ async fn begin(
     .bind(run)
     .bind(user)
     .bind(account)
-    .bind(provider.ok().flatten())
+    .bind(provider.as_ref().ok().copied().flatten())
     .bind(&prompt)
     .bind(context)
     .bind(workflow_id)
@@ -1100,7 +1185,7 @@ async fn begin(
     } else {
         "failed"
     })
-    .bind(provider.err())
+    .bind(provider.as_ref().err())
     .bind(now)
     .bind(started_by.as_ref().map(|(by, _)| by))
     .bind(started_by.as_ref().map(|(_, soon)| soon))
@@ -1117,10 +1202,7 @@ async fn begin(
         }
         Err(error) => {
             ended(conn, run).await?;
-            Ok(Some(Started::Failed {
-                run,
-                error: error.into(),
-            }))
+            Ok(Some(Started::Failed { run, error }))
         }
     }
 }
@@ -1145,6 +1227,14 @@ pub(crate) async fn run_due(pool: &PgPool) -> Result<(), Failure> {
     let done = actions::reject_old_sealed_notes(&mut tx).await;
     let done = done.map_err(|e| e.body().to_string());
     settle(&mut tx, "reject_old_sealed_notes", done).await?;
+    savepoint(&mut tx).await?;
+    let done = actions::reject_old_keyed(&mut tx).await;
+    let done = done.map_err(|e| e.body().to_string());
+    settle(&mut tx, "reject_old_keyed", done).await?;
+    savepoint(&mut tx).await?;
+    let done = workflow_keys::expire(&mut tx).await;
+    let done = done.map_err(|e| e.body().to_string());
+    settle(&mut tx, "expire_workflow_keys", done).await?;
     savepoint(&mut tx).await?;
     let done = notify_waiting(&mut tx).await;
     settle(&mut tx, "notify_waiting", done.map_err(|e| e.to_string())).await?;
