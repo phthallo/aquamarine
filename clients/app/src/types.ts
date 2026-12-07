@@ -771,6 +771,8 @@ export interface ToolProperty {
   maximum?: number;
   maxLength?: number;
   "x-input"?: string;
+  // An array's elements.
+  items?: ToolProperty;
 }
 
 // A tool a workflow may run by itself. `server` and `server_id` name the

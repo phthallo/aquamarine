@@ -52,8 +52,9 @@ const dayAndTime = (iso: string, timeFormat?: string, tz?: string) => `${fmtDay(
 function workflowHint(w: Workflow, needsAi: boolean, timeFormat?: string, tz?: string) {
   const run = w.last_run;
   const loop = !w.enabled && w.may_loop?.client;
+  const key = w.key && keyHint(w.key, tz).replace(/^./, (c) => c.toLowerCase());
   if (loop) return `Paused: may be in a loop with ${loop}. Its last 5 runs each started from a change ${loop} made minutes after the previous run.`;
-  if (!w.enabled && w.failures >= FAILURES_TO_PAUSE) return `Paused after ${w.failures.toLocaleString()} failures`;
+  if (!w.enabled && w.failures >= FAILURES_TO_PAUSE) return [`Paused after ${w.failures.toLocaleString()} failures`, key].filter(Boolean).join(" · ");
   const when = (iso: string) => dayAndTime(iso, timeFormat, tz);
   const at = () => when(run!.at);
   const status = !w.enabled ? "paused"
@@ -66,7 +67,7 @@ function workflowHint(w: Workflow, needsAi: boolean, timeFormat?: string, tz?: s
   // A start that is due stays in `next_run_at` until the server's job takes it.
   const upcoming = w.enabled && w.trigger !== "manual" && run?.status !== "running" && w.next_run_at && new Date(w.next_run_at).getTime() > Date.now();
   const next = needsAi && w.enabled ? "Use AI is off" : upcoming && `next ${when(w.next_run_at!)}`;
-  return [startText(w, timeFormat), status, next, w.key && keyHint(w.key, tz).replace(/^./, (c) => c.toLowerCase())].filter(Boolean).join(" · ");
+  return [startText(w, timeFormat), status, next, key].filter(Boolean).join(" · ");
 }
 
 // "Claude", "Claude and Cursor", "Claude, Cursor and Zed".
@@ -428,10 +429,12 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   // instructions, and for a change the record ids the model was given. A run
   // with nothing else to show says how it stands.
   const startedAt = (r: AiRun, w: Workflow) => {
-    const text = dayAndTime(r.created_at, props.store.timeFormat, props.store.timezone);
+    const text = dayAndTime(r.created_at, store().timeFormat, store().timezone);
     const state = r.status === "running" ? "running" : r.status === "done" && !r.reply && !r.actions.length ? "no changes" : null;
     return [text.charAt(0).toUpperCase() + text.slice(1), r.keyed && keyedRun(w), state].filter(Boolean).join(" · ");
   };
+  // A run that failed on one change's error shows it on that change only.
+  const unrepeated = (r: AiRun) => (r.error && r.actions.some((a) => a.error === r.error) ? { ...r, error: null } : r);
   const toolHint = () => (tools() && toolName() && !tool() ? "This tool is no longer available." : tool()?.description);
   const toolOption = (t: WorkflowTool) => <option value={t.name} selected={t.name === toolName()}>{t.label}</option>;
 
@@ -441,7 +444,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       <SettingsList items={ids()} error={error()} retry={load} empty="No workflows yet">{(id) => (
         <Show when={byId(id)}>{(w) => (
           <>
-            <Row label={w().name} hint={workflowHint(w(), !props.enabled && !w().tool, props.store.timeFormat, props.store.timezone)} ref={(el) => rows.set(id, el)}>
+            <Row label={w().name} hint={workflowHint(w(), !props.enabled && !w().tool, store().timeFormat, store().timezone)} ref={(el) => rows.set(id, el)}>
               <div class="row">
                 <Button size="sm" variant="outline" aria-expanded={open() === id} onClick={() => (open() === id ? setOpen(null) : showRuns(id))}>Runs</Button>
                 <MoreMenu label={`${w().name} actions`} actions={[
@@ -459,7 +462,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
             </Row>
             <Show when={open() === id}>
               <div class="ai-history-thread">
-                <For each={runs()} fallback={<p class="muted">No runs yet</p>}>{(r) => <AiRunView run={r} store={props.store} when={startedAt(r, w())} />}</For>
+                <For each={runs()} fallback={<p class="muted">No runs yet</p>}>{(r) => <AiRunView run={unrepeated(r)} store={props.store} when={startedAt(r, w())} />}</For>
               </div>
             </Show>
           </>
