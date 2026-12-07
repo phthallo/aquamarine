@@ -317,6 +317,13 @@ async fn update(
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
     let mut tx = state.pool.begin().await?;
+    let (unlocked, _) = find(&mut tx, &ctx, &id).await?;
+    // A run that fails meanwhile pauses the workflow, and this write must
+    // not turn it back on from a row read before that.
+    sqlx::query("SELECT 1 FROM workflows WHERE id = $1 FOR UPDATE")
+        .bind(unlocked.id)
+        .execute(&mut *tx)
+        .await?;
     let (before, _) = find(&mut tx, &ctx, &id).await?;
     let mut workflow = before.clone();
     workflow.assign(&params)?;

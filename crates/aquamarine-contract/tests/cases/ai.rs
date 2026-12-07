@@ -3415,6 +3415,13 @@ fn workflows(env: &Env) -> Outcome {
             .refused(403, "this token cannot use workflows")?;
     }
 
+    ws.patch(&path, json!({ "remote_server_ids": [server] }))?
+        .same("/remote_server_ids", json!([server]))?;
+    ws.delete(&format!("/ai/servers/{server}"))?.status(204)?;
+    let paused = ws.patch(&path, json!({ "enabled": false }))?;
+    paused.status(200)?;
+    paused.same("/remote_server_ids", json!([]))?;
+
     ws.get("/workflows")?
         .same("/0/name", json!("Evening news"))?;
     ws.delete(&path)?.status(204)?;
