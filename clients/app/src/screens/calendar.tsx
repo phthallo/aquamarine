@@ -7,7 +7,6 @@ import { movedEvent, pendingEvent } from "../ai_session";
 import { Decide, ProposalBar, marks } from "./ai_inline";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
-import { Chip } from "~/ui/chip";
 import { Stepper } from "~/ui/stepper";
 import { Segmented } from "~/ui/segmented";
 import { draggable, dropTarget, type Payload } from "../dnd";
@@ -458,9 +457,9 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
         <div class="title-group">
           <h1>{title()}</h1>
           <Show when={pickedZone()}>{(z) => (
-            <Chip tone="warn" class="zone-chip" title="Change the timezone the calendar is shown in" onClick={() => setZoneOpen(true)}>
+            <button type="button" class="zone-status" aria-label={`Shown in ${z()}`} title="Change the timezone the calendar is shown in" onClick={() => setZoneOpen(true)}>
               <Globe size={12} aria-hidden="true" /><span>Shown in {z()}</span>
-            </Chip>
+            </button>
           )}</Show>
         </div>
         <div class="actions">
@@ -490,7 +489,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
             </DropdownMenuContent>
           </DropdownMenu>
           <OverflowMenu actions={[
-            { label: "Autoplan", icon: CalendarClock, collapse: secondary(), title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into the free time of the days shown", disabled: store().offline || planning(), run: planRange },
+            { label: "Autoplan", icon: CalendarClock, collapse: secondary(), title: store().offline ? "Needs a connection" : "Schedule unscheduled tasks into the free time of the days shown", disabled: store().offline || planning(), run: planRange },
             { label: "Focus", icon: Timer, collapse: secondary(), title: "Focus on the task scheduled now", run: focusNow },
             { label: "Calendars", icon: CalendarCog, collapse: "full", title: "Connected calendars", run: () => setSourcesOpen(true) },
             { label: "New event", icon: Plus, primary: true, run: newEvent }
@@ -506,7 +505,6 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
       <Dialog open={zoneOpen()} onOpenChange={setZoneOpen}>
         <DialogContent class="zone-dialog">
           <DialogTitle>Timezone</DialogTitle>
-          <p class="hint">The timezone this calendar is shown in, on this device.</p>
           <TimezonePicker class="vselect zone" label="Timezone" value={zone()} onChange={pickZone} />
           <Show when={pickedZone()}>
             <Button variant="link" size="sm" class="h-auto self-start p-0" onClick={() => pickZone(workspaceZone())}>Use the workspace timezone ({workspaceZone()})</Button>

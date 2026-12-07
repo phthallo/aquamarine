@@ -2494,10 +2494,12 @@ span.ai-due { cursor: default; line-height: 22px; }
 .calendar-page > header .title-group { flex: 1 1 18rem; }
 .calendar-page > header .actions { flex: none; margin-left: auto; }
 .calendar-page > header h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Short of room, the zone gives way before the dates. */
-.calendar-page > header .zone-chip { flex-shrink: 100; }
-.calendar-page > header .zone-chip { max-width: 16em; }
-.calendar-page > header.compact .zone-chip { max-width: 8em; }
+/* Short of room, the zone gives way before the dates; compact, only its globe stays. */
+.calendar-page > header .zone-status { display: inline-flex; flex: 0 100 auto; align-items: center; gap: 4px; min-width: 0; max-width: 16em; padding: 0; border: 0; background: none; color: var(--ink-3); font: inherit; font-size: var(--text-sm); cursor: pointer; }
+.calendar-page > header .zone-status:hover { color: var(--ink-2); }
+.calendar-page > header .zone-status svg { flex: none; }
+.calendar-page > header .zone-status span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.calendar-page > header.compact .zone-status span { display: none; }
 .zone-dialog .zone { width: 100%; }
 .form-error { color: var(--danger); font-size: var(--text-sm); margin: 0; }
 .form-error a { color: inherit; text-decoration: underline; }
@@ -2566,8 +2568,6 @@ span.ai-due { cursor: default; line-height: 22px; }
 .page > header .title-group { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .calendar-page > header .actions > .stepper { display: flex; align-items: center; gap: 2px; }
 .calendar-page > header .today-btn { margin-inline: 2px; }
-.zone-chip { min-width: 0; }
-.zone-chip span { overflow: hidden; text-overflow: ellipsis; }
 .view-picker .chev { color: var(--ink-3); margin-left: -2px; }
 .filter-btn .badge { min-width: 17px; height: 17px; padding: 0 5px; border-radius: var(--radius-lg); background: var(--accent); color: var(--accent-ink); font-size: var(--text-2xs); font-weight: 700; line-height: 17px; text-align: center; }
 [data-tile="compact"] .filter-btn .label { display: none; }
