@@ -19,6 +19,7 @@ export function note(text: string, kind = "", action?: { label: string; run: () 
     el.id = "note";
     el.setAttribute("role", "status");
     document.body.append(el);
+    document.addEventListener("visibilitychange", startNoteTimer);
   }
   const shown = el;
   noteChange = null;
@@ -32,8 +33,18 @@ export function note(text: string, kind = "", action?: { label: string; run: () 
   }
   shown.className = `note ${kind}`;
   shown.hidden = false;
+  noteMs = action ? ACTION_MS : kind === "error" || kind === "warning" ? 6000 : 2500;
+  startNoteTimer();
+}
+
+// The note's time on screen does not run while the tab is hidden, so a note
+// shown then is still there to read; it starts over when the tab shows again.
+let noteMs = 0;
+function startNoteTimer() {
   clearTimeout(noteTimer);
-  noteTimer = setTimeout(() => { shown.hidden = true; }, action ? ACTION_MS : kind === "error" || kind === "warning" ? 6000 : 2500);
+  const el = document.getElementById("note");
+  if (document.hidden || !el || el.hidden) return;
+  noteTimer = setTimeout(() => { el.hidden = true; }, noteMs);
 }
 
 // The changes made outside the editor, newest last, for Undo and Redo. The

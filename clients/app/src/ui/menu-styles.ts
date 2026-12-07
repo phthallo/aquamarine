@@ -8,7 +8,7 @@ export const menuSurface =
 const ROW = "min-h-[calc(var(--row)_-_8px)] gap-(--space) px-(--space) py-[calc(var(--space)_-_2px)]"
 
 const ITEM =
-  `relative flex cursor-default select-none items-center ${ROW} rounded-sm text-sm outline-none transition-colors focus:bg-(--option-active) focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50`
+  `relative flex cursor-default select-none items-center ${ROW} rounded-sm text-sm outline-none focus:bg-(--option-active) focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50`
 
 const DANGER = "text-[color:var(--danger)] focus:text-[color:var(--danger)]"
 

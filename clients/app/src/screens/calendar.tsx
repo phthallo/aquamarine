@@ -1,4 +1,5 @@
 import { createSignal, createEffect, createMemo, on, onCleanup, For, Show } from "solid-js";
+import { Dynamic } from "solid-js/web";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
@@ -84,6 +85,8 @@ function storedZone() {
   try { return validTimezone(localStorage.getItem(ZONE_KEY)); } catch { return undefined; }
 }
 const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+// True for a pointer event from another finger than the one that began the drag `down`.
+const otherPointer = (down: PointerEvent, e: Event) => e instanceof MouseEvent && (e as PointerEvent).pointerId !== down.pointerId;
 
 // `date`: the day to open on. `onDate` hears each day shown after it, or
 // null back on today, so the tab that opened it keeps the day it shows.
@@ -324,8 +327,9 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string; onD
       Math.min(Math.max(ev.clientY - col.getBoundingClientRect().top, 0), col.clientHeight - 1) / hourHeight();
     const from = offset(e);
     setSelection({ date: ymd, from, to: from });
-    const move = (ev: PointerEvent) => setSelection({ date: ymd, from, to: offset(ev) });
+    const move = (ev: PointerEvent) => { if (!otherPointer(e, ev)) setSelection({ date: ymd, from, to: offset(ev) }); };
     const finish = (ev: Event) => {
+      if (otherPointer(e, ev)) return;
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", finish);
@@ -412,13 +416,14 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string; onD
       const quarter = slotAt(ymd, Math.max(0, ev.clientY - col.getBoundingClientRect().top), firstHour(), hourHeight(), zone());
       return Math.max(15, Math.round((quarter.getTime() + 15 * 60000 - start.getTime()) / 60000));
     };
-    const move = (ev: PointerEvent) => setDropAt({ date: ymd, start, minutes: minutesAt(ev) });
+    const move = (ev: PointerEvent) => { if (!otherPointer(e, ev)) setDropAt({ date: ymd, start, minutes: minutesAt(ev) }); };
     // A release over the event makes the browser click it, which must not
     // open the event.
     const swallow = (c: MouseEvent) => {
       if (block.contains(c.target as Node)) { c.stopPropagation(); c.preventDefault(); }
     };
     const finish = (ev: Event) => {
+      if (otherPointer(e, ev)) return;
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", finish);
@@ -712,6 +717,15 @@ async function changedOccurrences(store: Store, id: string): Promise<CalendarEve
   return (listed ?? known).map((e) => known.find((k) => k.id === e.id) ?? e);
 }
 
+type EventExtra = "location" | "record_refs" | "meeting_url" | "description" | "tags";
+const EVENT_EXTRAS: { key: EventExtra; label: string; icon: typeof Tag; focus: string }[] = [
+  { key: "location", label: "Location", icon: MapPin, focus: "event-location" },
+  { key: "record_refs", label: "Links", icon: Link2, focus: "event-record_refs" },
+  { key: "meeting_url", label: "Meeting link", icon: Video, focus: "event-meeting_url" },
+  { key: "description", label: "Description", icon: TextAlignStart, focus: "event-description" },
+  { key: "tags", label: "Tags", icon: Tag, focus: "event-tags" }
+];
+
 // Edits one event, or makes one at `start`..`end`. Resolves true once the
 // event was saved or deleted, false when the dialog was dismissed.
 export async function eventEditor(store: Store, options: EventEditorOptions): Promise<boolean> {
@@ -943,6 +957,28 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     props.onTask(patch, !unparsed(patch.title!));
   }
 
+  // As in the task sheet: a rarely used field stays behind the Add row until
+  // it holds a value or is picked there, and then stays for the life of the
+  // sheet. A connected calendar's event offers only the fields kept here.
+  const has: Record<EventExtra, () => boolean> = {
+    location: () => !!location().trim(),
+    record_refs: () => refs().length > 0,
+    meeting_url: () => !!meetingUrl().trim(),
+    description: () => !!description().trim(),
+    tags: () => splitTags(tags()).length > 0
+  };
+  const [opened, setOpened] = createSignal<EventExtra[]>([]);
+  createEffect(() => {
+    const set = EVENT_EXTRAS.filter((x) => has[x.key]() && !opened().includes(x.key)).map((x) => x.key);
+    if (set.length) setOpened((list) => [...list, ...set]);
+  });
+  const shows = (key: EventExtra) => opened().includes(key) || has[key]();
+  const offered = () => EVENT_EXTRAS.filter((x) => !external || x.key === "record_refs" || x.key === "tags");
+  function reveal(extra: (typeof EVENT_EXTRAS)[number]) {
+    setOpened((list) => [...list, extra.key]);
+    document.getElementById(extra.focus)?.focus();
+  }
+
   return (
     <form
       class="stack"
@@ -979,40 +1015,59 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
           <RepeatField value={repeat()} start={startDay()} onChange={(rule) => { touched.add("repeat"); setRepeat(rule); }} />
         </EditorRow>
       </Show>
-      <EditorRow icon={<MapPin />}>
-        <LocationField store={props.store} prefix="event" placeholder="Add location" value={location()} onInput={typed("location", setLocation)} seen={props.options.locations} />
-      </EditorRow>
+      <Show when={shows("location")}>
+        <EditorRow icon={<MapPin />}>
+          <LocationField store={props.store} prefix="event" placeholder="Location" value={location()} onInput={typed("location", setLocation)} seen={props.options.locations} />
+        </EditorRow>
+      </Show>
       </fieldset>
-      <EditorRow icon={<Link2 />}>
-        <Field id="event-record_refs" label="Linked">
-          <RecordLinksField store={props.store} id="event-record_refs" self={existing && coreRef("event", existing.id)} value={refs()} onChange={setRefs} onOpen={openRef} />
-        </Field>
-        <Show when={existing}>
-          <LinkedFrom store={props.store} self={coreRef("event", existing!.id)} onOpen={openRef} />
-        </Show>
-      </EditorRow>
+      <Show when={shows("record_refs")}>
+        <EditorRow icon={<Link2 />}>
+          <Field id="event-record_refs" label="Linked">
+            <RecordLinksField store={props.store} id="event-record_refs" self={existing && coreRef("event", existing.id)} value={refs()} onChange={setRefs} onOpen={openRef} />
+          </Field>
+        </EditorRow>
+      </Show>
       <fieldset class="plain" disabled={external}>
-      <EditorRow icon={<Video />}>
-        <Field id="event-meeting_url" label="Meeting link">
-          <input id="event-meeting_url" type="url" value={meetingUrl()} placeholder="Add meeting link" onInput={(e) => setMeetingUrl(e.currentTarget.value)} />
-        </Field>
-      </EditorRow>
-      <EditorRow icon={<TextAlignStart />}>
-        <Field id="event-description" label="Description" class="notes">
-          <textarea
-            id="event-description"
-            rows="2"
-            placeholder="Add description"
-            value={description()}
-            ref={(el) => queueMicrotask(() => grow(el))}
-            onInput={(e) => { grow(e.currentTarget); setDescription(e.currentTarget.value); }}
-          />
-        </Field>
-      </EditorRow>
+      <Show when={shows("meeting_url")}>
+        <EditorRow icon={<Video />}>
+          <Field id="event-meeting_url" label="Meeting link">
+            <input id="event-meeting_url" type="url" value={meetingUrl()} placeholder="Meeting link" onInput={(e) => setMeetingUrl(e.currentTarget.value)} />
+          </Field>
+        </EditorRow>
+      </Show>
+      <Show when={shows("description")}>
+        <EditorRow icon={<TextAlignStart />}>
+          <Field id="event-description" label="Description" class="notes">
+            <textarea
+              id="event-description"
+              rows="2"
+              placeholder="Description"
+              value={description()}
+              ref={(el) => queueMicrotask(() => grow(el))}
+              onInput={(e) => { grow(e.currentTarget); setDescription(e.currentTarget.value); }}
+            />
+          </Field>
+        </EditorRow>
+      </Show>
       </fieldset>
-      <EditorRow icon={<Tag />}>
-        <TagsField store={props.store} prefix="event" placeholder="Add tags" value={tags()} onInput={typed("tags", setTags)} />
-      </EditorRow>
+      <Show when={shows("tags")}>
+        <EditorRow icon={<Tag />}>
+          <TagsField store={props.store} prefix="event" placeholder="Tags" value={tags()} onInput={typed("tags", setTags)} />
+        </EditorRow>
+      </Show>
+      <Show when={offered().some((x) => !shows(x.key))}>
+        <div class="te-add" role="group" aria-label="Add">
+          <For each={offered()}>{(x) => (
+            <Show when={!shows(x.key)}>
+              <button type="button" onClick={() => reveal(x)}><Dynamic component={x.icon} aria-hidden="true" />{x.label}</button>
+            </Show>
+          )}</For>
+        </div>
+      </Show>
+      <Show when={existing}>
+        <LinkedFrom store={props.store} self={coreRef("event", existing!.id)} onOpen={openRef} />
+      </Show>
       <Show when={blocked()}>
         <p class="form-error" role="alert">
           {blocked()}{" "}

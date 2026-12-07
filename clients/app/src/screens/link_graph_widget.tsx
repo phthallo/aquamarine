@@ -14,6 +14,7 @@ import { hostFor } from "../extensions/host";
 import { EXTENSION_ICONS } from "../extensions/icons";
 import { openRecord } from "./open_reference";
 import { Segmented } from "~/ui/segmented";
+import { WidgetBody, WidgetEmpty, WidgetHeading } from "~/ui/widget";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { NARROW_WIDTH, SHORT_HEIGHT, TILE_WIDTHS, useBox } from "~/ui/responsive";
 
@@ -206,7 +207,7 @@ function FoldedList(props: { store: Store; nav: GraphNav; node: GraphNode; onBac
   return (
     <div class="link-graph-folded">
       <button type="button" class="link-graph-back" onClick={props.onBack}>Back</button>
-      <h3>{props.node.label}</h3>
+      <WidgetHeading>{props.node.label}</WidgetHeading>
       <For each={props.node.members}>{(m) => (
         <a href="#" class={m.kind === "missing" ? "missing" : ""} onClick={(e) => { e.preventDefault(); openNode(props.store, props.nav, m, e.ctrlKey || e.metaKey); props.onOpen?.(); }}
           {...(m.kind === "note" ? draggable({ type: "page", page_id: m.id }, m.label) : {})}>{m.label}</a>
@@ -226,10 +227,10 @@ export function LinkList(props: { store: Store; nav: Nav; page: Page }) {
   );
   return (
     <>
-      <h3>Links out {out().length}</h3>
-      <For each={out()} fallback={<div class="empty">None</div>}>{(t) => <Link label={t} target={target()(t)} />}</For>
-      <h3>Linked from {back().length}</h3>
-      <For each={back()} fallback={<div class="empty">None</div>}>{(p) => <Link label={p.title} target={p} />}</For>
+      <WidgetHeading>Links out {out().length}</WidgetHeading>
+      <For each={out()} fallback={<WidgetEmpty text="None" />}>{(t) => <Link label={t} target={target()(t)} />}</For>
+      <WidgetHeading>Linked from {back().length}</WidgetHeading>
+      <For each={back()} fallback={<WidgetEmpty text="None" />}>{(p) => <Link label={p.title} target={p} />}</For>
     </>
   );
 }
@@ -281,11 +282,11 @@ export function LinkGraphWidget(props: { store: Store; nav: Nav; page: () => Pag
     props.tools.save();
   };
   return (
-    <div class="widget-body link-graph" ref={setRoot}>
-      <Show when={!props.page()?.locked && props.page()} fallback={<div class="empty">No note open</div>}>{(p) => (
+    <WidgetBody class="link-graph" ref={setRoot}>
+      <Show when={!props.page()?.locked && props.page()} fallback={<WidgetEmpty text="No note open" />}>{(p) => (
         <Show when={!narrow()} fallback={<LinkList store={props.store} nav={props.nav} page={p()} />}>
-          <Show when={p().body != null} fallback={<div class="empty">Loading</div>}>
-            <Show when={counts() && counts()!.nodes.length > 1} fallback={<div class="empty">{NO_LINKS}</div>}>
+          <Show when={p().body != null} fallback={<WidgetEmpty text="Loading" />}>
+            <Show when={counts() && counts()!.nodes.length > 1} fallback={<WidgetEmpty text={NO_LINKS} />}>
               <div class="link-graph-bar">
                 <span class="link-graph-count">{linkCounts(counts()!.out, counts()!.in)}</span>
                 <Show when={roomy()}>
@@ -299,6 +300,6 @@ export function LinkGraphWidget(props: { store: Store; nav: Nav; page: () => Pag
           </Show>
         </Show>
       )}</Show>
-    </div>
+    </WidgetBody>
   );
 }

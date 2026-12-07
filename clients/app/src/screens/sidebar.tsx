@@ -256,8 +256,9 @@ export function SidebarResizer(props: { width: number; set(px: number, save: boo
     const start = { x: e.clientX, width: props.width };
     el.setPointerCapture(e.pointerId);
     document.documentElement.classList.add("resizing-sidebar");
-    const move = (ev: PointerEvent) => props.set(start.width + ev.clientX - start.x, false);
+    const move = (ev: PointerEvent) => { if (ev.pointerId === e.pointerId) props.set(start.width + ev.clientX - start.x, false); };
     const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
       props.set(start.width + ev.clientX - start.x, true);
       document.documentElement.classList.remove("resizing-sidebar");
       el.removeEventListener("pointermove", move);

@@ -39,6 +39,8 @@ interface Drag {
   ghost: HTMLElement;
   target: { el: Element; handlers: DropHandlers } | null;
   doc: Document;
+  // The pointer that started the drag; an HTML5 drag has none.
+  pointer?: number;
 }
 
 export const TASK_TYPE = "application/x-aquamarine-task";
@@ -52,6 +54,10 @@ let drag: Drag | null = null;
 // The element a drag just started from: the click the browser fires on it
 // after pointerup must not open or activate it.
 let swallow: Element | null = null;
+
+// A second finger sends its own pointer events, which must not move, drop
+// or cancel the drag.
+const foreign = (e: Event) => drag?.pointer !== undefined && (e as PointerEvent).pointerId !== drag.pointer;
 
 // The record an element stands for, as the AI bar reads it from a selection.
 function refOf(p: Payload) {
@@ -73,7 +79,7 @@ export function draggable(payload: Payload | (() => Payload), label: string | ((
     ondragstart: (e: DragEvent) => e.preventDefault(),
     ontouchstart: blockTouchScroll,
     onpointerdown: (e: PointerEvent) => {
-      if (e.button !== 0 || (e.target as Element).closest(".close, input, textarea")) return;
+      if (e.button !== 0 || e.isPrimary === false || (e.target as Element).closest(".close, input, textarea")) return;
       const el = e.currentTarget as Element;
       const data = typeof payload === "function" ? payload() : payload;
       const text = typeof label === "function" ? label() : label;
@@ -86,19 +92,20 @@ export function draggable(payload: Payload | (() => Payload), label: string | ((
         holdScroll(true);
       }, HOLD_MS);
       const arm = (ev: PointerEvent) => {
-        if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < THRESHOLD) return;
+        if (ev.pointerId !== e.pointerId || Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < THRESHOLD) return;
         const drags = held;
         cancel();
         if (!drags) return;
-        begin(data, text, el);
+        begin(data, text, el, e.pointerId);
         track(ev);
       };
+      const lift = (ev: PointerEvent) => { if (ev.pointerId === e.pointerId) cancel(); };
       const cancel = () => {
         clearTimeout(timer);
         if (!drag) holdScroll(false);
         win.removeEventListener("pointermove", arm);
-        win.removeEventListener("pointerup", cancel);
-        win.removeEventListener("pointercancel", cancel);
+        win.removeEventListener("pointerup", lift);
+        win.removeEventListener("pointercancel", lift);
         win.removeEventListener("contextmenu", menu);
       };
       // A long press that opens the row's menu is not a drag. Android opens
@@ -108,8 +115,8 @@ export function draggable(payload: Payload | (() => Payload), label: string | ((
         else cancel();
       };
       win.addEventListener("pointermove", arm);
-      win.addEventListener("pointerup", cancel);
-      win.addEventListener("pointercancel", cancel);
+      win.addEventListener("pointerup", lift);
+      win.addEventListener("pointercancel", lift);
       win.addEventListener("contextmenu", menu);
     }
   };
@@ -147,20 +154,20 @@ export function dropTarget(el: Element, handlers: DropHandlers) {
   return () => targets.delete(el);
 }
 
-export function begin(payload: Payload, label = "", source: Element | null = null) {
+export function begin(payload: Payload, label = "", source: Element | null = null, pointer?: number) {
   if (drag) end();
   const doc = source?.ownerDocument || document;
   const ghost = doc.createElement("div");
   ghost.className = "drag-ghost";
   ghost.textContent = label;
   doc.body.append(ghost);
-  drag = { payload, source, ghost, target: null, doc };
+  drag = { payload, source, ghost, target: null, doc, pointer };
   doc.documentElement.classList.add("layout-drag", `drag-${payload.type}`);
   source?.classList.add("drag-source");
   const win = doc.defaultView!;
   win.addEventListener("pointermove", track);
   win.addEventListener("pointerup", finish);
-  win.addEventListener("pointercancel", end);
+  win.addEventListener("pointercancel", abort);
   win.addEventListener("keydown", escape);
   win.addEventListener("contextmenu", stopMenu, true);
   holdScroll(true);
@@ -168,6 +175,10 @@ export function begin(payload: Payload, label = "", source: Element | null = nul
 
 function escape(e: KeyboardEvent) {
   if (e.key === "Escape") end();
+}
+
+function abort(e: Event) {
+  if (!foreign(e)) end();
 }
 
 // The registered target under the pointer, the innermost first.
@@ -186,7 +197,7 @@ function targetAt(e: MouseEvent) {
 }
 
 export function track(e: MouseEvent) {
-  if (!drag) return;
+  if (!drag || foreign(e)) return;
   drag.ghost.style.transform = `translate(${e.clientX + 12}px, ${e.clientY + 12}px)`;
   const next = targetAt(e);
   if (drag.target && drag.target.el !== next?.el) drag.target.handlers.leave();
@@ -195,7 +206,7 @@ export function track(e: MouseEvent) {
 }
 
 function finish(e: MouseEvent) {
-  if (!drag) return;
+  if (!drag || foreign(e)) return;
   const { target, payload, source } = drag;
   if (source) {
     swallow = source;
@@ -211,7 +222,7 @@ export function end() {
   const win = doc.defaultView!;
   win.removeEventListener("pointermove", track);
   win.removeEventListener("pointerup", finish);
-  win.removeEventListener("pointercancel", end);
+  win.removeEventListener("pointercancel", abort);
   win.removeEventListener("keydown", escape);
   win.removeEventListener("contextmenu", stopMenu, true);
   holdScroll(false);
