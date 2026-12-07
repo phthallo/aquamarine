@@ -1534,7 +1534,13 @@ for the member, without the ones the app applies by itself (`auto_apply`).
 `waiting_for_device` counts those, across all its runs: deleting the
 workflow deletes them before a device saves them. A failed run adds 1 to
 `failures`, pauses the workflow at 3 (which clears `next_run_at`) and saves a
-`workflow_failed` notification. Both are for the owner only. Resuming a workflow sets
+`workflow_failed` notification: "<name> failed" with the error as its body,
+or, for the failure that paused it, "<name> was paused after 3 failures" with
+the body "Resume it from its menu in Settings > Models and tools. Last error:
+<error>". Both are for the owner only. Every notification the server makes is
+logged in `changes` as a created `Notification`, so a client that syncs shows
+it without reloading; another member's feed carries the row with a null
+`record`. No workflow watches notifications. Resuming a workflow sets
 `failures` to 0. Creating, resuming and running a workflow with instructions
 need AI turned on; listing, changing, pausing and deleting do not. Deleting a workflow deletes its runs
 and their actions; what those runs saved stays. Removing a member from a
@@ -1607,7 +1613,14 @@ is offered in this workspace that change something (the workspace's own and
 its extensions', so no reads, no `web_search`, no `web_fetch`, and where notes
 or the calendar are end-to-end encrypted none of the tools that need their old
 text), then every tool of the member's own MCP servers that are turned on and
-signed in. A server's tool has the name the app's AI is given it,
+signed in. For the workspace's own tools the list leaves out of `input_schema`
+the arguments a person would not type (`confirm`, `confirm_takedown`,
+`domain_id`, `original_date`, `page_id`, `parent_id`, `project_id`,
+`record_refs`, `series_id`, `source_anchor`) unless the tool requires them,
+and gives a description written for a person where the model's speaks to the
+model (`HIDDEN`, `ARGUMENT_HINTS` and `TOOL_HINTS` in `fixed_step.rs`). A
+workflow may still save those arguments. Extension and remote tools are
+listed as given. A server's tool has the name the app's AI is given it,
 `<server slug>__<tool>`, and carries the server's name and id; it may be saved
 only on a workflow whose `remote_server_ids` includes that server. The
 workflow stores that name, so a tool whose server is renamed, removed, turned
@@ -1616,9 +1629,11 @@ off or signed out is no longer in the list, and a run of the workflow fails
 off.", "Sign in to <server> first."). A write checks the tool and its
 arguments when the tool, the arguments or the servers change: the tool must
 be one of that list, and the arguments must fit its input schema with no
-argument the schema does not declare ("Tool arguments must include id", "Tool
-arguments can't include when", "Tool arguments are not valid: value at `/id`
-is not a string", "Tool arguments must be an object"). The arguments take at
+argument the schema does not declare ("Id is required", "Title and Starts at
+are required", "Id is not a string", "Tags has a value that is not a string",
+"Tool arguments can't include when", "Tool arguments must be an object"). An
+argument is named as the form labels it: its schema `title`, else its name
+with a capital and each run of `_` or `-` as a space. The arguments take at
 most 20,000 characters of JSON.
 
 A run of such a workflow is started and queued like any other. Its `prompt` is
@@ -1671,7 +1686,12 @@ server a copy of that key for one of the member's own workflows, wrapped to
 the holder key `GET /workflows/key_holder` answers, with the AAD
 `workflow-key|<account>|<workflow>|<extension>|<collection>|<version>|<expires_at>|<provider_host>|<search_host>|<web_search>`.
 `<search_host>` is empty when web search is off and `<web_search>` is `1` or
-`0`. The `PUT` body, and the `key` object a `PATCH /workflows/:id` may carry,
+`0`. Giving a copy is refused with 403 "Only the app on a desktop that holds
+the whole account key can give the server a key." for any other session (an
+extension's, a key token, or one without a full grant of the current account
+key), and with 403 "Ask an owner or admin: this gives the server a key to
+everyone's notes." for a member who is not an owner or admin in a workspace
+with more than one member. The `PUT` body, and the `key` object a `PATCH /workflows/:id` may carry,
 are `collections`, `expires_at` (UTC, at most 90 days ahead), `saves`,
 `provider_host`, `web_search` and `search_host`. `search_host` must be the
 host of the member's web search when `web_search` is true, and absent, null
@@ -1693,18 +1713,19 @@ opens is told apart before the seals, which that change breaks too, and is
 not deleted:
 
 - "This workflow changed after it was given access to encrypted data.
-  Confirm it again in Settings." when the run's prompt is not one `begin`
-  builds or the definition's HMAC does not match;
+  Confirm it again in Settings > Models and tools." when the run's prompt is
+  not one `begin` builds or the definition's HMAC does not match;
 - "This workflow's access was given for <host>. Confirm it again in
-  Settings." when the provider is another one or its kind, address, key or
-  model changed;
+  Settings > Models and tools." when the provider is another one or its
+  kind, address, key or model changed;
 - "This workflow reads encrypted data, so its AI model must be reached over
   https. Change the model's address in Settings > Models and tools." for a
   plain http model;
 - "This workflow's access to <collections> ended on <date>. Renew it in
   Settings > Models and tools." when the copy expired;
 - "This server's encryption key changed, so this workflow's access to
-  <collections> no longer works. Confirm it again in Settings." when the
+  <collections> no longer works. Confirm it again in Settings > Models and
+  tools." when the
   copy no longer unwraps; the workflow's `key.expired` is then true;
 - "Access to encrypted data was removed during the run." when the copy was
   removed or replaced.
@@ -1715,8 +1736,26 @@ allows it and the search provider is still the one the copy was given with
 (same host and seal). It is not given
 the member's own AI instructions or memory note. Its transcript is written as
 `[]`, and a change to a published note waits for the member in every mode.
+An append named by `date` waits too whenever any encrypted note in the
+workspace is published, as the server cannot tell which sealed note is the
+day's (`published_note` in `routes/ai/agent.rs`).
 The one-minute job clears expired copies, tells each owner three days before
 a copy ends, and rejects a keyed run's changes that waited 30 days.
+
+Notifications of key copies, each with `user_id` set:
+
+- `workflow_key`, to every other member when a member gives or renews a copy:
+  "<member> gave the server a key to <collections> for the workflow <name>",
+  body "Until <day>, the server can read every record in <collections>, other
+  members' too. Settings > Encryption shows it.", path
+  `/<account>/settings/encryption`.
+- `workflow_key_ending`, to the owner once when the copy ends within three
+  days: "<name> can read <collections> until <day>", body "Renew it in
+  Settings > Models and tools to keep it running.", path
+  `/<account>/settings/ai?workflow=<id>`.
+- `workflow_key_removed`, to the owner when the collection moves to a new key
+  and the copy is deleted: "<name> can no longer read <collection>: they
+  moved to a new key.", no body, path `/<account>/settings/ai?workflow=<id>`.
 
 ## Not yet covered by contract cases
 
