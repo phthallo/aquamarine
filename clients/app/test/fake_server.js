@@ -16,6 +16,10 @@ export function fakeServer(options = {}) {
     projects: options.projects || [],
     focusSessions: options.focusSessions || [],
     notifications: options.notifications || [],
+    // Workflows as GET /workflows answers them, and each one's runs by its
+    // id, newest first.
+    workflows: options.workflows || [],
+    workflowRuns: /** @type {Record<string, any[]>} */ (options.workflowRuns || {}),
     events: options.events || [],
     devices: options.devices || [{ id: "d1", kind: "device", name: "This desktop", user_agent: null, ip_address: null, last_used_at: null, created_at: "2026-11-01T10:00:00Z", current: true }],
     webhooks: options.webhooks || [],
@@ -553,6 +557,36 @@ export function fakeServer(options = {}) {
       const notification = state.notifications.find((n) => n.id === notificationMatch[1]);
       notification.read_at = body.read === false ? null : notification.read_at || new Date().toISOString();
       return json(notification);
+    }
+    // `options.ai`: the member's AI settings; without it the route is missing.
+    if (path === "/ai/settings" && method === "GET" && options.ai) {
+      return json({ ai_enabled: true, ready: true, providers: [], servers: [], web_search: null, ai_instructions: "", decision_format: "system_one", decision_base_url: null, decision_model: null, decision_key_set: false, ...options.ai });
+    }
+    // Workflows with the fields of every kind of start. A run ends at once.
+    if (path === "/workflows" && method === "GET") return json(state.workflows);
+    if (path === "/workflows" && method === "POST") {
+      const workflow = { id: `w${state.workflows.length + 1}`, enabled: true, failures: 0, last_run: null, ...body };
+      state.workflows.push(workflow);
+      return json(workflow, 201);
+    }
+    const workflowMatch = path.match(/^\/workflows\/([^/]+)(?:\/(run|runs))?$/);
+    if (workflowMatch) {
+      const workflow = state.workflows.find((w) => w.id === workflowMatch[1]);
+      if (!workflow) return json({ error: "Not found" }, 404);
+      const runs = (state.workflowRuns[workflow.id] ||= []);
+      if (workflowMatch[2] === "runs") return json(runs.slice(0, 10));
+      if (workflowMatch[2] === "run") {
+        const run = { id: `wr${runs.length + 1}`, conversation_id: `wr${runs.length + 1}`, prompt: workflow.instructions, reply: "Done.", status: "done", error: null, question: null, actions: [], created_at: new Date().toISOString() };
+        runs.unshift(run);
+        workflow.last_run = { id: run.id, status: run.status, at: run.created_at, error: null, waiting: 0 };
+        return json({ run_id: run.id }, 201);
+      }
+      if (method === "PATCH") return json(Object.assign(workflow, body));
+      if (method === "DELETE") {
+        state.workflows = state.workflows.filter((w) => w !== workflow);
+        delete state.workflowRuns[workflow.id];
+        return json(null, 204);
+      }
     }
     if (path === "/changes") {
       const since = Number(u.searchParams.get("since"));

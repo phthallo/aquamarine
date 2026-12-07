@@ -1,0 +1,337 @@
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
+import type { Store } from "../../store";
+import type { AiRun, AiServer, AiWebSearch, Workflow, WorkflowAttrs, WorkflowTrigger } from "../../types";
+import { Button } from "~/ui/button";
+import { useStore } from "../../solid";
+import { attempt, deleteNote, note, undoWindow } from "../../notify";
+import { fmtDay, fmtTime, isoDate } from "../../format";
+import { notesSealed } from "../../suggest_setting";
+import { AiRunView } from "../ai_bar";
+import { AddForm, Field, FormActions, MoreMenu, NEEDS_AI, Row, SettingsList, useLoad } from "./row";
+
+const STARTS: { value: WorkflowTrigger; label: string; fields: (keyof Workflow)[] }[] = [
+  { value: "manual", label: "Only when I run it", fields: [] },
+  { value: "schedule", label: "On days at a time", fields: ["days", "run_at"] },
+  { value: "interval", label: "Every few hours", fields: ["every_hours"] },
+  { value: "change", label: "When something changes", fields: ["on_record", "on_action"] }
+];
+
+// A kind of start is left out when the server's workflows come without its fields.
+const startsOffered = (list: Workflow[]) => STARTS.filter((s) => s.fields.every((f) => list.every((w) => f in w)));
+
+const DAYS = [["MO", "Mon"], ["TU", "Tue"], ["WE", "Wed"], ["TH", "Thu"], ["FR", "Fri"], ["SA", "Sat"], ["SU", "Sun"]] as const;
+const RECORDS = [["Task", "Task", "a task"], ["CalendarEvent", "Calendar event", "a calendar event"], ["Page", "Note", "a note"]] as const;
+const ACTIONS = [["created", "is added"], ["updated", "is changed"], ["deleted", "is deleted"]] as const;
+
+// The server pauses a workflow after this many failed runs in a row.
+const FAILURES_TO_PAUSE = 3;
+const RUNNING_POLL_MS = 3000;
+const ERROR_CHARS = 120;
+
+function startText(w: Workflow, timeFormat?: string) {
+  if (w.trigger === "schedule") {
+    const days = w.days === "daily" ? "Every day" : w.days === "weekdays" ? "Weekdays" : (w.days || "").split(",").map((code) => DAYS.find(([c]) => c === code)?.[1] ?? code).join(", ");
+    return `${days} at ${fmtTime(`2000-01-01T${w.run_at}`, timeFormat)}`;
+  }
+  if (w.trigger === "interval") return w.every_hours === 1 ? "Every hour" : `Every ${w.every_hours} hours`;
+  if (w.trigger === "change") {
+    const record = RECORDS.find(([value]) => value === w.on_record)?.[2] ?? "a record";
+    return `When ${record} ${ACTIONS.find(([value]) => value === w.on_action)?.[1] ?? "changes"}`;
+  }
+  return "Only when you run it";
+}
+
+function oneLine(error: string | null | undefined) {
+  const line = (error || "").trim().split("\n")[0];
+  return line.length > ERROR_CHARS ? `${line.slice(0, ERROR_CHARS)}…` : line;
+}
+
+// When the workflow starts, then how its last run went.
+function workflowHint(w: Workflow, timeFormat?: string) {
+  const run = w.last_run;
+  const error = oneLine(run?.error);
+  const because = (text: string) => (error ? `${text}: ${error}` : text);
+  if (!w.enabled && w.failures >= FAILURES_TO_PAUSE) return because(`Paused after ${w.failures} failures`);
+  const at = () => `${fmtDay(isoDate(new Date(run!.at)))} at ${fmtTime(run!.at, timeFormat)}`;
+  const status = !w.enabled ? "paused"
+    : !run ? null
+    : run.status === "running" ? "running"
+    : run.status === "failed" ? because(`failed ${at()}`)
+    : run.status === "cancelled" ? `stopped ${at()}`
+    : run.waiting ? `${run.waiting} ${run.waiting === 1 ? "change" : "changes"} to review`
+    : `ran ${at()}`;
+  return [startText(w, timeFormat), status].filter(Boolean).join(" · ");
+}
+
+// The member's own workflows: jobs that start at a time, on an interval, on
+// a change or by hand, and run with nobody watching. `focus`: the workflow
+// whose runs open once the list has loaded.
+export function Workflows(props: { store: Store; enabled: boolean; servers: AiServer[]; webSearch: AiWebSearch | null; focus?: string }) {
+  const api = () => props.store.api;
+  const store = useStore(props.store);
+  const { value: loaded, setValue: setList, error, load } = useLoad(() => api().workflows());
+  const [sealed, setSealed] = createSignal(false);
+  void notesSealed(props.store).then(setSealed);
+
+  // Deleted workflows whose DELETE waits for the Undo window, by id.
+  const held = new Map<string, () => void>();
+  const [hidden, setHidden] = createSignal<ReadonlySet<string>>(new Set());
+  const list = () => (loaded() ?? []).filter((w) => !hidden().has(w.id));
+  // Rows are kept by id, so a list read again leaves an open menu open.
+  const ids = () => loaded() && list().map((w) => w.id);
+  const byId = (id: string) => list().find((w) => w.id === id);
+  const replace = (w: Workflow) => setList((loaded() ?? []).map((x) => (x.id === w.id ? w : x)));
+
+  const [open, setOpen] = createSignal<string | null>(null);
+  const [runs, setRuns] = createSignal<AiRun[]>([]);
+  const rows = new Map<string, HTMLElement>();
+
+  async function showRuns(id: string) {
+    if (await attempt(async () => setRuns(await api().workflowRuns(id)))) setOpen(id);
+  }
+  // Reads the list and the open runs again, saying nothing when it fails.
+  async function refresh() {
+    const shown = open();
+    try {
+      setList(await api().workflows());
+      if (shown) {
+        const next = await api().workflowRuns(shown);
+        if (open() === shown) setRuns(next);
+      }
+    } catch {
+      // The next read, or the member's next action, reports it.
+    }
+  }
+  createEffect(() => {
+    if (!list().some((w) => w.last_run?.status === "running")) return;
+    const timer = setInterval(refresh, RUNNING_POLL_MS);
+    onCleanup(() => clearInterval(timer));
+  });
+  // A change accepted or dismissed below changes its row's count.
+  const waiting = createMemo(() => runs().flatMap((r) => r.actions).filter((a) => store().ai.latest(a).status === "proposed").length);
+  createEffect(on(waiting, (now, before) => { if (before !== undefined && now < before) void refresh(); }));
+
+  let focused = false;
+  createEffect(() => {
+    const id = props.focus;
+    if (focused || !id || !byId(id)) return;
+    focused = true;
+    void showRuns(id).then(() => requestAnimationFrame(() => rows.get(id)?.scrollIntoView?.({ block: "center" })));
+  });
+
+  const [adding, setAdding] = createSignal(false);
+  const [editing, setEditing] = createSignal<Workflow | null>(null);
+  const [name, setName] = createSignal("");
+  const [trigger, setTrigger] = createSignal<WorkflowTrigger>("manual");
+  const [days, setDays] = createSignal<"daily" | "weekdays" | "chosen">("daily");
+  const [chosen, setChosen] = createSignal<ReadonlySet<string>>(new Set());
+  const [runAt, setRunAt] = createSignal("07:00");
+  const [hours, setHours] = createSignal(6);
+  const [record, setRecord] = createSignal<string>("Task");
+  const [action, setAction] = createSignal<string>("created");
+  const [instructions, setInstructions] = createSignal("");
+  const [fetches, setFetches] = createSignal(false);
+  const [servers, setServers] = createSignal<string[]>([]);
+  const [saves, setSaves] = createSignal(false);
+
+  function fill(w: Workflow | null) {
+    const custom = !!w?.days && w.days !== "daily" && w.days !== "weekdays";
+    setName(w?.name ?? ""); setTrigger(w?.trigger ?? "manual");
+    setDays(custom ? "chosen" : w?.days === "weekdays" ? "weekdays" : "daily");
+    setChosen(new Set(custom ? w!.days!.split(",") : []));
+    setRunAt(w?.run_at ?? "07:00"); setHours(w?.every_hours ?? 6);
+    setRecord(w?.on_record ?? "Task"); setAction(w?.on_action ?? "created");
+    setInstructions(w?.instructions ?? ""); setFetches(w?.fetches ?? false);
+    setServers(w?.remote_server_ids ?? []); setSaves(w?.saves ?? false);
+  }
+  function reset() {
+    setAdding(false); setEditing(null); fill(null);
+  }
+  function edit(w: Workflow) {
+    setEditing(w); fill(w);
+    requestAnimationFrame(() => document.getElementById("workflow-name")?.focus());
+  }
+  const toggled = (set: ReadonlySet<string>, value: string, on: boolean) => new Set([...set].filter((x) => x !== value).concat(on ? [value] : []));
+
+  function attrs(): WorkflowAttrs {
+    const t = trigger();
+    const schedule = t === "schedule";
+    const change = t === "change";
+    return {
+      name: name().trim(), instructions: instructions().trim(), saves: saves(), fetches: fetches(),
+      // A server removed since the workflow was saved is left out, or the save is refused.
+      remote_server_ids: servers().filter((id) => props.servers.some((s) => s.id === id)),
+      trigger: t,
+      days: !schedule ? null : days() === "chosen" ? DAYS.map(([code]) => code).filter((code) => chosen().has(code)).join(",") : days(),
+      run_at: schedule ? runAt() : null,
+      every_hours: t === "interval" ? hours() : null,
+      on_record: change ? record() : null,
+      on_action: change ? action() : null
+    };
+  }
+  async function save(e: SubmitEvent) {
+    e.preventDefault();
+    if (trigger() === "schedule" && days() === "chosen" && !chosen().size) return note("Choose at least one day.", "error");
+    const current = editing();
+    const ok = await attempt(async () => {
+      if (current) replace(await api().updateWorkflow(current.id, attrs()));
+      else setList([...(loaded() ?? []), await api().createWorkflow(attrs())]);
+    });
+    if (ok) reset();
+  }
+
+  async function run(w: Workflow) {
+    if (await attempt(() => api().runWorkflow(w.id))) note(`Started ${w.name}`);
+    // A run that could not start is saved as failed.
+    await refresh();
+  }
+  const setEnabled = (w: Workflow, enabled: boolean) => attempt(async () => replace(await api().updateWorkflow(w.id, { enabled })));
+
+  // The row goes at once and the DELETE is sent when the Undo window ends,
+  // so Undo brings the workflow back with its runs.
+  function remove(w: Workflow) {
+    if (editing()?.id === w.id) reset();
+    if (open() === w.id) setOpen(null);
+    let settle!: () => void;
+    const settled = new Promise<void>((done) => (settle = done));
+    const show = () => setHidden(toggled(hidden(), w.id, false));
+    // An earlier delete of the same workflow, since undone, still has its timer.
+    const current = () => held.get(w.id) === commit;
+    const commit = async () => {
+      if (!current()) return;
+      held.delete(w.id);
+      settle();
+      if (await attempt(() => api().deleteWorkflow(w.id))) setList((loaded() ?? []).filter((x) => x.id !== w.id));
+      show();
+    };
+    held.set(w.id, commit);
+    setHidden(toggled(hidden(), w.id, true));
+    void undoWindow().then(commit);
+    deleteNote(`Deleted ${w.name}. Its run history goes with it.`, {
+      undo: () => {
+        if (!current()) throw new Error("It was already deleted, so it can't be brought back.");
+        held.delete(w.id);
+        settle();
+        show();
+      },
+      settled
+    });
+  }
+  onCleanup(() => { for (const commit of [...held.values()]) void commit(); });
+
+  const starts = () => startsOffered(loaded() ?? []);
+  const risky = () => saves() && fetches() && servers().some((id) => props.servers.some((s) => s.id === id));
+
+  return (
+    <div class="group workflows">
+      <h2>Workflows</h2>
+      <SettingsList items={ids()} error={error()} retry={load} empty="No workflows yet">{(id) => (
+        <Show when={byId(id)}>{(w) => (
+          <>
+            <Row label={w().name} hint={workflowHint(w(), props.store.timeFormat)} ref={(el) => rows.set(id, el)}>
+              <div class="row">
+                <Button size="sm" variant="outline" aria-expanded={open() === id} onClick={() => (open() === id ? setOpen(null) : showRuns(id))}>Runs</Button>
+                <MoreMenu label={`${w().name} actions`} actions={[
+                  { label: "Run now", run: () => run(w()), disabled: !props.enabled, title: props.enabled ? undefined : NEEDS_AI },
+                  { label: "Edit", run: () => edit(w()) },
+                  w().enabled
+                    ? { label: "Pause", run: () => setEnabled(w(), false) }
+                    : { label: "Resume", run: () => setEnabled(w(), true), disabled: !props.enabled, title: props.enabled ? undefined : NEEDS_AI },
+                  { label: "Delete", run: () => remove(w()) }
+                ]} />
+              </div>
+            </Row>
+            <Show when={open() === id}>
+              <div class="ai-history-thread">
+                <For each={runs()} fallback={<p class="muted">No runs yet</p>}>{(r) => <AiRunView run={r} store={props.store} />}</For>
+              </div>
+            </Show>
+          </>
+        )}</Show>
+      )}</SettingsList>
+      <AddForm label="Add workflow" open={adding() || editing() != null} onOpen={() => setAdding(true)} disabled={!props.enabled} title={props.enabled ? undefined : NEEDS_AI}>
+        <form class="row block ai-form" onSubmit={save}>
+          <Show when={editing()}>{(w) => <div class="form-title">Edit {w().name}</div>}</Show>
+          <div class="ai-fields">
+            <Field label="Name">
+              <input type="text" id="workflow-name" required maxLength={80} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
+            </Field>
+            <Field label="Starts">
+              <select value={trigger()} onChange={(e) => setTrigger(e.currentTarget.value as WorkflowTrigger)}>
+                <For each={starts()}>{(s) => <option value={s.value}>{s.label}</option>}</For>
+              </select>
+            </Field>
+            <Show when={trigger() === "schedule"}>
+              <Field label="Days">
+                <select value={days()} onChange={(e) => setDays(e.currentTarget.value as "daily" | "weekdays" | "chosen")}>
+                  <option value="daily">Every day</option>
+                  <option value="weekdays">Weekdays</option>
+                  <option value="chosen">Chosen days</option>
+                </select>
+              </Field>
+              <Field label="Time">
+                <input type="time" required value={runAt()} onInput={(e) => setRunAt(e.currentTarget.value)} />
+              </Field>
+            </Show>
+            <Show when={trigger() === "interval"}>
+              <Field label="Hours">
+                <input type="number" required min={1} max={168} value={hours()} onInput={(e) => setHours(e.currentTarget.valueAsNumber)} />
+              </Field>
+            </Show>
+            <Show when={trigger() === "change"}>
+              <Field label="Record">
+                <select value={record()} onChange={(e) => setRecord(e.currentTarget.value)}>
+                  <For each={RECORDS}>{([value, label]) => <option value={value}>{label}</option>}</For>
+                </select>
+              </Field>
+              <Field label="Change">
+                <select value={action()} onChange={(e) => setAction(e.currentTarget.value)}>
+                  <For each={ACTIONS}>{([value, label]) => <option value={value}>{label}</option>}</For>
+                </select>
+              </Field>
+            </Show>
+          </div>
+          <Show when={trigger() === "schedule" && days() === "chosen"}>
+            <div class="checks" role="group" aria-label="Days">
+              <For each={DAYS}>{([code, label]) => (
+                <label><input type="checkbox" checked={chosen().has(code)} onChange={(e) => setChosen(toggled(chosen(), code, e.currentTarget.checked))} />{label}</label>
+              )}</For>
+            </div>
+          </Show>
+          <Show when={trigger() === "change" && record() === "Page" && action() === "updated"}>
+            <div class="hint">Starts at most once every 5 minutes while the note is being edited.</div>
+          </Show>
+          <Field label="Instructions">
+            <textarea rows={5} required maxLength={4000} value={instructions()} onInput={(e) => setInstructions(e.currentTarget.value)} />
+          </Field>
+          <Show when={sealed()}><div class="hint">Notes here are end-to-end encrypted, so a workflow can't read or change them.</div></Show>
+          <Show when={!props.webSearch}><div class="hint">Web search isn't set up, so a workflow can't search the web.</div></Show>
+          <div class="field" role="group" aria-labelledby="workflow-tools">
+            <span class="label" id="workflow-tools">Tools</span>
+            <div class="hint">{props.webSearch ? "Workspace and web search" : "Workspace"}</div>
+            <div class="check-list">
+              <label class="check"><input type="checkbox" checked={fetches()} onChange={(e) => setFetches(e.currentTarget.checked)} />Fetch web pages</label>
+              <For each={props.servers}>{(s) => (
+                <label class="check">
+                  <input type="checkbox" checked={servers().includes(s.id)} onChange={(e) => setServers([...toggled(new Set(servers()), s.id, e.currentTarget.checked)])} />{s.name}
+                </label>
+              )}</For>
+            </div>
+          </div>
+          <div class="field" role="radiogroup" aria-labelledby="workflow-changes">
+            <span class="label" id="workflow-changes">Changes</span>
+            <div class="check-list">
+              <label class="check"><input type="radio" name="workflow-saves" checked={!saves()} onChange={() => setSaves(false)} />Ask me first</label>
+              <label class="check"><input type="radio" name="workflow-saves" checked={saves()} onChange={() => setSaves(true)} />Save at once</label>
+              <div class="hint">Deletes, moves and publishing still ask.</div>
+            </div>
+            <Show when={risky()}>
+              <div class="hint">A fetched page could tell this workflow to send your data to a remote server, and nothing asks you first.</div>
+            </Show>
+          </div>
+          <FormActions submit={editing() ? "Save" : "Create"} onCancel={reset} />
+        </form>
+      </AddForm>
+    </div>
+  );
+}

@@ -151,6 +151,114 @@ describe("settings sections", () => {
     expect(rowOf(el, "Widget").textContent).toContain("limited to notes (read), calendar (read and change)");
   });
 
+  it("adds a workflow for each kind of start, runs it now, pauses it and deletes it with undo", async () => {
+    // The Undo window of a delete is 10 seconds.
+    vi.useFakeTimers();
+    const wait = (ms = 20) => vi.advanceTimersByTimeAsync(ms);
+    const server = fakeServer({ ai: { servers: [{ id: "s1", name: "Notion", url: "https://mcp.notion.com/mcp", enabled: true, auth_kind: "none", status: "ready", last_error: null, tools: [] }] } });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const screen = settingsScreen(store, "models-and-tools");
+    const el = screen.el;
+    document.body.append(el);
+    await wait();
+    try {
+      const form = () => el.querySelector<HTMLFormElement>("form:has(#workflow-name)")!;
+      const field = <T extends HTMLElement = HTMLInputElement>(label: string) =>
+        [...form().querySelectorAll(".field")].find((f) => f.querySelector(".label")!.textContent === label)!.querySelector<T>("input, select, textarea")!;
+      const choose = (label: string, value: string) => {
+        const select = field<HTMLSelectElement>(label);
+        select.value = value;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      };
+      const tick = (label: string) => [...form().querySelectorAll("label")].find((l) => l.textContent === label)!.querySelector("input")!.click();
+      const add = async (name: string, fill: () => void) => {
+        button(el, "Add workflow").click();
+        type(field("Name"), name);
+        fill();
+        type(field("Instructions"), `Do ${name}`);
+        submit(form());
+        await wait();
+      };
+      // The menu's item runs once the menu has closed, which jsdom never
+      // reports, so after the 400 ms fallback in ui/menu-defer.
+      const pick = async (name: string, item: string) => {
+        const trigger = el.querySelector<HTMLElement>(`[aria-label="${name} actions"]`)!;
+        trigger.focus();
+        trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        await wait();
+        const entry = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent === item)!;
+        entry.focus();
+        entry.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        await wait(450);
+      };
+      const sent = (method: string, path: string) => server.state.requests.filter((r) => r.method === method && r.path === path).map((r) => r.body);
+      const hint = (name: string) => rowOf(el, name)?.querySelector(".hint")?.textContent;
+
+      await add("By hand", () => {});
+      await add("Mornings", () => {
+        choose("Starts", "schedule");
+        choose("Days", "chosen");
+        tick("Mon");
+        tick("Wed");
+        type(field("Time"), "06:30");
+        tick("Fetch web pages");
+        tick("Notion");
+        tick("Save at once");
+      });
+      await add("Often", () => {
+        choose("Starts", "interval");
+        type(field("Hours"), "12");
+      });
+      await add("On change", () => {
+        choose("Starts", "change");
+        choose("Record", "CalendarEvent");
+        choose("Change", "deleted");
+      });
+      const plain = { saves: false, fetches: false, remote_server_ids: [], days: null, run_at: null, every_hours: null, on_record: null, on_action: null };
+      expect(sent("POST", "/workflows")).toEqual([
+        { ...plain, name: "By hand", instructions: "Do By hand", trigger: "manual" },
+        { ...plain, name: "Mornings", instructions: "Do Mornings", trigger: "schedule", days: "MO,WE", run_at: "06:30", saves: true, fetches: true, remote_server_ids: ["s1"] },
+        { ...plain, name: "Often", instructions: "Do Often", trigger: "interval", every_hours: 12 },
+        { ...plain, name: "On change", instructions: "Do On change", trigger: "change", on_record: "CalendarEvent", on_action: "deleted" }
+      ]);
+      expect(form()).toBeNull();
+      expect(["By hand", "Mornings", "Often", "On change"].map(hint)).toEqual(["Only when you run it", "Mon, Wed at 06:30", "Every 12 hours", "When a calendar event is deleted"]);
+
+      await pick("By hand", "Run now");
+      expect(sent("POST", "/workflows/w1/run")).toHaveLength(1);
+      expect(hint("By hand")).toMatch(/^Only when you run it · ran today at \d\d:\d\d$/);
+
+      await pick("By hand", "Pause");
+      expect(sent("PATCH", "/workflows/w1")).toEqual([{ enabled: false }]);
+      expect(hint("By hand")).toBe("Only when you run it · paused");
+
+      await pick("By hand", "Delete");
+      expect(rowOf(el, "By hand")).toBeUndefined();
+      document.querySelector<HTMLButtonElement>("#note button")!.click();
+      await wait(5000);
+      expect(rowOf(el, "By hand")).toBeDefined();
+
+      // The second delete has its own Undo window; the first one's has 5 seconds left.
+      await pick("By hand", "Delete");
+      // The list is read again while the delete waits.
+      await pick("Often", "Run now");
+      expect(rowOf(el, "By hand")).toBeUndefined();
+      await wait(6000);
+      expect(sent("DELETE", "/workflows/w1")).toEqual([]);
+      await wait(4000);
+      expect(sent("DELETE", "/workflows/w1")).toHaveLength(1);
+
+      // Leaving Settings ends the Undo window.
+      await pick("Often", "Delete");
+      screen.dispose?.();
+      await wait();
+      expect(server.state.workflows.map((w: { name: string }) => w.name)).toEqual(["Mornings", "On change"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows a new webhook's secret once", async () => {
     const { el, server, show } = await open();
     await show("Developer");
