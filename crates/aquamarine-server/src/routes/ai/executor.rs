@@ -141,7 +141,7 @@ pub(super) async fn run_unlogged(
     let mut writes = Writes::new(ws.account_id);
     let reply = match daily_note(conn, ws, Some(session), &mut writes, tool, args).await? {
         Ok(dated) => {
-            let args = dated.as_ref().unwrap_or(args);
+            let args = dated.as_ref().map_or(args, |(args, _)| args);
             run(conn, ws, Some(session), true, &mut writes, tool, args).await?
         }
         Err(refusal) => refusal,
@@ -163,10 +163,10 @@ pub(super) async fn run_unlogged(
 }
 
 /// For a `notes_append` that names its note by `date`: the arguments with
-/// the id of that day's daily note, which is made when missing. `None` for
-/// any other call; `Err` is the tool's failure. `session`: a caller whose
-/// token may carry the pages keys, without which an end-to-end encrypted
-/// workspace is refused.
+/// the id of that day's daily note, and whether the note was made now
+/// because it was missing. `None` for any other call; `Err` is the tool's
+/// failure. `session`: a caller whose token may carry the pages keys,
+/// without which an end-to-end encrypted workspace is refused.
 async fn daily_note(
     conn: &mut PgConnection,
     ws: &Ws,
@@ -174,7 +174,7 @@ async fn daily_note(
     writes: &mut Writes,
     tool: &Tool,
     args: &Map<String, Value>,
-) -> Result<Result<Option<Map<String, Value>>, workspace::Reply>, ApiError> {
+) -> Result<Result<Option<(Map<String, Value>, bool)>, workspace::Reply>, ApiError> {
     if tool.extension.is_some() || tool.name != "notes_append" {
         return Ok(Ok(None));
     }
@@ -189,10 +189,10 @@ async fn daily_note(
     };
     let changes = &mut writes.changes;
     match find_or_create_daily(conn, ws.account_id, day, keys.as_ref(), changes).await {
-        Ok(id) => {
+        Ok((id, created)) => {
             let mut args = args.clone();
             args.insert("id".into(), json!(id.to_string()));
-            Ok(Ok(Some(args)))
+            Ok(Ok(Some((args, created))))
         }
         Err(error) => workspace::reply(Err(error)).map(Err),
     }
@@ -355,12 +355,16 @@ async fn run_workspace(
         Ok(dated) => dated,
         Err(refusal) => return Ok(Some((refusal, None))),
     };
-    let args = dated.as_ref().unwrap_or(args);
+    let made_daily = dated.as_ref().is_some_and(|(_, created)| *created);
+    let args = dated.as_ref().map_or(args, |(args, _)| args);
     let id = args.get("id").map(params::to_s).unwrap_or_default();
     let before = match &tool.extension {
         Some(declared) => {
             extension_tools::snapshot(conn, ws.account_id, ws.zone, session, declared, &id).await
         }
+        // The append made the note, so its undo removes the note, as the
+        // undo of `notes_create` does.
+        None if made_daily => Ok(Some(json!({ "kind": "archive_page", "id": id }))),
         None => snapshot(conn, ws, name, &id).await,
     };
     let before = match before {

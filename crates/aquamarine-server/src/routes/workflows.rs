@@ -273,6 +273,11 @@ async fn create(
     workflow.assign(&params)?;
     let mut tx = state.pool.begin().await?;
     workflow.validate(&mut tx, ctx.user.id).await?;
+    // Two creates at once would each count 19 and each add one.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
+        .bind(format!("workflows:{}:{}", ctx.account.id, ctx.user.id))
+        .execute(&mut *tx)
+        .await?;
     let count: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM workflows WHERE account_id = $1 AND user_id = $2")
             .bind(ctx.account.id)
@@ -355,20 +360,48 @@ async fn update(
     Ok(Json(out))
 }
 
-/// `DELETE /workflows/:id`. The foreign keys delete its runs and their
-/// actions; what those runs saved stays.
+/// `DELETE /workflows/:id`, with its runs and their actions; what those
+/// runs saved stays.
 async fn destroy(
     ctx: Ctx<WorkflowsController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let mut conn = state.pool.acquire().await?;
-    let (workflow, _) = find(&mut conn, &ctx, &id).await?;
-    sqlx::query("DELETE FROM workflows WHERE id = $1")
-        .bind(workflow.id)
+    let mut tx = state.pool.begin().await?;
+    let (workflow, _) = find(&mut tx, &ctx, &id).await?;
+    delete(&mut tx, &[workflow.id]).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Deletes workflows, their runs first. A run that finishes locks its own
+/// row and then its workflow's, so deleting the workflow first, which
+/// cascades to the run, could deadlock with it.
+async fn delete(conn: &mut PgConnection, workflows: &[Uuid]) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM ai_runs WHERE workflow_id = ANY($1)")
+        .bind(workflows)
         .execute(&mut *conn)
         .await?;
-    Ok(StatusCode::NO_CONTENT)
+    sqlx::query("DELETE FROM workflows WHERE id = ANY($1)")
+        .bind(workflows)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+/// Deletes the workflows a member made in a workspace they are leaving.
+pub(crate) async fn delete_of_member(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+) -> Result<(), sqlx::Error> {
+    let ids: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM workflows WHERE account_id = $1 AND user_id = $2")
+            .bind(account)
+            .bind(user)
+            .fetch_all(&mut *conn)
+            .await?;
+    delete(conn, &ids).await
 }
 
 /// `POST /workflows/:id/run`: starts a run now, whether or not the workflow
@@ -435,6 +468,9 @@ pub(crate) async fn start(
     now: NaiveDateTime,
     extra_prompt: Option<String>,
 ) -> Result<Started, ApiError> {
+    // Before the workflow's row is locked: a run that finishes locks its own
+    // row and then its workflow's, and the other order could deadlock.
+    runs::fail_stale(conn, runs::Stale::Workflow(workflow_id)).await?;
     let row = sqlx::query(
         "SELECT account_id, user_id, instructions, saves, remote_server_ids FROM workflows \
          WHERE id = $1 FOR UPDATE",
@@ -482,10 +518,10 @@ pub(crate) async fn start(
     let provider = match (ai_enabled, provider) {
         (None, _) => Err("The workflow's owner is no longer a member of this workspace."),
         (Some(false), _) => {
-            Err("The workflow's owner has AI turned off. Turn it on in Settings > Assistant.")
+            Err("The workflow's owner has AI turned off. Turn on Use AI in Settings > Behaviour.")
         }
         (Some(true), None) => {
-            Err("The workflow's owner has no AI model. Add one in Settings > AI.")
+            Err("The workflow's owner has no AI model. Add one in Settings > Models and tools.")
         }
         (Some(true), Some(provider)) => Ok(provider),
     };
@@ -528,8 +564,25 @@ pub(crate) async fn start(
 
 /// What follows a workflow run reaching `done` or `failed`; nothing for a
 /// run that is not a workflow's. Called once per run, in the transaction
-/// that gave the run its final state.
+/// that gave the run its final state. It runs in a savepoint and its own
+/// failure is only logged, so that the run's final state still commits.
 pub(crate) async fn ended(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("SAVEPOINT workflow_ended")
+        .execute(&mut *conn)
+        .await?;
+    if let Err(error) = count_and_notify(conn, run).await {
+        tracing::error!(%run, %error, "what follows a workflow run could not be saved");
+        sqlx::query("ROLLBACK TO SAVEPOINT workflow_ended")
+            .execute(&mut *conn)
+            .await?;
+    }
+    sqlx::query("RELEASE SAVEPOINT workflow_ended")
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
     let row = sqlx::query(
         "SELECT r.status, r.error, w.id, w.account_id, w.user_id, w.name, \
          (SELECT COUNT(*) FROM ai_actions a WHERE a.ai_run_id = r.id AND a.status = 'proposed') \

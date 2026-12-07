@@ -1138,16 +1138,17 @@ async fn titled(
     Ok(None)
 }
 
-/// The id of the daily note for `day`, made when missing. Without `keys`,
-/// a workspace whose notes are end-to-end encrypted is refused as locked:
-/// its daily note cannot be found by title, nor a new one sealed.
+/// The id of the daily note for `day`, and whether it was made now because
+/// it was missing. Without `keys`, a workspace whose notes are end-to-end
+/// encrypted is refused as locked: its daily note cannot be found by title,
+/// nor a new one sealed.
 pub(crate) async fn find_or_create_daily(
     conn: &mut PgConnection,
     account: Uuid,
     day: NaiveDate,
     keys: Option<&Keys>,
     changes: &mut Changes,
-) -> Result<Uuid, ApiError> {
+) -> Result<(Uuid, bool), ApiError> {
     if keys.is_none()
         && sealed::current_version(conn, account, SEALED)
             .await?
@@ -1157,7 +1158,8 @@ pub(crate) async fn find_or_create_daily(
             "this note is end-to-end encrypted; change it on a device that holds the key",
         ));
     }
-    Ok(daily_note(conn, account, day, keys, changes).await?.0.id)
+    let (page, created) = daily_note(conn, account, day, keys, changes).await?;
+    Ok((page.id, created))
 }
 
 /// The note titled with `day` as `YYYY-MM-DD`, and whether it was made now:

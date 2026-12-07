@@ -74,6 +74,7 @@ pub const CASES: &[Case] = &[
     case("ai/workflows", workflows),
     case("ai/workflows-refusals", workflow_refusals),
     case("ai/workflows-run-now", workflow_run_now),
+    case("ai/workflows-daily-note", workflow_daily_note),
     case(
         "ai/workflows-pause-after-failures",
         workflow_pause_after_failures,
@@ -3422,10 +3423,42 @@ fn workflows(env: &Env) -> Outcome {
     paused.status(200)?;
     paused.same("/remote_server_ids", json!([]))?;
 
+    let second = env
+        .account("Kim's other workspace", ws.user_id)?
+        .to_string();
+    let elsewhere = |method: &str, path: &str| {
+        env.call(method, path, Some(&ws.token), Some(&second), Body::None)
+    };
+    elsewhere("GET", "/workflows")?.same("", json!([]))?;
+    elsewhere("GET", &format!("{path}/runs"))?.refused(404, "not found")?;
+    elsewhere("DELETE", &path)?.refused(404, "not found")?;
+
     ws.get("/workflows")?
         .same("/0/name", json!("Evening news"))?;
     ws.delete(&path)?.status(204)?;
-    ws.get("/workflows")?.same("", json!([]))
+    ws.get("/workflows")?.same("", json!([]))?;
+
+    // A member removed from the workspace leaves no workflow behind.
+    as_lee(
+        "POST",
+        "/workflows",
+        Some(&json!({ "name": "Mine", "instructions": "Go" })),
+    )?
+    .status(201)?;
+    let membership: Uuid = env.scalar(
+        sqlx::query_scalar("SELECT id FROM memberships WHERE account_id = $1 AND role = 0")
+            .bind(ws.account_id),
+    )?;
+    ws.delete(&format!("/settings/members/{membership}"))?
+        .status(204)?;
+    let left: i64 = env.scalar(
+        sqlx::query_scalar("SELECT COUNT(*) FROM workflows WHERE account_id = $1")
+            .bind(ws.account_id),
+    )?;
+    if left != 0 {
+        return Err("a removed member's workflow was kept".into());
+    }
+    Ok(())
 }
 
 /// What a workflow write and "Run now" refuse. A refused write saves
@@ -3492,36 +3525,66 @@ fn workflow_refusals(env: &Env) -> Outcome {
     ws.get(&format!("{path}/runs"))?.same("", json!([]))?;
     env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
 
+    const NO_MODEL: &str =
+        "The workflow's owner has no AI model. Add one in Settings > Models and tools.";
     let failed = ws.post(&format!("{path}/run"), json!({}))?;
-    failed.refused(
-        422,
-        "The workflow's owner has no AI model. Add one in Settings > AI.",
-    )?;
+    failed.refused(422, NO_MODEL)?;
     let listed = ws.get(&format!("{path}/runs"))?;
     listed.same("/0/id", failed.at("/run_id").clone())?;
     listed.same("/0/status", json!("failed"))?;
-    listed.same(
-        "/0/error",
-        json!("The workflow's owner has no AI model. Add one in Settings > AI."),
-    )?;
+    listed.same("/0/error", json!(NO_MODEL))?;
 
-    env.exec(
-        sqlx::query(
-            "INSERT INTO ai_runs (id, user_id, account_id, conversation_id, workflow_id, prompt, status, created_at, updated_at) \
-             VALUES ($1, $2, $3, $1, $4, 'Go', 'running', now(), now())",
-        )
-        .bind(Uuid::new_v4())
-        .bind(ws.user_id)
-        .bind(ws.account_id)
-        .bind(Uuid::parse_str(&id).map_err(|e| e.to_string())?),
-    )?;
+    // A run as its job would have left it, started `minutes` ago.
+    let running = |minutes: i32| -> Result<String, String> {
+        let run = Uuid::new_v4();
+        env.exec(
+            sqlx::query(
+                "INSERT INTO ai_runs (id, user_id, account_id, conversation_id, workflow_id, prompt, status, created_at, updated_at) \
+                 VALUES ($1, $2, $3, $1, $4, 'Go', 'running', now() AT TIME ZONE 'UTC' - make_interval(mins => $5), now())",
+            )
+            .bind(run)
+            .bind(ws.user_id)
+            .bind(ws.account_id)
+            .bind(Uuid::parse_str(&id).map_err(|e| e.to_string())?)
+            .bind(minutes),
+        )?;
+        Ok(run.to_string())
+    };
+    let run = running(0)?;
     ws.post(&format!("{path}/run"), json!({}))?
         .refused(422, "This workflow is already running.")?;
     let listed = ws.get(&format!("{path}/runs"))?;
     if listed.at("").as_array().map(Vec::len) != Some(2) {
         return Err("a refused run was saved".into());
     }
-    Ok(())
+    ws.delete(&format!("/ai/runs/{run}"))?.refused(
+        422,
+        "This run is still going. Stop it before you delete it.",
+    )?;
+
+    // Stopping a run is neither a success nor a failure.
+    ws.post(&format!("/ai/runs/{run}/cancel"), json!({}))?
+        .same("/status", json!("cancelled"))?;
+    ws.get("/workflows")?.same("/0/failures", json!(1))?;
+    if notified(&ws, &ws.token, "workflow_failed")?.len() != 1 {
+        return Err("stopping a run told the owner it failed".into());
+    }
+    ws.delete(&format!("/ai/runs/{run}"))?.status(204)?;
+
+    // A run left running past the limit no longer blocks its workflow: the
+    // next start fails it, then starts.
+    let stale = running(16)?;
+    let next = ws.post(&format!("{path}/run"), json!({}))?;
+    next.refused(422, NO_MODEL)?;
+    let listed = ws.get(&format!("{path}/runs"))?;
+    listed.same("/0/id", next.at("/run_id").clone())?;
+    listed.same("/2/id", json!(stale))?;
+    listed.same("/2/status", json!("failed"))?;
+    listed.same(
+        "/2/error",
+        json!("The request took too long and was stopped."),
+    )?;
+    ws.get("/workflows")?.same("/0/failures", json!(3))
 }
 
 /// "Run now" in both modes, against a local model. In "Ask me first" the
@@ -3595,6 +3658,10 @@ fn workflow_run_now(env: &Env) -> Outcome {
             "/workflows",
             json!({ "name": "Garden", "instructions": "Plan the garden.", "remote_server_ids": [servers[0]] }),
         )?;
+        env.exec(
+            sqlx::query("UPDATE workflows SET failures = 2 WHERE id = $1")
+                .bind(Uuid::parse_str(&asks).map_err(|e| e.to_string())?),
+        )?;
         let started = ws.post(&format!("/workflows/{asks}/run"), json!({}))?;
         started.status(201)?;
         let run = started
@@ -3638,6 +3705,7 @@ fn workflow_run_now(env: &Env) -> Outcome {
         last.same("/0/last_run/status", json!("done"))?;
         last.same("/0/last_run/error", Value::Null)?;
         last.same("/0/last_run/waiting", json!(1))?;
+        last.same("/0/failures", json!(0))?;
         ws.get("/ai/runs")?.same("", json!([]))?;
         ws.get(&format!("/ai/runs/{run}/conversation"))?
             .refused(404, "not found")?;
@@ -3738,8 +3806,81 @@ fn workflow_run_now(env: &Env) -> Outcome {
     result
 }
 
+/// A proposed append to a daily note keeps the day it meant, and accepting
+/// it makes the note. Undoing it removes the note it made. A date that is
+/// not one is refused to the model and proposes nothing.
+fn workflow_daily_note(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    const ANSWERS: &[&str] = &[
+        r#"{"choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_append","type":"function","function":{"name":"notes_append","arguments":"{\"date\":\"today\",\"text\":\"- Rain\"}"}},{"id":"call_soon","type":"function","function":{"name":"notes_append","arguments":"{\"date\":\"soon\",\"text\":\"- Sun\"}"}}]}}]}"#,
+        r#"{"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"Proposed a line."}}]}"#,
+    ];
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let model = listen_in_turn(3985, requests.clone(), stop.clone(), ANSWERS)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3985/v1", "model": "llama3" }),
+        )?;
+        let id = ws.create(
+            "/workflows",
+            json!({ "name": "Weather", "instructions": "Note the weather." }),
+        )?;
+        let started = ws.post(&format!("/workflows/{id}/run"), json!({}))?;
+        let run = started
+            .at("/run_id")
+            .as_str()
+            .ok_or("no run_id")?
+            .to_string();
+        let done = finished(&ws, &run)?;
+        done.same("/status", json!("done"))?;
+        let today = chrono::Utc::now()
+            .date_naive()
+            .format("%Y-%m-%d")
+            .to_string();
+        done.same("/actions/0/status", json!("proposed"))?;
+        done.same(
+            "/actions/0/arguments",
+            json!({ "date": today, "text": "- Rain" }),
+        )?;
+        done.same("/actions/1", Value::Null)?;
+        let told = requests
+            .lock()
+            .unwrap()
+            .get(1)
+            .map(|r| r.body.clone())
+            .unwrap_or_default();
+        if !told.contains("date must be YYYY-MM-DD or today") {
+            return Err("the model was not told its date was refused".into());
+        }
+
+        let action = done.at("/actions/0/id").as_str().ok_or("no action id")?;
+        ws.post(&format!("/ai/actions/{action}/apply"), json!({}))?
+            .same("/status", json!("applied"))?;
+        let daily = ws.get("/pages/daily")?;
+        daily.status(200)?;
+        daily.same("/title", json!(today))?;
+        daily.same("/body", json!("- Rain\n"))?;
+
+        ws.post(&format!("/ai/actions/{action}/undo"), json!({}))?
+            .same("/status", json!("undone"))?;
+        // The note is gone, so asking for today's note makes a new one.
+        let fresh = ws.get("/pages/daily")?;
+        fresh.status(201)?;
+        fresh.same("/body", json!(""))
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = model.join();
+    result
+}
+
 /// Each failed run tells the owner, and the third in a row pauses the
-/// workflow. Resuming it starts the count again.
+/// workflow. Starting a paused workflow by hand is still allowed. Resuming
+/// it starts the count again.
 fn workflow_pause_after_failures(env: &Env) -> Outcome {
     let ws = enabled(env)?;
     let lee = other_member(&ws)?;
@@ -3780,6 +3921,13 @@ fn workflow_pause_after_failures(env: &Env) -> Outcome {
     if !notified(&ws, &lee, "workflow_failed")?.is_empty() {
         return Err("another member sees the failure notifications".into());
     }
+    let again = ws.post(&format!("{path}/run"), json!({}))?;
+    again.status(201)?;
+    let run = again.at("/run_id").as_str().ok_or("no run_id")?.to_string();
+    finished(&ws, &run)?.same("/status", json!("failed"))?;
+    let listed = ws.get("/workflows")?;
+    listed.same("/0/failures", json!(4))?;
+    listed.same("/0/enabled", json!(false))?;
     let resumed = ws.patch(&path, json!({ "enabled": true }))?;
     resumed.same("/enabled", json!(true))?;
     resumed.same("/failures", json!(0))

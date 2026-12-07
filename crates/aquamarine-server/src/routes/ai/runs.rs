@@ -200,6 +200,39 @@ pub(crate) fn rate_limited(state: &AppState, user: Uuid) -> Result<(), ApiError>
     Ok(())
 }
 
+/// Which runs [`fail_stale`] looks at.
+pub(crate) enum Stale {
+    Run(Uuid),
+    /// Every run of this workflow.
+    Workflow(Uuid),
+}
+
+/// Fails the runs left `running` for longer than a run's job may take, and
+/// says whether there were any. Nothing else ends such a run: its job is
+/// gone.
+pub(crate) async fn fail_stale(conn: &mut PgConnection, which: Stale) -> Result<bool, sqlx::Error> {
+    let (column, id) = match which {
+        Stale::Run(id) => ("id", id),
+        Stale::Workflow(id) => ("workflow_id", id),
+    };
+    let now = time::now();
+    let stopped: Vec<Uuid> = sqlx::query_scalar(&format!(
+        "UPDATE ai_runs SET status = 'failed', error = $2, updated_at = $3 \
+         WHERE {column} = $1 AND status = 'running' AND created_at < $4 RETURNING id"
+    ))
+    .bind(id)
+    .bind("The request took too long and was stopped.")
+    .bind(now)
+    .bind(now - TimeDelta::minutes(STALE_AFTER_MINUTES))
+    .fetch_all(&mut *conn)
+    .await?;
+    for run in &stopped {
+        agent::forget_sealed_text(conn, *run).await?;
+        workflows::ended(conn, *run).await?;
+    }
+    Ok(!stopped.is_empty())
+}
+
 /// `runs.find(id)`: the user's runs in this workspace.
 async fn find(
     conn: &mut PgConnection,
@@ -293,23 +326,7 @@ async fn show(
     require_ai_enabled(&ctx.user)?;
     let mut tx = state.pool.begin().await?;
     let mut run = find(&mut tx, ctx.user.id, ctx.account.id, &id).await?;
-    if run.status == "running"
-        && run.created_at < time::now() - TimeDelta::minutes(STALE_AFTER_MINUTES)
-    {
-        let error = "The request took too long and was stopped.";
-        let stopped = sqlx::query(
-            "UPDATE ai_runs SET status = 'failed', error = $2, updated_at = $3 \
-             WHERE id = $1 AND status = 'running'",
-        )
-        .bind(run.id)
-        .bind(error)
-        .bind(time::now())
-        .execute(&mut *tx)
-        .await?;
-        if stopped.rows_affected() > 0 {
-            agent::forget_sealed_text(&mut tx, run.id).await?;
-            workflows::ended(&mut tx, run.id).await?;
-        }
+    if fail_stale(&mut tx, Stale::Run(run.id)).await? {
         run = find(&mut tx, ctx.user.id, ctx.account.id, &id).await?;
     }
     let mut out = with_actions(&mut tx, std::slice::from_ref(&run), ctx.zone).await?;
@@ -576,7 +593,8 @@ async fn create(
 }
 
 /// `DELETE /ai/runs/:id`: removes the conversation's first run and its
-/// actions.
+/// actions. A workflow's run that is still running is refused: without its
+/// row, a second run of the workflow could start beside it.
 async fn destroy(
     ctx: Ctx<RunsController>,
     State(state): State<AppState>,
@@ -591,6 +609,18 @@ async fn destroy(
         &run.conversation_id.to_string(),
     )
     .await?;
+    let running_workflow: bool = sqlx::query_scalar(
+        "SELECT workflow_id IS NOT NULL AND status = 'running' FROM ai_runs WHERE id = $1",
+    )
+    .bind(root.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if running_workflow {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "This run is still going. Stop it before you delete it.",
+        ));
+    }
     sqlx::query("DELETE FROM ai_actions WHERE ai_run_id = $1")
         .bind(root.id)
         .execute(&mut *tx)
