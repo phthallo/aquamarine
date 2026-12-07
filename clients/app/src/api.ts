@@ -343,8 +343,11 @@ export class Api {
     if (!this.sealing || !("title" in attrs || "body" in attrs) || !(await this.sealing.encrypts("pages"))) return this.patch<Page>(`/pages/${id}`, { ...attrs, ...base });
     // An encrypted title and body are sent together, so the one this write
     // leaves out comes from the server's copy, not from a stale local one.
-    const current = "title" in attrs && "body" in attrs ? {} : await this.page(id);
-    return this.patch<Page>(`/pages/${id}`, { ...(await this.sealing.page(id, attrs, current, tags)), ...base });
+    const current: Partial<Page> = "title" in attrs && "body" in attrs ? {} : await this.page(id);
+    // The half read here goes back to the server, so a write with no base of
+    // its own is refused when the page changed after that read.
+    const read = !baseUpdatedAt && current.updated_at ? { base_updated_at: current.updated_at } : base;
+    return this.patch<Page>(`/pages/${id}`, { ...(await this.sealing.page(id, attrs, current, tags)), ...read });
   }
   // Sealed page writes the server makes in one transaction: all or none.
   // An id the workspace has replaces that page; any other makes one.

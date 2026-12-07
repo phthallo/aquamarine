@@ -1106,3 +1106,34 @@ describe("a workflow's write to an encrypted note that is open", () => {
     expect((await store.loadPage(id)).body).toBe(`${applied}Dinner with Bo\n`);
   });
 });
+
+describe("a keystroke while an encrypted note is being saved", () => {
+  it("stays unsaved, then saves on top of the first save with no line written twice and no conflict copy", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    onTestFinished(() => store.stop());
+    await store.refresh();
+    const { id } = await encryptPages(server, store, "Lunch with Anna");
+    await store.loadPage(id);
+    const screen = pageScreen(store, nav, id);
+    document.body.append(screen.el);
+    onTestFinished(() => screen.dispose?.());
+    await showMode(screen, "Source");
+    const state = () => q<HTMLElement>(screen.el, ".save-state").textContent;
+
+    const first = "Lunch with Anna\n- call Carl\n";
+    typeSource(screen.el, first);
+    screen.shortcut!(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
+    // Typed before the save has handed the first text to the store.
+    expect(store.pages.get(id)!.body).toBe("Lunch with Anna");
+    source(screen.el).dispatch({ changes: { from: first.length, insert: "- call Bo\n" } });
+    await vi.waitFor(() => expect(store.pages.get(id)!.body).toBe(first));
+    expect(state()).toBe("Editing");
+
+    await vi.waitFor(() => expect(state()).toBe("Saved"), { timeout: 3000 });
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+    expect(server.state.pages).toHaveLength(2);
+    expect((await store.loadPage(id)).body).toBe(`${first}- call Bo\n`);
+    expect(source(screen.el).state.doc.toString()).toBe(`${first}- call Bo\n`);
+  });
+});
