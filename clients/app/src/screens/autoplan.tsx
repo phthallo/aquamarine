@@ -6,7 +6,7 @@ import { Button } from "~/ui/button";
 import { fmtMinutes, fmtTime } from "../format";
 import { attempt, note } from "../notify";
 
-const REASONS: Record<string, string> = {
+const REASONS: Record<AutoplanUnplaced["reason"], string> = {
   too_long: "longer than work hours",
   no_room: "no free gap that long",
   hours_over: "work hours are over",

@@ -25,8 +25,8 @@ export function Passkeys(props: { store: Store }) {
     if (!here()) return openExternal(`${props.store.server}/${props.store.accountId}/app/settings/sign-in-and-devices`);
     await attempt(async () => {
       const { challenge_token, ...options } = await api().passkeyOptions();
-      const user = options.user as { id: string; name: string; displayName: string };
-      const exclude = (options.excludeCredentials as { type: "public-key"; id: string }[] | undefined) || [];
+      const user = options.user;
+      const exclude = options.excludeCredentials || [];
       let credential: PublicKeyCredential | null;
       try {
         credential = (await navigator.credentials.create({

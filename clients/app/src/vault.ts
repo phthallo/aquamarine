@@ -147,7 +147,7 @@ export function withId(text: string, id: string) {
 export function sectionsFile(pages: Map<string, Page>, written: Record<string, IndexEntry>) {
   const sections = [...pages.values()]
     .filter((p) => p.kind === "section")
-    .sort((a, b) => ((a.position as number) ?? 0) - ((b.position as number) ?? 0) || a.title.localeCompare(b.title));
+    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0) || a.title.localeCompare(b.title));
   return sections.map((section) => ({
     id: section.id,
     name: section.title,

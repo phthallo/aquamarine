@@ -164,6 +164,6 @@ export function knownLocations(store: Store, seen: string[] = []): string[] {
 export function knownCategories(store: Store): string[] {
   const names = new Set<string>();
   for (const t of store.tasks.values()) if (t.category) names.add(t.category);
-  for (const p of store.pages.values()) if (typeof p.category === "string" && p.category) names.add(p.category);
+  for (const p of store.pages.values()) if (p.category) names.add(p.category);
   return [...names].sort();
 }
