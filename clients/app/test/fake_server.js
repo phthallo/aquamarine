@@ -632,10 +632,13 @@ export function fakeServer(options = {}) {
       if (!(at > Date.now() && at <= Date.now() + (90 * 24 + 1) * 3_600_000)) return [422, "Expires at must be a time in UTC such as 2027-01-06T00:00:00Z, within the next 90 days"];
       if (g.provider_host !== "api.anthropic.com") return [422, "Provider host must be api.anthropic.com, the host of your AI model"];
       if (g.web_search && g.search_host !== "api.search.brave.com") return [422, "Search host must be api.search.brave.com, the host of your web search"];
+      if (g.search_after_read && !g.web_search) return [422, "Search after read needs web search"];
+      if (g.save_after_read && !w.saves) return [422, "Save after read needs a workflow that saves at once"];
       if (!g.collections?.length) return [422, "Collections must list at least one collection"];
       return {
         collections: g.collections.map((/** @type {any} */ c) => ({ extension_id: c.extension_id, collection: c.collection, key_version: c.key_version, label: keyLabel(c.extension_id, c.collection) })),
-        expires_at: g.expires_at, expired: false, web_search: !!g.web_search, provider_host: g.provider_host, search_host: g.web_search ? g.search_host : null
+        expires_at: g.expires_at, expired: false, web_search: !!g.web_search, search_after_read: !!g.search_after_read, save_after_read: !!g.save_after_read,
+        provider_host: g.provider_host, search_host: g.web_search ? g.search_host : null
       };
     };
     const keyMatch = path.match(/^\/workflows\/([^/]+)\/key$/);

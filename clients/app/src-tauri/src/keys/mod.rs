@@ -1101,6 +1101,7 @@ pub fn keys_workflow_key(app: AppHandle, state: State<Keys>, request: workflow_k
                 &grant.provider_host,
                 grant.search_host.as_deref().unwrap_or_default(),
                 grant.search_host.is_some(),
+                (grant.search_after_read, grant.save_after_read),
             );
             let (ephemeral_public_key, wrapped_key) = crypto::wrap(key, &request.holder_public_key, &aad)?;
             Ok(workflow_key::WrappedCopy { extension_id: extension_id.clone(), collection: collection.clone(), key_version: *version, ephemeral_public_key, wrapped_key })
@@ -1113,6 +1114,8 @@ pub fn keys_workflow_key(app: AppHandle, state: State<Keys>, request: workflow_k
         web_search: grant.search_host.is_some(),
         search_host: grant.search_host,
         saves: grant.saves,
+        search_after_read: grant.search_after_read,
+        save_after_read: grant.save_after_read,
     })
 }
 

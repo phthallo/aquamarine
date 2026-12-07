@@ -31,7 +31,7 @@ export function keyHint(key: WorkflowKey, tz?: string) {
 // true once they are deleted.
 export async function removeWorkflowKey(store: Store, workflowId: string, name: string, action: "Turn off" | "Remove") {
   const ok = await confirm(`${action === "Remove" ? "Remove" : "Turn off"} the server's key for "${name}"?`, {
-    body: "The server's copy of the key is deleted, and a run reading with it stops. Text the workflow already sent to its AI model is not recalled. To make a copy someone may have kept useless, move the collection to a new key in Settings > Encryption.",
+    body: "A run reading with it stops. Text already sent to the AI model is not recalled. To make a copy someone may have kept useless, move the collection to a new key in Settings > Encryption.",
     action, danger: true
   });
   return ok && attempt(() => store.api.removeWorkflowKey(workflowId));

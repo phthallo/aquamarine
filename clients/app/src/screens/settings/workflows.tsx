@@ -180,6 +180,10 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const [chosenKeys, setChosenKeys] = createSignal<ReadonlySet<string>>(new Set());
   const [keyDays, setKeyDays] = createSignal(30);
   const [keySearch, setKeySearch] = createSignal(false);
+  // Opt-outs of the rule that a run, once it has read encrypted data, stops
+  // searching the web and saving without asking. Each needs its parent on.
+  const [searchAfter, setSearchAfter] = createSignal(false);
+  const [saveAfter, setSaveAfter] = createSignal(false);
   // A copy exists and the member asked to give it again.
   const [renewing, setRenewing] = createSignal(false);
 
@@ -230,6 +234,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       setInstructions(w?.instructions ?? ""); setFetches(w?.fetches ?? false);
       setServers(w?.remote_server_ids ?? []); setSaves(w?.saves ?? false);
       setChosenKeys(new Set<string>()); setKeyDays(30); setKeySearch(false); setRenewing(false);
+      setSearchAfter(false); setSaveAfter(false);
       chooseTool(w?.tool ?? "");
     });
   }
@@ -292,7 +297,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     const sent = attrs(step);
     const current = editing();
     // Read now: closing the form clears them.
-    const scope = { collections: keyed(), days: keyDays(), search: !!props.webSearch && keySearch() };
+    const search = !!props.webSearch && keySearch();
+    const scope = { collections: keyed(), days: keyDays(), search, searchAfter: search && searchAfter(), saveAfter: sent.saves && saveAfter() };
     if (!scope.collections.length) {
       const ok = await attempt(async () => {
         if (current) replace(await api().updateWorkflow(current.id, sent));
@@ -342,7 +348,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   // Asks in the desktop's native dialog and answers the grant to send, or
   // what went wrong.
   async function giveKey(
-    id: string, workflowName: string, saving: boolean, scope: { collections: [string, string][]; days: number; search: boolean }, known?: WorkflowKeyHolder
+    id: string, workflowName: string, saving: boolean,
+    scope: { collections: [string, string][]; days: number; search: boolean; searchAfter: boolean; saveAfter: boolean }, known?: WorkflowKeyHolder
   ): Promise<WorkflowKeyGrant | "cancelled" | { error: string }> {
     try {
       const holder = known ?? await api().workflowKeyHolder();
@@ -350,7 +357,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       return await keys().workflowKey({
         workflow_id: id, workflow_name: workflowName, collections: scope.collections, days: scope.days,
         provider_host: holder.provider_host ?? "", holder_public_key: holder.public_key,
-        web_search: scope.search, search_host: holder.search_host, saves: saving, shared: members.length > 1
+        web_search: scope.search, search_host: holder.search_host, saves: saving, shared: members.length > 1,
+        search_after_read: scope.searchAfter, save_after_read: saving && scope.saveAfter
       });
     } catch (e) {
       if (e instanceof KeyError && e.kind === "declined") return "cancelled";
@@ -368,6 +376,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     batch(() => {
       setChosenKeys(new Set(key.collections.map((c) => `${c.extension_id}|${c.collection}`)));
       setKeySearch(key.web_search && !!props.webSearch);
+      setSearchAfter(key.search_after_read && key.web_search && !!props.webSearch);
+      setSaveAfter(key.save_after_read && saves());
       setRenewing(true);
     });
   }
@@ -433,6 +443,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   // this device holds. A choice it no longer holds is not sent.
   const keyed = createMemo(() => (choosing() ? heldKeys().filter(([e, c]) => chosenKeys().has(`${e}|${c}`)) : []));
   const granting = () => keyed().length > 0;
+  // What a run of the grant being given stops doing once it reads encrypted data.
+  const stopsAfterRead = () => listed([keySearch() && props.webSearch && "searching the web", saves() && "saving without asking"].filter((s): s is string => !!s));
   // The server refuses a workflow that reads encrypted data and can send it out.
   const outboundLocked = () => !fixed() && (!!copy() || granting());
   const outboundChosen = () => fetches() || servers().some((id) => props.servers.some((s) => s.id === id));
@@ -594,7 +606,6 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
             <div class="hint">Notes here are end-to-end encrypted. A workflow can't read them, and what it writes is added when you next open the app.</div>
           </Show>
           <Show when={!fixed()}>
-            <Show when={!props.webSearch}><div class="hint">Web search isn't set up, so a workflow can't search the web.</div></Show>
             <div class="field" role="group" aria-labelledby="workflow-tools">
               <span class="label" id="workflow-tools">Tools</span>
               <div class="hint">{props.webSearch ? "Workspace and web search" : "Workspace"}</div>
@@ -606,7 +617,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
                   </label>
                 )}</For>
               </div>
-              <Show when={outboundLocked()}><div class="hint">A workflow that reads encrypted data can't fetch web pages or use remote servers.</div></Show>
+              <Show when={outboundLocked()}><div class="hint">Off while this workflow reads encrypted data.</div></Show>
             </div>
             <Show when={encrypted().length}>
               <div class="field" role="group" aria-labelledby="workflow-encrypted">
@@ -621,7 +632,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
                   </div>
                 )}</Show>
                 <Show when={choosing()} fallback={
-                  <Show when={!grants() || !heldKeys().length}><div class="hint">Reading encrypted data needs the desktop app on a device that holds the key.</div></Show>
+                  <Show when={!grants() || !heldKeys().length}><div class="hint">Needs the desktop app on a device that holds the key.</div></Show>
                 }>
                   <div class="check-list">
                     <For each={heldKeys()}>{(pair) => (
@@ -630,21 +641,28 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
                       </label>
                     )}</For>
                   </div>
-                  <Show when={outboundChosen()}><div class="hint">Turn off Fetch web pages and remote servers to let this workflow read encrypted data.</div></Show>
-                  <div class="ai-fields">
-                    <Field label="Ends after">
-                      <select value={keyDays()} onChange={(e) => setKeyDays(Number(e.currentTarget.value))}>
-                        <For each={[7, 30, 90]}>{(n) => <option value={n}>{n} days</option>}</For>
-                      </select>
-                    </Field>
-                  </div>
-                  <Show when={props.webSearch}>
-                    <label class="check"><input type="checkbox" checked={keySearch()} onChange={(e) => setKeySearch(e.currentTarget.checked)} />Allow web search</label>
+                  <Show when={outboundChosen()}><div class="hint">Turn off Fetch web pages and remote servers first.</div></Show>
+                  <Show when={granting()}>
+                    <div class="ai-fields">
+                      <Field label="Ends after">
+                        <select value={keyDays()} onChange={(e) => setKeyDays(Number(e.currentTarget.value))}>
+                          <For each={[7, 30, 90]}>{(n) => <option value={n}>{n} days</option>}</For>
+                        </select>
+                      </Field>
+                    </div>
+                    <Show when={props.webSearch}>
+                      <div class="check-list">
+                        <label class="check"><input type="checkbox" checked={keySearch()} onChange={(e) => batch(() => { setKeySearch(e.currentTarget.checked); setSearchAfter(false); })} />Allow web search</label>
+                        <Show when={keySearch()}>
+                          <label class="check sub"><input type="checkbox" checked={searchAfter()} onChange={(e) => setSearchAfter(e.currentTarget.checked)} />Search after reading encrypted data</label>
+                        </Show>
+                      </div>
+                    </Show>
+                    <Show when={stopsAfterRead()}>
+                      <div class="hint">After reading encrypted data, a run stops {stopsAfterRead()}. Each one you allow notifies you when used.</div>
+                    </Show>
+                    <div class="hint">Saving asks you to confirm in a dialog.</div>
                   </Show>
-                </Show>
-                <Show when={copy() || choosing()}>
-                  <div class="hint">With the key it can open and list encrypted notes, but not search them.{granting() ? " Saving asks you to confirm in a dialog first." : ""}</div>
-                  <div class="hint">It follows only its own instructions: your Instructions under AI Behaviour and the note titled “memory” are not sent with its runs.</div>
                 </Show>
               </div>
             </Show>
@@ -652,8 +670,11 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
           <div class="field" role="radiogroup" aria-labelledby="workflow-changes">
             <span class="label" id="workflow-changes">Changes</span>
             <div class="check-list">
-              <label class="check"><input type="radio" name="workflow-saves" checked={!saves()} onChange={() => setSaves(false)} />Ask me first</label>
+              <label class="check"><input type="radio" name="workflow-saves" checked={!saves()} onChange={() => batch(() => { setSaves(false); setSaveAfter(false); })} />Ask me first</label>
               <label class="check"><input type="radio" name="workflow-saves" checked={saves()} onChange={() => setSaves(true)} />Save at once</label>
+              <Show when={granting() && saves()}>
+                <label class="check sub"><input type="checkbox" checked={saveAfter()} onChange={(e) => setSaveAfter(e.currentTarget.checked)} />Save after reading encrypted data</label>
+              </Show>
               <div class="hint">{fixed() ? "Deletes and publishing still ask." : "Deletes, moves and publishing still ask."}</div>
             </div>
             <Show when={risky()}>

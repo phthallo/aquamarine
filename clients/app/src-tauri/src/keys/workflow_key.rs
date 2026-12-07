@@ -24,6 +24,12 @@ pub struct Request {
     pub search_host: Option<String>,
     // The workflow saves at once ("Changes"), as the grant will send it.
     pub saves: bool,
+    // A run may still search the web, and still save outside encrypted
+    // collections without asking, after it has read encrypted data.
+    #[serde(default)]
+    pub search_after_read: bool,
+    #[serde(default)]
+    pub save_after_read: bool,
     // The workspace has more than one member.
     pub shared: bool,
 }
@@ -47,6 +53,8 @@ pub struct Body {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub search_host: Option<String>,
     pub saves: bool,
+    pub search_after_read: bool,
+    pub save_after_read: bool,
 }
 
 // The values the dialog prints, checked and cleaned. They are what goes into
@@ -59,6 +67,8 @@ pub struct Grant {
     // The search provider's host when web search is allowed.
     pub search_host: Option<String>,
     pub saves: bool,
+    pub search_after_read: bool,
+    pub save_after_read: bool,
     pub shared: bool,
 }
 
@@ -103,6 +113,12 @@ impl Grant {
         } else {
             None
         };
+        if request.search_after_read && !request.web_search {
+            return Err("searching after reading needs web search".into());
+        }
+        if request.save_after_read && !request.saves {
+            return Err("saving after reading needs Save at once".into());
+        }
         Ok(Grant {
             workflow_name,
             collections,
@@ -110,6 +126,8 @@ impl Grant {
             provider_host,
             search_host,
             saves: request.saves,
+            search_after_read: request.search_after_read,
+            save_after_read: request.save_after_read,
             shared: request.shared,
         })
     }
@@ -208,12 +226,15 @@ pub fn statement(grant: &Grant) -> (String, String) {
     lines.push(format!("A run's reply is stored on the server without encryption and can repeat text from your {plurals}. What it read is not stored."));
     lines.push("What a run writes to encrypted notes waits on the server without encryption, for at most 30 days, until one of your devices saves it or you decide.".into());
     match &grant.search_host {
-        Some(search) => lines.push(format!("This workflow may search the web. A search it makes is sent to your search provider at {search} and can contain text from your {plurals}.")),
+        Some(search) if grant.search_after_read => lines.push(format!("After it has read encrypted data, this workflow may still search the web. Text planted in a note, a calendar event or a web page could then make it send text from your {plurals} to your search provider at {search}. You are notified each time it does.")),
+        Some(search) => lines.push(format!("This workflow may search the web only before it has read encrypted data in a run. A search is sent to your search provider at {search}. After reading, it can no longer search.")),
         None => lines.push("This workflow can't search the web.".into()),
     }
     lines.push("This workflow can't fetch web pages or use remote servers.".into());
-    if grant.saves {
-        lines.push(format!("In \"Save at once\" this workflow can copy text from your {plurals} into tasks, events and other records that are not encrypted, without asking. Those records are sent on to your synced calendars, webhooks, report emails and connected apps as any record is. A change to a published note still asks you first."));
+    if grant.saves && grant.save_after_read {
+        lines.push(format!("After it has read encrypted data, this workflow still saves tasks, events and other unencrypted records without asking. Text planted in a note, a calendar event or a web page could then make it copy text from your {plurals} into them, and those records are sent on to your synced calendars, webhooks, report emails and connected apps. You are notified each time it does. A change to a published note still asks you first."));
+    } else if grant.saves {
+        lines.push(format!("Once a run has read encrypted data, what it saves outside encrypted {titles} waits for you, also in \"Save at once\". Before that it saves as any workflow does. A change to a published note always asks you first."));
     } else {
         lines.push("In \"Ask me first\" this workflow's changes outside encrypted notes wait for you to accept them.".into());
     }
@@ -292,6 +313,8 @@ mod tests {
             web_search: false,
             search_host: None,
             saves: false,
+            search_after_read: false,
+            save_after_read: false,
             shared: false,
         }
     }
@@ -305,30 +328,33 @@ mod tests {
         let account = "00000000-0000-0000-0000-000000000001";
         let workflow = "00000000-0000-0000-0000-000000000002";
         assert_eq!(
-            messages::workflow_key_aad(account, workflow, "aquamarine", "pages", 1, "2027-01-06T00:00:00Z", "api.anthropic.com", "", false),
-            "workflow-key|00000000-0000-0000-0000-000000000001|00000000-0000-0000-0000-000000000002|aquamarine|pages|1|2027-01-06T00:00:00Z|api.anthropic.com||0"
+            messages::workflow_key_aad(account, workflow, "aquamarine", "pages", 1, "2027-01-06T00:00:00Z", "api.anthropic.com", "", false, (false, false)),
+            "workflow-key|00000000-0000-0000-0000-000000000001|00000000-0000-0000-0000-000000000002|aquamarine|pages|1|2027-01-06T00:00:00Z|api.anthropic.com||0|0|0"
         );
         assert_eq!(
-            messages::workflow_key_aad(account, workflow, "aquamarine", "pages", 1, "2027-01-06T00:00:00Z", "api.anthropic.com", "api.search.brave.com", true),
-            "workflow-key|00000000-0000-0000-0000-000000000001|00000000-0000-0000-0000-000000000002|aquamarine|pages|1|2027-01-06T00:00:00Z|api.anthropic.com|api.search.brave.com|1"
+            messages::workflow_key_aad(account, workflow, "aquamarine", "pages", 1, "2027-01-06T00:00:00Z", "api.anthropic.com", "api.search.brave.com", true, (true, false)),
+            "workflow-key|00000000-0000-0000-0000-000000000001|00000000-0000-0000-0000-000000000002|aquamarine|pages|1|2027-01-06T00:00:00Z|api.anthropic.com|api.search.brave.com|1|1|0"
         );
+        assert!(messages::workflow_key_aad(account, workflow, "aquamarine", "pages", 1, "2027-01-06T00:00:00Z", "api.anthropic.com", "", false, (false, true)).ends_with("||0|0|1"));
     }
 
     #[test]
     fn a_wrapped_copy_opens_only_with_its_own_associated_data() {
         let holder = SecretKey::generate();
         let key = [7u8; crypto::KEY_BYTES];
-        let aad = |workflow: &str, expires_at: &str, provider: &str, search: &str| {
-            messages::workflow_key_aad("a1", workflow, "aquamarine", "pages", 1, expires_at, provider, search, !search.is_empty())
+        let aad = |workflow: &str, expires_at: &str, provider: &str, search: &str, after_read: (bool, bool)| {
+            messages::workflow_key_aad("a1", workflow, "aquamarine", "pages", 1, expires_at, provider, search, !search.is_empty(), after_read)
         };
-        let given = aad("w1", "2027-01-06T00:00:00Z", "api.anthropic.com", "");
+        let given = aad("w1", "2027-01-06T00:00:00Z", "api.anthropic.com", "", (false, false));
         let (ephemeral, wrapped) = crypto::wrap(&key, &crypto::public_key_of(&holder), &given).unwrap();
         assert_eq!(&crypto::unwrap(&holder, &ephemeral, &wrapped, &given).unwrap()[..], &key[..]);
         for other in [
-            aad("w2", "2027-01-06T00:00:00Z", "api.anthropic.com", ""),
-            aad("w1", "2027-02-06T00:00:00Z", "api.anthropic.com", ""),
-            aad("w1", "2027-01-06T00:00:00Z", "evil.example", ""),
-            aad("w1", "2027-01-06T00:00:00Z", "api.anthropic.com", "api.search.brave.com"),
+            aad("w2", "2027-01-06T00:00:00Z", "api.anthropic.com", "", (false, false)),
+            aad("w1", "2027-02-06T00:00:00Z", "api.anthropic.com", "", (false, false)),
+            aad("w1", "2027-01-06T00:00:00Z", "evil.example", "", (false, false)),
+            aad("w1", "2027-01-06T00:00:00Z", "api.anthropic.com", "api.search.brave.com", (false, false)),
+            aad("w1", "2027-01-06T00:00:00Z", "api.anthropic.com", "", (true, false)),
+            aad("w1", "2027-01-06T00:00:00Z", "api.anthropic.com", "", (false, true)),
         ] {
             assert!(crypto::unwrap(&holder, &ephemeral, &wrapped, &other).is_err(), "{other} opened it");
         }
@@ -371,18 +397,52 @@ If you did not ask for this, cancel."
         r.shared = true;
         let (_, body) = text(&r);
         for line in [
-            "• This workflow may search the web. A search it makes is sent to your search provider at api.search.brave.com and can contain text from your notes.\n",
+            "• This workflow may search the web only before it has read encrypted data in a run. A search is sent to your search provider at api.search.brave.com. After reading, it can no longer search.\n",
             "• This workflow can't fetch web pages or use remote servers.\n",
-            "• In \"Save at once\" this workflow can copy text from your notes into tasks, events and other records that are not encrypted, without asking. Those records are sent on to your synced calendars, webhooks, report emails and connected apps as any record is. A change to a published note still asks you first.\n",
+            "• Once a run has read encrypted data, what it saves outside encrypted Notes waits for you, also in \"Save at once\". Before that it saves as any workflow does. A change to a published note always asks you first.\n",
             "stops its runs until you confirm again, and changing your search provider stops its web search until you confirm again.\n",
             "not only the notes this workflow opens. That includes other members' notes. They are told.\n",
             "or sooner if you turn it off, an owner or admin removes it, you stop being an owner or admin or leave the workspace, the workflow is deleted,",
         ] {
             assert!(body.contains(line), "missing {line:?} in {body}");
         }
-        for gone in ["can't search the web", "Ask me first"] {
+        for gone in ["can't search the web", "Ask me first", "can contain text from your", "without asking", "notified"] {
             assert!(!body.contains(gone), "{gone:?} in {body}");
         }
+    }
+
+    #[test]
+    fn warns_of_each_permission_after_reading_that_is_on() {
+        let base = || {
+            let mut r = request(&[("aquamarine", "pages")]);
+            r.web_search = true;
+            r.search_host = Some("api.search.brave.com".into());
+            r.saves = true;
+            r
+        };
+        let search = "• After it has read encrypted data, this workflow may still search the web. Text planted in a note, a calendar event or a web page could then make it send text from your notes to your search provider at api.search.brave.com. You are notified each time it does.\n";
+        let save = "• After it has read encrypted data, this workflow still saves tasks, events and other unencrypted records without asking. Text planted in a note, a calendar event or a web page could then make it copy text from your notes into them, and those records are sent on to your synced calendars, webhooks, report emails and connected apps. You are notified each time it does. A change to a published note still asks you first.\n";
+        let search_off = "only before it has read encrypted data";
+        let save_off = "what it saves outside encrypted Notes waits for you";
+
+        let mut r = base();
+        r.search_after_read = true;
+        let (_, body) = text(&r);
+        assert!(body.contains(search) && body.contains(save_off), "{body}");
+        assert!(!body.contains(search_off) && !body.contains(save), "{body}");
+
+        let mut r = base();
+        r.save_after_read = true;
+        let (_, body) = text(&r);
+        assert!(body.contains(save) && body.contains(search_off), "{body}");
+        assert!(!body.contains(save_off) && !body.contains(search), "{body}");
+
+        let mut r = base();
+        r.search_after_read = true;
+        r.save_after_read = true;
+        let (_, body) = text(&r);
+        assert!(body.contains(search) && body.contains(save), "{body}");
+        assert!(!body.contains(search_off) && !body.contains(save_off), "{body}");
     }
 
     #[test]
@@ -439,5 +499,7 @@ If you did not ask for this, cancel."
         assert_eq!(refused(|r| r.provider_host = " \n".into()).as_deref(), Some("add an AI model first"));
         assert_eq!(refused(|r| r.web_search = true).as_deref(), Some("set up web search first"));
         assert_eq!(refused(|r| r.search_host = Some("ignored.example".into())), None);
+        assert_eq!(refused(|r| r.search_after_read = true).as_deref(), Some("searching after reading needs web search"));
+        assert_eq!(refused(|r| r.save_after_read = true).as_deref(), Some("saving after reading needs Save at once"));
     }
 }

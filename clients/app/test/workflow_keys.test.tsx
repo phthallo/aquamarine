@@ -10,7 +10,7 @@ vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>(
 
 const saved = { instructions: "Summarise yesterday's notes", saves: false, fetches: false, remote_server_ids: [], enabled: true, failures: 0, last_run: null, next_run_at: null, trigger: "manual", days: null, run_at: null, every_hours: null, on_record: null, on_action: null, tool: null, tool_arguments: null };
 const notesKey = (expires_at: string, expired = false) => ({
-  collections: [{ extension_id: CORE, collection: "pages", key_version: 1, label: "Notes" }], expires_at, expired, web_search: false, provider_host: "api.anthropic.com", search_host: null
+  collections: [{ extension_id: CORE, collection: "pages", key_version: 1, label: "Notes" }], expires_at, expired, web_search: false, search_after_read: false, save_after_read: false, provider_host: "api.anthropic.com", search_host: null
 });
 const brave = { kind: "brave", base_url: null, endpoint: "https://api.search.brave.com/res/v1/web/search", key_set: true, key_hint: "abcd" };
 
@@ -24,6 +24,7 @@ function wrapped(request: WorkflowKeyRequest): WorkflowKeyGrant {
   return {
     collections: request.collections.map(([extension_id, collection, key_version]) => ({ extension_id, collection, key_version, ephemeral_public_key: "eph", wrapped_key: "v1.a.b" })),
     expires_at, provider_host: request.provider_host, web_search: request.web_search, saves: request.saves,
+    search_after_read: request.search_after_read, save_after_read: request.save_after_read,
     ...(request.web_search ? { search_host: request.search_host! } : {})
   };
 }
@@ -103,11 +104,57 @@ describe("a workflow's key to encrypted data", () => {
 
     expect(command.mock.calls.map(([r]) => r)).toEqual([{
       server: "https://s", account_id: "a1", workflow_id: "w1", workflow_name: "Morning news", collections: [[CORE, "pages", 1]], days: 7,
-      provider_host: "api.anthropic.com", holder_public_key: "holder-public-key", web_search: true, search_host: "api.search.brave.com", saves: false, shared: false
+      provider_host: "api.anthropic.com", holder_public_key: "holder-public-key", web_search: true, search_host: "api.search.brave.com", saves: false, shared: false,
+      search_after_read: false, save_after_read: false
     }]);
     expect(sent("POST", "/workflows")[0]).toMatchObject({ name: "Morning news", fetches: false, remote_server_ids: [] });
     expect(sent("PUT", "/workflows/w1/key")).toEqual([await command.mock.results[0].value]);
     expect(rowOf(el, "Morning news").querySelector(".hint")!.textContent).toMatch(/ · reads encrypted Notes until \d+ \w{3} \d{4}$/);
+  });
+
+  it("offers search and save after reading under their parents, off at first, and sends both with the grant", async () => {
+    const { el, box, sent, type, submit, command, server } = await open({ desktop: true, ai: { web_search: brave } });
+    const searchAfter = () => box("Search after reading encrypted data");
+    const saveAfter = () => box("Save after reading encrypted data");
+    button(el, "Add workflow").click();
+    await wait();
+    type("#workflow-name", "Morning news");
+    type("textarea", "Summarise yesterday's notes");
+    box("Notes")!.click();
+    box("Save at once")!.click();
+    expect([searchAfter(), saveAfter()!.checked]).toEqual([null, false]);
+    box("Allow web search")!.click();
+    expect(searchAfter()!.checked).toBe(false);
+
+    // A permission whose parent is turned off is not kept for when it comes back.
+    searchAfter()!.click();
+    saveAfter()!.click();
+    box("Allow web search")!.click();
+    box("Ask me first")!.click();
+    expect([searchAfter(), saveAfter()]).toEqual([null, null]);
+    box("Allow web search")!.click();
+    box("Save at once")!.click();
+    expect([searchAfter()!.checked, saveAfter()!.checked]).toEqual([false, false]);
+
+    searchAfter()!.click();
+    saveAfter()!.click();
+    await submit();
+    expect(command.mock.calls[0][0]).toMatchObject({ web_search: true, saves: true, search_after_read: true, save_after_read: true });
+    expect(sent("PUT", "/workflows/w1/key")[0]).toMatchObject({ search_after_read: true, save_after_read: true });
+    expect(server.state.workflows[0].key).toMatchObject({ search_after_read: true, save_after_read: true });
+  });
+
+  it("on Renew starts both permissions from the copy and sends them again with the edit", async () => {
+    const key = { ...notesKey("2027-01-06T11:00:00.000+11:00"), web_search: true, search_after_read: true, save_after_read: true, search_host: "api.search.brave.com" };
+    const { box, section, edit, submit, sent, command } = await open({ desktop: true, ai: { web_search: brave }, workflows: [{ ...saved, saves: true, id: "w1", name: "Morning news", key }] });
+    await edit("Morning news");
+    expect(box("Search after reading encrypted data")).toBeNull();
+    button(section()!, "Renew").click();
+    await wait();
+    expect(["Allow web search", "Search after reading encrypted data", "Save after reading encrypted data"].map((l) => box(l)!.checked)).toEqual([true, true, true]);
+    await submit();
+    expect(command.mock.calls[0][0]).toMatchObject({ search_after_read: true, save_after_read: true });
+    expect(sent("PATCH", "/workflows/w1")[0].key).toMatchObject({ search_after_read: true, save_after_read: true });
   });
 
   it("saves nothing of the grant when the dialog is cancelled, and says so", async () => {
@@ -145,7 +192,6 @@ describe("a workflow's key to encrypted data", () => {
 
     await edit("Morning news");
     expect(section()!.textContent).toContain("Reads encrypted Notes until 6 Jan 2027");
-    expect(section()!.textContent).toContain("With the key it can open and list encrypted notes, but not search them.");
     // Until Renew, the choices stay closed; fetching and remote servers stay off.
     expect(box("Notes")).toBeNull();
     expect(box("Fetch web pages")!.disabled).toBe(true);
@@ -174,7 +220,7 @@ describe("a workflow's key to encrypted data", () => {
   it("in the browser says the desktop app is needed, shows the copy and still offers Turn off", async () => {
     const { el, box, section, edit, answer, sent } = await open({ workflows: [{ ...saved, id: "w1", name: "Morning news", key: notesKey("2027-01-06T11:00:00.000+11:00") }] });
     await edit("Morning news");
-    expect(section()!.textContent).toContain("Reading encrypted data needs the desktop app on a device that holds the key.");
+    expect(section()!.textContent).toContain("Needs the desktop app on a device that holds the key.");
     expect(box("Notes")).toBeNull();
     expect(button(section()!, "Renew")).toBeUndefined();
     button(section()!, "Turn off").click();

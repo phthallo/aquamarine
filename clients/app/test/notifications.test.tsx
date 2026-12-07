@@ -63,14 +63,21 @@ describe("a workflow_review notification", () => {
   });
 });
 
-describe("a workflow_loop notification", () => {
-  it("opens from the popover onto the paused workflow's runs", async () => {
+// Notifications to a workflow's owner that open its runs from the popover.
+// `hint`: what the workflow's row then says.
+const workflowNotices = [
+  { kind: "workflow_loop", title: "Sort may be in a loop with Claude", body: "Its last 5 runs each started from a change Claude made minutes after the previous run. It is paused.", paused: true, hint: "may be in a loop with Claude" },
+  { kind: "workflow_key_search", title: "Sort searched the web after reading encrypted data", body: null, paused: false, hint: null },
+  { kind: "workflow_key_saved", title: "Sort saved 3 changes outside encrypted data after reading it", body: null, paused: false, hint: null }
+];
+describe.each(workflowNotices)("a $kind notification", ({ kind, title, body, paused, hint }) => {
+  it("opens from the popover onto the workflow's runs", async () => {
     const workflow = { instructions: "Sort new tasks", saves: true, fetches: false, remote_server_ids: [], enabled: true, failures: 0, trigger: "change", days: null, run_at: null, every_hours: null, on_record: "Task", on_action: "created", last_run: null };
     const run = { id: "r1", conversation_id: "r1", prompt: "Sort new tasks", reply: "Sorted one task.", status: "done", error: null, question: null, actions: [], created_at: "2026-11-03T07:00:00Z" };
     const server = fakeServer({
       ai: {},
-      notifications: [{ id: "n4", kind: "workflow_loop", title: "Sort may be in a loop with Claude", body: "Its last 5 runs each started from a change Claude made minutes after the previous run. It is paused.", path: "/a1/settings/ai?workflow=w2", read_at: null, created_at: "2026-11-03T07:05:00Z" }],
-      workflows: [{ ...workflow, id: "w1", name: "Other" }, { ...workflow, id: "w2", name: "Sort", enabled: false, may_loop: { client: "Claude" } }],
+      notifications: [{ id: "n4", kind, title, body, path: "/a1/settings/ai?workflow=w2", read_at: null, created_at: "2026-11-03T07:05:00Z" }],
+      workflows: [{ ...workflow, id: "w1", name: "Other" }, { ...workflow, id: "w2", name: "Sort", ...(paused ? { enabled: false, may_loop: { client: "Claude" } } : {}) }],
       workflowRuns: { w2: [run] }
     });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
@@ -89,7 +96,7 @@ describe("a workflow_loop notification", () => {
     await vi.waitFor(() => expect(el.querySelector(".ai-history-thread")).not.toBeNull());
     expect(el.querySelector(".ai-history-thread .ai-reply")!.textContent!.trim()).toBe("Sorted one task.");
     const row = [...el.querySelectorAll<HTMLElement>(".row")].find((r) => r.querySelector("label")?.textContent === "Sort")!;
-    expect(row.querySelector(".hint")!.textContent).toContain("may be in a loop with Claude");
+    if (hint) expect(row.querySelector(".hint")!.textContent).toContain(hint);
     expect(row.querySelector("button[aria-expanded=true]")).not.toBeNull();
     store.stop();
   });

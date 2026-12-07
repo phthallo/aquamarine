@@ -815,6 +815,10 @@ export interface WorkflowKey {
   expires_at: string;
   expired: boolean;
   web_search: boolean;
+  // Lift the per-run rule: after reading encrypted data a run may still
+  // search the web, or in "Save at once" still save without asking.
+  search_after_read: boolean;
+  save_after_read: boolean;
   provider_host: string;
   search_host?: string | null;
 }

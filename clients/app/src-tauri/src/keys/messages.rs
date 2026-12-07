@@ -46,7 +46,9 @@ pub fn token_aad(public_key: &str) -> String {
 }
 
 // Must match `workflow_key_aad` in crates/aquamarine-core/src/messages.rs.
-// `search_host` is empty when web search is off.
+// `search_host` is empty when web search is off. `after_read` is whether a
+// run may still search, and still save without asking, after it has read
+// encrypted data.
 #[allow(clippy::too_many_arguments)]
 pub fn workflow_key_aad(
     account_id: &str,
@@ -58,7 +60,9 @@ pub fn workflow_key_aad(
     provider_host: &str,
     search_host: &str,
     web_search: bool,
+    after_read: (bool, bool),
 ) -> String {
-    let web_search = if web_search { 1 } else { 0 };
-    format!("workflow-key|{account_id}|{workflow_id}|{extension_id}|{collection}|{version}|{expires_at}|{provider_host}|{search_host}|{web_search}")
+    let bit = |on: bool| if on { 1 } else { 0 };
+    let (web_search, search_after_read, save_after_read) = (bit(web_search), bit(after_read.0), bit(after_read.1));
+    format!("workflow-key|{account_id}|{workflow_id}|{extension_id}|{collection}|{version}|{expires_at}|{provider_host}|{search_host}|{web_search}|{search_after_read}|{save_after_read}")
 }

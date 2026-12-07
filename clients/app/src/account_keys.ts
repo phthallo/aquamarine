@@ -118,12 +118,14 @@ export interface WorkflowKeyRequest {
   collections: [string, string, number][];
   days: number; provider_host: string; holder_public_key: string;
   web_search: boolean; search_host: string | null; saves: boolean; shared: boolean;
+  search_after_read: boolean; save_after_read: boolean;
 }
 // The grant for PUT /workflows/:id/key, or `key` on PATCH /workflows/:id,
 // with the values the native dialog stated.
 export interface WorkflowKeyGrant {
   collections: { extension_id: string; collection: string; key_version: number; ephemeral_public_key: string; wrapped_key: string }[];
   expires_at: string; provider_host: string; web_search: boolean; saves: boolean;
+  search_after_read: boolean; save_after_read: boolean;
   // Present only when web search is allowed.
   search_host?: string;
 }

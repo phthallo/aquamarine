@@ -1923,6 +1923,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 .ai-run-when { margin: 8px 0; font-size: var(--text-sm); color: var(--ink-3); }
 .workflows .ai-error { margin: 8px 0; font-size: var(--text-sm); color: var(--danger); overflow-wrap: anywhere; }
 .workflows .row .row.key-status { justify-content: space-between; }
+.workflows label.check.sub { padding-left: 22px; }
 /* Runs and the menu stay at the end of every row; a long hint wraps beside them. */
 :is([data-tile="medium"], [data-tile="compact"]) .workflows :is(.row:has(> .row), .row:has(> .row) > .row) { flex-wrap: nowrap; }
 .workflows .row:has(> .row) > div:first-child { min-width: 0; }
