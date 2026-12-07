@@ -2083,6 +2083,21 @@ span.ai-due { cursor: default; line-height: 22px; }
 .erow .check { padding-left: 11px; white-space: nowrap; }
 .erow .range { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; }
 .erow .range input { padding-right: 6px; }
+/* An event's date as text over the browser's date input, which stays
+   invisible and only opens the picker. */
+.when-date { display: inline-grid; align-items: center; min-height: 36px; border: 1px solid transparent; border-radius: var(--radius); transition: background-color var(--t-state) var(--ease-out), border-color var(--t-state) var(--ease-out); }
+.when-date > * { grid-area: 1 / 1; }
+.when-date > span { padding: 0 10px; white-space: nowrap; pointer-events: none; }
+.erow .when-date input { width: 0; min-width: 100%; min-height: 34px; padding: 0; opacity: 0; cursor: pointer; }
+.when-date:focus-within { border-color: var(--line-strong); background-color: var(--bg); }
+/* Reached by keyboard, or where the picker cannot open, the input shows for typing. */
+.erow .when-date:is(.typing, :has(input:focus-visible)) input { opacity: 1; padding: 0 10px; }
+.when-date:is(.typing, :has(input:focus-visible)) > span { visibility: hidden; }
+.when-date:has(input:disabled) { color: var(--ink-3); }
+.erow .when-date input:disabled { opacity: 0; cursor: default; }
+@media (hover: hover) and (pointer: fine) { .when-date:not(:focus-within):has(input:enabled):hover { background-color: var(--state-hover); } }
+.when-times { display: inline-flex; align-items: center; gap: 2px; }
+.erow .when-time { width: calc(8ch + 22px); padding: 6px 10px; font-variant-numeric: tabular-nums; }
 /* The sheet scrolls and would clip a floating list, so suggestions push
    the rows below them down instead. */
 .sheet .pick ul { position: static; margin-top: 4px; }

@@ -354,7 +354,7 @@ describe("event editor", () => {
     await vi.waitFor(() => expect(document.querySelector(".event-editor form")).not.toBeNull());
     const dialog = document.querySelector<HTMLElement>(".event-editor")!;
 
-    for (const id of ["#event-title", "#event-starts_at", "#event-ends_at", "#event-location", "#event-description"]) expect(q(dialog, id).matches(":disabled")).toBe(true);
+    for (const id of ["#event-title", "#event-start-date", "#event-start-time", "#event-end-time", "#event-location", "#event-description"]) expect(q(dialog, id).matches(":disabled")).toBe(true);
     // An empty field that belongs to the connected calendar cannot be added here.
     expect([...dialog.querySelectorAll(".te-add button")].map((b) => b.textContent)).toEqual(["Links", "Tags"]);
     button(dialog, "Tags").click();
