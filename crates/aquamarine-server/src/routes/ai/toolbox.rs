@@ -363,6 +363,66 @@ pub(super) struct Toolbox {
     journal: bool,
 }
 
+/// The tools of `user`'s servers that are turned on and signed in, each
+/// under the name the model is given: the server's slug, `__` and the tool's
+/// own name. A name one of `own` or an earlier server's tool has is left out.
+pub(super) async fn server_tools(
+    conn: &mut PgConnection,
+    user: Uuid,
+    own: &[Tool],
+) -> Result<Vec<Tool>, ApiError> {
+    let mut taken: HashSet<String> = workspace::tools()
+        .iter()
+        .map(|t| t.name.to_string())
+        .chain(own.iter().map(|t| t.name.clone()))
+        .collect();
+    taken.extend(RESERVED.iter().map(|n| n.to_string()));
+    let mut tools = Vec::new();
+    for server in servers::of_user(conn, user).await? {
+        if !server.enabled || !server.authorized() {
+            continue;
+        }
+        for tool in server.tools.as_array().into_iter().flatten() {
+            let remote = tool.get("name").map(params::to_s).unwrap_or_default();
+            let name: String = format!("{}__{remote}", server.slug())
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .take(NAME_LIMIT)
+                .collect();
+            if !taken.insert(name.clone()) {
+                continue;
+            }
+            let description = format!(
+                "[{}] {}",
+                server.name(),
+                tool.get("description")
+                    .map(params::to_s)
+                    .unwrap_or_default()
+            );
+            tools.push(Tool {
+                name,
+                description: description.chars().take(1_000).collect(),
+                input_schema: tool
+                    .get("input_schema")
+                    .filter(|s| !s.is_null())
+                    .cloned()
+                    .unwrap_or_else(|| json!({ "type": "object" })),
+                write: !server.allowed_tool(tool.get("name").unwrap_or(&Value::Null)),
+                server: Some(server.clone()),
+                remote_name: Some(remote),
+                extension: None,
+            });
+        }
+    }
+    Ok(tools)
+}
+
 impl Toolbox {
     pub(super) async fn load(
         conn: &mut PgConnection,
@@ -371,12 +431,7 @@ impl Toolbox {
     ) -> Result<Self, ApiError> {
         let user = author.id;
         let mut tools = own_tools(conn, account).await?;
-        let mut taken: HashSet<String> = workspace::tools()
-            .iter()
-            .map(|t| t.name.to_string())
-            .chain(tools.iter().map(|t| t.name.clone()))
-            .collect();
-        taken.extend(RESERVED.iter().map(|n| n.to_string()));
+        let others = server_tools(conn, user, &tools).await?;
         let search = web_search::find(conn, user).await?;
         if search.is_some() {
             tools.push(Tool {
@@ -395,49 +450,6 @@ impl Toolbox {
                 remote_name: None,
                 extension: None,
             });
-        }
-        let mut others = Vec::new();
-        for server in servers::of_user(conn, user).await? {
-            if !server.enabled || !server.authorized() {
-                continue;
-            }
-            for tool in server.tools.as_array().into_iter().flatten() {
-                let remote = tool.get("name").map(params::to_s).unwrap_or_default();
-                let name: String = format!("{}__{remote}", server.slug())
-                    .chars()
-                    .map(|c| {
-                        if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-                            c
-                        } else {
-                            '_'
-                        }
-                    })
-                    .take(NAME_LIMIT)
-                    .collect();
-                if !taken.insert(name.clone()) {
-                    continue;
-                }
-                let description = format!(
-                    "[{}] {}",
-                    server.name(),
-                    tool.get("description")
-                        .map(params::to_s)
-                        .unwrap_or_default()
-                );
-                others.push(Tool {
-                    name,
-                    description: description.chars().take(1_000).collect(),
-                    input_schema: tool
-                        .get("input_schema")
-                        .filter(|s| !s.is_null())
-                        .cloned()
-                        .unwrap_or_else(|| json!({ "type": "object" })),
-                    write: !server.allowed_tool(tool.get("name").unwrap_or(&Value::Null)),
-                    server: Some(server.clone()),
-                    remote_name: Some(remote),
-                    extension: None,
-                });
-            }
         }
         Ok(Self {
             tools,

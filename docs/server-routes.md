@@ -1582,8 +1582,8 @@ null, and a database check holds that. Sending both is refused with
 "Instructions and a tool can't both be set", and neither with "Instructions
 can't be blank". A workflow with a `tool` runs that one tool with those
 arguments and reaches no model (`routes/ai/fixed_step.rs`), so creating,
-resuming and running it need neither AI turned on nor a model; changing it to
-instructions does. Accepting or skipping a change needs AI turned on unless
+resuming and running it need neither AI turned on nor a model. Changing it to
+instructions needs none either; resuming or running it then does. Accepting or skipping a change needs AI turned on unless
 every change named was made by a run of a workflow that has a `tool`.
 
 `GET /workflows/tools` answers the tools that may be chosen, each as `{name,
@@ -1592,9 +1592,13 @@ is offered in this workspace that change something (the workspace's own and
 its extensions', so no reads, no `web_search`, no `web_fetch`, and where notes
 or the calendar are end-to-end encrypted none of the tools that need their old
 text), then every tool of the member's own MCP servers that are turned on and
-signed in. A server's tool is named `<server id>__<tool>` and carries the
-server's name and id; it may be saved only on a workflow whose
-`remote_server_ids` includes that server. A write checks the tool and its
+signed in. A server's tool has the name the app's AI is given it,
+`<server slug>__<tool>`, and carries the server's name and id; it may be saved
+only on a workflow whose `remote_server_ids` includes that server. The
+workflow stores that name, so a tool whose server is renamed, removed, turned
+off or signed out is no longer in the list, and a run of the workflow fails
+("The tool <name> is no longer available.", "<server> is turned
+off.", "Sign in to <server> first."). A write checks the tool and its
 arguments when the tool, the arguments or the servers change: the tool must
 be one of that list, and the arguments must fit its input schema with no
 argument the schema does not declare ("Tool arguments must include id", "Tool
@@ -1603,7 +1607,9 @@ is not a string", "Tool arguments must be an object"). The arguments take at
 most 20,000 characters of JSON.
 
 A run of such a workflow is started and queued like any other. Its `prompt` is
-"Run one tool: <tool>", and a change trigger adds no record list to it. The job
+the tool's `label`, or the tool's own name in words when the tool is gone, and
+a change trigger adds no record list to it. Its change names the tool as every
+change does, a server's as `<server id>__<tool>`. The job
 reads the tool, the arguments, `saves` and the servers from the workflow's row,
 without a lock, and checks the tool and arguments again: a tool that is gone,
 or that no longer takes the arguments, fails the run with that reason and

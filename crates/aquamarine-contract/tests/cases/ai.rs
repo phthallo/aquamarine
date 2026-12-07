@@ -150,7 +150,9 @@ fn workflow_fixed_step(env: &Env) -> Outcome {
             "/routines",
             json!({ "name": "Morning", "steps_attributes": [{ "name": "Stretch", "estimated_seconds": 300 }] }),
         )?;
-        let remote_write = format!("{server}__write");
+        // The server's tool as the workflow names it, and as its change does.
+        let remote_write = &format!("local_tools_{}__write", &server[..4]);
+        let remote_action = format!("{server}__write");
 
         let tools = ws.get("/workflows/tools")?;
         tools.status(200)?;
@@ -176,7 +178,7 @@ fn workflow_fixed_step(env: &Env) -> Outcome {
         if start != expected {
             return Err(format!("routines_start is listed as {start}"));
         }
-        let write = listed(&remote_write).ok_or("the server's tool is not listed")?;
+        let write = listed(remote_write).ok_or("the server's tool is not listed")?;
         let expected = json!({
             "name": remote_write, "label": "Write", "description": "",
             "input_schema": { "type": "object" },
@@ -210,7 +212,7 @@ fn workflow_fixed_step(env: &Env) -> Outcome {
                 "Tool arguments must be an object",
             ),
             (
-                step(&remote_write, json!({})),
+                step(remote_write, json!({})),
                 "Remote servers must include Local tools to run its tool",
             ),
         ] {
@@ -233,7 +235,7 @@ fn workflow_fixed_step(env: &Env) -> Outcome {
         let asked = step_run(&ws, &id, 1)?;
         let summary = asked["actions"][0]["summary"].as_str().unwrap_or_default();
         if asked["status"] != json!("done")
-            || asked["prompt"] != json!("Run one tool: tasks_create")
+            || asked["prompt"] != json!("Create a task")
             || asked["reply"] != json!(format!("Waiting for you: {summary}."))
             || asked["actions"][0]["tool"] != json!("tasks_create")
             || asked["actions"][0]["status"] != json!("proposed")
@@ -268,7 +270,7 @@ fn workflow_fixed_step(env: &Env) -> Outcome {
         ws.create("/tasks", json!({ "title": "Added by hand" }))?;
         workflows_job(env)?;
         let changed = step_run(&ws, &id, 3)?;
-        if changed["prompt"] != json!("Run one tool: tasks_create")
+        if changed["prompt"] != json!("Create a task")
             || changed["actions"][0]["status"] != json!("applied")
         {
             return Err(format!("the run a change started: {changed}"));
@@ -296,8 +298,8 @@ fn workflow_fixed_step(env: &Env) -> Outcome {
         run()?;
         let called = step_run(&ws, &id, 5)?;
         if called["status"] != json!("done")
-            || called["prompt"] != json!("Run one tool: write")
-            || called["actions"][0]["tool"] != json!(remote_write)
+            || called["prompt"] != json!("Write")
+            || called["actions"][0]["tool"] != json!(remote_action)
             || called["actions"][0]["status"] != json!("applied")
             || called["actions"][0]["server"] != json!("Local tools")
         {
@@ -322,13 +324,17 @@ fn workflow_fixed_step(env: &Env) -> Outcome {
         run()?;
         let gone = step_run(&ws, &id, 6)?;
         if gone["status"] != json!("failed")
-            || gone["error"] != json!("The tool's server was removed.")
+            || gone["prompt"] != json!("Write")
+            || gone["error"] != json!(format!("The tool {remote_write} is no longer available."))
             || gone["actions"] != json!([])
         {
             return Err(format!("the run whose tool is gone: {gone}"));
         }
         ws.get("/workflows")?.same("/0/failures", json!(1))?;
+        // With AI off it can be given instructions, but not run with them.
         ws.patch(&path, json!({ "instructions": "Go", "tool": null }))?
+            .same("/tool_arguments", Value::Null)?;
+        ws.post(&format!("{path}/run"), json!({}))?
             .refused(403, "Turn on AI in Settings > Assistant first.")?;
 
         // A model's own `routines_start` waits in a run that saves at once.

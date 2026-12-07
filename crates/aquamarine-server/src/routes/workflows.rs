@@ -657,8 +657,9 @@ async fn update(
     let mut workflow = before.clone();
     workflow.assign(&params)?;
     let resumed = workflow.enabled && !before.enabled;
-    // A fixed step reaches no model; one changed to instructions does.
-    if workflow.tool.is_none() && (resumed || before.tool.is_some()) {
+    // A fixed step reaches no model. Other edits need no AI: a run of a
+    // workflow with instructions fails when its owner has AI turned off.
+    if resumed && workflow.tool.is_none() {
         require_ai_enabled(&ctx.user)?;
     }
     if resumed {
@@ -1033,7 +1034,7 @@ async fn begin(
     // its prompt names only the tool.
     let tool: Option<String> = row.try_get("tool")?;
     let prompt = match &tool {
-        Some(tool) => fixed_step::prompt(tool),
+        Some(tool) => fixed_step::prompt(conn, account, user, tool).await?,
         None => {
             let mut prompt = row
                 .try_get::<Option<String>, _>("instructions")?
@@ -1273,8 +1274,9 @@ async fn not_started(
     .bind(read_to)
     .execute(&mut *conn)
     .await?;
+    let user: Uuid = row.try_get("user_id")?;
     let prompt = match row.try_get::<Option<String>, _>("tool")? {
-        Some(tool) => fixed_step::prompt(&tool),
+        Some(tool) => fixed_step::prompt(conn, account, user, &tool).await?,
         None => row
             .try_get::<Option<String>, _>("instructions")?
             .unwrap_or_default(),
@@ -1286,7 +1288,7 @@ async fn not_started(
          VALUES ($1, $2, $3, $4, $5, $1, $6, 'failed', $7, '[]'::jsonb, $8, $8)",
     )
     .bind(run)
-    .bind(row.try_get::<Uuid, _>("user_id")?)
+    .bind(user)
     .bind(account)
     .bind(prompt)
     .bind(json!({ "unattended": true }))

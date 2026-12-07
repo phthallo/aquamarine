@@ -75,7 +75,12 @@ fn label(tool: &Tool) -> String {
     {
         return (*label).to_string();
     }
-    let words = name.replace(['_', '-'], " ");
+    in_words(name)
+}
+
+/// A tool's name as a label: its words, the first with a capital.
+fn in_words(name: &str) -> String {
+    let words = servers::first(name, NAME_LIMIT).replace(['_', '-'], " ");
     let mut chars = words.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),
@@ -83,59 +88,39 @@ fn label(tool: &Tool) -> String {
     }
 }
 
-/// The tools of another service as a fixed step names them: by the server's
-/// id, which stays when the server is renamed.
-fn remote_tools(server: &servers::Stored) -> Vec<Tool> {
-    let mut tools = Vec::new();
-    for tool in server.tools.as_array().into_iter().flatten() {
-        let remote = tool.get("name").map(params::to_s).unwrap_or_default();
-        if params::blank(&remote) {
-            continue;
+/// The tools a fixed step may run for `user` in `account`, under the names
+/// the app's AI is given them. First the workspace's that change something:
+/// a read is left out, as nobody would see what it answers. Then all the
+/// tools, reads too, of the member's own servers that are turned on and
+/// signed in.
+async fn tools(conn: &mut PgConnection, account: Uuid, user: Uuid) -> Result<Vec<Tool>, ApiError> {
+    let own = toolbox::own_tools(conn, account).await?;
+    let mut remote = toolbox::server_tools(conn, user, &own).await?;
+    for tool in &mut remote {
+        // The model's description starts with the server's name, which the
+        // form shows beside the tool.
+        let prefix = tool
+            .server
+            .as_ref()
+            .map(|server| format!("[{}] ", server.name()));
+        if let Some(rest) = prefix.and_then(|prefix| tool.description.strip_prefix(&prefix)) {
+            tool.description = rest.to_string();
         }
-        tools.push(Tool {
-            name: format!("{}__{remote}", server.id),
-            description: tool
-                .get("description")
-                .map(params::to_s)
-                .unwrap_or_default(),
-            input_schema: tool
-                .get("input_schema")
-                .filter(|schema| !schema.is_null())
-                .cloned()
-                .unwrap_or_else(|| json!({ "type": "object" })),
-            write: true,
-            server: Some(server.clone()),
-            remote_name: Some(remote),
-            extension: None,
-        });
     }
-    tools
-}
-
-/// The workspace's tools a fixed step may run: those the app's AI is
-/// offered here that change something. A read is left out, as nobody would
-/// see what it answers.
-async fn own_tools(conn: &mut PgConnection, account: Uuid) -> Result<Vec<Tool>, ApiError> {
-    let mut tools = toolbox::own_tools(conn, account).await?;
-    tools.retain(|tool| tool.write);
+    let mut tools: Vec<Tool> = own.into_iter().filter(|tool| tool.write).collect();
+    tools.extend(remote);
     Ok(tools)
 }
 
 /// `GET /workflows/tools`: the tools the member may choose for a fixed step
-/// in this workspace. After the workspace's come all the tools, reads too, of
-/// the member's own servers that are turned on and signed in.
+/// in this workspace.
 pub(crate) async fn listed(
     conn: &mut PgConnection,
     account: Uuid,
     user: Uuid,
 ) -> Result<Vec<Value>, ApiError> {
-    let mut tools = own_tools(conn, account).await?;
-    for server in servers::of_user(conn, user).await? {
-        if server.enabled && server.authorized() {
-            tools.extend(remote_tools(&server));
-        }
-    }
-    Ok(tools
+    Ok(tools(conn, account, user)
+        .await?
         .iter()
         .map(|tool| {
             json!({
@@ -160,48 +145,45 @@ async fn resolve(
     name: &str,
     allowed: &[Uuid],
 ) -> Result<Result<Tool, String>, ApiError> {
-    let remote = name
-        .split_once("__")
-        .and_then(|(server, tool)| Some((Uuid::parse_str(server).ok()?, tool)));
-    let Some((server, remote)) = remote else {
-        let tool = own_tools(conn, account)
-            .await?
-            .into_iter()
-            .find(|tool| tool.name == name);
-        return Ok(tool.ok_or_else(|| {
-            format!(
-                "The tool {} can't be run here",
-                servers::first(name, NAME_LIMIT)
-            )
-        }));
-    };
-    let Some((server, _)) = servers::load(conn, server)
+    let found = tools(conn, account, user)
         .await?
-        .filter(|(_, owner)| *owner == user)
-    else {
-        return Ok(Err("The tool's server was removed".into()));
+        .into_iter()
+        .find(|tool| tool.name == name);
+    let Some(tool) = found else {
+        return Ok(Err(missing(conn, user, name).await?));
     };
-    let server_name = server.name();
-    if !allowed.contains(&server.id) {
+    if let Some(server) = &tool.server
+        && !allowed.contains(&server.id)
+    {
         return Ok(Err(format!(
-            "Remote servers must include {server_name} to run its tool"
+            "Remote servers must include {} to run its tool",
+            server.name()
         )));
     }
-    if !server.enabled {
-        return Ok(Err(format!("{server_name} is turned off")));
+    Ok(Ok(tool))
+}
+
+/// Why no tool named `name` can be run: its server is turned off or signed
+/// out, or the tool is not there. A server's tool is named after the
+/// server, so one whose server was renamed or removed is not there either.
+async fn missing(conn: &mut PgConnection, user: Uuid, name: &str) -> Result<String, ApiError> {
+    for server in servers::of_user(conn, user).await? {
+        if !name.starts_with(&format!("{}__", server.slug())) {
+            continue;
+        }
+        if !server.enabled {
+            return Ok(format!("{} is turned off", server.name()));
+        }
+        if !server.authorized() {
+            return Ok(format!("Sign in to {} first", server.name()));
+        }
     }
-    if !server.authorized() {
-        return Ok(Err(format!("Sign in to {server_name} first")));
-    }
-    let tool = remote_tools(&server)
-        .into_iter()
-        .find(|tool| tool.remote_name.as_deref() == Some(remote));
-    Ok(tool.ok_or_else(|| {
-        format!(
-            "{server_name} does not list the tool {}",
-            servers::first(remote, NAME_LIMIT)
-        )
-    }))
+    let shown = servers::first(name, NAME_LIMIT);
+    Ok(if name.contains("__") {
+        format!("The tool {shown} is no longer available")
+    } else {
+        format!("The tool {shown} can't be run here")
+    })
 }
 
 /// What is wrong with a fixed step's arguments for its tool, naming the
@@ -253,14 +235,24 @@ pub(crate) async fn problem(
     })
 }
 
-/// The prompt of a fixed step's run, which the run view shows: the tool by
-/// its own name, without the id of the server it is on.
-pub(crate) fn prompt(tool: &str) -> String {
-    let name = match tool.split_once("__") {
-        Some((server, remote)) if Uuid::parse_str(server).is_ok() => remote,
-        _ => tool,
-    };
-    format!("Run one tool: {}", servers::first(name, NAME_LIMIT))
+/// The prompt of a fixed step's run, which the run view shows as its first
+/// line: the tool's label, as `GET /workflows/tools` answers it. A tool that
+/// is no longer there is named by its own words.
+pub(crate) async fn prompt(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+    name: &str,
+) -> Result<String, ApiError> {
+    let found = tools(conn, account, user)
+        .await?
+        .into_iter()
+        .find(|tool| tool.name == name);
+    Ok(found.map_or_else(|| missing_label(name), |tool| label(&tool)))
+}
+
+fn missing_label(name: &str) -> String {
+    in_words(name.split_once("__").map_or(name, |(_, tool)| tool))
 }
 
 /// A fixed step as its workflow's row holds it when the run is performed.
@@ -434,10 +426,8 @@ mod tests {
     }
 
     #[test]
-    fn a_run_is_described_by_its_tool_without_the_server_id() {
-        assert_eq!(prompt("routines_start"), "Run one tool: routines_start");
-        let remote = format!("{}__add_item", Uuid::nil());
-        assert_eq!(prompt(&remote), "Run one tool: add_item");
-        assert_eq!(prompt("people__add"), "Run one tool: people__add");
+    fn a_run_whose_tool_is_gone_is_described_by_the_tools_own_words() {
+        assert_eq!(missing_label("notion__add-item"), "Add item");
+        assert_eq!(missing_label("lists_tidy"), "Lists tidy");
     }
 }
