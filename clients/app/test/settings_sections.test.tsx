@@ -359,26 +359,53 @@ describe("settings sections", () => {
     try {
       const at = (day: number, hour: number) => new Date(2026, 11, day, hour, 0).toISOString();
       const daily = { ...saved, trigger: "schedule", days: "daily", run_at: "07:00" };
-      const run = (status: string) => ({ id: "r1", status, at: at(7, 7), error: null, waiting: 0 });
+      const run = (status: string, more = {}) => ({ id: "r1", status, at: at(7, 7), error: null, waiting: 0, ...more });
+      const overloaded = "The model stopped answering: 529 overloaded_error from https://api.anthropic.com/v1/messages after 3 attempts";
       const { pick, hint } = await workflows({
         workflows: [
           { ...daily, id: "n1", name: "New", next_run_at: at(8, 7) },
           { ...daily, id: "n2", name: "Ran", next_run_at: at(8, 7), last_run: run("done") },
-          { ...saved, id: "n3", name: "Often", trigger: "interval", every_hours: 6, next_run_at: at(7, 18), last_run: run("failed") },
+          // The error is shown in the runs list, not in the row.
+          { ...saved, id: "n3", name: "Often", trigger: "interval", every_hours: 6, next_run_at: at(7, 18), last_run: run("failed", { error: overloaded }) },
           { ...daily, id: "n4", name: "Due", next_run_at: at(7, 7) },
-          { ...daily, id: "n5", name: "Running", next_run_at: at(8, 7), last_run: run("running") }
+          { ...daily, id: "n5", name: "Running", next_run_at: at(8, 7), last_run: run("running") },
+          { ...daily, id: "n6", name: "Waiting", next_run_at: at(8, 7), last_run: run("done", { waiting: 1284 }) },
+          { ...daily, id: "n7", name: "Failing", enabled: false, failures: 3, last_run: run("failed", { error: overloaded }) }
         ]
       });
-      expect(["New", "Ran", "Often", "Due", "Running"].map(hint)).toEqual([
+      expect(["New", "Ran", "Often", "Due", "Running", "Waiting", "Failing"].map(hint)).toEqual([
         "Every day at 07:00 · next tomorrow at 07:00",
         "Every day at 07:00 · ran today at 07:00 · next tomorrow at 07:00",
         "Every 6 hours · failed today at 07:00 · next today at 18:00",
         "Every day at 07:00",
-        "Every day at 07:00 · running"
+        "Every day at 07:00 · running",
+        "Every day at 07:00 · 1,284 changes to review · next tomorrow at 07:00",
+        "Paused after 3 failures"
       ]);
 
       await pick("New", "Pause");
       expect(hint("New")).toBe("Every day at 07:00 · paused");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("offers Stop in place of Run now while a workflow runs, and Run now again once it has stopped", async () => {
+    vi.useFakeTimers();
+    try {
+      const running = { id: "r1", status: "running", at: new Date().toISOString(), error: null, waiting: 0 };
+      const { server, pick, hint } = await workflows({ workflows: [{ ...saved, id: "s1", name: "Long", trigger: "manual", last_run: running }] });
+      const sent = (path: string) => server.state.requests.filter((r) => r.method === "POST" && r.path === path);
+
+      await pick("Long", "Run now");
+      expect(sent("/workflows/s1/run")).toEqual([]);
+
+      await pick("Long", "Stop");
+      expect(sent("/ai/runs/r1/cancel")).toHaveLength(1);
+      expect(hint("Long")).toMatch(/^Only when you run it · stopped today at \d\d:\d\d$/);
+
+      await pick("Long", "Run now");
+      expect(sent("/workflows/s1/run")).toHaveLength(1);
     } finally {
       vi.useRealTimers();
     }
@@ -406,10 +433,13 @@ describe("settings sections", () => {
     try {
       const write = (id: string, status: string) => ({ id, tool: "notes_append", summary: "Add to a note", arguments: { id: "n1" }, status, auto_apply: true, error: null, remote: false, server: null, undoable: false, client: null, created_at: "2026-12-07T07:00:00Z" });
       const run = { id: "r1", conversation_id: "r1", prompt: "Add the news", reply: "", status: "done", error: null, question: null, actions: [write("x1", "proposed"), write("x2", "applied")], created_at: "2026-12-07T07:00:00Z" };
-      const { el, wait } = await workflows({ workflows: [{ ...saved, id: "e1", name: "News", trigger: "manual" }], workflowRuns: { e1: [run] } });
+      const bare = { ...run, reply: null, actions: [] };
+      const { el, wait } = await workflows({ workflows: [{ ...saved, id: "e1", name: "News", trigger: "manual" }], workflowRuns: { e1: [run, { ...bare, id: "r2", status: "running" }, { ...bare, id: "r3" }] } });
       button(rowOf(el, "News"), "Runs").click();
       await wait();
       expect([...el.querySelectorAll(".ai-history-thread li")].map((li) => li.querySelector(".muted")?.textContent)).toEqual(["Waiting for one of your devices", "Added when you opened the app"]);
+      // A run with no reply and no changes says how it stands after its start time.
+      expect([...el.querySelectorAll(".ai-history-thread .ai-run")].map((r) => r.firstElementChild!.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual(["", " · running", " · no changes"]);
     } finally {
       vi.useRealTimers();
     }
@@ -466,6 +496,10 @@ describe("settings sections", () => {
 
       choose("Tool", "routines_start");
       expect(hints()).toContain("Starts a routine now.");
+      // A description is tied to its input and stays out of the input's name.
+      const described = (input: HTMLElement) => [(input as HTMLInputElement).labels![0].textContent, document.getElementById(input.getAttribute("aria-describedby")!)!.textContent];
+      expect(described(field("Tool"))).toEqual(["Tool", "Starts a routine now."]);
+      expect(described(field("Routine"))).toEqual(["Routine", "The routine's id."]);
       expect(field("Routine").required).toBe(true);
       expect(field("Note").tagName).toBe("TEXTAREA");
       type(field("Count"), "3");
@@ -514,12 +548,12 @@ describe("settings sections", () => {
         { ...plain, name: "Ask", instructions: "Do it", tool: null, tool_arguments: null, remote_server_ids: ["s1"] }
       ]);
 
-      // Its run has the tool's name, the server's reply and the one change.
+      // Its run is headed by when it started, and has the server's reply and the one change.
       await pick("Morning", "Run now");
       button(rowOf(el, "Morning"), "Runs").click();
       await wait();
       const run = el.querySelector(".ai-history-thread .ai-run")!;
-      expect(run.querySelector(".ai-prompt")!.textContent).toBe("Start a routine");
+      expect(run.firstElementChild!.textContent).toMatch(/^Today at \d\d:\d\d$/);
       expect(run.querySelector(".ai-reply")!.textContent!.trim()).toBe("Waiting for you: Start a routine.");
       expect([...run.querySelectorAll(".ai-actions .summary")].map((s) => s.textContent)).toEqual(["Start a routine"]);
     } finally {
@@ -575,16 +609,23 @@ describe("settings sections", () => {
   it("with AI off, still adds, runs and resumes a workflow that runs one tool, and offers no instructions", async () => {
     vi.useFakeTimers();
     try {
-      const { server, el, wait, form, field, pick } = await workflows({
+      const daily = { trigger: "schedule", days: "daily", run_at: "07:00", next_run_at: "2999-01-01T07:00:00Z" };
+      const { server, el, wait, form, field, pick, hint } = await workflows({
         ai: { ai_enabled: false },
         workflowTools,
         workflows: [
           { ...saved, id: "f1", name: "Fixed", trigger: "manual", instructions: null, tool: "routines_start", tool_arguments: { routine_id: "r1" }, enabled: false },
-          { ...saved, id: "a1", name: "Asks", trigger: "manual", tool: null, tool_arguments: null, enabled: false }
+          { ...saved, id: "a1", name: "Asks", trigger: "manual", tool: null, tool_arguments: null, enabled: false },
+          { ...saved, ...daily, id: "a2", name: "Asks daily", tool: null, tool_arguments: null },
+          { ...saved, ...daily, id: "f2", name: "Fixed daily", instructions: null, tool: "routines_start", tool_arguments: { routine_id: "r1" } }
         ]
       });
       const { box } = stepForm(form, field);
       const sent = (method: string, path: string) => server.state.requests.filter((r) => r.method === method && r.path === path).map((r) => r.body);
+
+      // A workflow that needs AI would fail at its next start, so its row says why in place of that start.
+      expect(hint("Asks daily")).toBe("Every day at 07:00 · Use AI is off");
+      expect(hint("Fixed daily")).toMatch(/^Every day at 07:00 · next /);
 
       button(el, "Add workflow").click();
       await wait();
@@ -604,6 +645,44 @@ describe("settings sections", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("puts focus on the workflow's name when the form opens, and back where the form was opened from when it closes", async () => {
+    vi.useFakeTimers();
+    try {
+      const { el, wait, form, field, pick } = await workflows({ workflows: [{ ...saved, id: "w1", name: "News", trigger: "manual" }] });
+      button(el, "Add workflow").click();
+      await wait();
+      expect(document.activeElement).toBe(field("Name"));
+      button(el, "Cancel").click();
+      await wait();
+      expect(document.activeElement).toBe(button(el, "Add workflow"));
+
+      await pick("News", "Edit");
+      await wait();
+      expect(document.activeElement).toBe(field("Name"));
+      submit(form());
+      await wait();
+      expect(document.activeElement).toBe(el.querySelector('[aria-label="News actions"]'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("offers no new workflow while the list failed to load", async () => {
+    const server = fakeServer({ ai: {} });
+    let failing = true;
+    const fetch: typeof server.fetch = (input: unknown, init?: object) =>
+      failing && new URL(String(input)).pathname.endsWith("/workflows") ? Promise.resolve(new Response("{}", { status: 500 })) : server.fetch(input, init);
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const el = settingsScreen(store, "models-and-tools").el;
+    document.body.append(el);
+    await vi.waitFor(() => expect(button(el, "Try again")).toBeDefined());
+    expect(button(el, "Add workflow")).toBeUndefined();
+    failing = false;
+    button(el, "Try again").click();
+    await vi.waitFor(() => expect(button(el, "Add workflow")).toBeDefined());
   });
 
   it("shows a new webhook's secret once", async () => {

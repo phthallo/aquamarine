@@ -66,7 +66,7 @@ describe("a workflow_loop notification", () => {
     const run = { id: "r1", conversation_id: "r1", prompt: "Sort new tasks", reply: "Sorted one task.", status: "done", error: null, question: null, actions: [], created_at: "2026-11-03T07:00:00Z" };
     const server = fakeServer({
       ai: {},
-      notifications: [{ id: "n4", kind: "workflow_loop", title: "Sort may be in a loop with Claude", body: "Its last 3 runs each started from a change Claude made minutes after the previous run. It is paused.", path: "/a1/settings/ai?workflow=w2", read_at: null, created_at: "2026-11-03T07:05:00Z" }],
+      notifications: [{ id: "n4", kind: "workflow_loop", title: "Sort may be in a loop with Claude", body: "Its last 5 runs each started from a change Claude made minutes after the previous run. It is paused.", path: "/a1/settings/ai?workflow=w2", read_at: null, created_at: "2026-11-03T07:05:00Z" }],
       workflows: [{ ...workflow, id: "w1", name: "Other" }, { ...workflow, id: "w2", name: "Sort", enabled: false, may_loop: { client: "Claude" } }],
       workflowRuns: { w2: [run] }
     });

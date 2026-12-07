@@ -568,6 +568,16 @@ export function fakeServer(options = {}) {
     if (path === "/ai/settings" && method === "GET" && options.ai) {
       return json({ ai_enabled: true, ready: true, providers: [], servers: [], web_search: null, ai_instructions: "", decision_format: "system_one", decision_base_url: null, decision_model: null, decision_key_set: false, workflow_triggers: ["manual", "schedule", "interval", "change"], ...options.ai });
     }
+    // Stops a workflow's running run; one that has ended is answered as it is.
+    const cancelled = method === "POST" && path.match(/^\/ai\/runs\/([^/]+)\/cancel$/);
+    if (cancelled) {
+      const workflow = state.workflows.find((w) => w.last_run?.id === cancelled[1]);
+      if (!workflow) return json({ error: "Not found" }, 404);
+      const run = (state.workflowRuns[workflow.id] || []).find((r) => r.id === cancelled[1]);
+      if (workflow.last_run.status === "running") workflow.last_run.status = "cancelled";
+      if (run?.status === "running") run.status = "cancelled";
+      return json(run || { id: cancelled[1], status: workflow.last_run.status, actions: [] });
+    }
     // Workflows. A run ends at once, and no next start is worked out.
     if (path === "/workflows" && method === "GET") return json(state.workflows);
     if (path === "/workflows/tools" && method === "GET") return json(state.workflowTools);
