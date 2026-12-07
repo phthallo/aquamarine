@@ -682,7 +682,21 @@ fn event_params(ws: &Ws, args: &Map<String, Value>) -> Result<Params, ApiError> 
         }
     }
     tags_and_refs(args, &mut attrs);
-    Ok(Params(attrs))
+    Ok(cast(attrs))
+}
+
+/// Tool arguments that passed their schema, cast to the type each field is
+/// read as: the schema takes `2.0` for an integer, which a typed read refuses.
+fn cast(mut attrs: Map<String, Value>) -> Params {
+    for (key, value) in &mut attrs {
+        *value = match key.as_str() {
+            _ if value.is_array() || value.is_object() => continue,
+            "priority" | "duration_minutes" | "position" => json!(params::integer(value)),
+            "all_day" => json!(params::boolean(value)),
+            _ => json!(params::string(value)),
+        };
+    }
+    Params(attrs)
 }
 
 /// `tag_names` and `record_refs` of the tags and links sent.
@@ -1240,7 +1254,7 @@ async fn result(
                 &mut writes.changes,
                 keys,
                 target.as_deref(),
-                &Params(attrs),
+                &cast(attrs),
             )
             .await?;
             opened_page(conn, ws, keys, page).await?
@@ -1272,7 +1286,7 @@ async fn result(
                 &mut writes.changes,
                 keys,
                 Some(&page.to_string()),
-                &Params(attrs),
+                &cast(attrs),
             )
             .await?;
             opened_page(conn, ws, keys, page).await?
@@ -1302,7 +1316,7 @@ async fn result(
                 &mut writes.changes,
                 keys,
                 Some(&page.to_string()),
-                &Params(attrs),
+                &cast(attrs),
             )
             .await?;
             without_body(opened_page(conn, ws, keys, page).await?)
@@ -1575,11 +1589,11 @@ fn task_params(args: &Map<String, Value>) -> Params {
         }
     }
     tags_and_refs(args, &mut attrs);
-    Params(attrs)
+    cast(attrs)
 }
 
 fn project_params(args: &Map<String, Value>) -> Params {
-    Params(
+    cast(
         args.iter()
             .filter(|(key, _)| ["name", "color", "keyword"].contains(&key.as_str()))
             .map(|(key, value)| (key.clone(), value.clone()))

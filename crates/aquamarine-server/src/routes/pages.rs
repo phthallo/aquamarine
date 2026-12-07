@@ -16,6 +16,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use chrono::{NaiveDate, NaiveDateTime};
 use chrono_tz::Tz;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
@@ -25,7 +26,7 @@ use super::{client_ids, sealed};
 use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::changes::Changes;
 use crate::key_ring::Keys;
-use crate::params::{self, Params};
+use crate::params::{self, Params, Patch};
 use crate::webhooks::Events;
 use crate::{ApiError, AppState, site, tags, time};
 
@@ -357,6 +358,31 @@ async fn serialize(conn: &mut PgConnection, page: &PageRow, zone: Tz) -> Result<
 // Saving
 
 /// A page being saved, as `Page#save!` runs its callbacks.
+/// What a page write may set.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct PagePatch {
+    parent_id: Patch<String>,
+    title: Patch<String>,
+    body: Patch<String>,
+    kind: Patch<String>,
+    icon: Patch<String>,
+    position: Patch<i32>,
+    template: Patch<bool>,
+    favorite: Patch<bool>,
+    tag_names: Patch<String>,
+}
+
+/// Sets a field that cannot be null; whether the request sent null for it.
+fn required<T>(patch: Patch<T>, field: &mut T) -> bool {
+    match patch.sent() {
+        Some(Some(value)) => *field = value,
+        Some(None) => return true,
+        None => {}
+    }
+    false
+}
+
 struct Save {
     page: PageRow,
     /// The row as it was; `None` for a new page.
@@ -430,50 +456,26 @@ impl Save {
         with_kind: bool,
     ) -> Result<(), ApiError> {
         // `page_params` looks the parent up before anything is assigned.
-        if let Some(value) = params.scalar("parent_id") {
-            self.page.parent_id = if params::present(value) {
-                Some(find(conn, account, &params::to_s(value)).await?.id)
-            } else {
-                None
+        let p: PagePatch = params.parse()?;
+        if let Some(parent) = p.parent_id.sent() {
+            self.page.parent_id = match params::filled(parent) {
+                Some(id) => Some(find(conn, account, &id).await?.id),
+                None => None,
             };
         }
         let page = &mut self.page;
-        let mut unstorable = false;
-        let mut text = |key: &str, field: &mut String| {
-            if let Some(value) = params.scalar(key) {
-                match params::string(value) {
-                    Some(value) => *field = value,
-                    None => unstorable = true,
-                }
-            }
-        };
-        text("title", &mut page.title);
-        text("body", &mut page.body);
+        // A null for a column that cannot hold one.
+        let mut unstorable = required(p.title, &mut page.title);
+        unstorable |= required(p.body, &mut page.body);
         if with_kind {
-            text("kind", &mut page.kind);
+            unstorable |= required(p.kind, &mut page.kind);
         }
-        if let Some(value) = params.scalar("icon") {
-            page.icon = params::string(value);
-        }
-        if let Some(value) = params.scalar("position") {
-            match params::integer(value).map(i32::try_from) {
-                Some(Ok(position)) => page.position = position,
-                _ => unstorable = true,
-            }
-        }
-        for (key, field) in [
-            ("template", &mut page.template),
-            ("favorite", &mut page.favorite),
-        ] {
-            if let Some(value) = params.scalar(key) {
-                match params::boolean(value) {
-                    Some(flag) => *field = flag,
-                    None => unstorable = true,
-                }
-            }
-        }
-        if let Some(value) = params.scalar("tag_names") {
-            self.tag_names = Some(params::to_s(value));
+        p.icon.set(&mut page.icon);
+        unstorable |= required(p.position, &mut page.position);
+        unstorable |= required(p.template, &mut page.template);
+        unstorable |= required(p.favorite, &mut page.favorite);
+        if let Some(names) = p.tag_names.sent() {
+            self.tag_names = Some(names.unwrap_or_default());
         }
         self.unstorable |= unstorable;
         Ok(())

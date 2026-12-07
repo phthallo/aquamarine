@@ -12,6 +12,7 @@ use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hmac::{Hmac, Mac};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::Sha256;
 use sqlx::postgres::PgRow;
@@ -22,8 +23,22 @@ use super::mcp::{self, Client, Failure};
 use super::{decrypt, http_config, internal, oauth, require_ai_enabled, settings, text_param};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::outbound::{self, Uri};
-use crate::params::{self, Params};
+use crate::params::{self, Params, Patch};
 use crate::{ApiError, AppState, encryption, site, time, verifier};
+
+/// What a server write may set, besides its secrets; nulls among the
+/// allowed tools are dropped.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ServerPatch {
+    name: Patch<String>,
+    url: Patch<String>,
+    auth_kind: Patch<String>,
+    header_name: Patch<String>,
+    oauth_client_id: Patch<String>,
+    enabled: Patch<bool>,
+    allowed_tools: Option<Vec<Option<Value>>>,
+}
 
 pub struct ServersController;
 
@@ -130,31 +145,24 @@ impl Stored {
 
     /// `server_params` assigned, then `before_validation`. The caller
     /// decides about the two secrets.
-    fn assign(&mut self, params: &Params) {
-        for (key, field) in [
-            ("name", &mut self.name),
-            ("auth_kind", &mut self.auth_kind),
-            ("header_name", &mut self.header_name),
-            ("oauth_client_id", &mut self.oauth_client_id),
-        ] {
-            if let Some(value) = text_param(params.scalar(key)) {
-                *field = value;
-            }
-        }
-        if let Some(url) = text_param(params.scalar("url")) {
+    fn assign(&mut self, params: &Params) -> Result<(), ApiError> {
+        let p: ServerPatch = params.parse()?;
+        p.name.set(&mut self.name);
+        p.auth_kind.set(&mut self.auth_kind);
+        p.header_name.set(&mut self.header_name);
+        p.oauth_client_id.set(&mut self.oauth_client_id);
+        if let Some(url) = p.url.sent() {
             self.url = url.unwrap_or_default();
         }
         self.url = params::strip(&self.url).to_string();
-        // A null or "" casts to nil, which the NOT NULL column refuses with
-        // a 500 in Rails; here it changes nothing.
-        if let Some(enabled) = params.scalar("enabled").and_then(params::boolean) {
+        // A null changes nothing: the column cannot hold one.
+        if let Some(Some(enabled)) = p.enabled.sent() {
             self.enabled = enabled;
         }
-        // Rails' deep munge drops the nulls from a JSON array.
-        if let Some(allowed) = params.list("allowed_tools") {
-            self.allowed_tools =
-                Value::Array(allowed.iter().filter(|v| !v.is_null()).cloned().collect());
+        if let Some(allowed) = p.allowed_tools {
+            self.allowed_tools = json!(allowed.into_iter().flatten().collect::<Vec<_>>());
         }
+        Ok(())
     }
 
     /// `RemoteMcpServer`'s validations, in the order Rails runs them.
@@ -331,7 +339,7 @@ async fn create(
         tools: json!([]),
         allowed_tools: json!([]),
     };
-    server.assign(&params);
+    server.assign(&params)?;
     server.validate().await?;
     let now = time::now();
     let mut conn = state.pool.acquire().await?;
@@ -371,7 +379,7 @@ async fn update(
     let mut tx = state.pool.begin().await?;
     let before = find(&mut tx, ctx.user.id, &id).await?;
     let mut server = before.clone();
-    server.assign(&params);
+    server.assign(&params)?;
     for (key, field) in [
         ("header_value", &mut server.header_value),
         ("oauth_client_secret", &mut server.oauth_client_secret),

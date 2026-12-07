@@ -7,15 +7,25 @@ use axum::routing::{get, patch};
 use axum::{Json, Router};
 use chrono::NaiveDateTime;
 use chrono_tz::Tz;
+use serde::Deserialize;
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use crate::auth::{Controller, Ctx, Rule};
 use crate::outbound::{self, Refused, Uri};
-use crate::params::{self, Params};
+use crate::params::{self, Params, Patch};
 use crate::webhooks::EVENTS;
 use crate::{ApiError, AppState, encryption, time, token};
+
+/// What a webhook write may set; nulls among the events are dropped.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct WebhookPatch {
+    url: Patch<String>,
+    enabled: Patch<bool>,
+    events: Option<Vec<Option<String>>>,
+}
 
 pub struct WebhooksController;
 
@@ -67,21 +77,14 @@ impl Stored {
     }
 
     /// `params.permit(:url, :enabled, events: [])`, assigned.
-    fn assign(&mut self, params: &Params) {
-        if let Some(url) = params.scalar("url") {
-            self.url = params::string(url);
+    fn assign(&mut self, params: &Params) -> Result<(), ApiError> {
+        let p: WebhookPatch = params.parse()?;
+        p.url.set(&mut self.url);
+        p.enabled.set(&mut self.enabled);
+        if let Some(events) = p.events {
+            self.events = events.into_iter().flatten().map(Some).collect();
         }
-        if let Some(enabled) = params.scalar("enabled") {
-            self.enabled = params::boolean(enabled);
-        }
-        if let Some(events) = params.list("events") {
-            // Rails' deep_munge drops nils from arrays in the request.
-            self.events = events
-                .iter()
-                .filter(|e| !e.is_null())
-                .map(params::string)
-                .collect();
-        }
+        Ok(())
     }
 
     /// `Webhook`'s validations, in the order Rails runs them, then the
@@ -215,7 +218,7 @@ async fn create(
         last_status: None,
         created_at: now,
     };
-    hook.assign(&params);
+    hook.assign(&params)?;
     hook.validate(private(hook.url.as_deref()).await?)?;
     let (url, events, enabled) = hook.columns()?;
     let secret = token::secure_token(24)?;
@@ -247,7 +250,7 @@ async fn update(
     super::require_manager(&mut tx, &ctx).await?;
     let before = find(&mut tx, ctx.account.id, &id).await?;
     let mut hook = before.clone();
-    hook.assign(&params);
+    hook.assign(&params)?;
     let moved = hook.url != before.url;
     hook.validate(moved && private(hook.url.as_deref()).await?)?;
     let (url, events, enabled) = hook.columns()?;
