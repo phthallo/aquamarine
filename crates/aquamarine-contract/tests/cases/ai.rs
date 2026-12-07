@@ -92,6 +92,7 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-key", workflow_key),
     case("ai/workflows-key-bound", workflow_key_bound),
     case("ai/workflows-key-text", workflow_key_text),
+    case("ai/workflows-key-after-read", workflow_key_after_read),
     case("ai/workflows-fixed-step", workflow_fixed_step),
     case("ai/workflows-agent-origin", workflow_agent_origin),
     case("ai/workflows-sync-echo", workflow_sync_echo),
@@ -6197,6 +6198,8 @@ struct Given {
     provider_host: String,
     web_search: bool,
     search_host: String,
+    search_after_read: bool,
+    save_after_read: bool,
 }
 
 fn keyed_workflow(env: &Env, port: u16, saves: bool) -> Result<KeyedWorkflow<'_>, String> {
@@ -6259,6 +6262,8 @@ impl KeyedWorkflow<'_> {
             provider_host: format!("127.0.0.1:{}", self.port),
             web_search: false,
             search_host: String::new(),
+            search_after_read: false,
+            save_after_read: false,
         }
     }
 
@@ -6276,6 +6281,10 @@ impl KeyedWorkflow<'_> {
             &given.provider_host,
             &given.search_host,
             given.web_search,
+            messages::AfterRead {
+                search: given.search_after_read,
+                save: given.save_after_read,
+            },
         );
         let (ephemeral, wrapped) =
             crypto::wrap(&self.notes_key, &self.holder, &aad).map_err(|e| e.to_string())?;
@@ -6283,6 +6292,7 @@ impl KeyedWorkflow<'_> {
             "collections": [{ "extension_id": "aquamarine", "collection": given.collection, "key_version": given.version, "ephemeral_public_key": ephemeral, "wrapped_key": wrapped }],
             "expires_at": given.expires, "provider_host": given.provider_host,
             "web_search": given.web_search, "search_host": given.search_host, "saves": given.saves,
+            "search_after_read": given.search_after_read, "save_after_read": given.save_after_read,
         }))
     }
 
@@ -6849,6 +6859,313 @@ fn workflow_key_bound(env: &Env) -> Outcome {
     })();
     stop.store(true, Ordering::Relaxed);
     let _ = model.join();
+    result
+}
+
+/// Once a keyed run has read encrypted data, web search is refused and a
+/// change outside encrypted notes waits for the member, also in "Save at
+/// once", also when the read and the search or save are asked for in the
+/// same turn; before it has read, both work as for any workflow. A grant can
+/// allow each after reading, and the owner is then told once per run, with
+/// no query or note text. Either permission switched on in the database
+/// fails the run.
+fn workflow_key_after_read(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    const SEARCHED: &str =
+        r#"{"results":[{"url":"https://example.com/a","title":"A","content":"a"}]}"#;
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let searches = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut model = None;
+    let searcher = listen_with(3958, searches.clone(), stop.clone(), |_, _| (200, SEARCHED))?;
+    let result = (|| {
+        let keyed = keyed_workflow(env, 3959, true)?;
+        let ws = &keyed.ws;
+        let note = &keyed.note;
+        let workflow = Uuid::parse_str(&keyed.workflow).map_err(|e| e.to_string())?;
+        let published = Uuid::new_v4().to_string();
+        ws.post(
+            "/pages",
+            json!({ "id": published, "ciphertext": super::keys::blob()?, "key_version": 1 }),
+        )?
+        .status(201)?;
+        env.exec(
+            sqlx::query(
+                "INSERT INTO publications (account_id, page_id, slug, author_name, edited_at, \
+                 published_at, created_at, updated_at) VALUES ($1, $2, 'plans', 'Kim', \
+                 now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC', \
+                 now() AT TIME ZONE 'UTC')",
+            )
+            .bind(ws.account_id)
+            .bind(Uuid::parse_str(&published).map_err(|e| e.to_string())?),
+        )?;
+
+        let call = |id: &str, name: &str, arguments: Value| json!({ "id": id, "type": "function", "function": { "name": name, "arguments": arguments.to_string() } });
+        let calls = |calls: Vec<Value>| json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": calls } }] });
+        let search = |id: &str, query: &str| call(id, "web_search", json!({ "query": query }));
+        let task = |id: &str, title: &str| call(id, "tasks_create", json!({ "title": title }));
+        let read = |id: &str| call(id, "notes_get", json!({ "id": note }));
+        let done = json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Done." } }] });
+        let answers: Vec<&'static str> = [
+            // One turn after another: a search and a save before the read
+            // go ahead, the same after it do not.
+            calls(vec![search("s1", "MARK-BEFORE"), task("t1", "MARK-EARLY")]),
+            calls(vec![read("r1")]),
+            calls(vec![
+                search("s2", "MARK-AFTER"),
+                task("t2", "MARK-LATE"),
+                call(
+                    "a1",
+                    "notes_append",
+                    json!({ "id": note, "text": "MARK-SEALED" }),
+                ),
+            ]),
+            done.clone(),
+            // The search and the save come before the read in one turn.
+            calls(vec![
+                search("s3", "MARK-SAME"),
+                task("t3", "MARK-SAME-TASK"),
+                read("r2"),
+            ]),
+            done.clone(),
+            // With both permissions.
+            calls(vec![read("r3")]),
+            calls(vec![
+                search("s4", "MARK-PERMITTED"),
+                task("t4", "MARK-ALLOWED"),
+                task("t5", "MARK-ALLOWED-TOO"),
+                call(
+                    "a2",
+                    "notes_append",
+                    json!({ "id": published, "text": "MARK-PUBLIC" }),
+                ),
+            ]),
+            done,
+        ]
+        .into_iter()
+        .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
+        .collect();
+        model = Some(listen_in_turn(
+            3959,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        let searched = || -> Result<Vec<String>, String> {
+            Ok(searches
+                .lock()
+                .map_err(|e| e.to_string())?
+                .iter()
+                .map(|r| r.head.lines().next().unwrap_or_default().to_string())
+                .collect())
+        };
+        let sent = |at: usize| -> Result<String, String> {
+            let sent = requests.lock().map_err(|e| e.to_string())?;
+            Ok(sent.get(at).map(|r| r.body.clone()).unwrap_or_default())
+        };
+        let statuses = |run: &aquamarine_contract::Resp| -> Vec<(Value, Value)> {
+            run.at("/actions")
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|a| (a["status"].clone(), a["auto_apply"].clone()))
+                .collect()
+        };
+        ws.patch(
+            "/ai/web_search",
+            json!({ "kind": "searxng", "base_url": "http://127.0.0.1:3958", "api_key": "" }),
+        )?
+        .ok()?;
+        let searching = Given {
+            web_search: true,
+            search_host: "127.0.0.1:3958".into(),
+            ..keyed.given(true)
+        };
+
+        // Each permission needs what it lifts.
+        ws.put(
+            &keyed.path(),
+            keyed.body(&Given {
+                search_after_read: true,
+                ..keyed.given(true)
+            })?,
+        )?
+        .refused(422, "Search after read needs web search")?;
+        ws.patch(&format!("/workflows/{workflow}"), json!({ "saves": false }))?
+            .ok()?;
+        ws.put(
+            &keyed.path(),
+            keyed.body(&Given {
+                save_after_read: true,
+                ..keyed.given(false)
+            })?,
+        )?
+        .refused(422, "Save after read needs a workflow that saves at once")?;
+        ws.patch(&format!("/workflows/{workflow}"), json!({ "saves": true }))?
+            .ok()?;
+
+        // Without the permissions.
+        let given = ws.put(&keyed.path(), keyed.body(&searching)?)?;
+        given.same("/key/search_after_read", json!(false))?;
+        given.same("/key/save_after_read", json!(false))?;
+        let first = keyed.run()?;
+        first.same("/status", json!("done"))?;
+        first.same(
+            "/reply",
+            json!("Done.\n\nWaits for you: this run read encrypted data."),
+        )?;
+        let expected = vec![
+            (json!("applied"), json!(false)),
+            (json!("proposed"), json!(false)),
+            (json!("proposed"), json!(true)),
+        ];
+        if statuses(&first) != expected {
+            return Err(format!("the changes stand as {:?}", statuses(&first)));
+        }
+        first.same("/actions/1/arguments/title", json!("MARK-LATE"))?;
+        let lines = searched()?;
+        if lines.len() != 1 || !lines[0].contains("MARK-BEFORE") {
+            return Err(format!("the search host was sent {lines:?}"));
+        }
+        if !sent(0)?.contains("Search the web first, before reading encrypted records.") {
+            return Err("the model was not told to search before reading".into());
+        }
+        if !tool_names(&serde_json::from_str(&sent(1)?).unwrap_or(Value::Null))
+            .iter()
+            .any(|t| t == "web_search")
+        {
+            return Err("web search was not offered before the read".into());
+        }
+        if tool_names(&serde_json::from_str(&sent(2)?).unwrap_or(Value::Null))
+            .iter()
+            .any(|t| t == "web_search")
+        {
+            return Err("web search was still offered after the read".into());
+        }
+        let told = sent(3)?;
+        if !told.contains("can no longer search the web")
+            || !told.contains("its changes outside encrypted records are not saved at once")
+        {
+            return Err("the model was not told why the search and save were held".into());
+        }
+
+        // The read is asked for after the search and the save in one turn,
+        // and a client's context changes nothing.
+        let started = ws.post(
+            &format!("/workflows/{workflow}/run"),
+            json!({ "context": { "keyed": false, "saves": true, "search_after_read": true, "save_after_read": true } }),
+        )?;
+        let same = finished(ws, started.at("/run_id").as_str().ok_or("no run")?)?;
+        same.same("/status", json!("done"))?;
+        if statuses(&same) != vec![(json!("proposed"), json!(false))] {
+            return Err(format!(
+                "a save in the reading turn stands as {:?}",
+                statuses(&same)
+            ));
+        }
+        if searched()?.len() != 1 {
+            return Err(format!(
+                "a search in the reading turn was sent: {:?}",
+                searched()?
+            ));
+        }
+        if !sent(4)?.contains("SECRET-NOTE") && !sent(5)?.contains("SECRET-NOTE") {
+            return Err("the run did not read the note".into());
+        }
+        for kind in ["workflow_key_search", "workflow_key_saved"] {
+            if !notified(ws, &ws.token, kind)?.is_empty() {
+                return Err(format!("a {kind} notice came without the permission"));
+            }
+        }
+
+        // With both permissions, the search is sent and the plain changes
+        // are saved, and the owner is told once per kind; a published note
+        // still waits.
+        let permitted = Given {
+            web_search: true,
+            search_host: "127.0.0.1:3958".into(),
+            search_after_read: true,
+            save_after_read: true,
+            ..keyed.given(true)
+        };
+        let given = ws.put(&keyed.path(), keyed.body(&permitted)?)?;
+        given.same("/key/search_after_read", json!(true))?;
+        given.same("/key/save_after_read", json!(true))?;
+        let listed = ws.get("/workflows/keys")?;
+        listed.same("/0/search_after_read", json!(true))?;
+        listed.same("/0/save_after_read", json!(true))?;
+        let allowed = keyed.run()?;
+        allowed.same("/status", json!("done"))?;
+        allowed.same("/reply", json!("Done."))?;
+        let expected = vec![
+            (json!("applied"), json!(false)),
+            (json!("applied"), json!(false)),
+            (json!("proposed"), json!(false)),
+        ];
+        if statuses(&allowed) != expected {
+            return Err(format!(
+                "the permitted changes stand as {:?}",
+                statuses(&allowed)
+            ));
+        }
+        let lines = searched()?;
+        if lines.len() != 2 || !lines[1].contains("MARK-PERMITTED") {
+            return Err(format!("the permitted search was not sent: {lines:?}"));
+        }
+        let path = format!("/{}/settings/ai?workflow={workflow}", ws.account());
+        let body = "Its runs are listed in Settings > Models and tools, where editing the workflow can turn this permission off.";
+        for (kind, title) in [
+            (
+                "workflow_key_search",
+                "Digest searched the web after reading encrypted data",
+            ),
+            (
+                "workflow_key_saved",
+                "Digest saved 2 changes outside encrypted data after reading it",
+            ),
+        ] {
+            let told = notified(ws, &ws.token, kind)?;
+            let [notice] = told.as_slice() else {
+                return Err(format!("{} {kind} notices", told.len()));
+            };
+            if notice["title"] != json!(title)
+                || notice["body"] != json!(body)
+                || notice["path"] != json!(path)
+            {
+                return Err(format!("the {kind} notice is {notice}"));
+            }
+        }
+
+        // A permission switched on in the database fails the run, and the
+        // copy goes.
+        let redefined = "This workflow changed after it was given access to encrypted data. Confirm it again in Settings > Models and tools.";
+        for column in ["search_after_read", "save_after_read"] {
+            keyed.give(&searching)?;
+            env.exec(
+                sqlx::query(&format!(
+                    "UPDATE workflow_keys SET {column} = true WHERE workflow_id = $1"
+                ))
+                .bind(workflow),
+            )?;
+            let failed = keyed.run()?;
+            failed.same("/status", json!("failed"))?;
+            failed.same("/error", json!(redefined))?;
+            if keyed.key()? != Value::Null {
+                return Err(format!("a copy with {column} switched on was kept"));
+            }
+        }
+        if requests.lock().map_err(|e| e.to_string())?.len() != 9 {
+            return Err("a run with a permission switched on reached the model".into());
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    if let Some(model) = model {
+        let _ = model.join();
+    }
+    let _ = searcher.join();
     result
 }
 

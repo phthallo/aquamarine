@@ -1479,7 +1479,8 @@ async fn notify_capped(
             path: &path(account, workflow),
         },
     )
-    .await
+    .await?;
+    Ok(())
 }
 
 /// A row of `changes` that a change trigger reads.
@@ -1812,7 +1813,8 @@ async fn pause_if_looping(
             path: &path(account, workflow),
         },
     )
-    .await
+    .await?;
+    Ok(())
 }
 
 /// The MCP tool `workflows_list`: the member's workflows that a change
@@ -2118,7 +2120,8 @@ async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
             path: &path,
         },
     )
-    .await
+    .await?;
+    Ok(())
 }
 
 #[cfg(test)]

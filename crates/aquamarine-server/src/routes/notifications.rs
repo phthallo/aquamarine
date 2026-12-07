@@ -39,6 +39,8 @@ const KINDS: &[&str] = &[
     "workflow_key",
     "workflow_key_ending",
     "workflow_key_removed",
+    "workflow_key_saved",
+    "workflow_key_search",
     "workflow_limit",
     "workflow_loop",
     "workflow_review",
@@ -55,12 +57,13 @@ pub(crate) struct ForMember<'a> {
     pub(crate) path: &'a str,
 }
 
-/// Saves a notification only `user` sees. A row without `user_id` is shown
-/// to every member ([`VISIBLE`]). Call it in a transaction.
+/// Saves a notification only `user` sees, and answers its id. A row without
+/// `user_id` is shown to every member ([`VISIBLE`]). Call it in a
+/// transaction.
 pub(crate) async fn notify_member(
     conn: &mut PgConnection,
     notification: ForMember<'_>,
-) -> Result<(), sqlx::Error> {
+) -> Result<Uuid, sqlx::Error> {
     let cut = |text: &str| text.chars().take(200).collect::<String>();
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO notifications (account_id, user_id, kind, title, body, path, created_at, \
@@ -75,7 +78,28 @@ pub(crate) async fn notify_member(
     .bind(time::now())
     .fetch_one(&mut *conn)
     .await?;
-    logged(conn, notification.account, id).await
+    logged(conn, notification.account, id).await?;
+    Ok(id)
+}
+
+/// Gives a notification a new title, logged as `logged` logs a new one.
+pub(crate) async fn retitle(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: Uuid,
+    title: &str,
+) -> Result<(), sqlx::Error> {
+    let title: String = title.chars().take(200).collect();
+    sqlx::query("UPDATE notifications SET title = $2, updated_at = $3 WHERE id = $1")
+        .bind(id)
+        .bind(title)
+        .bind(time::now())
+        .execute(&mut *conn)
+        .await?;
+    let mut changes = Changes::new(account);
+    changes.updated("Notification", id);
+    let _ = changes.save(conn).await?;
+    Ok(())
 }
 
 /// Logs a new notification in `changes`, so that a client that syncs shows

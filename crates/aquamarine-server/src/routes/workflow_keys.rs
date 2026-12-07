@@ -3,7 +3,8 @@
 //! end-to-end encrypted collection while no device is on. The desktop wraps
 //! each key to the server's holder key (`key_ring`) with an AAD that binds
 //! the workspace, workflow, collection, key version, expiry, the provider's
-//! host and web search; the server stores the wrapped copy and nothing that
+//! host, web search and what a run may still do after reading encrypted
+//! data; the server stores the wrapped copy and nothing that
 //! signs in anywhere. A keyed run opens it for reads only
 //! (`Keys::for_workflow`), and only while the workflow, its owner, the
 //! provider and the run's own row are what the copy was given for
@@ -11,6 +12,7 @@
 use std::collections::HashMap;
 
 use aquamarine_core::crypto;
+use aquamarine_core::messages::AfterRead;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, put};
@@ -116,11 +118,13 @@ struct Hosts<'a> {
     provider_host: &'a str,
     search_host: &'a str,
     web_search: bool,
+    after_read: AfterRead,
 }
 
 /// What `definition_digest` seals: the workflow, its owner, its
-/// instructions, the "Changes" mode, web search and the hosts. A run whose
-/// workflow or copy no longer matches does not read.
+/// instructions, the "Changes" mode, web search, what a run may still do
+/// after reading, and the hosts. A run whose workflow or copy no longer
+/// matches does not read.
 fn definition_parts(
     workflow: Uuid,
     owner: Uuid,
@@ -134,10 +138,20 @@ fn definition_parts(
         owner.to_string(),
         saves.to_string(),
         hosts.web_search.to_string(),
+        hosts.after_read.search.to_string(),
+        hosts.after_read.save.to_string(),
         hosts.provider_host.into(),
         hosts.search_host.into(),
         instructions.unwrap_or_default().into(),
     ]
+}
+
+/// A copy's permissions as its row stores them.
+fn after_read_of(row: &sqlx::postgres::PgRow) -> Result<AfterRead, sqlx::Error> {
+    Ok(AfterRead {
+        search: row.try_get("search_after_read")?,
+        save: row.try_get("save_after_read")?,
+    })
 }
 
 fn as_strs(parts: &[String]) -> Vec<&str> {
@@ -176,6 +190,7 @@ struct Copies {
     wrapped: bool,
     any_opens: bool,
     web_search: bool,
+    after_read: AfterRead,
     provider_host: String,
     search_host: String,
 }
@@ -207,7 +222,7 @@ async fn copies(
         "SELECT k.workflow_id, k.account_id, k.extension_id, k.collection, k.key_version, \
          k.expires_at, k.ephemeral_public_key, k.wrapped_key, \
          k.wrapped_key IS NOT NULL AND k.expires_at > $2 AS unexpired, k.web_search, \
-         k.provider_host, k.search_host, i.name AS install FROM workflow_keys k \
+         k.search_after_read, k.save_after_read, k.provider_host, k.search_host, i.name AS install FROM workflow_keys k \
          LEFT JOIN extension_installs i \
          ON i.account_id = k.account_id AND i.extension_id = k.extension_id \
          WHERE k.workflow_id = ANY($1) ORDER BY k.extension_id = 'aquamarine' DESC, \
@@ -228,6 +243,7 @@ async fn copies(
         let expires_at: NaiveDateTime = row.try_get("expires_at")?;
         let unexpired: bool = row.try_get("unexpired")?;
         let web_search: bool = row.try_get("web_search")?;
+        let after_read = after_read_of(&row)?;
         let provider_host: String = row.try_get("provider_host")?;
         let search_host: String = row.try_get("search_host")?;
         let ephemeral: Option<String> = row.try_get("ephemeral_public_key")?;
@@ -245,6 +261,7 @@ async fn copies(
                 provider_host: &provider_host,
                 search_host: &search_host,
                 web_search,
+                after_read,
                 ephemeral: &ephemeral,
                 wrapped: &wrapped,
             })?,
@@ -258,6 +275,7 @@ async fn copies(
             wrapped: false,
             any_opens: false,
             web_search,
+            after_read,
             provider_host,
             search_host,
         });
@@ -300,6 +318,8 @@ pub(crate) async fn json_of(
                 "expires_at": time::json(copies.expires_at, zone),
                 "expired": !(copies.unexpired && copies.opens),
                 "web_search": copies.web_search,
+                "search_after_read": copies.after_read.search,
+                "save_after_read": copies.after_read.save,
                 "provider_host": copies.provider_host,
                 "search_host": copies.web_search.then_some(copies.search_host),
             });
@@ -314,6 +334,8 @@ pub(crate) async fn json_of(
 pub(crate) struct Held {
     pub(crate) collections: Vec<(String, String)>,
     pub(crate) web_search: bool,
+    /// What the run may still do once it has read with a copy.
+    pub(crate) after_read: AfterRead,
     pub(crate) search_host: String,
     pub(crate) search_seal: String,
 }
@@ -346,8 +368,9 @@ pub(crate) async fn verdict(
     zone: Tz,
 ) -> Result<Start, ApiError> {
     let rows = sqlx::query(
-        "SELECT account_id, user_id, web_search, provider_host, search_host, provider_id, \
-         provider_seal, search_seal, definition_digest FROM workflow_keys WHERE workflow_id = $1",
+        "SELECT account_id, user_id, web_search, search_after_read, save_after_read, \
+         provider_host, search_host, provider_id, provider_seal, search_seal, definition_digest \
+         FROM workflow_keys WHERE workflow_id = $1",
     )
     .bind(workflow)
     .fetch_all(&mut *conn)
@@ -358,7 +381,18 @@ pub(crate) async fn verdict(
     let Some(copies) = copies(conn, &[workflow]).await?.remove(&workflow) else {
         return Ok(Start::None);
     };
-    if copies.rotated() {
+    // The provider's seal is keyed from the same primary key: while it still
+    // matches, copies that do not open were changed in the database, not
+    // left behind by a new primary key.
+    let primary_kept = match provider {
+        Some(provider) => {
+            let given: Uuid = rows[0].try_get("provider_id")?;
+            let seal: String = rows[0].try_get("provider_seal")?;
+            provider.id == given && provider.sealed_as(&seal)?
+        }
+        None => false,
+    };
+    if copies.rotated() && !primary_kept {
         return Ok(Start::Refused(key_changed_message(&copies.labels())));
     }
     if !copies.unexpired {
@@ -375,6 +409,7 @@ pub(crate) async fn verdict(
             provider_host: &provider_host,
             search_host: &search_host,
             web_search: row.try_get("web_search")?,
+            after_read: after_read_of(row)?,
         };
         let parts = definition_parts(
             workflow,
@@ -414,6 +449,7 @@ pub(crate) async fn verdict(
             .map(|(extension_id, collection, _, _)| (extension_id, collection))
             .collect(),
         web_search: copies.web_search,
+        after_read: copies.after_read,
         search_host: copies.search_host,
         search_seal,
     }))
@@ -702,6 +738,110 @@ pub(crate) async fn expire(conn: &mut PgConnection) -> Result<(), ApiError> {
     Ok(())
 }
 
+/// The workspace, owner and name of the workflow of the keyed run `run`.
+async fn run_workflow(
+    conn: &mut PgConnection,
+    run: Uuid,
+) -> Result<Option<(Uuid, Uuid, Uuid, String)>, sqlx::Error> {
+    let row = sqlx::query(
+        "SELECT w.id, w.account_id, w.user_id, w.name FROM ai_runs r \
+         JOIN workflows w ON w.id = r.workflow_id WHERE r.id = $1",
+    )
+    .bind(run)
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.map(|row| {
+        Ok((
+            row.try_get("id")?,
+            row.try_get("account_id")?,
+            row.try_get("user_id")?,
+            row.try_get("name")?,
+        ))
+    })
+    .transpose()
+}
+
+/// The body of a notice that a run used a permission to act after reading
+/// encrypted data.
+const AFTER_READ_BODY: &str = "Its runs are listed in Settings > Models and tools, where editing \
+    the workflow can turn this permission off.";
+
+/// The title of the notice that a keyed run saved `count` changes outside
+/// encrypted collections after it read encrypted data.
+pub(crate) fn saved_after_read_title(name: &str, count: usize) -> String {
+    let changes = if count == 1 {
+        "1 change".to_string()
+    } else {
+        format!("{count} changes")
+    };
+    format!("{name} saved {changes} outside encrypted data after reading it")
+}
+
+/// Tells the owner of the keyed run `run`'s workflow, once per run, that it
+/// searched the web after reading encrypted data. Neither the query nor
+/// anything it read is in the notice.
+pub(crate) async fn searched_after_read(
+    conn: &mut PgConnection,
+    run: Uuid,
+) -> Result<(), sqlx::Error> {
+    let Some((workflow, account, user, name)) = run_workflow(conn, run).await? else {
+        return Ok(());
+    };
+    let mut tx = sqlx::Connection::begin(&mut *conn).await?;
+    notifications::notify_member(
+        &mut tx,
+        ForMember {
+            account,
+            user,
+            kind: "workflow_key_search",
+            title: &format!("{name} searched the web after reading encrypted data"),
+            body: Some(AFTER_READ_BODY),
+            path: &super::workflows::path(account, workflow),
+        },
+    )
+    .await?;
+    tx.commit().await
+}
+
+/// Tells the owner of the keyed run `run`'s workflow that it saved `count`
+/// changes outside encrypted collections after reading encrypted data: a
+/// new notice for the run's first, `notice` retitled for each one after.
+/// Answers the notice.
+pub(crate) async fn saved_after_read(
+    conn: &mut PgConnection,
+    run: Uuid,
+    count: usize,
+    notice: Option<Uuid>,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    let Some((workflow, account, user, name)) = run_workflow(conn, run).await? else {
+        return Ok(notice);
+    };
+    let title = saved_after_read_title(&name, count);
+    let mut tx = sqlx::Connection::begin(&mut *conn).await?;
+    let id = match notice {
+        Some(id) => {
+            notifications::retitle(&mut tx, account, id, &title).await?;
+            id
+        }
+        None => {
+            notifications::notify_member(
+                &mut tx,
+                ForMember {
+                    account,
+                    user,
+                    kind: "workflow_key_saved",
+                    title: &title,
+                    body: Some(AFTER_READ_BODY),
+                    path: &super::workflows::path(account, workflow),
+                },
+            )
+            .await?
+        }
+    };
+    tx.commit().await?;
+    Ok(Some(id))
+}
+
 /// `GET /workflows/key_holder`: the public key a desktop wraps copies to,
 /// with the hosts the confirmation names: the member's AI model and web
 /// search.
@@ -920,12 +1060,23 @@ pub(crate) async fn grant(
     if saves != Some(definition.saves) {
         return Err(ApiError::new(StatusCode::CONFLICT, CHANGED));
     }
-    let web_search = match body.get("web_search") {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(on)) => *on,
-        Some(_) => return Err(keys::refuse("Web search must be true or false")),
+    let flag = |name: &str, label: &str| match body.get(name) {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(on)) => Ok(*on),
+        Some(_) => Err(keys::refuse(format!("{label} must be true or false"))),
+    };
+    let web_search = flag("web_search", "Web search")?;
+    let after_read = AfterRead {
+        search: flag("search_after_read", "Search after read")?,
+        save: flag("save_after_read", "Save after read")?,
     };
     let mut errors = Vec::new();
+    if after_read.search && !web_search {
+        errors.push("Search after read needs web search".to_string());
+    }
+    if after_read.save && !definition.saves {
+        errors.push("Save after read needs a workflow that saves at once".to_string());
+    }
     let now = time::now();
     let expires_at = body
         .get("expires_at")
@@ -1067,6 +1218,7 @@ pub(crate) async fn grant(
             provider_host,
             search_host,
             web_search,
+            after_read,
             ephemeral: &ephemeral,
             wrapped: &wrapped,
         })?;
@@ -1083,6 +1235,7 @@ pub(crate) async fn grant(
         provider_host,
         search_host,
         web_search,
+        after_read,
     };
     let parts = definition_parts(
         workflow,
@@ -1098,8 +1251,9 @@ pub(crate) async fn grant(
             "INSERT INTO workflow_keys (workflow_id, account_id, user_id, extension_id, collection, \
              key_version, ephemeral_public_key, wrapped_key, expires_at, provider_host, web_search, \
              definition_digest, search_seal, created_at, search_host, provider_id, \
-             provider_seal) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+             provider_seal, search_after_read, save_after_read) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, \
+             $18, $19)",
         )
         .bind(workflow)
         .bind(ctx.account.id)
@@ -1118,6 +1272,8 @@ pub(crate) async fn grant(
         .bind(search_host)
         .bind(provider.id)
         .bind(&provider_seal)
+        .bind(after_read.search)
+        .bind(after_read.save)
         .execute(&mut *conn)
         .await?;
     }
@@ -1215,6 +1371,7 @@ mod tests {
             provider_host,
             search_host,
             web_search,
+            after_read: AfterRead::default(),
         };
         let seal = |workflow, owner, instructions, saves, hosts: Hosts<'_>| {
             let parts = definition_parts(workflow, owner, instructions, saves, &hosts);
@@ -1258,9 +1415,47 @@ mod tests {
                 false,
                 hosts("api.anthropic.com", "api.search.brave.com", false),
             ),
+            seal(
+                workflow,
+                owner,
+                text,
+                false,
+                Hosts {
+                    after_read: AfterRead {
+                        search: true,
+                        save: false,
+                    },
+                    ..given
+                },
+            ),
+            seal(
+                workflow,
+                owner,
+                text,
+                false,
+                Hosts {
+                    after_read: AfterRead {
+                        search: false,
+                        save: true,
+                    },
+                    ..given
+                },
+            ),
         ] {
             assert_ne!(base, other);
         }
+    }
+
+    #[test]
+    fn a_saved_notice_counts_its_changes() {
+        assert_eq!(
+            saved_after_read_title("Morning news", 1),
+            "Morning news saved 1 change outside encrypted data after reading it"
+        );
+        assert_eq!(
+            saved_after_read_title("Morning news", 3),
+            "Morning news saved 3 changes outside encrypted data after reading it"
+        );
     }
 
     #[test]

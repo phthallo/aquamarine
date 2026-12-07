@@ -4,8 +4,10 @@
 //! keyed run. Nothing here is written anywhere, and none of it has `Debug`,
 //! so no key reaches a log.
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use aquamarine_core::crypto::SecretKey;
+use aquamarine_core::messages::AfterRead;
 use aquamarine_core::{crypto, messages};
 use chrono::NaiveDateTime;
 use sqlx::{PgConnection, Row};
@@ -17,12 +19,13 @@ use crate::auth::Session;
 use crate::time;
 
 /// Where the keys of a read come from: the request's aqm_ token, or the
-/// copies held for the workflow whose keyed run makes the read. Only
-/// `Toolbox::call` names a workflow.
+/// copies held for the workflow whose keyed run makes the read, with the
+/// run's flag that is set once a copy opened. Only `Toolbox::call` names a
+/// workflow.
 #[derive(Clone, Copy)]
 pub(crate) enum KeySource<'a> {
     Token(&'a Session),
-    Workflow(Uuid),
+    Workflow(Uuid, &'a AtomicBool),
 }
 
 const PRIMARY_KEY: &str = "AQUAMARINE_ENCRYPTION_PRIMARY_KEY";
@@ -104,6 +107,7 @@ pub(crate) struct StoredCopy<'a> {
     pub(crate) provider_host: &'a str,
     pub(crate) search_host: &'a str,
     pub(crate) web_search: bool,
+    pub(crate) after_read: AfterRead,
     pub(crate) ephemeral: &'a str,
     pub(crate) wrapped: &'a str,
 }
@@ -121,6 +125,7 @@ fn open_copy(holder: &SecretKey, copy: &StoredCopy<'_>) -> Option<Vec<u8>> {
         copy.provider_host,
         copy.search_host,
         copy.web_search,
+        copy.after_read,
     );
     let key = crypto::unwrap(holder, copy.ephemeral, copy.wrapped, &aad).ok()?;
     Some(key.to_vec())
@@ -246,8 +251,15 @@ impl Keys {
             KeySource::Token(session) => {
                 Self::load(conn, session, account, extension_id, collection).await
             }
-            KeySource::Workflow(workflow) => {
-                Self::for_workflow(conn, workflow, account, extension_id, collection).await
+            KeySource::Workflow(workflow, read) => {
+                let keys =
+                    Self::for_workflow(conn, workflow, account, extension_id, collection).await?;
+                // Set before anything is decrypted, so that a call failing
+                // after it still counts as a read.
+                if keys.is_some() {
+                    read.store(true, Ordering::SeqCst);
+                }
+                Ok(keys)
             }
         }
     }
@@ -256,8 +268,9 @@ impl Keys {
     /// `workflow`, or `None` when there is no copy that is unexpired, of the
     /// current key, and opens. The AAD is built from the row itself, so a
     /// row moved to another workflow, collection or version, or given a
-    /// later expiry, does not open.
-    pub(crate) async fn for_workflow(
+    /// later expiry, does not open. Only [`Keys::from_source`] calls it, so
+    /// that every opened copy sets its run's flag.
+    async fn for_workflow(
         conn: &mut PgConnection,
         workflow: Uuid,
         account: Uuid,
@@ -266,7 +279,8 @@ impl Keys {
     ) -> Result<Option<Self>, ApiError> {
         let row = sqlx::query(
             "SELECT w.key_version, w.ephemeral_public_key, w.wrapped_key, w.expires_at, \
-             w.provider_host, w.search_host, w.web_search FROM workflow_keys w JOIN extension_installs i ON i.account_id = w.account_id \
+             w.provider_host, w.search_host, w.web_search, w.search_after_read, \
+             w.save_after_read FROM workflow_keys w JOIN extension_installs i ON i.account_id = w.account_id \
              AND i.extension_id = w.extension_id \
              WHERE w.workflow_id = $1 AND w.account_id = $2 AND w.extension_id = $3 \
              AND w.collection = $4 AND w.wrapped_key IS NOT NULL AND w.expires_at > $5 \
@@ -299,6 +313,10 @@ impl Keys {
             provider_host: &provider_host,
             search_host: &search_host,
             web_search: row.try_get("web_search")?,
+            after_read: AfterRead {
+                search: row.try_get("search_after_read")?,
+                save: row.try_get("save_after_read")?,
+            },
             ephemeral: &ephemeral,
             wrapped: &wrapped,
         };
@@ -367,6 +385,7 @@ mod tests {
             "api.anthropic.com",
             "api.search.brave.com",
             true,
+            AfterRead::default(),
         );
         let (ephemeral, wrapped) =
             crypto::wrap(&key, &crypto::public_key_of(&holder), &aad).expect("wrapped");
@@ -380,6 +399,7 @@ mod tests {
             provider_host: "api.anthropic.com",
             search_host: "api.search.brave.com",
             web_search: true,
+            after_read: AfterRead::default(),
             ephemeral: &ephemeral,
             wrapped: &wrapped,
         };
@@ -419,6 +439,20 @@ mod tests {
             },
             StoredCopy {
                 web_search: false,
+                ..stored
+            },
+            StoredCopy {
+                after_read: AfterRead {
+                    search: true,
+                    save: false,
+                },
+                ..stored
+            },
+            StoredCopy {
+                after_read: AfterRead {
+                    search: false,
+                    save: true,
+                },
                 ..stored
             },
         ];

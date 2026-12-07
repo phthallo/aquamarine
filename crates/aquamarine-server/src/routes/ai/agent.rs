@@ -351,6 +351,9 @@ const BROKEN: &str = "The model's answer could not be read.";
 /// A keyed run's error in place of the provider's own text.
 const MODEL_ERROR: &str = "The AI provider answered with an error.";
 const NOBODY_HERE: &str = "Nobody is here to answer or see this. Decide for yourself and carry on.";
+/// Ends a keyed run's reply when a change it would have saved at once waits
+/// because the run had read encrypted data.
+const HELD_AFTER_READ: &str = "\n\nWaits for you: this run read encrypted data.";
 
 /// `run!`.
 async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
@@ -562,6 +565,7 @@ async fn drive(
     drop(conn);
     let system = system_prompt(&account.name, &user_name, &timezone, &tools.services())
         + &mode_prompt(capture, unattended, saves)
+        + &tools.after_read_prompt(saves)
         + &personal;
 
     // A model often writes its reply beside its last lists and buttons, then
@@ -603,12 +607,15 @@ async fn drive(
                 reply.push_str("\n\n(The reply was cut off at the length limit.)");
             }
             if params::blank(&reply) {
-                let reply = if unattended {
+                reply = if unattended {
                     "Finished without a summary."
                 } else {
                     "The model sent an empty answer. Try again."
-                };
-                return Ok((reply.into(), None));
+                }
+                .into();
+            }
+            if seen.held_after_read {
+                reply.push_str(HELD_AFTER_READ);
             }
             return Ok((reply, None));
         }
@@ -620,9 +627,17 @@ async fn drive(
             .calls
             .iter()
             .partition(|c| c.name == ASK && !unattended);
+        let mut calls: Vec<(usize, &Call)> = calls.into_iter().enumerate().collect();
+        // A keyed run's reads of a turn run first, so that a search or a
+        // save asked for in the same turn is judged as made after them.
+        if reads.is_some() {
+            calls.sort_by_key(|(_, call)| !tools.find(&call.name).is_some_and(toolbox::is_read));
+        }
         let mut conn = pool.acquire().await?;
         let mut results = Vec::new();
-        for call in calls {
+        let mut order = Vec::new();
+        for (at, call) in calls {
+            order.push(at);
             still_running(pool, run.id).await?;
             if call.name == FIND_TOOLS {
                 let (text, error) = tools.find_tools(&call.input);
@@ -663,6 +678,9 @@ async fn drive(
                 results.push(handle(&mut conn, &ws, run, &tools, &mut seen, call, now).await?);
             }
         }
+        let mut answered: Vec<(usize, Value)> = order.into_iter().zip(results).collect();
+        answered.sort_by_key(|(at, _)| *at);
+        let mut results: Vec<Value> = answered.into_iter().map(|(_, result)| result).collect();
         for ask in asks.iter().skip(1) {
             results.push(result(&ask.id, "Ask one question at a time.", true));
         }
@@ -686,8 +704,13 @@ async fn drive(
     }
     let steps = if light { LIGHT_TURNS } else { MAX_TURNS };
     if unattended {
+        let held = if seen.held_after_read {
+            HELD_AFTER_READ
+        } else {
+            ""
+        };
         return Err(Stop::Provider(format!(
-            "Stopped after {steps} steps without finishing."
+            "Stopped after {steps} steps without finishing.{held}"
         )));
     }
     Ok((
@@ -1552,6 +1575,11 @@ async fn handle(
             }
             seen.fetches += 1;
         }
+        // Told before the query leaves, once per run.
+        if tools.searches_after_read(tool) && !seen.searched_after_read {
+            seen.searched_after_read = true;
+            workflow_keys::searched_after_read(conn, run.id).await?;
+        }
         let (text, error) = tools.call(conn, ws, tool, &input).await?;
         if !error && tool.server.is_none() && tool.name == "notes_get" {
             seen.notes.read(&input);
@@ -1644,7 +1672,10 @@ async fn handle(
     // What a keyed run writes to a published note waits for the member in
     // every mode, the app's own saving of encrypted notes included.
     let waits = mode(&run.context).keyed && published_note(conn, ws, tool, &args).await?;
-    let save = save.filter(|_| !waits);
+    // Once a keyed run has read encrypted data, a change the server would
+    // save in plain form waits for the member, unless the grant allows it.
+    let held = save.is_some() && !sealed_note && saves_at_once(tool) && tools.holds_plain_saves();
+    let save = save.filter(|_| !waits && !held);
     let by = (run.id, run.user_id, run.account_id);
     let action = propose(conn, by, tool, Value::Object(args), &summary, now).await?;
     if waits {
@@ -1652,6 +1683,16 @@ async fn handle(
             .bind(action)
             .execute(&mut *conn)
             .await?;
+    }
+    if held {
+        seen.held_after_read = true;
+        return Ok(result(
+            &call.id,
+            format!(
+                "Waiting as change {action}: {summary}. It waits for the person: this run has read encrypted data, so its changes outside encrypted records are not saved at once.{replaced} Don't make it again, and don't use ids from it."
+            ),
+            false,
+        ));
     }
     // The server holds no key for the notes, so it never saves this itself.
     // The app saves it without asking only for an unattended run
@@ -1675,7 +1716,22 @@ async fn handle(
         let row = actions::reload(&mut tx, action).await?;
         match executor::apply_now(&mut tx, &row, ws).await {
             Ok((events, failed)) => {
-                tx.commit().await?;
+                // The owner is told in the transaction that saves it.
+                let applied = actions::reload(&mut tx, action).await?.status == "applied";
+                if applied && tools.saves_after_read() {
+                    let notice = workflow_keys::saved_after_read(
+                        &mut tx,
+                        run.id,
+                        seen.saved_after_read + 1,
+                        seen.saved_notice,
+                    )
+                    .await?;
+                    tx.commit().await?;
+                    seen.saved_after_read += 1;
+                    seen.saved_notice = notice;
+                } else {
+                    tx.commit().await?;
+                }
                 events.send(pool);
                 let row = actions::reload(conn, action).await?;
                 if row.status == "applied" {
@@ -1846,6 +1902,15 @@ struct Seen {
     notes: NoteReads,
     quick: Vec<Uuid>,
     fetches: usize,
+    /// A keyed run's use of what its grant allows after reading encrypted
+    /// data: whether it searched, and the changes it saved with the notice
+    /// that counts them.
+    searched_after_read: bool,
+    saved_after_read: usize,
+    saved_notice: Option<Uuid>,
+    /// A change waits that a keyed run would have saved at once, because
+    /// the run had read encrypted data.
+    held_after_read: bool,
 }
 
 /// `web_fetch` calls one run may make, failed ones included.

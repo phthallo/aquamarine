@@ -1,6 +1,9 @@
 //! `Ai::Toolbox` and `Ai::Summary`: the tools one user's assistant can call
 //! in one workspace, and the line a proposed change shows the user.
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use aquamarine_core::messages::AfterRead;
 
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
@@ -80,6 +83,12 @@ pub(super) struct Tool {
     pub(super) server: Option<servers::Stored>,
     pub(super) remote_name: Option<String>,
     pub(super) extension: Option<Declared>,
+}
+
+/// Whether `tool` is a read other than `web_search`: one that may open a
+/// keyed run's key copies.
+pub(super) fn is_read(tool: &Tool) -> bool {
+    !tool.write && tool.name != WEB_SEARCH
 }
 
 impl Tool {
@@ -364,7 +373,15 @@ pub(super) struct Toolbox {
     journal: bool,
     /// The workflow whose key copies reads open, for a keyed run.
     reads: Option<Uuid>,
+    /// Set once a read of this run opened a key copy; never cleared.
+    read: AtomicBool,
+    /// What a keyed run may still do once `read` is set.
+    after_read: AfterRead,
 }
+
+/// A keyed run's refusal of `web_search` once it has read encrypted data.
+pub(super) const SEARCH_AFTER_READ: &str = "This run has read encrypted data, so it can no \
+    longer search the web. Search before reading encrypted records.";
 
 const KEYED_NOTE: &str = "This workflow can open and list the end-to-end encrypted records \
     here, but not search them. What you write is encrypted by one of the person's devices \
@@ -467,6 +484,8 @@ impl Toolbox {
             bare: false,
             journal: false,
             reads: None,
+            read: AtomicBool::new(false),
+            after_read: AfterRead::default(),
         })
     }
 
@@ -484,6 +503,7 @@ impl Toolbox {
         held: &workflow_keys::Held,
     ) -> Result<(), ApiError> {
         self.reads = Some(workflow);
+        self.after_read = held.after_read;
         self.remote.clear();
         self.loaded.clear();
         self.tools
@@ -555,12 +575,66 @@ impl Toolbox {
                 out.push(blocks::not_journal_definition());
             }
         }
-        out.extend(self.tools.iter().map(definition));
+        out.extend(
+            self.tools
+                .iter()
+                .filter(|t| t.name != WEB_SEARCH || !self.search_refused())
+                .map(definition),
+        );
         if !self.remote.is_empty() {
             out.push(find_definition());
         }
         out.extend(self.loaded_tools().map(definition));
         out
+    }
+
+    /// Whether this keyed run has read with a key copy.
+    pub(super) fn has_read(&self) -> bool {
+        self.reads.is_some() && self.read.load(Ordering::SeqCst)
+    }
+
+    /// Whether `web_search` is refused now: the run has read and the grant
+    /// does not allow searching after that.
+    fn search_refused(&self) -> bool {
+        self.has_read() && !self.after_read.search
+    }
+
+    /// Whether a search now uses the grant's permission to search after
+    /// reading, which its owner is told of.
+    pub(super) fn searches_after_read(&self, tool: &Tool) -> bool {
+        tool.server.is_none()
+            && tool.name == WEB_SEARCH
+            && self.has_read()
+            && self.after_read.search
+    }
+
+    /// Whether a change outside encrypted collections waits for the member
+    /// because the run has read and the grant does not allow saving after
+    /// that.
+    pub(super) fn holds_plain_saves(&self) -> bool {
+        self.has_read() && !self.after_read.save
+    }
+
+    /// Whether a plain save now uses the grant's permission to save after
+    /// reading, which its owner is told of.
+    pub(super) fn saves_after_read(&self) -> bool {
+        self.has_read() && self.after_read.save
+    }
+
+    /// For a keyed run, the system prompt's sentences on what changes once
+    /// it has read encrypted data.
+    pub(super) fn after_read_prompt(&self, saves: bool) -> String {
+        if self.reads.is_none() {
+            return String::new();
+        }
+        let searches = self.search.is_some() && !self.after_read.search;
+        let holds = saves && !self.after_read.save;
+        match (searches, holds) {
+            (true, true) => "\n\nOnce this run has read encrypted data, web search is refused and its changes outside encrypted records wait for the person instead of being saved. Search the web first, before reading encrypted records.".into(),
+            (true, false) => "\n\nOnce this run has read encrypted data, web search is refused. Search the web first, before reading encrypted records.".into(),
+            (false, true) => "\n\nOnce this run has read encrypted data, its changes outside encrypted records wait for the person instead of being saved.".into(),
+            (false, false) => String::new(),
+        }
     }
 
     fn loaded_tools(&self) -> impl Iterator<Item = &Tool> {
@@ -713,12 +787,17 @@ impl Toolbox {
     ) -> Result<(String, bool), ApiError> {
         let args = tool.sent_args(input);
         // A write never gets the copies: the device path seals what it saves.
-        let keys_from = self.reads.filter(|_| !tool.write).map(KeySource::Workflow);
+        let keys_from = self
+            .reads
+            .filter(|_| !tool.write)
+            .map(|workflow| KeySource::Workflow(workflow, &self.read));
         let outbound = tool.server.is_some()
             || tool.name == WEB_FETCH
             || (tool.name == WEB_SEARCH && self.search.is_none());
         let (text, error) = if self.reads.is_some() && outbound {
             (format!("There is no tool called {}.", tool.name), true)
+        } else if tool.name == WEB_SEARCH && self.search_refused() {
+            (SEARCH_AFTER_READ.to_string(), true)
         } else if let (Some(server), Some(remote)) = (&tool.server, &tool.remote_name) {
             servers::call_tool(conn, server, remote, Value::Object(args))
                 .await?
