@@ -718,10 +718,13 @@ pub(super) fn reply(result: Result<Value, ApiError>) -> Result<Reply, ApiError> 
 }
 
 /// JSON for the model to read: compact, and without null fields, which
-/// every later turn would read again.
+/// every later turn would read again. A record whose text is sealed
+/// carries a note that it is encrypted instead of its ciphertext.
 pub(super) fn compact(data: &Value) -> String {
     serde_json::to_string(&without_nulls(data)).unwrap_or_default()
 }
+
+const SEALED_NOTE: &str = "End-to-end encrypted: its text can't be read here.";
 
 /// What the agent's model reads of a reply: a JSON answer without its nulls.
 pub(super) fn for_model(reply: Reply) -> (String, bool) {
@@ -736,12 +739,19 @@ pub(super) fn for_model(reply: Reply) -> (String, bool) {
 
 fn without_nulls(value: &Value) -> Value {
     match value {
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .filter(|(_, v)| !v.is_null())
+        Value::Object(map) => {
+            let sealed = map.get("ciphertext").is_some_and(|c| !c.is_null());
+            let hidden = |k: &str| sealed && matches!(k, "ciphertext" | "key_version");
+            let mut out: Map<String, Value> = map
+                .iter()
+                .filter(|(k, v)| !v.is_null() && !hidden(k))
                 .map(|(k, v)| (k.clone(), without_nulls(v)))
-                .collect(),
-        ),
+                .collect();
+            if sealed {
+                out.insert("encrypted".into(), json!(SEALED_NOTE));
+            }
+            Value::Object(out)
+        }
         Value::Array(items) => Value::Array(items.iter().map(without_nulls).collect()),
         other => other.clone(),
     }

@@ -1405,7 +1405,7 @@ fn ask_refusals(env: &Env) -> Outcome {
 
 /// A local stand-in for a chat completions endpoint that gives `answers`
 /// in turn, then the last one again, and keeps each request.
-fn listen_in_turn(
+pub(super) fn listen_in_turn(
     port: u16,
     requests: std::sync::Arc<std::sync::Mutex<Vec<super::settings::Delivery>>>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -1688,7 +1688,7 @@ fn streamed_reply(env: &Env) -> Outcome {
 }
 
 /// The run once it stops running, or as it is after 20 seconds.
-fn finished(ws: &Workspace, run: &str) -> Result<aquamarine_contract::Resp, String> {
+pub(super) fn finished(ws: &Workspace, run: &str) -> Result<aquamarine_contract::Resp, String> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
         let shown = ws.get(&format!("/ai/runs/{run}"))?;

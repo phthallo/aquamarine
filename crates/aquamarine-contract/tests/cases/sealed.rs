@@ -21,6 +21,10 @@ pub const CASES: &[Case] = &[
     case("sealed/key-token-create", key_token_create),
     case("sealed/key-token-opens-and-seals", key_token_ring),
     case("sealed/key-token-opens-notes-through-mcp", key_token_mcp),
+    case(
+        "sealed/assistant-model-gets-no-ciphertext",
+        assistant_no_ciphertext,
+    ),
 ];
 
 const CORE: &str = "aquamarine";
@@ -385,6 +389,69 @@ fn pages(env: &Env) -> Outcome {
     let resp = ws.get(&page)?;
     env.expect(&resp, "pages_show_legacy")?;
     resp.same("/title", json!("Old title"))
+}
+
+/// The in-app assistant has no key ring: a sealed page it reads with
+/// `notes_get`, or that the user has selected, reaches the model as marked
+/// encrypted, never as its ciphertext.
+fn assistant_no_ciphertext(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let Sealed { ws, pages: key, .. } = sealed_workspace(env)?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
+    let id = Uuid::new_v4().to_string();
+    let ciphertext = seal(
+        &key,
+        &ws,
+        "pages",
+        &id,
+        json!({ "title": "Diary", "body": "Dear diary" }),
+    )?;
+    ws.post(
+        "/pages",
+        json!({ "id": id, "ciphertext": ciphertext, "key_version": 1 }),
+    )?
+    .status(201)?;
+    let read = format!(
+        r#"{{"choices":[{{"index":0,"message":{{"role":"assistant","content":null,"tool_calls":[{{"id":"call_read","type":"function","function":{{"name":"notes_get","arguments":"{{\"id\":\"{id}\"}}"}}}}]}},"finish_reason":"tool_calls"}}]}}"#
+    );
+    let turns: &'static [&'static str] = Box::leak(Box::new([
+        &*Box::leak(read.into_boxed_str()),
+        r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"It is encrypted."},"finish_reason":"stop"}]}"#,
+    ]));
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = super::ai::listen_in_turn(3987, requests.clone(), stop.clone(), turns)?;
+    let result = (|| {
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3987/v1", "model": "llama3", "api_key": "sk-contract-5555" }),
+        )?;
+        let started = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "What did I write?", "context": { "page_ids": [id] } }),
+        )?;
+        started.status(202)?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        super::ai::finished(&ws, &run)?.same("/status", json!("done"))?;
+        let requests = requests.lock().unwrap();
+        let [first, second] = requests.as_slice() else {
+            return Err(format!("the model took {} requests", requests.len()));
+        };
+        for (request, what) in [(first, "the selected page"), (second, "notes_get")] {
+            if request.body.contains(&ciphertext) {
+                return Err(format!("the model was sent the ciphertext of {what}"));
+            }
+            if !request.body.contains("can't be read here") {
+                return Err(format!("{what} is not marked encrypted: {}", request.body));
+            }
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
 }
 
 fn calendar_events(env: &Env) -> Outcome {
