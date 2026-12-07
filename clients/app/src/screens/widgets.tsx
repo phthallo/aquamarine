@@ -11,7 +11,7 @@ import { draggable } from "../dnd";
 import { fmtFullDate, fmtMonth, fmtRelative, fmtSecondsShort, fmtTime, fmtWeekday, isoDate } from "../format";
 import { wallClock } from "../zone";
 import { render, outline } from "../markdown";
-import { TaskRow, byDue } from "./tasks";
+import { byDue } from "./tasks";
 import { filterTasks } from "../views/task_filters";
 import { List as ListIcon, SlidersHorizontal } from "lucide-solid";
 import { projectEditor, projectTasks } from "./projects";
@@ -20,7 +20,7 @@ import { eventEditor } from "./calendar";
 import { openRecord } from "./open_reference";
 import { TaskViews } from "./views";
 import { tagRoute } from "./tag";
-import { tagChipClass, taskDay, type ViewId } from "../views/task_views";
+import { dayLabel, tagChipClass, taskDay, type ViewId } from "../views/task_views";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { EmptyState } from "~/ui/empty-state";
@@ -29,7 +29,7 @@ import { glideTo } from "~/lib/glide";
 import { Stepper } from "~/ui/stepper";
 import { CheckButton } from "~/ui/check-button";
 import { LinkGraphWidget } from "./link_graph_widget";
-import type { TileSize } from "~/ui/responsive";
+import { atLeast, rowsThatFit, useBox, type TileSize } from "~/ui/responsive";
 
 // What the active tab shows, for widgets that follow the open note.
 export interface View {
@@ -78,7 +78,7 @@ export const WIDGETS: WidgetDef[] = [
   { kind: "task", name: "Task", icon: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0zM9 12l2 2 4-4", needs: "task", component: TaskWidget },
   { kind: "routine", name: "Routine", icon: "M17 2l4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3", needs: "routine", component: RoutineWidget },
   { kind: "counts", name: "Counts", icon: "M4 9h16M4 15h16M10 3L8 21M16 3l-2 18", component: CountsWidget },
-  { kind: "recent", name: "Recent pages", icon: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2", component: RecentWidget },
+  { kind: "recent", name: "Recent notes", icon: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2", component: RecentWidget },
   { kind: "projects", name: "Projects", icon: "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z", component: ProjectsWidget }
 ];
 
@@ -95,7 +95,6 @@ export function widgetTitle(store: Store, widget: Widget) {
   const def = widgetByKind(widget.kind);
   if (!def) return widget.kind;
   if (def.needs === "page") return store.pages.get(widget.page_id!)?.title || def.name;
-  if (def.needs === "task") return store.tasks.get(widget.task_id!)?.title || def.name;
   if (def.needs === "routine") return store.routines.get(widget.routine_id!)?.name || def.name;
   return def.name;
 }
@@ -174,20 +173,47 @@ function useActivePage(props: WidgetProps) {
   return { store, page };
 }
 
+const MAIN_HEADINGS = ".workspace .main .doc .prose :is(h1, h2, h3)";
+// A heading this far below the top of the note's scroll area still counts
+// as the one being read.
+const READING_LINE = 48;
+
+// The index of the heading of the section being read in the main view: the
+// last one above the reading line, or the first while none is.
+function readingHeading() {
+  const heads = document.querySelectorAll(MAIN_HEADINGS);
+  if (!heads.length) return -1;
+  const top = (heads[0].closest(".main")?.getBoundingClientRect().top ?? 0) + READING_LINE;
+  let at = 0;
+  heads.forEach((h, i) => { if (h.getBoundingClientRect().top <= top) at = i; });
+  return at;
+}
+
 function TocWidget(props: WidgetProps) {
   const { page } = useActivePage(props);
   const heads = () => { const p = page(); return p?.body == null ? [] : outline(p.body); };
+  const [current, setCurrent] = createSignal(-1);
+  let frame = 0;
+  const track = () => {
+    if (frame) return;
+    frame = requestAnimationFrame(() => { frame = 0; setCurrent(readingHeading()); });
+  };
+  document.addEventListener("scroll", track, true);
+  onCleanup(() => { document.removeEventListener("scroll", track, true); cancelAnimationFrame(frame); });
+  createEffect(on(heads, track));
   function jump(e: MouseEvent, index: number) {
     e.preventDefault();
-    const heading = document.querySelectorAll(".workspace .main .doc .prose h1, .workspace .main .doc .prose h2, .workspace .main .doc .prose h3")[index];
+    const heading = document.querySelectorAll(MAIN_HEADINGS)[index];
     if (heading) glideTo(heading);
   }
   return (
     <div class="widget-body">
       <Show when={page()} fallback={<Empty text="No note open" />}>{(p) => (
         <Show when={heads().length} fallback={<Empty text={p().body == null ? "Loading" : "No headings yet"} />}>
-          <nav class="toc">
-            <For each={heads()}>{(h, i) => <a href="#" class={`l${h.level}`} onClick={(e) => jump(e, i())}>{h.text}</a>}</For>
+          <nav class="toc" classList={{ long: heads().length > 8 }}>
+            <For each={heads()}>{(h, i) => (
+              <a href="#" class={`l${h.level}`} aria-current={i() === current() ? "location" : undefined} onClick={(e) => jump(e, i())}>{h.text}</a>
+            )}</For>
           </nav>
         </Show>
       )}</Show>
@@ -208,12 +234,18 @@ function TagsWidget(props: WidgetProps) {
     for (const p of store().pages.values() as Iterable<Page>) for (const name of p.tags || []) counts.set(name, (counts.get(name) || 0) + 1);
     return [...counts.entries()].sort(([a], [b]) => a.localeCompare(b));
   });
+  // A compact tile lists tags by name; a wider one puts the most used first,
+  // larger, in three steps of size.
+  const ranked = () => atLeast(props.size(), "medium");
+  const shown = createMemo(() => (ranked() ? [...counts()].sort(([a, x], [b, y]) => y - x || a.localeCompare(b)) : counts()));
+  const most = () => Math.max(1, ...counts().map(([, n]) => n));
+  const weight = (n: number) => (!ranked() ? 1 : n / most() > 0.66 ? 3 : n / most() > 0.33 ? 2 : 1);
   return (
     <div class="widget-body">
       <Show when={counts().length} fallback={<Empty text="No tags yet" />}>
         <div class="tag-cloud">
-          <For each={counts()}>{([name, n]) => (
-            <button type="button" class={tagChipClass(store().tagColors[name])} data-tag-menu={name} onClick={() => props.nav.open(tagRoute(name))} {...draggable({ type: "route", route: tagRoute(name) }, `#${name}`)}>{name}<span class="count">{n}</span></button>
+          <For each={shown()}>{([name, n]) => (
+            <button type="button" class={tagChipClass(store().tagColors[name])} data-weight={weight(n)} data-tag-menu={name} onClick={() => props.nav.open(tagRoute(name))} {...draggable({ type: "route", route: tagRoute(name) }, `#${name}`)}>{name}<span class="count">{n}</span></button>
           )}</For>
         </div>
       </Show>
@@ -262,41 +294,82 @@ function CalendarWidget(props: WidgetProps) {
   const weekStart = () => (store().pref("week_start") === "sunday" ? 0 : 1);
   const first = () => { const [y, m] = month().split("-").map(Number); return new Date(y, m - 1, 1); };
   const { events } = useEvents(props.store, () => monthRange(month()));
-  const busy = createMemo(() => {
-    const days = new Set<string>();
-    for (const t of store().tasks.values()) if (t.status !== "done") { const d = taskDay(t, store().pref("timezone")); if (d) days.add(d); }
-    for (const [d, list] of events()) if (list.length) days.add(d);
-    return days;
+  // Each day's events, then its open top-level tasks, as one-line items.
+  const items = createMemo(() => {
+    const byDay = new Map<string, DayItem[]>();
+    const add = (d: string, item: DayItem) => byDay.set(d, [...(byDay.get(d) || []), item]);
+    for (const [d, list] of events()) for (const e of list) add(d, { title: e.title || "Untitled", time: e.all_day ? "" : store().clock(e.starts_at) });
+    for (const t of store().tasks.values() as Iterable<Task>) {
+      if (t.status === "done" || t.parent_id) continue;
+      const d = taskDay(t, store().pref("timezone"));
+      if (d) add(d, { title: t.title, time: t.scheduled_at && t.scheduled_at.length > 10 ? store().clock(t.scheduled_at) : "" });
+    }
+    return byDay;
   });
+  const wide = () => props.size() === "full";
+  // Beside the grid in a medium tile: the items from today on, in this month.
+  const coming = () => {
+    const from = today() > monthRange(month())[0] ? today() : monthRange(month())[0];
+    return [...items().entries()].filter(([d]) => d >= from && d.slice(0, 7) === month()).sort(([a], [b]) => a.localeCompare(b))
+      .flatMap(([d, list]) => list.map((item) => ({ day: d, ...item }))).slice(0, 8);
+  };
+  const dayName = (ymd: string) => { const [y, m, d] = ymd.split("-").map(Number); return `${fmtWeekday(new Date(y, m - 1, d))} ${d}`; };
+  const openDay = (ymd: string) => props.nav.open("tasks/list", { filter: { from: ymd, to: ymd } });
   const cells = () => {
     const [y, m] = month().split("-").map(Number);
     const lead = (first().getDay() - weekStart() + 7) % 7;
     const days = new Date(y, m, 0).getDate();
     const out: (string | null)[] = Array.from({ length: lead }, () => null);
     for (let d = 1; d <= days; d++) out.push(`${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`);
+    while (out.length % 7) out.push(null);
     return out;
   };
   const names = () => (weekStart() === 0 ? ["S", "M", "T", "W", "T", "F", "S"] : ["M", "T", "W", "T", "F", "S", "S"]);
   return (
-    <div class="widget-body">
-      <Stepper class="cal-head" unit="month" onStep={(d) => setMonth(shiftMonth(month(), d))}>
-        <span>{fmtMonth(first())} {first().getFullYear()}</span>
-      </Stepper>
-      <div class="cal-grid">
-        <For each={names()}>{(n) => <span class="dow">{n}</span>}</For>
-        <For each={cells()}>{(ymd) => (
-          <Show when={ymd} fallback={<span />}>
-            <button
-              class={[ymd === today() ? "today" : "", busy().has(ymd!) ? "busy" : ""].join(" ").trim()}
-              onClick={() => props.nav.open("tasks/list", { filter: { from: ymd, to: ymd } })}
-              {...draggable({ type: "route", route: "tasks/list", filter: { from: ymd, to: ymd } }, ymd!)}
-            ><span class="n">{Number(ymd!.slice(8))}</span></button>
-          </Show>
-        )}</For>
+    <div class="widget-body cal-widget">
+      <div class="cal-month">
+        <div class="cal-head">
+          <span class="cal-title">{fmtMonth(first())} {first().getFullYear()}</span>
+          <Stepper unit="month" onStep={(d) => setMonth(shiftMonth(month(), d))}>
+            <Button size="sm" variant="ghost" onClick={() => setMonth(today().slice(0, 7))}>Today</Button>
+          </Stepper>
+        </div>
+        <div class="cal-grid">
+          <For each={names()}>{(n) => <span class="dow">{n}</span>}</For>
+          <For each={cells()}>{(ymd) => (
+            <Show when={ymd} fallback={<span />}>
+              <button
+                class={[ymd === today() ? "today" : "", items().has(ymd!) ? "busy" : ""].join(" ").trim()}
+                aria-label={fmtFullDate(new Date(`${ymd}T00:00`))}
+                onClick={() => openDay(ymd!)}
+                {...draggable({ type: "route", route: "tasks/list", filter: { from: ymd, to: ymd } }, ymd!)}
+              >
+                <span class="n">{Number(ymd!.slice(8))}</span>
+                <Show when={wide() && items().get(ymd!)}>{(list) => (
+                  <span class="cal-items" aria-hidden="true">
+                    <For each={list().slice(0, 3)}>{(item) => <span class="cal-item">{item.title}</span>}</For>
+                    <Show when={list().length > 3}><span class="cal-more">+{list().length - 3}</span></Show>
+                  </span>
+                )}</Show>
+              </button>
+            </Show>
+          )}</For>
+        </div>
       </div>
+      <Show when={props.size() === "medium" && coming().length}>
+        <ul class="cal-agenda">
+          <For each={coming()}>{(item) => (
+            <li><button type="button" onClick={() => openDay(item.day)}>
+              <span class="day">{dayName(item.day)}</span><span class="title">{item.title}</span><Show when={item.time}><span class="time">{item.time}</span></Show>
+            </button></li>
+          )}</For>
+        </ul>
+      </Show>
     </div>
   );
 }
+
+interface DayItem { title: string; time: string }
 
 // Today and the six days after it: each day's events, then its open tasks.
 // Tasks come from the store so edits show at once; events are fetched.
@@ -325,6 +398,16 @@ function WeekWidget(props: WidgetProps) {
   };
   const taskTime = (t: Task) => (t.scheduled_at && t.scheduled_at.length > 10 ? store().clock(t.scheduled_at) : "");
   const empty = (ymd: string) => !(events().get(ymd) || []).length && !(tasks().get(ymd) || []).length;
+  // All-day events, then events and tasks by start time, then tasks with no time.
+  type Item = { event: CalendarEvent; task?: never } | { task: Task; event?: never };
+  const rank = (item: Item) => {
+    if (item.event) return item.event.all_day ? "" : new Date(item.event.starts_at).toISOString();
+    const at = item.task.scheduled_at;
+    return at && at.length > 10 ? new Date(at).toISOString() : "~";
+  };
+  const items = (ymd: string): Item[] =>
+    [...(events().get(ymd) || []).map((event) => ({ event })), ...(tasks().get(ymd) || []).map((task) => ({ task }))]
+      .sort((a, b) => (rank(a) < rank(b) ? -1 : rank(a) > rank(b) ? 1 : 0));
   return (
     <div class="widget-body">
     <div class="this-week">
@@ -342,21 +425,22 @@ function WeekWidget(props: WidgetProps) {
           </button>
           <Show when={!empty(ymd)}>
           <ul class="witems">
-            <For each={events().get(ymd) || []}>{(e) => (
-              <li class="witem wevent">
-                <button type="button" onClick={() => openEvent(e)}>
-                  <span class="time">{e.all_day ? "All day" : store().clock(e.starts_at)}</span>
-                  <span class="title">{e.title || "Untitled"}</span>
-                </button>
-              </li>
-            )}</For>
-            <For each={tasks().get(ymd) || []}>{(t) => (
-              <li class="witem wtask">
-                <button type="button" onClick={() => props.nav.task(t.id)} {...draggable({ type: "task", task_id: t.id }, t.title)}>
-                  <span class="time">{taskTime(t)}</span>
-                  <span class="title">{t.title}</span>
-                </button>
-              </li>
+            <For each={items(ymd)}>{(item) => (
+              <Show when={item.event} fallback={(() => { const t = item.task!; return (
+                <li class="witem wtask">
+                  <button type="button" onClick={() => props.nav.task(t.id)} {...draggable({ type: "task", task_id: t.id }, t.title)}>
+                    <span class="time">{taskTime(t)}</span>
+                    <span class="title">{t.title}</span>
+                  </button>
+                </li>
+              ); })()}>{(e) => (
+                <li class="witem wevent">
+                  <button type="button" onClick={() => openEvent(e())}>
+                    <span class="time">{e().all_day ? "All day" : store().clock(e().starts_at)}</span>
+                    <span class="title">{e().title || "Untitled"}</span>
+                  </button>
+                </li>
+              )}</Show>
             )}</For>
           </ul>
           </Show>
@@ -394,14 +478,16 @@ function TasksWidget(props: WidgetProps) {
           </IconButton>
         </Portal>
       )}</Show>
-      <Show when={detailed()} fallback={<SimpleTasks store={props.store} nav={props.nav} filter={props.config.filter} />}>
+      <Show when={detailed()} fallback={<SimpleTasks store={props.store} nav={props.nav} filter={props.config.filter} grouped={props.size() === "full"} />}>
         <DetailedTasks {...props} />
       </Show>
     </div>
   );
 }
 
-function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown }) {
+// `grouped`, for a full tile: the rows under a heading per day, without the
+// date on each row.
+function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown; grouped?: boolean }) {
   const store = useStore(props.store);
   const today = () => store().today?.date || isoDate(new Date());
   const rows = createMemo(() => {
@@ -422,15 +508,42 @@ function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown }) {
     e.stopPropagation();
     finishTask(props.store, t.id);
   };
+  const heading = (day: string | null) => {
+    if (!day) return "No date";
+    if (day < today()) return "Overdue";
+    if (day === today()) return "Today";
+    if (day === addDays(today(), 1)) return "Tomorrow";
+    return label(day);
+  };
+  const groups = createMemo(() => {
+    const out: { name: string; rows: ReturnType<typeof rows> }[] = [];
+    for (const r of rows()) {
+      const name = heading(r.day);
+      if (out[out.length - 1]?.name === name) out[out.length - 1].rows.push(r);
+      else out.push({ name, rows: [r] });
+    }
+    return out;
+  });
+  const Row = (p: { row: ReturnType<typeof rows>[number]; when: string }) => (
+    <div class="task" tabIndex={-1} data-task-id={p.row.task.id} onClick={() => props.nav.task(p.row.task.id)} {...draggable({ type: "task", task_id: p.row.task.id }, p.row.task.title)}>
+      <CheckButton done={false} onCheck={(e) => toggle(e, p.row.task)} />
+      <div class="body"><button type="button" class="title open-task">{p.row.task.title}</button></div>
+      <span class="when" classList={{ overdue: !!p.row.day && p.row.day < today() }}>{p.when}</span>
+    </div>
+  );
+  const time = (t: Task) => (t.scheduled_at && t.scheduled_at.length > 10 ? store().clock(t.scheduled_at) : "");
   return (
-    <div class="simple-tasks">
-      <For each={rows()} fallback={<Empty text="No open tasks" />}>{(r) => (
-        <div class="task" tabIndex={-1} data-task-id={r.task.id} onClick={() => props.nav.task(r.task.id)} {...draggable({ type: "task", task_id: r.task.id }, r.task.title)}>
-          <CheckButton done={false} onCheck={(e) => toggle(e, r.task)} />
-          <div class="body"><button type="button" class="title open-task">{r.task.title}</button></div>
-          <span class="when" classList={{ overdue: !!r.day && r.day < today() }}>{label(r.day)}</span>
-        </div>
-      )}</For>
+    <div class="simple-tasks" classList={{ grouped: props.grouped }}>
+      <Show when={rows().length} fallback={<Empty text="No open tasks" />}>
+        <Show when={props.grouped} fallback={<For each={rows()}>{(r) => <Row row={r} when={label(r.day)} />}</For>}>
+          <For each={groups()}>{(g) => (
+            <section>
+              <h3>{g.name}</h3>
+              <For each={g.rows}>{(r) => <Row row={r} when={g.name === "Overdue" ? label(r.day) : time(r.task)} />}</For>
+            </section>
+          )}</For>
+        </Show>
+      </Show>
     </div>
   );
 }
@@ -487,12 +600,55 @@ function NoteWidget(props: WidgetProps) {
   );
 }
 
+// The task's title as the widget's heading, with its date and tags under it;
+// a medium or full tile adds its notes and subtasks. The tab says "Task",
+// so the title is not shown twice.
 function TaskWidget(props: WidgetProps) {
   const store = useStore(props.store);
-  const task = () => store().tasks.get(props.config.task_id!) || null;
+  const task = () => (store().tasks.get(props.config.task_id!) as Task | undefined) || null;
+  const today = () => store().today?.date || isoDate(new Date());
+  const roomy = () => atLeast(props.size(), "medium");
+  const subtasks = createMemo(() => {
+    const id = props.config.task_id;
+    return ([...store().tasks.values()] as Task[]).filter((t) => t.parent_id === id).sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+  });
+  const check = (e: MouseEvent, t: Task) => {
+    e.stopPropagation();
+    if (t.status === "done") attempt(() => props.store.reopenTask(t.id));
+    else finishTask(props.store, t.id);
+  };
   return (
-    <div class="widget-body">
-      <Show when={task()} fallback={<Empty text="This task is done or was deleted." />}>{(t) => <TaskRow store={props.store} task={t()} showDue />}</Show>
+    <div class="widget-body task-widget">
+      <Show when={task()} fallback={<Empty text="This task is done or was deleted." />}>{(t) => {
+        const day = () => taskDay(t(), store().pref("timezone"));
+        return (
+          <>
+            <div class="task-head">
+              <CheckButton done={t().status === "done"} onCheck={(e) => check(e, t())} />
+              <button type="button" class="task-title" onClick={() => props.nav.task(t().id)} {...draggable({ type: "task", task_id: t().id }, t().title)}>{t().title}</button>
+            </div>
+            <Show when={day() || (t().tags || []).length}>
+              <div class="task-meta">
+                <Show when={day()}>{(d) => <span classList={{ overdue: d() < today() }}>{dayLabel(d(), today())}</span>}</Show>
+                <For each={t().tags || []}>{(tag) => <span class={tagChipClass(store().tagColors[tag])}>{tag}</span>}</For>
+              </div>
+            </Show>
+            <Show when={roomy() && t().notes?.trim()}>
+              <div class="prose task-notes" innerHTML={render(t().notes!)} />
+            </Show>
+            <Show when={roomy() && subtasks().length}>
+              <ul class="task-subtasks">
+                <For each={subtasks()}>{(s) => (
+                  <li classList={{ done: s.status === "done" }}>
+                    <CheckButton done={s.status === "done"} onCheck={(e) => check(e, s)} />
+                    <button type="button" class="title" onClick={() => props.nav.task(s.id)}>{s.title}</button>
+                  </li>
+                )}</For>
+              </ul>
+            </Show>
+          </>
+        );
+      }}</Show>
     </div>
   );
 }
@@ -598,12 +754,21 @@ function ProjectsWidget(props: WidgetProps) {
         <ul class="project-list">
           <For each={store().projectList}>{(p) => {
             const route = `project/${p.id}`;
-            const open = () => projectTasks(store(), p.id).open.length;
+            const open = () => projectTasks(store(), p.id).open as Task[];
+            // A medium or full tile lists the first open tasks under each project.
+            const next = () => (atLeast(props.size(), "medium") ? [...open()].sort(byDue).slice(0, 3) : []);
             return (
               <li>
                 <a class={`c-${p.color || "gray"}`} href={`#/${route}`} onClick={(e) => { e.preventDefault(); props.nav.open(route); }} {...draggable({ type: "route", route }, p.name)}>
-                  <span class="dot" /><span class="name">{p.name}</span><span class="count">{open()} open</span>
+                  <span class="dot" /><span class="name">{p.name}</span><Show when={open().length}><span class="count">{open().length} open</span></Show>
                 </a>
+                <Show when={next().length}>
+                  <ul class="project-next">
+                    <For each={next()}>{(t) => (
+                      <li><button type="button" onClick={() => props.nav.task(t.id)} {...draggable({ type: "task", task_id: t.id }, t.title)}>{t.title}</button></li>
+                    )}</For>
+                  </ul>
+                </Show>
               </li>
             );
           }}</For>
@@ -613,12 +778,21 @@ function ProjectsWidget(props: WidgetProps) {
   );
 }
 
+// Vertical padding of .widget-body, and the height of one row.
+const BODY_PAD = 16;
+const ROW = 32;
+
+// As many recently edited notes as fill the tile without scrolling: one
+// column, or two in a full tile.
 function RecentWidget(props: WidgetProps) {
   const store = useStore(props.store);
-  const pages = () => (store().pageList as Page[]).slice(0, 8);
+  const [root, setRoot] = createSignal<HTMLDivElement>();
+  const box = useBox(root);
+  const columns = () => (props.size() === "full" ? 2 : 1);
+  const pages = () => (store().pageList as Page[]).slice(0, columns() * rowsThatFit(box().height - BODY_PAD, ROW, 8));
   return (
-    <div class="widget-body">
-      <For each={pages()} fallback={<Empty text="No pages yet" />}>{(p) => (
+    <div class="widget-body recent-list" ref={setRoot}>
+      <For each={pages()} fallback={<Empty text="No notes yet" />}>{(p) => (
         <a class="recent" href="#" onClick={(e) => { e.preventDefault(); props.nav.page(p.id); }} {...draggable({ type: "page", page_id: p.id }, p.title)}><span>{p.title}</span><span class="when">{fmtRelative(p.updated_at)}</span></a>
       )}</For>
     </div>

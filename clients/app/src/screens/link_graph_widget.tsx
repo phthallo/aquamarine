@@ -22,7 +22,7 @@ const BAR = 32;
 const MIN_HEIGHT = 200;
 
 export function linkCounts(out: number, linkedIn: number) {
-  return `${out} out · ${linkedIn} in`;
+  return `Links out ${out} · Linked from ${linkedIn}`;
 }
 
 function nodeIcon(store: Store, node: GraphNode): Component<LucideProps> | null {
@@ -34,7 +34,7 @@ function nodeIcon(store: Store, node: GraphNode): Component<LucideProps> | null 
   return name && Object.hasOwn(EXTENSION_ICONS, name) ? EXTENSION_ICONS[name] : null;
 }
 
-const RELATION: Record<string, string> = { centre: "this note", out: "linked from this note", in: "links to this note" };
+const RELATION: Record<string, string> = { centre: "this note", out: "a link out of this note", in: "links to this note" };
 
 function describe(node: GraphNode) {
   if (node.kind === "missing") return `${node.label}, not created yet`;
@@ -157,7 +157,7 @@ export function LinkGraph(props: LinkGraphProps) {
                 <Show when={p.label}>{(label) => (
                   <span class="glabel" aria-hidden="true" style={{
                     left: `${label().anchor === "start" ? label().x - p.x + p.r : label().anchor === "end" ? label().x - label().width - p.x + p.r : label().x - label().width / 2 - p.x + p.r}px`,
-                    top: `${label().y - p.y + p.r - 7}px`, width: `${label().width}px`, "text-align": label().anchor === "middle" ? "center" : label().anchor === "end" ? "right" : "left", "font-size": `${LABEL_SIZE}px`
+                    top: `${label().y - p.y + p.r - 7 * label().lines}px`, width: `${label().width}px`, "text-align": label().anchor === "middle" ? "center" : label().anchor === "end" ? "right" : "left", "font-size": `${LABEL_SIZE}px`
                   }}>{label().text}</span>
                 )}</Show>
               </a>
@@ -180,10 +180,10 @@ function GraphText(props: { nodes: GraphNode[]; activate: (e: MouseEvent, node: 
     const of = (side: GraphNode["side"], step: number) => props.nodes.filter((n) => n.side === side && n.step === step);
     const all: [string, GraphNode[]][] = [
       ["This note", of("centre", 0)],
-      ["Links to this note", of("in", 1)],
-      ["Links to this note, 2 steps", of("in", 2)],
-      ["Linked from this note", of("out", 1)],
-      ["Linked from this note, 2 steps", of("out", 2)]
+      ["Linked from", of("in", 1)],
+      ["Linked from, 2 steps", of("in", 2)],
+      ["Links out", of("out", 1)],
+      ["Links out, 2 steps", of("out", 2)]
     ];
     return all.filter(([, nodes]) => nodes.length);
   };

@@ -84,6 +84,9 @@ describe("moves", () => {
     expect(moved.scheduled_at).toBe("2026-11-09T23:30:00.000Z");
     const node = renderTaskView("list", [t], { today: "2026-11-03", timezone: "Asia/Tokyo" });
     expect(q(node, ".vmeta span").textContent).toBe("Tomorrow 08:30");
+    // Under the Today heading a card keeps only its time.
+    const today = renderTaskView("list", [t], { today: "2026-11-04", timezone: "Asia/Tokyo" });
+    expect(q(today, ".vmeta span").textContent).toBe("08:30");
     const fallback = renderTaskView("list", [t], { today: "2026-11-03", timezone: "Nowhere/Nope", timeFormat: "12h" });
     expect(q(fallback, ".vcard .vtitle").textContent).toBe("Task");
   });

@@ -137,7 +137,7 @@ After any of these the user is left on the same screen with the tree as the reco
 - **Duplicate titles** show as separate rows in title order.
 - **Many rows.** The tree draws every active page. There is no search or filter in it.
 - **A row opened by route stays marked** in the sidebar tree only while it is visible. Opening a note hidden in a closed folder marks nothing.
-- **Dragging a row from another screen** (search results, a tag's page list, the Recent pages widget) onto the tree moves that page ([move a page](move-a-page.md)).
+- **Dragging a row from another screen** (search results, a tag's page list, the Recent notes widget) onto the tree moves that page ([move a page](move-a-page.md)).
 - **Sections cannot be reordered.** Their order is title order.
 
 ## Open questions and verification

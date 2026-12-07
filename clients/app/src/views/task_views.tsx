@@ -145,7 +145,8 @@ function list(tasks: Task[], ctx: Ctx) {
     const left: Task[] = [];
     for (const t of rest) (test(taskDay(t, ctx.tz)) ? hit : left).push(t);
     rest = left;
-    if (hit.length) sections.push(group(name, hit, ctx, add, true));
+    // Under "Today" the cards leave the day out and keep the time.
+    if (hit.length) sections.push(group(name, hit, ctx, add, true, name === "Today" ? { groupDay: ctx.today } : undefined));
   }
   // With nothing open there is still one place to add a task.
   if (!sections.length && !ctx.filtered) sections.push(group("No date", [], ctx, groups[4][2]));
@@ -285,7 +286,8 @@ function calendar(tasks: Task[], ctx: Ctx) {
 
 // Pieces ------------------------------------------------------------------
 
-interface CardOptions { showDay?: boolean; compact?: boolean }
+// `groupDay`: the day the card's group stands for, left out of a card on it.
+interface CardOptions { showDay?: boolean; compact?: boolean; groupDay?: string }
 type PatchFor = (task: Task) => Patch;
 
 // A column that folds: its cards hide while `open` is false, and the count
@@ -319,12 +321,12 @@ function column(head: JSX.Element, cards: Task[], ctx: Ctx, patch: PatchFor | nu
 }
 
 // An `ordered` group takes drops of its own cards, to reorder them.
-function group(name: string, cards: Task[], ctx: Ctx, add: (() => Patch) | null, ordered = false) {
+function group(name: string, cards: Task[], ctx: Ctx, add: (() => Patch) | null, ordered = false, cardOptions?: CardOptions) {
   const addable = Boolean(ctx.onAdd && add);
   return (
     <section class={addable ? "vgroup addable" : "vgroup"} onClick={addable ? addOnEmptySpace(ctx, add!) : undefined} {...(ordered ? dropZone(ctx, null, cards) : {})}>
       <h2>{name}<span class="count">{cards.length}</span>{addButton(ctx, add)}</h2>
-      <For each={cards} fallback={<div class="vnone" />}>{(t) => card(t, ctx)}</For>
+      <For each={cards} fallback={<div class="vnone" />}>{(t) => card(t, ctx, cardOptions)}</For>
     </section>
   );
 }
@@ -354,14 +356,17 @@ function nav(ctx: Ctx, unit: string, label: string, back: string, forward: strin
   );
 }
 
-function card(task: Task, ctx: Ctx, { showDay = true, compact = false }: CardOptions = {}) {
+function card(task: Task, ctx: Ctx, { showDay = true, compact = false, groupDay }: CardOptions = {}) {
   const done = isDone(task);
   const day = taskDay(task, ctx.tz);
   const project = ctx.projects.find((p) => p.id === task.project_id);
   const meta: JSX.Element[] = [];
-  if (showDay && day) {
+  const time = task.scheduled_at ? fmtTime(task.scheduled_at, ctx.timeFormat, ctx.tz) : "";
+  if (showDay && day && day === groupDay) {
+    if (time) meta.push(<span>{time}</span>);
+  } else if (showDay && day) {
     const late = !done && day < ctx.today;
-    meta.push(<span class={late ? "late" : ""}>{dayLabel(day, ctx.today)}{task.scheduled_at ? ` ${fmtTime(task.scheduled_at, ctx.timeFormat, ctx.tz)}` : ""}</span>);
+    meta.push(<span class={late ? "late" : ""}>{dayLabel(day, ctx.today)}{time ? ` ${time}` : ""}</span>);
   }
   if (task.duration_minutes) meta.push(<span>{minutes(task.duration_minutes)}</span>);
   if (task.subtasks_total) meta.push(<span title="Subtasks done">{task.subtasks_done ?? 0}/{task.subtasks_total}</span>);

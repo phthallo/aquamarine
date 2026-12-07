@@ -324,7 +324,7 @@ describe("workspace", () => {
     const { ws } = await setup();
     ws.setRoute("today");
     ws.el.querySelector('[aria-label="Widgets"]').click();
-    [...ws.el.querySelectorAll(".tray .widget-tile")].find((c) => c.textContent === "Recent pages").click();
+    [...ws.el.querySelectorAll(".tray .widget-tile")].find((c) => c.textContent === "Recent notes").click();
     await wait(10);
     expect(kinds(ws)).toEqual(["main", "recent"]);
   });

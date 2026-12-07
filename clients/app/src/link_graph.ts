@@ -192,10 +192,13 @@ function capped(graph: LocalGraph): LocalGraph {
 // Layout ---------------------------------------------------------------------
 
 export interface PlacedLabel {
+  // Lines are separated by "\n".
   text: string;
+  lines: number;
+  // The middle of the text block.
   x: number;
   y: number;
-  // Of the text as cut, measured with LABEL_CHAR.
+  // Of the longest line as cut, measured with LABEL_CHAR.
   width: number;
   anchor: "start" | "middle" | "end";
 }
@@ -226,15 +229,34 @@ const LABEL_HEIGHT = 14;
 const RADIUS = { centre: 8, 1: 6, 2: 4.5 } as const;
 const PAD = 4;
 const MAX_SPACING = 36;
+// Nodes, rings and spacing grow with a box larger than this, up to MAX_SCALE
+// times, so a big tile draws a bigger graph instead of a small one in its middle.
+const BASE_BOX = 360;
+const MAX_SCALE = 1.6;
 
 // `text` cut with an ellipsis to fit `room` pixels, or null when not even
 // two characters fit.
-export function fitLabel(text: string, room: number): { text: string; width: number } | null {
+export function fitLabel(text: string, room: number): { text: string; width: number; lines: number } | null {
   const fits = Math.floor(room / LABEL_CHAR);
   if (fits < 3) return null;
   const chars = [...text];
   const cut = chars.length <= fits ? text : `${chars.slice(0, fits - 1).join("").trimEnd()}…`;
-  return { text: cut, width: [...cut].length * LABEL_CHAR };
+  return { text: cut, width: [...cut].length * LABEL_CHAR, lines: 1 };
+}
+
+// `text` on two lines of `room` pixels when one is too short, broken at a
+// space where there is one, the second line cut with an ellipsis.
+function fitTwoLines(text: string, room: number): { text: string; width: number; lines: number } | null {
+  const one = fitLabel(text, room);
+  if (!one || one.text === text) return one;
+  const fits = Math.floor(room / LABEL_CHAR);
+  const chars = [...text];
+  const space = chars.slice(0, fits + 1).lastIndexOf(" ");
+  const breakAt = space > 0 ? space : fits;
+  const first = chars.slice(0, breakAt).join("").trimEnd();
+  const second = fitLabel(chars.slice(breakAt).join("").trim(), room);
+  if (!second) return one;
+  return { text: `${first}\n${second.text}`, width: Math.max([...first].length * LABEL_CHAR, second.width), lines: 2 };
 }
 
 // Positions along a line of length `span` for `targets`, in order, at least
@@ -266,10 +288,13 @@ export function layoutLocal(graph: LocalGraph, width: number, height: number, or
   const centreNode = graph.nodes[0];
   const placed = new Map<string, PlacedNode>();
   const point = (sign: number, u: number, v: number) => across ? { x: cu + sign * u, y: v } : { x: v, y: cu - sign * u };
+  const scale = Math.min(Math.max(Math.min(width, height) / BASE_BOX, 1), MAX_SCALE);
+  const radius = (step: keyof typeof RADIUS) => RADIUS[step] * scale;
+  const spacingMax = MAX_SPACING * scale;
 
-  const centre: PlacedNode = { node: centreNode, ...point(1, 0, vSpan / 2), r: RADIUS.centre, label: null };
+  const centre: PlacedNode = { node: centreNode, ...point(1, 0, vSpan / 2), r: radius("centre"), label: null };
   placed.set(centreNode.id, centre);
-  const inner = Math.min(Math.max(uMax * 0.3, 28), 90);
+  const inner = Math.min(Math.max(uMax * 0.3, 28 * scale), 90 * scale);
 
   for (const [side, sign] of [["out", 1], ["in", -1]] as const) {
     const groups = ([1, 2] as const).map((step) => ({ step, nodes: graph.nodes.filter((n) => n.side === side && n.step === step) })).filter((g) => g.nodes.length);
@@ -277,7 +302,7 @@ export function layoutLocal(graph: LocalGraph, width: number, height: number, or
     // Each group is one column, or several side by side when it does not
     // fit the arc. Only the outermost column of a group has labels.
     const cols = groups.map((g) => {
-      const r = RADIUS[g.step];
+      const r = radius(g.step);
       const gap = 2 * r + 3;
       const margin = r + 2;
       const capacity = Math.max(1, Math.floor((vSpan - 2 * margin) / gap) + 1);
@@ -296,7 +321,7 @@ export function layoutLocal(graph: LocalGraph, width: number, height: number, or
         const span = vSpan - 2 * col.margin;
         const targets = col.step === 2 && col.count === 1
           ? nodes.map((n) => (placed.get(n.parent!) ? coordV(placed.get(n.parent!)!) - col.margin : span / 2))
-          : evenly(nodes.length, span, across ? MAX_SPACING : 3 * MAX_SPACING);
+          : evenly(nodes.length, span, across ? spacingMax : 3 * spacingMax);
         const vs = col.step === 2 && col.count === 1 ? pack(targets, col.gap, span) : targets;
         const spacing = nodes.length > 1 ? Math.min(...vs.slice(1).map((v, i) => v - vs[i])) : Infinity;
         const outermost = k === col.count - 1;
@@ -314,12 +339,13 @@ export function layoutLocal(graph: LocalGraph, width: number, height: number, or
 
   // The centre's label goes where neither side reaches: below it across,
   // beside it stacked.
-  const centreRoom = across ? 2 * (inner - RADIUS[1] - 2 * PAD) : vSpan / 2 - RADIUS.centre - 2 * PAD;
-  const fitted = fitLabel(centreNode.label, centreRoom);
+  // Across, a title too long for the room between the rings takes two lines.
+  const centreRoom = across ? 2 * (inner - radius(1) - 2 * PAD) : vSpan / 2 - centre.r - 2 * PAD;
+  const fitted = across ? fitTwoLines(centreNode.label, centreRoom) : fitLabel(centreNode.label, centreRoom);
   if (fitted) {
     centre.label = across
-      ? { ...fitted, x: centre.x, y: centre.y + RADIUS.centre + PAD + LABEL_HEIGHT / 2, anchor: "middle" }
-      : { ...fitted, x: centre.x + RADIUS.centre + PAD, y: centre.y, anchor: "start" };
+      ? { ...fitted, x: centre.x, y: centre.y + centre.r + PAD + (LABEL_HEIGHT * fitted.lines) / 2, anchor: "middle" }
+      : { ...fitted, x: centre.x + centre.r + PAD, y: centre.y, anchor: "start" };
   }
 
   function coordV(p: PlacedNode) { return across ? p.y : p.x; }
@@ -353,5 +379,6 @@ export function layoutLocal(graph: LocalGraph, width: number, height: number, or
 // The box a label covers, for overlap checks.
 export function labelBox(label: PlacedLabel) {
   const left = label.anchor === "start" ? label.x : label.anchor === "end" ? label.x - label.width : label.x - label.width / 2;
-  return { left, right: left + label.width, top: label.y - LABEL_HEIGHT / 2, bottom: label.y + LABEL_HEIGHT / 2 };
+  const half = (LABEL_HEIGHT * label.lines) / 2;
+  return { left, right: left + label.width, top: label.y - half, bottom: label.y + half };
 }
