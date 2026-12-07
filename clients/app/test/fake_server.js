@@ -906,6 +906,7 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
       return null;
     }
     const page = state.pages.find((p) => p.id === sealed.id);
+    if (!page) return "The note is gone.";
     if (sealed.base_updated_at !== page.updated_at) return "The note changed since this device read it.";
     const before = { ciphertext: page.ciphertext, key_version: page.key_version };
     Object.assign(page, saved, { updated_at: server.stamp() });

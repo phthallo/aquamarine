@@ -468,10 +468,18 @@ function PageEditor(props: PageViewProps) {
   // its timer goes to the outbox, which is kept on this device.
   window.addEventListener("pagehide", flush);
   props.store.addEventListener("save-drafts", flush);
+  // Answers `Store.refuseWhileEditing`: a change from elsewhere to this
+  // note waits while text typed here is not saved yet.
+  const editing = (e: Event) => {
+    const probe = e as Event & { id: string; editing: boolean };
+    if (probe.id === serverId() && (state() === "Editing" || state() === "Not saved" || saving)) probe.editing = true;
+  };
+  props.store.addEventListener("editing-note", editing);
   onCleanup(() => {
     window.removeEventListener("pagehide", flush);
     window.removeEventListener("beforeunload", warnUnsaved);
     props.store.removeEventListener("save-drafts", flush);
+    props.store.removeEventListener("editing-note", editing);
     disposed = true;
     flush();
     if (!saving) discardIfBlank();

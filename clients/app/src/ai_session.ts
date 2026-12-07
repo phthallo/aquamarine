@@ -1,4 +1,4 @@
-import { ApiError, type SealedRecord } from "./api";
+import { ApiError, type SealedNote, type SealedRecord } from "./api";
 import { hostFor } from "./extensions/hosts";
 import type { ProposedRecord } from "./extensions/host";
 import type { Store } from "./store";
@@ -21,6 +21,12 @@ const BATCH = 100;
 
 // Tools that change a note's body, which a sync does not bring.
 const NOTE_EDITS = new Set(["notes_update", "notes_append", "notes_replace_section"]);
+
+// The only changes a device applies without asking: note writes it has to
+// encrypt itself.
+const SEALED_NOTE_TOOLS = new Set(["notes_create", "notes_append"]);
+// How long a waiting change the server refused is left before it is tried again.
+const PARKED_RETRY_MS = 5 * 60 * 1000;
 
 // One conversation. A thread started by dragging onto something keeps
 // what it was dropped on: the context sent with each of its messages, a
@@ -281,25 +287,38 @@ export class AiSession {
   // Accepts one change. An agent's write to an end-to-end encrypted note is
   // built and encrypted here and sent with the accept. Refused with 409
   // while the change still waits, the note changed since this device read
-  // it: it is read and encrypted again, once.
-  private async accept(action: AiAction, earlier: ProposedRecord[] = []): Promise<AiAction> {
+  // it, or a day's note is gone: the note is found or made, read and
+  // encrypted again, once. `waiting`: the device applies it without being
+  // asked. An error with `final` in its data means the change can never be
+  // applied.
+  private async accept(action: AiAction, earlier: ProposedRecord[] = [], waiting = false): Promise<AiAction> {
     const { store } = this;
     const generation = store.generation;
     const seal = async () => {
-      const sealed = await store.sealedNote(action);
+      const sealed = await store.sealedNote(action, waiting);
       if (store.stale(generation)) throw new ApiError(0, "The workspace changed while this request was out.");
       return sealed;
+    };
+    const send = async (sealed: SealedNote) => {
+      // Text typed in the note while it was read and encrypted.
+      if (!sealed.created) store.refuseWhileEditing(sealed.id);
+      try {
+        return await store.api.applyAiAction(action, sealed);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 422) throw new ApiError(422, e.message, { ...e.data, final: true });
+        throw e;
+      }
     };
     let sealed = await seal();
     if (!sealed) return store.api.applyAiAction(action, await this.sealedRecord(action, earlier));
     let applied: AiAction;
     try {
-      applied = await store.api.applyAiAction(action, sealed);
+      applied = await send(sealed);
     } catch (e) {
       if (sealed.created || !(e instanceof ApiError && e.status === 409 && e.data?.action?.status === "proposed")) throw e;
       sealed = await seal();
       if (!sealed) throw e;
-      applied = await store.api.applyAiAction(action, sealed);
+      applied = await send(sealed);
     }
     this.notePages.set(action.id, sealed.id);
     if (!store.stale(generation)) await store.loadPage(sealed.id).catch(() => {});
@@ -312,9 +331,12 @@ export class AiSession {
 
   // Applies the note writes that "Save at once" workflow runs left waiting
   // for a device that holds the notes key, oldest first, without asking.
-  // One the server refuses is not tried again in this session. One that
-  // could not be sent, or whose note has an edit not yet sent, waits for
-  // the next sync.
+  // One that can never be applied (its note was deleted, or the server
+  // refuses it for good) is dismissed, so the server drops its text. One
+  // refused for another reason is tried again on the first sync after
+  // PARKED_RETRY_MS. One that could not be sent, or whose note has an edit
+  // not yet saved or sent, waits for the next sync. None of these stops
+  // the ones after it.
   async applyWaiting() {
     const { store } = this;
     if (this.applying || !store.aiEnabled || !store.holdsNotesKey) return;
@@ -323,15 +345,19 @@ export class AiSession {
     try {
       for (const action of await store.api.aiAutoApply()) {
         if (store.stale(generation) || !store.holdsNotesKey) return;
-        if (this.refused.has(action.id) || action.status !== "proposed") continue;
+        if (action.status !== "proposed" || !SEALED_NOTE_TOOLS.has(action.tool) || (this.parked.get(action.id) ?? 0) > Date.now()) continue;
+        const park = () => this.parked.set(action.id, Date.now() + PARKED_RETRY_MS);
         try {
-          this.set(await this.accept(action));
+          this.set(await this.accept(action, [], true));
+          this.parked.delete(action.id);
         } catch (e) {
           if (store.stale(generation)) return;
-          const now: AiAction | undefined = e instanceof ApiError && e.status === 409 ? e.data?.action : undefined;
+          const refusal = e instanceof ApiError ? e : null;
+          const now: AiAction | undefined = refusal?.status === 409 ? refusal.data?.action : undefined;
           // Another of the member's devices applied or dismissed it first.
           if (now && now.status !== "proposed") this.set(now);
-          else if (!(e instanceof ApiError && e.status === 0)) this.refused.add(action.id);
+          else if (refusal?.data?.final) await store.api.rejectAiAction(action.id).then((rejected) => this.set(rejected), park);
+          else if (refusal?.status !== 0) park();
         }
       }
     } catch {
@@ -341,7 +367,8 @@ export class AiSession {
     }
   }
   private applying = false;
-  private refused = new Set<string>();
+  // By action id, when a change the server refused is next tried.
+  private parked = new Map<string, number>();
 
   // A record for an end-to-end encrypted extension collection, encrypted
   // here before it is accepted. `earlier`: the records sealed before it in
@@ -492,7 +519,7 @@ export class AiSession {
     this.actions.clear();
     this.bulks.clear();
     this.notePages.clear();
-    this.refused.clear();
+    this.parked.clear();
   }
 }
 

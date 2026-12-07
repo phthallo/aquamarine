@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, onTestFinished, vi } from "vitest";
 import { Store } from "../src/store";
 import * as cc from "../src/collection_crypto";
 import { CORE } from "../src/collection_keys";
@@ -16,10 +16,11 @@ type Proposed = Pick<AiAction, "id" | "tool" | "arguments"> & { auto_apply?: boo
 // their key. The server has the encrypted note "Diary" ("Lunch with Anna").
 // AI is off until `start`, so a test sets the workspace up before anything
 // is applied.
-async function workspace(options: Record<string, unknown> = {}) {
+// `fail`: by action id, why the server refuses to apply it, with 422.
+async function workspace(options: Record<string, unknown> = {}, fail: Record<string, string> = {}) {
   let before: ((stored: Map<string, AiAction>) => void) | null = null;
   const server = fakeServer(options);
-  const ai = fakeAi(server, [], { saved: true, beforeApply: (_a: AiAction, stored: Map<string, AiAction>) => before?.(stored) });
+  const ai = fakeAi(server, [], { saved: true, fail, beforeApply: (_a: AiAction, stored: Map<string, AiAction>) => before?.(stored) });
   // The encrypted notes with their ciphertext, which the fake server's list
   // of pages does not answer apart; the app opens note bodies from it.
   const fetch: typeof ai.fetch = (input: unknown, init?: object) => new URL(String(input)).pathname.endsWith("/encryption/pages/records")
@@ -29,6 +30,8 @@ async function workspace(options: Record<string, unknown> = {}) {
   await store.refresh();
   const { id, pagesKey } = await encryptPages(server, store, "Lunch with Anna");
   const aad = (pageId: string) => cc.recordAad("a1", CORE, "pages", pageId, 1);
+  // How often the app asked for the changes it applies without asking.
+  const asked = () => ai.requests.filter((r: { query: string }) => r.query === "?auto_apply=1").length;
   return {
     server, store, ai, id,
     propose: (action: Proposed) => ai.propose({ summary: "Add to a note", created_at: "2026-12-07T06:00:00Z", ...action }),
@@ -42,8 +45,14 @@ async function workspace(options: Record<string, unknown> = {}) {
     seal: (pageId: string, note: { title: string; body: string }) => cc.encrypt(pagesKey, JSON.stringify(note), aad(pageId)),
     opened: async (sealed: { id: string; ciphertext: string }) => JSON.parse(await cc.decrypt(pagesKey, sealed.ciphertext, aad(sealed.id))),
     accepts: () => ai.requests.filter((r: { path: string }) => r.path.endsWith("/apply")).map((r: { body: any }) => r.body),
-    // How often the app asked for the changes it applies without asking.
-    asked: () => ai.requests.filter((r: { query: string }) => r.query === "?auto_apply=1").length,
+    // The ids of the changes the app dismissed on the server.
+    rejects: () => ai.requests.filter((r: { path: string }) => r.path.endsWith("/reject")).map((r: { path: string }) => r.path.split("/")[3]),
+    // One more pass over the waiting changes, once any pass under way ended.
+    pass: () => vi.waitFor(async () => {
+      const before = asked();
+      await store.ai.applyWaiting();
+      expect(asked()).toBe(before + 1);
+    }),
     action: (actionId: string) => store.ai.latest({ id: actionId } as AiAction)
   };
 }
@@ -98,24 +107,79 @@ describe("an agent's note writes in an encrypted workspace", () => {
     store.stop();
   });
 
-  it("leaves a change refused twice waiting, without an error and without trying again on later syncs", async () => {
-    const { server, store, id, propose, start, race, accepts, asked, action } = await workspace();
+  it("leaves a change refused twice waiting without an error, applies the one after it, and tries again only after five minutes", async () => {
+    const { server, store, id, propose, start, race, accepts, pass, action } = await workspace();
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-07T08:00:00Z") });
+    onTestFinished(() => { vi.useRealTimers(); });
     propose({ id: "w1", tool: "notes_append", arguments: { id, text: TEXT }, auto_apply: true });
-    // Every accept finds the note saved again since it was read.
+    propose({ id: "w2", tool: "notes_create", arguments: { title: "Trip", body: "Pack" }, auto_apply: true });
+    // Every accept of w1 finds the note saved again since it was read.
     const page = server.state.pages.find((p: { id: string }) => p.id === id);
     race(() => { page.updated_at = server.stamp(); }, true);
     await start();
-    await vi.waitFor(() => expect(accepts()).toHaveLength(2));
-    // A later pass asks for what waits and gets through to the list.
-    await vi.waitFor(async () => {
-      const before = asked();
-      await store.ai.applyWaiting();
-      expect(asked()).toBe(before + 1);
-    });
+    await vi.waitFor(() => expect(action("w2").status).toBe("applied"));
+    expect(accepts()).toHaveLength(3);
 
-    expect(accepts()).toHaveLength(2);
+    vi.setSystemTime(new Date("2026-12-07T08:04:00Z"));
+    await pass();
+    expect(accepts()).toHaveLength(3);
     expect(action("w1").status).not.toBe("applied");
     expect(await store.api.aiAutoApply()).toHaveLength(1);
+    expect(errorShown()).toBeNull();
+
+    race(() => {}, true);
+    vi.setSystemTime(new Date("2026-12-07T08:06:00Z"));
+    await pass();
+    expect(action("w1").status).toBe("applied");
+    store.stop();
+  });
+
+  it("dismisses a waiting change whose note was deleted, or that the server refuses for good, and applies the one after them", async () => {
+    const { store, id, propose, start, accepts, rejects, action } = await workspace({}, { w2: "This note is in the trash." });
+    propose({ id: "w1", tool: "notes_append", arguments: { id: crypto.randomUUID(), text: TEXT }, auto_apply: true });
+    propose({ id: "w2", tool: "notes_append", arguments: { id, text: TEXT }, auto_apply: true });
+    propose({ id: "w3", tool: "notes_append", arguments: { id, text: "Then sun" }, auto_apply: true });
+    await start();
+    await vi.waitFor(() => expect(action("w3").status).toBe("applied"));
+
+    expect(rejects()).toEqual(["w1", "w2"]);
+    expect([action("w1").status, action("w2").status]).toEqual(["rejected", "rejected"]);
+    expect(store.pages.get(id)!.body).toBe("Lunch with Anna\n\nThen sun\n");
+    // w2 was sent once and refused; w1 never was.
+    expect(accepts()).toHaveLength(2);
+    expect(await store.api.aiAutoApply()).toEqual([]);
+    expect(errorShown()).toBeNull();
+    store.stop();
+  });
+
+  it("applies only note writes, whatever else the server lists as applied without asking", async () => {
+    const { store, propose, start, accepts, pass, action } = await workspace();
+    propose({ id: "t1", tool: "tasks_create", arguments: { title: "Call the bank" }, auto_apply: true });
+    await start();
+    await pass();
+
+    expect(accepts()).toEqual([]);
+    expect(action("t1").status).not.toBe("applied");
+    expect(await store.api.aiAutoApply()).toHaveLength(1);
+    store.stop();
+  });
+
+  it("makes the day's note again when it vanished between the read and the accept", async () => {
+    const { server, store, propose, start, race, seal, opened, accepts, action } = await workspace();
+    propose({ id: "w1", tool: "notes_append", arguments: { date: DAY, text: TEXT }, auto_apply: true });
+    const daily = crypto.randomUUID();
+    const saved = server.stamp();
+    server.state.pages.push({ id: daily, kind: "page", title: null, ciphertext: await seal(daily, { title: DAY, body: "Morning walk" }), key_version: 1, tags: [], links: [], updated_at: saved });
+    // Another device deletes the day's note; this one still lists it.
+    race(() => { server.state.pages = server.state.pages.filter((p: { id: string }) => p.id !== daily); });
+    await start();
+    await vi.waitFor(() => expect(action("w1").status).toBe("applied"));
+
+    expect(accepts().map((b: any) => b.sealed)).toEqual([
+      { id: daily, ciphertext: expect.any(String), key_version: 1, category: null, date: null, tag_names: [], base_updated_at: saved },
+      { id: expect.not.stringMatching(daily), ciphertext: expect.any(String), key_version: 1, category: null, date: null, tag_names: [], created: true, parent_id: expect.any(String) }
+    ]);
+    expect(await opened(accepts()[1].sealed)).toEqual({ title: DAY, body: `${TEXT}\n` });
     expect(errorShown()).toBeNull();
     store.stop();
   });
