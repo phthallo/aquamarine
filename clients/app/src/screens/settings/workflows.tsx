@@ -667,7 +667,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
               </div>
             </Show>
           </Show>
-          <div class="field" role="radiogroup" aria-labelledby="workflow-changes">
+          <div class="field" role="group" aria-labelledby="workflow-changes">
             <span class="label" id="workflow-changes">Changes</span>
             <div class="check-list">
               <label class="check"><input type="radio" name="workflow-saves" checked={!saves()} onChange={() => batch(() => { setSaves(false); setSaveAfter(false); })} />Ask me first</label>
