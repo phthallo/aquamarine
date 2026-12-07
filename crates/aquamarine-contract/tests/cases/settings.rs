@@ -44,6 +44,11 @@ pub const CASES: &[Case] = &[
         "settings/import-refuses-no-files-and-bad-zips",
         import_refused,
     ),
+    case(
+        "settings/import-refuses-an-upload-over-100-mb",
+        import_too_large,
+    ),
+    case("settings/import-one-at-a-time", import_one_at_a_time),
     case("settings/export", export),
     case("settings/export-vault-zip", export_zip),
     case("settings/export-zip-refuses-sealed-pages", export_sealed),
@@ -1260,6 +1265,83 @@ fn import_refused(env: &Env) -> Outcome {
         Body::Files(&[("vault", "bad.zip", b"nope")]),
     )?
     .refused(422, "That file is not a zip archive.")
+}
+
+/// An import request sent over a raw connection: the headers say
+/// `length` bytes of body and only `sent` follow, so the server waits for
+/// the rest until the stream is dropped.
+fn partial_import(
+    ws: &Workspace,
+    length: usize,
+    sent: &[u8],
+) -> Result<std::net::TcpStream, String> {
+    use std::io::Write;
+    let base = std::env::var("CONTRACT_BASE_URL").map_err(|e| e.to_string())?;
+    let host = base
+        .trim_end_matches('/')
+        .strip_prefix("http://")
+        .ok_or("CONTRACT_BASE_URL is not http://")?
+        .to_string();
+    let mut stream = std::net::TcpStream::connect(&host).map_err(|e| e.to_string())?;
+    let head = format!(
+        "POST /api/v1/settings/import HTTP/1.1\r\nHost: {host}\r\nAccept: application/json\r\n\
+         Authorization: Bearer {}\r\nX-Aquamarine-Account: {}\r\n\
+         Content-Type: multipart/form-data; boundary=contract\r\nContent-Length: {length}\r\n\r\n",
+        ws.token,
+        ws.account(),
+    );
+    stream
+        .write_all(head.as_bytes())
+        .and_then(|()| stream.write_all(sent))
+        .map_err(|e| e.to_string())?;
+    Ok(stream)
+}
+
+/// An upload that says it is over 100 MB is refused before its body is read.
+fn import_too_large(env: &Env) -> Outcome {
+    use std::io::Read;
+    let ws = env.workspace()?;
+    let mut stream = partial_import(&ws, 100 * 1024 * 1024 + 1, b"")?;
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .map_err(|e| e.to_string())?;
+    let mut answer = vec![0u8; 4096];
+    let n = stream
+        .read(&mut answer)
+        .map_err(|e| format!("no answer before the body was sent: {e}"))?;
+    let answer = String::from_utf8_lossy(&answer[..n]);
+    if !answer.starts_with("HTTP/1.1 413") || !answer.contains("The upload is larger than 100 MB.")
+    {
+        return Err(format!("answer: {answer}"));
+    }
+    Ok(())
+}
+
+/// While one import of a workspace is still uploading, another is refused;
+/// once the first connection goes, imports run again.
+fn import_one_at_a_time(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let other = env.workspace()?;
+    let wait_for = |status: u16| -> Result<Resp, String> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            let resp = ws.call("POST", "/settings/import", Body::None)?;
+            if resp.status == status || std::time::Instant::now() > deadline {
+                return Ok(resp);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    };
+    let first = partial_import(&ws, 1_000, b"--contract\r\n")?;
+    wait_for(409)?.refused(
+        409,
+        "An import is already running in this workspace. Try again when it finishes.",
+    )?;
+    other
+        .call("POST", "/settings/import", Body::None)?
+        .refused(422, "Choose a vault zip or some .md files.")?;
+    drop(first);
+    wait_for(422)?.refused(422, "Choose a vault zip or some .md files.")
 }
 
 fn export(env: &Env) -> Outcome {

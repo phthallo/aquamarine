@@ -1849,7 +1849,7 @@
           "scope": [
             "write:notes"
           ],
-          "description": "Imports Markdown, as a multipart `vault` zip or `notes[]` files."
+          "description": "Imports Markdown, as a multipart `vault` zip or `notes[]` files. Answers 413 for an upload over 100 MB, and 409 while another import of the workspace is running."
         }
       ]
     },
