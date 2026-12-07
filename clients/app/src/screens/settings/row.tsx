@@ -26,11 +26,27 @@ export function MoreMenu(props: { label: string; actions: (MenuAction | false | 
 
 // An add form that stays closed until its button is pressed. `open` is
 // owned by the caller, which also opens it to edit an entry.
-export function AddForm(props: { label: string; open: boolean; onOpen: () => void; children: JSX.Element }) {
+export function AddForm(props: { label: string; open: boolean; onOpen: () => void; disabled?: boolean; title?: string; children: JSX.Element }) {
   return (
     <Show when={props.open} fallback={
-      <div class="row add"><Button size="sm" variant="outline" onClick={() => props.onOpen()}>{props.label}</Button></div>
+      <div class="row add"><Button size="sm" variant="outline" disabled={props.disabled} title={props.title} onClick={() => props.onOpen()}>{props.label}</Button></div>
     }>{props.children}</Show>
+  );
+}
+
+// Shown on controls that stay disabled while "Use AI" is off.
+export const NEEDS_AI = "Turn on Use AI first.";
+
+export function Field(props: { label: string; children: JSX.Element }) {
+  return <label class="field"><span class="label">{props.label}</span>{props.children}</label>;
+}
+
+export function FormActions(props: { submit: string; onCancel: () => void }) {
+  return (
+    <div class="form-actions">
+      <Button size="sm" type="submit">{props.submit}</Button>
+      <Button size="sm" variant="outline" type="button" onClick={() => props.onCancel()}>Cancel</Button>
+    </div>
   );
 }
 

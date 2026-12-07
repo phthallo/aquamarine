@@ -136,6 +136,8 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Routine, routine run.** A routine is an ordered list of steps for a recurring part of the day; a run is one pass through its steps. See [routines](routines/routines.md) and [routine runs](routines/routine-runs.md).
 
+**Workflow, workflow run.** A workflow is a job a member sets up for themselves in Settings, "Models and tools". It starts only when the member runs it, at a time on chosen days, every few hours, or when a record changes, and it either follows written instructions with the AI or runs one tool with no AI. A workflow run is one pass of it. Runs happen on the server with nobody watching. See [workflows](workflows.md).
+
 **Task.** A record for one thing to do, with a title, status and optional dates, length, priority, project, tags, subtasks and recurrence.
 
 ## Extensions
@@ -149,6 +151,8 @@ One paragraph per term. Every document uses these words with these meanings. A w
 **Encrypted workspace.** A workspace where page titles and bodies (and chosen extension collections) are end-to-end encrypted: the server stores only ciphertext. See the [privacy model](../privacy-model.md).
 
 **Account key.** The key that lets this person's devices open an encrypted workspace's records. A device must be approved before it holds it.
+
+**Key copy.** A copy of an encrypted collection's key that a member gives the server for one workflow, from the desktop app, so that the workflow's runs can read that collection while no device is on. It ends on a date the member chooses (7, 30 or 90 days) and on other events. While it exists, the server can read the whole collection. See [workflows](workflows.md#key-copies).
 
 **Workspace folder.** The folder on disk where the desktop app keeps a Markdown copy of the workspace's notes and task lists, which the user may also edit with other tools. Desktop only. Never called a vault in these documents.
 

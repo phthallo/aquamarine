@@ -256,6 +256,14 @@ impl Session {
         })
     }
 
+    /// The name the changes this session makes over MCP are recorded under.
+    pub(crate) fn client_name(&self) -> &str {
+        self.name
+            .as_deref()
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or("MCP client")
+    }
+
     /// The extension a token was made for, whatever its kind.
     pub fn extension_id(&self) -> Option<&str> {
         self.extension_id.as_deref()

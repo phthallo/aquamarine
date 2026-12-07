@@ -43,6 +43,7 @@
     "remote": false,
     "server": null,
     "undoable": true,
+    "auto_apply": false,
     "applied_at": "2026-11-12T00:00:00.000Z",
     "client": null,
     "created_at": "2026-11-12T00:00:00.000Z"

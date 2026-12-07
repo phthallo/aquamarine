@@ -20,6 +20,7 @@ mod decision;
 pub mod endpoint;
 mod executor;
 mod extension_tools;
+pub(crate) mod fixed_step;
 mod mcp;
 pub(crate) mod oauth;
 pub mod personal_summary;
@@ -31,6 +32,7 @@ pub mod settings;
 mod stream;
 pub mod suggestions;
 mod toolbox;
+mod web_fetch;
 pub mod web_search;
 mod workspace;
 
@@ -53,12 +55,12 @@ pub fn router() -> Router<AppState> {
 }
 
 /// `Api::V1::Ai::BaseController#require_ai_enabled`.
-fn require_ai_enabled(user: &crate::auth::User) -> Result<(), ApiError> {
+pub(crate) fn require_ai_enabled(user: &crate::auth::User) -> Result<(), ApiError> {
     if user.ai_enabled {
         Ok(())
     } else {
         Err(ApiError::forbidden(
-            "Turn on AI in Settings > Assistant first.",
+            "Turn on Use AI in Settings > Behaviour first.",
         ))
     }
 }

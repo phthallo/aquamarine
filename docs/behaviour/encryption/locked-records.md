@@ -2,7 +2,7 @@
 
 ## Summary
 
-A record is locked on a device that has no key for its collection: the device is not approved, or the key was never shared with it. The device still receives the record as ciphertext. Screens show a placeholder instead of the content, and actions that need the text are refused. Locked state is not stored; it is worked out from the record and this device's keys, so it ends as soon as the device is approved ([approve a device](approve-a-device.md)).
+A record is locked on a device that has no key for its collection: the device is not approved, or the key was never shared with it. The device still receives the record as ciphertext. Screens show a placeholder instead of the content, and actions that need the text are refused. Locked state is not stored; it is worked out from the record and this device's keys, so it ends as soon as the device is approved ([approve a device](approve-a-device.md)). The server also cannot read these records, except while a member has given it a key copy of the collection for a workflow, which lets it read them during that workflow's runs ([workflows](../workflows.md#key-copies)).
 
 ## The simple case
 

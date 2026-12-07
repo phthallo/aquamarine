@@ -32,7 +32,89 @@ pub fn router() -> Router<AppState> {
         .route("/notifications/{id}", patch(update).put(update))
 }
 
-const KINDS: &[&str] = &["routine_due", "sync_error"];
+const KINDS: &[&str] = &[
+    "routine_due",
+    "sync_error",
+    "workflow_failed",
+    "workflow_key",
+    "workflow_key_ending",
+    "workflow_key_removed",
+    "workflow_key_saved",
+    "workflow_key_search",
+    "workflow_limit",
+    "workflow_loop",
+    "workflow_review",
+    "workflow_waiting",
+];
+
+/// What a notification for one member says.
+pub(crate) struct ForMember<'a> {
+    pub(crate) account: Uuid,
+    pub(crate) user: Uuid,
+    pub(crate) kind: &'a str,
+    pub(crate) title: &'a str,
+    pub(crate) body: Option<&'a str>,
+    pub(crate) path: &'a str,
+}
+
+/// Saves a notification only `user` sees, and answers its id. A row without
+/// `user_id` is shown to every member ([`VISIBLE`]). Call it in a
+/// transaction.
+pub(crate) async fn notify_member(
+    conn: &mut PgConnection,
+    notification: ForMember<'_>,
+) -> Result<Uuid, sqlx::Error> {
+    let cut = |text: &str| text.chars().take(200).collect::<String>();
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO notifications (account_id, user_id, kind, title, body, path, created_at, \
+         updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING id",
+    )
+    .bind(notification.account)
+    .bind(notification.user)
+    .bind(notification.kind)
+    .bind(cut(notification.title))
+    .bind(notification.body.map(cut))
+    .bind(notification.path)
+    .bind(time::now())
+    .fetch_one(&mut *conn)
+    .await?;
+    logged(conn, notification.account, id).await?;
+    Ok(id)
+}
+
+/// Gives a notification a new title, logged as `logged` logs a new one.
+pub(crate) async fn retitle(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: Uuid,
+    title: &str,
+) -> Result<(), sqlx::Error> {
+    let title: String = title.chars().take(200).collect();
+    sqlx::query("UPDATE notifications SET title = $2, updated_at = $3 WHERE id = $1")
+        .bind(id)
+        .bind(title)
+        .bind(time::now())
+        .execute(&mut *conn)
+        .await?;
+    let mut changes = Changes::new(account);
+    changes.updated("Notification", id);
+    let _ = changes.save(conn).await?;
+    Ok(())
+}
+
+/// Logs a new notification in `changes`, so that a client that syncs shows
+/// it without reloading. No workflow watches notifications.
+pub(crate) async fn logged(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: Uuid,
+) -> Result<(), sqlx::Error> {
+    let mut changes = Changes::new(account);
+    changes.created("Notification", id);
+    // A notification causes no webhook event and no provider push.
+    let _ = changes.save(conn).await?;
+    Ok(())
+}
 
 /// The notifications member `$2` of workspace `$1` sees, with their own
 /// `read_at`.

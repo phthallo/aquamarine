@@ -5,15 +5,15 @@
 //! `extension_tools.rs`.
 use std::collections::HashMap;
 
-use chrono::{Days, NaiveTime};
+use chrono::{Days, NaiveDate, NaiveTime};
+use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::toolbox::RESULT_LIMIT;
-use crate::auth::Session;
 use crate::changes::Changes;
-use crate::key_ring::Keys;
+use crate::key_ring::{KeySource, Keys};
 use crate::params::{self, Params};
 use crate::routes::pages::publications::{self, DISPLAY, Publisher};
 use crate::routes::pages::{archive_page, like_escape, restore_page, save_page};
@@ -53,7 +53,7 @@ impl Writes {
 /// One of `McpWorkspace::AGENT_TOOLS`.
 pub(super) struct Tool {
     pub(super) name: &'static str,
-    /// The `ApiScope` an MCP token needs, or [`ANY_READ`].
+    /// The `ApiScope` an MCP token needs, or [`ANY_READ`] or [`ANY_WRITE`].
     pub(super) scope: &'static str,
     pub(super) write: bool,
     pub(super) description: &'static str,
@@ -62,6 +62,11 @@ pub(super) struct Tool {
 
 /// `ApiScope::ANY_READ`: any read scope will do.
 pub(super) const ANY_READ: &str = "any read";
+/// Any write scope will do. The tool itself only reads.
+pub(super) const ANY_WRITE: &str = "any write";
+/// Served to MCP clients only, by `endpoint::call`; the app's own AI never
+/// sees them.
+pub(super) const MCP_TOOLS: &[&str] = &["workflows_list"];
 /// `McpWorkspace::AI_TOOLS`, which MCP clients never see.
 pub(super) const AI_TOOLS: &[&str] = &[
     "notes_move",
@@ -171,7 +176,7 @@ pub(super) fn tools() -> Vec<Tool> {
         name,
         scope,
         // Every scope but a read is proposed, including ones added later.
-        write: scope != ANY_READ && !scope.starts_with("read:"),
+        write: scope != ANY_READ && scope != ANY_WRITE && !scope.starts_with("read:"),
         description,
         input_schema: json!({ "type": "object", "properties": properties, "required": required }),
     };
@@ -226,9 +231,13 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_append",
             "write:notes",
-            "Add Markdown to the end of a note, keeping what it holds.",
-            json!({ "id": id, "text": body }),
-            &["id", "text"],
+            "Add Markdown to the end of a note, keeping what it holds. Name the note by `id`, or give `date` for a daily note.",
+            json!({
+                "id": id,
+                "date": { "type": "string", "description": "In place of id: YYYY-MM-DD, or today, for that day's daily note, which is made when missing" },
+                "text": body,
+            }),
+            &["text"],
         ),
         tool(
             "notes_replace_section",
@@ -371,6 +380,13 @@ pub(super) fn tools() -> Vec<Tool> {
             &["query"],
         ),
         tool(
+            "workflows_list",
+            ANY_WRITE,
+            "List the owner's workflows that start when a record is added, changed or deleted: each one's name, the record kind (`on_record`: Task, CalendarEvent or Page) and action (`on_action`: created, updated or deleted) that start it, and `may_loop`, true when it was paused because its runs kept starting from an MCP client's changes. A write of yours that matches one starts it. Call this before writing in response to a change you observed.",
+            json!({}),
+            &[],
+        ),
+        tool(
             "notes_move",
             "write:notes",
             "Move a page or folder into a folder or section, or to the top level when `parent_id` is null.",
@@ -469,14 +485,15 @@ pub(super) fn tools() -> Vec<Tool> {
 }
 
 /// Runs one tool. A refusal the API would answer with a 4xx status is the
-/// tool's failure; anything else is an error. `session`: an MCP client's,
-/// whose aqm_ token may carry the keys of end-to-end encrypted notes and
-/// events, which the tool then reads and writes as the REST controllers do.
-/// Only callers that keep no copy of the text pass it.
+/// tool's failure; anything else is an error. `keys_from`: an MCP client's
+/// aqm_ token, or a keyed workflow run's copies, which may hold the keys of
+/// end-to-end encrypted notes and events; the tool then reads and writes
+/// them as the REST controllers do. Only callers that keep no copy of the
+/// text pass it, and a workflow's copies only for a read.
 pub(super) async fn run(
     conn: &mut PgConnection,
     ws: &Ws,
-    session: Option<&Session>,
+    keys_from: Option<KeySource<'_>>,
     writes: &mut Writes,
     name: &str,
     args: &Map<String, Value>,
@@ -488,9 +505,9 @@ pub(super) async fn run(
     } else {
         None
     };
-    let keys = match (session, collection) {
-        (Some(session), Some(collection)) => {
-            sealed::keys(conn, session, ws.account_id, collection).await?
+    let keys = match (keys_from, collection) {
+        (Some(source), Some(collection)) => {
+            sealed::keys(conn, source, ws.account_id, collection).await?
         }
         _ => None,
     };
@@ -610,11 +627,29 @@ pub(super) async fn change_publication(
 }
 
 /// An event's id, ciphertext and key version, sealed by the app when the
-/// user accepted an events_create on an encrypted calendar.
+/// user accepted an events_create on an encrypted calendar. An extension
+/// record and a note are sent the same way.
 pub(super) struct SealedEvent {
     pub(super) id: Uuid,
     pub(super) ciphertext: String,
     pub(super) key_version: i32,
+    pub(super) page: SealedPage,
+}
+
+/// What the app sends with a note it sealed, besides the ciphertext.
+#[derive(Default)]
+pub(super) struct SealedPage {
+    /// What the app parsed from the body before sealing it.
+    pub(super) category: Option<String>,
+    pub(super) date: Option<String>,
+    /// Comma-separated.
+    pub(super) tag_names: Option<String>,
+    /// The page's `updated_at` as the app read it.
+    pub(super) base_updated_at: Option<String>,
+    /// The page does not exist yet.
+    pub(super) created: bool,
+    /// The folder a new daily note goes in.
+    pub(super) parent_id: Option<String>,
 }
 
 /// `CalendarEvent.sealed_fields`.
@@ -672,11 +707,11 @@ fn event_params(ws: &Ws, args: &Map<String, Value>) -> Result<Params, ApiError> 
             attrs.insert(key.into(), value.clone());
         }
     }
-    for key in ["starts_at", "ends_at"] {
+    for (key, label) in [("starts_at", "Starts at"), ("ends_at", "Ends at")] {
         if present(args, key) {
             let value = text(args, key);
             if time::parse_time(&value, ws.zone).is_none() {
-                return Err(refused(&format!("{key} is not a time")));
+                return Err(refused(&format!("{label} is not a time")));
             }
             attrs.insert(key.into(), Value::String(value));
         }
@@ -852,6 +887,29 @@ fn present(args: &Map<String, Value>, key: &str) -> bool {
 
 fn text(args: &Map<String, Value>, key: &str) -> String {
     args.get(key).map(params::to_s).unwrap_or_default()
+}
+
+/// The day whose daily note a `notes_append` names with `date`; `None` when
+/// it names its note by `id`. `today` is today in `zone`. `Err` is what the
+/// tool answers when it names no note.
+pub(super) fn daily_date(
+    args: &Map<String, Value>,
+    zone: Tz,
+) -> Result<Option<NaiveDate>, &'static str> {
+    if present(args, "id") {
+        return Ok(None);
+    }
+    if !present(args, "date") {
+        return Err("give the note's id, or the date of a daily note");
+    }
+    let date = text(args, "date");
+    let date = date.trim();
+    if date.eq_ignore_ascii_case("today") {
+        return Ok(Some(time::today(zone)));
+    }
+    NaiveDate::parse_from_str(date, "%Y-%m-%d")
+        .map(Some)
+        .map_err(|_| "date must be YYYY-MM-DD or today")
 }
 
 /// `body` with `text` after it, a blank line between them.
@@ -1873,6 +1931,27 @@ mod tests {
             "# Log\n- one\n\n- two\n"
         );
         assert_eq!(appended("", "- two\n"), "- two\n");
+    }
+
+    #[test]
+    fn an_append_names_its_note_by_id_or_by_the_date_of_a_daily_note() {
+        let zone = time::zone("Australia/Sydney");
+        let day = |args: Value| daily_date(args.as_object().unwrap(), zone);
+        let date = NaiveDate::from_ymd_opt(2026, 12, 7);
+        assert_eq!(day(json!({ "date": "2026-12-07" })), Ok(date));
+        assert_eq!(day(json!({ "id": " ", "date": " 2026-12-07 " })), Ok(date));
+        assert_eq!(day(json!({ "date": "Today" })), Ok(Some(time::today(zone))));
+        assert_eq!(day(json!({ "id": "p1", "date": "2026-12-07" })), Ok(None));
+        for bad in ["tomorrow", "07/12/2026", "2026-13-01", "2026-12-07T09:00"] {
+            assert_eq!(
+                day(json!({ "date": bad })),
+                Err("date must be YYYY-MM-DD or today"),
+            );
+        }
+        assert_eq!(
+            day(json!({ "date": null })),
+            Err("give the note's id, or the date of a daily note"),
+        );
     }
 
     #[test]

@@ -64,7 +64,7 @@ There is no tool to delete or move a note, restore an archived one, or work with
 
 **Resources.** A client can read `aquamarine://notes/{id}`, `aquamarine://tasks/{id}` and `aquamarine://routines/{id}`; each needs that family's read scope. The resource list shows the 200 most recent notes, and only with `read:notes`. An unknown address answers "no resource at <uri>".
 
-**What it says about itself.** The server describes itself as: Notes, tasks, routines and extension records of the Aquamarine workspace "<name>". Dates are in <timezone>. A client should send dates in that time zone.
+**What it says about itself.** The server describes itself as: Notes, tasks, routines and extension records of the Aquamarine workspace "<name>". Dates are in <timezone>. A client should send dates in that time zone. For a token that can write, it adds: Writes here may start the owner's workflows. Call workflows_list before writing in response to a change you observed.
 
 **Failures.** "not found" for a missing record, the validation message for an invalid one, and for publishing, the list of unreachable links. A missing scope is a 403 before the message is read, with the scopes the token has.
 

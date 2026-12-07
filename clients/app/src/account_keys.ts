@@ -109,6 +109,27 @@ export interface RotateBody {
 }
 export interface KeyTokenBody { secret: string; secret_digest: string; public_key: string; encrypted_private_key: string; certificate: string; signer_id: string; grants: cc.Grant[] }
 
+// What keys_workflow_key is asked for; see `Request` in
+// src-tauri/src/keys/workflow_key.rs.
+export interface WorkflowKeyRequest {
+  // The server's origin: the app pins the holder key per server.
+  server: string;
+  account_id: string; workflow_id: string; workflow_name: string;
+  collections: [string, string, number][];
+  days: number; provider_host: string; holder_public_key: string;
+  web_search: boolean; search_host: string | null; saves: boolean; shared: boolean;
+  search_after_read: boolean; save_after_read: boolean;
+}
+// The grant for PUT /workflows/:id/key, or `key` on PATCH /workflows/:id,
+// with the values the native dialog stated.
+export interface WorkflowKeyGrant {
+  collections: { extension_id: string; collection: string; key_version: number; ephemeral_public_key: string; wrapped_key: string }[];
+  expires_at: string; provider_host: string; web_search: boolean; saves: boolean;
+  search_after_read: boolean; save_after_read: boolean;
+  // Present only when web search is allowed.
+  search_host?: string;
+}
+
 export interface KeyBackend {
   desktop: boolean;
   load(accountId: string, identity: IdentityIndex, collections: { keys: SignedGrant[] }): Promise<KeyStatus>;
@@ -128,6 +149,8 @@ export interface KeyBackend {
   rekey(args: RekeyArgs): Promise<RekeyBody>;
   share(accountId: string, identityKeyId: string): Promise<SignedGrant[]>;
   keyToken(accountId: string, collections: [string, string, number][]): Promise<KeyTokenBody>;
+  // Asks in a native dialog, then wraps the keys to the server's holder key.
+  workflowKey(request: WorkflowKeyRequest): Promise<WorkflowKeyGrant>;
   forget(): Promise<void>;
 }
 
@@ -167,6 +190,7 @@ export function desktopBackend(): KeyBackend {
     }),
     share: (accountId, identityKeyId) => invoke("keys_share", { accountId, identityKeyId }),
     keyToken: (accountId, collections) => invoke("keys_key_token", { accountId, collections }),
+    workflowKey: (request) => invoke("keys_workflow_key", { request }),
     forget: () => invoke("keys_forget")
   };
 }
@@ -343,6 +367,7 @@ export function webBackend(storage: { read(key: string): string | null; write(ke
     rekey: refuse,
     share: refuse,
     keyToken: refuse,
+    workflowKey: refuse,
     async forget() {
       for (const k of keys.values()) k.fill(0);
       keys.clear();

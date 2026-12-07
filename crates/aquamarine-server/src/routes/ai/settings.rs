@@ -15,6 +15,7 @@ use super::decision::Saved;
 use super::{decrypt, internal, providers, require_ai_enabled, web_search};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
+use crate::routes::workflows;
 use crate::{ApiError, AppState, time};
 
 pub struct SettingsController;
@@ -88,6 +89,10 @@ async fn payload(
         decision_base_url: decision.base_url().map(str::to_string),
         decision_model: decision.model().map(str::to_string),
         decision_key_set: decision.key_set(),
+        workflow_triggers: workflows::TRIGGERS
+            .iter()
+            .map(|kind| (*kind).to_string())
+            .collect(),
     })
 }
 
@@ -149,12 +154,17 @@ async fn update(
     if let Some(value) = params.scalar("ai_enabled").and_then(params::boolean)
         && value != enabled
     {
+        let mut tx = sqlx::Connection::begin(&mut *conn).await?;
         sqlx::query("UPDATE users SET ai_enabled = $2, updated_at = $3 WHERE id = $1")
             .bind(ctx.user.id)
             .bind(value)
             .bind(time::now())
-            .execute(&mut *conn)
+            .execute(&mut *tx)
             .await?;
+        if !value {
+            crate::routes::workflow_keys::delete_of_user(&mut tx, ctx.user.id).await?;
+        }
+        tx.commit().await?;
         enabled = value;
     }
     Ok(Json(

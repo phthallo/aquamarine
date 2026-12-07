@@ -2,7 +2,7 @@
 
 ## Summary
 
-Encryption is turned on per collection, from Settings, Encryption: the "Notes and calendar" rows under "Account key" (pages and calendar events) and "Extension data encryption" (each extension collection, desktop only). A collection has its own key, wrapped to the [account key](account-key.md). After it is on, this device seals records before sending, the server stores ciphertext, and devices without the key see [locked records](locked-records.md). A collection can later be moved to a new key. The same keys can be given to an MCP client in a key token.
+Encryption is turned on per collection, from Settings, Encryption: the "Notes and calendar" rows under "Account key" (pages and calendar events) and "Extension data encryption" (each extension collection, desktop only). A collection has its own key, wrapped to the [account key](account-key.md). After it is on, this device seals records before sending, the server stores ciphertext, and devices without the key see [locked records](locked-records.md). A collection can later be moved to a new key. The same keys can be given to an MCP client in a key token. A member can also give the server a copy of a collection's key for one workflow (a key copy); while it exists, the server can read that collection during that workflow's runs ([workflows](../workflows.md#key-copies)).
 
 ## The simple case
 
@@ -24,7 +24,7 @@ stateDiagram-v2
 
 ### Starting
 
-Each row shows its state. For the core collections the hint is "Encrypted on the server" or "End-to-end encrypted, key N", with ". This device has no key" added when the device lacks it. The buttons are "Encrypt end to end" and "Move to a new key". They need the full account key, so they are on the desktop app only; a browser shows "Set up the account key in the desktop app first." before a key exists, and no buttons after. The confirm for notes reads "Titles and bodies are encrypted on this device. The server still sees each note's tags, category, date, icon, folder and when it changed. The server can no longer search inside notes or export them as a zip, and publishing a note sends its text from this device." Pages seal their title and body together; events seal title, location, meeting link and linked records. Events that came from Google stay plain. In an extension collection's row the button reads "Encrypting" or "Re-encrypting" while it works, and every button in the group is disabled.
+Each row shows its state. For the core collections the hint is "Encrypted on the server" or "End-to-end encrypted, key N", with ". This device has no key" added when the device lacks it. The buttons are "Encrypt end to end" and "Move to a new key". They need the full account key, so they are on the desktop app only; a browser shows "Set up the account key in the desktop app first." before a key exists, and no buttons after. The confirm for notes reads "Titles and bodies are encrypted on this device. The server still sees each note's tags, category, date, icon, folder and when it changed. The server can no longer search inside notes or export them as a zip, and publishing a note sends its text from this device." Pages seal their title and body together; events seal title, location, meeting link and linked records. Events that came from Google stay plain. While a workflow holds a key copy of the collection, a line under its row reads "The server holds a copy of this key for the workflow "<name>" until 6 Jan 2027." (for another member's workflow, "...for <owner's name>'s workflow "<name>"..."; after the end, "The server's copy of this key for the workflow "<name>" ended on 6 Jan 2027."), with a "Remove" button for the workflow's owner and for an owner or admin. In an extension collection's row the button reads "Encrypting" or "Re-encrypting" while it works, and every button in the group is disabled.
 
 ### Ending at once
 
@@ -40,7 +40,7 @@ The records are read, sealed and sent. Moving notes to a new key also re-seals e
 
 ### Finishing
 
-The row shows the new key number. Other devices with a key open the records; others show them locked. A page sealed before titles were sealed keeps its title readable until a re-key seals it. A device writing to a sealed collection gets a locked refusal if encryption was turned on elsewhere; the client reloads keys and retries once.
+Moving a collection to a new key removes every key copy of it, whoever gave it, and each owner of a workflow that held one is notified. The row shows the new key number. Other devices with a key open the records; others show them locked. A page sealed before titles were sealed keeps its title readable until a re-key seals it. A device writing to a sealed collection gets a locked refusal if encryption was turned on elsewhere; the client reloads keys and retries once.
 
 Search over encrypted records runs on this device. Linked records, mentions, the daily note and imports are worked out on the device, since the server cannot read titles. A plain note that links an encrypted extension record saves the kind of record, not its name.
 

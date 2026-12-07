@@ -1351,7 +1351,7 @@
           ],
           "path": "/ai/settings",
           "scope": "full",
-          "description": "The signed-in user's AI settings: whether AI is on and ready, their providers, their MCP servers and their decision model. The decision model is `decision_format` (`system_one` or `cloudflare`), `decision_base_url` and `decision_model` (null for the format's default), and `decision_key_set` when they saved a key. The key itself is never returned."
+          "description": "The signed-in user's AI settings: whether AI is on and ready, their providers, their MCP servers and their decision model. The decision model is `decision_format` (`system_one` or `cloudflare`), `decision_base_url` and `decision_model` (null for the format's default), and `decision_key_set` when they saved a key. The key itself is never returned. `workflow_triggers` lists the kinds of trigger this server accepts for a workflow."
         },
         {
           "verbs": [
@@ -1613,6 +1613,107 @@
           "path": "/ai/suggestions",
           "scope": "full",
           "description": "Proposes new tasks, events, notes, people and links from up to 8 note paragraphs. Each item in `paragraphs` has `id`, `text` (at most 2,000 characters) and an optional `context` of at most 300 characters: the headings, the line ending in \":\" and the parent bullets that the paragraph sits under. The model reads the context with the paragraph but never quotes it. `anchor_date` (optional, YYYY-MM-DD) is the note's own day, and relative dates are read from it instead of today. `known` lists the matches the app already shows, by `paragraph_id` and `span`. `candidates` lists up to 20 records the app has, each with `id`, `kind` (task, event, note, person, link or record), `title` and optional `start`, `end` and `due`. A record is an entry of a content collection and also has `collection`, the collection's name, at most 60 characters. `note` is an optional `{title, tags, kind}` about the whole note: a title of at most 200 characters, at most 20 tags, and the kind that the app reads the note as. Each tag and the kind are at most 60 characters. Each suggestion has `paragraph_id`, `span` (UTF-16 offsets), `kind`, `fields` (always a short title of at most 60 characters, or \"title\" in `blanks`), `blanks` (fields the text does not state, left empty), `confidence` (0.35 to 1) and `label`. A suggestion may also have `same_as` (`{id, p}`) when it is one of the candidates, `group`, shared by suggestions about the same thing, and `owner`, from 0 to 1 when the model gave it: how likely the record is the writer's own plan rather than something the note describes. `note_kind` is the model's short label for the note (\"D&D session notes\", \"pasted email\"), at most 60 characters, or null for an ordinary note. A cheap model picks the paragraphs worth reading, and only those reach the user's model. When the user saved a key or base URL for a decision model, that model picks them, and the cheap model is also asked when the decision model flags no paragraph. An unchanged paragraph is answered from a cache. `trace` gives `labelled_by`, `flagged`, `proposed` and `kept` counts for a request that reached a model, and is null when every paragraph came from the cache. Nothing is saved. Answers 403 with AI off. Answers 422 without a provider, with more than 20 candidates, with a context over 300 characters, with an `anchor_date` that is not a date, or with a note title, tag or tag count over its limit. Answers 409 when the workspace's notes are encrypted unless `allow_sealed` is true, 429 past 30 model requests a minute, and 502 when the provider fails."
+        }
+      ]
+    },
+    {
+      "title": "Workflows",
+      "endpoints": [
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/workflows",
+          "scope": "full",
+          "description": "The signed-in member's own workflows in this workspace, each with its `last_run` (`id`, `status`, `at`, `error` and `waiting`, the number of changes that run left to review), or null before the first run. `waiting_for_device` counts the notes its runs wrote that wait for one of the member's devices to encrypt and save them, which deleting the workflow removes. `next_run_at` is when a schedule or an interval next starts it, and null while it is paused."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/workflows",
+          "scope": "full",
+          "description": "Adds a workflow from `name` (at most 80 characters), `saves`, `enabled`, `fetches`, `remote_server_ids` (the member's own MCP servers), `trigger` and what it does: either `instructions` (at most 4,000 characters) for the AI, or a `tool` from `GET /workflows/tools` with `tool_arguments`, an object that fits the tool's `input_schema` and takes at most 20,000 characters of JSON. A workflow with a `tool` runs that one tool with no AI. A `manual` workflow starts only from `POST /workflows/:id/run`. A `schedule` starts on `days` (\"daily\", \"weekdays\", or day codes such as \"MO,WE\") at `run_at` (`HH:MM` in the workspace's time zone). An `interval` starts every `every_hours`, from 1 to 168. A `change` starts when a record of the kind `on_record` (\"Task\", \"CalendarEvent\" or \"Page\") is `on_action` (\"created\", \"updated\" or \"deleted\"). The fields of the other kinds are saved as null. A member has at most 20 in a workspace. Answers 201 and 422 for an invalid workflow. A workflow with `instructions` answers 403 with AI off; one with a `tool` does not need AI."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/workflows/tools",
+          "scope": "full",
+          "description": "The tools a workflow may run by itself, each as `name`, `label`, `description`, `input_schema`, `server` and `server_id`: the workspace's and its extensions' tools that change something, then every tool of the member's own MCP servers that are turned on and signed in. `server` and `server_id` are null for a tool of the workspace. A server's tool may be saved only on a workflow whose `remote_server_ids` has its `server_id`."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/workflows/writers",
+          "scope": "full",
+          "description": "With `record` (\"Task\", \"CalendarEvent\" or \"Page\"), answers `mcp_writers`: the names of the member's own scoped tokens that may write that kind of record here and were used in the last 30 days. A workflow started by that kind of record may loop with one of them. Answers 422 for another `record`."
+        },
+        {
+          "verbs": [
+            "PATCH"
+          ],
+          "path": "/workflows/:id",
+          "scope": "full",
+          "description": "Changes a workflow. `enabled: false` pauses it and clears `next_run_at`; `enabled: true` resumes it and sets `failures` to 0, and answers 403 with AI off unless the workflow has a `tool`. `next_run_at` is worked out again when the trigger's fields change or the workflow is resumed. The `tool` and `tool_arguments` are checked when they or `remote_server_ids` change. For a workflow with a key copy (`key`), an edit of `instructions` or `saves`, or one that gives it a `tool`, deletes the copy and fails a run reading with it, unless the request also sends `key` as `PUT /workflows/:id/key` takes it, which gives a new copy for the edited workflow. An edit that keeps the copy and turns on `fetches` or adds `remote_server_ids` answers 422 \"A workflow that reads encrypted data can't fetch web pages or use remote servers.\" and changes nothing."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/workflows/:id",
+          "scope": "full",
+          "description": "Removes a workflow with its runs and their proposed changes. What its runs saved stays. Answers 204."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/workflows/:id/run",
+          "scope": "full",
+          "description": "Starts a run now and answers 201 with its `run_id`, which `GET /ai/runs/:id` reads. Answers 429 past 30 runs a minute, and 422 when a run of the workflow is still running. A workflow with `instructions` answers 403 with AI off, and without an AI model 422 with the `run_id` of a run saved as failed; one with a `tool` needs neither."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/workflows/:id/runs",
+          "scope": "full",
+          "description": "The workflow's last 10 runs, newest first, each as `GET /ai/runs/:id` answers a run, with its actions and `keyed`, true for a run that read encrypted data with the workflow's key copy."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/workflows/key_holder",
+          "scope": "full",
+          "description": "The server's holder key (`public_key`, P-256 SPKI in unpadded base64url) that a desktop wraps a workflow key copy to, with `provider_host` (the host and port of the member's AI model) and `search_host` (of their web search provider, or null). Answers 422 when the server's encryption key is the development fallback, except in tests."
+        },
+        {
+          "verbs": [
+            "PUT"
+          ],
+          "path": "/workflows/:id/key",
+          "scope": "full",
+          "description": "Gives the server copies of collection keys for the member's own workflow, replacing any it had, and answers the workflow with `key`. The body has `collections` (each `extension_id`, `collection`, `key_version`, `ephemeral_public_key`, `wrapped_key`), `expires_at` (UTC, `YYYY-MM-DDTHH:MM:SSZ`, at most 90 days ahead), `provider_host`, `web_search`, `search_host`, `saves`, `search_after_read` and `save_after_read`, as the desktop's dialog showed them. `search_host` must be the host of the member's web search when `web_search` is true, and absent, null or empty otherwise. Once a run has read encrypted data it can no longer search the web, and its changes outside encrypted collections wait for the member also in \"Save at once\"; `search_after_read` (needs `web_search`) and `save_after_read` (needs `saves`), false when absent, lift each rule, and the owner is notified once per run that uses one (`workflow_key_search`, `workflow_key_saved`). Each key is wrapped with the AAD `workflow-key|<account>|<workflow>|<extension>|<collection>|<version>|<expires_at>|<provider_host>|<search_host>|<web_search>|<search_after_read>|<save_after_read>`, the last three `1` or `0`, and refused when it does not open with it. Refused when the AI model is not reached over https, except in tests or with private hosts allowed. Only a desktop session that holds the whole account key and the collection's current key may call it; in a shared workspace only an owner or admin, and every other member is notified. Refused for a workflow that runs one tool, fetches web pages or uses remote servers. Replacing a copy fails a run still reading with the old one. A run fails, and reads nothing, once the AI model's kind, address, API key or model name changes, or the server's encryption key changes; with web search, a change of the search's kind, address or API key leaves the run without web search. `PATCH /workflows/:id` takes the same object as `key` to keep the copy across an edit of the instructions or Changes mode."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/workflows/:id/key",
+          "scope": "full",
+          "description": "Deletes a workflow's key copies. The workflow's owner may, and an owner or admin may for any workflow in the workspace. A run reading with them fails. Answers 204."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/workflows/keys",
+          "scope": "full",
+          "description": "Every workflow in the workspace that holds key copies, for any member: `workflow_id`, `workflow_name`, `owner_name`, `collections` (with `label`), `expires_at`, `expired` (also true when the copy no longer opens because the server's encryption key changed), `web_search`, `search_after_read`, `save_after_read`, `provider_host`, `search_host` (null when web search is off) and `removable`. Never the instructions."
         }
       ]
     },
@@ -2100,13 +2201,19 @@
     {
       "name": "notes_append",
       "scope": "write:notes",
-      "description": "Add Markdown to the end of a note, keeping what it holds.",
+      "description": "Add Markdown to the end of a note, keeping what it holds. Name the note by `id`, or give `date` for a daily note.",
       "arguments": [
         {
           "name": "id",
           "type": "string",
-          "required": true,
+          "required": false,
           "description": "The record's id"
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "required": false,
+          "description": "In place of id: YYYY-MM-DD, or today, for that day's daily note, which is made when missing"
         },
         {
           "name": "text",
@@ -2745,6 +2852,12 @@
           "description": null
         }
       ]
+    },
+    {
+      "name": "workflows_list",
+      "scope": "any_write",
+      "description": "List the owner's workflows that start when a record is added, changed or deleted: each one's name, the record kind (`on_record`: Task, CalendarEvent or Page) and action (`on_action`: created, updated or deleted) that start it, and `may_loop`, true when it was paused because its runs kept starting from an MCP client's changes. A write of yours that matches one starts it. Call this before writing in response to a change you observed.",
+      "arguments": []
     }
   ],
   "mcp_resources": [

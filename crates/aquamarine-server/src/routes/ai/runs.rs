@@ -17,10 +17,10 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::agent::{self, SELECTION_LIMIT};
-use super::{actions, blocks, providers, require_ai_enabled};
+use super::{actions, blocks, fixed_step, providers, require_ai_enabled};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
-use crate::routes::tasks;
+use crate::routes::{tasks, workflows};
 use crate::{ApiError, AppState, time};
 
 pub struct RunsController;
@@ -45,6 +45,10 @@ const RATE: u32 = 30;
 const RATE_WINDOW: Duration = Duration::from_secs(60);
 const PROMPT_LIMIT: usize = 8_000;
 const STALE_AFTER_MINUTES: i64 = 15;
+/// How long past its time limit a run's job may stay taken in the queue
+/// before the run counts as stopped: the queue ends a job at the limit and
+/// then saves how it ended.
+const JOB_MARGIN: TimeDelta = TimeDelta::minutes(5);
 // `light`: a question about a quote in a note, answered with read-only
 // tools, the page around the quote and a few steps. `timezone`: the zone the
 // calendar on screen shows, used over the workspace's. `capture`: the user
@@ -165,6 +169,98 @@ async fn with_actions(
         .collect())
 }
 
+/// The last ten runs of a workflow, newest first, each as a run of a
+/// conversation is answered.
+pub(crate) async fn of_workflow(
+    conn: &mut PgConnection,
+    workflow: Uuid,
+    zone: Tz,
+) -> Result<Vec<Value>, ApiError> {
+    let rows = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM ai_runs WHERE workflow_id = $1 \
+         ORDER BY created_at DESC, id DESC LIMIT 10"
+    ))
+    .bind(workflow)
+    .fetch_all(&mut *conn)
+    .await?;
+    let runs = rows
+        .iter()
+        .map(AiRun::from)
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut out = with_actions(conn, &runs, zone).await?;
+    for (json, run) in out.iter_mut().zip(&runs) {
+        json["keyed"] = json!(run.context.get("keyed").and_then(params::boolean) == Some(true));
+    }
+    Ok(out)
+}
+
+/// Each run spends the user's model key.
+pub(crate) fn rate_limited(state: &AppState, user: Uuid) -> Result<(), ApiError> {
+    if state
+        .rate_limits
+        .exceeded_for("ai/runs", None, Some(user), RATE, RATE_WINDOW)
+    {
+        return Err(ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many requests. Try again in a minute.",
+        ));
+    }
+    Ok(())
+}
+
+/// Which runs [`fail_stale`] looks at.
+pub(crate) enum Stale {
+    Run(Uuid),
+    /// Every run of this workflow.
+    Workflow(Uuid),
+    /// Every run of every workflow.
+    Workflows,
+}
+
+/// Fails the runs left `running` for longer than a run's job may take, and
+/// says whether there were any. A workflow's run is left alone while its job
+/// is in the queue, waiting or taken no longer ago than a job may run: the
+/// scheduler looks at every such run each minute, the time counts from when
+/// the run was made, and the queue ends that job's run itself
+/// (`agent::discarded`). Nothing else ends a run whose job is gone, or whose
+/// job stays taken because the queue could not save how it ended.
+pub(crate) async fn fail_stale(conn: &mut PgConnection, which: Stale) -> Result<bool, sqlx::Error> {
+    let (scope, id) = match which {
+        Stale::Run(id) => ("id = $4", Some(id)),
+        Stale::Workflow(id) => ("workflow_id = $4", Some(id)),
+        Stale::Workflows => ("workflow_id IS NOT NULL", None),
+    };
+    let now = time::now();
+    let job_limit = TimeDelta::from_std(crate::jobs::timeout(crate::jobs::AI_RUN))
+        .unwrap_or(TimeDelta::minutes(STALE_AFTER_MINUTES))
+        + JOB_MARGIN;
+    // Nobody made a request for a workflow's run.
+    let sql = format!(
+        "UPDATE ai_runs SET status = 'failed', updated_at = $1, error = CASE \
+         WHEN workflow_id IS NULL THEN 'The request took too long and was stopped.' \
+         ELSE 'The run stopped before it finished.' END \
+         WHERE {scope} AND status = 'running' AND created_at < $2 \
+         AND (workflow_id IS NULL OR NOT EXISTS (SELECT 1 FROM queue_jobs q \
+         WHERE q.kind = '{}' AND q.args ->> 'run_id' = ai_runs.id::text AND q.failed_at IS NULL \
+         AND (q.claimed_at IS NULL OR q.claimed_at > $3))) \
+         RETURNING id",
+        crate::jobs::AI_RUN
+    );
+    let mut query = sqlx::query_scalar(&sql)
+        .bind(now)
+        .bind(now - TimeDelta::minutes(STALE_AFTER_MINUTES))
+        .bind(now - job_limit);
+    if let Some(id) = id {
+        query = query.bind(id);
+    }
+    let stopped: Vec<Uuid> = query.fetch_all(&mut *conn).await?;
+    for run in &stopped {
+        agent::forget_sealed_text(conn, *run).await?;
+        workflows::ended(conn, *run).await?;
+    }
+    Ok(!stopped.is_empty())
+}
+
 /// `runs.find(id)`: the user's runs in this workspace.
 async fn find(
     conn: &mut PgConnection,
@@ -172,9 +268,30 @@ async fn find(
     account: Uuid,
     id: &str,
 ) -> Result<AiRun, ApiError> {
+    found(conn, user, account, id, "").await
+}
+
+/// [`find`] for a conversation the user can read and reply to. A workflow's
+/// run is not one: a reply would start an attended run in it.
+async fn find_conversation(
+    conn: &mut PgConnection,
+    user: Uuid,
+    account: Uuid,
+    id: &str,
+) -> Result<AiRun, ApiError> {
+    found(conn, user, account, id, "AND workflow_id IS NULL").await
+}
+
+async fn found(
+    conn: &mut PgConnection,
+    user: Uuid,
+    account: Uuid,
+    id: &str,
+    filter: &str,
+) -> Result<AiRun, ApiError> {
     let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
     let row = sqlx::query(&format!(
-        "SELECT {COLUMNS} FROM ai_runs WHERE user_id = $1 AND account_id = $2 AND id = $3"
+        "SELECT {COLUMNS} FROM ai_runs WHERE user_id = $1 AND account_id = $2 AND id = $3 {filter}"
     ))
     .bind(user)
     .bind(account)
@@ -186,7 +303,7 @@ async fn find(
 }
 
 /// `GET /ai/runs`: the latest conversations, each by its first run, with how
-/// many runs it holds.
+/// many runs it holds. Workflow runs are listed with their workflow instead.
 async fn index(
     ctx: Ctx<RunsController>,
     State(state): State<AppState>,
@@ -194,7 +311,7 @@ async fn index(
     let mut conn = state.pool.acquire().await?;
     let rows = sqlx::query(&format!(
         "SELECT {COLUMNS} FROM ai_runs WHERE user_id = $1 AND account_id = $2 \
-         AND id = conversation_id ORDER BY created_at DESC LIMIT 50"
+         AND id = conversation_id AND workflow_id IS NULL ORDER BY created_at DESC LIMIT 50"
     ))
     .bind(ctx.user.id)
     .bind(ctx.account.id)
@@ -234,26 +351,34 @@ async fn show(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    require_ai_enabled(&ctx.user)?;
-    let mut conn = state.pool.acquire().await?;
-    let mut run = find(&mut conn, ctx.user.id, ctx.account.id, &id).await?;
-    if run.status == "running"
-        && run.created_at < time::now() - TimeDelta::minutes(STALE_AFTER_MINUTES)
-    {
-        let error = "The request took too long and was stopped.";
-        sqlx::query(
-            "UPDATE ai_runs SET status = 'failed', error = $2, updated_at = $3 WHERE id = $1",
-        )
-        .bind(run.id)
-        .bind(error)
-        .bind(time::now())
-        .execute(&mut *conn)
-        .await?;
-        agent::forget_sealed_text(&mut conn, run.id).await?;
-        run.status = "failed".into();
-        run.error = Some(error.into());
+    let mut tx = state.pool.begin().await?;
+    // A fixed step's run reached no model, so its owner reads it with AI off.
+    if !ctx.user.ai_enabled {
+        let fixed = match Uuid::parse_str(&id) {
+            Ok(run) => {
+                sqlx::query_scalar(&format!(
+                    "SELECT EXISTS (SELECT 1 FROM ai_runs r WHERE r.id = $1 AND r.user_id = $2 \
+                     AND r.account_id = $3 AND r.workflow_id IS NOT NULL AND {})",
+                    fixed_step::RUN_IS_FIXED
+                ))
+                .bind(run)
+                .bind(ctx.user.id)
+                .bind(ctx.account.id)
+                .fetch_one(&mut *tx)
+                .await?
+            }
+            Err(_) => false,
+        };
+        if !fixed {
+            require_ai_enabled(&ctx.user)?;
+        }
     }
-    let mut out = with_actions(&mut conn, std::slice::from_ref(&run), ctx.zone).await?;
+    let mut run = find(&mut tx, ctx.user.id, ctx.account.id, &id).await?;
+    if fail_stale(&mut tx, Stale::Run(run.id)).await? {
+        run = find(&mut tx, ctx.user.id, ctx.account.id, &id).await?;
+    }
+    let mut out = with_actions(&mut tx, std::slice::from_ref(&run), ctx.zone).await?;
+    tx.commit().await?;
     Ok(Json(out.pop().unwrap_or_default()))
 }
 
@@ -293,7 +418,7 @@ async fn conversation(
     Path(id): Path<String>,
 ) -> Result<Json<Vec<Value>>, ApiError> {
     let mut conn = state.pool.acquire().await?;
-    let run = find(&mut conn, ctx.user.id, ctx.account.id, &id).await?;
+    let run = find_conversation(&mut conn, ctx.user.id, ctx.account.id, &id).await?;
     let rows = sqlx::query(&format!(
         "SELECT {COLUMNS} FROM ai_runs WHERE user_id = $1 AND account_id = $2 \
          AND conversation_id = $3 ORDER BY created_at, id"
@@ -433,16 +558,7 @@ async fn create(
     params: Params,
 ) -> Result<Response, ApiError> {
     require_ai_enabled(&ctx.user)?;
-    // Each run spends the user's model key.
-    if state
-        .rate_limits
-        .exceeded_for("ai/runs", None, Some(ctx.user.id), RATE, RATE_WINDOW)
-    {
-        return Err(ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "Too many requests. Try again in a minute.",
-        ));
-    }
+    rate_limited(&state, ctx.user.id)?;
     let mut tx = state.pool.begin().await?;
     let Some(provider) = providers::chosen(&mut tx, ctx.user.id).await? else {
         return Err(ApiError::new(
@@ -459,7 +575,9 @@ async fn create(
         ));
     }
     let conversation = match params.get("conversation_id").filter(|c| params::present(c)) {
-        Some(id) => Some(find(&mut tx, ctx.user.id, ctx.account.id, &params::to_s(id)).await?),
+        Some(id) => {
+            Some(find_conversation(&mut tx, ctx.user.id, ctx.account.id, &params::to_s(id)).await?)
+        }
         None => None,
     };
     let mut context = permitted(params.get("context"));
@@ -523,7 +641,8 @@ async fn create(
 }
 
 /// `DELETE /ai/runs/:id`: removes the conversation's first run and its
-/// actions.
+/// actions. A workflow's run that is still running is refused: without its
+/// row, a second run of the workflow could start beside it.
 async fn destroy(
     ctx: Ctx<RunsController>,
     State(state): State<AppState>,
@@ -538,6 +657,18 @@ async fn destroy(
         &run.conversation_id.to_string(),
     )
     .await?;
+    let running_workflow: bool = sqlx::query_scalar(
+        "SELECT workflow_id IS NOT NULL AND status = 'running' FROM ai_runs WHERE id = $1",
+    )
+    .bind(root.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if running_workflow {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "This run is still going. Stop it before you delete it.",
+        ));
+    }
     sqlx::query("DELETE FROM ai_actions WHERE ai_run_id = $1")
         .bind(root.id)
         .execute(&mut *tx)
@@ -565,6 +696,18 @@ mod tests {
             json!({ "selection": "text", "page_id": null, "task_ids": ["a", 1] })
         );
         assert!(permitted(Some(&json!("text"))).is_empty());
+    }
+
+    #[test]
+    fn a_client_cannot_ask_for_an_unattended_run() {
+        let sent = json!({
+            "unattended": true, "saves": true, "fetches": true, "fixed": true, "keyed": true,
+            "remote_servers": ["3f2b8c1e-6d1a-4c57-9a52-0e3f7b1d2c44"], "capture": true,
+        });
+        assert_eq!(
+            Value::Object(permitted(Some(&sent))),
+            json!({ "capture": true })
+        );
     }
 
     #[test]

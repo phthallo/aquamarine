@@ -192,7 +192,7 @@ For a task or event made from an AI suggestion, the device remembers the words a
 
 | Situation | Answer | Editor |
 |---|---|---|
-| AI is off | 403 "Turn on AI in Settings > Assistant first." | AI layer off until the note is opened again, no message |
+| AI is off | 403 "Turn on Use AI in Settings > Behaviour first." | AI layer off until the note is opened again, no message |
 | No provider | 422 "Add an AI provider in Settings > Models and tools first." | Same as 403 |
 | More than 8 paragraphs, one over 2,000 characters, a context over 300 characters, an `anchor_date` that is not a date, a note title over 200 characters, or more than 20 tags or a tag over 60 characters | 422 | Same as 403 |
 | More than 20 candidates, or one without an id, a known kind or a title, or a "record" without a collection | 422 "Candidates are too many (maximum is 20)", or what is wrong with the candidate | Same as 403 |

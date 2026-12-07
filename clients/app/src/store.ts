@@ -1,5 +1,5 @@
 import { Api, ApiError, serverAddress, type SignInResult } from "./api";
-import type { Account, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, JournalSource, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
+import type { Account, AiAction, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, JournalSource, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
 import type { AutoplanPlacement, ImportResult, OnboardingStep, OnboardingUpdate, PagePublication, Publication, PublicationSettings } from "./types";
 import { fmtTime, isoDate, setDateFormat } from "./format";
 import { addDays } from "./calendar";
@@ -13,7 +13,7 @@ import { referencesIn } from "./references";
 import { batches, copyTitle, ImportStopped, readAttachments, readVault, rewriteNotes, type ImportPlanItem } from "./vault_import";
 import { inTauri } from "./platform";
 import { anyFilter, passes, type SearchFilters } from "./search_filters";
-import type { PublishedText } from "./api";
+import type { PublishedText, SealedNote } from "./api";
 import { AiSession } from "./ai_session";
 import { CaptureChat } from "./capture";
 import { Attachments, renameLinks, type Placed } from "./attachments";
@@ -27,6 +27,7 @@ const SYNC_EVERY = 30000;
 const REFRESH_EVERY = 24 * 60 * 60 * 1000;
 const CALENDARS_KEPT = 12;
 export const CONFLICT_COPY = " (conflict copy)";
+const UNSENT_NOTE = "Not added: this note has edits that haven't synced yet.";
 // A focus session started without a task or a length.
 export const FOCUS_MINUTES = 25;
 // A scheduled task without a length, as the calendar draws it.
@@ -180,6 +181,37 @@ const withApprovals = (current: unknown, changes: Record<string, unknown>) => {
 };
 // Page#rendered_body on the server.
 const renderTemplate = (body: string, title: string, date = isoDate(new Date())) => body.replaceAll("{{date}}", date).replaceAll("{{title}}", title);
+
+// `appended` in the server's routes/ai/workspace.rs: `body` with `text`
+// after it, a blank line between them.
+function appended(body: string, text: string) {
+  const kept = body.trimEnd();
+  const added = text.replace(/^\n+|\n+$/g, "");
+  return kept ? `${kept}\n\n${added}\n` : `${added}\n`;
+}
+
+// What `theirs` has after `text`, when it is `text`, less the white space
+// at its end, followed by lines of its own. Null otherwise.
+function linesAfter(text: string, theirs: string) {
+  const kept = text.trimEnd();
+  if (!theirs.startsWith(kept)) return null;
+  const added = theirs.slice(kept.length);
+  return /^\r?\n/.test(added) && added.trim() ? added : null;
+}
+
+// `mine` with the lines `theirs` added after `base`, when that is all
+// `theirs` changed. Null for any other change.
+function withAddedLines(base: string, theirs: string, mine: string) {
+  const sent = mine.trimEnd();
+  // `mine` already reached the server (the answer was lost) and the lines
+  // were added to it there. Text cut from the end of `base` is not that.
+  if (sent && !base.trimEnd().startsWith(sent) && linesAfter(mine, theirs) != null) return theirs;
+  // Where the text of a note that was blank goes among other text is a guess.
+  if (!base.trim()) return sent ? null : theirs;
+  const added = linesAfter(base, theirs);
+  if (added == null) return null;
+  return sent ? `${sent}${added}` : added.replace(/^(\r?\n)+/, "");
+}
 
 // One store for the whole app: connection, the signed-in user, the
 // workspace's records, and the change-feed sync that keeps them current.
@@ -993,6 +1025,15 @@ export class Store extends EventTarget {
       this._refreshAgain = null;
       this.refresh().finally(again.done);
     }
+    // Not awaited: applying one may itself wait for a refresh.
+    if (!this.error) void this.ai.applyWaiting();
+  }
+
+  // Whether this device can encrypt a note right now, from the keys already
+  // loaded: false while the keychain is locked or the keys are not read yet.
+  get holdsNotesKey() {
+    const keys = loadedKeys(this);
+    return !this.keychainLocked && !!keys && keys.encrypted(CORE, "pages") && keys.holds(CORE, "pages");
   }
 
   private refreshLater(): Promise<void> {
@@ -1437,10 +1478,13 @@ export class Store extends EventTarget {
         this.snapshot();
       }
       try {
+        this._sending = entry;
         await this.send(entry, generation);
+        this._sending = null;
         if (this.stale(generation)) return;
         this.offline = false;
       } catch (e) {
+        this._sending = null;
         if (this.stale(generation)) return;
         if (!(e instanceof ApiError)) throw e;
         // Another device turned on end-to-end encryption since this one
@@ -1609,13 +1653,17 @@ export class Store extends EventTarget {
   // write's own answer, so an older answer never undoes a newer edit.
   // A record whose delete is held back stays out.
   private accept<T extends { id: string }>(map: Map<string, T>, record: T) {
-    if (this.heldBack(record.id) || this.outbox.slice(1).some((e) => "id" in e && e.id === record.id)) return;
+    if (this.heldBack(record.id) || this.outbox.some((e) => e !== this._sending && "id" in e && e.id === record.id)) return;
     map.set(record.id, record);
   }
 
+  // The entry `send` is sending. A refused create ahead of it stays in the
+  // outbox, so it is not always the first.
+  private _sending: Entry | null = null;
+
   private acceptTask(task: Task) {
     if (task.parent_id == null) this.accept(this.tasks, task);
-    else if (!this.outbox.slice(1).some((e) => "id" in e && e.id === task.id)) this.keepSubtask(task);
+    else if (!this.outbox.some((e) => e !== this._sending && "id" in e && e.id === task.id)) this.keepSubtask(task);
   }
 
   // Puts a subtask in its parent's list when that list is on this device.
@@ -1698,7 +1746,8 @@ export class Store extends EventTarget {
       case "page.create": {
         const page = await api.createPage(entry.title, entry.body, entry.parent_id, entry.page_kind, entry.uid);
         this.adopt(entry.id, page.id);
-        this.rebase(page.id, page.updated_at, entry.body);
+        // A create sent again is answered with the page as it is now.
+        this.rebase(page.id, page.updated_at, page.body);
         this.accept(this.pages, page);
         break;
       }
@@ -1713,10 +1762,11 @@ export class Store extends EventTarget {
           } catch (e) {
             // The page changed since base_updated_at; the answer has it as it is now.
             if (!(e instanceof ApiError && e.status === 409 && e.data?.page) || attempt >= 2) throw e;
-            await this.settleConflict(api, entry, (await api.sealing?.open(e.data.page)) ?? e.data.page);
+            // A write with no body is sent again on the page as it is now.
+            if (body) await this.settleConflict(api, entry, (await api.sealing?.open(e.data.page)) ?? e.data.page);
           }
         }
-        this.rebase(page.id, page.updated_at, entry.attrs.body);
+        this.rebase(page.id, page.updated_at, entry.attrs.body ?? page.body);
         this.accept(this.pages, page);
         break;
       }
@@ -1724,7 +1774,7 @@ export class Store extends EventTarget {
       case "page.restore":
       case "page.favorite": {
         const page = await (entry.kind === "page.archive" ? api.archivePage(entry.id, entry.confirm_takedown) : entry.kind === "page.restore" ? api.restorePage(entry.id) : api.favoritePage(entry.id));
-        this.rebase(page.id, page.updated_at);
+        this.rebase(page.id, page.updated_at, page.body);
         this.accept(this.pages, page);
         break;
       }
@@ -1803,7 +1853,7 @@ export class Store extends EventTarget {
         const event = await api.createEvent(entry.attrs, entry.uid);
         const local = entry.id;
         this.adopt(local, event.id);
-        const deleted = this.outbox.slice(1).some((e) => e.kind === "event.delete" && e.id === event.id);
+        const deleted = this.outbox.some((e) => e !== this._sending && e.kind === "event.delete" && e.id === event.id);
         this.settleEvent([local, event.id], deleted ? null : event);
         break;
       }
@@ -1846,29 +1896,38 @@ export class Store extends EventTarget {
     if (refusal) throw refusal;
   }
 
-  // Edits queued behind a page write were made on top of what it sent, so
-  // that body and the server's updated_at for it are their base now.
-  private rebase(id: string, updatedAt: string | undefined, body?: string) {
-    for (const entry of this.outbox.slice(1)) {
-      if (entry.kind !== "page.update" || entry.id !== id || entry.base_body == null) continue;
-      if (body != null) entry.base_body = body;
-      entry.base_updated_at = updatedAt;
+  // `body`: the page's body on the server after a write of it, when known.
+  // An edit queued behind that write and made on that body takes the
+  // server's updated_at for it as its base. One made on other text (the
+  // write was merged with lines added elsewhere, or the body is unknown)
+  // loses its stamp, so its send reads the server's body and settles first.
+  private rebase(id: string, updatedAt: string | undefined, body?: string | null) {
+    for (const entry of this.outbox) {
+      if (entry === this._sending || entry.kind !== "page.update" || entry.id !== id || entry.base_body == null) continue;
+      if (body != null && entry.base_body === body) entry.base_updated_at = updatedAt;
+      else delete entry.base_updated_at;
     }
   }
 
-  // `current`: the page as the server has it now. A body changed elsewhere
-  // since the edit began is kept as a copy, and this device's version goes
-  // on the page. The edit is then based on the server's copy, so a retry
-  // after a failed send makes no second copy.
+  // `current`: the page as the server has it now. Lines added to the end
+  // of it elsewhere since the edit began (a workflow's append) are added to
+  // the end of this device's version. Any other change to the body is kept
+  // as a copy, and this device's version goes on the page. The edit is then
+  // based on the server's copy, so a retry after a failed send adds the
+  // lines once and makes no second copy.
   private async settleConflict(api: Api, entry: Extract<Entry, { kind: "page.update" }>, current: Page) {
     if (current.body != null && current.body !== entry.base_body && current.body !== entry.attrs.body) {
-      entry.copy_uid ??= crypto.randomUUID();
-      this.snapshot();
-      // 410: the copy was made by an attempt whose answer was lost, then deleted.
-      const copy = await api.createPage(`${current.title}${CONFLICT_COPY}`, current.body, undefined, "page", entry.copy_uid)
-        .catch((e) => { if (e instanceof ApiError && e.status === 410) return null; throw e; });
-      if (copy) this.pages.set(copy.id, copy);
-      delete entry.copy_uid;
+      const merged = entry.copy_uid ? null : withAddedLines(entry.base_body ?? "", current.body, entry.attrs.body ?? "");
+      if (merged != null) entry.attrs = { ...entry.attrs, body: merged };
+      else {
+        entry.copy_uid ??= crypto.randomUUID();
+        this.snapshot();
+        // 410: the copy was made by an attempt whose answer was lost, then deleted.
+        const copy = await api.createPage(`${current.title}${CONFLICT_COPY}`, current.body, undefined, "page", entry.copy_uid)
+          .catch((e) => { if (e instanceof ApiError && e.status === 410) return null; throw e; });
+        if (copy) this.pages.set(copy.id, copy);
+        delete entry.copy_uid;
+      }
     }
     if (current.body != null) entry.base_body = current.body;
     entry.base_updated_at = current.updated_at;
@@ -2243,11 +2302,114 @@ export class Store extends EventTarget {
 
   // A template whose body was never fetched to this device starts the note blank.
   private makeDailyPage(date: string) {
-    const folder = [...this.pages.values()].find((p) => !p.archived_at && !p.parent_id && !p.template && p.kind === "folder" && p.title === DAILY_FOLDER)
-      || this.createPage(DAILY_FOLDER, "", null, "folder");
+    const folder = this.dailyFolder() || this.createPage(DAILY_FOLDER, "", null, "folder");
+    return this.createPage(date, this.dailyBody(date), folder.id);
+  }
+
+  private dailyFolder() {
+    return [...this.pages.values()].find((p) => !p.archived_at && !p.parent_id && !p.template && p.kind === "folder" && p.title === DAILY_FOLDER);
+  }
+
+  private dailyBody(date: string) {
     const template = this.pageList.find((p) => p.template && p.title === DAILY_TEMPLATE);
-    const body = template?.body ? renderTemplate(template.body, date, date) : "";
-    return this.createPage(date, body, folder.id);
+    return template?.body ? renderTemplate(template.body, date, date) : "";
+  }
+
+  // An agent's notes_create or notes_append in a workspace whose notes are
+  // end-to-end encrypted, built and encrypted here to send with the accept;
+  // null for any other change. An append is made to the note as the server
+  // has it, once this device's own waiting edits of it were sent. A note
+  // with an edit that could not be sent, or with unsaved text in an open
+  // editor, is refused as unreachable, so the append never replaces text
+  // typed here. `waiting`: nobody asked for the change just now, so an open
+  // editor's draft is left on its timer and the change waits for it.
+  // A by-id append to a note the server no longer has is refused with
+  // `final`. A day's note that is gone is made again.
+  async sealedNote(action: AiAction, waiting = false): Promise<SealedNote | null> {
+    if (!(await this.sealsNoteOf(action))) return null;
+    const generation = this._generation;
+    const sealing = this.api.sealing!;
+    const arg = (key: string) => { const value = action.arguments[key]; return typeof value === "string" ? value : ""; };
+    if (action.tool === "notes_create") {
+      const tags = action.arguments.tags;
+      const names = Array.isArray(tags) ? tags.filter((t): t is string => typeof t === "string") : [];
+      return { ...(await sealing.note(crypto.randomUUID(), arg("title"), arg("body"), names)), created: true };
+    }
+    if (!waiting) this.dispatchEvent(new Event("save-drafts"));
+    // An open editor queues its draft after this same check, so waiting for
+    // it here puts the draft in the outbox before the flush.
+    await this.writeBlocked("pages");
+    await this.flush();
+    if (this.stale(generation)) throw new ApiError(0, "The workspace changed while this request was out.");
+    const byId = arg("id");
+    let id = byId;
+    let date = "";
+    if (!id) {
+      date = this.dailyDate(action);
+      // Titles are only known once the encrypted pages are open here. A
+      // note still unopened could be the day's note, so the load is tried
+      // again and its failure leaves the change waiting.
+      await this._encryptedLoad;
+      if (this.pageList.some((p) => p.body == null && !p.locked)) await this.loadEncryptedBodies(generation);
+      const known = this.pageByTitle(date);
+      if (!known || known.template) return this.sealedDailyNote(date, arg("text"));
+      id = known.id;
+    }
+    id = this.serverId(id);
+    if (this.unsent(id)) throw new ApiError(0, UNSENT_NOTE);
+    this.refuseWhileEditing(id);
+    const page = await this.api.page(id).catch((e) => {
+      if (e instanceof ApiError && e.status === 404) return null;
+      throw e;
+    });
+    // This device still lists a day's note that the server deleted or
+    // moved to the trash.
+    if (!byId && (!page || page.archived_at)) return this.sealedDailyNote(date, arg("text"));
+    if (!page) throw new ApiError(404, "Not added: this note was deleted.", { final: true });
+    if (page.locked || page.body == null) throw new ApiError(403, NO_PAGE_KEY, { locked: true });
+    return { ...(await sealing.note(id, page.title, appended(page.body, arg("text")), page.tags ?? [])), base_updated_at: page.updated_at };
+  }
+
+  // Whether accepting the change sends a note this device encrypts.
+  async sealsNoteOf(action: AiAction) {
+    return !action.remote && (action.tool === "notes_create" || action.tool === "notes_append") && (await this.encryptsPages());
+  }
+
+  private unsent(id: string) {
+    return isLocal(id) || this.outbox.some((e) => "id" in e && e.id === id);
+  }
+
+  // Refuses a change to a note as unreachable while an open editor holds
+  // text of it that is not saved yet. Editors answer the "editing-note"
+  // event by setting `editing`.
+  refuseWhileEditing(id: string) {
+    const probe = Object.assign(new Event("editing-note"), { id, editing: false });
+    this.dispatchEvent(probe);
+    if (probe.editing) throw new ApiError(0, UNSENT_NOTE);
+  }
+
+  // The day a notes_append names with `date`. "today" is the day the
+  // change was proposed, not the day a device applies it.
+  private dailyDate(action: AiAction) {
+    const date = String(action.arguments.date ?? "").trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(date)) return date;
+    if (date.toLowerCase() !== "today") throw new ApiError(422, "This change names no note.");
+    return dayOf(new Date(action.created_at), this.pref("timezone") || undefined);
+  }
+
+  // A day's daily note that does not exist yet, whole: the template, then
+  // `text`. The server makes it with the accept, so the folder it goes in
+  // must be on the server first.
+  private async sealedDailyNote(date: string, text: string): Promise<SealedNote> {
+    let folder = this.dailyFolder();
+    if (folder && this.unsent(folder.id)) throw new ApiError(0, UNSENT_NOTE);
+    if (!folder) {
+      folder = await this.api.createPage(DAILY_FOLDER, "", null, "folder");
+      this.pages.set(folder.id, folder);
+      this.changed();
+    }
+    const note = await this.api.sealing!.note(crypto.randomUUID(), date, appended(this.dailyBody(date), text), []);
+    return { ...note, created: true, parent_id: folder.id };
   }
 
   // An Obsidian vault: a zip or .md files. Folders become folders, and a note

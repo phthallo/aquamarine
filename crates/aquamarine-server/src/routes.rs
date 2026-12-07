@@ -55,6 +55,8 @@ pub mod suggestion_decisions;
 pub mod tasks;
 pub mod views;
 pub mod web_app;
+pub mod workflow_keys;
+pub mod workflows;
 
 /// Rails' `/up`: the process answers.
 pub async fn health() -> StatusCode {

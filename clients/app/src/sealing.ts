@@ -21,10 +21,10 @@ export function keyProblem(collection: "pages" | "calendar_events", e: unknown):
   const detail = e instanceof Error ? e.message : String(e);
   const what = COLLECTION_NAMES[collection];
   if (/before account keys/.test(detail)) {
-    return `This workspace's ${what} still use an old encryption key, so this device can't save them. Move them to a new key in the desktop app (Settings → Encryption).`;
+    return `This workspace's ${what} still use an old encryption key, so this device can't save them. Move them to a new key in the desktop app (Settings > Encryption).`;
   }
   if (/no key/.test(detail)) {
-    return `This device doesn't have the key for this workspace's encrypted ${what}, so it can't save them. Approve it from the desktop app in Settings → Encryption.`;
+    return `This device doesn't have the key for this workspace's encrypted ${what}, so it can't save them. Approve it from the desktop app in Settings > Encryption.`;
   }
   // The key store's own sentences (keychain locked, key lost) say what to do.
   if (/^[A-Z].*\.$/s.test(detail)) return detail;
@@ -32,7 +32,7 @@ export function keyProblem(collection: "pages" | "calendar_events", e: unknown):
   return "Couldn't encrypt this. Reload the app, then try again.";
 }
 
-export const NO_PAGE_KEY = "This note is end-to-end encrypted and this device has no key for it. Approve this device in Settings → Encryption.";
+export const NO_PAGE_KEY = "This note is end-to-end encrypted and this device has no key for it. Approve this device in Settings > Encryption.";
 
 // Which collection a sealed object from the API belongs to. Extension
 // records carry `collection` and are opened by the extension host; calendar
@@ -181,6 +181,15 @@ export class Sealing {
     const parsed = derivedFields(body);
     const listed = typeof rest.tag_names === "string" ? rest.tag_names.split(",").map((t: string) => t.trim()).filter(Boolean) : tags;
     return { ...rest, ...sealed, category: parsed.category, date: parsed.date, tag_names: [...new Set([...listed, ...parsed.tags])].join(",") };
+  }
+
+  // A whole note sealed for the accept of an agent's note write, with what
+  // the server would have parsed from the body. Unlike `page`, it never
+  // answers plain text: a device that cannot seal is refused.
+  async note(id: string, title: string, body: string, tags: string[]) {
+    const { ciphertext, key_version } = await this.seal("pages", id, { title, body });
+    const parsed = derivedFields(body);
+    return { id, ciphertext, key_version, category: parsed.category, date: parsed.date, tag_names: [...new Set([...tags, ...parsed.tags])] };
   }
 
   // The body of a suggestion decision's or note answer's write.

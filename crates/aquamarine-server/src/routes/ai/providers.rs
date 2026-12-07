@@ -79,8 +79,8 @@ const COLUMNS: &str = "id, name, kind, base_url, model, api_key, selected, creat
 /// A provider as stored, or as a request left it before validation. Holds
 /// the clear key, so it has no `Debug`.
 #[derive(Clone)]
-pub(super) struct Stored {
-    pub(super) id: Uuid,
+pub(crate) struct Stored {
+    pub(crate) id: Uuid,
     name: Option<String>,
     kind: Option<String>,
     base_url: Option<String>,
@@ -186,6 +186,44 @@ impl Stored {
             .unwrap_or_else(|| default_base_url(self.kind()).into())
     }
 
+    /// The host requests go to, which a workflow key copy is given for.
+    pub(crate) fn host(&self) -> String {
+        url_host(&self.endpoint())
+    }
+
+    /// What a workflow key copy keeps of the provider it was given for: a
+    /// seal of its id, kind, address, key and model, so that pointing the
+    /// same provider row at another server, account or model no longer
+    /// matches.
+    pub(crate) fn seal(&self) -> Result<String, ApiError> {
+        let parts = self.sealed_parts();
+        let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+        crate::key_ring::seal(&parts)
+    }
+
+    fn sealed_parts(&self) -> [String; 6] {
+        [
+            "workflow-provider".into(),
+            self.id.to_string(),
+            self.kind().into(),
+            self.endpoint(),
+            self.api_key.clone().unwrap_or_default(),
+            self.model.clone().unwrap_or_default(),
+        ]
+    }
+
+    /// Whether `stored` is [`Stored::seal`] of this provider as it is now.
+    pub(crate) fn sealed_as(&self, stored: &str) -> Result<bool, ApiError> {
+        let parts = self.sealed_parts();
+        let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+        crate::key_ring::sealed(stored, &parts)
+    }
+
+    /// Whether requests go out over https.
+    pub(crate) fn https(&self) -> bool {
+        url::Url::parse(&self.endpoint()).is_ok_and(|url| url.scheme() == "https")
+    }
+
     fn json(&self, zone: Tz) -> Provider {
         Provider {
             id: self.id.to_string(),
@@ -220,7 +258,7 @@ pub(super) async fn all(
 }
 
 /// `User#ai_provider`: the selected provider, or else the oldest.
-pub(super) async fn chosen(conn: &mut PgConnection, user: Uuid) -> Result<Option<Uuid>, ApiError> {
+pub(crate) async fn chosen(conn: &mut PgConnection, user: Uuid) -> Result<Option<Uuid>, ApiError> {
     Ok(sqlx::query_scalar(
         "SELECT id FROM ai_providers WHERE user_id = $1 ORDER BY selected DESC, created_at, id LIMIT 1",
     )
@@ -229,8 +267,32 @@ pub(super) async fn chosen(conn: &mut PgConnection, user: Uuid) -> Result<Option
     .await?)
 }
 
+/// The host of a URL with its port when it has one, or the URL itself when
+/// it does not parse.
+pub(crate) fn url_host(url: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(parsed) => match (parsed.host_str(), parsed.port()) {
+            (Some(host), Some(port)) => format!("{host}:{port}"),
+            (Some(host), None) => host.to_string(),
+            _ => url.to_string(),
+        },
+        Err(_) => url.to_string(),
+    }
+}
+
+/// The host of the user's chosen provider, if they have one.
+pub(crate) async fn chosen_host(
+    conn: &mut PgConnection,
+    user: Uuid,
+) -> Result<Option<String>, ApiError> {
+    let Some(id) = chosen(conn, user).await? else {
+        return Ok(None);
+    };
+    Ok(load(conn, id).await?.map(|provider| provider.host()))
+}
+
 /// A provider by id, whoever owns it.
-pub(super) async fn load(conn: &mut PgConnection, id: Uuid) -> Result<Option<Stored>, ApiError> {
+pub(crate) async fn load(conn: &mut PgConnection, id: Uuid) -> Result<Option<Stored>, ApiError> {
     let row = sqlx::query(&format!("SELECT {COLUMNS} FROM ai_providers WHERE id = $1"))
         .bind(id)
         .fetch_optional(&mut *conn)
@@ -636,4 +698,31 @@ pub(super) fn openai_chat_streamed(
         status => return Err(format!("{name} returned an error ({status}).")),
     }
     stream::read(reply, stream::OpenAi::new(name), name, on_text, stop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn provider(kind: &str, base_url: Option<&str>) -> Stored {
+        Stored {
+            id: Uuid::new_v4(),
+            name: None,
+            kind: Some(kind.into()),
+            base_url: base_url.map(Into::into),
+            model: None,
+            api_key: None,
+            selected: true,
+            created_at: NaiveDateTime::default(),
+        }
+    }
+
+    #[test]
+    fn only_an_https_address_counts_as_https() {
+        assert!(provider("anthropic", None).https());
+        assert!(provider("openai", None).https());
+        assert!(provider("openai", Some("https://models.example.com/v1")).https());
+        assert!(!provider("openai", Some("http://models.example.com/v1")).https());
+        assert!(!provider("openai", Some("HTTPS models.example.com")).https());
+    }
 }

@@ -264,4 +264,27 @@ describe("AI layouts", () => {
     expect(button(document, "1 pending")).toBeTruthy();
     store.stop();
   });
+
+  it("names the workflow whose run proposed the changes that wait in the status bar", async () => {
+    localStorage.setItem("aquamarine.ai_layout", "anchored");
+    location.hash = "#/inbox";
+    const server = fakeServer();
+    server.me.user.ai_enabled = true;
+    const task = (id: string, title: string, workflow_name?: string) => ({ id, tool: "tasks_create", summary: `Add task “${title}”`, arguments: { title }, ...(workflow_name ? { workflow_name } : {}) });
+    const ai = fakeAi(server, [task("a1", "Call the bank", "Inbox"), task("a2", "Pay rent", "Inbox"), task("a3", "Water the plants")], { saved: true });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
+    render(() => <App store={store} />);
+    await store.refresh();
+    await wait(60);
+
+    const label = () => document.querySelector<HTMLElement>(".status .ai-proposal-bar .label")!;
+    expect(label().textContent).toBe("Add 3 tasks");
+    expect(label().title.split("\n")).toEqual(["Inbox: Add task “Call the bank”", "Inbox: Add task “Pay rent”", "Add task “Water the plants”"]);
+
+    await store.ai.decide(store.ai.proposals.find((a) => a.id === "a3")!, "reject");
+    await wait();
+    expect(label().textContent).toBe("Inbox: Add 2 tasks");
+    expect(label().title.split("\n")).toEqual(["Add task “Call the bank”", "Add task “Pay rent”"]);
+    store.stop();
+  });
 });

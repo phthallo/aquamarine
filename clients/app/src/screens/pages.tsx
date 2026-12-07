@@ -161,6 +161,8 @@ function PageEditor(props: PageViewProps) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let saving: Promise<unknown> | null = null;
   let dirty = false;
+  // The body the editor last took from the store or handed to it.
+  let shown: string | undefined = page()?.body ?? undefined;
   // The body the unsaved edit started from. A body from elsewhere that
   // arrives while editing is not shown, so it must not become the base.
   let base: { body: string | undefined } | null = null;
@@ -178,6 +180,7 @@ function PageEditor(props: PageViewProps) {
   // the one shown, unless there is an unsaved local edit.
   createEffect(on(() => page()?.body, (latest) => {
     if (latest == null || latest === body() || state() === "Editing" || state() === "Not saved" || saving) return;
+    shown = latest;
     setBody(latest);
   }, { defer: true }));
 
@@ -193,6 +196,7 @@ function PageEditor(props: PageViewProps) {
       const loaded = await props.store.loadPage(props.id!);
       setTitle(loaded.title);
       savedTitle = titleText(loaded.title);
+      shown = loaded.body ?? undefined;
       setBody(loaded.body || "");
       setLoading(false);
     } catch (e) {
@@ -239,11 +243,15 @@ function PageEditor(props: PageViewProps) {
       if (problem) { base ??= { body: started }; return false; }
       return attempt(async () => {
         const id = serverId();
+        // Text typed since the save began was typed on the body handed over here.
+        const handed = (text: string) => { shown = text; if (base) base = { body: text }; };
         if (id) {
           await props.store.updatePage(id, changes, { base: started });
           if (changes.title) savedTitle = changes.title;
+          if (changes.body != null) handed(changes.body);
         } else {
           const made = props.store.createPage(attrs.title, attrs.body, props.parentId ?? null);
+          handed(attrs.body);
           savedTitle = attrs.title;
           created = true;
           setPageId(made.id);
@@ -253,7 +261,8 @@ function PageEditor(props: PageViewProps) {
       });
     })().then((ok) => {
       saving = null;
-      setState(ok ? "Saved" : "Not saved");
+      // `base` is set again by a keystroke that arrived during the save.
+      setState(!ok ? "Not saved" : base ? "Editing" : "Saved");
       if (dirty) { dirty = false; save(); }
       else if (disposed) discardIfBlank();
     });
@@ -265,7 +274,7 @@ function PageEditor(props: PageViewProps) {
   }
 
   function changed() {
-    base ??= { body: page()?.body };
+    base ??= { body: shown };
     setState("Editing");
     clearTimeout(timer);
     timer = setTimeout(save, 800);
@@ -468,10 +477,18 @@ function PageEditor(props: PageViewProps) {
   // its timer goes to the outbox, which is kept on this device.
   window.addEventListener("pagehide", flush);
   props.store.addEventListener("save-drafts", flush);
+  // Answers `Store.refuseWhileEditing`: a change from elsewhere to this
+  // note waits while text typed here is not saved yet.
+  const editing = (e: Event) => {
+    const probe = e as Event & { id: string; editing: boolean };
+    if (probe.id === serverId() && (state() === "Editing" || state() === "Not saved" || saving)) probe.editing = true;
+  };
+  props.store.addEventListener("editing-note", editing);
   onCleanup(() => {
     window.removeEventListener("pagehide", flush);
     window.removeEventListener("beforeunload", warnUnsaved);
     props.store.removeEventListener("save-drafts", flush);
+    props.store.removeEventListener("editing-note", editing);
     disposed = true;
     flush();
     if (!saving) discardIfBlank();

@@ -25,6 +25,7 @@ use uuid::Uuid;
 use super::yaml::Yaml;
 use super::{PageRow, json_response, locked, text};
 use crate::auth::{Controller, Ctx, Rule, Storage};
+use crate::changes::Maker;
 use crate::params::{self, Params, boolean};
 use crate::routes::attachments;
 use crate::webhooks::Events;
@@ -414,9 +415,9 @@ impl Publication {
     }
 
     /// `after_commit :announce_page_change`, which every save sends.
-    async fn announce(&self, conn: &mut PgConnection) -> Result<Events, ApiError> {
+    async fn announce(&self, conn: &mut PgConnection, maker: &Maker) -> Result<Events, ApiError> {
         match self.row.page_id {
-            Some(page) => super::announce(conn, self.row.account_id, page).await,
+            Some(page) => super::announce(conn, self.row.account_id, page, maker).await,
             None => Ok(Events::new(self.row.account_id)),
         }
     }
@@ -573,7 +574,7 @@ impl Publication {
             self.release_slugs(conn).await?;
         }
         self.save(conn).await?;
-        self.announce(conn).await
+        self.announce(conn, &Maker::default()).await
     }
 
     fn check_publishable(page: &PageRow) -> Result<(), ApiError> {
@@ -1027,11 +1028,14 @@ pub(crate) struct Publisher<'a> {
     pub(crate) user_name: &'a str,
     pub(crate) zone: Tz,
     pub(crate) full_session: bool,
+    /// Who the page's change is logged as made by.
+    pub(crate) maker: Maker,
 }
 
 impl<'a> Publisher<'a> {
     fn of(ctx: &'a PublicationCtx) -> Self {
         Self {
+            maker: Maker::default(),
             account_id: ctx.account.id,
             preferences: &ctx.account.preferences,
             user_id: ctx.user.id,
@@ -1517,7 +1521,7 @@ pub(crate) async fn publish(
     publication.row.takedown_reason = None;
     publication.claim_slug(conn, slug || domain).await?;
     publication.save(conn).await?;
-    let events = publication.announce(conn).await?;
+    let events = publication.announce(conn, &by.maker).await?;
     Ok((publication.serialize(&draft.page, by.zone), events))
 }
 
@@ -1569,7 +1573,7 @@ async fn update(
         }
     }
     publication.save(&mut tx).await?;
-    let events = publication.announce(&mut tx).await?;
+    let events = publication.announce(&mut tx, &Maker::default()).await?;
     tx.commit().await?;
     events.send(&state.pool);
     Ok(json_response(
@@ -1619,7 +1623,7 @@ pub(crate) async fn take_down(
     publication.clear_snapshot();
     publication.save(conn).await?;
     publication.release_slugs(conn).await?;
-    let events = publication.announce(conn).await?;
+    let events = publication.announce(conn, &by.maker).await?;
     Ok((publication.serialize(&draft.page, by.zone), events))
 }
 

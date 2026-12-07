@@ -16,6 +16,15 @@ export function fakeServer(options = {}) {
     projects: options.projects || [],
     focusSessions: options.focusSessions || [],
     notifications: options.notifications || [],
+    // Workflows as GET /workflows answers them, and each one's runs by its
+    // id, newest first.
+    workflows: options.workflows || [],
+    workflowRuns: /** @type {Record<string, any[]>} */ (options.workflowRuns || {}),
+    // By record kind, the MCP clients GET /workflows/writers names, or
+    // "fails" for a 500.
+    workflowWriters: /** @type {Record<string, string[] | "fails">} */ (options.workflowWriters || {}),
+    // The tools GET /workflows/tools offers a workflow to run by itself.
+    workflowTools: /** @type {any[]} */ (options.workflowTools || []),
     events: options.events || [],
     devices: options.devices || [{ id: "d1", kind: "device", name: "This desktop", user_agent: null, ip_address: null, last_used_at: null, created_at: "2026-11-01T10:00:00Z", current: true }],
     webhooks: options.webhooks || [],
@@ -454,6 +463,7 @@ export function fakeServer(options = {}) {
     const pageMatch = path.match(/^\/pages\/([^/]+)$/);
     if (pageMatch && method === "GET") {
       const page = state.pages.find((p) => p.id === pageMatch[1]);
+      if (!page) return json({ error: "not found" }, 404);
       return json(page.ciphertext ? { ...page, body: null } : { ...page, body: page.body ?? "# Hello\n\nSee [[Other]]" });
     }
     if (pageMatch && method === "PATCH") {
@@ -553,6 +563,140 @@ export function fakeServer(options = {}) {
       const notification = state.notifications.find((n) => n.id === notificationMatch[1]);
       notification.read_at = body.read === false ? null : notification.read_at || new Date().toISOString();
       return json(notification);
+    }
+    // `options.ai`: the member's AI settings; without it the route is missing.
+    if (path === "/ai/settings" && method === "GET" && options.ai) {
+      return json({ ai_enabled: true, ready: true, providers: [], servers: [], web_search: null, ai_instructions: "", decision_format: "system_one", decision_base_url: null, decision_model: null, decision_key_set: false, workflow_triggers: ["manual", "schedule", "interval", "change"], ...options.ai });
+    }
+    // Stops a workflow's running run; one that has ended is answered as it is.
+    const cancelled = method === "POST" && path.match(/^\/ai\/runs\/([^/]+)\/cancel$/);
+    if (cancelled) {
+      const workflow = state.workflows.find((w) => w.last_run?.id === cancelled[1]);
+      if (!workflow) return json({ error: "Not found" }, 404);
+      const run = (state.workflowRuns[workflow.id] || []).find((r) => r.id === cancelled[1]);
+      if (workflow.last_run.status === "running") workflow.last_run.status = "cancelled";
+      if (run?.status === "running") run.status = "cancelled";
+      return json(run || { id: cancelled[1], status: workflow.last_run.status, actions: [] });
+    }
+    // Workflows. A run ends at once, and no next start is worked out.
+    // `waiting_for_device` counts, across its runs, the changes a device applies by itself.
+    const waitingForDevice = (/** @type {any} */ w) => (state.workflowRuns[w.id] || []).flatMap((r) => r.actions || []).filter((a) => a.auto_apply && a.status === "proposed").length;
+    if (path === "/workflows" && method === "GET") return json(state.workflows.map((w) => ({ waiting_for_device: waitingForDevice(w), ...w })));
+    if (path === "/workflows/tools" && method === "GET") return json(state.workflowTools);
+    // A workflow has instructions or one tool to run, never both. The tool
+    // must be offered, with its required arguments, and a remote one's
+    // server must be among the workflow's servers.
+    const stepRefusal = (/** @type {any} */ w) => {
+      if (w.instructions != null && w.tool != null) return "Instructions and a tool can't both be set";
+      if (w.tool == null) return w.instructions?.trim() ? null : "Instructions can't be blank";
+      const tool = state.workflowTools.find((t) => t.name === w.tool);
+      if (!tool) return `The tool ${w.tool} ${w.tool.includes("__") ? "is no longer available" : "can't be run here"}`;
+      if (tool.server_id && !(w.remote_server_ids || []).includes(tool.server_id)) return `Remote servers must include ${tool.server} to run its tool`;
+      // Named as the form labels them, as the server does.
+      const missing = (tool.input_schema.required || []).filter((key) => w.tool_arguments?.[key] === undefined)
+        .map((key) => tool.input_schema.properties?.[key]?.title || (key.charAt(0).toUpperCase() + key.slice(1)).replace(/[_-]+/g, " "));
+      if (!missing.length) return null;
+      return missing.length === 1 ? `${missing[0]} is required` : `${missing.slice(0, -1).join(", ")} and ${missing.at(-1)} are required`;
+    };
+    const stepSent = (/** @type {any} */ b) => ["instructions", "tool", "tool_arguments"].some((key) => key in b);
+    if (path === "/workflows" && method === "POST") {
+      const refusal = stepRefusal(body);
+      if (refusal) return json({ error: refusal }, 422);
+      const workflow = { id: `w${state.workflows.length + 1}`, enabled: true, failures: 0, last_run: null, next_run_at: null, ...body };
+      state.workflows.push(workflow);
+      return json(workflow, 201);
+    }
+    if (path === "/workflows/writers" && method === "GET") {
+      const writers = state.workflowWriters[u.searchParams.get("record")] ?? [];
+      return writers === "fails" ? json({ error: "Server error" }, 500) : json({ mcp_writers: writers });
+    }
+    // Workflow key copies, with the server's refusals (routes/workflow_keys.rs).
+    // `options.keyHolder` false answers as a server with no key of its own.
+    if (path === "/workflows/key_holder" && method === "GET") {
+      if (options.keyHolder === false) return json({ error: "This server has no encryption key of its own (AQUAMARINE_ENCRYPTION_PRIMARY_KEY), so it can't hold a key for a workflow." }, 422);
+      return json({ public_key: "holder-public-key", provider_host: "api.anthropic.com", search_host: options.ai?.web_search ? "api.search.brave.com" : null, ...options.keyHolder });
+    }
+    if (path === "/workflows/keys" && method === "GET") {
+      const own = state.workflows.filter((w) => w.key).map((w) => ({ workflow_id: w.id, workflow_name: w.name, owner_name: me.user.name, ...w.key, removable: true }));
+      return json([...own, ...(options.otherWorkflowKeys || [])]);
+    }
+    const keyLabel = (/** @type {string} */ e, /** @type {string} */ c) => (e === "aquamarine" ? (c === "pages" ? "Notes" : "Calendar") : `${e} ${c.replace(/_/g, " ")}`);
+    // [status, message] when the grant is refused, else the key's JSON.
+    const grantFor = (/** @type {any} */ w, /** @type {any} */ g) => {
+      if (state.members.length > 1 && !["owner", "admin"].includes(me.account.role)) return [403, "Ask an owner or admin: this gives the server a key to everyone's notes."];
+      if (w.tool != null) return [422, "A workflow that runs one tool can't read encrypted data."];
+      if (w.fetches || w.remote_server_ids?.length) return [422, "A workflow that reads encrypted data can't fetch web pages or use remote servers."];
+      if (g.saves !== w.saves) return [409, "This workflow's Changes setting changed since you confirmed. Confirm again."];
+      const at = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(g.expires_at ?? "") ? Date.parse(g.expires_at) : NaN;
+      // The server allows 90 days and an hour (MAX_AHEAD).
+      if (!(at > Date.now() && at <= Date.now() + (90 * 24 + 1) * 3_600_000)) return [422, "Expires at must be a time in UTC such as 2027-01-06T00:00:00Z, within the next 90 days"];
+      if (g.provider_host !== "api.anthropic.com") return [422, "Provider host must be api.anthropic.com, the host of your AI model"];
+      if (g.web_search && g.search_host !== "api.search.brave.com") return [422, "Search host must be api.search.brave.com, the host of your web search"];
+      if (g.search_after_read && !g.web_search) return [422, "Search after read needs web search"];
+      if (g.save_after_read && !w.saves) return [422, "Save after read needs a workflow that saves at once"];
+      if (!g.collections?.length) return [422, "Collections must list at least one collection"];
+      return {
+        collections: g.collections.map((/** @type {any} */ c) => ({ extension_id: c.extension_id, collection: c.collection, key_version: c.key_version, label: keyLabel(c.extension_id, c.collection) })),
+        expires_at: g.expires_at, expired: false, web_search: !!g.web_search, search_after_read: !!g.search_after_read, save_after_read: !!g.save_after_read,
+        provider_host: g.provider_host, search_host: g.web_search ? g.search_host : null
+      };
+    };
+    const keyMatch = path.match(/^\/workflows\/([^/]+)\/key$/);
+    if (keyMatch) {
+      const workflow = state.workflows.find((w) => w.id === keyMatch[1]);
+      if (!workflow) return json({ error: "Not found" }, 404);
+      if (method === "DELETE") {
+        workflow.key = null;
+        return json(null, 204);
+      }
+      const key = grantFor(workflow, body);
+      if (Array.isArray(key)) return json({ error: key[1] }, key[0]);
+      workflow.key = key;
+      return json(workflow);
+    }
+    const workflowMatch = path.match(/^\/workflows\/([^/]+)(?:\/(run|runs))?$/);
+    if (workflowMatch) {
+      const workflow = state.workflows.find((w) => w.id === workflowMatch[1]);
+      if (!workflow) return json({ error: "not found" }, 404);
+      const runs = (state.workflowRuns[workflow.id] ||= []);
+      if (workflowMatch[2] === "runs") return json(runs.slice(0, 10));
+      if (workflowMatch[2] === "run") {
+        if (workflow.last_run?.status === "running") return json({ error: "This workflow is already running." }, 422);
+        const created_at = new Date().toISOString();
+        // A workflow with a tool runs it once with no model. The reply
+        // says whether the change was made or waits.
+        const tool = state.workflowTools.find((t) => t.name === workflow.tool);
+        const step = tool
+          ? { prompt: tool.label, reply: `${workflow.saves ? "Done" : "Waiting for you"}: ${tool.label}.`, actions: [{ id: `wa${runs.length + 1}`, tool: tool.name, summary: tool.label, arguments: workflow.tool_arguments, status: workflow.saves ? "applied" : "proposed", error: null, remote: !!tool.server, server: tool.server, undoable: false, client: null, created_at }] }
+          : { prompt: workflow.instructions, reply: "Done.", actions: [] };
+        const run = { id: `wr${runs.length + 1}`, conversation_id: `wr${runs.length + 1}`, ...step, status: "done", error: null, question: null, created_at };
+        runs.unshift(run);
+        workflow.last_run = { id: run.id, status: run.status, at: run.created_at, error: null, waiting: 0 };
+        return json({ run_id: run.id }, 201);
+      }
+      // Pausing clears the next start; resuming clears a possible loop.
+      if (method === "PATCH") {
+        const { key: grant, ...attrs } = body;
+        const next = { ...workflow, ...attrs };
+        const refusal = stepSent(attrs) && stepRefusal(next);
+        if (refusal) return json({ error: refusal }, 422);
+        // Without a grant, a change to what the copies were given for deletes them.
+        let key = workflow.key ?? null;
+        if (grant) {
+          key = grantFor(next, grant);
+          if (Array.isArray(key)) return json({ error: key[1] }, key[0]);
+        } else if (key && (next.instructions !== workflow.instructions || next.saves !== workflow.saves || next.tool != null)) {
+          key = null;
+        } else if (key && (next.fetches || next.remote_server_ids?.length)) {
+          return json({ error: "A workflow that reads encrypted data can't fetch web pages or use remote servers." }, 422);
+        }
+        return json(Object.assign(workflow, attrs, { key }, attrs.enabled === false ? { next_run_at: null } : {}, attrs.enabled === true ? { may_loop: null } : {}));
+      }
+      if (method === "DELETE") {
+        state.workflows = state.workflows.filter((w) => w !== workflow);
+        delete state.workflowRuns[workflow.id];
+        return json(null, 204);
+      }
     }
     if (path === "/changes") {
       const since = Number(u.searchParams.get("since"));
@@ -798,17 +942,22 @@ export function fakeServer(options = {}) {
     state.changes.push({ id: state.cursor, type, record_id: record.id, record: action === "deleted" || type === "Account" ? null : record, action });
   }
 
-  return { fetch, state, change, me };
+  return { fetch, state, change, me, stamp };
 }
 
 // The /ai routes over a fake server: one run that proposes `actions`, and
 // apply, reject and undo that change the server's records the way the
 // tools do. Actions whose id is in `fail` are refused on apply.
 // `saved`: the proposals were made before the app started.
-export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, blocks = /** @type {unknown[] | undefined} */ (undefined) } = {}) {
+// `beforeApply`: runs when an apply arrives, before it is decided, so a test
+// can play another device that got there first.
+export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, blocks = /** @type {unknown[] | undefined} */ (undefined), beforeApply = /** @type {((action: any, stored: Map<string, any>) => void) | undefined} */ (undefined) } = {}) {
   const { state, change } = server;
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-  const stored = new Map(actions.map((a) => [a.id, { error: null, remote: false, server: null, undoable: true, result: null, ...a, status: "proposed" }]));
+  const stored = new Map();
+  // An action an agent run left waiting.
+  const propose = (a) => stored.set(a.id, { error: null, remote: false, server: null, undoable: true, result: null, ...a, status: "proposed" });
+  actions.forEach(propose);
   const undo = new Map();
   const requests = [];
   let prompt = "";
@@ -842,12 +991,36 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
     }
     return { id: a.id };
   }
+  // In a workspace whose pages are end-to-end encrypted the server cannot
+  // apply these; a device sends the note's ciphertext with the accept.
+  const sealsNote = (a) => (a.tool === "notes_create" || a.tool === "notes_append") && !!state.encrypted.aquamarine?.pages;
+  // Saves the note a device sealed. Answers why not, when the accept is
+  // refused and the action keeps waiting.
+  function saveSealedNote(a, sealed) {
+    if (!sealed?.ciphertext) return "Your notes are end-to-end encrypted. Accept this change in the Aquamarine app, which encrypts it.";
+    const saved = { ciphertext: sealed.ciphertext, key_version: sealed.key_version, category: sealed.category, note_date: sealed.date, tags: sealed.tag_names };
+    if (sealed.created) {
+      const page = { id: sealed.id, kind: a.arguments.kind || "page", title: null, parent_id: sealed.parent_id || a.arguments.parent_id || null, links: [], ...saved, updated_at: server.stamp() };
+      state.pages.push(page);
+      change("Page", page, "created");
+      undo.set(a.id, () => { state.pages.splice(state.pages.indexOf(page), 1); change("Page", page, "deleted"); });
+      return null;
+    }
+    const page = state.pages.find((p) => p.id === sealed.id);
+    if (!page) return "That day's note no longer exists. Read the day's note again.";
+    if (sealed.base_updated_at !== page.updated_at) return "This page changed since base_updated_at.";
+    const before = { ciphertext: page.ciphertext, key_version: page.key_version };
+    Object.assign(page, saved, { updated_at: server.stamp() });
+    change("Page", page);
+    undo.set(a.id, () => { Object.assign(page, before, { updated_at: server.stamp() }); change("Page", page); });
+    return null;
+  }
   const fetch = async (input, init = {}) => {
     const url = String(input);
     const path = new URL(url).pathname.replace(/^\/api\/v1/, "");
     if (!path.startsWith("/ai/")) return server.fetch(url, init);
     const method = init.method || "GET";
-    requests.push({ method, path, body: init.body ? JSON.parse(init.body) : null });
+    requests.push({ method, path, query: new URL(url).search, body: init.body ? JSON.parse(init.body) : null });
     if (path === "/ai/settings") return json({ ai_enabled: true, ready: true, providers: [], servers: [], ai_instructions: "" });
     if (path === "/ai/runs" && method === "POST") {
       const body = JSON.parse(init.body);
@@ -861,6 +1034,10 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
     if (polled) { listed = true; return json(run("done", polled[1])); }
     if (path === "/ai/actions" && new URL(url).searchParams.get("status") === "proposed") {
       return json([...stored.values()].filter((a) => a.status === "proposed" && listed).reverse());
+    }
+    // Oldest first.
+    if (path === "/ai/actions" && new URL(url).searchParams.get("auto_apply") === "1") {
+      return json([...stored.values()].filter((a) => a.status === "proposed" && a.auto_apply));
     }
     if (path === "/ai/actions/batch") {
       const { ids, decision } = JSON.parse(init.body);
@@ -879,15 +1056,30 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
       return json(stored.get(a.id));
     }
     const m = path.match(/^\/ai\/actions\/([^/]+)\/(apply|reject|undo)$/);
-    const [status, body] = m ? decide(m[1], m[2]) : [404, { error: "not found" }];
+    const [status, body] = m ? decide(m[1], m[2], init.body ? JSON.parse(init.body).sealed : undefined) : [404, { error: "not found" }];
     return json(body, status);
   };
-  function decide(id, verb) {
+  function decide(id, verb, sealed) {
+    if (verb === "apply" && stored.has(id)) beforeApply?.(stored.get(id), stored);
     const a = stored.get(id);
     if (!a) return [404, { error: "not found" }];
     if (verb === "apply") {
+      if (a.status !== "proposed") return [409, { error: `This change was already ${a.status}.`, action: a }];
       if (fail[a.id]) return [422, { error: fail[a.id] }];
-      stored.set(a.id, { ...a, status: "applied", result: apply(a) });
+      if (sealsNote(a)) {
+        // An append to a note named by id that is gone fails for good. One
+        // named by day is refused, and the device finds the day's note again.
+        if (sealed?.ciphertext && !sealed.created && a.arguments.id && !state.pages.some((p) => p.id === sealed.id)) {
+          stored.set(a.id, { ...a, status: "failed", error: "not found", arguments: { id: a.arguments.id }, result: null });
+          return [200, stored.get(a.id)];
+        }
+        const refusal = saveSealedNote(a, sealed);
+        if (refusal) return [409, { error: refusal, action: a }];
+        // The written text is not kept once the note is saved.
+        stored.set(a.id, { ...a, status: "applied", arguments: { id: sealed.id }, result: null });
+      } else {
+        stored.set(a.id, { ...a, status: "applied", result: apply(a) });
+      }
     } else if (verb === "reject") {
       stored.set(a.id, { ...a, status: "rejected" });
     } else {
@@ -898,7 +1090,7 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
   }
   // Proposals list once a run made them, as the server lists them after a reload.
   let listed = saved;
-  return { fetch, requests };
+  return { fetch, requests, propose };
 }
 
 export function memoryStorage(initial = {}) {

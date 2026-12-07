@@ -3,7 +3,8 @@ import type {
   SearchResults, StoredAttachment, TagUse, Task, Today, Webhook
 } from "./types";
 import type { GithubWebStart, Onboarding, OnboardingStep, OnboardingUpdate, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
-import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision } from "./types";
+import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool } from "./types";
+import type { WorkflowKeyGrant } from "./account_keys";
 import type { Sealing } from "./sealing";
 import { filterParams, type SearchFilters } from "./search_filters";
 import type { SectionEdit } from "./extensions/sections";
@@ -343,8 +344,11 @@ export class Api {
     if (!this.sealing || !("title" in attrs || "body" in attrs) || !(await this.sealing.encrypts("pages"))) return this.patch<Page>(`/pages/${id}`, { ...attrs, ...base });
     // An encrypted title and body are sent together, so the one this write
     // leaves out comes from the server's copy, not from a stale local one.
-    const current = "title" in attrs && "body" in attrs ? {} : await this.page(id);
-    return this.patch<Page>(`/pages/${id}`, { ...(await this.sealing.page(id, attrs, current, tags)), ...base });
+    const current: Partial<Page> = "title" in attrs && "body" in attrs ? {} : await this.page(id);
+    // The half read here goes back to the server, so a write with no base of
+    // its own is refused when the page changed after that read.
+    const read = !baseUpdatedAt && current.updated_at ? { base_updated_at: current.updated_at } : base;
+    return this.patch<Page>(`/pages/${id}`, { ...(await this.sealing.page(id, attrs, current, tags)), ...read });
   }
   // Sealed page writes the server makes in one transaction: all or none.
   // An id the workspace has replaces that page; any other makes one.
@@ -561,9 +565,37 @@ export class Api {
   aiConversations() { return this.get<AiConversation[]>("/ai/runs"); }
   aiConversation(id: string) { return this.get<AiRun[]>(`/ai/runs/${id}/conversation`); }
   deleteAiConversation(id: string) { return this.delete(`/ai/runs/${id}`); }
+  // The member's own workflows in this workspace.
+  workflows() { return this.get<Workflow[]>("/workflows"); }
+  createWorkflow(attrs: WorkflowAttrs) { return this.post<Workflow>("/workflows", attrs); }
+  // With `key`, the edit also replaces the server's copies of collection
+  // keys; without it, changing the instructions or `saves`, or setting a
+  // tool, deletes them.
+  updateWorkflow(id: string, attrs: Partial<WorkflowAttrs> & { enabled?: boolean; key?: WorkflowKeyGrant }) { return this.patch<Workflow>(`/workflows/${id}`, attrs); }
+  // The public key a desktop wraps a workflow's copies to, and the hosts the
+  // confirmation names. 422 when the server has no encryption key of its own.
+  workflowKeyHolder() { return this.get<WorkflowKeyHolder>("/workflows/key_holder"); }
+  // Replaces the workflow's copies; answers the workflow.
+  grantWorkflowKey(id: string, grant: WorkflowKeyGrant) { return this.put<Workflow>(`/workflows/${id}/key`, grant); }
+  // The workflow's owner, or an owner or admin, deletes its copies.
+  removeWorkflowKey(id: string) { return this.delete(`/workflows/${id}/key`); }
+  // Every workflow in the workspace that holds copies, for any member.
+  workflowKeys() { return this.get<WorkflowKeyEntry[]>("/workflows/keys"); }
+  deleteWorkflow(id: string) { return this.delete(`/workflows/${id}`); }
+  // The tools a workflow may run by itself, with no AI.
+  workflowTools() { return this.get<WorkflowTool[]>("/workflows/tools"); }
+  // Refused with 422 while a run of it has not finished, and when the run
+  // could not start; that failed run is saved.
+  runWorkflow(id: string) { return this.post<{ run_id: string }>(`/workflows/${id}/run`); }
+  // The last 10 runs, newest first.
+  workflowRuns(id: string) { return this.get<AiRun[]>(`/workflows/${id}/runs`); }
+  // The member's MCP clients that can write records of this kind and were
+  // used lately, by name.
+  workflowWriters(record: string) { return this.get<{ mcp_writers: string[] }>(`/workflows/writers?record=${encodeURIComponent(record)}`); }
   // A proposed event on an encrypted calendar is encrypted here, under an id this device picks.
-  // `record`: a proposed extension record the extension host sealed.
-  async applyAiAction(action: AiAction, record: SealedRecord | null = null) {
+  // `record`: a proposed extension record the extension host sealed, or a
+  // note write sealed with the pages key.
+  async applyAiAction(action: AiAction, record: SealedRecord | SealedNote | null = null) {
     if (record) return this.post<AiAction>(`/ai/actions/${action.id}/apply`, { sealed: record });
     if (action.tool !== "events_create" || !(await this.sealing?.encrypts("calendar_events"))) {
       return this.post<AiAction>(`/ai/actions/${action.id}/apply`);
@@ -591,6 +623,9 @@ export class Api {
   aiProposals() { return this.get<AiAction[]>("/ai/actions?status=proposed"); }
   // Changes applied in the last day that can still be undone.
   aiUndoable() { return this.get<AiAction[]>("/ai/actions?status=undoable"); }
+  // Note writes of "Save at once" workflow runs that wait for a device to
+  // encrypt them, oldest first.
+  aiAutoApply() { return this.get<AiAction[]>("/ai/actions?auto_apply=1"); }
   rejectAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/reject`); }
   undoAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/undo`); }
   mcpChanges() { return this.get<AiAction[]>("/ai/actions"); }
@@ -603,6 +638,20 @@ export class Api {
 }
 
 export interface SealedRecord { id: string; ciphertext: string; key_version: number }
+
+// An agent's note write, encrypted on this device and sent with the accept.
+// `created`: the note does not exist yet and the server makes it with the
+// accept. Otherwise `base_updated_at` is the note's updated_at as this
+// device read it, and the server answers 409 when the note changed since.
+// `parent_id`: the folder a new daily note goes in.
+export interface SealedNote extends SealedRecord {
+  category: string | null;
+  date: string | null;
+  tag_names: string[];
+  base_updated_at?: string;
+  created?: true;
+  parent_id?: string;
+}
 
 // `plan` sends pages and relationships without body or summary and answers
 // the ids to open; `write` sends those with them and answers the changes.

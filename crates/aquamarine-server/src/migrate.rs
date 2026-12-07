@@ -128,6 +128,46 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "20261206110000",
         include_str!("../migrations/20261206110000_index_changes_on_created_at.sql"),
     ),
+    (
+        "20261207100000",
+        include_str!("../migrations/20261207100000_create_workflows.sql"),
+    ),
+    (
+        "20261207110000",
+        include_str!("../migrations/20261207110000_add_schedule_to_workflows.sql"),
+    ),
+    (
+        "20261207120000",
+        include_str!("../migrations/20261207120000_add_change_trigger_to_workflows.sql"),
+    ),
+    (
+        "20261207130000",
+        include_str!("../migrations/20261207130000_index_ai_actions_for_the_workflows_job.sql"),
+    ),
+    (
+        "20261207140000",
+        include_str!("../migrations/20261207140000_add_fixed_step_to_workflows.sql"),
+    ),
+    (
+        "20261207150000",
+        include_str!("../migrations/20261207150000_add_change_trigger_state_to_workflows.sql"),
+    ),
+    (
+        "20261207160000",
+        include_str!("../migrations/20261207160000_create_workflow_keys.sql"),
+    ),
+    (
+        "20261207170000",
+        include_str!("../migrations/20261207170000_bind_workflow_keys.sql"),
+    ),
+    (
+        "20261208100000",
+        include_str!("../migrations/20261208100000_seal_workflow_key_search.sql"),
+    ),
+    (
+        "20261208120000",
+        include_str!("../migrations/20261208120000_add_after_read_to_workflow_keys.sql"),
+    ),
 ];
 
 /// Any key for `pg_advisory_xact_lock`, so two processes starting together

@@ -665,9 +665,33 @@ fn sealed(read: &Resp) -> Result<Vec<Value>, String> {
         .collect()
 }
 
+/// The desktop that turned on encryption for the pages, and its owner's
+/// account key.
+pub(super) struct PagesKey {
+    desktop: Device,
+    kim: Account,
+}
+
+/// Moves the workspace's pages to key version 2 as the desktop that holds
+/// version 1 does, each page sealed again.
+pub(super) fn rekey_pages(env: &Env, ws: &Workspace, held: &PagesKey) -> Outcome {
+    let records = sealed(&ws.get(&format!("{ENCRYPT_PAGES}/records"))?)?;
+    let attached = sealed(&ws.get(&format!("{ENCRYPT_PAGES}/attached"))?)?;
+    let grant = key_grant(ws.account_id, &held.kim.key, &held.kim, "pages", 2)?;
+    call(
+        env,
+        ws,
+        &held.desktop.token,
+        "PUT",
+        ENCRYPT_PAGES,
+        json!({ "key_version": 2, "records": records, "attached": attached, "grants": [grant] }),
+    )?
+    .same("/encrypted_collections/pages", json!(2))
+}
+
 /// Turns on encryption for the workspace's pages as Kim's desktop does,
 /// with Kim the only member.
-pub(super) fn encrypt_pages(env: &Env, ws: &Workspace) -> Outcome {
+pub(super) fn encrypt_pages(env: &Env, ws: &Workspace) -> Result<PagesKey, String> {
     let desktop = device(env, ws, ws.token.clone())?;
     let (resp, kim) = create_key(env, ws, &desktop)?;
     resp.status(201)?;
@@ -697,7 +721,7 @@ pub(super) fn encrypt_pages(env: &Env, ws: &Workspace) -> Outcome {
             return Err(format!("{}: not sealed as sent", row["id"]));
         }
     }
-    Ok(())
+    Ok(PagesKey { desktop, kim })
 }
 
 /// Turning on encryption for pages: the device reads every page, sends each

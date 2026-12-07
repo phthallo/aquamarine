@@ -110,7 +110,15 @@ export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiA
   const running = () => !!store().ai.bulks.get(props.bulkKey)?.running;
   const failed = () => !!store().ai.bulks.get(props.bulkKey)?.failed.length;
   const [listed, setListed] = createSignal(false);
-  const text = () => props.label || groupLabel(props.actions);
+  // A workflow's changes say which workflow proposed them: on the label
+  // when all of them are one workflow's, otherwise on each change.
+  const workflow = () => {
+    const name = props.actions[0]?.workflow_name;
+    return name && props.actions.every((a) => a.workflow_name === name) ? name : null;
+  };
+  const named = (name: string | null | undefined, text: string) => (name ? `${name}: ${text}` : text);
+  const summary = (a: AiAction) => (workflow() ? a.summary : named(a.workflow_name, a.summary));
+  const text = () => props.label || named(workflow(), groupLabel(props.actions));
   let next = 0;
   const showNext = () => {
     if (listed()) return setListed(false);
@@ -122,13 +130,13 @@ export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiA
       <div class="ai-proposal-bar" role="group" aria-label="Proposed changes">
         <Show when={props.actions.length}>
           <Show when={props.nav} fallback={<span class="label" title={props.label}>{text()}</span>}>
-            <button type="button" class="link label ai-link" data-tone="quiet" title={props.actions.map((a) => a.summary).join("\n")} aria-expanded={listed() ? "true" : "false"} onClick={showNext}>{text()}</button>
+            <button type="button" class="link label ai-link" data-tone="quiet" title={props.actions.map(summary).join("\n")} aria-expanded={listed() ? "true" : "false"} onClick={showNext}>{text()}</button>
           </Show>
         </Show>
         <Show when={listed() && props.actions.length}>
           <ul class="ai-proposal-list">
             <For each={props.actions}>{(action) => (
-              <ProposalRow as="li" store={props.store} action={action} icons {...marks(action)} name={<span class="summary">{action.summary}</span>} />
+              <ProposalRow as="li" store={props.store} action={action} icons {...marks(action)} name={<span class="summary">{summary(action)}</span>} />
             )}</For>
           </ul>
         </Show>

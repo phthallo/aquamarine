@@ -1649,7 +1649,7 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .unit { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-3); font-size: var(--text-sm); }
 .settings .unit input { color: var(--ink); }
 .settings .settings-title { font-size: var(--text-xl); font-weight: 600; color: var(--ink); margin: 0 0 12px; }
-.settings .settings-panel > .group:nth-child(2) { margin-top: 0; }
+.settings .settings-title + .group { margin-top: 0; }
 .settings .row.add { border: 0; min-height: 0; padding: 8px 0 0; justify-content: flex-start; }
 .settings .row.empty { color: var(--ink-3); font-size: var(--text-base); }
 .settings .row .more { padding: 0 6px; }
@@ -1932,7 +1932,20 @@ span.ai-due { cursor: default; line-height: 22px; }
 .ai-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 10px 12px; }
 .ai-fields .field { margin: 0; min-width: 0; }
 .ai-fields .field > :is(input, select) { width: 100%; }
+.ai-fields .field.wide { grid-column: 1 / -1; }
 .ai-form .form-actions { margin-top: 0; }
+.ai-form > .field { margin: 0; }
+.ai-form > .checks { justify-content: flex-start; }
+.ai-form .field > label.label { font-size: var(--text-sm); }
+.workflows .ai-history-thread { border-bottom: 1px solid var(--line); }
+.ai-run-when { margin: 8px 0; font-size: var(--text-sm); color: var(--ink-3); }
+.workflows .ai-error { margin: 8px 0; font-size: var(--text-sm); color: var(--danger); overflow-wrap: anywhere; }
+.workflows .row .row.key-status { justify-content: space-between; }
+.workflows label.check.sub { padding-left: 22px; }
+/* Runs and the menu stay at the end of every row; a long hint wraps beside them. */
+:is([data-tile="medium"], [data-tile="compact"]) .workflows :is(.row:has(> .row), .row:has(> .row) > .row) { flex-wrap: nowrap; }
+.workflows .row:has(> .row) > div:first-child { min-width: 0; }
+.workflows .row:has(> .row) > .row { flex-shrink: 0; }
 .ai-tools { list-style: none; margin: 0 0 8px; padding: 0 0 0 12px; display: grid; gap: 4px; font-size: var(--text-sm); }
 
 /* Publish panel */

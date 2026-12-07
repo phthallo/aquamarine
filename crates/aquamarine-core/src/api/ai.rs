@@ -111,6 +111,9 @@ pub struct AiSettings {
     /// answered.
     #[serde(default)]
     pub decision_key_set: bool,
+    /// The kinds of trigger a workflow may have on this server.
+    #[serde(default)]
+    pub workflow_triggers: Vec<String>,
 }
 
 fn system_one() -> String {

@@ -210,11 +210,14 @@ function Workspace(props: { store: Store }) {
 function Encryption(props: { store: Store }) {
   const store = useStore(props.store);
   const states = () => (store(), hostFor(props.store)?.states() || []);
+  // Workflows the server holds key copies for, shown on each collection's
+  // row to every member. An older server has no such route.
+  const [copies, { refetch }] = createResource(() => props.store.signedIn, () => props.store.api.workflowKeys().catch(() => []));
   return (
     <>
-      <AccountKey store={props.store} />
+      <AccountKey store={props.store} copies={copies() ?? []} onCopiesChange={refetch} />
       <Show when={props.store.signedIn}>
-        <div class="group"><CollectionEncryption store={props.store} states={states()} /></div>
+        <div class="group"><CollectionEncryption store={props.store} states={states()} copies={copies() ?? []} onCopiesChange={refetch} /></div>
       </Show>
     </>
   );
@@ -252,7 +255,7 @@ function SectionList(props: { pick: (e: MouseEvent, name: SettingsTab) => void }
 
 // `section` is true when the route names a section; otherwise the section
 // list opens first where there is no room for the tabs.
-export function Settings(props: { store: Store; extension?: string; section?: boolean }) {
+export function Settings(props: { store: Store; extension?: string; workflow?: string; section?: boolean }) {
   let head!: HTMLElement;
   let backLink: HTMLAnchorElement | undefined;
   const tile = useTileSize(() => head);
@@ -335,14 +338,14 @@ export function Settings(props: { store: Store; extension?: string; section?: bo
           </div>
           <div class="settings-panel" id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${settingsTabSlug(tab())}`}>
             <h2 class="settings-title">{tab()}</h2>
-            <SectionPanel store={props.store} extension={props.extension} />
+            <SectionPanel store={props.store} extension={props.extension} workflow={props.workflow} />
           </div>
         </div>
       }>
         <Show when={open()} fallback={<SectionList pick={pick} />}>
           {/* A native listener: Solid's delegated one also hears keys from menus and dialogs portalled out of the section. */}
           <div class="settings-panel" ref={(el) => el.addEventListener("keydown", sectionKey)}>
-            <SectionPanel store={props.store} extension={props.extension} />
+            <SectionPanel store={props.store} extension={props.extension} workflow={props.workflow} />
           </div>
         </Show>
       </Show>
@@ -350,7 +353,7 @@ export function Settings(props: { store: Store; extension?: string; section?: bo
   );
 }
 
-function SectionPanel(props: { store: Store; extension?: string }) {
+function SectionPanel(props: { store: Store; extension?: string; workflow?: string }) {
   const store = useStore(props.store);
   return (
     <Switch>
@@ -371,7 +374,7 @@ function SectionPanel(props: { store: Store; extension?: string }) {
       <Match when={tab() === "Workday"}><Workday store={props.store} /></Match>
       <Match when={tab() === "Behaviour"}><AiSettingsPanel store={props.store} /></Match>
       <Match when={tab() === "Models and tools"}>
-        <ModelsPanel store={props.store}><SearchAnswers store={props.store} /></ModelsPanel>
+        <ModelsPanel store={props.store} workflow={props.workflow}><SearchAnswers store={props.store} /></ModelsPanel>
       </Match>
       <Match when={tab() === "Members and folder"}><Workspace store={props.store} /></Match>
       <Match when={tab() === "Tags"}><div class="group"><Tags store={props.store} /></div></Match>
@@ -414,11 +417,14 @@ function SectionPanel(props: { store: Store; extension?: string }) {
 
 // `settings/<tab>` opens on that tab, named as settingsTabSlug names it.
 // `settings/extensions/<extension id>` also scrolls to that extension.
+// `settings/models-and-tools?workflow=<id>` also opens that workflow's runs.
 export function settingsScreen(store: Store, initial?: string): Screen {
-  const [name, extension] = (initial || "").split("/");
+  const [path, query] = (initial || "").split("?");
+  const [name, extension] = path.split("/");
   const slug = name?.toLowerCase();
   const match = slug && SETTINGS_TABS.find((t) => settingsTabSlug(t) === slug);
   if (match) setTab(match);
   const focus = match === "Extensions" && extension ? decodeURIComponent(extension) : undefined;
-  return mountScreen(() => <Settings store={store} extension={focus} section={!!match} />, "page settings");
+  const workflow = (match === "Models and tools" && new URLSearchParams(query).get("workflow")) || undefined;
+  return mountScreen(() => <Settings store={store} extension={focus} workflow={workflow} section={!!match} />, "page settings");
 }

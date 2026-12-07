@@ -317,6 +317,30 @@ describe("page", () => {
     screen.dispose!();
   });
 
+  it("adds lines appended elsewhere to text typed meanwhile, keeps what is typed next, and makes no conflict copy", async () => {
+    const { server, store, screen, el } = await open([{ id: "p1", title: "Home", body: "Lunch\n", updated_at: "2026-11-01T10:00:00Z" }], "p1");
+    await showMode(screen, "Source");
+    typeSource(el, "Lunch with Carl\n");
+    const theirs = { ...server.state.pages.find((p: { id: string }) => p.id === "p1"), body: "Lunch\n\nNews: rain\n", updated_at: "2026-11-03T12:00:00Z" };
+    server.state.pages = [theirs];
+    server.change("Page", theirs);
+    await store.sync();
+    // The unsaved text stays as typed.
+    expect(source(el).state.doc.toString()).toBe("Lunch with Carl\n");
+
+    screen.shortcut!(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
+    await vi.waitFor(() => expect(el.querySelector(".save-state")?.textContent).toBe("Saved"));
+    // A keystroke after "Carl", whether or not the added lines are shown yet.
+    source(el).dispatch({ changes: { from: "Lunch with Carl".length, insert: " and Bo" } });
+    await vi.waitFor(() => expect(el.querySelector(".save-state")?.textContent).toBe("Saved"), { timeout: 3000 });
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+
+    const merged = "Lunch with Carl and Bo\n\nNews: rain\n";
+    expect(server.state.pages.map((p: { title: string; body: string }) => [p.title, p.body])).toEqual([["Home", merged]]);
+    await vi.waitFor(() => expect(source(el).state.doc.toString()).toBe(merged));
+    screen.dispose!();
+  });
+
   it("keeps a floating suggestion card open while its own content scrolls, and closes it when the page scrolls", async () => {
     const { screen, el } = await open([
       { id: "p1", title: "Trip", body: "Met Ada Lovelace.\n", updated_at: "2026-11-01T10:00:00Z" },
@@ -1027,5 +1051,89 @@ describe("duplicate", () => {
       store.stop();
     }
     expect(JSON.stringify(server.state.pages)).not.toContain("Plan for");
+  });
+});
+
+describe("a workflow's write to an encrypted note that is open", () => {
+  it("waits while the editor has unsaved text, and once applied the next edit saves over it without a conflict copy", async () => {
+    const server = fakeServer();
+    const ai = fakeAi(server, [], { saved: true });
+    // The encrypted notes with their ciphertext, as in ai_sealed_notes.test.tsx.
+    const fetch: typeof ai.fetch = (input: unknown, init?: object) => new URL(String(input)).pathname.endsWith("/encryption/pages/records")
+      ? Promise.resolve(Response.json(server.state.pages.filter((p: { ciphertext?: string }) => p.ciphertext).map(({ id, updated_at, ciphertext, key_version }: Record<string, unknown>) => ({ id, updated_at, ciphertext, key_version }))))
+      : ai.fetch(input, init);
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    onTestFinished(() => store.stop());
+    await store.refresh();
+    const { id } = await encryptPages(server, store, "Lunch with Anna");
+    await store.loadPage(id);
+    server.me.user.ai_enabled = true;
+    await store.refresh();
+    const screen = pageScreen(store, nav, id);
+    document.body.append(screen.el);
+    onTestFinished(() => screen.dispose?.());
+    await showMode(screen, "Source");
+    const state = () => q<HTMLElement>(screen.el, ".save-state").textContent;
+    const applies = () => ai.requests.filter((r: { path: string }) => r.path.endsWith("/apply")).length;
+    const status = () => store.ai.latest({ id: "w1" } as Parameters<typeof store.ai.latest>[0]).status;
+    // One whole pass over the waiting changes, once any pass under way ended.
+    const pass = () => vi.waitFor(async () => {
+      const asked = () => ai.requests.filter((r: { query: string }) => r.query === "?auto_apply=1").length;
+      const before = asked();
+      await store.ai.applyWaiting();
+      expect(asked()).toBe(before + 1);
+    });
+
+    ai.propose({ id: "w1", tool: "notes_append", summary: "Add to a note", arguments: { id, text: "News: rain" }, auto_apply: true, created_at: "2026-12-07T06:00:00Z" });
+    typeSource(screen.el, "Lunch with Anna and Carl");
+    await pass();
+    expect(state()).toBe("Editing");
+    expect(applies()).toBe(0);
+
+    await vi.waitFor(() => expect(state()).toBe("Saved"), { timeout: 3000 });
+    await vi.waitFor(async () => {
+      await store.ai.applyWaiting();
+      expect(status()).toBe("applied");
+    }, { timeout: 3000 });
+    const applied = "Lunch with Anna and Carl\n\nNews: rain\n";
+    await vi.waitFor(() => expect(source(screen.el).state.doc.toString()).toBe(applied));
+
+    typeSource(screen.el, `${applied}Dinner with Bo\n`);
+    await vi.waitFor(() => expect(state()).toBe("Saved"), { timeout: 3000 });
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+    expect(store.pageList.map((p) => p.title).sort()).toEqual(["Bob", "Diary"]);
+    expect(server.state.pages).toHaveLength(2);
+    expect((await store.loadPage(id)).body).toBe(`${applied}Dinner with Bo\n`);
+  });
+});
+
+describe("a keystroke while an encrypted note is being saved", () => {
+  it("stays unsaved, then saves on top of the first save with no line written twice and no conflict copy", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    onTestFinished(() => store.stop());
+    await store.refresh();
+    const { id } = await encryptPages(server, store, "Lunch with Anna");
+    await store.loadPage(id);
+    const screen = pageScreen(store, nav, id);
+    document.body.append(screen.el);
+    onTestFinished(() => screen.dispose?.());
+    await showMode(screen, "Source");
+    const state = () => q<HTMLElement>(screen.el, ".save-state").textContent;
+
+    const first = "Lunch with Anna\n- call Carl\n";
+    typeSource(screen.el, first);
+    screen.shortcut!(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
+    // Typed before the save has handed the first text to the store.
+    expect(store.pages.get(id)!.body).toBe("Lunch with Anna");
+    source(screen.el).dispatch({ changes: { from: first.length, insert: "- call Bo\n" } });
+    await vi.waitFor(() => expect(store.pages.get(id)!.body).toBe(first));
+    expect(state()).toBe("Editing");
+
+    await vi.waitFor(() => expect(state()).toBe("Saved"), { timeout: 3000 });
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+    expect(server.state.pages).toHaveLength(2);
+    expect((await store.loadPage(id)).body).toBe(`${first}- call Bo\n`);
+    expect(source(screen.el).state.doc.toString()).toBe(`${first}- call Bo\n`);
   });
 });

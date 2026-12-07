@@ -24,8 +24,8 @@ use uuid::Uuid;
 
 use super::{client_ids, sealed};
 use crate::auth::{Controller, Ctx, Rule, Storage};
-use crate::changes::Changes;
-use crate::key_ring::Keys;
+use crate::changes::{Changes, Maker};
+use crate::key_ring::{KeySource, Keys};
 use crate::params::{self, Params, Patch};
 use crate::webhooks::Events;
 use crate::{ApiError, AppState, site, tags, time};
@@ -832,13 +832,16 @@ async fn refresh_links(
 }
 
 /// `Tracked#announce_change`, which a publication's commit sends for its
-/// page after the page's own change row.
+/// page after the page's own change row. `maker` is who made the change
+/// that is announced: a row logged as a person's would start the workflows
+/// that the app's own AI must not start.
 pub(crate) async fn announce(
     conn: &mut PgConnection,
     account: Uuid,
     page: Uuid,
+    maker: &Maker,
 ) -> Result<Events, ApiError> {
-    let mut changes = Changes::new(account);
+    let mut changes = Changes::by(account, maker);
     changes.updated("Page", page);
     Ok(changes.save(conn).await?)
 }
@@ -937,7 +940,7 @@ async fn index(
 
 /// The pages keys the request's aqm_ token carries.
 async fn ring(conn: &mut PgConnection, ctx: &PageCtx) -> Result<Option<Keys>, ApiError> {
-    sealed::keys(conn, &ctx.session, ctx.account.id, SEALED).await
+    sealed::keys(conn, KeySource::Token(&ctx.session), ctx.account.id, SEALED).await
 }
 
 /// `set_page`, opening a sealed page with the request's keys.
@@ -1036,6 +1039,154 @@ pub(crate) async fn create_page(
         .id)
 }
 
+async fn find_for_update(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: Uuid,
+) -> Result<PageRow, ApiError> {
+    sqlx::query("SELECT 1 FROM pages WHERE account_id = $1 AND id = $2 FOR UPDATE")
+        .bind(account)
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    find(conn, account, &id.to_string()).await
+}
+
+/// A page whose title and body a device sealed, made as `POST /pages` makes
+/// one. `attrs` holds its `parent_id` and `kind`; `sealed` holds what
+/// `assign_sealed` reads. An id that is taken answers 409.
+pub(crate) async fn create_sealed(
+    conn: &mut PgConnection,
+    account: Uuid,
+    changes: &mut Changes,
+    id: Uuid,
+    attrs: &Params,
+    sealed: &Params,
+) -> Result<(), ApiError> {
+    if client_ids::made(conn, "pages", account, id).await? {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "a record with that id already exists",
+        ));
+    }
+    let mut save = Save::create(PageRow::new());
+    save.assign(conn, account, attrs, true).await?;
+    save.page.id = id;
+    save.assign_sealed(sealed)?;
+    if !save.client_sealed {
+        return Err(params::bad_request());
+    }
+    save.run(conn, account, changes, None).await?;
+    Ok(())
+}
+
+/// What a sealed page held before a device's write replaced it, and when
+/// that write was saved.
+pub(crate) struct Replaced {
+    pub(crate) ciphertext: Option<String>,
+    pub(crate) key_version: Option<i32>,
+    pub(crate) category: Option<String>,
+    pub(crate) date: Option<String>,
+    pub(crate) tag_names: Vec<String>,
+    pub(crate) updated_at: NaiveDateTime,
+}
+
+/// What [`restore_sealed`] puts back.
+pub(crate) struct Earlier<'a> {
+    pub(crate) ciphertext: &'a str,
+    pub(crate) key_version: i32,
+    pub(crate) category: Option<String>,
+    pub(crate) date: Option<String>,
+    /// `None` leaves the page's tags as they are.
+    pub(crate) tag_names: Option<Vec<String>>,
+}
+
+/// The title and body of page `id` replaced by what a device sealed, as
+/// `PATCH /pages/:id` does with `base_updated_at`: a page saved since `base`
+/// answers 409. `note`: the page must be an active note, not a folder,
+/// section or template.
+pub(crate) async fn replace_sealed(
+    conn: &mut PgConnection,
+    account: Uuid,
+    changes: &mut Changes,
+    id: Uuid,
+    base: NaiveDateTime,
+    note: bool,
+    sealed: &Params,
+) -> Result<Replaced, ApiError> {
+    let page = find_for_update(conn, account, id).await?;
+    if note && (page.container() || page.template || page.archived_at.is_some()) {
+        return Err(params::invalid(&["Page is not a daily note".to_string()]));
+    }
+    if changed_since(page.updated_at, base) {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "This page changed since base_updated_at.",
+        ));
+    }
+    let ciphertext = page.ciphertext.clone();
+    let key_version = page.key_version;
+    let category = page.category.clone();
+    let date = page.note_date.clone();
+    let tag_names = tags::names(conn, "Page", &[page.id])
+        .await?
+        .remove(&page.id)
+        .unwrap_or_default();
+    let mut save = Save::update(page);
+    save.assign_sealed(sealed)?;
+    if !save.client_sealed {
+        return Err(params::bad_request());
+    }
+    let saved = save.run(conn, account, changes, None).await?;
+    Ok(Replaced {
+        ciphertext,
+        key_version,
+        category,
+        date,
+        tag_names,
+        updated_at: saved.updated_at,
+    })
+}
+
+pub(crate) enum Restored {
+    Done,
+    /// The page was saved after `saved_at`.
+    Edited,
+    /// The pages moved to another key.
+    Rekeyed,
+}
+
+/// Puts back the ciphertext a page held before the write saved at
+/// `saved_at`, with the category, date and tags it had then: they come from
+/// the text, which only a device can read.
+pub(crate) async fn restore_sealed(
+    conn: &mut PgConnection,
+    account: Uuid,
+    changes: &mut Changes,
+    id: Uuid,
+    saved_at: NaiveDateTime,
+    earlier: Earlier<'_>,
+) -> Result<Restored, ApiError> {
+    let page = find_for_update(conn, account, id).await?;
+    if page.updated_at != saved_at {
+        return Ok(Restored::Edited);
+    }
+    // Checked here because `Save::run` answers an older key as locked.
+    let current = sealed::current_version(conn, account, SEALED).await?;
+    if current != Some(i64::from(earlier.key_version)) {
+        return Ok(Restored::Rekeyed);
+    }
+    let mut save = Save::update(page);
+    save.client_sealed = true;
+    save.page.ciphertext = Some(earlier.ciphertext.into());
+    save.page.key_version = Some(earlier.key_version);
+    save.page.category = earlier.category;
+    save.page.note_date = earlier.date;
+    save.tag_names = earlier.tag_names.map(|names| names.join(", "));
+    save.run(conn, account, changes, None).await?;
+    Ok(Restored::Done)
+}
+
 /// Whether a page saved at `stored` is newer than the `updated_at` a device
 /// last read, which the API sends to the millisecond.
 fn changed_since(stored: NaiveDateTime, base: NaiveDateTime) -> bool {
@@ -1085,6 +1236,7 @@ async fn update(
         ));
     }
     let mut changes = Changes::new(account);
+    let saved_at = page.updated_at;
     let mut save = Save::update(page);
     save.assign(&mut tx, account, &params, false).await?;
     save.assign_sealed(&params)?;
@@ -1094,6 +1246,17 @@ async fn update(
     let events = changes.save(&mut tx).await?;
     let out = serialize(&mut tx, &page, ctx.zone).await?;
     tx.commit().await?;
+    if page.sealed() && page.updated_at != saved_at {
+        // Undo of an earlier AI change is refused from here on, so the
+        // ciphertext kept for it goes now and not with the daily clean-up.
+        // The save stands if this fails; the clean-up deletes it then.
+        let forgot =
+            crate::routes::ai::actions::forget_page_undo_text(&state.pool, account, page.id).await;
+        if let Err(error) = forgot {
+            let page = page.id;
+            tracing::error!(%page, %error, "a saved note's Undo ciphertext could not be deleted");
+        }
+    }
     events.send(&state.pool);
     Ok(json_response(StatusCode::OK, out))
 }
@@ -1138,71 +1301,94 @@ async fn titled(
     Ok(None)
 }
 
-/// `GET /pages/daily`: today's note in the workspace's zone, under "Daily
-/// notes" and from the "Daily note" template, made when missing (201).
-async fn daily(ctx: PageCtx, State(state): State<AppState>) -> Result<Response, ApiError> {
-    let account = ctx.account.id;
-    let day = time::today(ctx.zone);
+/// The id of the daily note for `day`, and whether it was made now because
+/// it was missing. Without `keys`, a workspace whose notes are end-to-end
+/// encrypted is refused as locked: its daily note cannot be found by title,
+/// nor a new one sealed.
+pub(crate) async fn find_or_create_daily(
+    conn: &mut PgConnection,
+    account: Uuid,
+    day: NaiveDate,
+    keys: Option<&Keys>,
+    changes: &mut Changes,
+) -> Result<(Uuid, bool), ApiError> {
+    if keys.is_none()
+        && sealed::current_version(conn, account, SEALED)
+            .await?
+            .is_some()
+    {
+        return Err(locked(
+            "this note is end-to-end encrypted; change it on a device that holds the key",
+        ));
+    }
+    let (page, created) = daily_note(conn, account, day, keys, changes).await?;
+    Ok((page.id, created))
+}
+
+/// The note titled with `day` as `YYYY-MM-DD`, and whether it was made now:
+/// under "Daily notes" and from the "Daily note" template. Holds a lock on
+/// the workspace's daily notes until the transaction ends.
+async fn daily_note(
+    conn: &mut PgConnection,
+    account: Uuid,
+    day: NaiveDate,
+    keys: Option<&Keys>,
+    changes: &mut Changes,
+) -> Result<(PageRow, bool), ApiError> {
     let title = day.format("%Y-%m-%d").to_string();
-    let mut tx = state.pool.begin().await?;
     // Two requests at once would each find no note and each make one.
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
         .bind(format!("daily:{account}"))
-        .execute(&mut *tx)
+        .execute(&mut *conn)
         .await?;
-    let keys = ring(&mut tx, &ctx).await?;
-    let keys = keys.as_ref();
     let existing = titled(
-        &mut tx,
+        conn,
         account,
         keys,
         "AND kind = 'page' AND template = false",
         &title,
     )
     .await?;
-    let mut changes = Changes::new(account);
-    let (page, created) = match existing {
-        Some(page) => (page, false),
+    if let Some(page) = existing {
+        return Ok((page, false));
+    }
+    let folder = titled(
+        conn,
+        account,
+        keys,
+        "AND parent_id IS NULL AND template = false AND kind = 'folder'",
+        DAILY_FOLDER,
+    )
+    .await?;
+    let folder = match folder {
+        Some(folder) => folder,
         None => {
-            let folder = titled(
-                &mut tx,
-                account,
-                keys,
-                "AND parent_id IS NULL AND template = false AND kind = 'folder'",
-                DAILY_FOLDER,
-            )
-            .await?;
-            let folder = match folder {
-                Some(folder) => folder,
-                None => {
-                    let mut page = PageRow::new();
-                    page.title = DAILY_FOLDER.into();
-                    page.kind = "folder".into();
-                    Save::create(page)
-                        .run(&mut tx, account, &mut changes, keys)
-                        .await?
-                }
-            };
-            let template = titled(
-                &mut tx,
-                account,
-                keys,
-                "AND template = true",
-                DAILY_TEMPLATE,
-            )
-            .await?;
             let mut page = PageRow::new();
-            page.body = template
-                .map(|t| t.rendered_body(&title, day))
-                .unwrap_or_default();
-            page.title = title;
-            page.parent_id = Some(folder.id);
-            let page = Save::create(page)
-                .run(&mut tx, account, &mut changes, keys)
-                .await?;
-            (page, true)
+            page.title = DAILY_FOLDER.into();
+            page.kind = "folder".into();
+            Save::create(page).run(conn, account, changes, keys).await?
         }
     };
+    let template = titled(conn, account, keys, "AND template = true", DAILY_TEMPLATE).await?;
+    let mut page = PageRow::new();
+    page.body = template
+        .map(|t| t.rendered_body(&title, day))
+        .unwrap_or_default();
+    page.title = title;
+    page.parent_id = Some(folder.id);
+    let page = Save::create(page).run(conn, account, changes, keys).await?;
+    Ok((page, true))
+}
+
+/// `GET /pages/daily`: today's note in the workspace's zone, made when
+/// missing (201).
+async fn daily(ctx: PageCtx, State(state): State<AppState>) -> Result<Response, ApiError> {
+    let account = ctx.account.id;
+    let day = time::today(ctx.zone);
+    let mut tx = state.pool.begin().await?;
+    let keys = ring(&mut tx, &ctx).await?;
+    let mut changes = Changes::new(account);
+    let (page, created) = daily_note(&mut tx, account, day, keys.as_ref(), &mut changes).await?;
     let events = changes.save(&mut tx).await?;
     let mut out = serialize(&mut tx, &page, ctx.zone).await?;
     tx.commit().await?;
@@ -1278,7 +1464,7 @@ async fn archive(
         archive_page(&mut tx, account, &mut changes, keys, &id, confirmed).await?;
     let mut events = changes.save(&mut tx).await?;
     if taken_down {
-        events.extend(announce(&mut tx, account, page).await?);
+        events.extend(announce(&mut tx, account, page, &Maker::default()).await?);
     }
     let mut page = reload(&mut tx, page).await?;
     page.open(keys);
@@ -1323,6 +1509,7 @@ async fn destroy(
         .execute(&mut *tx)
         .await?;
     tags::remove_all(&mut tx, "Page", page.id).await?;
+    crate::routes::ai::actions::forget_page_undo(&mut tx, account, page.id).await?;
     sqlx::query("DELETE FROM pages WHERE id = $1")
         .bind(page.id)
         .execute(&mut *tx)
@@ -1417,7 +1604,7 @@ async fn restore(
     let (page, revived) = restore_page(&mut tx, account, &mut changes, keys, &id).await?;
     let mut events = changes.save(&mut tx).await?;
     if revived {
-        events.extend(announce(&mut tx, account, page).await?);
+        events.extend(announce(&mut tx, account, page, &Maker::default()).await?);
     }
     let mut page = reload(&mut tx, page).await?;
     page.open(keys);

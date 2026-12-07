@@ -9,16 +9,23 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use super::actions::{Action, VALID, forget_sealed_record, forget_sealed_text, saved};
+use super::actions::{
+    Action, SEALED_PAGE_UNDO, VALID, forget_page_undo, forget_sealed_note, forget_sealed_record,
+    forget_sealed_text, saved,
+};
 use super::extension_tools;
-use super::toolbox::{RESULT_LIMIT, Tool, workspace_tool};
+use super::toolbox::{RESULT_LIMIT, Tool, seals_note, workspace_tool};
 use super::workspace::{self, SealedEvent, Writes};
 use super::{internal, servers};
 use crate::auth::Session;
 use crate::changes::Changes;
+use crate::key_ring::KeySource;
 use crate::params::{self, Params};
 use crate::routes::pages::publications::Publisher;
-use crate::routes::pages::{announce, archive_page, restore_page, save_page};
+use crate::routes::pages::{
+    Earlier, Restored, announce, archive_page, create_sealed, find_or_create_daily, replace_sealed,
+    restore_page, restore_sealed, save_page,
+};
 use crate::routes::sealed;
 use crate::routes::tasks::{self, Ws};
 use crate::routes::{calendar, projects};
@@ -78,7 +85,35 @@ pub(super) async fn apply_now(
     conn: &mut PgConnection,
     action: &Action,
     ws: &Ws,
+) -> Result<(Events, Option<String>), Failure> {
+    let (events, reply) = apply_workspace(conn, action, ws, None, None).await?;
+    // The change of a keyed run keeps no error once it failed, so the
+    // model is told it from the reply.
+    let error = reply
+        .filter(|reply| reply.error)
+        .map(|reply| reply.text.chars().take(500).collect());
+    Ok((events, error))
+}
+
+/// The change of a workflow's fixed step, saved as its run makes it, under
+/// the action's row lock. The member chose the tool and its arguments, so
+/// another service's tool is called too. Only `fixed_step::run` calls this,
+/// for a tool its own rule lets through.
+pub(super) async fn apply_fixed(
+    conn: &mut PgConnection,
+    action: &Action,
+    ws: &Ws,
 ) -> Result<Events, Failure> {
+    if action.status != "proposed" {
+        return Err(Failure::Refused(format!(
+            "This change was already {}.",
+            action.status
+        )));
+    }
+    if action.remote() {
+        apply_remote(conn, action).await?;
+        return Ok(Events::new(ws.account_id));
+    }
     Ok(apply_workspace(conn, action, ws, None, None).await?.0)
 }
 
@@ -138,8 +173,14 @@ pub(super) async fn run_unlogged(
     sqlx::query("SAVEPOINT executor")
         .execute(&mut *conn)
         .await?;
-    let mut writes = Writes::new(ws.account_id);
-    let reply = run(conn, ws, Some(session), true, &mut writes, tool, args).await?;
+    let mut writes = writes_by(ws.account_id, Some(session), None);
+    let reply = match daily_note(conn, ws, Some(session), &mut writes, tool, args).await? {
+        Ok(dated) => {
+            let args = dated.as_ref().map_or(args, |(args, _)| args);
+            run(conn, ws, Some(session), true, &mut writes, tool, args).await?
+        }
+        Err(refusal) => refusal,
+    };
     if reply.error {
         sqlx::query("ROLLBACK TO SAVEPOINT executor")
             .execute(&mut *conn)
@@ -149,11 +190,69 @@ pub(super) async fn run_unlogged(
     sqlx::query("RELEASE SAVEPOINT executor")
         .execute(&mut *conn)
         .await?;
+    let maker = writes.changes.maker();
     let mut events = writes.changes.save(&mut *conn).await?;
     for page in writes.announce {
-        events.extend(announce(conn, ws.account_id, page).await?);
+        events.extend(announce(conn, ws.account_id, page, &maker).await?);
     }
     Ok((events, reply))
+}
+
+/// The writes of one change, marked with who makes it. Only MCP clients
+/// pass their session; without one the change is the app's own AI's, and
+/// `workflow` names the workflow whose run made it. The task a change makes
+/// is marked with the client's or the workflow's name.
+fn writes_by(account: Uuid, session: Option<&Session>, workflow: Option<&str>) -> Writes {
+    let mut writes = Writes::new(account);
+    match session {
+        Some(session) => {
+            writes.changes.by_mcp_client(session.client_name());
+            writes.author = session.agent_name("MCP client").map(str::to_string);
+        }
+        None => {
+            writes.changes.by_agent();
+            writes.author = workflow.map(|name| format!("Workflow: {name}"));
+        }
+    }
+    writes
+}
+
+/// For a `notes_append` that names its note by `date`: the arguments with
+/// the id of that day's daily note, and whether the note was made now
+/// because it was missing. `None` for any other call; `Err` is the tool's
+/// failure. `session`: a caller whose token may carry the pages keys,
+/// without which an end-to-end encrypted workspace is refused.
+async fn daily_note(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    session: Option<&Session>,
+    writes: &mut Writes,
+    tool: &Tool,
+    args: &Map<String, Value>,
+) -> Result<Result<Option<(Map<String, Value>, bool)>, workspace::Reply>, ApiError> {
+    if tool.extension.is_some() || tool.name != "notes_append" {
+        return Ok(Ok(None));
+    }
+    let day = match workspace::daily_date(args, ws.zone) {
+        Ok(None) => return Ok(Ok(None)),
+        Ok(Some(day)) => day,
+        Err(message) => return Ok(Err(workspace::failure(message, Map::new()))),
+    };
+    let keys = match session {
+        Some(session) => {
+            sealed::keys(conn, KeySource::Token(session), ws.account_id, "pages").await?
+        }
+        None => None,
+    };
+    let changes = &mut writes.changes;
+    match find_or_create_daily(conn, ws.account_id, day, keys.as_ref(), changes).await {
+        Ok((id, created)) => {
+            let mut args = args.clone();
+            args.insert("id".into(), json!(id.to_string()));
+            Ok(Ok(Some((args, created))))
+        }
+        Err(error) => workspace::reply(Err(error)).map(Err),
+    }
 }
 
 /// A workspace or extension tool run now. `unlogged`: nothing keeps a copy
@@ -168,17 +267,13 @@ async fn run(
     tool: &Tool,
     args: &Map<String, Value>,
 ) -> Result<workspace::Reply, ApiError> {
-    // Only MCP clients pass their session; the app's own AI runs without one.
-    writes.author = session
-        .and_then(|s| s.agent_name("MCP client"))
-        .map(str::to_string);
     match &tool.extension {
         Some(declared) => {
             extension_tools::run(
                 conn,
                 ws.account_id,
                 ws.zone,
-                session,
+                session.map(KeySource::Token),
                 &mut writes.changes,
                 declared,
                 args,
@@ -186,7 +281,7 @@ async fn run(
             .await
         }
         None => {
-            let keys_from = session.filter(|_| unlogged);
+            let keys_from = session.filter(|_| unlogged).map(KeySource::Token);
             workspace::run(conn, ws, keys_from, writes, &tool.name, args).await
         }
     }
@@ -223,6 +318,17 @@ async fn apply_workspace(
         forget_sealed_record(conn, action, &declared.sealed_summary()).await?;
         return Ok(done);
     }
+    // Only the app's own changes: an MCP client's write to encrypted notes
+    // runs unlogged with the client's keys and never comes here.
+    if app && tool.extension.is_none() && seals_note(conn, account, name).await? {
+        let Some(sealed) = sealed else {
+            return Err(refused(
+                "Your notes are end-to-end encrypted. Accept this change in the Aquamarine app, which encrypts it.",
+            ));
+        };
+        let events = apply_sealed_note(conn, action, ws, &args, &sealed).await?;
+        return Ok((events, None));
+    }
     let sealed = sealed.filter(|_| name == "events_create");
     // This server holds no key ring, so an encrypted calendar always needs
     // the app to encrypt the event.
@@ -239,8 +345,162 @@ async fn apply_workspace(
     let done = apply_logged(conn, action, ws, session, &tool, &args, sealed.as_ref()).await?;
     if sealed.is_some() && done.1.is_some() {
         forget_sealed_text(conn, action).await?;
+        // Again: that wrote back the arguments `finish` trimmed for a failed
+        // change of a keyed run.
+        super::actions::forget_keyed(conn, &[action.id]).await?;
     }
     Ok(done)
+}
+
+const DAILY_NOTE_GONE: &str = "That day's note no longer exists. Read the day's note again.";
+
+/// A `notes_create` or `notes_append` in a workspace whose notes are
+/// end-to-end encrypted, saved as the page the app sealed. The server
+/// cannot read `sealed`, so it checks only that the page is the one the
+/// change names. Applied or failed, the change then keeps none of its text.
+/// A refusal the app can retry leaves the change waiting with its text.
+async fn apply_sealed_note(
+    conn: &mut PgConnection,
+    action: &Action,
+    ws: &Ws,
+    args: &Map<String, Value>,
+    sealed: &SealedEvent,
+) -> Result<Events, Failure> {
+    let account = ws.account_id;
+    let sent = &sealed.page;
+    let creates = action.tool == "notes_create";
+    let named = args
+        .get("id")
+        .filter(|id| params::present(id))
+        .map(params::to_s);
+    // An append that names its note by `date`: the app finds or makes that
+    // day's note, whose title the server cannot read.
+    let daily = !creates && named.is_none();
+    let unprocessable = |message: &str| Failure::Api(params::invalid(&[message.to_string()]));
+    if creates && !sent.created {
+        return Err(unprocessable("Sealed must be a new page for a new note"));
+    }
+    if let Some(named) = &named
+        && (sent.created || Uuid::parse_str(named).ok() != Some(sealed.id))
+    {
+        return Err(unprocessable("Sealed is not the note this change adds to"));
+    }
+    let mut written = Map::new();
+    written.insert("ciphertext".into(), json!(sealed.ciphertext));
+    written.insert("key_version".into(), json!(sealed.key_version));
+    written.insert("category".into(), json!(sent.category));
+    written.insert("date".into(), json!(sent.date));
+    if let Some(names) = &sent.tag_names {
+        written.insert("tag_names".into(), json!(names));
+    }
+    let written = Params(written);
+    let mut attrs = Map::new();
+    if creates {
+        for key in ["parent_id", "kind"] {
+            if let Some(value) = args.get(key).filter(|v| params::present(v)) {
+                attrs.insert(key.into(), value.clone());
+            }
+        }
+    } else if let Some(parent) = sent.parent_id.as_deref().filter(|_| sent.created) {
+        match workspace::find_id(conn, "pages", account, parent).await {
+            Ok(parent) => attrs.insert("parent_id".into(), json!(parent.to_string())),
+            Err(error) if error.status() == StatusCode::NOT_FOUND => {
+                return Err(unprocessable("Parent is not a page of this workspace"));
+            }
+            Err(error) => return Err(error.into()),
+        };
+    }
+    let base = match sent.base_updated_at.as_deref() {
+        _ if sent.created => None,
+        Some(base) => Some(time::parse_time(base, ws.zone).ok_or_else(params::bad_request)?),
+        None => return Err(params::bad_request().into()),
+    };
+    sqlx::query("SAVEPOINT executor")
+        .execute(&mut *conn)
+        .await?;
+    let mut changes = Changes::new(account);
+    changes.by_agent();
+    let id = sealed.id.to_string();
+    let saved = match base {
+        None => create_sealed(
+            conn,
+            account,
+            &mut changes,
+            sealed.id,
+            &Params(attrs),
+            &written,
+        )
+        .await
+        .map(|()| Some(json!({ "kind": "archive_page", "id": id }))),
+        Some(base) => {
+            replace_sealed(
+                conn,
+                account,
+                &mut changes,
+                sealed.id,
+                base,
+                daily,
+                &written,
+            )
+            .await
+            .map(|was| {
+                // Undo puts the earlier ciphertext back. The server
+                // cannot read it, and it is deleted when Undo ends.
+                Some(json!({
+                    "kind": SEALED_PAGE_UNDO,
+                    "id": id,
+                    "ciphertext": was.ciphertext?,
+                    "key_version": was.key_version?,
+                    "category": was.category,
+                    "date": was.date,
+                    "tag_names": was.tag_names,
+                    "updated_at": at_text(was.updated_at),
+                }))
+            })
+        }
+    };
+    let mut undo = match saved {
+        Ok(undo) => undo,
+        Err(error) => {
+            sqlx::query("ROLLBACK TO SAVEPOINT executor")
+                .execute(&mut *conn)
+                .await?;
+            return match error.status() {
+                // The device read the day's note and it is gone since, so
+                // it finds or makes the note again and retries.
+                StatusCode::NOT_FOUND if daily => Err(Failure::Refused(DAILY_NOTE_GONE.into())),
+                // The note, or the folder a new note goes in, is gone.
+                StatusCode::NOT_FOUND => {
+                    finish(conn, action.id, "failed", None, None, Some("not found")).await?;
+                    forget_sealed_note(conn, action.id, None).await?;
+                    Ok(Events::new(account))
+                }
+                StatusCode::CONFLICT => Err(Failure::Refused(
+                    error
+                        .body()
+                        .get("error")
+                        .map(params::to_s)
+                        .unwrap_or_default(),
+                )),
+                _ => Err(error.into()),
+            };
+        }
+    };
+    sqlx::query("RELEASE SAVEPOINT executor")
+        .execute(&mut *conn)
+        .await?;
+    let events = changes.save(&mut *conn).await?;
+    if let Some(Value::Object(fields)) = undo.as_mut().filter(|undo| undo["kind"] == "archive_page")
+    {
+        let digest = stamp(conn, ws, &Value::Object(fields.clone())).await?;
+        fields.insert("stamp".into(), json!(digest));
+    }
+    // An earlier change to this note can no longer be undone: the note was
+    // saved since. Its kept ciphertext goes now, not when its day is up.
+    forget_page_undo(conn, account, sealed.id).await?;
+    finish(conn, action.id, "applied", None, undo, None).await?;
+    forget_sealed_note(conn, action.id, Some(sealed.id)).await?;
+    Ok(events)
 }
 
 /// The run with its undo record, and the action marked applied or failed.
@@ -257,7 +517,7 @@ async fn apply_logged(
     sqlx::query("SAVEPOINT executor")
         .execute(&mut *conn)
         .await?;
-    let mut writes = Writes::new(account);
+    let mut writes = writes_by(account, session, action.workflow_name.as_deref());
     let ran = run_workspace(conn, ws, session, &mut writes, tool, args, sealed).await;
     let (reply, undo) = match ran {
         Ok(Some(done)) => done,
@@ -281,9 +541,10 @@ async fn apply_logged(
     sqlx::query("RELEASE SAVEPOINT executor")
         .execute(&mut *conn)
         .await?;
+    let maker = writes.changes.maker();
     let mut events = writes.changes.save(&mut *conn).await?;
     for page in writes.announce {
-        events.extend(announce(conn, account, page).await?);
+        events.extend(announce(conn, account, page, &maker).await?);
     }
     finish(
         conn,
@@ -309,11 +570,21 @@ async fn run_workspace(
     sealed: Option<&SealedEvent>,
 ) -> Result<Option<(workspace::Reply, Option<Value>)>, ApiError> {
     let name = tool.name.as_str();
+    let dated = match daily_note(conn, ws, None, writes, tool, args).await? {
+        Ok(dated) => dated,
+        Err(refusal) => return Ok(Some((refusal, None))),
+    };
+    let made_daily = dated.as_ref().is_some_and(|(_, created)| *created);
+    let args = dated.as_ref().map_or(args, |(args, _)| args);
     let id = args.get("id").map(params::to_s).unwrap_or_default();
     let before = match &tool.extension {
         Some(declared) => {
-            extension_tools::snapshot(conn, ws.account_id, ws.zone, session, declared, &id).await
+            let keys_from = session.map(KeySource::Token);
+            extension_tools::snapshot(conn, ws.account_id, ws.zone, keys_from, declared, &id).await
         }
+        // The append made the note, so its undo removes the note, as the
+        // undo of `notes_create` does.
+        None if made_daily => Ok(Some(json!({ "kind": "archive_page", "id": id }))),
         None => snapshot(conn, ws, name, &id).await,
     };
     let before = match before {
@@ -385,7 +656,11 @@ async fn finish(
     .bind(now)
     .execute(&mut *conn)
     .await?;
-    saved(&done)
+    saved(&done)?;
+    if status == "failed" {
+        super::actions::forget_keyed(conn, &[id]).await?;
+    }
+    Ok(())
 }
 
 /// `apply_remote`: the call goes to the user's server while the action is
@@ -786,17 +1061,21 @@ pub(super) async fn undo(
         return Err(refused("This change cannot be undone."));
     }
     let undo = action.undo.clone().unwrap_or_default();
+    let kept_ciphertext = undo["kind"] == SEALED_PAGE_UNDO;
+    // The job that deletes the kept ciphertext runs once a minute.
+    if kept_ciphertext && action.undo_expired() {
+        return Err(refused("This change cannot be undone."));
+    }
     if let Some(expected) = undo.get("stamp").filter(|s| !s.is_null()) {
         let Some(current) = stamp(conn, ws, &undo).await? else {
             return Err(gone());
         };
         if expected.as_str() != Some(current.as_str()) {
-            return Err(refused(
-                "This was edited after the change, so undo would lose that edit.",
-            ));
+            return Err(refused(EDITED_SINCE));
         }
     }
     let mut changes = Changes::new(ws.account_id);
+    changes.by_agent();
     let mut announced = Vec::new();
     match revert(conn, ws, &mut changes, &mut announced, &undo).await {
         Ok(()) => {}
@@ -817,9 +1096,17 @@ pub(super) async fn undo(
             StatusCode::UNPROCESSABLE_ENTITY => refused("Undo failed: Ai run can't be blank"),
             _ => Failure::Api(error),
         })?;
+    if kept_ciphertext {
+        sqlx::query("UPDATE ai_actions SET undo = NULL WHERE id = $1")
+            .bind(action.id)
+            .execute(&mut *conn)
+            .await?;
+    }
+    super::actions::forget_keyed(conn, &[action.id]).await?;
+    let maker = changes.maker();
     let mut events = changes.save(&mut *conn).await?;
     for page in announced {
-        events.extend(announce(conn, ws.account_id, page).await?);
+        events.extend(announce(conn, ws.account_id, page, &maker).await?);
     }
     Ok(events)
 }
@@ -827,6 +1114,8 @@ pub(super) async fn undo(
 fn gone() -> Failure {
     refused("What this change touched no longer exists.")
 }
+
+const EDITED_SINCE: &str = "This was edited after the change, so undo would lose that edit.";
 
 fn field(undo: &Value, key: &str) -> String {
     undo.get(key).map(params::to_s).unwrap_or_default()
@@ -880,6 +1169,50 @@ async fn revert(
             let (page, taken_down) = archive_page(conn, account, changes, None, &id, false).await?;
             if taken_down {
                 announced.push(page);
+            }
+        }
+        Some(SEALED_PAGE_UNDO) => {
+            // `forget_page_undo_text` deleted it when a device saved the note.
+            if undo.get("ciphertext").is_none() {
+                return Err(refused(EDITED_SINCE));
+            }
+            let kept = (
+                Uuid::parse_str(&id).ok(),
+                undo.get("updated_at").and_then(read_at),
+                undo.get("ciphertext").and_then(Value::as_str),
+                undo.get("key_version")
+                    .and_then(Value::as_i64)
+                    .and_then(|version| i32::try_from(version).ok()),
+            );
+            let (Some(page), Some(saved_at), Some(ciphertext), Some(key_version)) = kept else {
+                return Err(refused("This change cannot be undone."));
+            };
+            let text = |key: &str| undo.get(key).and_then(Value::as_str).map(str::to_string);
+            let earlier = Earlier {
+                ciphertext,
+                key_version,
+                category: text("category"),
+                date: text("date"),
+                tag_names: undo
+                    .get("tag_names")
+                    .and_then(Value::as_array)
+                    .map(|names| {
+                        names
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    }),
+            };
+            let restored = restore_sealed(conn, account, changes, page, saved_at, earlier).await?;
+            match restored {
+                Restored::Done => {}
+                Restored::Edited => return Err(refused(EDITED_SINCE)),
+                Restored::Rekeyed => {
+                    return Err(refused(
+                        "The notes moved to a new key after the change, so it can no longer be undone.",
+                    ));
+                }
             }
         }
         Some("task") => {

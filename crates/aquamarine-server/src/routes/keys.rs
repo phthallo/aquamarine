@@ -1448,6 +1448,7 @@ async fn destroy(
         }
     }
     retire(&mut tx, &key, false, false).await?;
+    super::workflow_keys::delete_of_identity(&mut tx, identity).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

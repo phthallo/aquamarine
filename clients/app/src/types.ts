@@ -566,6 +566,8 @@ export interface AiSettings {
   decision_base_url: string | null;
   decision_model: string | null;
   decision_key_set: boolean;
+  // The kinds of start a workflow may have. An older server leaves it out.
+  workflow_triggers?: WorkflowTrigger[];
 }
 
 export interface AiAction {
@@ -584,6 +586,11 @@ export interface AiAction {
   // The device token's name when an MCP client made the change.
   client: string | null;
   created_at: string;
+  // A "Save at once" workflow run proposed it for an encrypted note: a
+  // device that holds the notes key applies it without asking.
+  auto_apply?: boolean;
+  // The workflow whose run made the change; left out for any other run.
+  workflow_name?: string;
 }
 
 export type AiSuggestionKind = "task" | "event" | "note" | "person" | "link";
@@ -696,6 +703,8 @@ export interface AiRun {
   blocks?: AiBlock[];
   actions: AiAction[];
   created_at: string;
+  // A workflow run that read with the server's copy of a collection key.
+  keyed?: boolean;
 }
 
 export interface AiRecordItem {
@@ -721,6 +730,111 @@ export type AiBlock =
 
 // A past conversation as its first run, with how many runs it holds.
 export type AiConversation = Omit<AiRun, "actions"> & { runs: number };
+
+export type WorkflowTrigger = "manual" | "schedule" | "interval" | "change";
+
+// What a workflow form sends. The fields of the other kinds of start are
+// sent as null.
+export interface WorkflowAttrs {
+  name: string;
+  // Exactly one of `instructions` and `tool` is set. A workflow with a
+  // `tool` runs that one tool with `tool_arguments` and no AI.
+  instructions: string | null;
+  tool: string | null;
+  tool_arguments: Record<string, unknown> | null;
+  // Changes that can be undone save without asking.
+  saves: boolean;
+  // May fetch web pages.
+  fetches: boolean;
+  remote_server_ids: string[];
+  trigger: WorkflowTrigger;
+  // schedule: "daily", "weekdays", or day codes such as "MO,WE".
+  days: string | null;
+  // schedule: HH:MM in the workspace's time zone.
+  run_at: string | null;
+  // interval: 1 to 168.
+  every_hours: number | null;
+  // change: "Task", "CalendarEvent" or "Page".
+  on_record: string | null;
+  // change: "created", "updated" or "deleted".
+  on_action: string | null;
+}
+
+// One property of a tool's `input_schema`, as far as the workflow form reads it.
+export interface ToolProperty {
+  type?: string | string[];
+  title?: string;
+  description?: string;
+  enum?: unknown[];
+  default?: unknown;
+  minimum?: number;
+  maximum?: number;
+  maxLength?: number;
+  "x-input"?: string;
+  // An array's elements.
+  items?: ToolProperty;
+}
+
+// A tool a workflow may run by itself. `server` and `server_id` name the
+// remote MCP server it belongs to, and are null for the workspace's own tools.
+export interface WorkflowTool {
+  name: string;
+  label: string;
+  description: string;
+  input_schema: { properties?: Record<string, ToolProperty>; required?: string[] };
+  server: string | null;
+  server_id: string | null;
+}
+
+// An automated job the member set up.
+export interface Workflow extends WorkflowAttrs {
+  id: string;
+  // False while paused; the server pauses a workflow after 3 failed runs in a row.
+  enabled: boolean;
+  failures: number;
+  // The next start by time, with its offset. Null for a paused workflow and
+  // for one no time starts.
+  next_run_at?: string | null;
+  // Set while the server has paused the workflow because its last runs each
+  // followed a change this MCP client made. Resuming clears it.
+  may_loop?: { client: string } | null;
+  // `waiting`: the run's changes still to review.
+  last_run: { id: string; status: AiRun["status"]; at: string; error: string | null; waiting: number } | null;
+  // The copies of collection keys the server holds for this workflow; an
+  // older server leaves it out.
+  key?: WorkflowKey | null;
+  // "Save at once" writes to encrypted notes that wait for one of the
+  // member's devices; a server that does not count them leaves it out.
+  waiting_for_device?: number;
+}
+
+// `expires_at` is on the workspace's clock with its offset. `expired`: the
+// copies no longer open; the row stays so that it can be renewed.
+export interface WorkflowKey {
+  collections: { extension_id: string; collection: string; key_version: number; label: string }[];
+  expires_at: string;
+  expired: boolean;
+  web_search: boolean;
+  // Lift the per-run rule: after reading encrypted data a run may still
+  // search the web, or in "Save at once" still save without asking.
+  search_after_read: boolean;
+  save_after_read: boolean;
+  provider_host: string;
+  search_host?: string | null;
+}
+
+// GET /workflows/keys: every workflow in the workspace whose runs can read
+// encrypted data. `removable`: this member may delete the copies.
+export interface WorkflowKeyEntry extends WorkflowKey {
+  workflow_id: string;
+  workflow_name: string;
+  owner_name: string;
+  removable: boolean;
+}
+
+// GET /workflows/key_holder. The hosts are null when no AI model or no web
+// search is set up.
+export interface WorkflowKeyHolder { public_key: string; provider_host: string | null; search_host: string | null }
 
 // The journal entry a task came from: the daily note and its HH:MM stamp.
 export interface JournalSource {

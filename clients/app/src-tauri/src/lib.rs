@@ -88,6 +88,7 @@ pub fn run() {
             keys::keys_rekey,
             keys::keys_share,
             keys::keys_key_token,
+            keys::keys_workflow_key,
             keys::keys_forget,
             session_token::session_token_get,
             session_token::session_token_set

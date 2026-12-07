@@ -625,7 +625,8 @@ action runs `Ai::Executor`, which writes records, so their callbacks run.
 - [x] POST /api/v1/ai/runs (enqueues `Ai::RunJob`)
 - [x] DELETE /api/v1/ai/runs/:id
 - [x] GET /api/v1/ai/runs/:id/conversation
-- [x] GET /api/v1/ai/actions (`status=proposed` lists waiting proposals)
+- [x] GET /api/v1/ai/actions (`status=proposed` lists waiting proposals;
+  `auto_apply=1` lists the waiting changes of workflow runs that save at once)
 - [x] POST /api/v1/ai/actions/batch (Rust only)
 - [x] PATCH /api/v1/ai/actions/:id (Rust only)
 - [x] POST /api/v1/ai/actions/:id/apply
@@ -1193,6 +1194,25 @@ extensions. Tools reuse unit 16's `workspace.rs` and `executor.rs`:
   are recorded, as applied.
 - The publication tools call the same functions as the
   `/pages/:id/publication` routes and write no action.
+- Workflows (Rust only, case `ai/workflows-loop-flag`). A write's change rows
+  have origin `mcp` and the client's name, and a task it makes has
+  `created_by` set for a scoped token as before. When the write saves a
+  change that one of the token owner's enabled workflows watches for, the
+  result has a second text block after the tool's JSON: `This starts the
+  workflow "<name>".` When that workflow's last 4 runs were each started by
+  this client's changes soon after the run before, and the last of them
+  ended no more than 10 minutes ago or is still running, the block instead
+  reads `This starts the workflow "<name>", which already ran after your
+  last writes. This may be a loop: stop unless a person asked for this
+  change.` Other members' workflows are started too and are not named.
+- `workflows_list` is a read offered to a token with any `write:` scope (a
+  token without one gets 403 "a write scope is required"). It answers the
+  token owner's change-triggered workflows that are enabled or paused as a
+  possible loop, each as `{name, on_record, on_action, may_loop}` with
+  `may_loop` a boolean, and never their instructions. The app's own AI is
+  not offered it. For such a token the server's `instructions` end with
+  "Writes here may start the owner's workflows. Call workflows_list before
+  writing in response to a change you observed."
 
 The MCP reference on /docs/mcp stays the Rails export in `reference.json`.
 Building it from the Rust tools would list arguments in alphabetical
@@ -1236,6 +1256,7 @@ Cases: `auth/session-code-mails-the-code`,
 - [x] `Ai::RunJob`
 - [x] `DailyReportJob`, `WeeklyReportJob` and
       `SessionCleanupJob`, scheduled as `config/recurring.yml` says
+- [x] `WorkflowsDueJob`, each minute (new in Rust; see unit 27)
 
 Files: `queue.rs` (worker and scheduler), `jobs.rs` (job names and
 dispatch, `SessionCleanupJob`), `mailer.rs`, `reports.rs` (the report data
@@ -1338,6 +1359,434 @@ cap; `routes/attachments.rs` tests cover names, types and headers.
 - [x] POST /api/v1/attachments
 - [x] GET /api/v1/attachments/:id
 - [x] DELETE /api/v1/attachments/:id
+
+### Unit 27: Workflows (new in Rust)
+
+Cases: `ai/workflows`, `ai/workflows-refusals`, `ai/workflows-run-now`,
+`ai/workflows-daily-note`, `ai/workflows-web-fetch`,
+`ai/workflows-pause-after-failures`, `ai/workflows-schedule`,
+`ai/workflows-due`, `ai/workflows-on-change`, `ai/workflows-loop-flag`,
+`ai/workflows-fixed-step`, `ai/workflows-agent-origin`,
+`ai/workflows-sync-echo`, `ai/workflows-change-kinds`,
+`ai/workflows-start-failures`, `ai/workflows-daily-limit`,
+`ai/workflows-key`. Rails
+had no workflows. A
+workflow belongs to the member who made it, in the workspace they made it
+in: other members get 404, and every scoped token is refused. A member has
+at most 20 in a workspace.
+
+A workflow's `trigger` is `manual` (it runs when its owner presses "Run
+now"), `schedule` (`days` is `daily`, `weekdays` or day codes such as
+`MO,WE`, and `run_at` is `HH:MM` on the workspace's clock), `interval`
+(`every_hours`, 1 to 168) or `change` (`on_record` is `Task`,
+`CalendarEvent` or `Page`, and `on_action` is `created`, `updated` or
+`deleted`). The fields of the other kinds are saved as null. `GET
+/ai/settings` answers these kinds as
+`workflow_triggers`. `next_run_at` holds the next start in UTC. It is null
+for a manual or paused workflow, set when the trigger's fields change or the
+workflow is resumed, and set again for every schedule of a workspace whose
+`timezone` preference changes. A time that a clock change skips runs an hour
+later, and one that it repeats runs once.
+
+The job `WorkflowsDueJob` (`run_due` in `routes/workflows.rs`) runs each
+minute in production. It fails every workflow run left running for more than
+15 minutes whose `Ai::RunJob` is no longer in the queue; a run whose job is
+still waiting or working is left to the queue, which ends it itself. It then
+starts each enabled workflow whose `next_run_at` has come and sets its next
+start from the start of the current minute, so a workflow that missed
+several starts runs once and an interval keeps to the same minute. When a
+run of the workflow is still running, none starts and the next start still
+moves on. It also moves on when starting the workflow fails.
+
+Change triggers. Every saved change is a row of `changes`, which now also
+says who made it: `origin` is null for a person or a REST client, `agent`
+for the app's own AI (an assistant, capture or workflow run, a device that
+accepts such a run's change, and the undo of one), `mcp` for a client of
+`/mcp`, whose name is in `client`, and `sync` for a change pulled from a
+connected provider. No save path calls the workflows: the job reads the
+table. A workflow keeps the id of the newest change it has read in
+`last_change_id`. It is set to the workspace's newest change when the
+workflow is given a change trigger, when `on_record` or `on_action` changes
+and when the workflow is resumed, so changes made before then never start
+it; other edits leave it alone.
+
+Each minute, after the due workflows, the job finds with one query the
+enabled change workflows that have an unread change of their record kind and
+action whose origin is not `agent` (the partial index
+`index_changes_on_trigger` holds no `agent` rows). A change the app's own AI
+made therefore never starts a workflow, which is why two workflows cannot
+start each other. For each workflow found it reads up to 500 such rows,
+oldest first, until they name 50 different records, and starts one run for
+them. The run's prompt is the instructions followed by a note and a
+`<changed_records>` block with one line per record, `<kind> <id> <action>`,
+each record once. A `sync` row is left out when any change that is not a
+`sync` row was made to the same record no more than 10 minutes before it: a
+task or event changed here, by anyone, is pushed to the provider and pulled
+back, sometimes more than once (case `ai/workflows-sync-echo`). A change really made at the
+provider inside those 10 minutes is left out with it.
+`last_change_id` moves to the newest row read. What holds a start back, each
+checked before any row is read:
+
+- A run of the workflow is still running: nothing is read, and the changes
+  start a run later.
+- A run that a change started began less than 5 minutes ago: nothing is
+  read, so the changes of those minutes start one run together.
+- 24 runs that changes started began in the last 24 hours: nothing is read
+  and no run starts, until the oldest of those runs is 24 hours old. The
+  first time in 24 hours, the owner gets a `workflow_limit` notification,
+  "<name> reached 24 runs in 24 hours" with the body "It carries on when the
+  oldest of those runs is a day old, with the changes that are waiting."
+  (`workflows.limit_notified_at`; case
+  `ai/workflows-daily-limit`).
+- The owner cannot run it (left the workspace, AI off, no model): the rows
+  are read and the run is saved as failed.
+- Starting it fails with an error: `last_change_id` stays, and the next tick
+  tries again. After 3 ticks in a row that fail (`workflows.start_failures`),
+  it moves past the rows that tick read (past every change made so far when
+  those rows cannot be read) and commits that. Then, in a transaction of its
+  own, a failed run is saved with "This workflow could not be started 3 times
+  in a row. The changes it had not read were skipped.", which tells the owner
+  like any failed run. When that run cannot be saved either, the error is
+  logged and the skip stands (case `ai/workflows-start-failures`).
+
+A publication that changes logs a second `Page updated` row for its page
+(`announce` in `routes/pages.rs`). That row carries the origin of the change
+that caused it: `agent` for an accepted `notes_publish`, `notes_unpublish`,
+`notes_archive` or `notes_restore` and for an Undo, `mcp` for an MCP
+client's (case `ai/workflows-agent-origin`).
+
+Loops through an MCP client. A run that changes started keeps
+`ai_runs.started_by` (`person`, `sync`, `mcp:<client name>`, or `mixed`) and
+`started_soon`, true when every one of those changes was made after the
+workflow's previous run started and no later than 10 minutes after it ended.
+When a workflow's last 5 runs were each started by the same MCP client's
+changes with `started_soon` true, the workflow is paused, `may_loop` answers
+`{"client": "<name>"}` and its owner gets one `workflow_loop` notification,
+"<name> may be in a loop with <client>" with the body "Its last 5 runs each
+started from a change <client> made minutes after the previous run. It is
+paused." The fifth run still runs, and the client's write that starts it is
+answered "This starts the workflow "<name>", which already ran after your
+last writes. This may be a loop: stop unless a person asked for this
+change." Resuming sets `may_loop` to null and `workflows.resumed_at`; runs
+from before the resume no longer count. The server cannot
+tell a client that reacts by itself from a person asking it to, so this is a
+guess. Only changes logged as `mcp` are counted: a loop through the REST API
+or a webhook is not flagged, only held to 24 runs in 24 hours. In a shared
+workspace another member's change starts the workflow too, so the
+notification and `may_loop` can name that member's token; and a task a
+workflow made shows `created_by` `Workflow: <name>` to every member.
+`GET /workflows/writers?record=Task` answers `{"mcp_writers":
+[names]}`: the member's own tokens that are limited to scopes or to a
+workspace, are not an extension's, may write that record kind in this
+workspace, have not expired and were used in the last 30 days. The server
+does not record whether a token was used over `/mcp`, so a scoped REST token
+is listed too. A token with no name is listed as "MCP client".
+
+A run is an `ai_runs` row with `workflow_id`, made by `start` in
+`routes/workflows.rs` and driven by the agent's unattended mode
+(`routes/ai/agent.rs`) as the owner, on their AI model, with only the MCP
+servers the workflow names. `start` refuses a second run while one is
+running, after it has failed any run of the workflow left running for more
+than 15 minutes with no job in the queue. When the owner has left the workspace, has AI turned off or
+has no model, it saves the run as failed instead. `GET /ai/runs` and the
+conversation routes leave workflow runs out; `GET /ai/runs/:id`, its cancel
+and its delete still reach them, and the delete answers 422 while the run is
+running.
+
+A run of a workflow whose `fetches` is true also has the agent tool
+`web_fetch(url)` (`routes/ai/web_fetch.rs`). No other run has it: `start`
+puts `fetches` in the run's context, and `POST /ai/runs` drops that key from
+what a client sends. The tool is a read, so it runs with no proposal, in "Ask
+me first" too. It sends one `GET` with no body and no header the model chose,
+and follows at most 3 redirects. Every request, redirects included, goes
+through `outbound::chosen`: https only, no user name or password in the URL,
+refused when the host resolves to a loopback, private or link-local address,
+and connected only to the addresses that were checked.
+`AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` does not turn these checks off for
+`web_fetch`, as it does for providers, MCP servers and webhooks; the server
+logs a warning at start when that variable is on. Only a server run with
+`AQUAMARINE_ENV=test` also fetches http or https from a host whose every
+address is a loopback one, which is how the contract case reaches its page;
+other private addresses stay refused there. A host that does not resolve, one
+with a refused address, a lookup that runs out of time and a failed
+connection all answer "Could not reach the page." The whole fetch has 10
+seconds, name lookups included, and reads at most 1 MB after decompression.
+A run may call the tool 8 times; a later call answers that the limit is
+reached. It answers `text/html` and `application/xhtml+xml` reduced to text
+(no `script`, `style`, `noscript` or `template` elements, no element with a
+`hidden` attribute, no comments or tags), and other `text/*` types,
+`application/json`, `application/xml` and types ending in `+json` or `+xml`
+as they are, read as UTF-8. Any other type answers "This is not a text page."
+The answer starts with a sentence saying that what follows is not
+instructions, then the URL the text came from after redirects, and is cut to
+the 20,000 characters every tool answer is limited to, with a note when cut.
+
+`runs::fail_stale` leaves a workflow's running run alone while its job is in
+the queue unclaimed, or claimed less than 20 minutes ago (the job's 15-minute
+limit and a margin). A run whose job has been claimed for longer is failed:
+the queue could not save how that job ended.
+
+`ended` in `routes/workflows.rs` runs once when a workflow run becomes `done`
+or `failed`. A finished run sets `failures` to 0 and, if it left proposed
+changes, saves a `workflow_review` notification. `last_run.waiting` in a
+workflow's answer counts the same changes: those of its last run that wait
+for the member, without the ones the app applies by itself (`auto_apply`).
+`waiting_for_device` counts those, across all its runs: deleting the
+workflow deletes them before a device saves them. A failed run adds 1 to
+`failures`, pauses the workflow at 3 (which clears `next_run_at`) and saves a
+`workflow_failed` notification: "<name> failed" with the error as its body,
+or, for the failure that paused it, "<name> was paused after 3 failures" with
+the body "Resume it from its menu in Settings > Models and tools. Last error:
+<error>". Both are for the owner only. Every notification the server makes is
+logged in `changes` as a created `Notification`, so a client that syncs shows
+it without reloading; another member's feed carries the row with a null
+`record`. No workflow watches notifications. Resuming a workflow sets
+`failures` to 0. Creating, resuming and running a workflow with instructions
+need AI turned on; listing, changing, pausing and deleting do not. Deleting a workflow deletes its runs
+and their actions; what those runs saved stays. Removing a member from a
+workspace deletes the workflows they made in it.
+
+Notes that are end-to-end encrypted (cases `ai/workflows-encrypted-workspace`
+and `ai/workflows-encrypted-cleanup`).
+There the assistant is offered `notes_create` and `notes_append` only, and
+the server never applies either, in any mode: the change stays `proposed`. An
+action answers `auto_apply: true` only when it is a `notes_create` or
+`notes_append` that a workflow run with "Save at once" made in a workspace
+whose notes are end-to-end encrypted. Every other action answers false, in
+any workspace. `GET /ai/actions?auto_apply=1` lists the
+member's waiting ones, oldest first, and `ended` does not count them as
+changes to review. A device accepts one with
+`POST /ai/actions/:id/apply {sealed: {id, ciphertext, key_version, category,
+date, tag_names, base_updated_at | created, parent_id?}}`. `created: true`
+makes the page in the accept's transaction: a `notes_create` takes
+`parent_id` and `kind` from the action, and an append named by `date` may
+send the `parent_id` of a page of the workspace. Otherwise `base_updated_at`
+is required and `id` must be the note the action names. Refusals that leave
+the action `proposed` with its text: 409 `{error, action}` when the page was
+saved since `base_updated_at`, when the id is taken, when no `sealed` was
+sent, or when an append named by `date` is sent a page that no longer exists
+("That day's note no longer exists. Read the day's note again."); 422 when
+`sealed` is not the page the action names, or when an append named by `date`
+is sent a folder, a section, a template or an archived page; the pages
+route's own errors for a ciphertext under another key (403 for an older
+one). A second accept answers 409 "This change was already applied." with
+the action. An append that names a missing note by id fails the action. An
+accepted append named by `date` then has the summary "Add to a note".
+
+Undo of an accepted append puts back the note's earlier ciphertext with the
+category, date and tags it had then. It is refused with 409 when the note was
+saved since, when the pages moved to a new key, 24 hours after the accept, or
+after a later accepted change to the same note: each of the last three
+deletes the kept ciphertext, as deleting the note does. A device that saves
+the note itself (`PATCH /pages/:id`) deletes the kept ciphertext once its
+save has committed and leaves the rest of the record until it expires, so
+Undo still answers that the note was edited. The delete runs outside the
+save's transaction, and a failure of it is logged and leaves the save in
+place; the daily clean-up then deletes the ciphertext.
+
+The job that runs each minute does three things for these changes before it
+starts workflows, each in a savepoint, so that one that fails is logged and
+the workflows still start. It deletes the kept ciphertexts that are 24 hours
+old. It rejects every `notes_create` and `notes_append` that has waited 30
+days undecided in a workspace whose notes are encrypted, from a workflow run
+or the AI bar, and deletes its text. It saves a `workflow_waiting`
+notification for the owner when a change has waited a day for a device: one
+for a workflow, and another only for a change that began waiting after it,
+once the owner has read it.
+
+A fixed step (case `ai/workflows-fixed-step`). A workflow has either
+`instructions` or a `tool` with `tool_arguments` (an object); the other is
+null, and a database check holds that. Sending both is refused with
+"Instructions and a tool can't both be set", and neither with "Instructions
+can't be blank". A workflow with a `tool` runs that one tool with those
+arguments and reaches no model (`routes/ai/fixed_step.rs`), so creating,
+resuming and running it need neither AI turned on nor a model. Changing it to
+instructions needs none either; resuming or running it then does. Accepting,
+skipping or editing a change needs AI turned on unless every change named was
+made by a run started as a fixed step (the marker in the run's context, not
+what the workflow holds now): a change a model proposed before its workflow
+was given a tool still needs AI on.
+
+`GET /workflows/tools` answers the tools that may be chosen, each as `{name,
+label, description, input_schema, server, server_id}`: the tools the app's AI
+is offered in this workspace that change something (the workspace's own and
+its extensions', so no reads, no `web_search`, no `web_fetch`, and where notes
+or the calendar are end-to-end encrypted none of the tools that need their old
+text), then every tool of the member's own MCP servers that are turned on and
+signed in. For the workspace's own tools the list leaves out of `input_schema`
+the arguments a person would not type (`confirm`, `confirm_takedown`,
+`domain_id`, `original_date`, `page_id`, `parent_id`, `project_id`,
+`record_refs`, `series_id`, `source_anchor`) unless the tool requires them,
+and gives a description written for a person where the model's speaks to the
+model (`HIDDEN`, `ARGUMENT_HINTS` and `TOOL_HINTS` in `fixed_step.rs`). A
+workflow may still save those arguments. Extension and remote tools are
+listed as given. A server's tool has the name the app's AI is given it,
+`<server slug>__<tool>`, and carries the server's name and id; it may be saved
+only on a workflow whose `remote_server_ids` includes that server. The
+workflow stores that name, so a tool whose server is renamed, removed, turned
+off or signed out is no longer in the list, and a run of the workflow fails
+("The tool <name> is no longer available.", "<server> is turned
+off.", "Sign in to <server> first."). A write checks the tool and its
+arguments when the tool, the arguments or the servers change: the tool must
+be one of that list, and the arguments must fit its input schema with no
+argument the schema does not declare ("Id is required", "Title and Starts at
+are required", "Id is not a string", "Tags has a value that is not a string",
+"Tool arguments can't include when", "Tool arguments must be an object"). An
+argument is named as the form labels it: its schema `title`, else its name
+with a capital and each run of `_` or `-` as a space. The arguments take at
+most 20,000 characters of JSON.
+
+A run of such a workflow is started and queued like any other. Its `prompt` is
+the tool's `label`, or the tool's own name in words when the tool is gone, and
+a change trigger adds no record list to it. Its change names the tool as every
+change does, a server's as `<server id>__<tool>`. `start` writes `"fixed":
+true` and `saves` into the run's context when the workflow has a `tool`, and
+`POST /ai/runs` drops `fixed` from what a client sends. Only a run with that
+marker is performed as a fixed step, and it saves or asks as its context says:
+a run queued for a workflow that is then given a tool in place of its
+instructions still goes to the model, a run whose workflow has lost its tool
+since fails ("This workflow was changed to follow instructions before the run
+began. Run it again."), and a switch between "Save at once" and "Ask me first"
+after the start does not change the run. The job reads the tool, the arguments
+and the servers from the workflow's row, without a lock, and checks the tool
+and arguments again: a tool that is gone, or that no longer takes the
+arguments, fails the run with that reason and leaves no change. Otherwise the
+run leaves one change. In "Ask me first" it waits as a proposal. In "Save at
+once" it is applied under the change's own row lock. Of the workspace's and
+its extensions' tools, only one whose name ends in `_delete`, `notes_archive`,
+`projects_archive`, `notes_publish` and `notes_unpublish` still wait; another
+service's tool runs whatever its name. So a fixed step saves at once five
+tools that an AI run leaves waiting: `routines_start`, `notes_move`,
+`routines_advance`, `routines_defer` and `routines_abandon`. A `notes_create`
+or `notes_append` where notes are end-to-end encrypted waits for a device with
+`auto_apply`. With AI off, the owner still reads a fixed step's run with `GET
+/ai/runs/:id` and changes its waiting change with `PATCH /ai/actions/:id`. A run
+whose tool failed ends `failed` with the tool's error; every other run ends
+`done`, with a reply that says whether the change was made or waits. An AI
+run's rule for what it saves at once is unchanged. What a fixed step saves is
+logged with origin `agent`, so it starts no workflow.
+
+- [x] GET /api/v1/workflows
+- [x] GET /api/v1/workflows/tools
+- [x] GET /api/v1/workflows/writers
+- [x] POST /api/v1/workflows
+- [x] PATCH /api/v1/workflows/:id
+- [x] DELETE /api/v1/workflows/:id
+- [x] POST /api/v1/workflows/:id/run
+- [x] GET /api/v1/workflows/:id/runs
+- [x] GET /api/v1/workflows/key_holder
+- [x] GET /api/v1/workflows/keys
+- [x] PUT /api/v1/workflows/:id/key
+- [x] DELETE /api/v1/workflows/:id/key
+
+Workflow key copies (cases `ai/workflows-key`, `ai/workflows-key-bound`,
+`ai/workflows-key-text` and `ai/workflows-key-after-read`,
+`routes/workflow_keys.rs`). A member's desktop that
+holds the whole account key and a collection's current key may give the
+server a copy of that key for one of the member's own workflows, wrapped to
+the holder key `GET /workflows/key_holder` answers, with the AAD
+`workflow-key|<account>|<workflow>|<extension>|<collection>|<version>|<expires_at>|<provider_host>|<search_host>|<web_search>|<search_after_read>|<save_after_read>`.
+`<search_host>` is empty when web search is off and the last three are `1`
+or `0`. Giving a copy is refused with 403 "Only the app on a desktop that holds
+the whole account key can give the server a key." for any other session (an
+extension's, a key token, or one without a full grant of the current account
+key), and with 403 "Ask an owner or admin: this gives the server a key to
+everyone's notes." for a member who is not an owner or admin in a workspace
+with more than one member. The `PUT` body, and the `key` object a `PATCH /workflows/:id` may carry,
+are `collections`, `expires_at` (UTC, at most 90 days ahead), `saves`,
+`provider_host`, `web_search`, `search_host`, `search_after_read` and
+`save_after_read`. `search_host` must be the
+host of the member's web search when `web_search` is true, and absent, null
+or empty otherwise. `search_after_read` and `save_after_read` are false when
+absent; true is refused with 422 "Search after read needs web search"
+without `web_search`, and "Save after read needs a workflow that saves at
+once" without `saves`. Both appear in `key` and in each item of
+`GET /workflows/keys`. The server unwraps each key once when it is given and
+refuses one that does not open ("Wrapped key does not open for this
+workflow, collection, key version, expiry and hosts"). Outside the test
+environment, and unless private hosts are allowed, it refuses a model that
+is not reached over https ("Your AI model must be reached over https to read
+encrypted data"). The copy keeps an HMAC of the workflow's definition, one
+of the provider's id, kind, address, key and model name, and, with web
+search, one of the search's kind, address and key.
+
+A run of a workflow that holds a live copy is made with `context.keyed`
+(only `begin` sets it). Before its first read, before each turn and before
+each tool call that reads or writes, `drive` checks the run row, the copy
+and the provider's row again (`workflow_keys::for_run`) and fails the run
+with one of these; a copy the server's key no longer
+opens is told apart before the seals, which that change breaks too, and is
+not deleted:
+
+- "This workflow changed after it was given access to encrypted data.
+  Confirm it again in Settings > Models and tools." when the run's prompt is
+  not one `begin` builds or the definition's HMAC does not match, including a
+  copy whose permissions after reading were changed in the database (while
+  the provider's seal still matches, a copy that does not open is not taken
+  for a changed server key);
+- "This workflow's access was given for <host>. Confirm it again in
+  Settings > Models and tools." when the provider is another one or its
+  kind, address, key or model changed;
+- "This workflow reads encrypted data, so its AI model must be reached over
+  https. Change the model's address in Settings > Models and tools." for a
+  plain http model;
+- "This workflow's access to <collections> ended on <date>. Renew it in
+  Settings > Models and tools." when the copy expired;
+- "This server's encryption key changed, so this workflow's access to
+  <collections> no longer works. Confirm it again in Settings > Models and
+  tools." when the
+  copy no longer unwraps; the workflow's `key.expired` is then true;
+- "Access to encrypted data was removed during the run." when the copy was
+  removed or replaced.
+
+The run's reads open the copy (`Keys::for_workflow`) and its writes do not.
+It has no `web_fetch` or remote tools, and `web_search` only when the grant
+allows it and the search provider is still the one the copy was given with
+(same host and seal). From the first tool call that opens a copy, the run
+has read encrypted data for the rest of the run: `web_search` answers "This
+run has read encrypted data, so it can no longer search the web. Search
+before reading encrypted records." and is no longer offered, and a change
+outside encrypted collections that "Save at once" would save waits for the
+member instead, and the reply ends "Waits for you: this run read encrypted
+data."; `notes_create` and `notes_append` that a device seals are still
+saved by the app. A turn's reads run before its other calls, so a search or
+change asked for beside a read counts as after it. `search_after_read` and
+`save_after_read` on the grant lift each rule; the system prompt tells the
+model the rule that applies. It is not given
+the member's own AI instructions or memory note. Its transcript is written as
+`[]`, and a change to a published note waits for the member in every mode.
+An append named by `date` waits too whenever any encrypted note in the
+workspace is published, as the server cannot tell which sealed note is the
+day's (`published_note` in `routes/ai/agent.rs`).
+The one-minute job clears expired copies, tells each owner three days before
+a copy ends, and rejects a keyed run's changes that waited 30 days.
+
+Notifications of key copies, each with `user_id` set:
+
+- `workflow_key`, to every other member when a member gives or renews a copy:
+  "<member> gave the server a key to <collections> for the workflow <name>",
+  body "Until <day>, the server can read every record in <collections>, other
+  members' too. Settings > Encryption shows it.", path
+  `/<account>/settings/encryption`.
+- `workflow_key_ending`, to the owner once when the copy ends within three
+  days: "<name> can read <collections> until <day>", body "Renew it in
+  Settings > Models and tools to keep it running.", path
+  `/<account>/settings/ai?workflow=<id>`.
+- `workflow_key_removed`, to the owner when the collection moves to a new key
+  and the copy is deleted: "<name> can no longer read <collection>: they
+  moved to a new key.", no body, path `/<account>/settings/ai?workflow=<id>`.
+- `workflow_key_search`, to the owner once per run that searches the web
+  after reading encrypted data under `search_after_read`, before the query
+  is sent: "<name> searched the web after reading encrypted data".
+- `workflow_key_saved`, to the owner once per run that saves changes outside
+  encrypted collections after reading under `save_after_read`, in the
+  transaction that saves the first one and retitled for each later one:
+  "<name> saved <n> change(s) outside encrypted data after reading it".
+
+  Both have the body "Its runs are listed in Settings > Models and tools,
+  where editing the workflow can turn this permission off." and the path
+  `/<account>/settings/ai?workflow=<id>`, and hold neither the query nor any
+  record's text.
 
 ## Not yet covered by contract cases
 

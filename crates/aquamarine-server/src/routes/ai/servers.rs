@@ -453,18 +453,28 @@ async fn update(
 }
 
 /// `DELETE /ai/servers/:id`. The foreign key nulls the server on the
-/// actions that used it, as `dependent: :nullify` does.
+/// actions that used it, as `dependent: :nullify` does. The user's
+/// workflows stop naming it; a workflow may only name a server that exists.
 async fn destroy(
     ctx: Ctx<ServersController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let mut conn = state.pool.acquire().await?;
-    let server = find(&mut conn, ctx.user.id, &id).await?;
+    let mut tx = state.pool.begin().await?;
+    let server = find(&mut tx, ctx.user.id, &id).await?;
+    sqlx::query(
+        "UPDATE workflows SET remote_server_ids = array_remove(remote_server_ids, $1) \
+         WHERE user_id = $2 AND $1 = ANY(remote_server_ids)",
+    )
+    .bind(server.id)
+    .bind(ctx.user.id)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query("DELETE FROM remote_mcp_servers WHERE id = $1")
         .bind(server.id)
-        .execute(&mut *conn)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -1329,4 +1329,138 @@ describe("outbox", () => {
     await store.flush();
     expect(server.state.pages.map((p) => [p.title, p.body])).toEqual([["Home", "mine"], ["Home (conflict copy)", "theirs"]]);
   });
+
+  // A store on a server whose note "Home" has `body`, read on this device.
+  // `onSave` runs before each of this device's saves of the note reaches
+  // the server, with the count of those so far.
+  async function withNote(body, onSave = () => {}) {
+    const server = fakeServer();
+    const home = () => server.state.pages.find((p) => p.id === "p1");
+    home().body = body;
+    let saves = 0;
+    const fetch = async (url, init = {}) => {
+      if (init.method !== "PATCH" || !new URL(url).pathname.endsWith("/pages/p1")) return server.fetch(url, init);
+      const refusal = await onSave(++saves, () => server.fetch(url, init));
+      return refusal ?? server.fetch(url, init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    await store.loadPage("p1");
+    const elsewhere = (theirs) => Object.assign(home(), { body: theirs, updated_at: new Date(Date.parse(home().updated_at) + 60000).toISOString() });
+    const notes = () => server.state.pages.map((p) => [p.title, p.body]);
+    return { server, store, elsewhere, notes };
+  }
+
+  it.each([
+    ["after the last line", "Lunch\n", "Lunch\n\nNews: rain\n", "Lunch with Carl\n", "Lunch with Carl\n\nNews: rain\n"],
+    ["to a note that ended without a line break", "Lunch", "Lunch\n\nNews: rain\n", "Lunch with Carl", "Lunch with Carl\n\nNews: rain\n"],
+    ["past blank lines the server trimmed", "Lunch\n\n\n", "Lunch\n\nNews: rain\n", "Lunch with Carl\n\n\n", "Lunch with Carl\n\nNews: rain\n"],
+    ["while this device emptied the note", "Lunch\n", "Lunch\n\nNews: rain\n", "", "News: rain\n"],
+    ["to a note with Windows line breaks", "Lunch\r\n", "Lunch\r\n\r\nNews: rain\r\n", "Lunch with Carl\r\n", "Lunch with Carl\r\n\r\nNews: rain\r\n"],
+    ["while this device changed the frontmatter", "---\ntags: [a]\n---\nLunch\n", "---\ntags: [a]\n---\nLunch\n\nNews: rain\n", "---\ntags: [a, b]\n---\nLunch\n", "---\ntags: [a, b]\n---\nLunch\n\nNews: rain\n"]
+  ])("adds lines that were added elsewhere %s to this device's edit, with no conflict copy", async (_where, base, theirs, mine, merged) => {
+    const { server, store, elsewhere, notes } = await withNote(base);
+    server.state.down = true;
+    await store.updatePage("p1", { body: mine });
+    await store.flush();
+    elsewhere(theirs);
+    server.state.down = false;
+    await store.flush();
+    expect(notes()).toEqual([["Home", merged]]);
+    expect(store.pages.get("p1").body).toBe(merged);
+  });
+
+  it.each([
+    ["changed a line and added lines", "One\nTwo\n", "One\n2\n\nNews\n", "1\nTwo\n"],
+    ["added to the last line", "Lunch", "Lunch at noon", "Lunch with Carl"],
+    ["added only blank lines", "Lunch", "Lunch\n\n\n", "Lunch with Carl"],
+    ["wrote indented text in a note that was blank", "", "    code\n", "Lunch with Carl"],
+    ["wrote under a blank line in a note that was blank", "", "\nNews: rain\n", "Lunch with Carl"],
+    ["wrote frontmatter in a note that was blank", "", "---\ntags: [a]\n---\nNews: rain\n", "Lunch with Carl"]
+  ])("still keeps a note as a conflict copy when the other side %s", async (_change, base, theirs, mine) => {
+    const { server, store, elsewhere, notes } = await withNote(base);
+    server.state.down = true;
+    await store.updatePage("p1", { body: mine });
+    await store.flush();
+    elsewhere(theirs);
+    server.state.down = false;
+    await store.flush();
+    expect(notes()).toEqual([["Home", mine], ["Home (conflict copy)", theirs]]);
+  });
+
+  it("adds lines added elsewhere to each edit queued behind the first, across a rename", async () => {
+    const { server, store, elsewhere, notes } = await withNote("Lunch\n");
+    server.state.down = true;
+    await store.updatePage("p1", { body: "Lunch with Carl\n" });
+    await store.updatePage("p1", { title: "Diary" });
+    await store.updatePage("p1", { body: "Lunch with Carl and Bo\n" });
+    await store.flush();
+    elsewhere("Lunch\n\nNews: rain\n");
+    server.state.down = false;
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(notes()).toEqual([["Diary", "Lunch with Carl and Bo\n\nNews: rain\n"]]);
+  });
+
+  it("keeps the note as a conflict copy when it changes again before the edit with the added lines is saved", async () => {
+    const { store, elsewhere, notes } = await withNote("Lunch\n", (save) => {
+      if (save === 1) elsewhere("Lunch\n\nNews: rain\n");
+      if (save === 2) elsewhere("Dinner\n");
+    });
+    await store.updatePage("p1", { body: "Lunch with Carl\n" });
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(notes()).toEqual([["Home", "Lunch with Carl\n\nNews: rain\n"], ["Home (conflict copy)", "Dinner\n"]]);
+  });
+
+  it("adds the lines once when the answer to the save that carried them was lost", async () => {
+    const { store, elsewhere, notes } = await withNote("Lunch\n", async (save, send) => {
+      if (save === 1) elsewhere("Lunch\n\nNews: rain\n");
+      if (save !== 2) return null;
+      await send();
+      throw new TypeError("fetch failed");
+    });
+    await store.updatePage("p1", { body: "Lunch with Carl\n" });
+    await store.flush();
+    expect(store.pending).toBe(1);
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(notes()).toEqual([["Home", "Lunch with Carl\n\nNews: rain\n"]]);
+  });
+
+  it("writes this device's lines once when the answer to their save was lost and lines were added after them", async () => {
+    const mine = "Lunch\n- call Carl\n";
+    const { store, elsewhere, notes } = await withNote("Lunch\n", async (save, send) => {
+      if (save !== 1) return null;
+      await send();
+      elsewhere(`${mine}\nNews: rain\n`);
+      throw new TypeError("fetch failed");
+    });
+    await store.updatePage("p1", { body: mine });
+    await store.flush();
+    expect(store.pending).toBe(1);
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(notes()).toEqual([["Home", `${mine}\nNews: rain\n`]]);
+  });
+
+  it("keeps lines added to a new note before its create was answered, under the edit that waited behind it", async () => {
+    const server = fakeServer();
+    let lost = true;
+    const fetch = async (url, init = {}) => {
+      if (!lost || init.method !== "POST" || !new URL(url).pathname.endsWith("/pages")) return server.fetch(url, init);
+      lost = false;
+      await server.fetch(url, init);
+      Object.assign(server.state.pages.at(-1), { body: "Lunch\n\nNews: rain\n", updated_at: "2026-11-04T10:00:00Z" });
+      throw new TypeError("fetch failed");
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const draft = store.createPage("Diary", "Lunch\n");
+    await store.flush();
+    await store.updatePage(draft.id, { body: "Lunch with Carl\n" });
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(server.state.pages.map((p) => [p.title, p.body]).slice(1)).toEqual([["Diary", "Lunch with Carl\n\nNews: rain\n"]]);
+  });
 });

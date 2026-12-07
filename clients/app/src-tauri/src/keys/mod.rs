@@ -10,6 +10,7 @@ mod messages;
 pub(crate) mod store;
 mod trust;
 mod types;
+mod workflow_key;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard};
@@ -1053,6 +1054,68 @@ pub fn keys_key_token(app: AppHandle, state: State<Keys>, account_id: String, co
         certificate,
         signer_id: unlocked.key.id.clone(),
         grants,
+    })
+}
+
+// A copy of the keys of `request.collections` wrapped to the server's
+// holder key for one workflow, for PUT /workflows/:id/key or `key` on
+// PATCH /workflows/:id. The server can then read those collections, so the
+// person confirms a statement of every value sent; nothing is wrapped
+// before they agree.
+#[tauri::command(async)]
+pub fn keys_workflow_key(app: AppHandle, state: State<Keys>, request: workflow_key::Request) -> Result<workflow_key::Body> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(Error::other)?.as_secs();
+    let grant = workflow_key::Grant::from_request(&request, now).map_err(Error::other)?;
+    crypto::public_key(&request.holder_public_key).map_err(|_| Error::other("the server's holder key is not a P-256 public key"))?;
+    {
+        let inner = lock(&state)?;
+        signer_of(&inner)?;
+        for (extension_id, collection, version) in &request.collections {
+            held(&inner, &request.account_id, extension_id, collection, *version)?;
+        }
+    }
+    let pins: workflow_key::Pins = store::read(&app, workflow_key::PINS_NAME)?
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    let pin = workflow_key::pin(&pins, &request.server, &request.holder_public_key);
+    let (title, text) = workflow_key::statement(&grant);
+    ask(&app, &title, workflow_key::warned(text, &pin), "Give the server the key")?;
+    if pin != workflow_key::Pin::Same {
+        let json = serde_json::to_vec(&workflow_key::pinned(pins, &request.server, &request.holder_public_key)).map_err(Error::other)?;
+        store::write(&app, workflow_key::PINS_NAME, &json)?;
+    }
+    let inner = lock(&state)?;
+    signer_of(&inner)?;
+    let collections = request
+        .collections
+        .iter()
+        .map(|(extension_id, collection, version)| {
+            let key = held(&inner, &request.account_id, extension_id, collection, *version)?;
+            let aad = messages::workflow_key_aad(
+                &request.account_id,
+                &request.workflow_id,
+                extension_id,
+                collection,
+                *version,
+                &grant.expires_at,
+                &grant.provider_host,
+                grant.search_host.as_deref().unwrap_or_default(),
+                grant.search_host.is_some(),
+                (grant.search_after_read, grant.save_after_read),
+            );
+            let (ephemeral_public_key, wrapped_key) = crypto::wrap(key, &request.holder_public_key, &aad)?;
+            Ok(workflow_key::WrappedCopy { extension_id: extension_id.clone(), collection: collection.clone(), key_version: *version, ephemeral_public_key, wrapped_key })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(workflow_key::Body {
+        collections,
+        expires_at: grant.expires_at,
+        provider_host: grant.provider_host,
+        web_search: grant.search_host.is_some(),
+        search_host: grant.search_host,
+        saves: grant.saves,
+        search_after_read: grant.search_after_read,
+        save_after_read: grant.save_after_read,
     })
 }
 

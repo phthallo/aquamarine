@@ -27,6 +27,7 @@ const COMMANDS: &[&str] = &[
     "keys_rekey",
     "keys_share",
     "keys_key_token",
+    "keys_workflow_key",
     "keys_forget",
     "session_token_get",
     "session_token_set",

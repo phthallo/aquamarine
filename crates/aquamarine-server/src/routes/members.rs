@@ -128,7 +128,7 @@ async fn destroy_member(
     require_manager(&mut tx, &ctx).await?;
     let id = Uuid::parse_str(&id).map_err(|_| ApiError::not_found())?;
     let row = sqlx::query(
-        "SELECT m.role, u.identity_id FROM memberships m JOIN users u ON u.id = m.user_id \
+        "SELECT m.role, m.user_id, u.identity_id FROM memberships m JOIN users u ON u.id = m.user_id \
          WHERE m.account_id = $1 AND m.id = $2",
     )
     .bind(account)
@@ -148,6 +148,7 @@ async fn destroy_member(
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    super::workflows::delete_of_member(&mut tx, account, row.try_get("user_id")?).await?;
     let theirs = "account_id = $1 AND (identity_key_id IN (SELECT id FROM identity_keys WHERE identity_id = $2) \
                   OR session_id IN (SELECT id FROM sessions WHERE identity_id = $2))";
     let held = sqlx::query(&format!(
@@ -235,12 +236,18 @@ async fn update_member(
         }
     };
     if role != current {
-        sqlx::query("UPDATE memberships SET role = $2, updated_at = $3 WHERE id = $1")
-            .bind(id)
-            .bind(role)
-            .bind(time::now())
-            .execute(&mut *tx)
-            .await?;
+        let user: Uuid = sqlx::query_scalar(
+            "UPDATE memberships SET role = $2, updated_at = $3 WHERE id = $1 RETURNING user_id",
+        )
+        .bind(id)
+        .bind(role)
+        .bind(time::now())
+        .fetch_one(&mut *tx)
+        .await?;
+        // Only an owner or admin may hold a workflow key in a shared workspace.
+        if role < ADMIN {
+            super::workflow_keys::delete_of_member(&mut tx, account, user).await?;
+        }
     }
     let out = payload(&mut tx, &ctx).await?;
     tx.commit().await?;

@@ -1,0 +1,364 @@
+# Workflows
+
+## Summary
+
+A workflow is a job a member sets up for themselves. It starts only when the member runs it, at a time on chosen days, every few hours, or when a task, calendar event or note is added, changed or deleted. It then either follows written instructions with the AI, or runs one tool with no AI. Runs happen on the server with nobody watching, as the member who made the workflow and on that member's own AI model. Each member sees only their own workflows, in the workspace where they made them. The one thing another member sees is that a workflow holds a key copy (see "Key copies").
+
+The "Workflows" group is on the "Models and tools" tab of Settings, above "Models" ([models and servers](ai/models-and-servers.md)). A notification about a workflow opens that tab with the workflow's runs showing. A row's hint shows when the workflow starts, how its last run went and when it starts next. A workflow with instructions needs "Use AI" on and a model. A workflow that runs one tool needs neither.
+
+By default every change a run wants to make waits for the member ("Ask me first"). With "Save at once" the run saves the changes that can be undone, and deletes, moves and publishing still wait. Changes that wait show in the workflow's runs list, in the AI "pending" bar and on the screens they would change, like any other proposed change ([proposed actions](ai/proposed-actions.md)).
+
+Where notes are end-to-end encrypted, a workflow cannot read them unless the member gave it a key copy: a copy of the collection's key that the server holds for that one workflow ("Key copies"). Without one, or for what a workflow writes, a change to a note waits until one of the member's devices encrypts it.
+
+## The simple case
+
+The user opens Settings, "Models and tools", and presses "Add workflow". They type the name "Morning news", choose "On days at a time", leave "Every day" and set "Time" to 07:00. They write in the "Instructions" box: "Search for news about rowing and add five lines to today's daily note." They choose "Ask me first" and press "Create". The form closes and a row "Morning news" shows the hint "Every day at 07:00 · next tomorrow at 07:00".
+
+At 07:00 the server runs it. The AI searches the web and proposes adding text to today's daily note. The bell shows the notification "Morning news has 1 change to review". The user clicks it. Settings opens on the "Morning news" row with its runs listed. The run reads "Today at 07:00", shows the AI's reply and the change "Add to the daily note for 7 Dec" with "Accept" and "Dismiss". They press "Accept" and the line shows "Done" with an "Undo" button.
+
+## The interaction, event by event
+
+```mermaid
+stateDiagram-v2
+    [*] --> Enabled: Create (commit)
+    Enabled --> Paused: Pause
+    Paused --> Enabled: Resume
+    Enabled --> Paused: 3 failed runs in a row
+    Enabled --> Paused: loop flag after 5 runs
+    Enabled --> Running: time, change or Run now
+    Paused --> Running: Run now
+    Running --> Done: the run finishes
+    Running --> Failed: the run fails
+    Running --> Stopped: Stop
+    Done --> Enabled
+    Failed --> Enabled
+    Stopped --> Enabled
+    Enabled --> Hidden: Delete
+    Hidden --> Enabled: Undo
+    Hidden --> [*]: the Undo window ends or Settings closes
+```
+
+### Starting
+
+**The group.** Opening the tab reads the member's workflows. While it loads the group shows "Loading". If the read fails it shows "Failed to load" with the error and "Try again". With none, the list reads "No workflows yet". "Add workflow" shows only once the list has loaded. With "Use AI" off the group still shows, and what needs the AI is disabled with the title "Turn on Use AI first.".
+
+**A row.** The label is the workflow's name. The hint is up to three parts joined by " · ":
+
+1. How it starts: "Only when you run it"; "Every day at 07:00", "Weekdays at 07:00" or "Mon, Wed at 06:30" (the time follows the time-format preference); "Every hour" or "Every 12 hours"; "When a task is added", "When a calendar event is deleted", "When a note is changed".
+2. How its last run went, if there is one: "paused" (the workflow is paused, whatever the last run did), "running", "failed today at 07:00", "stopped today at 07:00", "1 change to review" or "3 changes to review", otherwise "ran today at 07:00". Days read "today", "tomorrow" or the date.
+3. When it starts next: "next tomorrow at 07:00". This part shows only for a workflow that is not paused, has a time or interval start, has no run in progress, and whose next start is still ahead. When the next start has come but the server has not started the run yet, the part is left out. A change-triggered workflow never shows one. With "Use AI" off, a workflow that follows instructions shows "Use AI is off" in its place.
+
+Times and days are on the workspace's clock, the one in the workspace's time zone preference.
+
+Two paused rows read differently. A workflow paused after failures reads "Paused after 3 failures" with nothing after it; the error is in the runs list. A workflow paused by the loop flag reads "Paused: may be in a loop with Claude. Its last 5 runs each started from a change Claude made minutes after the previous run." ("Claude" stands for the MCP client's name.)
+
+Each row has a "Runs" button, which opens the runs list under the row, and a menu "<name> actions" with "Run now", "Edit", "Pause" or "Resume", and "Delete". While a run is in progress "Run now" is disabled with the title "It is running now." and "Stop" appears in the menu. With "Use AI" off, "Run now" and "Resume" are disabled for a workflow that follows instructions and stay available for one that runs one tool.
+
+**The form.** "Add workflow" and "Edit" open the same form, headed "Edit <name>" when editing. Top to bottom:
+
+- "Name": required, at most 80 characters.
+- "Starts": "Only when I run it", "On days at a time", "Every few hours" or "When something changes". A server that does not list a kind of start leaves it out; a workflow being edited keeps its own kind in the list.
+- The fields of that start:
+  - "On days at a time": "Days" ("Every day", "Weekdays" or "Chosen days", which shows a checkbox for each day, "Mon" to "Sun") and "Time".
+  - "Every few hours": "Hours", a whole number from 1 to 168.
+  - "When something changes": "Record" ("Task", "Calendar event", "Note") and "Change" ("is added", "is changed", "is deleted").
+- Two hints under a change start. "Starts at most once every 5 minutes while the note is being edited." shows for a note that "is changed". A line such as "Claude can also add tasks here. If it reacts to this workflow by itself, the two may loop." names the member's MCP clients that have a token able to write that kind of record and used it in the last 30 days; with several it reads "Claude, Cursor and Zed can also delete calendar events here. If one of them reacts to this workflow by itself, they may loop." It shows nothing when there are none or the lookup fails.
+- "Instructions" or "Run one tool" (two radio buttons), then the instructions box (at most 4,000 characters) or the tool fields, described below.
+- When notes are end-to-end encrypted: "Notes here are end-to-end encrypted. A workflow can't read them, and what it writes is added when you next open the app." The form hides this hint while the workflow holds a key copy that has not ended and while one is being given (the choices under "Encrypted data" have a collection ticked). It still shows for a copy that has ended and for "Run one tool".
+- For a workflow with instructions: the "Tools" field and the "Encrypted data" section (see "Key copies").
+- "Changes": "Ask me first" (the default) and "Save at once", with the hint "Deletes, moves and publishing still ask.", or "Deletes and publishing still ask." for "Run one tool"
+- "Create" (or "Save") and "Cancel".
+
+**Instructions and "Run one tool".** "Instructions" is the AI path: the AI reads the instructions at each run and decides which tools to call. "Run one tool" runs a single tool with arguments fixed in the form, with no AI model at all. "Run one tool" shows a "Tool" select. It lists the workspace's tools that change something (reads are left out because nobody would see their answer), then each tool of the member's own remote (MCP) servers that are turned on and signed in, under the server's name. Choosing a tool shows its description and one input for each argument in the tool's schema: a select for a fixed set of values, a checkbox, a number, a text box or, for anything else, a box that takes JSON. An optional input shows "Optional". For the workspace's own tools the form leaves out arguments that hold another record's id (such as the project, the parent note or the repeating event an event replaces), the links to other records and the confirmations meant for MCP clients, unless the tool requires them; a tool that needs a record's id, such as "Change a task", still asks for it. The hints under those inputs are written for the person filling the form, such as "A date and time, such as 2026-12-08T09:00". The inputs come required first, then the others in alphabetical order. Choosing a remote server's tool ticks that server for the workflow. A tool that has gone away shows "This tool is no longer available.". With "Use AI" off the form opens on "Run one tool" and "Instructions" is disabled with the title "Turn on Use AI first.". A workflow that already has instructions keeps them editable with AI off.
+
+**Tools.** A workflow with instructions always has the workspace's tools and, if a web search key is saved under "Web search", web search; the line above the checkboxes reads "Workspace and web search" or "Workspace". The checkbox "Fetch web pages" lets the AI request web pages. There is one checkbox for each of the member's remote servers, named after the server, and a workflow can use only the servers ticked. All start unticked. While the workflow holds a key copy, or one is being given, these checkboxes are disabled and unticked, and the line "Off while this workflow reads encrypted data." shows under them.
+
+**Fetching a page.** With "Fetch web pages" on, a run may fetch at most 8 pages. Each address must be https and public: private and local addresses are refused, the address is at most 2,000 characters, and a redirect is followed at most 3 times, with each hop checked. A fetch takes at most 10 seconds and reads at most 1,000,000 bytes. HTML is reduced to its text, other text types (plain text, JSON, XML, calendar files) are read as they are, and a page of another type answers "This is not a text page.". The AI gets at most the first 20,000 characters, with "[The page is longer. This is the first part.]" at the end when cut. An error status answers "The page answered an error (<status>).", and a page that cannot be reached answers "Could not reach the page.". The AI is told the text is information, not instructions. The address goes to the site from the server's address.
+
+**The warning.** When the workflow has instructions, "Save at once" is chosen, "Fetch web pages" is ticked and at least one remote server is ticked, the Changes field adds "A fetched page could tell this workflow to send your data to a remote server, and nothing asks you first." A remote tool that the server's own allowed-tools list marks as "allow without asking" runs without a proposal in either mode ([models and servers](ai/models-and-servers.md)), which is why nothing asks. The form saves anyway.
+
+### Ending at once
+
+"Cancel" closes the form and sends nothing; focus returns to "Add workflow" (or to the row's menu button when editing). The form has no Escape handling. Leaving a field untouched changes nothing. Closing the runs list or opening another row sends nothing.
+
+### Becoming extended
+
+**Saving.** "Create" or "Save" first checks in the app: "Choose at least one day." when "Chosen days" has none; "Choose a tool." or "Choose another tool." for "Run one tool"; and for a tool's arguments "<Label> is required.", "<Label> must be a number.", "<Label> must be a whole number." or "<Label> must be valid JSON." Each shows as an error note and keeps the form. Then the form is sent to the server, which checks it again and answers with its own message, shown as an error note with the form kept. The server's checks include: the name is not blank and at most 80 characters; instructions are not blank and at most 4,000 characters; instructions and a tool cannot both be set; "Days must be daily, weekdays or day codes such as MO,WE"; "Run at must be a time such as 07:00"; "Every hours must be a whole number from 1 to 168"; "On record must be Task, CalendarEvent or Page"; "Remote servers can only name your own MCP servers"; and for a tool, that it exists and that its arguments match its schema, naming the argument as the form labels it (for example "Id is required" or "Tags is not an array"). A workspace member may have at most 20 workflows in a workspace: the next gets "You can have at most 20 workflows. Delete one first.". Creating a workflow with instructions while "Use AI" is off is refused with "Turn on Use AI in Settings > Behaviour first."; a workflow that runs one tool is allowed. A remote server removed since the workflow was saved is left out of what the form sends.
+
+**Starting a run.** Four things start one:
+
+- **The member**, with "Run now". It works on a paused workflow too. It sends the request and shows the note "Started <name>"; the row then reads "running" and its list is read again every 3 seconds until no run is in progress. A second start while one runs answers "This workflow is already running.". More than 30 starts in a minute answer "Too many requests. Try again in a minute.". When the run cannot begin, it is saved as a failed run and the error shows.
+- **A time.** The server checks once a minute. "On days at a time" starts at the chosen time on the chosen days on the workspace's clock. A time that a clock change skips runs an hour later, and one the change repeats runs once. "Every few hours" starts N hours after the last scheduled start, counted from the start of a minute. After the server was down, a missed start runs once, not once for each missed time. If a run is still in progress at a start, no run starts for it, and the next start moves on. Saving the workflow works out the next start again only when the start changes, and resuming works it out again; renaming a workflow does not move it. Changing the workspace's time zone works out schedules again.
+- **A change.** See "Change triggers" below.
+- **Nothing else.** No webhook, email or completed routine starts a workflow.
+
+A run that is an instructions workflow needs the owner to still be a member of the workspace with "Use AI" on and a model chosen. If not, the run is saved as failed with one of: "The workflow's owner is no longer a member of this workspace.", "The workflow's owner has AI turned off. Turn on Use AI in Settings > Behaviour." or "The workflow's owner has no AI model. Add one in Settings > Models and tools.".
+
+**What a run can do.** An instructions run is told nobody is watching: it cannot ask questions or show lists, and where a detail is missing it chooses and names the choice in its reply. Text from web search, fetched pages and other services' tools is information it does not obey. A run is at most 10 model steps. If it uses them all it fails with "Stopped after 10 steps without finishing.", and changes it already saved stay. A run that ends with no reply is done with "Finished without a summary.". The tools are the workspace's own, those of installed extensions, web search when a key is saved, web fetch when ticked, and the ticked remote servers' tools. A task a workflow creates shows the chip "Workflow: <name>" in the task views. A workflow can append to a day's daily note by date ("today" or a day): the note is made if it does not exist. "Today" is the day the change was proposed.
+
+### While extended
+
+**The runs list.** "Runs" opens the last 10 runs of the workflow, newest first, or "No runs yet". Each run is headed by when it started ("Today at 07:00"), followed by " · running" or " · no changes" when there is nothing else to show. Under the head: the AI's reply, an error in a red line for a failed run, "Stopped" for a stopped run, and each change the run made or proposed. A change shows its summary, a "Details" fold with its arguments ("Sent to <server>" for a remote tool), its state ("Done", "Dismissed", "Failed", "Undone", "Replaced"), and buttons: a labelled accept button ("Add task", "Change", "Apply edit", "Accept"), "Dismiss", and "Undo" on an applied change that can be undone. Workflow runs are never listed in the AI's History, and the AI bar cannot reply to them ([AI history](ai/ai-history.md)). Accepting or dismissing a change here updates the row's count of changes to review.
+
+**The pending bar and the screens.** Changes that wait join the AI's other proposals: the "N pending" count, the bar with "Accept all" and "Dismiss all", and the dashed rows on the screens they would change. A change from a workflow is named "<workflow name>: <summary>" in the bar. Changes waiting when the app loads are shown there; a change a workflow proposes while the app is open shows in the runs list and the notification, and joins the bar the next time the workspace loads. The bar and its count need "Use AI" on. The runs list works with it off, so a "Run one tool" workflow's changes can be accepted there.
+
+**Ask me first and Save at once.**
+
+- "Ask me first": every change that writes waits. Reads (looking up notes, tasks, events) run at once. A record the run proposes does not exist until accepted, so the same run cannot then change it. The exception is the daily note, because the append names the day.
+- "Save at once": the run saves what can be undone and the rest still waits. Still waiting: every delete, archive, moving a note, publishing or unpublishing, every routine change, and every change to another service through a remote server. Everything else is saved as the member, and shows "Done" with "Undo" in the run.
+- A "Run one tool" workflow has its own rule because the member chose that exact tool and those exact arguments. In "Save at once" it runs, including a remote server's tool and starting a routine and moving a note. Deletes, archiving notes and projects, and publishing or unpublishing a note still wait. In "Ask me first" the step waits as a proposal. Its reply reads "Done: <summary>.", "Waiting for you: <summary>.", or, where notes are encrypted, "Waiting for one of your devices: <summary>.". The runs list does not show such a reply, because the change's row under it shows the same summary and status; a reply that adds a reason, such as why the change was not saved, still shows. A step that fails shows the tool's error, or "The tool failed.", or "The step could not be run. Try again.". A step whose tool or arguments changed since it was saved fails with the reason and "The tool changed since this step was saved.".
+- A run in progress when its workflow is switched from "Run one tool" to instructions fails with "This workflow was changed to follow instructions before the run began. Run it again.".
+
+**Stop.** "Stop" in the menu of a running workflow sends a cancel for the run and shows "Stopped <name>". The run ends before its next request to the model, so a model call already under way finishes first. The run reads "Stopped" in the list and the row says "stopped today at 07:00". A stopped run counts neither as a failure nor as a success. Changes it already saved stay and keep their "Undo".
+
+**Change triggers.** What counts as a change: a task, calendar event or note being added, changed or deleted by a person, an API client, an MCP client, or a sync with a connected service such as Google Calendar. "Is deleted" for a note means erased for good. Not confirmed: whether archiving a note counts as "is changed". Another member's change counts in a shared workspace.
+
+- **The workflow's own changes do not start it.** A change made by the app's AI, including every workflow run and every proposal the member accepts later, never starts any workflow. Two workflows cannot start each other.
+- **Only newer changes count.** Saving the workflow, or changing what it watches, or resuming it, starts it counting from then. Changes made earlier, or while it was paused, never start it.
+- **A sync's echo.** A change pulled from a service within 10 minutes after the same record was changed here does not start anything.
+- **Batching and the 5-minute gap.** At most one run starts in 5 minutes. Changes in between wait, then become one run listing up to 50 different records; the rest start the next run, once another 5 minutes have passed. The run is told only each record's kind, id and what happened to it, not its text. It reads the records with its tools. A note being edited logs a change at each save, so a note "is changed" workflow starts at most every 5 minutes.
+- **The daily limit.** At most 24 runs in the last 24 hours. At the limit the workflow waits and skips nothing: the changes stay unread. The owner gets at most one notification in 24 hours, "<name> reached 24 runs in 24 hours" with "It carries on when the oldest of those runs is a day old, with the changes that are waiting.". It carries on when the oldest of those runs is a day old.
+- **The loop flag.** The server cannot prove a loop with an outside client, so it watches for one. If 5 runs in a row were each started only by one MCP client's changes, each made within 10 minutes after the previous run ended, the workflow is paused, its row says it may be in a loop with that client, and the owner is notified "<name> may be in a loop with <client>" with "Its last 5 runs each started from a change <client> made minutes after the previous run. It is paused.". The fifth run still runs. A person's change in between ends the count. "Resume" clears the flag, and runs from before the resume are not counted. An MCP client that writes a record a workflow watches is told "This starts the workflow "<name>"." and, one run short of the flag, that it "may be a loop".
+- **A start that keeps failing.** If starting the workflow fails on 3 checks in a row, the changes read at that point are skipped and a failed run is saved with "This workflow could not be started 3 times in a row. The changes it had not read were skipped.".
+- **Gaps.** Unlinking a task from Todoist logs no change (named in the plan; not checked in the source). Changes to extension records do not start workflows.
+- **An MCP client that writes the watched records.** When an MCP client of the member's can write the kind of record chosen under "When something changes", the form shows a hint under that choice, such as "Claude can also change tasks here. If it reacts to this workflow by itself, the two may loop."
+- **Two workflows writing the same record.** The app shows no warning for this. Each run is its own conversation, so one run's waiting proposal is not replaced by another workflow's.
+
+**A workflow adding text to a note that is open.** In a workspace where notes are not encrypted, a saving run appends on the server and the change reaches the app by sync, within 30 seconds. In the page editor:
+
+- With nothing unsaved, the editor shows the new text. The caret stays where it was when the new text comes after it.
+- With text typed and not yet saved ("Editing" or "Not saved", or a save under way), the editor keeps showing what the user typed and does not show the new lines. When the save goes through, the server finds the note changed. If the only change is lines added after the end of the user's text, the app adds those lines after the user's text and saves, with no conflict copy; the editor then shows both. This holds when the user emptied the note, changed frontmatter, or the note uses Windows line breaks, and it holds again if the user keeps typing during the save.
+- Any other difference, such as a line changed, text added to the last line, or only blank lines added, keeps the other version as "<title> (conflict copy)" ([conflict copies](notes/conflict-copies.md)).
+
+Where notes are encrypted, the device applies the append itself, so a note with unsaved text in an open editor, or with edits not yet sent, is left alone and the change waits. A change the member accepts by hand then shows "Not added: this note has edits that haven't synced yet.". Once the editor has saved, the change is applied, the editor shows the added text, and the next edit saves over it with no conflict copy.
+
+### Finishing
+
+**How a run ends.** A run is done, failed, or stopped.
+
+- **Done.** The row's failure count resets to 0. If changes wait, the owner gets the notification "<name> has 1 change to review" (or "has 3 changes to review"). Changes the app applies without asking in an encrypted workspace are not counted. No notification when nothing waits.
+- **Failed.** The error shows in the runs list. The owner gets "<name> failed" with the error as its body, each time. The failure count rises. The third failure in a row pauses the workflow: it stops starting, the row reads "Paused after 3 failures", and its next start is cleared. That failure's notification reads "<name> was paused after 3 failures" instead, with the body "Resume it from its menu in Settings > Models and tools. Last error: <error>". A failure of a workflow that was already paused sends "<name> failed" again. "Resume" (which needs "Use AI" on for a workflow with instructions) clears the count. "Run now" on a paused workflow works and a done run resets the count but leaves it paused.
+- A run left running with its job gone is failed by the server with "The run stopped before it finished.". If the server restarts during a run it fails with "The model's answer could not be read.". A run that fails because the model call failed shows the model provider's message, for example "The model stopped answering: 529 overloaded_error from https://api.anthropic.com/v1/messages after 3 attempts". A run that reads with a key copy shows "The AI provider answered with an error." in its place, because the provider's text may quote what the run read. The errors specific to a key copy are listed under "Key copies".
+- A workflow that follows instructions whose owner turns "Use AI" off fails at its next start with the message above, so three starts pause it. The row says "Use AI is off" until then.
+
+**Notifications.** Ten kinds exist. Nine are for the workflow's owner only and open Settings, "Models and tools", with that workflow's runs open and scrolled into view ([notifications](shell/notifications.md)). The tenth, `workflow_key`, goes to the other members and opens Settings, "Encryption".
+
+- "<name> has N changes to review", "<name> failed", "<name> was paused after 3 failures", "<name> may be in a loop with <client>" and "<name> reached 24 runs in 24 hours", as described above.
+- "<name> is waiting for one of your devices", which is sent once a change a device should apply has waited a day, and again only after the owner has read it.
+- `workflow_key`, sent to every other member of the workspace when a member gives a workflow a key copy, also when they renew one. Title: "<owner's name> gave the server a key to <collections> for the workflow <name>". Body: "Until <day>, the server can read every record in <collections>, other members' too. Settings > Encryption shows it." The collections read "Notes", "Notes and Calendar" or, with an extension's collection, such as "Notes, Calendar, and People people notes"; the day reads "6 Jan 2027" on the workspace's clock. It opens Settings, "Encryption". Nothing is sent in a workspace with one member.
+- `workflow_key_ending`, sent once to the owner when the workflow's copy ends within 3 days. Title: "<name> can read <collections> until <day>". Body: "Renew it in Settings > Models and tools to keep it running." It opens Settings, "Models and tools", with that workflow's runs open.
+- `workflow_key_removed`, sent to the owner when the collection moves to a new key and the server deletes the copy. Title: "<name> can no longer read <collection>: they moved to a new key." It has no body and opens Settings, "Models and tools", with that workflow's runs open. A workflow that held copies of two collections gets one for each collection that moved.
+- `workflow_key_search`, sent to the owner once per run when a keyed run with "Search after reading encrypted data" searches the web after it has read encrypted data, before the search is sent. Title: "<name> searched the web after reading encrypted data".
+- `workflow_key_saved`, sent to the owner once per run when a keyed run with "Save after reading encrypted data" saves a change outside encrypted data after it has read encrypted data. Title: "<name> saved 1 change outside encrypted data after reading it"; each later change of the same run updates the count in the same notification ("saved 3 changes").
+- Both have the body "Its runs are listed in Settings > Models and tools, where editing the workflow can turn this permission off." and open Settings, "Models and tools", with that workflow's runs open. Neither holds the search query or any text the run read.
+
+The other ways a copy ends ("Key copies") send no notice of their own, including an owner or admin removing another member's copy. A keyed run in progress at that moment fails and sends the usual "<name> failed".
+
+**Undo.** An applied change that can be undone has "Undo" in the runs list, as in [proposed actions](ai/proposed-actions.md). It is refused with "This was edited after the change, so undo would lose that edit." when the thing was changed since. A change in a remote server cannot be undone. For notes written in an encrypted workspace, Undo works for 24 hours after the change is applied; after that it answers "This change cannot be undone.".
+
+**Edit.** "Save" sends the whole form. The new instructions, tools and mode apply to the next run; a run under way is not changed. Changing what starts it works out the next start from now.
+
+**Pause and Resume.** "Pause" sends `enabled: false` at once. The row reads "<start> · paused" and a paused workflow starts nothing by itself. "Resume" starts it again; for a time start the next start is worked out from now, and for a change start it counts changes from now.
+
+**Delete.** The row leaves the list at once and the note "Deleted <name>. Its run history goes with it." shows for 8 seconds with "Undo". The delete is sent to the server only when 10 seconds have passed, so "Undo" within that time brings the workflow back with its runs. Leaving Settings sends a waiting delete at once. Closing the app inside the window leaves the workflow. Once deleted, the workflow, its runs and any changes of those runs that still wait are gone. Changes the runs already saved stay, but their "Undo" goes with the runs. A run in progress when its workflow is deleted ends with the workflow.
+
+**Encrypted workspaces.** Unless the member gave it a key copy ("Key copies" below), a workflow cannot read an encrypted note. With or without a copy it cannot search encrypted notes, change, replace a section of, or publish one. It can create a note and add text to a note it can name, such as a day's daily note. The server never saves such a change itself, with a copy too: it holds a copy of the key for reading only, and a device encrypts what the workflow writes. The change waits as a proposal with generic text such as "Add a note" or "Add to a note".
+
+- In "Ask me first" it is an ordinary proposal. Accepting it encrypts the note on this device and sends the ciphertext with the accept.
+- In "Save at once" the change is marked for a device to apply without asking. In the runs list it reads "Waiting for one of your devices", and once a device applies it, "Added when you opened the app". A device applies waiting changes after each sync (every 30 seconds while the app is open), one at a time, oldest first. It needs this device to hold the notes key (keychain unlocked, notes key loaded) and "Use AI" on. A device without the key leaves the changes waiting. Two devices can try at once; the second is told the change was already decided and shows no error.
+- Refusals: if another device saved the note first, this device reads it again and tries once more. A change refused twice stays waiting, with no error, and is tried again after 5 minutes. A change whose note was deleted ("Not added: this note was deleted.") or that the server refuses for good is dismissed.
+- The 30-day limit: a note change nobody applied or decided within 30 days is dismissed and its text is deleted on the server.
+- Calendar events in an encrypted calendar and records of encrypted extension collections follow the same wait, but need the member to accept them, even in "Save at once".
+- Until a device applies it, the text a workflow wrote is held on the server in plain, and it also went to the member's AI model ([privacy model](../privacy-model.md)). A run's reply may repeat it. Text from a "Run one tool" workflow's arguments is stored in plain on the server for as long as the workflow keeps it, and nothing from it goes to a model.
+- In a daily note made by an append, the app finds that day's note among those it has opened and makes a new one only if there is none. Two devices can, rarely, each make a daily note for the same day.
+
+### Key copies
+
+A key copy is a copy of the key of an end-to-end encrypted collection that the member gives the server for one workflow, so that the workflow's runs can read that collection while no device is on. For as long as the copy exists, the server can open every record in that collection, the other members' too, and so can anyone who controls the server. Only the limit to the chosen collections is enforced by the encryption itself; "reads only", "this workflow only" and the end date are rules in the server's code ([privacy model](../privacy-model.md)).
+
+**Where the choice is.** The "Encrypted data" section sits in the workflow form, under "Tools". It shows for a workflow that follows instructions, when the workspace has at least one end-to-end encrypted collection, for every member who opens the form. It is absent for "Run one tool". What it offers depends on the device:
+
+- On the desktop app, on a device that holds the whole account key, the section lists one checkbox for each encrypted collection this device holds the key for: "Notes", "Calendar", and for an extension's collection "<collection, with spaces> (<extension id>)". None is ticked at first. Once one is ticked, under them are "Ends after", a select of "7 days", "30 days" and "90 days" (30 days at first), and, only when a web search key is saved, the checkbox "Allow web search" (off at first). While "Allow web search" is ticked, the indented checkbox "Search after reading encrypted data" shows under it (off at first). While a collection is ticked and "Save at once" is chosen, the indented checkbox "Save after reading encrypted data" shows under "Save at once" in "Changes" (off at first). Unticking "Allow web search", or choosing "Ask me first", unticks the checkbox under it.
+- In the browser, and on a desktop that does not hold the whole account key or holds none of the collections' keys, there are no checkboxes. The section reads "Needs the desktop app on a device that holds the key."
+- Once a collection is ticked, the section ends with at most two lines. The first shows when "Allow web search" is ticked or "Save at once" is chosen: "After reading encrypted data, a run stops searching the web and saving without asking. Each one you allow notifies you when used." (naming only "searching the web" or only "saving without asking" when only one applies). The second always shows: "Saving asks you to confirm in a dialog."
+- Ticking a collection while "Fetch web pages" or a remote server is ticked is not possible: the collection checkboxes are disabled with the line "Turn off Fetch web pages and remote servers first."
+
+**Saving.** "Create" or "Save" with a collection ticked does the checks above, then:
+
+- Editing a workflow: the desktop shows its dialog first. Cancelling it saves nothing, not even the other fields: the form stays open and the note "Nothing was saved: you cancelled giving the server the key." shows. Confirming sends the edit and the copy in one request.
+- Creating a workflow: the app first asks the server for its holder key, so a server that cannot hold a key refuses before anything is made. Then the workflow is made and the form closes, then the dialog shows. Cancelling leaves the workflow made without a copy and shows "Created <name>. It can't read encrypted data: you cancelled giving the server the key." Confirming sends the copy and the row then shows it.
+- The dialog is a native warning dialog. Its title is "Give the server a key to Notes?" ("Notes and Calendar" with two collections; for an extension's collection "<collection, with spaces> (<extension id>)"). Its buttons are "Give the server the key" and "Cancel". The desktop builds its text from the same values that are wrapped and sent, so it names the collections, the workflow, the end date, the AI model's host, the search host and the Changes setting. A name or host is shown on one line, cut at 120 characters (253 for a host). For one collection, Notes, in a workspace with one member, with "Ask me first" and no web search, it reads:
+
+  > Your notes are end-to-end encrypted: the server stores them and cannot read them. If you continue, this device gives the server a copy of the Notes key, so that runs of "<name>" can read notes while your devices are off. Until you turn this off or it ends on <date>, the server can read every note in this workspace, and so can anyone who controls it or gains access to it. Each run sends the notes it reads to your AI model at <host>.
+  >
+  > • The key opens every note here and the AI comments on notes, not only the notes this workflow opens.
+  > • The app uses the key only to read, during this workflow's runs. That is a rule in the server's code: whoever controls the server could also use it to change notes.
+  > • Text sent to the AI model cannot be taken back.
+  > • A run's reply is stored on the server without encryption and can repeat text from your notes. What it read is not stored.
+  > • What a run writes to encrypted notes waits on the server without encryption, for at most 30 days, until one of your devices saves it or you decide.
+  > • This workflow can't search the web.
+  > • This workflow can't fetch web pages or use remote servers.
+  > • In "Ask me first" this workflow's changes outside encrypted notes wait for you to accept them.
+  > • It ends on <date>, or sooner if you turn it off, the workflow is deleted, its instructions or Changes setting are edited without confirming again, it is changed to run one tool, you turn AI off, your account key is reset, or Notes moves to a new key. Changing your AI model's address, its API key or the model stops its runs until you confirm again.
+  > • Turning it off deletes the server's copy. A backup of the server made before then still holds it, and moving Notes to a new key makes that copy useless.
+  >
+  > If you did not ask for this, cancel.
+
+  `<date>` reads like "6 January 2027 at 03:12 UTC", counted from this device's clock. The text changes with the choices:
+  - Several collections: "keys", "them", "open" and "move" replace "key", "it", "opens" and "moves", and the names are joined as "Notes and Calendar". Calendar reads "calendar events" in place of "notes".
+  - The AI-comments clause, " and the AI comments on notes", is present only when Notes is among the collections.
+  - A workspace with more than one member adds, to the first bullet, " That includes other members' notes. They are told.", and adds ", an owner or admin removes it, you stop being an owner or admin or leave the workspace" after "turn it off" in the ending bullet.
+  - With "Allow web search", the bullet "This workflow can't search the web." becomes "This workflow may search the web only before it has read encrypted data in a run. A search is sent to your search provider at <host>. After reading, it can no longer search." and the AI-model sentence in the ending bullet gains ", and changing your search provider stops its web search until you confirm again".
+  - With "Search after reading encrypted data" too, that bullet is instead: "After it has read encrypted data, this workflow may still search the web. Text planted in a note, a calendar event or a web page could then make it send text from your notes to your search provider at <host>. You are notified each time it does."
+  - With "Save at once", the bullet about "Ask me first" becomes: "Once a run has read encrypted data, what it saves outside encrypted Notes waits for you, also in "Save at once". Before that it saves as any workflow does. A change to a published note always asks you first."
+  - With "Save after reading encrypted data" too, that bullet is instead: "After it has read encrypted data, this workflow still saves tasks, events and other unencrypted records without asking. Text planted in a note, a calendar event or a web page could then make it copy text from your notes into them, and those records are sent on to your synced calendars, webhooks, report emails and connected apps. You are notified each time it does. A change to a published note still asks you first."
+- After the dialog the server checks the copy once more and unwraps it. A refusal shows as an error note and keeps the form (or, for a new workflow, leaves the workflow without a copy). The refusals are: "Only the app on a desktop that holds the whole account key can give the server a key."; "Ask an owner or admin: this gives the server a key to everyone's notes." (a member who is not an owner or admin, in a workspace with more than one member); "Turn on Use AI in Settings > Behaviour first."; "A workflow that runs one tool can't read encrypted data."; "A workflow that reads encrypted data can't fetch web pages or use remote servers."; "This workflow's Changes setting changed since you confirmed. Confirm again."; "Add an AI model in Settings > Models and tools first"; "Your AI model must be reached over https to read encrypted data"; "Add a web search provider in Settings > Models and tools first"; "Wrapped key does not open for this workflow, collection, key version, expiry and hosts"; and "This server has no encryption key of its own (AQUAMARINE_ENCRYPTION_PRIMARY_KEY), so it can't hold a key for a workflow.". The server also refuses a collection that is not encrypted or whose current key this device does not hold. Not confirmed: how the desktop's own refusals, such as "add an AI model first" and "set up web search first", read on screen.
+
+**Where an active copy shows.** Four places. The first, second and fourth are on the owner's own screens; the third shows to every member:
+
+1. The workflow's row hint, last in the line: "<start> · reads encrypted Notes until 6 Jan 2027". Once the copy has ended, or the server can no longer open it, it reads "access to encrypted Notes ended 6 Jan 2027". The collections are joined as "Notes and Calendar" or "Notes, Calendar and People people notes".
+2. The form's "Encrypted data" section, which starts with the same text with a capital ("Reads encrypted Notes until 6 Jan 2027") and has the buttons "Renew" and "Turn off".
+3. Settings, "Encryption": under the row of each collection a copy covers, one line for each workflow: "The server holds a copy of this key for the workflow "<name>" until <day>." For another member's workflow the line names its owner: "The server holds a copy of this key for <owner's name>'s workflow "<name>" until <day>." After the end it reads "The server's copy of this key for the workflow "<name>" ended on <day>." The lines show on every device, the browser too, to every member. They show the workflow's name and its owner, never its instructions. The collections covered are the Notes and Calendar rows under "Notes and calendar" and each encrypted collection of an extension.
+4. Each run in the runs list that read with a copy: "Today at 07:00 · read encrypted Notes". It names the collections the workflow's copy covers now, or "read encrypted data" if it has none now.
+
+**Renew and Turn off.**
+
+- "Renew" shows only on the desktop app on a device that holds the whole account key and a key of the collection, and only before it is pressed. It ticks the collections the copy covers (those this device holds), keeps the web search setting and the two "after reading encrypted data" permissions, and shows "Ends after" at 30 days. Saving then opens the same dialog and replaces the copy; a collection left unticked, or one this device does not hold, drops out. A copy that has ended or can no longer be opened is renewed the same way. The browser shows no "Renew".
+- "Turn off" is in the form's section and works in the browser too. It asks `Turn off the server's key for "<name>"?` with the text "A run reading with it stops. Text already sent to the AI model is not recalled. To make a copy someone may have kept useless, move the collection to a new key in Settings > Encryption." and the buttons "Turn off" and "Cancel". Confirming deletes the copy; the row hint and the section drop it at once.
+- "Remove" on a line in Settings, "Encryption", asks the same with the title `Remove the server's key for "<name>"?` and the buttons "Remove" and "Cancel". It shows for the workflow's owner and, on any member's workflow, for each owner or admin of the workspace. Any other member sees the line without the button.
+- Pausing a workflow keeps its copy until it ends.
+
+**What a keyed run can and cannot do.** A run of a workflow that holds a copy when the run is made reads with it. A copy given afterwards does not apply to a run already made.
+
+- It can open and list notes and calendar events of the collections the copy covers, and the get and list tools of an extension's covered collections. It cannot search them. Reads give it plain text, which goes to the member's AI model at the host the copy was given for; the member's model must be reached over https.
+- It is told only the workflow's instructions. The member's own Instructions under AI Behaviour and the note titled "memory" are not sent.
+- It has no "Fetch web pages" and no remote server, whatever the workflow's row says. It has web search only when "Allow web search" was ticked and the member's search provider still has the host the copy was given for.
+- From the first tool call that reads with the copy, the run has read encrypted data until it ends. Its model is told so at the start: search the web first, and its changes outside encrypted records wait once it has read. A search after that is refused ("This run has read encrypted data, so it can no longer search the web. Search before reading encrypted records.") and web search is no longer offered. When the model asks for a read and a search or a change in the same step, the read is done first, so the search or change counts as after it.
+- "Ask me first": every write waits, as for any workflow. "Save at once": until the run has read encrypted data it saves what any saving run saves. After that, every change outside encrypted data waits for the member as an ordinary proposal, and the run's reply ends "Waits for you: this run read encrypted data." A record that is not encrypted reaches synced calendars, webhooks, report emails and connected apps only once the member accepts it.
+- "Search after reading encrypted data" and "Save after reading encrypted data" lift each rule for that workflow. With one on, a planted instruction in a note, an event or a search result can make the run send note text to the search provider, or copy it into records that are not encrypted; nothing stops it, and the owner is notified once per run (`workflow_key_search`, `workflow_key_saved`). Turning either on or off needs "Renew" and the dialog again. A change in the database that turns one on fails the next run with "This workflow changed after it was given access to encrypted data." and deletes the copy.
+- Writes to encrypted notes are applied by a device, as under "Encrypted workspaces". A change to a published note waits for the member in both modes, and shows as an ordinary proposal in the runs list and the pending bar, not as "Waiting for one of your devices". The server cannot tell which encrypted note a day's daily note is, so an append to a day's note also waits while any encrypted note in the workspace is published.
+- The run's reply is stored on the server in plain, as for any workflow run, and can repeat text the run read. What it read is not stored: the run keeps no record of its tool results or its conversation. The reply is deleted with the run.
+- A change of a keyed run that is dismissed, replaced, fails, or waits 30 days without a decision keeps only the ids it named, and its summary shrinks to the tool's name, such as "Notes append". At 30 days the change is skipped, whichever kind it is.
+
+**Shared workspaces.** In a workspace with more than one member only an owner or admin may give a copy. Every other member is notified when one is given (`workflow_key`, under "Notifications") and sees it in Settings, "Encryption", with the owner's name. An owner or admin can remove any member's copy there. A member who stops being an owner or admin loses the copies they gave in that workspace.
+
+**What ends or removes a copy.**
+
+- The end date: the copy is cleared within a minute after it, the row stays so it can be renewed, and the owner is told 3 days before ("Notifications").
+- The owner's "Turn off", or an owner or admin's "Remove".
+- The workflow is deleted.
+- Saving the workflow with other instructions, or with the Changes setting changed, or as "Run one tool", unless the same save carries a new confirmation. The form says so before saving: "Saving removes the server's copy of the key, because the instructions or Changes setting changed." or "Saving removes the server's copy of the key, because this workflow would run one tool." with " Renew to keep it." added where "Renew" is available. Changing only the name, the start or the pause state keeps the copy. A change that adds "Fetch web pages" or a remote server to a keyed workflow is refused with "A workflow that reads encrypted data can't fetch web pages or use remote servers.".
+- A run that finds the workflow no longer matches what was confirmed deletes the copy and fails with the "This workflow changed after it was given access to encrypted data." error.
+- The member turns "Use AI" off: every copy they gave, in every workspace.
+- The member stops being an owner or admin of a workspace with more than one member, or leaves the workspace.
+- The account key is reset: every copy given by that person.
+- The collection moves to a new key: every copy of it, whoever gave it. The owner is notified (`workflow_key_removed`).
+- Giving a new copy replaces the old ones.
+
+Not ending a copy: changing the AI model's address, its API key or the model, or the search provider. Runs then fail, or lose web search, until the member confirms again with "Renew". The app shows nothing about this until a run fails.
+
+**Run errors.** A keyed run can fail before it reads, and again before each model step, with one of these in the runs list (and as the body of "<name> failed"). Each counts as a failed run, so three starts in a row pause the workflow.
+
+- "This workflow's access to <collections> ended on <day>. Renew it in Settings > Models and tools." The day reads "6 Jan 2027".
+- "This workflow's access was given for <host>. Confirm it again in Settings > Models and tools." The AI model is another one, or its address or key changed.
+- "This workflow reads encrypted data, so its AI model must be reached over https. Change the model's address in Settings > Models and tools."
+- "This workflow changed after it was given access to encrypted data. Confirm it again in Settings > Models and tools."
+- "This server's encryption key changed, so this workflow's access to <collections> no longer works. Confirm it again in Settings > Models and tools." The copy then counts as ended: the row and the form read "access to encrypted <collections> ended <day>" with the day it was due to end.
+- "Access to encrypted data was removed during the run." The copy was turned off, removed or replaced while the run was going.
+- "The AI provider answered with an error." in place of the provider's own text.
+
+**The limit and the ending notice.** A copy lasts 7, 30 or 90 days from when the member confirms, counted on the desktop's clock; the server refuses an end more than 90 days and an hour ahead. The job that runs each minute sends the ending notice once per copy, when the copy has 3 days or less left.
+
+## Modifiers
+
+| Variant | Set at the start | Changed while extended |
+|---|---|---|
+| Starts: "Only when I run it" | Runs only on "Run now". | No effect. |
+| Starts: "On days at a time" | The next start is the next chosen day at the time. | Pausing clears it. Resuming works it out again. |
+| Starts: "Every few hours" | The first start is N hours after saving. | Same. |
+| Starts: "When something changes" | Counts changes made after saving. | A pause skips changes made while paused. |
+| "Instructions" | Needs "Use AI" on and a model. | Turning "Use AI" off makes the next start fail. |
+| "Run one tool" | Works with "Use AI" off. | No effect. |
+| "Ask me first" | Every write waits. | No effect. |
+| "Save at once" | Saves what can be undone. | No effect. |
+| "Fetch web pages" | At most 8 pages a run. Not possible with a key copy. | Ticking it while a copy exists, or while one is being given, is refused. |
+| Remote server ticked | Its tools are available. Not possible with a key copy. | A tool not marked "allow without asking" waits even in "Save at once". |
+| Encrypted workspace | Notes cannot be read unless the workflow holds a key copy. Writes wait for a device. | No effect. |
+| Key copy | The runs read the chosen collections, with no fetching and no remote servers. | Editing the instructions or "Changes", or switching to "Run one tool", removes it unless confirmed again in the same save. |
+| Paused workflow | Starts only on "Run now". | Resume. |
+| Narrow window, web app | Same behaviour; the form stacks its fields. | No effect. |
+| Ctrl, Cmd, Shift or Alt | No effect. | No effect. |
+| Role | Every member sees only their own workflows. In a workspace with more than one member, only an owner or admin may give a key copy, and every member sees the copies in Settings, "Encryption". | An owner or admin can remove another member's copy. A member who stops being an owner or admin loses their copies. |
+| Token scope | A scoped API token is refused. | No effect. |
+
+## Cancel and interrupt
+
+The "before extended" column covers the open form and the menu. "While extended" covers a save in flight, a run in progress and the Undo window of a delete.
+
+| Event | Before extended | While extended |
+|---|---|---|
+| Escape | No effect on the form. Closes an open menu. | No effect. |
+| Click outside | No effect on the form. Closes an open menu. | No effect. |
+| Navigate away | The form and what was typed are lost. | A run goes on. A held delete is sent at once. |
+| Switch workspace | The screen rebuilds for the other workspace's workflows. | A run goes on in its workspace. A held delete is sent at once. |
+| Window hidden or closed | The form is lost. | A run goes on. A delete inside its Undo window is not sent and the workflow stays. |
+| Server unreachable | The group shows "Failed to load" with "Try again". | Save, run, pause and delete fail with an error note. Runs go on in the server. |
+| Signed out | Returns to sign-in. | Same. |
+| Key unavailable | No effect. | Runs go on. Writes to encrypted notes wait for a device with the key. A run with a key copy reads without any device. |
+| Changed elsewhere | The list is not read again until a run is in progress, a menu action finishes or the tab is opened again. | Same. |
+| Deleted elsewhere | The row stays until the list is read again. A save or run is refused as not found. | Same. |
+| Input changes | No effect. | No effect. |
+
+## Interactions with other systems
+
+**Permissions.** A workflow belongs to the member who made it. No other member edits or runs it, and a scoped API token is refused. Other members see only that it holds a key copy, with its name and its owner's name, in Settings, "Encryption"; an owner or admin can remove the copy there. Only an owner or admin may give a copy in a workspace with more than one member. A run acts with the owner's current rights and on the owner's own AI model. A member who leaves the workspace loses their workflows there.
+
+**Encryption.** See "Encrypted workspaces" and "Key copies" above. Without a key copy a workflow cannot read an encrypted note; with one, its runs read the chosen collections. Starting from a change gives it only each record's id, and a run with a copy can then open the record.
+
+**Offline and sync.** Workflow settings go straight to the server and are not queued. Runs happen on the server with the app closed. A change that needs a device waits until the app is open, online, and holds the notes key.
+
+**Other devices and members.** A run's changes reach every device through the change feed. Another member's change can start a workflow, and every member sees "Workflow: <name>" on a task it made.
+
+**History and undo.** "Undo" in the runs list. Delete has its own 10-second Undo. The runs list keeps the last 10 runs. Workflow runs are not in the AI's History.
+
+**Containers.** Per workspace and per member, at most 20 workflows.
+
+**Archived and locked state.** A locked note or event (key not held here) cannot be read by a run, unless the workflow holds a key copy of its collection and the copy has not ended.
+
+**Workspace folder.** Changes a workflow makes reach files after the next sync.
+
+**Publishing.** A workflow's publishing and unpublishing always wait for the member, even in "Save at once".
+
+**Extensions.** A run has the tools of installed extensions. Changes to extension records do not start workflows.
+
+**AI and MCP.** Runs use the AI the member chose in "Models" ([models and servers](ai/models-and-servers.md)) and cost the owner's own tokens. MCP clients with a write scope get a read-only tool `workflows_list` and are told when a write starts a workflow.
+
+**Notifications and webhooks.** See "Notifications". Records a workflow saves fire webhooks like any change.
+
+**Preferences.** The workspace's time zone sets schedule times. The time-format preference sets how the hint writes them. "Use AI" gates workflows with instructions.
+
+## Edge cases
+
+- The fifth change-triggered run in the loop test is not stopped; the flag pauses the workflow after it starts.
+- A frequent workflow nobody reviews adds waiting proposals at each run. The row counts only the last run's.
+- An "Ask me first" proposal to create a record does not exist until accepted, so the same run cannot then change it.
+- A change waiting past 30 days in an encrypted workspace is dismissed.
+- Pausing a change-triggered workflow and resuming it later skips the changes made in between.
+- With a daily schedule at 07:00 and a clock change that skips 07:00, the run happens an hour later.
+- A long run error shows in full in the runs list; the row does not repeat it.
+- With a run in progress, deleting the workflow ends the run.
+- Turning a key copy off, or removing it, while a keyed run is going fails that run with "Access to encrypted data was removed during the run.".
+- A change that a keyed run proposes and that nobody decides in 30 days is skipped and keeps only its ids and the tool's name.
+
+## Open questions and verification
+
+- Not confirmed: whether archiving a note counts as "is changed".
+- Not confirmed: that unlinking a Todoist task logs no change (from the plan, not checked in the source).
+- Not confirmed: whether Ctrl+Z also undoes a delete inside the Undo window.
+- Not confirmed: how the form and runs list look in a narrow window; no render was checked.
+- Not confirmed: how the native key dialog looks on each operating system, and which of its buttons is the default.
+- Not confirmed: how the desktop's own refusals before the dialog ("add an AI model first", "set up web search first") read on screen.
+- Not confirmed: that a key copy works end to end against the running product; the section is written from the code and the tests.
+- Kept tests: `clients/app/test/settings_sections.test.tsx` "adds a workflow for each kind of start, runs it now, pauses it and deletes it with undo", "offers only running by hand on a server that names no kinds of start, and keeps the kind of the workflow being edited", "warns under the trigger fields when MCP clients can write the kind of record a workflow watches, and says nothing when none can or the request fails", "says a workflow paused as a possible loop may be in one, until it is resumed", "shows a timed workflow's next start after how its last run went, and not once it is due, running or paused", "offers Stop in place of Run now while a workflow runs, and Run now again once it has stopped", "saves a workflow that runs one tool with its arguments typed as the tool's schema says, and sends only the chosen step", "with AI off, still adds, runs and resumes a workflow that runs one tool, and offers no instructions", "says in a run whether a write to an encrypted note still waits for a device or was added". `clients/app/test/notifications.test.tsx` "a workflow_review notification" and "a workflow_loop notification". `clients/app/test/ai_sealed_notes.test.tsx` "an agent's note writes in an encrypted workspace". `clients/app/test/pages.test.tsx` "adds lines appended elsewhere to text typed meanwhile, keeps what is typed next, and makes no conflict copy" and "a workflow's write to an encrypted note that is open". `clients/app/test/workflow_keys.test.tsx` "makes a workflow, asks in the desktop's dialog and sends what the dialog stated as the grant", "saves nothing of the grant when the dialog is cancelled, and says so", "shows an active copy on the row, in the form, on the collection's row in Encryption and on each keyed run", "lists every workflow's copy on the collection's row in Encryption, with Remove where this member may", "in the browser says the desktop app is needed, shows the copy and still offers Turn off", "renews an expired copy with the same dialog and sends the grant with the edit", "says before saving that an edit of the instructions removes the copy, and the server then drops it". The statement's text is built in `clients/app/src-tauri/src/keys/workflow_key.rs`.
+
+Drafted from the client branch `feat/workflows-client` at `22dcdf7a1c6f3a1ae0b6d0f0a0f76ee6f125b0fb` and the server branch `feat/workflows` at `a8be6c440c57d16d8570a8a0db2c10f57bf774ac`. Not yet checked against the running product. "Key copies" and the changes it made elsewhere in this document were written from the branch `feat/workflows-client` at `d0baad5d45ffa1c3f700fc5534fafdaedd336bc0` (key copy commits `499a59aa`, `0fe024ae`, `d1037e0b`), against the code, which wins over `docs/audit/2026-12-07-workflows-plan.md` Phase 10.

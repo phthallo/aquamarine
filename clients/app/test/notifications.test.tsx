@@ -4,6 +4,7 @@ import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { render } from "solid-js/web";
 import { follow, Notifications } from "../src/screens/notifications";
+import { settingsScreen } from "../src/screens/settings";
 import type { Nav } from "../src/screens/shell";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -19,12 +20,85 @@ describe("follow", () => {
     expect(nav.go).toHaveBeenLastCalledWith("routines/r1");
     expect(follow(nav, "/a1/settings/connections")).toBe(true);
     expect(nav.go).toHaveBeenLastCalledWith("settings");
+    // A workflow_key notification: a member gave the server a key.
+    expect(follow(nav, "/a1/settings/encryption")).toBe(true);
+    expect(nav.go).toHaveBeenLastCalledWith("settings/encryption");
     expect(follow(nav, "/a1/pages/p1")).toBe(true);
     expect(nav.go).toHaveBeenLastCalledWith("page/p1");
     expect(follow(nav, "/a1/tasks/t1")).toBe(true);
     expect(nav.task).toHaveBeenCalledWith("t1");
     expect(follow(nav, "/a1/report")).toBe(false);
     expect(follow(nav, null)).toBe(false);
+  });
+});
+
+describe("a workflow_review notification", () => {
+  it("opens Settings on the workflow's runs, with the change to review", async () => {
+    const nav = { go: vi.fn(), task: vi.fn() };
+    expect(follow(nav, "/a1/settings/ai?workflow=w2")).toBe(true);
+    const route: string = nav.go.mock.calls[0][0];
+    expect(route.startsWith("settings/")).toBe(true);
+
+    const workflow = { instructions: "Sort the inbox", saves: false, fetches: false, remote_server_ids: [], enabled: true, failures: 0, trigger: "manual", days: null, run_at: null, every_hours: null, on_record: null, on_action: null, last_run: null };
+    const action = { id: "x1", tool: "tasks_create", summary: "Add task “Call the bank”", arguments: { title: "Call the bank" }, status: "proposed", error: null, remote: false, server: null, undoable: false, client: null };
+    const run = { id: "r1", conversation_id: "r1", prompt: "Sort the inbox", reply: "One task to add.", status: "done", error: null, question: null, actions: [action], created_at: "2026-11-03T07:00:00Z" };
+    const server = fakeServer({
+      ai: {},
+      workflows: [{ ...workflow, id: "w1", name: "Other" }, { ...workflow, id: "w2", name: "Inbox", last_run: { id: "r1", status: "done", at: run.created_at, error: null, waiting: 1 } }],
+      workflowRuns: { w2: [run] }
+    });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    // As the shell's router hands Settings the rest of the route.
+    const el = settingsScreen(store, route.slice("settings/".length)).el;
+    document.body.append(el);
+
+    await vi.waitFor(() => expect(el.querySelector(".ai-history-thread")).not.toBeNull());
+    const thread = el.querySelector<HTMLElement>(".ai-history-thread")!;
+    expect(thread.querySelector(".summary")!.textContent).toBe("Add task “Call the bank”");
+    expect([...thread.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Add task", "Dismiss"]);
+    expect(el.querySelectorAll("button[aria-expanded=true]")).toHaveLength(1);
+    expect(server.state.requests.some((r) => r.path === "/workflows/w1/runs")).toBe(false);
+    store.stop();
+  });
+});
+
+// Notifications to a workflow's owner that open its runs from the popover.
+// `hint`: what the workflow's row then says.
+const workflowNotices = [
+  { kind: "workflow_loop", title: "Sort may be in a loop with Claude", body: "Its last 5 runs each started from a change Claude made minutes after the previous run. It is paused.", paused: true, hint: "may be in a loop with Claude" },
+  { kind: "workflow_key_search", title: "Sort searched the web after reading encrypted data", body: null, paused: false, hint: null },
+  { kind: "workflow_key_saved", title: "Sort saved 3 changes outside encrypted data after reading it", body: null, paused: false, hint: null }
+];
+describe.each(workflowNotices)("a $kind notification", ({ kind, title, body, paused, hint }) => {
+  it("opens from the popover onto the workflow's runs", async () => {
+    const workflow = { instructions: "Sort new tasks", saves: true, fetches: false, remote_server_ids: [], enabled: true, failures: 0, trigger: "change", days: null, run_at: null, every_hours: null, on_record: "Task", on_action: "created", last_run: null };
+    const run = { id: "r1", conversation_id: "r1", prompt: "Sort new tasks", reply: "Sorted one task.", status: "done", error: null, question: null, actions: [], created_at: "2026-11-03T07:00:00Z" };
+    const server = fakeServer({
+      ai: {},
+      notifications: [{ id: "n4", kind, title, body, path: "/a1/settings/ai?workflow=w2", read_at: null, created_at: "2026-11-03T07:05:00Z" }],
+      workflows: [{ ...workflow, id: "w1", name: "Other" }, { ...workflow, id: "w2", name: "Sort", ...(paused ? { enabled: false, may_loop: { client: "Claude" } } : {}) }],
+      workflowRuns: { w2: [run] }
+    });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const nav = { go: vi.fn(), task: vi.fn() };
+    const popover = document.createElement("div");
+    document.body.append(popover);
+    const dispose = render(() => <Notifications store={store} nav={nav as unknown as Nav} />, popover);
+    popover.querySelector<HTMLButtonElement>("button.notif")!.click();
+    await vi.waitFor(() => expect(store.unreadCount).toBe(0));
+    const route: string = nav.go.mock.calls[0][0];
+    dispose();
+
+    const el = settingsScreen(store, route.slice("settings/".length)).el;
+    document.body.append(el);
+    await vi.waitFor(() => expect(el.querySelector(".ai-history-thread")).not.toBeNull());
+    expect(el.querySelector(".ai-history-thread .ai-reply")!.textContent!.trim()).toBe("Sorted one task.");
+    const row = [...el.querySelectorAll<HTMLElement>(".row")].find((r) => r.querySelector("label")?.textContent === "Sort")!;
+    if (hint) expect(row.querySelector(".hint")!.textContent).toContain(hint);
+    expect(row.querySelector("button[aria-expanded=true]")).not.toBeNull();
+    store.stop();
   });
 });
 
