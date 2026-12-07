@@ -45,16 +45,20 @@ function oneLine(error: string | null | undefined) {
   return line.length > ERROR_CHARS ? `${line.slice(0, ERROR_CHARS)}…` : line;
 }
 
+// "today at 07:00", on the workspace's clock.
+const dayAndTime = (iso: string, timeFormat?: string, tz?: string) => `${fmtDay(dayOf(new Date(iso), tz), dayOf(new Date(), tz))} at ${fmtTime(iso, timeFormat, tz)}`;
+
 // When the workflow starts, how its last run went, then its next start. The
-// days and times are on the workspace's clock, as `run_at` is.
-function workflowHint(w: Workflow, timeFormat?: string, tz?: string) {
+// days and times are on the workspace's clock, as `run_at` is. `needsAi`: the
+// workflow follows instructions and AI is off, so its next start would fail.
+function workflowHint(w: Workflow, needsAi: boolean, timeFormat?: string, tz?: string) {
   const run = w.last_run;
   const error = oneLine(run?.error);
   const because = (text: string) => (error ? `${text}: ${error}` : text);
   const loop = !w.enabled && w.may_loop?.client;
   if (loop) return `Paused: may be in a loop with ${loop}. Its last 5 runs each started from a change ${loop} made minutes after the previous run.`;
   if (!w.enabled && w.failures >= FAILURES_TO_PAUSE) return because(`Paused after ${w.failures} failures`);
-  const when = (iso: string) => `${fmtDay(dayOf(new Date(iso), tz), dayOf(new Date(), tz))} at ${fmtTime(iso, timeFormat, tz)}`;
+  const when = (iso: string) => dayAndTime(iso, timeFormat, tz);
   const at = () => when(run!.at);
   const status = !w.enabled ? "paused"
     : !run ? null
@@ -65,7 +69,8 @@ function workflowHint(w: Workflow, timeFormat?: string, tz?: string) {
     : `ran ${at()}`;
   // A start that is due stays in `next_run_at` until the server's job takes it.
   const upcoming = w.enabled && w.trigger !== "manual" && run?.status !== "running" && w.next_run_at && new Date(w.next_run_at).getTime() > Date.now();
-  return [startText(w, timeFormat), status, upcoming && `next ${when(w.next_run_at!)}`].filter(Boolean).join(" · ");
+  const next = needsAi && w.enabled ? "Use AI is off" : upcoming && `next ${when(w.next_run_at!)}`;
+  return [startText(w, timeFormat), status, next].filter(Boolean).join(" · ");
 }
 
 // "Claude", "Claude and Cursor", "Claude, Cursor and Zed".
@@ -208,16 +213,22 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       chooseTool(w?.tool ?? "");
     });
   }
+  let group!: HTMLDivElement;
+  const focusName = () => requestAnimationFrame(() => document.getElementById("workflow-name")?.focus());
+  // Closing the form puts focus back where it was opened from.
   function reset() {
+    const edited = editing()?.id;
     batch(() => { setAdding(false); setEditing(null); setTools(null); fill(null); });
+    requestAnimationFrame(() => (edited ? rows.get(edited)?.querySelector<HTMLElement>(".more") : group.querySelector<HTMLElement>(".row.add button"))?.focus());
   }
   function add() {
     // With AI off a workflow can only run one tool.
     batch(() => { setFixed(!props.enabled); setAdding(true); });
+    focusName();
   }
   function edit(w: Workflow) {
     batch(() => { setEditing(w); fill(w); });
-    requestAnimationFrame(() => document.getElementById("workflow-name")?.focus());
+    focusName();
   }
   const toggled = (set: ReadonlySet<string>, value: string, on: boolean) => new Set([...set].filter((x) => x !== value).concat(on ? [value] : []));
 
@@ -315,15 +326,24 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     for (const t of tools() ?? []) groups.set(t.server ?? "", [...(groups.get(t.server ?? "") ?? []), t]);
     return [...groups].sort(([a], [b]) => Number(!!a) - Number(!!b));
   };
+  // A run is headed by when it started: its prompt is the workflow's own
+  // instructions, and for a change the record ids the model was given. A run
+  // with nothing else to show says how it stands.
+  const startedAt = (r: AiRun) => {
+    const text = dayAndTime(r.created_at, props.store.timeFormat, props.store.timezone);
+    const state = r.status === "running" ? "running" : r.status === "done" && !r.reply && !r.actions.length ? "no changes" : null;
+    return [text.charAt(0).toUpperCase() + text.slice(1), state].filter(Boolean).join(" · ");
+  };
+  const toolHint = () => (tools() && toolName() && !tool() ? "This tool is no longer available." : tool()?.description);
   const toolOption = (t: WorkflowTool) => <option value={t.name} selected={t.name === toolName()}>{t.label}</option>;
 
   return (
-    <div class="group workflows">
+    <div class="group workflows" ref={group}>
       <h2>Workflows</h2>
       <SettingsList items={ids()} error={error()} retry={load} empty="No workflows yet">{(id) => (
         <Show when={byId(id)}>{(w) => (
           <>
-            <Row label={w().name} hint={workflowHint(w(), props.store.timeFormat, props.store.timezone)} ref={(el) => rows.set(id, el)}>
+            <Row label={w().name} hint={workflowHint(w(), !props.enabled && !w().tool, props.store.timeFormat, props.store.timezone)} ref={(el) => rows.set(id, el)}>
               <div class="row">
                 <Button size="sm" variant="outline" aria-expanded={open() === id} onClick={() => (open() === id ? setOpen(null) : showRuns(id))}>Runs</Button>
                 <MoreMenu label={`${w().name} actions`} actions={[
@@ -338,13 +358,14 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
             </Row>
             <Show when={open() === id}>
               <div class="ai-history-thread">
-                <For each={runs()} fallback={<p class="muted">No runs yet</p>}>{(r) => <AiRunView run={r} store={props.store} />}</For>
+                <For each={runs()} fallback={<p class="muted">No runs yet</p>}>{(r) => <AiRunView run={r} store={props.store} when={startedAt(r)} />}</For>
               </div>
             </Show>
           </>
         )}</Show>
       )}</SettingsList>
-      <AddForm label="Add workflow" open={adding() || editing() != null} onOpen={add}>
+      {/* A workflow added to a list that failed to load would show as the only one. */}
+      <Show when={loaded()}><AddForm label="Add workflow" open={adding() || editing() != null} onOpen={add}>
         <form class="row block ai-form" onSubmit={save}>
           <Show when={editing()}>{(w) => <div class="form-title">Edit {w().name}</div>}</Show>
           <div class="ai-fields">
@@ -398,16 +419,18 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
           </Show>
           <Show when={writers().length}><div class="hint">{writersHint(writers(), record(), action())}</div></Show>
           <div class="checks" role="radiogroup" aria-label="Step">
-            <label title={instructionsOff() ? NEEDS_AI : undefined}>
+            <label class="check" title={instructionsOff() ? NEEDS_AI : undefined}>
               <input type="radio" name="workflow-step" checked={!fixed()} disabled={instructionsOff()} onChange={() => setFixed(false)} />Instructions
             </label>
-            <label><input type="radio" name="workflow-step" checked={fixed()} onChange={() => setFixed(true)} />Run one tool</label>
+            <label class="check"><input type="radio" name="workflow-step" checked={fixed()} onChange={() => setFixed(true)} />Run one tool</label>
           </div>
           <Show when={fixed()} fallback={
             <textarea aria-label="Instructions" rows={5} required maxLength={4000} value={instructions()} onInput={(e) => setInstructions(e.currentTarget.value)} />
           }>
-            <Field label="Tool">
-              <select required value={toolName()} onChange={(e) => chooseTool(e.currentTarget.value)}>
+            {/* The description sits outside the label, so it is not read as the select's name. */}
+            <div class="field">
+              <label class="label" for="workflow-tool">Tool</label>
+              <select id="workflow-tool" required aria-describedby={toolHint() ? "workflow-tool-hint" : undefined} value={toolName()} onChange={(e) => chooseTool(e.currentTarget.value)}>
                 <option value="" />
                 <Show when={toolName() && !tool()}><option value={toolName()} selected>{toolName()}</option></Show>
                 <For each={toolGroups()}>{([server, list]) => (
@@ -416,10 +439,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
                   </Show>
                 )}</For>
               </select>
-              <Show when={tools() && toolName() && !tool()} fallback={<Show when={tool()?.description}><span class="hint">{tool()!.description}</span></Show>}>
-                <span class="hint">This tool is no longer available.</span>
-              </Show>
-            </Field>
+              <Show when={toolHint()}><span class="hint" id="workflow-tool-hint">{toolHint()}</span></Show>
+            </div>
             <Show when={tool()}>{(t) => <ToolFields tool={t()} values={values()} onChange={(key, value) => setValues({ ...values(), [key]: value })} />}</Show>
           </Show>
           <Show when={sealed()}><div class="hint">Notes here are end-to-end encrypted. A workflow can't read them, and what it writes is added when you next open the app.</div></Show>
@@ -451,7 +472,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
           </div>
           <FormActions submit={editing() ? "Save" : "Create"} onCancel={reset} />
         </form>
-      </AddForm>
+      </AddForm></Show>
     </div>
   );
 }

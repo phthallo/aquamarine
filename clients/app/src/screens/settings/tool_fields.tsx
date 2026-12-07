@@ -90,41 +90,44 @@ export function ToolFields(props: { tool: WorkflowTool; values: ToolValues; onCh
   return (
     <Show when={fields().length}>
       <div class="ai-fields">
-        <For each={fields()}>{(f) => {
+        <For each={fields()}>{(f, i) => {
           const set = (e: { currentTarget: { value: string } }) => props.onChange(f.key, e.currentTarget.value);
           const placeholder = f.required ? undefined : "Optional";
-          const hint = <Show when={f.prop.description}><span class="hint">{f.prop.description}</span></Show>;
+          // The description sits outside the label, so it is not read as the input's name.
+          const id = `workflow-argument-${i()}`;
+          const described = f.prop.description ? `${id}-hint` : undefined;
+          const hint = <Show when={f.prop.description}><span class="hint" id={`${id}-hint`}>{f.prop.description}</span></Show>;
           return (
             <Show when={f.kind !== "checkbox"} fallback={
-              <div class="field">
-                <label class="check"><input type="checkbox" checked={props.values[f.key] === true} onChange={(e) => props.onChange(f.key, e.currentTarget.checked)} />{f.label}</label>
+              <div class="field wide">
+                <label class="check"><input type="checkbox" aria-describedby={described} checked={props.values[f.key] === true} onChange={(e) => props.onChange(f.key, e.currentTarget.checked)} />{f.label}</label>
                 {hint}
               </div>
             }>
-              <label class="field" classList={{ wide: f.kind === "textarea" || f.kind === "json" }}>
-                <span class="label">{f.label}</span>
+              <div class="field" classList={{ wide: f.kind === "textarea" || f.kind === "json" }}>
+                <label class="label" for={id}>{f.label}</label>
                 <Switch>
                   <Match when={f.kind === "select"}>
-                    <select required={f.required} value={text(f.key)} onChange={set}>
+                    <select id={id} aria-describedby={described} required={f.required} value={text(f.key)} onChange={set}>
                       <option value="">{f.required ? "" : "None"}</option>
                       <For each={f.prop.enum}>{(v) => <option value={String(v)} selected={String(v) === text(f.key)}>{String(v)}</option>}</For>
                     </select>
                   </Match>
                   <Match when={f.kind === "number"}>
-                    <input type="number" required={f.required} placeholder={placeholder} step={typeOf(f.prop) === "integer" ? 1 : "any"} min={f.prop.minimum} max={f.prop.maximum} value={text(f.key)} onInput={set} />
+                    <input type="number" id={id} aria-describedby={described} required={f.required} placeholder={placeholder} step={typeOf(f.prop) === "integer" ? 1 : "any"} min={f.prop.minimum} max={f.prop.maximum} value={text(f.key)} onInput={set} />
                   </Match>
                   <Match when={f.kind === "text"}>
-                    <input type="text" required={f.required} placeholder={placeholder} maxLength={f.prop.maxLength} value={text(f.key)} onInput={set} />
+                    <input type="text" id={id} aria-describedby={described} required={f.required} placeholder={placeholder} maxLength={f.prop.maxLength} value={text(f.key)} onInput={set} />
                   </Match>
                   <Match when={f.kind === "textarea"}>
-                    <textarea rows={4} required={f.required} placeholder={placeholder} maxLength={f.prop.maxLength} value={text(f.key)} onInput={set} />
+                    <textarea id={id} aria-describedby={described} rows={4} required={f.required} placeholder={placeholder} maxLength={f.prop.maxLength} value={text(f.key)} onInput={set} />
                   </Match>
                   <Match when={f.kind === "json"}>
-                    <textarea rows={4} required={f.required} placeholder={f.required ? "JSON" : "JSON, optional"} spellcheck={false} value={text(f.key)} onInput={set} />
+                    <textarea id={id} aria-describedby={described} rows={4} required={f.required} placeholder={f.required ? "JSON" : "JSON, optional"} spellcheck={false} value={text(f.key)} onInput={set} />
                   </Match>
                 </Switch>
                 {hint}
-              </label>
+              </div>
             </Show>
           );
         }}</For>
