@@ -57,8 +57,8 @@ export function active(state: EditorState, format: Format): boolean {
     case "task": return !!ancestor(state, (x) => x.type === n.list_item && x.attrs.checked != null);
     case "bullet": return listKind(state) === n.bullet_list && !active(state, "task");
     case "ordered": return listKind(state) === n.ordered_list;
+    default: return false;
   }
-  return false;
 }
 
 function listKind(state: EditorState): NodeType | null {
@@ -175,8 +175,8 @@ export function command(format: Format): Command {
     case "task": return list(n.bullet_list, true);
     case "quote": return quote();
     case "callout": return callout();
+    default: return () => false;
   }
-  return () => false;
 }
 
 export const KEYS: Record<string, Format> = {
