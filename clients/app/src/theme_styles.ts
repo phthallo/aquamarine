@@ -54,12 +54,15 @@ ${WEEK} .witem .title { white-space: nowrap; }`;
 const WEEK_TEXT_HEAD = `
 ${WEEK} .wday-head { flex-direction: row; align-items: baseline; justify-content: flex-start; gap: 4px; font: inherit; color: var(--ink); text-align: left; }
 ${WEEK} .wday-head .num { display: inline; min-width: 0; width: auto; height: auto; padding: 0; border-radius: 0; font-size: inherit; color: inherit; }
-${WEEK} .wday-head:hover .num, ${WEEK} .wday.today .wday-head .num { background: none; color: inherit; }
-${WEEK} .wday-head:hover { text-decoration: underline; }`;
+${WEEK} .wday.today .wday-head .num { background: none; color: inherit; }
+@media (hover: hover) and (pointer: fine) {
+  ${WEEK} .wday-head:hover .num { background: none; color: inherit; }
+  ${WEEK} .wday-head:hover { text-decoration: underline; }
+}`;
 // Events and tasks as plain lines instead of tinted chips.
 const WEEK_PLAIN_ITEMS = `
 ${WEEK} .witem:is(.wevent, .wtask) > button { padding: 0; border-radius: 0; background: none; }
-${WEEK} .witem:is(.wevent, .wtask) > button:hover { background: none; text-decoration: underline; }`;
+@media (hover: hover) and (pointer: fine) { ${WEEK} .witem:is(.wevent, .wtask) > button:hover { background: none; text-decoration: underline; } }`;
 // For a day head that sits above its items or in a pill: the name takes its
 // own width instead of the column that lines the numbers up in a list.
 const WEEK_DOW_AUTO = `
@@ -84,10 +87,12 @@ ${HEADINGS} h2 { font-weight: 800; }
 ${SECTION_HEADS} { font-weight: 800; letter-spacing: -0.02em; }
 ${BUTTONS}, .chip, .search-box { border-radius: 999px; font-weight: 700; }
 ${PRIMARY} { transition: transform 120ms var(--ease-out); }
-${PRIMARY}:hover { filter: none; background: #1ed760; transform: scale(1.04); }
+@media (hover: hover) and (pointer: fine) { ${PRIMARY}:hover { filter: none; background: #1ed760; transform: scale(1.04); } }
 ${SECONDARY} { background: transparent; border: 1px solid #727272; color: var(--ink); }
-${SECONDARY}:hover { background: transparent; border-color: var(--ink); transform: scale(1.04); }
-${QUIET}:hover { background: none; color: var(--ink); }
+@media (hover: hover) and (pointer: fine) {
+  ${SECONDARY}:hover { background: transparent; border-color: var(--ink); transform: scale(1.04); }
+  ${QUIET}:hover { background: none; color: var(--ink); }
+}
 ${DIALOG}, ${MENU}, ${TOOLTIP} { background: #282828; border: 0; color: var(--ink); box-shadow: 0 16px 24px rgba(0, 0, 0, 0.3), 0 6px 8px rgba(0, 0, 0, 0.2); }
 ${DIALOG} { border-radius: 8px; }
 ${MENU} { border-radius: 4px; padding: 4px; }
@@ -99,9 +104,9 @@ ${SEGMENTS} { border: 0; background: none; gap: 8px; }
 ${SEGMENTS} :is(a, button) { border-radius: 999px; background: #2a2a2a; color: var(--ink); }
 ${SEGMENT_ON} { background: var(--ink); color: #000000; }
 ${CARDS} { border: 0; background: var(--surface); box-shadow: none; }
-${CARDS}:hover { background: #282828; }
+@media (hover: hover) and (pointer: fine) { ${CARDS}:hover { background: #282828; } }
 ${ROWS} { border-bottom: 0; border-radius: 4px; }
-${ROWS}:hover { background: color-mix(in srgb, var(--ink) 10%, transparent); }
+@media (hover: hover) and (pointer: fine) { ${ROWS}:hover { background: color-mix(in srgb, var(--ink) 10%, transparent); } }
 .task .meta { font-variant-numeric: tabular-nums; }
 ${WEEK_TEXT_HEAD}
 ${WEEK_PLAIN_ITEMS}
@@ -119,7 +124,7 @@ export const DISCORD_CSS = `
 .app > .side { border-right: 0; }
 .app > .status { border-top: 0; background: color-mix(in srgb, var(--surface-2) 70%, var(--surface)); }
 .side nav a, .side nav button.nav { font-weight: 500; }
-.side nav a:hover, .side nav button.nav:hover { background: color-mix(in srgb, var(--ink-2) 12%, transparent); }
+@media (hover: hover) and (pointer: fine) { .side nav a:hover, .side nav button.nav:hover { background: color-mix(in srgb, var(--ink-2) 12%, transparent); } }
 .side nav a[aria-current="page"] { background: color-mix(in srgb, var(--ink-2) 20%, transparent); color: var(--ink); font-weight: 600; }
 .workspace .tabs { background: var(--surface); border-bottom: 0; }
 .tab { border: 0; border-radius: 6px 6px 0 0; }
@@ -132,10 +137,12 @@ ${HEADINGS} h2 { font-weight: 700; }
 ${HEADINGS} code { background: var(--surface); border: 1px solid var(--surface-2); border-radius: 4px; padding: 1px 4px; }
 ${SECTION_HEADS} { font-weight: 700; }
 ${BUTTONS} { border-radius: 3px; font-weight: 500; }
-${PRIMARY}:hover { filter: none; background: color-mix(in srgb, var(--accent) 85%, #000000); }
+@media (hover: hover) and (pointer: fine) { ${PRIMARY}:hover { filter: none; background: color-mix(in srgb, var(--accent) 85%, #000000); } }
 ${SECONDARY} { border: 0; background: color-mix(in srgb, var(--ink-2) 30%, var(--bg)); color: var(--ink); }
-${SECONDARY}:hover { background: color-mix(in srgb, var(--ink-2) 40%, var(--bg)); }
-${QUIET}:hover { background: none; text-decoration: underline; }
+@media (hover: hover) and (pointer: fine) {
+  ${SECONDARY}:hover { background: color-mix(in srgb, var(--ink-2) 40%, var(--bg)); }
+  ${QUIET}:hover { background: none; text-decoration: underline; }
+}
 ${DIALOG} { border: 0; border-radius: 8px; background: var(--bg); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.15), 0 8px 24px rgba(0, 0, 0, 0.3); }
 ${MENU}, ${TOOLTIP} { border: 0; border-radius: 4px; background: color-mix(in srgb, var(--surface-2) 70%, #000000); color: var(--ink); box-shadow: 0 8px 16px rgba(0, 0, 0, 0.24); }
 ${MENU} { padding: 6px 8px; }
@@ -151,7 +158,7 @@ ${SEGMENT_ON} { background: color-mix(in srgb, var(--ink-2) 20%, transparent); c
 .chip { border-radius: 4px; }
 ${CARDS} { border: 0; background: var(--surface); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15); }
 ${ROWS} { border-bottom: 0; border-radius: 4px; }
-${ROWS}:hover { background: color-mix(in srgb, var(--ink-2) 8%, transparent); }
+@media (hover: hover) and (pointer: fine) { ${ROWS}:hover { background: color-mix(in srgb, var(--ink-2) 8%, transparent); } }
 .task .title { font-weight: 500; }
 ${weekRows("1fr")}
 ${WEEK_TEXT_HEAD}
@@ -162,7 +169,7 @@ ${WEEK} .wday.today .wday-head { color: var(--ok); }
 ${WEEK} .witems { gap: 6px; padding: 0; }
 ${WEEK} :is(.witem, .witem > button) { flex-direction: column; gap: 1px; }
 ${WEEK} .witem:is(.wevent, .wtask) > button { padding: 6px 10px; border-radius: 8px; background: rgba(0, 0, 0, 0.28); font-size: 13px; font-weight: 500; color: var(--ink); }
-${WEEK} .witem:is(.wevent, .wtask) > button:hover { background: rgba(0, 0, 0, 0.4); }
+@media (hover: hover) and (pointer: fine) { ${WEEK} .witem:is(.wevent, .wtask) > button:hover { background: rgba(0, 0, 0, 0.4); } }
 ${WEEK} .witem .time { font-size: 12px; }`;
 
 // Slack's sidebar stays its brand colour in both schemes; tabs underline in
@@ -186,7 +193,7 @@ ${HEADINGS} h2 { font-weight: 900; }
 ${SECTION_HEADS} { font-weight: 900; }
 ${BUTTONS} { font-weight: 700; border-radius: 4px; }
 ${SECONDARY} { background: var(--bg); border: 1px solid color-mix(in srgb, var(--ink) 30%, transparent); color: var(--ink); }
-${SECONDARY}:hover { background: var(--surface); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); }
+@media (hover: hover) and (pointer: fine) { ${SECONDARY}:hover { background: var(--surface); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); } }
 ${DIALOG} { border: 0; border-radius: 8px; box-shadow: 0 0 0 1px rgba(29, 28, 29, 0.13), 0 18px 48px rgba(0, 0, 0, 0.35); }
 ${DIALOG} h2 { font-size: 22px; font-weight: 900; }
 ${MENU} { border-radius: 6px; padding: 12px 0; box-shadow: 0 0 0 1px rgba(29, 28, 29, 0.13), 0 4px 12px rgba(0, 0, 0, 0.12); }
@@ -201,7 +208,7 @@ ${SEGMENT_ON} { background: none; color: var(--ink); box-shadow: inset 0 -2px 0 
 ${CARDS} { border: 1px solid var(--line); border-radius: 8px; box-shadow: none; }
 .card > header h2 { font-size: 15px; font-weight: 900; color: var(--ink); }
 ${ROWS} { border-bottom: 0; }
-${ROWS}:hover { background: var(--surface); }
+@media (hover: hover) and (pointer: fine) { ${ROWS}:hover { background: var(--surface); } }
 .task .title { font-weight: 700; }
 ${weekRows("1fr")}
 ${WEEK_TEXT_HEAD}
@@ -213,9 +220,12 @@ ${WEEK} .wday-head { align-items: center; gap: 0; font-size: 13px; font-weight: 
 ${WEEK} .wday-head::before, ${WEEK} .wday-head::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 ${WEEK} .wday-head .dow { padding: 2px 4px 2px 14px; border: 1px solid var(--line); border-right: 0; border-radius: 24px 0 0 24px; background: var(--bg); }
 ${WEEK} .wday-head .num { padding: 2px 14px 2px 0; border: 1px solid var(--line); border-left: 0; border-radius: 0 24px 24px 0; }
-${WEEK} .wday .wday-head .num, ${WEEK} .wday.today .wday-head .num, ${WEEK} .wday .wday-head:hover .num { background: var(--bg); }
-${WEEK} .wday-head:hover { text-decoration: none; }
-${WEEK} .wday-head:hover :is(.dow, .num) { border-color: var(--ink-3); }
+${WEEK} .wday .wday-head .num, ${WEEK} .wday.today .wday-head .num { background: var(--bg); }
+@media (hover: hover) and (pointer: fine) {
+  ${WEEK} .wday .wday-head:hover .num { background: var(--bg); }
+  ${WEEK} .wday-head:hover { text-decoration: none; }
+  ${WEEK} .wday-head:hover :is(.dow, .num) { border-color: var(--ink-3); }
+}
 ${WEEK} .witem > button { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 8px; font-size: 14px; color: var(--ink); }
 ${WEEK} .witem .time, ${WEEK} .witem .time:empty { display: block; padding-top: 2px; font-size: 12px; text-align: right; }`;
 
@@ -237,9 +247,9 @@ ${HEADINGS} code { background: color-mix(in srgb, var(--ink-2) 15%, transparent)
 .section > h2 { font-weight: 600; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 ${BUTTONS} { border-radius: 6px; font-weight: 500; }
 ${SECONDARY}, ${DANGER} { background: var(--surface); border: 1px solid var(--line); box-shadow: 0 1px 0 rgba(31, 35, 40, 0.04); color: var(--ink); }
-${SECONDARY}:hover { background: var(--surface-2); }
+@media (hover: hover) and (pointer: fine) { ${SECONDARY}:hover { background: var(--surface-2); } }
 ${DANGER} { color: var(--danger); }
-${DANGER}:hover { background: var(--danger); border-color: var(--danger); color: #ffffff; }
+@media (hover: hover) and (pointer: fine) { ${DANGER}:hover { background: var(--danger); border-color: var(--danger); color: #ffffff; } }
 ${PRIMARY} { font-weight: 600; border: 1px solid rgba(31, 35, 40, 0.15); box-shadow: 0 1px 0 rgba(31, 35, 40, 0.1); }
 ${DIALOG} { border: 0; border-radius: 12px; box-shadow: 0 0 0 1px var(--line), 0 24px 48px rgba(37, 41, 46, 0.24); }
 ${MENU} { border: 0; border-radius: 12px; padding: 8px; box-shadow: 0 0 0 1px var(--line), 0 6px 12px -3px rgba(37, 41, 46, 0.04), 0 6px 18px rgba(37, 41, 46, 0.12); }
@@ -290,7 +300,7 @@ ${BUTTONS}::before { content: "["; }
 ${BUTTONS}::after { content: "]"; }
 ${BUTTONS} { font-weight: 400; box-shadow: none; transform: none; }
 ${SECONDARY}, ${QUIET} { background: none; border: 0; color: var(--ink); }
-${SECONDARY}:hover, ${QUIET}:hover { background: var(--ink); color: var(--bg); }
+@media (hover: hover) and (pointer: fine) { ${SECONDARY}:hover, ${QUIET}:hover { background: var(--ink); color: var(--bg); } }
 ${DIALOG} { border: 3px double var(--ink-2); background: var(--bg); box-shadow: none; }
 ${DIALOG} h2::before { content: "# "; color: var(--accent); }
 ${MENU} { border: 1px solid var(--ink-2); background: var(--bg); box-shadow: none; padding: 0; }
@@ -322,7 +332,7 @@ ${HEADINGS} li::marker { content: "- "; color: var(--accent); }
 .chip::before { content: "["; color: var(--ink-3); }
 .chip::after { content: "]"; color: var(--ink-3); }
 .chip.tag::before { opacity: 1; }
-.task:hover { background: var(--surface); }
+@media (hover: hover) and (pointer: fine) { .task:hover { background: var(--surface); } }
 ::selection { background: var(--accent); color: var(--accent-ink); }
 ${weekRows("8ch")}
 ${WEEK_TEXT_HEAD}
@@ -357,10 +367,10 @@ ${HEADINGS} h2 { font-size: 17px; font-weight: 600; }
 .section > h2 { font-size: 17px; font-weight: 600; }
 ${BUTTONS} { border-radius: 6px; font-weight: 400; }
 ${SECONDARY}, ${DANGER} { background: var(--bg); border: 0; color: var(--ink); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.18), 0 1px 1px rgba(0, 0, 0, 0.08); }
-${SECONDARY}:hover { background: var(--bg); filter: brightness(0.97); }
+@media (hover: hover) and (pointer: fine) { ${SECONDARY}:hover { background: var(--bg); filter: brightness(0.97); } }
 ${DANGER} { color: var(--danger); }
 ${PRIMARY} { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 80%, #ffffff), var(--accent)); border: 0; box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--accent) 70%, #000000), 0 1px 1px rgba(0, 0, 0, 0.12); }
-${PRIMARY}:hover { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 80%, #ffffff), var(--accent)); filter: brightness(0.96); }
+@media (hover: hover) and (pointer: fine) { ${PRIMARY}:hover { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 80%, #ffffff), var(--accent)); filter: brightness(0.96); } }
 ${DIALOG}, ${MENU} { border: 0; background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(40px) saturate(1.8); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.22), 0 20px 40px rgba(0, 0, 0, 0.22); }
 ${DIALOG} { border-radius: 12px; }
 ${MENU} { border-radius: 8px; padding: 5px; }
@@ -421,11 +431,11 @@ export const RETRO_CSS = `
 .doc .doc-status > span { padding: 2px 8px; box-shadow: ${SUNKEN}; }
 .doc .toolbar .mode, .doc .toolbar .page-actions button { border: 0; background: #c0c0c0; box-shadow: ${RAISED}; }
 ${BUTTONS}, .icon-btn { background: #c0c0c0; color: #000000; border: 0; font-weight: 400; box-shadow: ${RAISED}; }
-:is(${BUTTONS}, .icon-btn):hover { background: #c0c0c0; color: #000000; filter: none; transform: none; }
+@media (hover: hover) and (pointer: fine) { :is(${BUTTONS}, .icon-btn):hover { background: #c0c0c0; color: #000000; filter: none; transform: none; } }
 :is(${BUTTONS}, .icon-btn):active { box-shadow: ${SUNKEN}; transform: none; }
 ${PRIMARY} { outline: 1px solid #000000; outline-offset: -1px; font-weight: 700; }
 ${QUIET} { box-shadow: none; background: none; }
-${QUIET}:hover { box-shadow: ${RAISED}; }
+@media (hover: hover) and (pointer: fine) { ${QUIET}:hover { box-shadow: ${RAISED}; } }
 ${DIALOG} { border: 0; background: #c0c0c0; color: #000000; box-shadow: ${RAISED}, 0 0 0 1px #000000; }
 ${DIALOG} h2 { margin: -24px -24px 8px; padding: 4px 8px; background: linear-gradient(90deg, #000080, #0864a6); color: #ffffff; font-size: 13px; font-weight: 700; text-align: left; }
 ${MENU} { border: 0; background: #c0c0c0; color: #000000; padding: 2px; box-shadow: ${RAISED}; }
@@ -450,8 +460,10 @@ ${SECTION_HEADS} { font-weight: 700; letter-spacing: 0; }
 .check-btn.on { background: #ffffff; color: #000000; }
 .chip { background: #c0c0c0; color: #000000; box-shadow: ${RAISED}; }
 ${ROWS} { border-bottom: 0; }
-${ROWS}:hover { background: #000080; color: #ffffff; }
-${ROWS}:hover :is(.title, .meta, a, .count) { color: #ffffff; }
+@media (hover: hover) and (pointer: fine) {
+  ${ROWS}:hover { background: #000080; color: #ffffff; }
+  ${ROWS}:hover :is(.title, .meta, a, .count) { color: #ffffff; }
+}
 ${weekRows("80px")}
 ${WEEK_TEXT_HEAD}
 ${WEEK_PLAIN_ITEMS}
@@ -485,9 +497,9 @@ export const CLAUDE_CSS = `
 .doc .doc-status { border-top-width: 0.5px; }
 .section > h2, ${DIALOG} h2 { font-family: var(--font-serif); font-weight: 400; letter-spacing: -0.01em; }
 ${BUTTONS} { border-radius: 8px; }
-${PRIMARY}:hover { filter: none; background: color-mix(in srgb, var(--accent) 90%, #000000); }
+@media (hover: hover) and (pointer: fine) { ${PRIMARY}:hover { filter: none; background: color-mix(in srgb, var(--accent) 90%, #000000); } }
 ${SECONDARY} { background: var(--bg); border: 0.5px solid var(--line-strong); color: var(--ink); }
-${SECONDARY}:hover { background: var(--surface-2); }
+@media (hover: hover) and (pointer: fine) { ${SECONDARY}:hover { background: var(--surface-2); } }
 ${DIALOG} { border: 0.5px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: 0 0.25rem 1.25rem rgba(0, 0, 0, 0.06); }
 ${MENU} { border: 0.5px solid var(--line); border-radius: 12px; padding: 6px; background: var(--surface); box-shadow: 0 0.25rem 1.25rem rgba(0, 0, 0, 0.06); }
 :root { --sg-radius: 12px; --sg-shadow: 0 0.25rem 1.25rem rgba(0, 0, 0, 0.06); }

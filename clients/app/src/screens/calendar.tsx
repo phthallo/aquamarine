@@ -84,6 +84,8 @@ function storedZone() {
   try { return validTimezone(localStorage.getItem(ZONE_KEY)); } catch { return undefined; }
 }
 const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+// True for a pointer event from another finger than the one that began the drag `down`.
+const otherPointer = (down: PointerEvent, e: Event) => e instanceof MouseEvent && (e as PointerEvent).pointerId !== down.pointerId;
 
 // `date`: the day to open on. `onDate` hears each day shown after it, or
 // null back on today, so the tab that opened it keeps the day it shows.
@@ -324,8 +326,9 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string; onD
       Math.min(Math.max(ev.clientY - col.getBoundingClientRect().top, 0), col.clientHeight - 1) / hourHeight();
     const from = offset(e);
     setSelection({ date: ymd, from, to: from });
-    const move = (ev: PointerEvent) => setSelection({ date: ymd, from, to: offset(ev) });
+    const move = (ev: PointerEvent) => { if (!otherPointer(e, ev)) setSelection({ date: ymd, from, to: offset(ev) }); };
     const finish = (ev: Event) => {
+      if (otherPointer(e, ev)) return;
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", finish);
@@ -412,13 +415,14 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string; onD
       const quarter = slotAt(ymd, Math.max(0, ev.clientY - col.getBoundingClientRect().top), firstHour(), hourHeight(), zone());
       return Math.max(15, Math.round((quarter.getTime() + 15 * 60000 - start.getTime()) / 60000));
     };
-    const move = (ev: PointerEvent) => setDropAt({ date: ymd, start, minutes: minutesAt(ev) });
+    const move = (ev: PointerEvent) => { if (!otherPointer(e, ev)) setDropAt({ date: ymd, start, minutes: minutesAt(ev) }); };
     // A release over the event makes the browser click it, which must not
     // open the event.
     const swallow = (c: MouseEvent) => {
       if (block.contains(c.target as Node)) { c.stopPropagation(); c.preventDefault(); }
     };
     const finish = (ev: Event) => {
+      if (otherPointer(e, ev)) return;
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", finish);

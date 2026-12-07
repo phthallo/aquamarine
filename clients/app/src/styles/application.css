@@ -105,7 +105,7 @@
 }
 
 /* A theme change crossfades the whole window (applyTheme in theme.ts). */
-::view-transition-old(root), ::view-transition-new(root) { animation-duration: 300ms; animation-timing-function: var(--ease-in-out); }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 250ms; animation-timing-function: var(--ease-in-out); }
 
 /* Hover and focus states come on in 70ms and go off in 140ms, so feedback
    feels immediate and nothing snaps away. --t-state must not inherit:
@@ -242,7 +242,7 @@ h2 { font-size: var(--text-lg); font-weight: 600; }
 h3 { font-size: var(--text-base); font-weight: 600; }
 p { margin: 0; text-wrap: pretty; }
 a { color: var(--link); text-decoration: none; }
-a:hover { text-decoration: underline; }
+@media (hover: hover) and (pointer: fine) { a:hover { text-decoration: underline; } }
 ul, ol { margin: 0; padding: 0; list-style: none; }
 img { max-width: 100%; }
 button { font: inherit; color: inherit; }
@@ -328,25 +328,25 @@ details[open] > summary::before { content: "▾ "; }
   transition: background-color var(--t-state) var(--ease-out), border-color var(--t-state) var(--ease-out), transform var(--t-state) var(--ease-out);
 }
 .btn:active, .btn-primary:active, .btn-danger:active, .btn-quiet:active, .icon-btn:active { transform: scale(0.97); }
-.btn:hover { background: color-mix(in srgb, var(--ink) 6%, var(--bg)); text-decoration: none; }
+@media (hover: hover) and (pointer: fine) { .btn:hover { background: color-mix(in srgb, var(--ink) 6%, var(--bg)); text-decoration: none; } }
 .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-.btn-primary:hover { filter: brightness(1.08); text-decoration: none; }
+@media (hover: hover) and (pointer: fine) { .btn-primary:hover { filter: brightness(1.08); text-decoration: none; } }
 .btn-danger { background: var(--danger); border-color: var(--danger); color: var(--danger-ink); }
-.btn-danger:hover { filter: brightness(1.08); text-decoration: none; }
+@media (hover: hover) and (pointer: fine) { .btn-danger:hover { filter: brightness(1.08); text-decoration: none; } }
 .btn-quiet { border-color: transparent; background: transparent; color: var(--ink); }
-.btn-quiet:hover { background: var(--state-hover); color: var(--ink); text-decoration: none; }
+@media (hover: hover) and (pointer: fine) { .btn-quiet:hover { background: var(--state-hover); color: var(--ink); text-decoration: none; } }
 .btn.small, .btn-primary.small, .btn-danger.small, .btn-quiet.small { min-height: var(--btn-h-sm); padding: 0 var(--btn-pad-sm); font-size: var(--btn-text-sm); }
 .btn.big, .btn-primary.big, .btn-danger.big, .btn-quiet.big { min-height: 52px; padding: 0 22px; font-size: var(--text-lg); }
 .btn[disabled], .btn-primary[disabled] { opacity: 0.5; cursor: default; }
 /* Text actions: Button variant="link" in src/ui and the extension kit.
    Community extensions write .ext-link and .ext-link.danger. */
 :is(.link, .ext-link) { background: none; border: 0; padding: 0; color: var(--link); cursor: pointer; text-underline-offset: 2px; }
-:is(.link, .ext-link):hover { text-decoration: underline; }
+@media (hover: hover) and (pointer: fine) { :is(.link, .ext-link):hover { text-decoration: underline; } }
 .link[data-tone="quiet"] { color: var(--ink-2); }
-.link[data-tone="quiet"]:hover { color: var(--ink); }
+@media (hover: hover) and (pointer: fine) { .link[data-tone="quiet"]:hover { color: var(--ink); } }
 :is(.link[data-tone="danger"], .ext-link.danger) { color: var(--danger); }
 .icon-btn { background: none; border: 0; padding: 4px; color: var(--ink-2); cursor: pointer; border-radius: var(--radius); display: inline-flex; min-width: 28px; min-height: 28px; align-items: center; justify-content: center; transition: background-color var(--t-state) var(--ease-out), transform var(--t-state) var(--ease-out); }
-.icon-btn:hover { background: var(--state-hover); color: var(--ink); }
+@media (hover: hover) and (pointer: fine) { .icon-btn:hover { background: var(--state-hover); color: var(--ink); } }
 .icon-btn:disabled { opacity: 0.5; cursor: default; }
 .icon-btn:disabled:hover { background: none; color: var(--ink-2); }
 .icon-btn[data-size="sm"] { min-width: 22px; min-height: 22px; padding: 2px; }
@@ -401,7 +401,7 @@ select { appearance: auto; }
   cursor: pointer; padding: 0; display: inline-flex; align-items: center; justify-content: center; color: transparent; flex: none;
   transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out), transform 150ms var(--ease-out);
 }
-.check-btn:hover { border-color: var(--accent); color: var(--accent-text); }
+@media (hover: hover) and (pointer: fine) { .check-btn:hover { border-color: var(--accent); color: var(--accent-text); } }
 .check-btn:active { transform: scale(0.9); }
 .check-btn.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .chip { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-xs); padding: 1px 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); line-height: 1.6; white-space: nowrap; }
@@ -415,12 +415,14 @@ select { appearance: auto; }
 .chip[data-tone="accent"] { background: color-mix(in srgb, var(--accent) 14%, var(--bg)); color: var(--accent-text); }
 .chip[data-size="md"] { min-height: 26px; padding: 2px 10px; font-size: var(--text-sm); }
 button.chip { border: 0; font-family: inherit; cursor: pointer; transition: background-color var(--t-state) var(--ease-out), color var(--t-state) var(--ease-out); }
-button.chip:hover { color: var(--ink); }
-button.chip[data-tone="neutral"]:not([aria-pressed="true"]):hover {background: color-mix(in srgb, var(--ink) 6%, var(--surface-2)); }
+@media (hover: hover) and (pointer: fine) {
+  button.chip:hover { color: var(--ink); }
+  button.chip[data-tone="neutral"]:not([aria-pressed="true"]):hover { background: color-mix(in srgb, var(--ink) 6%, var(--surface-2)); }
+}
 .chip[aria-pressed="true"] { background: var(--accent-soft); color: var(--ink); }
 .chip:has(> .chip-remove) { gap: 2px; padding-right: 4px; }
 .chip-remove { display: inline-flex; padding: 1px; border: 0; border-radius: 50%; background: none; color: inherit; opacity: 0.6; cursor: pointer; transition: opacity var(--t-state) var(--ease-out), background-color var(--t-state) var(--ease-out); }
-.chip-remove:hover { opacity: 1; background: color-mix(in srgb, currentColor 15%, transparent); }
+@media (hover: hover) and (pointer: fine) { .chip-remove:hover { opacity: 1; background: color-mix(in srgb, currentColor 15%, transparent); } }
 .entry-flash { background: color-mix(in srgb, var(--accent) 16%, transparent); border-radius: var(--radius); }
 .prio { font-size: var(--text-xs); color: var(--warn); letter-spacing: -1px; }
 .prio.p3 { color: var(--danger); }
@@ -457,7 +459,7 @@ button.chip[data-tone="neutral"]:not([aria-pressed="true"]):hover {background: c
 .vfilter input[type="date"] { width: 118px; padding: 0 4px; }
 .vfilter.active { padding: 4px 6px; border-radius: var(--radius); background: var(--accent-soft); }
 .vcard { display: flex; gap: calc(var(--space) + 2px); align-items: flex-start; padding: var(--space) calc(var(--space) + 2px); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-lg); cursor: pointer; }
-.vcard:hover { border-color: var(--line-strong); }
+@media (hover: hover) and (pointer: fine) { .vcard:hover { border-color: var(--line-strong); } }
 .vcard[draggable="true"] { cursor: grab; }
 .vcard.dragging { opacity: 0.4; }
 .vcard .check-btn { margin-top: 2px; }
@@ -487,7 +489,8 @@ button.chip[data-tone="neutral"]:not([aria-pressed="true"]):hover {background: c
 .vcol.over, .vcal-day.over { outline: 2px dashed var(--accent); outline-offset: -3px; }
 .vnone { min-height: 36px; border: 1px dashed var(--line); border-radius: var(--radius); }
 .vadd { margin-left: auto; align-self: center; color: var(--ink-3); }
-.vadd:hover, .vadd:focus-visible { color: var(--accent-text); background: var(--state-hover); }
+.vadd:focus-visible { color: var(--accent-text); background: var(--state-hover); }
+@media (hover: hover) and (pointer: fine) { .vadd:hover { color: var(--accent-text); background: var(--state-hover); } }
 .vcol > h2, .vlist .vgroup > h2 { justify-content: flex-start; }
 .addable { cursor: copy; }
 .addable .vcard { cursor: pointer; }
@@ -674,7 +677,7 @@ dialog { border: 1px solid var(--line); border-radius: var(--radius-lg); backgro
 .palette input { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; min-height: 48px; font-size: var(--text-lg); padding: 0 16px; }
 .palette input:focus { outline: none; }
 .palette li a, .palette li button { display: flex; justify-content: space-between; gap: 12px; padding: 8px 10px; border-radius: var(--radius); color: var(--ink); width: 100%; text-align: left; border: 0; background: none; cursor: pointer; }
-.palette li a:hover, .palette li button:hover { background: var(--state-hover); text-decoration: none; }
+@media (hover: hover) and (pointer: fine) { .palette li a:hover, .palette li button:hover { background: var(--state-hover); text-decoration: none; } }
 .palette li a[aria-selected="true"] { background: var(--option-active); text-decoration: none; }
 .shortcuts dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; align-items: center; }
 .shortcuts dt { text-align: right; }

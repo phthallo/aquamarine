@@ -204,6 +204,27 @@ describe("workspace", () => {
     store.stop();
   });
 
+  it("keeps a drag with the finger that started it when a second finger moves and lifts", async () => {
+    const { ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }, { kind: "counts" }), { type: "main" }], sizes: [0.3, 0.7] }, tabs: [{ route: "today" }], active: 0 });
+    ws.setRoute("today");
+    const finger = (id) => (type, x, y) => Object.assign(pointer(type, x, y), { pointerId: id });
+    const first = finger(1), second = finger(2);
+    const body = box(ws.el.querySelector(".main-leaf .leaf-body"));
+    ws.el.querySelector(".leaf .wtab").dispatchEvent(first("pointerdown", 0, 0));
+    window.dispatchEvent(first("pointermove", 20, 20));
+    body.dispatchEvent(first("pointermove", 95, 50));
+    const ghost = document.querySelector(".drag-ghost").style.transform;
+
+    window.dispatchEvent(second("pointermove", 5, 5));
+    expect(document.querySelector(".drag-ghost").style.transform).toBe(ghost);
+    window.dispatchEvent(second("pointerup", 5, 5));
+    expect(document.documentElement.classList.contains("layout-drag")).toBe(true);
+    expect(kinds(ws)).toEqual(["tags+counts", "main"]);
+
+    window.dispatchEvent(first("pointerup", 95, 50));
+    expect(kinds(ws)).toEqual(["counts", "main", "tags"]);
+  });
+
   it("splits on a body drop and stacks as a tab on a header drop", async () => {
     const { store, ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }, { kind: "counts" }), { type: "main" }], sizes: [0.3, 0.7] }, tabs: [{ route: "today" }, { route: "page/p2" }], active: 0 });
     ws.setRoute("today");
