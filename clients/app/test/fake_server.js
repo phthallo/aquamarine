@@ -243,12 +243,14 @@ export function fakeServer(options = {}) {
       const days = [];
       for (let d = new Date(`${from}T00:00:00`); d <= new Date(`${to}T00:00:00`); d.setDate(d.getDate() + 1)) {
         const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-        const scheduled = state.tasks.filter((t) => {
-          if (!t.scheduled_at) return false;
-          const at = new Date(t.scheduled_at);
+        // On the device's day, as the server uses the workspace's: a UTC
+        // prefix puts a morning event east of UTC on the day before.
+        const onDay = (time) => {
+          if (!time) return false;
+          const at = new Date(time.length > 10 ? time : `${time}T00:00:00`);
           return at.getFullYear() === d.getFullYear() && at.getMonth() === d.getMonth() && at.getDate() === d.getDate();
-        });
-        days.push({ date, events: state.events.filter((e) => e.starts_at.startsWith(date)), scheduled, due: [] });
+        };
+        days.push({ date, events: state.events.filter((e) => onDay(e.starts_at)), scheduled: state.tasks.filter((t) => onDay(t.scheduled_at)), due: [] });
       }
       return json({ from, to, today, hours: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18], days });
     }
