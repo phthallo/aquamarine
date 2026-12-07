@@ -278,20 +278,22 @@ function useEvents(store: Store, range: () => [string, string]) {
   const s = useStore(store);
   const [events, setEvents] = createSignal(new Map<string, CalendarEvent[]>());
   const syncedAt = createMemo(() => s().syncedAt?.getTime());
+  // False until the first fetch answers, so "nothing here" isn't said early.
+  const [loaded, setLoaded] = createSignal(false);
   let generation = 0;
   async function load() {
     const mine = ++generation;
     const [from, to] = range();
     try {
       const calendar = await store.calendar(from, to);
-      if (mine === generation) setEvents(new Map(calendar.days.map((d) => [d.date, d.events])));
+      if (mine === generation) { setEvents(new Map(calendar.days.map((d) => [d.date, d.events]))); setLoaded(true); }
     } catch {
       // Events stay as last fetched; the status bar reports the sync error.
     }
   }
   createEffect(on([() => range().join(), syncedAt], load));
   onCleanup(() => { generation++; });
-  return { events, reload: load };
+  return { events, loaded, reload: load };
 }
 
 function monthRange(month: string): [string, string] {
@@ -390,7 +392,7 @@ function WeekWidget(props: WidgetProps) {
   const store = useStore(props.store);
   const today = () => store().today?.date || isoDate(new Date());
   const dates = () => Array.from({ length: 7 }, (_, i) => addDays(today(), i));
-  const { events, reload } = useEvents(props.store, () => [today(), addDays(today(), 6)]);
+  const { events, loaded, reload } = useEvents(props.store, () => [today(), addDays(today(), 6)]);
   // As the calendar does: an extension's event opens its record.
   function openEvent(e: CalendarEvent) {
     if (e.extension_id && e.record_id) openRecord(props.store, props.nav, e.extension_id, e.record_id);
@@ -461,6 +463,7 @@ function WeekWidget(props: WidgetProps) {
         </section>
       )}</For>
     </div>
+    <Show when={loaded() && dates().every(empty)}><Empty text="Nothing planned this week" /></Show>
     </div>
   );
 }

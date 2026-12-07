@@ -32,6 +32,14 @@ describe("week widgets", () => {
     expect(days.map((d) => d.querySelector(".wday-head")!.textContent)).toEqual(["Tue3", "Wed4", "Thu5", "Fri6", "Sat7", "Sun8", "Mon9"]);
     expect(days.map((d) => d.querySelector(".witems")?.textContent ?? null)).toEqual([null, "Dig", null, null, null, null, null]);
     expect(container.textContent).not.toContain("Week of");
+    expect(container.textContent).not.toContain("Nothing planned this week");
+    done();
+  });
+
+  it("says nothing is planned when no day of the week has an item", async () => {
+    const { container, done } = await mountWidget("week", { tasks: [] });
+    expect(container.querySelectorAll(".witems").length).toBe(0);
+    expect(container.textContent).toContain("Nothing planned this week");
     done();
   });
 
