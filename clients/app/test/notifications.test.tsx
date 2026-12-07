@@ -60,6 +60,38 @@ describe("a workflow_review notification", () => {
   });
 });
 
+describe("a workflow_loop notification", () => {
+  it("opens from the popover onto the paused workflow's runs", async () => {
+    const workflow = { instructions: "Sort new tasks", saves: true, fetches: false, remote_server_ids: [], enabled: true, failures: 0, trigger: "change", days: null, run_at: null, every_hours: null, on_record: "Task", on_action: "created", last_run: null };
+    const run = { id: "r1", conversation_id: "r1", prompt: "Sort new tasks", reply: "Sorted one task.", status: "done", error: null, question: null, actions: [], created_at: "2026-11-03T07:00:00Z" };
+    const server = fakeServer({
+      ai: {},
+      notifications: [{ id: "n4", kind: "workflow_loop", title: "Sort may be in a loop with Claude", body: "Its last 3 runs each started from a change Claude made minutes after the previous run. It is paused.", path: "/a1/settings/ai?workflow=w2", read_at: null, created_at: "2026-11-03T07:05:00Z" }],
+      workflows: [{ ...workflow, id: "w1", name: "Other" }, { ...workflow, id: "w2", name: "Sort", enabled: false, may_loop: { client: "Claude" } }],
+      workflowRuns: { w2: [run] }
+    });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const nav = { go: vi.fn(), task: vi.fn() };
+    const popover = document.createElement("div");
+    document.body.append(popover);
+    const dispose = render(() => <Notifications store={store} nav={nav as unknown as Nav} />, popover);
+    popover.querySelector<HTMLButtonElement>("button.notif")!.click();
+    await vi.waitFor(() => expect(store.unreadCount).toBe(0));
+    const route: string = nav.go.mock.calls[0][0];
+    dispose();
+
+    const el = settingsScreen(store, route.slice("settings/".length)).el;
+    document.body.append(el);
+    await vi.waitFor(() => expect(el.querySelector(".ai-history-thread")).not.toBeNull());
+    expect(el.querySelector(".ai-history-thread .ai-reply")!.textContent!.trim()).toBe("Sorted one task.");
+    const row = [...el.querySelectorAll<HTMLElement>(".row")].find((r) => r.querySelector("label")?.textContent === "Sort")!;
+    expect(row.querySelector(".hint")!.textContent).toContain("may be in a loop with Claude");
+    expect(row.querySelector("button[aria-expanded=true]")).not.toBeNull();
+    store.stop();
+  });
+});
+
 describe("notifications popover", () => {
   it("lists unread first, marks one read on click and follows its path", async () => {
     const server = fakeServer({ notifications });

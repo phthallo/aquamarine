@@ -2278,9 +2278,13 @@ export class Store extends EventTarget {
   // end-to-end encrypted, built and encrypted here to send with the accept;
   // null for any other change. An append is made to the note as the server
   // has it, once this device's own waiting edits of it were sent. A note
-  // with an edit that could not be sent is refused as unreachable, so the
-  // append never replaces text typed here.
-  async sealedNote(action: AiAction): Promise<SealedNote | null> {
+  // with an edit that could not be sent, or with unsaved text in an open
+  // editor, is refused as unreachable, so the append never replaces text
+  // typed here. `waiting`: nobody asked for the change just now, so an open
+  // editor's draft is left on its timer and the change waits for it.
+  // A by-id append to a note the server no longer has is refused with
+  // `final`. A day's note that is gone is made again.
+  async sealedNote(action: AiAction, waiting = false): Promise<SealedNote | null> {
     if (!(await this.sealsNoteOf(action))) return null;
     const generation = this._generation;
     const sealing = this.api.sealing!;
@@ -2290,15 +2294,17 @@ export class Store extends EventTarget {
       const names = Array.isArray(tags) ? tags.filter((t): t is string => typeof t === "string") : [];
       return { ...(await sealing.note(crypto.randomUUID(), arg("title"), arg("body"), names)), created: true };
     }
-    this.dispatchEvent(new Event("save-drafts"));
+    if (!waiting) this.dispatchEvent(new Event("save-drafts"));
     // An open editor queues its draft after this same check, so waiting for
     // it here puts the draft in the outbox before the flush.
     await this.writeBlocked("pages");
     await this.flush();
     if (this.stale(generation)) throw new ApiError(0, "The workspace changed while this request was out.");
-    let id = arg("id");
+    const byId = arg("id");
+    let id = byId;
+    let date = "";
     if (!id) {
-      const date = this.dailyDate(action);
+      date = this.dailyDate(action);
       // Titles are only known once the encrypted pages are open here. A
       // note still unopened could be the day's note, so the load is tried
       // again and its failure leaves the change waiting.
@@ -2310,7 +2316,15 @@ export class Store extends EventTarget {
     }
     id = this.serverId(id);
     if (this.unsent(id)) throw new ApiError(0, UNSENT_NOTE);
-    const page = await this.api.page(id);
+    this.refuseWhileEditing(id);
+    const page = await this.api.page(id).catch((e) => {
+      if (e instanceof ApiError && e.status === 404) return null;
+      throw e;
+    });
+    // This device still lists a day's note that the server deleted or
+    // moved to the trash.
+    if (!byId && (!page || page.archived_at)) return this.sealedDailyNote(date, arg("text"));
+    if (!page) throw new ApiError(404, "Not added: this note was deleted.", { final: true });
     if (page.locked || page.body == null) throw new ApiError(403, NO_PAGE_KEY, { locked: true });
     return { ...(await sealing.note(id, page.title, appended(page.body, arg("text")), page.tags ?? [])), base_updated_at: page.updated_at };
   }
@@ -2322,6 +2336,15 @@ export class Store extends EventTarget {
 
   private unsent(id: string) {
     return isLocal(id) || this.outbox.some((e) => "id" in e && e.id === id);
+  }
+
+  // Refuses a change to a note as unreachable while an open editor holds
+  // text of it that is not saved yet. Editors answer the "editing-note"
+  // event by setting `editing`.
+  refuseWhileEditing(id: string) {
+    const probe = Object.assign(new Event("editing-note"), { id, editing: false });
+    this.dispatchEvent(probe);
+    if (probe.editing) throw new ApiError(0, UNSENT_NOTE);
   }
 
   // The day a notes_append names with `date`. "today" is the day the

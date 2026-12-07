@@ -1029,3 +1029,56 @@ describe("duplicate", () => {
     expect(JSON.stringify(server.state.pages)).not.toContain("Plan for");
   });
 });
+
+describe("a workflow's write to an encrypted note that is open", () => {
+  it("waits while the editor has unsaved text, and once applied the next edit saves over it without a conflict copy", async () => {
+    const server = fakeServer();
+    const ai = fakeAi(server, [], { saved: true });
+    // The encrypted notes with their ciphertext, as in ai_sealed_notes.test.tsx.
+    const fetch: typeof ai.fetch = (input: unknown, init?: object) => new URL(String(input)).pathname.endsWith("/encryption/pages/records")
+      ? Promise.resolve(Response.json(server.state.pages.filter((p: { ciphertext?: string }) => p.ciphertext).map(({ id, updated_at, ciphertext, key_version }: Record<string, unknown>) => ({ id, updated_at, ciphertext, key_version }))))
+      : ai.fetch(input, init);
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    onTestFinished(() => store.stop());
+    await store.refresh();
+    const { id } = await encryptPages(server, store, "Lunch with Anna");
+    await store.loadPage(id);
+    server.me.user.ai_enabled = true;
+    await store.refresh();
+    const screen = pageScreen(store, nav, id);
+    document.body.append(screen.el);
+    onTestFinished(() => screen.dispose?.());
+    await showMode(screen, "Source");
+    const state = () => q<HTMLElement>(screen.el, ".save-state").textContent;
+    const applies = () => ai.requests.filter((r: { path: string }) => r.path.endsWith("/apply")).length;
+    const status = () => store.ai.latest({ id: "w1" } as Parameters<typeof store.ai.latest>[0]).status;
+    // One whole pass over the waiting changes, once any pass under way ended.
+    const pass = () => vi.waitFor(async () => {
+      const asked = () => ai.requests.filter((r: { query: string }) => r.query === "?auto_apply=1").length;
+      const before = asked();
+      await store.ai.applyWaiting();
+      expect(asked()).toBe(before + 1);
+    });
+
+    ai.propose({ id: "w1", tool: "notes_append", summary: "Add to a note", arguments: { id, text: "News: rain" }, auto_apply: true, created_at: "2026-12-07T06:00:00Z" });
+    typeSource(screen.el, "Lunch with Anna and Carl");
+    await pass();
+    expect(state()).toBe("Editing");
+    expect(applies()).toBe(0);
+
+    await vi.waitFor(() => expect(state()).toBe("Saved"), { timeout: 3000 });
+    await vi.waitFor(async () => {
+      await store.ai.applyWaiting();
+      expect(status()).toBe("applied");
+    }, { timeout: 3000 });
+    const applied = "Lunch with Anna and Carl\n\nNews: rain\n";
+    await vi.waitFor(() => expect(source(screen.el).state.doc.toString()).toBe(applied));
+
+    typeSource(screen.el, `${applied}Dinner with Bo\n`);
+    await vi.waitFor(() => expect(state()).toBe("Saved"), { timeout: 3000 });
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+    expect(store.pageList.map((p) => p.title).sort()).toEqual(["Bob", "Diary"]);
+    expect(server.state.pages).toHaveLength(2);
+    expect((await store.loadPage(id)).body).toBe(`${applied}Dinner with Bo\n`);
+  });
+});

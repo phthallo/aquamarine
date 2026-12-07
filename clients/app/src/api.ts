@@ -571,6 +571,9 @@ export class Api {
   runWorkflow(id: string) { return this.post<{ run_id: string }>(`/workflows/${id}/run`); }
   // The last 10 runs, newest first.
   workflowRuns(id: string) { return this.get<AiRun[]>(`/workflows/${id}/runs`); }
+  // The member's MCP clients that can write records of this kind and were
+  // used lately, by name.
+  workflowWriters(record: string) { return this.get<{ mcp_writers: string[] }>(`/workflows/writers?record=${encodeURIComponent(record)}`); }
   // A proposed event on an encrypted calendar is encrypted here, under an id this device picks.
   // `record`: a proposed extension record the extension host sealed, or a
   // note write sealed with the pages key.
