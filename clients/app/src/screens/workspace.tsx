@@ -468,10 +468,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   // the pointer, and an overlay previews the half the new leaf would take.
   // Adding a tab is the header's job.
   function dropBody(node: LayoutNode, body: HTMLElement) {
-    const overlay = document.createElement("div");
-    overlay.className = "drop-overlay";
-    overlay.hidden = true;
-    body.append(overlay);
+    const overlay = body.querySelector<HTMLElement>(":scope > .drop-overlay")!;
     let zone: Side | null = null;
     onCleanup(dropTarget(body, {
       accepts: (p) => !!widgetFor(p),
@@ -502,7 +499,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       return (
         <div class="leaf main-leaf" classList={{ "pane-on": shown(node), full: full() === node }}>
           <Tabs node={node} />
-          <div class="leaf-body" ref={(body) => { dropBody(node, body); onCleanup(observeTile(body)); }}>{main}</div>
+          <div class="leaf-body" ref={(body) => { dropBody(node, body); onCleanup(observeTile(body)); }}><div class="drop-overlay" hidden />{main}</div>
         </div>
       );
     }
@@ -571,6 +568,10 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
           <FullToggle node={leaf} />
         </header>
         <div class="leaf-body" ref={(body) => { dropBody(leaf, body); onCleanup(observeTile(body, setSize)); }}>
+          {/* Part of the JSX: Solid replaces the body's first child when the
+              widget changes, so a node appended by hand would be swapped out
+              in place of the old widget. */}
+          <div class="drop-overlay" hidden />
           <Show when={widget()} keyed>{(w) => {
             const def = widgetByKind(w.kind);
             return def ? <Dynamic component={def.component} store={store} nav={nav} config={w} view={view} tools={tools} size={size} head={head} /> : <div class="empty">Unknown widget</div>;
