@@ -541,7 +541,7 @@ async fn drive(
         (false, _) => None,
         (true, None) => return Err(Stop::Broken("a keyed run has no workflow")),
         (true, Some(workflow)) => {
-            let held = keyed_reads(&mut conn, run, workflow, &provider, ws.zone).await?;
+            let held = keyed_reads(&mut conn, run, workflow, ws.zone).await?;
             tools
                 .keyed(&mut conn, run.account_id, workflow, &held)
                 .await?;
@@ -573,7 +573,7 @@ async fn drive(
         still_running(pool, run.id).await?;
         if let Some(workflow) = reads {
             let mut conn = pool.acquire().await?;
-            keyed_reads(&mut conn, run, workflow, &provider, ws.zone).await?;
+            keyed_reads(&mut conn, run, workflow, ws.zone).await?;
         }
         let definitions = tools.definitions();
         let turn = turn(
@@ -657,7 +657,7 @@ async fn drive(
                 // A copy may have ended, or the provider changed, since the
                 // turn began.
                 if let Some(workflow) = reads {
-                    keyed_reads(&mut conn, run, workflow, &provider, ws.zone).await?;
+                    keyed_reads(&mut conn, run, workflow, ws.zone).await?;
                 }
                 let now = saves.then_some(pool);
                 results.push(handle(&mut conn, &ws, run, &tools, &mut seen, call, now).await?);
@@ -696,14 +696,20 @@ async fn drive(
     ))
 }
 
-/// What a keyed run may read with now, or the error that stops it.
+/// What a keyed run may read with now, or the error that stops it. The
+/// provider is read again: the run keeps sending to the one it loaded, and
+/// an edit of that row since must stop it.
 async fn keyed_reads(
     conn: &mut PgConnection,
     run: &Run,
     workflow: Uuid,
-    provider: &Provider,
     zone: Tz,
 ) -> Result<workflow_keys::Held, Stop> {
+    let provider = match run.ai_provider_id {
+        Some(id) => providers::load(conn, id).await?,
+        None => None,
+    }
+    .ok_or_else(|| Stop::Provider("The AI provider for this request was removed.".into()))?;
     let row = workflow_keys::KeyedRun {
         id: run.id,
         user: run.user_id,
@@ -712,7 +718,7 @@ async fn keyed_reads(
         prompt: &run.prompt,
         context: &run.context,
     };
-    workflow_keys::for_run(conn, workflow, &row, provider, zone)
+    workflow_keys::for_run(conn, workflow, &row, &provider, zone)
         .await?
         .map_err(Stop::Provider)
 }
