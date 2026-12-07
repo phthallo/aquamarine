@@ -1365,7 +1365,8 @@ cap; `routes/attachments.rs` tests cover names, types and headers.
 Cases: `ai/workflows`, `ai/workflows-refusals`, `ai/workflows-run-now`,
 `ai/workflows-daily-note`, `ai/workflows-web-fetch`,
 `ai/workflows-pause-after-failures`, `ai/workflows-schedule`,
-`ai/workflows-due`, `ai/workflows-on-change`, `ai/workflows-loop-flag`. Rails
+`ai/workflows-due`, `ai/workflows-on-change`, `ai/workflows-loop-flag`,
+`ai/workflows-fixed-step`. Rails
 had no workflows. A
 workflow belongs to the member who made it, in the workspace they made it
 in: other members get 404, and every scoped token is refused. A member has
@@ -1498,8 +1499,8 @@ workflow's answer counts the same changes: those of its last run that wait
 for the member, without the ones the app applies by itself (`auto_apply`). A failed run adds 1 to
 `failures`, pauses the workflow at 3 (which clears `next_run_at`) and saves a
 `workflow_failed` notification. Both are for the owner only. Resuming a workflow sets
-`failures` to 0. Creating, resuming and running need AI turned on; listing,
-changing, pausing and deleting do not. Deleting a workflow deletes its runs
+`failures` to 0. Creating, resuming and running a workflow with instructions
+need AI turned on; listing, changing, pausing and deleting do not. Deleting a workflow deletes its runs
 and their actions; what those runs saved stays. Removing a member from a
 workspace deletes the workflows they made in it.
 
@@ -1546,7 +1547,50 @@ notification for the owner when a change has waited a day for a device: one
 for a workflow, and another only for a change that began waiting after it,
 once the owner has read it.
 
+A fixed step (case `ai/workflows-fixed-step`). A workflow has either
+`instructions` or a `tool` with `tool_arguments` (an object); the other is
+null, and a database check holds that. Sending both is refused with
+"Instructions and a tool can't both be set", and neither with "Instructions
+can't be blank". A workflow with a `tool` runs that one tool with those
+arguments and reaches no model (`routes/ai/fixed_step.rs`), so creating,
+resuming and running it need neither AI turned on nor a model; changing it to
+instructions does. Accepting or skipping a change needs AI turned on unless
+every change named was made by a run of a workflow that has a `tool`.
+
+`GET /workflows/tools` answers the tools that may be chosen, each as `{name,
+label, description, input_schema, server, server_id}`: the tools the app's AI
+is offered in this workspace that change something (the workspace's own and
+its extensions', so no reads, no `web_search`, no `web_fetch`, and where notes
+or the calendar are end-to-end encrypted none of the tools that need their old
+text), then every tool of the member's own MCP servers that are turned on and
+signed in. A server's tool is named `<server id>__<tool>` and carries the
+server's name and id; it may be saved only on a workflow whose
+`remote_server_ids` includes that server. A write checks the tool and its
+arguments when the tool, the arguments or the servers change: the tool must
+be one of that list, and the arguments must fit its input schema with no
+argument the schema does not declare ("Tool arguments must include id", "Tool
+arguments can't include when", "Tool arguments are not valid: value at `/id`
+is not a string", "Tool arguments must be an object"). The arguments take at
+most 20,000 characters of JSON.
+
+A run of such a workflow is started and queued like any other. Its `prompt` is
+"Run one tool: <tool>", and a change trigger adds no record list to it. The job
+reads the tool, the arguments, `saves` and the servers from the workflow's row,
+without a lock, and checks the tool and arguments again: a tool that is gone,
+or that no longer takes the arguments, fails the run with that reason and
+leaves no change. Otherwise the run leaves one change. In "Ask me first" it
+waits as a proposal. In "Save at once" it is applied under the change's own row
+lock, another service's tool and `routines_start` included; a tool whose name
+ends in `_delete`, `notes_archive`, `projects_archive`, `notes_publish` and
+`notes_unpublish` still wait, and a `notes_create` or `notes_append` where
+notes are end-to-end encrypted waits for a device with `auto_apply`. A run
+whose tool failed ends `failed` with the tool's error; every other run ends
+`done`, with a reply that says whether the change was made or waits. An AI
+run's rule for what it saves at once is unchanged. What a fixed step saves is
+logged with origin `agent`, so it starts no workflow.
+
 - [x] GET /api/v1/workflows
+- [x] GET /api/v1/workflows/tools
 - [x] GET /api/v1/workflows/writers
 - [x] POST /api/v1/workflows
 - [x] PATCH /api/v1/workflows/:id

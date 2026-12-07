@@ -21,7 +21,7 @@ use super::providers::{
     self, Stored as Provider, anthropic_messages_streamed, openai_chat_streamed,
 };
 use super::toolbox::{self, ASK, Author, FIND_TOOLS, Toolbox};
-use super::{actions, executor, workspace};
+use super::{actions, executor, fixed_step, workspace};
 use crate::auth::Account;
 use crate::params;
 use crate::preferences;
@@ -343,13 +343,14 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     .bind(id)
     .fetch_optional(&mut *conn)
     .await?;
-    drop(conn);
     let Some(row) = row else { return Ok(()) };
     let status: String = row.try_get("status")?;
     let stored: Value = row.try_get("transcript")?;
     if status != "running" || stored.as_array().is_some_and(|t| !t.is_empty()) {
         return Ok(());
     }
+    let step = fixed_step::of_run(&mut conn, id).await?;
+    drop(conn);
     let run = Run {
         id: row.try_get("id")?,
         user_id: row.try_get("user_id")?,
@@ -367,7 +368,22 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     let mut transcript = Vec::new();
     let mut loaded = Vec::new();
     let mut shown = Vec::new();
-    let outcome = drive(pool, &run, &mut transcript, &mut loaded, &mut shown).await;
+    // A workflow's fixed step runs its one tool and reaches no model.
+    let outcome = match step {
+        Some(step) => {
+            let by = (run.id, run.user_id, run.account_id);
+            match fixed_step::run(pool, by, step).await {
+                Ok(Ok(reply)) => Ok((reply, None)),
+                Ok(Err(message)) => Err(Stop::Provider(message)),
+                Err(error) => {
+                    let error = error.body();
+                    tracing::error!(%id, %error, "a workflow's fixed step could not be run");
+                    Err(Stop::Provider(fixed_step::BROKEN.into()))
+                }
+            }
+        }
+        None => drive(pool, &run, &mut transcript, &mut loaded, &mut shown).await,
+    };
     // One transaction, so a poll never sees the run finished with its prompt.
     let mut tx = pool.begin().await?;
     let (status, reply, question, error) = match outcome {
@@ -402,6 +418,20 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     tx.commit().await
 }
 
+/// The workspace a run works in.
+pub(super) async fn account(conn: &mut PgConnection, id: Uuid) -> Result<Account, sqlx::Error> {
+    let row = sqlx::query("SELECT id, name, preferences, onboarded_at FROM accounts WHERE id = $1")
+        .bind(id)
+        .fetch_one(&mut *conn)
+        .await?;
+    Ok(Account {
+        id: row.try_get("id")?,
+        name: row.try_get("name")?,
+        preferences: row.try_get("preferences")?,
+        onboarded_at: row.try_get("onboarded_at")?,
+    })
+}
+
 /// The turns of one run: its reply and the question it stopped on. The
 /// record lists and buttons the model asked for collect in `shown`.
 async fn drive(
@@ -422,17 +452,7 @@ async fn drive(
             "AI is turned off in Settings > Assistant.".into(),
         ));
     }
-    let account =
-        sqlx::query("SELECT id, name, preferences, onboarded_at FROM accounts WHERE id = $1")
-            .bind(run.account_id)
-            .fetch_one(&mut *conn)
-            .await?;
-    let account = Account {
-        id: account.try_get("id")?,
-        name: account.try_get("name")?,
-        preferences: account.try_get("preferences")?,
-        onboarded_at: account.try_get("onboarded_at")?,
-    };
+    let account = account(&mut conn, run.account_id).await?;
     let workspace_zone = preferences::get(&account.preferences, "timezone");
     let timezone = run
         .context
@@ -1475,19 +1495,8 @@ async fn handle(
             },
         }
     }
-    if tool.server.is_none() && tool.name == "notes_append" {
-        // The day is stored, so a change accepted on a later day still goes
-        // to the note the run meant by "today".
-        match workspace::daily_date(&args, ws.zone) {
-            Ok(Some(day)) => {
-                args.remove("id");
-                args.insert("date".into(), json!(day.format("%Y-%m-%d").to_string()));
-            }
-            Ok(None) => {
-                args.remove("date");
-            }
-            Err(message) => return Ok(result(&call.id, message, true)),
-        }
+    if let Err(message) = keep_day(tool, &mut args, ws.zone) {
+        return Ok(result(&call.id, message, true));
     }
     if tool.server.is_none() && replaces_body(&tool.name, &args) {
         if seen.notes.only_sections(&args) {
@@ -1543,29 +1552,8 @@ async fn handle(
             replaced.join("; ")
         )
     };
-    let args = Value::Object(args);
-    let page = (tool.server.is_none() && actions::edits_body(&tool.action_tool(), &args))
-        .then(|| args.get("id").map(params::to_s))
-        .flatten()
-        .and_then(|id| Uuid::parse_str(&id).ok());
-    let action: Uuid = sqlx::query_scalar(
-        "INSERT INTO ai_actions (ai_run_id, user_id, account_id, remote_mcp_server_id, tool, \
-         arguments, summary, status, created_at, updated_at, page_updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'proposed', $8, $8, \
-         (SELECT LEAST(p.updated_at, r.created_at) FROM pages p, ai_runs r \
-          WHERE p.account_id = $3 AND p.id = $9 AND r.id = $1)) RETURNING id",
-    )
-    .bind(run.id)
-    .bind(run.user_id)
-    .bind(run.account_id)
-    .bind(tool.server.as_ref().map(|s| s.id))
-    .bind(tool.action_tool())
-    .bind(args)
-    .bind(&summary)
-    .bind(now)
-    .bind(page)
-    .fetch_one(&mut *conn)
-    .await?;
+    let by = (run.id, run.user_id, run.account_id);
+    let action = propose(conn, by, tool, Value::Object(args), &summary, now).await?;
     // The server holds no key for the notes, so it never saves this itself.
     if sealed_note && save.is_some() && saves_at_once(tool) {
         return Ok(result(
@@ -1638,6 +1626,64 @@ async fn handle(
         ),
         false,
     ))
+}
+
+/// For a `notes_append` of the workspace: the day it names is stored in
+/// place of `today`, so a change accepted on a later day still goes to the
+/// note the run meant. `Err` is what is wrong with how it names its note.
+pub(super) fn keep_day(
+    tool: &toolbox::Tool,
+    args: &mut Map<String, Value>,
+    zone: Tz,
+) -> Result<(), &'static str> {
+    if tool.server.is_some() || tool.name != "notes_append" {
+        return Ok(());
+    }
+    match workspace::daily_date(args, zone)? {
+        Some(day) => {
+            args.remove("id");
+            args.insert("date".into(), json!(day.format("%Y-%m-%d").to_string()));
+        }
+        None => {
+            args.remove("date");
+        }
+    }
+    Ok(())
+}
+
+/// Saves a change as proposed for the run `by` (its id, user and workspace)
+/// and answers the change's id.
+pub(super) async fn propose(
+    conn: &mut PgConnection,
+    by: (Uuid, Uuid, Uuid),
+    tool: &toolbox::Tool,
+    args: Value,
+    summary: &str,
+    now: NaiveDateTime,
+) -> Result<Uuid, sqlx::Error> {
+    let (run, user, account) = by;
+    let page = (tool.server.is_none() && actions::edits_body(&tool.action_tool(), &args))
+        .then(|| args.get("id").map(params::to_s))
+        .flatten()
+        .and_then(|id| Uuid::parse_str(&id).ok());
+    sqlx::query_scalar(
+        "INSERT INTO ai_actions (ai_run_id, user_id, account_id, remote_mcp_server_id, tool, \
+         arguments, summary, status, created_at, updated_at, page_updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'proposed', $8, $8, \
+         (SELECT LEAST(p.updated_at, r.created_at) FROM pages p, ai_runs r \
+          WHERE p.account_id = $3 AND p.id = $9 AND r.id = $1)) RETURNING id",
+    )
+    .bind(run)
+    .bind(user)
+    .bind(account)
+    .bind(tool.server.as_ref().map(|s| s.id))
+    .bind(tool.action_tool())
+    .bind(args)
+    .bind(summary)
+    .bind(now)
+    .bind(page)
+    .fetch_one(&mut *conn)
+    .await
 }
 
 const WHOLE_BODY_REFUSED: &str = "This note is longer than a read shows, so a new body would \

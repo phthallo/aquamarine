@@ -102,29 +102,42 @@ impl Tool {
     }
 }
 
-/// What is wrong with a tool call's arguments under the tool's input
-/// schema: missing required fields first, then any other problem.
-pub(super) fn argument_problem(schema: &Value, args: &Map<String, Value>) -> Option<String> {
-    let missing: Vec<&str> = schema
+/// What is wrong with a tool call's arguments under the tool's input schema.
+pub(super) enum Wrong {
+    /// The required fields left out.
+    Missing(Vec<String>),
+    /// What the schema refuses, as `json_schema::problems` words it.
+    Invalid(Vec<String>),
+}
+
+/// Missing required fields first, then any other problem.
+pub(super) fn arguments_wrong(schema: &Value, args: &Map<String, Value>) -> Option<Wrong> {
+    let missing: Vec<String> = schema
         .get("required")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
         .filter(|key| !args.contains_key(*key))
+        .map(str::to_string)
         .collect();
     if !missing.is_empty() {
-        return Some(format!(
-            "Missing required arguments: {}",
-            missing.join(", ")
-        ));
+        return Some(Wrong::Missing(missing));
     }
     let mut schema = schema.clone();
     if schema.get("type").is_none() {
         schema["type"] = json!("object");
     }
     let problems = crate::json_schema::problems(&schema, &Value::Object(args.clone()));
-    (!problems.is_empty()).then(|| format!("Invalid arguments: {}", problems.join(", ")))
+    (!problems.is_empty()).then_some(Wrong::Invalid(problems))
+}
+
+/// [`arguments_wrong`] as one line.
+pub(super) fn argument_problem(schema: &Value, args: &Map<String, Value>) -> Option<String> {
+    Some(match arguments_wrong(schema, args)? {
+        Wrong::Missing(names) => format!("Missing required arguments: {}", names.join(", ")),
+        Wrong::Invalid(problems) => format!("Invalid arguments: {}", problems.join(", ")),
+    })
 }
 
 /// `ASK_TOOL`.
@@ -305,6 +318,37 @@ fn matching<'a>(remote: &'a [Tool], query: &str) -> Vec<&'a Tool> {
         .collect()
 }
 
+/// The workspace's own tools and its extensions' that the app's AI may use,
+/// reads and writes. Without a key ring it cannot change encrypted notes or
+/// events: undo would keep their old text in plain form.
+pub(super) async fn own_tools(
+    conn: &mut PgConnection,
+    account: Uuid,
+) -> Result<Vec<Tool>, ApiError> {
+    let mut tools = Vec::new();
+    for tool in workspace::tools() {
+        if workspace::MCP_TOOLS.contains(&tool.name) {
+            continue;
+        }
+        let sealed = match SEALED_TEXT_TOOLS.iter().find(|(n, _)| *n == tool.name) {
+            Some((_, collection)) => sealed::current_version(conn, account, collection)
+                .await?
+                .is_some(),
+            None => false,
+        };
+        if !sealed {
+            tools.push(from_workspace(tool));
+        } else if SEALED_NOTE_TOOLS.contains(&tool.name) {
+            let mut tool = from_workspace(tool);
+            tool.description = format!("{} {SEALED_WRITE_NOTE}", tool.description);
+            tools.push(tool);
+        }
+    }
+    // The in-app assistant has no key ring.
+    tools.extend(extension_tools(conn, account, false, true).await?);
+    Ok(tools)
+}
+
 pub(super) struct Toolbox {
     tools: Vec<Tool>,
     /// Other services' tools; only those in `loaded` are offered.
@@ -325,36 +369,13 @@ impl Toolbox {
         account: Uuid,
     ) -> Result<Self, ApiError> {
         let user = author.id;
-        let mut tools = Vec::new();
-        // Without a key ring the assistant cannot change encrypted notes or
-        // events: undo would keep their old text in plain form.
-        for tool in workspace::tools() {
-            if workspace::MCP_TOOLS.contains(&tool.name) {
-                continue;
-            }
-            let sealed = match SEALED_TEXT_TOOLS.iter().find(|(n, _)| *n == tool.name) {
-                Some((_, collection)) => sealed::current_version(conn, account, collection)
-                    .await?
-                    .is_some(),
-                None => false,
-            };
-            if !sealed {
-                tools.push(from_workspace(tool));
-            } else if SEALED_NOTE_TOOLS.contains(&tool.name) {
-                let mut tool = from_workspace(tool);
-                tool.description = format!("{} {SEALED_WRITE_NOTE}", tool.description);
-                tools.push(tool);
-            }
-        }
-        // The in-app assistant has no key ring.
-        let extension = extension_tools(conn, account, false, true).await?;
+        let mut tools = own_tools(conn, account).await?;
         let mut taken: HashSet<String> = workspace::tools()
             .iter()
             .map(|t| t.name.to_string())
-            .chain(extension.iter().map(|t| t.name.clone()))
+            .chain(tools.iter().map(|t| t.name.clone()))
             .collect();
         taken.extend(RESERVED.iter().map(|n| n.to_string()));
-        tools.extend(extension);
         let search = web_search::find(conn, user).await?;
         if search.is_some() {
             tools.push(Tool {

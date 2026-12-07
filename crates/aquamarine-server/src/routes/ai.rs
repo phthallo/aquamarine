@@ -20,6 +20,7 @@ mod decision;
 pub mod endpoint;
 mod executor;
 mod extension_tools;
+pub(crate) mod fixed_step;
 mod mcp;
 pub(crate) mod oauth;
 pub mod personal_summary;

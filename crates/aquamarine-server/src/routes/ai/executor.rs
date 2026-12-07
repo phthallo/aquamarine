@@ -88,6 +88,28 @@ pub(super) async fn apply_now(
     Ok(apply_workspace(conn, action, ws, None, None).await?.0)
 }
 
+/// The change of a workflow's fixed step, saved as its run makes it, under
+/// the action's row lock. The member chose the tool and its arguments, so
+/// another service's tool is called too. Only `fixed_step::run` calls this,
+/// for a tool its own rule lets through.
+pub(super) async fn apply_fixed(
+    conn: &mut PgConnection,
+    action: &Action,
+    ws: &Ws,
+) -> Result<Events, Failure> {
+    if action.status != "proposed" {
+        return Err(Failure::Refused(format!(
+            "This change was already {}.",
+            action.status
+        )));
+    }
+    if action.remote() {
+        apply_remote(conn, action).await?;
+        return Ok(Events::new(ws.account_id));
+    }
+    Ok(apply_workspace(conn, action, ws, None, None).await?.0)
+}
+
 /// A publication is not in the change list, so it has no undo record.
 async fn apply_publication(
     conn: &mut PgConnection,

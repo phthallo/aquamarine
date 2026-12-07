@@ -89,7 +89,313 @@ pub const CASES: &[Case] = &[
         workflow_encrypted_workspace,
     ),
     case("ai/workflows-encrypted-cleanup", workflow_encrypted_cleanup),
+    case("ai/workflows-fixed-step", workflow_fixed_step),
 ];
+
+/// The newest run of a workflow once it has ended, when the workflow has
+/// `count` runs. It is read from the workflow's runs, which a member with AI
+/// turned off can read.
+fn step_run(ws: &Workspace, workflow: &str, count: usize) -> Result<Value, String> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let runs = workflow_runs(ws, workflow)?;
+        if runs.len() != count {
+            return Err(format!("the workflow has {} runs, not {count}", runs.len()));
+        }
+        if runs[0]["status"] != json!("running") || std::time::Instant::now() > deadline {
+            return Ok(runs[0].clone());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// A workflow that runs one tool with fixed arguments and no model. With AI
+/// turned off its owner lists the tools, saves it, runs it and accepts its
+/// change. In "Ask me first" the change waits. In "Save at once" it is
+/// saved, a routine is started and another service's tool is called, though
+/// a model's `routines_start` in a saving run still waits. What the step
+/// saves starts no workflow. A tool that is gone fails the run. Where notes
+/// are end-to-end encrypted, a note write is left for a device.
+fn workflow_fixed_step(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let mcp_requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mcp = super::settings::listen_answering(mcp_requests.clone(), stop.clone(), MCP_ANSWER)?;
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let mut model = None;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let server = ws.create(
+            "/ai/servers",
+            json!({ "name": "Local tools", "url": "http://127.0.0.1:3989/mcp", "auth_kind": "header", "header_name": "X-Key", "header_value": "contract-key" }),
+        )?;
+        ws.post(&format!("/ai/servers/{server}/refresh"), json!({}))?
+            .same("/status", json!("ready"))?;
+        let ai = |on: bool| {
+            env.exec(
+                sqlx::query("UPDATE users SET ai_enabled = $2 WHERE id = $1")
+                    .bind(ws.user_id)
+                    .bind(on),
+            )
+        };
+        ai(false)?;
+        let routine = ws.create(
+            "/routines",
+            json!({ "name": "Morning", "steps_attributes": [{ "name": "Stretch", "estimated_seconds": 300 }] }),
+        )?;
+        let remote_write = format!("{server}__write");
+
+        let tools = ws.get("/workflows/tools")?;
+        tools.status(200)?;
+        let listed = |name: &str| {
+            tools
+                .body
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|tool| tool["name"] == json!(name))
+                .cloned()
+        };
+        let start = listed("routines_start").ok_or("routines_start is not listed")?;
+        let expected = json!({
+            "name": "routines_start", "label": "Start a routine",
+            "description": "Start a routine, or answer the run already going.",
+            "input_schema": { "type": "object", "properties": {
+                "id": { "type": "string", "description": "The record's id" },
+                "finish_by": { "type": "string", "description": "ISO 8601 time to finish by" },
+            }, "required": ["id"] },
+            "server": null, "server_id": null,
+        });
+        if start != expected {
+            return Err(format!("routines_start is listed as {start}"));
+        }
+        let write = listed(&remote_write).ok_or("the server's tool is not listed")?;
+        let expected = json!({
+            "name": remote_write, "label": "Write", "description": "",
+            "input_schema": { "type": "object" },
+            "server": "Local tools", "server_id": server,
+        });
+        if write != expected {
+            return Err(format!("the server's tool is listed as {write}"));
+        }
+        for absent in ["notes_get", "search", "web_fetch", "workflows_list"] {
+            if listed(absent).is_some() {
+                return Err(format!("{absent} is listed for a fixed step"));
+            }
+        }
+
+        let step = |tool: &str, arguments: Value| json!({ "name": "Morning", "instructions": null, "tool": tool, "tool_arguments": arguments });
+        for (sent, message) in [
+            (
+                json!({ "name": "Morning", "instructions": "Go", "tool": "routines_start", "tool_arguments": { "id": routine } }),
+                "Instructions and a tool can't both be set",
+            ),
+            (
+                step("notes_get", json!({ "id": routine })),
+                "The tool notes_get can't be run here",
+            ),
+            (
+                step("routines_start", json!({})),
+                "Tool arguments must include id",
+            ),
+            (
+                step("routines_start", json!([routine])),
+                "Tool arguments must be an object",
+            ),
+            (
+                step(&remote_write, json!({})),
+                "Remote servers must include Local tools to run its tool",
+            ),
+        ] {
+            ws.post("/workflows", sent)?.refused(422, message)?;
+        }
+
+        let made = ws.post(
+            "/workflows",
+            step("tasks_create", json!({ "title": "Water the plants" })),
+        )?;
+        made.status(201)?;
+        made.same("/instructions", Value::Null)?;
+        made.same("/tool", json!("tasks_create"))?;
+        made.same("/tool_arguments", json!({ "title": "Water the plants" }))?;
+        let id = aquamarine_contract::id_of(&made.body)?;
+        let path = format!("/workflows/{id}");
+        let run = || ws.post(&format!("{path}/run"), json!({}))?.status(201);
+
+        run()?;
+        let asked = step_run(&ws, &id, 1)?;
+        let summary = asked["actions"][0]["summary"].as_str().unwrap_or_default();
+        if asked["status"] != json!("done")
+            || asked["prompt"] != json!("Run one tool: tasks_create")
+            || asked["reply"] != json!(format!("Waiting for you: {summary}."))
+            || asked["actions"][0]["tool"] != json!("tasks_create")
+            || asked["actions"][0]["status"] != json!("proposed")
+            || asked["actions"][0]["arguments"] != json!({ "title": "Water the plants" })
+            || asked["actions"][1] != Value::Null
+        {
+            return Err(format!("the run that asks first: {asked}"));
+        }
+        ws.get("/tasks")?.same("", json!([]))?;
+        let action = asked["actions"][0]["id"]
+            .as_str()
+            .ok_or("the change has no id")?;
+        let accepted = ws.post(&format!("/ai/actions/{action}/apply"), json!({}))?;
+        accepted.same("/status", json!("applied"))?;
+        accepted.same("/result/created_by", json!("Workflow: Morning"))?;
+
+        // The step's own task is a change of the kind the workflow watches.
+        ws.patch(
+            &path,
+            json!({ "saves": true, "trigger": "change", "on_record": "Task", "on_action": "created" }),
+        )?
+        .status(200)?;
+        run()?;
+        let saved = step_run(&ws, &id, 2)?;
+        if saved["status"] != json!("done") || saved["actions"][0]["status"] != json!("applied") {
+            return Err(format!("the run that saves at once: {saved}"));
+        }
+        workflows_job(env)?;
+        if workflow_runs(&ws, &id)?.len() != 2 {
+            return Err("the task a fixed step saved started its workflow".into());
+        }
+        ws.create("/tasks", json!({ "title": "Added by hand" }))?;
+        workflows_job(env)?;
+        let changed = step_run(&ws, &id, 3)?;
+        if changed["prompt"] != json!("Run one tool: tasks_create")
+            || changed["actions"][0]["status"] != json!("applied")
+        {
+            return Err(format!("the run a change started: {changed}"));
+        }
+
+        ws.patch(
+            &path,
+            json!({ "trigger": "manual", "tool": "routines_start", "tool_arguments": { "id": routine } }),
+        )?
+        .same("/tool_arguments", json!({ "id": routine }))?;
+        run()?;
+        let started = step_run(&ws, &id, 4)?;
+        if started["status"] != json!("done")
+            || started["actions"][0]["tool"] != json!("routines_start")
+            || started["actions"][0]["status"] != json!("applied")
+        {
+            return Err(format!("the run that starts a routine: {started}"));
+        }
+
+        ws.patch(
+            &path,
+            json!({ "tool": remote_write, "tool_arguments": { "path": "MARK-PATH" }, "remote_server_ids": [server] }),
+        )?
+        .same("/tool", json!(remote_write))?;
+        run()?;
+        let called = step_run(&ws, &id, 5)?;
+        if called["status"] != json!("done")
+            || called["prompt"] != json!("Run one tool: write")
+            || called["actions"][0]["tool"] != json!(remote_write)
+            || called["actions"][0]["status"] != json!("applied")
+            || called["actions"][0]["server"] != json!("Local tools")
+        {
+            return Err(format!("the run that calls the server's tool: {called}"));
+        }
+        let calls = mcp_requests
+            .lock()
+            .map_err(|e| e.to_string())?
+            .iter()
+            .filter(|request| {
+                request.body.contains("tools/call") && request.body.contains("MARK-PATH")
+            })
+            .count();
+        if calls != 1 {
+            return Err(format!("the server's tool was called {calls} times"));
+        }
+
+        // A workflow whose tool is gone can still be renamed; its run fails.
+        ws.delete(&format!("/ai/servers/{server}"))?.status(204)?;
+        ws.patch(&path, json!({ "name": "Evening" }))?
+            .same("/name", json!("Evening"))?;
+        run()?;
+        let gone = step_run(&ws, &id, 6)?;
+        if gone["status"] != json!("failed")
+            || gone["error"] != json!("The tool's server was removed.")
+            || gone["actions"] != json!([])
+        {
+            return Err(format!("the run whose tool is gone: {gone}"));
+        }
+        ws.get("/workflows")?.same("/0/failures", json!(1))?;
+        ws.patch(&path, json!({ "instructions": "Go", "tool": null }))?
+            .refused(403, "Turn on AI in Settings > Assistant first.")?;
+
+        // A model's own `routines_start` waits in a run that saves at once.
+        ai(true)?;
+        let answers: Vec<&'static str> = [
+            json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+                { "id": "call_start", "type": "function", "function": { "name": "routines_start", "arguments": json!({ "id": routine }).to_string() } },
+            ] } }] }),
+            json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Asked." } }] }),
+        ]
+        .into_iter()
+        .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
+        .collect();
+        model = Some(listen_in_turn(
+            3978,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3978/v1", "model": "llama3" }),
+        )?;
+        let by_model = ws.create(
+            "/workflows",
+            json!({ "name": "By model", "instructions": "Start my morning.", "saves": true }),
+        )?;
+        ws.post(&format!("/workflows/{by_model}/run"), json!({}))?
+            .status(201)?;
+        let modelled = step_run(&ws, &by_model, 1)?;
+        if modelled["status"] != json!("done")
+            || modelled["actions"][0]["tool"] != json!("routines_start")
+            || modelled["actions"][0]["status"] != json!("proposed")
+        {
+            return Err(format!("the model's run: {modelled}"));
+        }
+        ai(false)?;
+
+        super::keys::encrypt_pages(env, &ws)?;
+        let diary = ws.create(
+            "/workflows",
+            json!({ "name": "Diary", "instructions": null, "saves": true, "tool": "notes_append",
+                "tool_arguments": { "date": "today", "text": "MARK-LINE" } }),
+        )?;
+        ws.post(&format!("/workflows/{diary}/run"), json!({}))?
+            .status(201)?;
+        let sealed = step_run(&ws, &diary, 1)?;
+        if sealed["status"] != json!("done")
+            || sealed["actions"][0]["status"] != json!("proposed")
+            || sealed["actions"][0]["auto_apply"] != json!(true)
+            || !sealed["reply"]
+                .as_str()
+                .is_some_and(|reply| reply.starts_with("Waiting for one of your devices: "))
+        {
+            return Err(format!("the run that writes a sealed note: {sealed}"));
+        }
+        ws.get("/workflows")?
+            .same("/2/last_run/waiting", json!(0))?;
+        let tools = ws.get("/workflows/tools")?;
+        let names = tools.pluck("", "name");
+        if !names.contains(&json!("notes_append")) || names.contains(&json!("notes_update")) {
+            return Err(format!("the tools where notes are sealed: {names:?}"));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = mcp.join();
+    if let Some(model) = model {
+        let _ = model.join();
+    }
+    result
+}
 
 /// Tool arguments and results: each tool has its own shape.
 const FREE: &[&str] = &[

@@ -161,7 +161,7 @@ pub(super) async fn of_runs(
 }
 
 /// `set_action`, locked for the change: `with_lock` reloads the row.
-async fn locked(
+pub(super) async fn locked(
     conn: &mut PgConnection,
     user: Uuid,
     account: Uuid,
@@ -301,13 +301,47 @@ enum Step {
     Undo,
 }
 
+/// Accepting or skipping a change needs AI turned on, unless every change
+/// named is one a workflow's fixed step made: no model had a part in those.
+async fn require_ai(
+    ctx: &Ctx<ActionsController>,
+    state: &AppState,
+    ids: &[String],
+) -> Result<(), ApiError> {
+    if ctx.user.ai_enabled {
+        return Ok(());
+    }
+    let mut named = Vec::new();
+    for id in ids {
+        match Uuid::parse_str(id) {
+            Ok(id) if !named.contains(&id) => named.push(id),
+            Ok(_) => {}
+            Err(_) => return require_ai_enabled(&ctx.user),
+        }
+    }
+    let fixed: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
+         JOIN workflows w ON w.id = r.workflow_id \
+         WHERE a.id = ANY($1) AND a.user_id = $2 AND a.account_id = $3 AND w.tool IS NOT NULL",
+    )
+    .bind(&named)
+    .bind(ctx.user.id)
+    .bind(ctx.account.id)
+    .fetch_one(&state.pool)
+    .await?;
+    if !named.is_empty() && usize::try_from(fixed).ok() == Some(named.len()) {
+        return Ok(());
+    }
+    require_ai_enabled(&ctx.user)
+}
+
 async fn apply(
     ctx: Ctx<ActionsController>,
     state: State<AppState>,
     Path(id): Path<String>,
     params: Params,
 ) -> Result<Response, ApiError> {
-    require_ai_enabled(&ctx.user)?;
+    require_ai(&ctx, &state, std::slice::from_ref(&id)).await?;
     decide(
         ctx,
         state,
@@ -322,7 +356,7 @@ async fn reject(
     state: State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
-    require_ai_enabled(&ctx.user)?;
+    require_ai(&ctx, &state, std::slice::from_ref(&id)).await?;
     decide(ctx, state, id, Step::Reject).await
 }
 
@@ -527,15 +561,19 @@ async fn batch(
     params: Params,
 ) -> Result<Response, ApiError> {
     let decision = params.get("decision").and_then(Value::as_str).unwrap_or("");
+    let sent: Vec<String> = match params.get("ids") {
+        Some(Value::Array(ids)) => ids.iter().map(params::to_s).collect(),
+        _ => Vec::new(),
+    };
     if decision != "undo" {
-        require_ai_enabled(&ctx.user)?;
+        require_ai(&ctx, &state, &sent).await?;
     }
     let unprocessable = |message: &str| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message);
     if !["accept", "skip", "undo"].contains(&decision) {
         return Err(unprocessable("Decision must be accept, skip or undo."));
     }
-    let ids: Vec<String> = match params.get("ids") {
-        Some(Value::Array(ids)) => ids.iter().map(params::to_s).collect(),
+    let ids = match params.get("ids") {
+        Some(Value::Array(_)) => sent,
         _ => return Err(unprocessable("Name the changes to decide.")),
     };
     if ids.is_empty() || ids.len() > BATCH_LIMIT {
