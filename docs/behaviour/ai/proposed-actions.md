@@ -44,7 +44,7 @@ Accepting calls the server, which runs the same tool the assistant asked for. Th
 - "Accept all" accepts every undecided action in the group, including edits still saving. A remote server's actions form their own group; accepting them is a decision per group, not per tool.
 - Dismissing one action does not affect the others.
 - A failure on one does not stop the rest. The card then reads "5 added, 1 failed: <reason>" with "Try again", which retries only the failed ones.
-- A write to a sealed collection is not offered for notes or events the app cannot seal. A new event in an encrypted calendar is proposed in plain and sealed by the app on this device when accepted.
+- Where notes are end-to-end encrypted, the assistant cannot read them. It is offered only `notes_create` and `notes_append`, which are summarised as "Add a note" and "Add to a note". Accepting one encrypts the whole note on this device and sends the ciphertext with the accept; if another device saved the note first, the app reads it again and tries once more. A note with unsaved or unsent edits here is refused with "Not added: this note has edits that haven't synced yet.". Editing, replacing a section of, and publishing a note are not offered, and neither are changing or deleting an event in an encrypted calendar. A new event in an encrypted calendar is proposed in plain and sealed by the app on this device when accepted. An encrypted note change that nobody decides within 30 days is dismissed and its text deleted. Undo of such a note change works for 24 hours. Changes a workflow run saves at once there are applied by a device without asking ([workflows](../workflows.md)).
 - A tool the user marked "allow without asking" on a remote server runs at once and is not proposed ([models and servers](models-and-servers.md)).
 
 ### Finishing
@@ -62,7 +62,7 @@ If a note was changed after the assistant proposed an edit to its body (`notes_u
 | Accept | Applies one. | No effect. |
 | Accept all | Applies the group's undecided ones. | A failure on one does not stop the rest. |
 | Remote action | Accept only, no undo. | No effect. |
-| Encrypted workspace | Sealed writes are not offered; events are sealed on accept. | No effect. |
+| Encrypted workspace | Only new notes and appends to notes are offered, sealed on accept; events are sealed on accept. | No effect. |
 | MCP client | Its writes are recorded as applied actions the user can undo in the app. | No effect. |
 | Narrow window, web | Same. | No effect. |
 

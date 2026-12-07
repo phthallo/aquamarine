@@ -4,6 +4,8 @@
 
 The "History" group at the bottom of Settings, "Behaviour" lists the user's past AI conversations in the current workspace. Each row shows the first question and its date, with the number of messages when there is more than one. The list shows the last 50 conversations. Each can be shown or hidden and deleted, and an applied change can be undone from it. History is the user's own. It records what was asked and what was proposed ([AI bar](ai-bar.md), [proposed actions](proposed-actions.md)). The AI panel's "History" link opens this tab.
 
+Runs of a workflow are not listed here; they are in the workflow's own runs list ([workflows](../workflows.md)).
+
 ## The simple case
 
 The user opens Settings, Behaviour, sees yesterday's conversation under "History", clicks "Show" to read it, then "Hide". They open the "Conversation actions" menu, choose "Delete", confirm "Delete this conversation?" and it goes.
