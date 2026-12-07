@@ -110,11 +110,12 @@ describe("workspace", () => {
     expect(store.preferences.layout.root.sizes[0]).toBeCloseTo(0.5);
   });
 
-  it("switches a widget tab without remounting the other panes", async () => {
+  it("switches a widget tab, replacing its widget, without remounting the other panes", async () => {
     const { store, ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }, { kind: "counts" }), { type: "main" }, leaf({ kind: "links" })], sizes: [0.3, 0.4, 0.3] } });
     const links = ws.el.querySelector('[data-kind="links"]');
     ws.el.querySelectorAll(".leaf.many .wtab")[1].click();
     expect(ws.el.querySelector('.leaf[data-kind="counts"]')).not.toBeNull();
+    expect([...ws.el.querySelectorAll(".leaf.many .leaf-body > .widget-body")].map((body) => body.querySelector(".counts") !== null)).toEqual([true]);
     await wait(450);
     ws.update();
     expect(links.isConnected).toBe(true);
