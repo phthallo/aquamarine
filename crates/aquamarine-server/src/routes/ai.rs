@@ -60,7 +60,7 @@ pub(crate) fn require_ai_enabled(user: &crate::auth::User) -> Result<(), ApiErro
         Ok(())
     } else {
         Err(ApiError::forbidden(
-            "Turn on AI in Settings > Assistant first.",
+            "Turn on Use AI in Settings > Behaviour first.",
         ))
     }
 }

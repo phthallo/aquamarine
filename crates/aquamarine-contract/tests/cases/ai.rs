@@ -347,7 +347,7 @@ fn workflow_fixed_step(env: &Env) -> Outcome {
         ws.patch(&path, json!({ "instructions": "Go", "tool": null }))?
             .same("/tool_arguments", Value::Null)?;
         ws.post(&format!("{path}/run"), json!({}))?
-            .refused(403, "Turn on AI in Settings > Assistant first.")?;
+            .refused(403, "Turn on Use AI in Settings > Behaviour first.")?;
 
         // A model's own `routines_start` waits in a run that saves at once.
         ai(true)?;
@@ -395,7 +395,7 @@ fn workflow_fixed_step(env: &Env) -> Outcome {
             .as_str()
             .ok_or("the model's change has no id")?;
         let models_run = modelled["id"].as_str().ok_or("the model's run has no id")?;
-        let ai_off = "Turn on AI in Settings > Assistant first.";
+        let ai_off = "Turn on Use AI in Settings > Behaviour first.";
         ws.post(&format!("/ai/actions/{models}/apply"), json!({}))?
             .refused(403, ai_off)?;
         ws.patch(
@@ -469,10 +469,10 @@ fn needs_ai_on(env: &Env) -> Outcome {
         json!({ "name": "Local tools", "url": "http://127.0.0.1:9/mcp" }),
     )?;
     ws.post(&format!("/ai/servers/{server}/refresh"), json!({}))?
-        .refused(403, "Turn on AI in Settings > Assistant first.")?;
+        .refused(403, "Turn on Use AI in Settings > Behaviour first.")?;
     let (_, second) = conversation(&ws)?;
     ws.get(&format!("/ai/runs/{second}"))?
-        .refused(403, "Turn on AI in Settings > Assistant first.")?;
+        .refused(403, "Turn on Use AI in Settings > Behaviour first.")?;
     ws.get("/ai/runs")?.status(200)?;
     ws.get("/ai/actions")?.status(200)
 }
@@ -574,9 +574,9 @@ fn provider_and_search_tests(env: &Env) -> Outcome {
         )?
         .ok()?;
         ws.post(&format!("/ai/providers/{openai}/test"), json!({}))?
-            .refused(403, "Turn on AI in Settings > Assistant first.")?;
+            .refused(403, "Turn on Use AI in Settings > Behaviour first.")?;
         ws.post("/ai/web_search/test", json!({}))?
-            .refused(403, "Turn on AI in Settings > Assistant first.")?;
+            .refused(403, "Turn on Use AI in Settings > Behaviour first.")?;
         ws.patch("/ai/settings", json!({ "ai_enabled": true }))?
             .ok()?;
         let tested = ws.post(&format!("/ai/providers/{openai}/test"), json!({}))?;
@@ -690,7 +690,7 @@ fn provider_refusals(env: &Env) -> Outcome {
 fn web_search_keys(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     ws.post("/ai/web_search/test", json!({}))?
-        .refused(403, "Turn on AI in Settings > Assistant first.")?;
+        .refused(403, "Turn on Use AI in Settings > Behaviour first.")?;
     ws.patch("/ai/settings", json!({ "ai_enabled": true }))?
         .ok()?;
     ws.post("/ai/web_search/test", json!({}))?.status(404)?;
@@ -2905,7 +2905,7 @@ fn suggestion_refusals(env: &Env) -> Outcome {
     let one = json!({ "paragraphs": [{ "id": "p1", "text": "Call Sam", "hash": "a" }] });
     let off = env.workspace()?;
     off.post("/ai/suggestions", one.clone())?
-        .refused(403, "Turn on AI in Settings > Assistant first.")?;
+        .refused(403, "Turn on Use AI in Settings > Behaviour first.")?;
     let ws = enabled(env)?;
     ws.post("/ai/suggestions", one.clone())?.refused(
         422,
@@ -3258,7 +3258,7 @@ fn decision_model_test(env: &Env) -> Outcome {
 
     let ws = env.workspace()?;
     ws.post("/ai/decision/test", json!({}))?
-        .refused(403, "Turn on AI in Settings > Assistant first.")?;
+        .refused(403, "Turn on Use AI in Settings > Behaviour first.")?;
     ws.patch("/ai/settings", json!({ "ai_enabled": true }))?
         .ok()?;
     ws.post("/ai/decision/test", json!({}))?.status(404)?;
@@ -3839,7 +3839,7 @@ fn workflow_refusals(env: &Env) -> Outcome {
     let off = env.workspace()?;
     let body = json!({ "name": "News", "instructions": "Summarise the news." });
     off.post("/workflows", body.clone())?
-        .refused(403, "Turn on AI in Settings > Assistant first.")?;
+        .refused(403, "Turn on Use AI in Settings > Behaviour first.")?;
 
     let ws = enabled(env)?;
     for (sent, message) in [
@@ -3912,11 +3912,11 @@ fn workflow_refusals(env: &Env) -> Outcome {
 
     env.exec(sqlx::query("UPDATE users SET ai_enabled = false WHERE id = $1").bind(ws.user_id))?;
     ws.post(&format!("{path}/run"), json!({}))?
-        .refused(403, "Turn on AI in Settings > Assistant first.")?;
+        .refused(403, "Turn on Use AI in Settings > Behaviour first.")?;
     ws.patch(&path, json!({ "enabled": false }))?
         .same("/enabled", json!(false))?;
     ws.patch(&path, json!({ "enabled": true }))?
-        .refused(403, "Turn on AI in Settings > Assistant first.")?;
+        .refused(403, "Turn on Use AI in Settings > Behaviour first.")?;
     ws.get(&format!("{path}/runs"))?.same("", json!([]))?;
     env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
 
@@ -5657,8 +5657,11 @@ fn workflow_daily_limit(env: &Env) -> Outcome {
     let [told] = told.as_slice() else {
         return Err(format!("the owner has {} limit notifications", told.len()));
     };
-    if told["title"] != json!("Log reached 24 runs today")
-        || told["body"] != json!("It carries on tomorrow with the changes that are waiting.")
+    if told["title"] != json!("Log reached 24 runs in 24 hours")
+        || told["body"]
+            != json!(
+                "It carries on when the oldest of those runs is a day old, with the changes that are waiting."
+            )
         || told["path"] != json!(format!("/{}/settings/ai?workflow={id}", ws.account()))
     {
         return Err(format!("the limit notification: {told}"));

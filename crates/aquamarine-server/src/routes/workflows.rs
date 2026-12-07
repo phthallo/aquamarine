@@ -1441,8 +1441,10 @@ async fn notify_capped(
             account,
             user,
             kind: "workflow_limit",
-            title: &format!("{name} reached {MAX_PER_DAY} runs today"),
-            body: Some("It carries on tomorrow with the changes that are waiting."),
+            title: &format!("{name} reached {MAX_PER_DAY} runs in 24 hours"),
+            body: Some(
+                "It carries on when the oldest of those runs is a day old, with the changes that are waiting.",
+            ),
             path: &path(account, workflow),
         },
     )

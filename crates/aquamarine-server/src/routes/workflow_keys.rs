@@ -700,7 +700,7 @@ pub(crate) async fn grant(
             .await?;
     if !ai_enabled {
         return Err(ApiError::forbidden(
-            "Turn on AI in Settings > Assistant first.",
+            "Turn on Use AI in Settings > Behaviour first.",
         ));
     }
     if definition.tool {

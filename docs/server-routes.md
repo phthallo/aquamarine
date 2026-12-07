@@ -1434,8 +1434,9 @@ checked before any row is read:
 - 24 runs that changes started began in the last 24 hours: nothing is read
   and no run starts, until the oldest of those runs is 24 hours old. The
   first time in 24 hours, the owner gets a `workflow_limit` notification,
-  "<name> reached 24 runs today" with the body "It carries on tomorrow with
-  the changes that are waiting." (`workflows.limit_notified_at`; case
+  "<name> reached 24 runs in 24 hours" with the body "It carries on when the
+  oldest of those runs is a day old, with the changes that are waiting."
+  (`workflows.limit_notified_at`; case
   `ai/workflows-daily-limit`).
 - The owner cannot run it (left the workspace, AI off, no model): the rows
   are read and the run is saved as failed.

@@ -477,7 +477,7 @@ async fn drive(
     let user_name: String = user.try_get("name")?;
     if !user.try_get::<bool, _>("ai_enabled")? {
         return Err(Stop::Provider(
-            "AI is turned off in Settings > Assistant.".into(),
+            "AI is turned off. Turn on Use AI in Settings > Behaviour.".into(),
         ));
     }
     let account = account(&mut conn, run.account_id).await?;
