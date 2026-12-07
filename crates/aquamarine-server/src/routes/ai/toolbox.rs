@@ -329,6 +329,9 @@ impl Toolbox {
         // Without a key ring the assistant cannot change encrypted notes or
         // events: undo would keep their old text in plain form.
         for tool in workspace::tools() {
+            if workspace::MCP_TOOLS.contains(&tool.name) {
+                continue;
+            }
             let sealed = match SEALED_TEXT_TOOLS.iter().find(|(n, _)| *n == tool.name) {
                 Some((_, collection)) => sealed::current_version(conn, account, collection)
                     .await?

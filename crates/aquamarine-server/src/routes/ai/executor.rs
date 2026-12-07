@@ -144,7 +144,7 @@ pub(super) async fn run_unlogged(
     sqlx::query("SAVEPOINT executor")
         .execute(&mut *conn)
         .await?;
-    let mut writes = Writes::new(ws.account_id);
+    let mut writes = writes_by(ws.account_id, Some(session), None);
     let reply = match daily_note(conn, ws, Some(session), &mut writes, tool, args).await? {
         Ok(dated) => {
             let args = dated.as_ref().map_or(args, |(args, _)| args);
@@ -166,6 +166,25 @@ pub(super) async fn run_unlogged(
         events.extend(announce(conn, ws.account_id, page).await?);
     }
     Ok((events, reply))
+}
+
+/// The writes of one change, marked with who makes it. Only MCP clients
+/// pass their session; without one the change is the app's own AI's, and
+/// `workflow` names the workflow whose run made it. The task a change makes
+/// is marked with the client's or the workflow's name.
+fn writes_by(account: Uuid, session: Option<&Session>, workflow: Option<&str>) -> Writes {
+    let mut writes = Writes::new(account);
+    match session {
+        Some(session) => {
+            writes.changes.by_mcp_client(session.client_name());
+            writes.author = session.agent_name("MCP client").map(str::to_string);
+        }
+        None => {
+            writes.changes.by_agent();
+            writes.author = workflow.map(|name| format!("Workflow: {name}"));
+        }
+    }
+    writes
 }
 
 /// For a `notes_append` that names its note by `date`: the arguments with
@@ -216,10 +235,6 @@ async fn run(
     tool: &Tool,
     args: &Map<String, Value>,
 ) -> Result<workspace::Reply, ApiError> {
-    // Only MCP clients pass their session; the app's own AI runs without one.
-    writes.author = session
-        .and_then(|s| s.agent_name("MCP client"))
-        .map(str::to_string);
     match &tool.extension {
         Some(declared) => {
             extension_tools::run(
@@ -367,6 +382,7 @@ async fn apply_sealed_note(
         .execute(&mut *conn)
         .await?;
     let mut changes = Changes::new(account);
+    changes.by_agent();
     let id = sealed.id.to_string();
     let saved = match base {
         None => create_sealed(
@@ -455,7 +471,7 @@ async fn apply_logged(
     sqlx::query("SAVEPOINT executor")
         .execute(&mut *conn)
         .await?;
-    let mut writes = Writes::new(account);
+    let mut writes = writes_by(account, session, action.workflow_name.as_deref());
     let ran = run_workspace(conn, ws, session, &mut writes, tool, args, sealed).await;
     let (reply, undo) = match ran {
         Ok(Some(done)) => done,
@@ -1007,6 +1023,7 @@ pub(super) async fn undo(
         }
     }
     let mut changes = Changes::new(ws.account_id);
+    changes.by_agent();
     let mut announced = Vec::new();
     match revert(conn, ws, &mut changes, &mut announced, &undo).await {
         Ok(()) => {}

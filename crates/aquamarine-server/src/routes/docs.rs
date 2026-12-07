@@ -287,10 +287,10 @@ fn api_scope_label(scope: &Value) -> String {
 
 /// `mcp_scope_label`.
 fn mcp_scope_label(scope: &str) -> String {
-    if scope == "any_read" {
-        "Any read: scope".into()
-    } else {
-        format!("<code>{}</code>", esc(scope))
+    match scope {
+        "any_read" => "Any read: scope".into(),
+        "any_write" => "Any write: scope".into(),
+        _ => format!("<code>{}</code>", esc(scope)),
     }
 }
 

@@ -52,6 +52,7 @@ const ALL_TOOLS: &[&str] = &[
     "events_update",
     "events_delete",
     "search",
+    "workflows_list",
 ];
 
 fn post(env: &Env, token: Option<&str>, account: Option<&str>, body: &str) -> Result<Resp, String> {
@@ -69,7 +70,12 @@ fn post(env: &Env, token: Option<&str>, account: Option<&str>, body: &str) -> Re
     env.call_out("POST", "/mcp", &headers, Some(body.as_bytes()))
 }
 
-fn rpc(ws: &Workspace, token: &str, method: &str, params: Value) -> Result<Resp, String> {
+pub(super) fn rpc(
+    ws: &Workspace,
+    token: &str,
+    method: &str,
+    params: Value,
+) -> Result<Resp, String> {
     let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
     let resp = post(ws.env, Some(token), Some(&ws.account()), &body.to_string())?;
     resp.status(200)?;
@@ -166,7 +172,7 @@ fn refusals(env: &Env) -> Outcome {
 
 fn initialize(env: &Env) -> Outcome {
     let ws = env.workspace()?;
-    let instructions = "Notes, tasks, routines and extension records of the Aquamarine workspace \"Kim's workspace\". Dates are in UTC.";
+    let instructions = "Notes, tasks, routines and extension records of the Aquamarine workspace \"Kim's workspace\". Dates are in UTC. Writes here may start the owner's workflows. Call workflows_list before writing in response to a change you observed.";
     let capabilities = json!({
         "tools": { "listChanged": true },
         "prompts": { "listChanged": true },

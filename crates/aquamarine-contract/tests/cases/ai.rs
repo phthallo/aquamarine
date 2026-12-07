@@ -82,6 +82,8 @@ pub const CASES: &[Case] = &[
     ),
     case("ai/workflows-schedule", workflow_schedule),
     case("ai/workflows-due", workflow_due),
+    case("ai/workflows-on-change", workflow_on_change),
+    case("ai/workflows-loop-flag", workflow_loop_flag),
     case(
         "ai/workflows-encrypted-workspace",
         workflow_encrypted_workspace,
@@ -3332,7 +3334,7 @@ fn workflow_json(id: &str, name: &str, saves: bool, enabled: bool, servers: Valu
         "saves": saves, "enabled": enabled, "remote_server_ids": servers, "fetches": false,
         "trigger": "manual", "days": null, "run_at": null, "every_hours": null,
         "on_record": null, "on_action": null, "tool": null, "tool_arguments": null,
-        "next_run_at": null, "failures": 0, "last_run": null,
+        "next_run_at": null, "failures": 0, "may_loop": null, "last_run": null,
     })
 }
 
@@ -3503,7 +3505,7 @@ fn workflow_refusals(env: &Env) -> Outcome {
             "Instructions is too long (maximum is 4000 characters)",
         ),
         (
-            json!({ "name": "News", "instructions": "Go", "trigger": "change" }),
+            json!({ "name": "News", "instructions": "Go", "trigger": "webhook" }),
             "Trigger is not included in the list",
         ),
         (
@@ -4220,7 +4222,7 @@ fn workflow_schedule(env: &Env) -> Outcome {
     let ws = enabled(env)?;
     ws.get("/ai/settings")?.same(
         "/workflow_triggers",
-        json!(["manual", "schedule", "interval"]),
+        json!(["manual", "schedule", "interval", "change"]),
     )?;
     let before = chrono::Utc::now();
     let made = ws.post(
@@ -4504,6 +4506,326 @@ fn workflow_due(env: &Env) -> Outcome {
     result
 }
 
+/// Runs the job that runs each minute and waits until it has ended.
+fn workflows_job(env: &Env) -> Outcome {
+    let job: i64 = env.scalar(sqlx::query_scalar(
+        "INSERT INTO queue_jobs (kind, args, run_at, max_attempts, created_at) \
+         VALUES ('WorkflowsDueJob', '{}'::jsonb, now() AT TIME ZONE 'UTC', 1, now() AT TIME ZONE 'UTC') \
+         RETURNING id",
+    ))?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        // The queue deletes a job that succeeded.
+        let failed: Option<bool> = env.scalar(
+            sqlx::query_scalar(
+                "SELECT (SELECT failed_at IS NOT NULL FROM queue_jobs WHERE id = $1)",
+            )
+            .bind(job),
+        )?;
+        match failed {
+            None => return Ok(()),
+            Some(true) => return Err("the workflows job failed".into()),
+            Some(false) if std::time::Instant::now() > deadline => {
+                return Err("the workflows job did not end".into());
+            }
+            Some(false) => std::thread::sleep(std::time::Duration::from_millis(100)),
+        }
+    }
+}
+
+/// Makes every run of a workflow six minutes older, so that the wait
+/// between two runs a change starts has passed.
+fn age_runs(env: &Env, workflow: &str) -> Outcome {
+    env.exec(
+        sqlx::query(
+            "UPDATE ai_runs SET created_at = created_at - interval '6 minutes' WHERE workflow_id = $1",
+        )
+        .bind(Uuid::parse_str(workflow).map_err(|e| e.to_string())?),
+    )?;
+    Ok(())
+}
+
+/// The runs of a workflow, newest first.
+fn workflow_runs(ws: &Workspace, workflow: &str) -> Result<Vec<Value>, String> {
+    let listed = ws.get(&format!("/workflows/{workflow}/runs"))?;
+    listed.status(200)?;
+    Ok(listed.body.as_array().cloned().unwrap_or_default())
+}
+
+/// The newest run of a workflow once it has ended, when it has `count` runs.
+fn newest_run(
+    ws: &Workspace,
+    workflow: &str,
+    count: usize,
+) -> Result<aquamarine_contract::Resp, String> {
+    let runs = workflow_runs(ws, workflow)?;
+    if runs.len() != count {
+        return Err(format!("the workflow has {} runs, not {count}", runs.len()));
+    }
+    let run = runs[0]["id"].as_str().ok_or("a run has no id")?;
+    let done = finished(ws, run)?;
+    done.same("/status", json!("done"))?;
+    Ok(done)
+}
+
+/// A workflow that starts when a task is added. A task made before the
+/// workflow existed does not start it; a task a person adds starts one run
+/// whose prompt names the task by kind and id; the task that run itself
+/// saves starts nothing and is marked with the workflow's name. A second
+/// change inside five minutes of a run waits and then starts a run of its
+/// own. Changes made while the workflow is paused do not start it when it is
+/// resumed, and renaming it loses none that wait.
+fn workflow_on_change(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut model = None;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let answers: Vec<&'static str> = [
+            json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+                { "id": "call_make", "type": "function", "function": { "name": "tasks_create", "arguments": json!({ "title": "Order compost" }).to_string() } },
+            ] } }] }),
+            json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Filed." } }] }),
+        ]
+        .into_iter()
+        .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
+        .collect();
+        model = Some(listen_in_turn(
+            3980,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3980/v1", "model": "llama3" }),
+        )?;
+        let earlier = ws.create("/tasks", json!({ "title": "Made before the workflow" }))?;
+
+        let on_change = |record: &str, action: &str| {
+            json!({
+                "name": "Seeds", "instructions": "File it.", "saves": true,
+                "trigger": "change", "days": null, "run_at": null, "every_hours": null,
+                "on_record": record, "on_action": action,
+            })
+        };
+        ws.post("/workflows", on_change("Project", "created"))?
+            .refused(422, "On record must be Task, CalendarEvent or Page")?;
+        ws.post("/workflows", on_change("Task", "renamed"))?
+            .refused(422, "On action must be created, updated or deleted")?;
+        let made = ws.post("/workflows", on_change("Task", "created"))?;
+        made.status(201)?;
+        made.same("/trigger", json!("change"))?;
+        made.same("/on_record", json!("Task"))?;
+        made.same("/on_action", json!("created"))?;
+        made.same("/next_run_at", Value::Null)?;
+        made.same("/may_loop", Value::Null)?;
+        let id = aquamarine_contract::id_of(&made.body)?;
+        let path = format!("/workflows/{id}");
+        let listed =
+            |task: &str| format!("<changed_records>\nTask {task} created\n</changed_records>");
+
+        workflows_job(env)?;
+        if !workflow_runs(&ws, &id)?.is_empty() {
+            return Err("a task made before the workflow existed started it".into());
+        }
+
+        let seeds = ws.create("/tasks", json!({ "title": "Buy seeds" }))?;
+        workflows_job(env)?;
+        let first = newest_run(&ws, &id, 1)?;
+        let prompt = first.at("/prompt").as_str().unwrap_or_default();
+        if !prompt.starts_with("File it.\n\nThis run started because of the changes listed below.")
+            || !prompt.ends_with(&listed(&seeds))
+            || prompt.contains(&earlier)
+            || prompt.contains("Buy seeds")
+        {
+            return Err(format!("the first run's prompt: {prompt}"));
+        }
+        first.same("/actions/0/tool", json!("tasks_create"))?;
+        first.same("/actions/0/status", json!("applied"))?;
+        first.same("/actions/0/result/created_by", json!("Workflow: Seeds"))?;
+        let filed = first
+            .at("/actions/0/result/id")
+            .as_str()
+            .ok_or("the run's task has no id")?
+            .to_string();
+
+        // The run's own task is a change of the watched kind, and the wait
+        // between runs has passed.
+        age_runs(env, &id)?;
+        workflows_job(env)?;
+        if workflow_runs(&ws, &id)?.len() != 1 {
+            return Err("the task the run made started the workflow again".into());
+        }
+
+        let water = ws.create("/tasks", json!({ "title": "Water the beds" }))?;
+        workflows_job(env)?;
+        let second = newest_run(&ws, &id, 2)?;
+        let prompt = second.at("/prompt").as_str().unwrap_or_default();
+        if !prompt.ends_with(&listed(&water)) || prompt.contains(&filed) {
+            return Err(format!("the second run's prompt: {prompt}"));
+        }
+
+        // Less than five minutes after a run, a change waits.
+        let weed = ws.create("/tasks", json!({ "title": "Weed" }))?;
+        workflows_job(env)?;
+        if workflow_runs(&ws, &id)?.len() != 2 {
+            return Err("a run started inside five minutes of the last".into());
+        }
+        age_runs(env, &id)?;
+        workflows_job(env)?;
+        let third = newest_run(&ws, &id, 3)?;
+        let prompt = third.at("/prompt").as_str().unwrap_or_default();
+        if !prompt.ends_with(&listed(&weed)) {
+            return Err(format!("the third run's prompt: {prompt}"));
+        }
+
+        ws.patch(&path, json!({ "enabled": false }))?.status(200)?;
+        ws.create("/tasks", json!({ "title": "Made while paused" }))?;
+        ws.patch(&path, json!({ "enabled": true }))?.status(200)?;
+        age_runs(env, &id)?;
+        workflows_job(env)?;
+        if workflow_runs(&ws, &id)?.len() != 3 {
+            return Err("a change made while the workflow was paused started it".into());
+        }
+
+        let prune = ws.create("/tasks", json!({ "title": "Prune" }))?;
+        ws.patch(&path, json!({ "name": "Garden" }))?.status(200)?;
+        workflows_job(env)?;
+        let fourth = newest_run(&ws, &id, 4)?;
+        let prompt = fourth.at("/prompt").as_str().unwrap_or_default();
+        if !prompt.ends_with(&listed(&prune)) {
+            return Err(format!("the fourth run's prompt: {prompt}"));
+        }
+        ws.delete(&path)?.status(204)
+    })();
+    stop.store(true, Ordering::Relaxed);
+    if let Some(model) = model {
+        let _ = model.join();
+    }
+    result
+}
+
+/// An MCP client that writes just after each run of a workflow its writes
+/// start. Each write's answer says that it starts the workflow. The third
+/// in a row is told this may be a loop; its run still starts, and the
+/// workflow is then paused, its owner told once, and `workflows_list`
+/// answers `may_loop`. Resuming clears that. `GET /workflows/writers` names
+/// the member's scoped tokens that can write the record kind once used.
+fn workflow_loop_flag(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let model = listen_in_turn(3981, Arc::new(Mutex::new(Vec::new())), stop.clone(), REPLY)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3981/v1", "model": "llama3" }),
+        )?;
+        let id = ws.create(
+            "/workflows",
+            json!({
+                "name": "Triage", "instructions": "Sort it.",
+                "trigger": "change", "on_record": "Task", "on_action": "created",
+            }),
+        )?;
+        let path = format!("/workflows/{id}");
+        let agent = ws.scoped(&["read:tasks", "write:tasks"])?;
+        let writers = |record: &str| ws.get(&format!("/workflows/writers?record={record}"));
+        writers("Task")?.same("", json!({ "mcp_writers": [] }))?;
+
+        let tool = |name: &str, arguments: Value| {
+            super::mcp::rpc(
+                &ws,
+                &agent,
+                "tools/call",
+                json!({ "name": name, "arguments": arguments }),
+            )
+        };
+        let workflows_list = || -> Result<Value, String> {
+            let listed = tool("workflows_list", json!({}))?;
+            listed.same("/result/isError", json!(false))?;
+            Ok(listed.at("/result/structuredContent/items").clone())
+        };
+        let watching = |may_loop: bool| json!([{ "name": "Triage", "on_record": "Task", "on_action": "created", "may_loop": may_loop }]);
+        if workflows_list()? != watching(false) {
+            return Err(format!("workflows_list answered {}", workflows_list()?));
+        }
+        writers("Task")?.same("", json!({ "mcp_writers": ["Contract"] }))?;
+        writers("Page")?.same("", json!({ "mcp_writers": [] }))?;
+        writers("Routine")?.refused(422, "On record must be Task, CalendarEvent or Page")?;
+
+        const STARTS: &str = "This starts the workflow \"Triage\".";
+        const MAY_LOOP: &str = "This starts the workflow \"Triage\", which already ran after your last writes. This may be a loop: stop unless a person asked for this change.";
+        // The client writes, and the line that follows the task in its answer.
+        let write = |title: &str| -> Result<Value, String> {
+            let made = tool("tasks_create", json!({ "title": title }))?;
+            made.same("/result/isError", json!(false))?;
+            made.same("/result/structuredContent/title", json!(title))?;
+            Ok(made.at("/result/content/1/text").clone())
+        };
+
+        // A person's task starts the first run; the client reacts to each
+        // run from then on.
+        ws.create("/tasks", json!({ "title": "Sort the post" }))?;
+        workflows_job(env)?;
+        newest_run(&ws, &id, 1)?;
+        for (round, line) in [(2, STARTS), (3, STARTS), (4, MAY_LOOP)] {
+            age_runs(env, &id)?;
+            let told = write(&format!("Reply {round}"))?;
+            if told != json!(line) {
+                return Err(format!("write {} was told {told}", round - 1));
+            }
+            if !notified(&ws, &ws.token, "workflow_loop")?.is_empty() {
+                return Err(format!("the owner was told of a loop before run {round}"));
+            }
+            workflows_job(env)?;
+            newest_run(&ws, &id, round)?;
+        }
+
+        let paused = ws.get("/workflows")?;
+        paused.same("/0/enabled", json!(false))?;
+        paused.same("/0/may_loop", json!({ "client": "Contract" }))?;
+        paused.same("/0/failures", json!(0))?;
+        let told = notified(&ws, &ws.token, "workflow_loop")?;
+        let [told] = told.as_slice() else {
+            return Err(format!("the owner has {} loop notifications", told.len()));
+        };
+        if told["title"] != json!("Triage may be in a loop with Contract")
+            || told["body"]
+                != json!(
+                    "Its last 3 runs each started from a change Contract made minutes after the previous run. It is paused."
+                )
+            || told["path"] != json!(format!("/{}/settings/ai?workflow={id}", ws.account()))
+        {
+            return Err(format!("the loop notification: {told}"));
+        }
+        if workflows_list()? != watching(true) {
+            return Err(format!("workflows_list answered {}", workflows_list()?));
+        }
+        // Paused, it is started by nothing, so the answer has no line.
+        if write("Reply 5")? != Value::Null {
+            return Err("a write was told it starts a paused workflow".into());
+        }
+
+        let resumed = ws.patch(&path, json!({ "enabled": true }))?;
+        resumed.same("/enabled", json!(true))?;
+        resumed.same("/may_loop", Value::Null)?;
+        if workflows_list()? != watching(false) {
+            return Err(format!("workflows_list answered {}", workflows_list()?));
+        }
+        ws.delete(&path)?.status(204)
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = model.join();
+    result
+}
+
 /// Where notes are end-to-end encrypted, a workflow that saves at once still
 /// only proposes what it writes to notes: the server holds no key, so a
 /// device seals the page and sends it with the accept. The accept takes only
@@ -4631,6 +4953,8 @@ fn workflow_encrypted_workspace(env: &Env) -> Outcome {
         if !notified(&ws, &ws.token, "workflow_review")?.is_empty() {
             return Err("changes the app applies were sent for review".into());
         }
+        ws.get("/workflows")?
+            .same("/0/last_run/waiting", json!(0))?;
 
         let waiting = ws.get("/ai/actions?auto_apply=1")?;
         waiting.status(200)?;
@@ -4713,6 +5037,19 @@ fn workflow_encrypted_workspace(env: &Env) -> Outcome {
         let saved = page(&ideas)?;
         saved.same("/ciphertext", json!(ideas_after))?;
         saved.same("/tags", json!(["garden", "plans"]))?;
+        // The device saved it for the workflow's run, so the change is the
+        // agent's and starts no workflow.
+        let origin: Option<String> = env.scalar(
+            sqlx::query_scalar(
+                "SELECT origin FROM changes WHERE account_id = $1 AND record_id = $2 \
+                 ORDER BY id DESC LIMIT 1",
+            )
+            .bind(ws.account_id)
+            .bind(Uuid::parse_str(&ideas).map_err(|e| e.to_string())?),
+        )?;
+        if origin.as_deref() != Some("agent") {
+            return Err(format!("the accepted append was logged as {origin:?}"));
+        }
         let again = apply(to_ideas, sealed)?;
         again.refused(409, "This change was already applied.")?;
         again.same("/action/status", json!("applied"))?;

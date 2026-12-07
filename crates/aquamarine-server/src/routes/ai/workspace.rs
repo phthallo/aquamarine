@@ -54,7 +54,7 @@ impl Writes {
 /// One of `McpWorkspace::AGENT_TOOLS`.
 pub(super) struct Tool {
     pub(super) name: &'static str,
-    /// The `ApiScope` an MCP token needs, or [`ANY_READ`].
+    /// The `ApiScope` an MCP token needs, or [`ANY_READ`] or [`ANY_WRITE`].
     pub(super) scope: &'static str,
     pub(super) write: bool,
     pub(super) description: &'static str,
@@ -63,6 +63,11 @@ pub(super) struct Tool {
 
 /// `ApiScope::ANY_READ`: any read scope will do.
 pub(super) const ANY_READ: &str = "any read";
+/// Any write scope will do. The tool itself only reads.
+pub(super) const ANY_WRITE: &str = "any write";
+/// Served to MCP clients only, by `endpoint::call`; the app's own AI never
+/// sees them.
+pub(super) const MCP_TOOLS: &[&str] = &["workflows_list"];
 /// `McpWorkspace::AI_TOOLS`, which MCP clients never see.
 pub(super) const AI_TOOLS: &[&str] = &[
     "notes_move",
@@ -172,7 +177,7 @@ pub(super) fn tools() -> Vec<Tool> {
         name,
         scope,
         // Every scope but a read is proposed, including ones added later.
-        write: scope != ANY_READ && !scope.starts_with("read:"),
+        write: scope != ANY_READ && scope != ANY_WRITE && !scope.starts_with("read:"),
         description,
         input_schema: json!({ "type": "object", "properties": properties, "required": required }),
     };
@@ -374,6 +379,13 @@ pub(super) fn tools() -> Vec<Tool> {
             "Search notes, tasks, projects and routines; only the families the token can read are searched.",
             json!({ "query": text }),
             &["query"],
+        ),
+        tool(
+            "workflows_list",
+            ANY_WRITE,
+            "List the owner's workflows that start when a record is added, changed or deleted: each one's name, the record kind (`on_record`: Task, CalendarEvent or Page) and action (`on_action`: created, updated or deleted) that start it, and `may_loop`, true when it was paused because its runs kept starting from an MCP client's changes. A write of yours that matches one starts it. Call this before writing in response to a change you observed.",
+            json!({}),
+            &[],
         ),
         tool(
             "notes_move",

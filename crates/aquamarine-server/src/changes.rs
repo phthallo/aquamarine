@@ -18,6 +18,12 @@ pub struct Changes {
     /// Rails' `skip_sync`: the changes came from a provider, so they are
     /// not pushed back to one.
     skip_sync: bool,
+    /// Who made the changes, when not a person or an API client: `agent`
+    /// for the app's own AI, `mcp` for an MCP client, `sync` for a provider.
+    /// A change-triggered workflow never starts from an `agent` change.
+    origin: Option<&'static str>,
+    /// The MCP client's name.
+    client: Option<String>,
 }
 
 struct Entry {
@@ -38,12 +44,27 @@ impl Changes {
             account_id,
             entries: Vec::new(),
             skip_sync: false,
+            origin: None,
+            client: None,
         }
     }
 
     /// Marks these changes as pulled from a provider.
     pub fn skip_sync(&mut self) {
         self.skip_sync = true;
+        self.origin = Some("sync");
+    }
+
+    /// Marks these changes as made by the app's own AI: an assistant,
+    /// capture or workflow run, or the undo of one of its changes.
+    pub fn by_agent(&mut self) {
+        self.origin = Some("agent");
+    }
+
+    /// Marks these changes as made by the MCP client of this name.
+    pub fn by_mcp_client(&mut self, name: &str) {
+        self.origin = Some("mcp");
+        self.client = Some(name.to_string());
     }
 
     pub fn created(&mut self, record_type: &'static str, id: Uuid) {
@@ -114,16 +135,19 @@ impl Changes {
         }
         for entry in self.entries {
             sqlx::query(
-                "INSERT INTO changes (account_id, record_type, record_id, action, created_at) \
-                 VALUES ($1, $2, $3, $4, $5)",
+                "INSERT INTO changes (account_id, record_type, record_id, action, created_at, \
+                 origin, client) VALUES ($1, $2, $3, $4, $5, $6, $7)",
             )
             .bind(self.account_id)
             .bind(entry.record_type)
             .bind(entry.id)
             .bind(entry.action)
             .bind(now)
+            .bind(self.origin)
+            .bind(&self.client)
             .execute(&mut *conn)
             .await?;
+            events.push_changed(entry.record_type, entry.action);
             if let Some(event) =
                 webhooks::event_name(entry.record_type, entry.action, entry.finished)
             {

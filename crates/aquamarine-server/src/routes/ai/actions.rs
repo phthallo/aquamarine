@@ -74,7 +74,7 @@ pub(super) struct Action {
     page_updated_at: Option<NaiveDateTime>,
     server_name: Option<String>,
     /// The workflow whose run made the change.
-    workflow_name: Option<String>,
+    pub(super) workflow_name: Option<String>,
     /// A workflow run with "Save at once" made it, so the app applies it
     /// without asking when it is still waiting.
     auto_apply: bool,

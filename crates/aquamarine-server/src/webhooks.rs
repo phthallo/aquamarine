@@ -60,6 +60,8 @@ pub struct Events {
     account_id: Uuid,
     items: Vec<(&'static str, &'static str, Uuid)>,
     pushes: Vec<Push>,
+    /// The record type and action of every change row saved.
+    changed: Vec<(&'static str, &'static str)>,
 }
 
 impl Events {
@@ -68,7 +70,16 @@ impl Events {
             account_id,
             items: Vec::new(),
             pushes: Vec::new(),
+            changed: Vec::new(),
         }
+    }
+
+    pub(crate) fn push_changed(&mut self, record_type: &'static str, action: &'static str) {
+        self.changed.push((record_type, action));
+    }
+
+    pub(crate) fn changed(&self) -> &[(&'static str, &'static str)] {
+        &self.changed
     }
 
     pub(crate) fn push(&mut self, event: &'static str, record_type: &'static str, id: Uuid) {
@@ -94,6 +105,7 @@ impl Events {
     pub fn extend(&mut self, other: Events) {
         self.items.extend(other.items);
         self.pushes.extend(other.pushes);
+        self.changed.extend(other.changed);
     }
 
     /// Enqueues a delivery for each subscribed webhook and a push for each

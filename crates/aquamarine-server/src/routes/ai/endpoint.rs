@@ -37,13 +37,13 @@ use uuid::Uuid;
 
 use super::executor::{self, Failure};
 use super::extension_tools::{self, Declared};
-use super::workspace::{self, AI_TOOLS, ANY_READ, Reply, Writes};
+use super::workspace::{self, AI_TOOLS, ANY_READ, ANY_WRITE, Reply, Writes};
 use super::{actions, toolbox};
-use crate::auth::{self, Account, READ_SCOPES, Session, User};
-use crate::routes::mcp_oauth;
+use crate::auth::{self, ALL_SCOPES, Account, READ_SCOPES, Session, User};
 use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
 use crate::routes::tasks::Ws;
+use crate::routes::{mcp_oauth, workflows};
 use crate::{ApiError, AppState, params, preferences, time};
 
 const URI_PREFIX: &str = "aquamarine://";
@@ -93,10 +93,10 @@ struct Caller {
 impl Caller {
     /// `McpWorkspace#allowed?`.
     fn allowed(&self, scope: &str) -> bool {
-        if scope == ANY_READ {
-            READ_SCOPES.iter().any(|s| self.session.allows(s))
-        } else {
-            self.session.allows(scope)
+        match scope {
+            ANY_READ => READ_SCOPES.iter().any(|s| self.session.allows(s)),
+            ANY_WRITE => any_write(&self.session),
+            _ => self.session.allows(scope),
         }
     }
 
@@ -134,11 +134,18 @@ impl Caller {
     }
 
     fn instructions(&self) -> String {
-        format!(
+        let mut text = format!(
             "Notes, tasks, routines and extension records of the Aquamarine workspace \"{}\". Dates are in {}.",
             self.account.name,
             self.timezone()
-        )
+        );
+        if any_write(&self.session) {
+            text.push_str(
+                " Writes here may start the owner's workflows. Call workflows_list before \
+                 writing in response to a change you observed.",
+            );
+        }
+        text
     }
 
     /// The mcp gem's `server/discover` result.
@@ -159,6 +166,13 @@ impl Caller {
             "resultType": "complete",
         })
     }
+}
+
+/// Whether the token has a write scope of any family.
+fn any_write(session: &Session) -> bool {
+    ALL_SCOPES
+        .iter()
+        .any(|scope| scope.starts_with("write:") && session.allows(scope))
 }
 
 /// `GET` and `DELETE /mcp`, after the token check.
@@ -361,6 +375,10 @@ async fn denial(message: &Map<String, Value>, caller: &Caller) -> Result<Option<
                         || json!({ "error": "a read scope is required", "scopes": READ_SCOPES }),
                     ));
                 }
+                Some(tool) if tool.scope == ANY_WRITE => {
+                    return Ok((!any_write(session))
+                        .then(|| json!({ "error": "a write scope is required" })));
+                }
                 Some(tool) => tool.scope,
                 None => {
                     let mut conn = caller.state.pool.acquire().await?;
@@ -452,10 +470,16 @@ fn capabilities() -> Value {
     })
 }
 
-/// `MCP::Tool::Response#to_h`.
-fn tool_result(reply: Reply) -> Result<CallToolResponse, ErrorData> {
+/// `MCP::Tool::Response#to_h`. Each of `also` follows the tool's answer as a
+/// text block of its own, so the answer's own text stays the JSON it was.
+fn tool_result(reply: Reply, also: Vec<String>) -> Result<CallToolResponse, ErrorData> {
+    let mut content = vec![json!({ "type": "text", "text": reply.text })];
+    content.extend(
+        also.into_iter()
+            .map(|text| json!({ "type": "text", "text": text })),
+    );
     let mut out = json!({
-        "content": [{ "type": "text", "text": reply.text }],
+        "content": content,
         "isError": reply.error,
     });
     if !reply.error
@@ -612,14 +636,16 @@ impl ServerHandler for Handler {
         };
         let args = request.arguments.unwrap_or_default();
         if let Some(text) = toolbox::argument_problem(&tool.input_schema(), &args) {
-            return tool_result(workspace::failure(&text, Map::new()));
+            return tool_result(workspace::failure(&text, Map::new()), Vec::new());
         }
         let reply = match tool {
             Served::Core(tool) => call(&caller, &tool, args).await,
-            Served::Extension(declared) => call_extension(&caller, &declared, args).await,
+            Served::Extension(declared) => call_extension(&caller, &declared, args)
+                .await
+                .map(|reply| (reply, Vec::new())),
         };
-        let reply = reply.map_err(internal)?;
-        tool_result(caller.readable_reply(reply))
+        let (reply, also) = reply.map_err(internal)?;
+        tool_result(caller.readable_reply(reply), also)
     }
 
     async fn list_resources(
@@ -885,31 +911,40 @@ fn unconfirmed_loss(name: &str, args: &Map<String, Value>) -> bool {
 }
 
 /// `McpWorkspace#call`: a read runs now; a write goes through
-/// `Ai::Executor`, so it is recorded with what undo needs.
+/// `Ai::Executor`, so it is recorded with what undo needs. With a write's
+/// answer comes a line for each of the token owner's workflows it starts.
 async fn call(
     caller: &Caller,
     tool: &workspace::Tool,
     args: Map<String, Value>,
-) -> Result<Reply, ApiError> {
+) -> Result<(Reply, Vec<String>), ApiError> {
     let pool = &caller.state.pool;
     let ws = caller.ws();
     let name = tool.name;
+    let alone = |reply: Reply| (reply, Vec::new());
     match name {
         "notes_publication_get" | "notes_publish" | "notes_unpublish" => {
-            return publication(caller, name, &args).await;
+            return publication(caller, name, &args).await.map(alone);
         }
         "search" => {
             let mut conn = pool.acquire().await?;
             let query = args.get("query").map(params::to_s).unwrap_or_default();
             let found = workspace::search(&mut conn, &ws, &query, |s| caller.allowed(s)).await;
-            return workspace::reply(found);
+            return workspace::reply(found).map(alone);
+        }
+        "workflows_list" => {
+            let mut conn = pool.acquire().await?;
+            let listed = workflows::watching(&mut conn, ws.account_id, caller.user.id).await?;
+            return workspace::reply(Ok(Value::Array(listed))).map(alone);
         }
         _ if !tool.write => {
             let mut conn = pool.acquire().await?;
             // Reads only: whatever a read logs is dropped.
             let mut writes = Writes::new(ws.account_id);
             let session = Some(&caller.session);
-            return workspace::run(&mut conn, &ws, session, &mut writes, name, &args).await;
+            return workspace::run(&mut conn, &ws, session, &mut writes, name, &args)
+                .await
+                .map(alone);
         }
         _ => {}
     }
@@ -928,7 +963,7 @@ async fn call(
         .await?
         .ok_or_else(ApiError::not_found)?;
     if sealed && unconfirmed_loss(name, &args) {
-        return Ok(workspace::failure(SEALED_LOSS, Map::new()));
+        return Ok(alone(workspace::failure(SEALED_LOSS, Map::new())));
     }
     let (events, reply) = if sealed {
         let (events, reply) =
@@ -973,14 +1008,22 @@ async fn call(
             Ok((events, None)) => (events, workspace::failure("not found", Map::new())),
             // Dropping the transaction drops the proposed action too.
             Err(Failure::Refused(message)) => {
-                return Ok(workspace::failure(&message, Map::new()));
+                return Ok(alone(workspace::failure(&message, Map::new())));
             }
             Err(Failure::Api(error)) => return Err(error),
         }
     };
+    let starts = workflows::started_by_write(
+        &mut tx,
+        ws.account_id,
+        caller.user.id,
+        caller.session.client_name(),
+        events.changed(),
+    )
+    .await?;
     tx.commit().await?;
     events.send(pool);
-    Ok(reply)
+    Ok((reply, starts))
 }
 
 /// An MCP client's change in the change list (`AiAction`).
@@ -1126,10 +1169,10 @@ mod tests {
                         })
                     })
                     .collect();
-                let scope = if tool.scope == ANY_READ {
-                    "any_read"
-                } else {
-                    tool.scope
+                let scope = match tool.scope {
+                    ANY_READ => "any_read",
+                    ANY_WRITE => "any_write",
+                    scope => scope,
                 };
                 json!({
                     "name": tool.name,
