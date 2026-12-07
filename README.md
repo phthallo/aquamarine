@@ -1,17 +1,23 @@
 # Aquamarine
 
-A hosted workspace for tasks, pages, calendar and routines. A Rust server
+<p align="center">
+  <img src="docs/images/hero.png" width="100%" alt="Aquamarine: a second brain on your own server. The Today screen shows a timeline of the day, the task to do now and today's note.">
+</p>
+
+A hosted workspace for tasks, notes, calendar and routines. A Rust server
 (axum and sqlx, on Postgres) serves a JSON API and a SolidJS client, built once
 for the web app and the Tauri desktop app, plus a browser extension. Each
 workspace is a tenant, and a person can belong to several.
 
-![Today](docs/images/today.png)
+<p align="center">
+  <img src="docs/images/calendar.png" width="100%" alt="The week calendar in the dark theme, with events and scheduled tasks side by side">
+</p>
+<p align="center">
+  <img src="docs/images/notes.png" width="49%" alt="A note with an outline, a checklist and a link to another note">
+  <img src="docs/images/lists.png" width="49%" alt="Lists, with tasks grouped by day and tagged by project">
+</p>
 
-| Tasks | Calendar | Pages |
-|---|---|---|
-| ![Tasks](docs/images/tasks.png) | ![Calendar](docs/images/calendar.png) | ![A page](docs/images/page.png) |
-
-Integrations: Slack, Google Calendar and Todoist. Pages import from and export
+Integrations: Slack, Google Calendar and Todoist. Notes import from and export
 to Obsidian vaults. Ask, an optional AI page, is off by default (`docs/no-ai.md`).
 
 ## Run it locally
