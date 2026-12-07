@@ -1236,13 +1236,14 @@ async fn update(
         ));
     }
     let mut changes = Changes::new(account);
+    let saved_at = page.updated_at;
     let mut save = Save::update(page);
     save.assign(&mut tx, account, &params, false).await?;
     save.assign_sealed(&params)?;
     let page = save
         .run(&mut tx, account, &mut changes, keys.as_ref())
         .await?;
-    if page.sealed() {
+    if page.sealed() && page.updated_at != saved_at {
         // Undo of an earlier AI change is refused from here on, so the
         // ciphertext kept for it goes now and not with the daily clean-up.
         crate::routes::ai::actions::forget_page_undo_text(&mut tx, account, page.id).await?;

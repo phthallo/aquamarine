@@ -5487,6 +5487,9 @@ fn workflow_start_failures(env: &Env) -> Outcome {
         "CREATE OR REPLACE FUNCTION contract_refuse_run() RETURNS trigger AS \
          $$ BEGIN RAISE EXCEPTION 'contract: no run starts'; END $$ LANGUAGE plpgsql",
     ))?;
+    env.exec(sqlx::query(
+        "DROP TRIGGER IF EXISTS contract_refuse_run ON ai_runs",
+    ))?;
     env.exec(sqlx::query(&format!(
         "CREATE TRIGGER contract_refuse_run BEFORE INSERT ON ai_runs FOR EACH ROW \
          WHEN (NEW.workflow_id = '{workflow}' AND NEW.status = 'running') \

@@ -1467,7 +1467,11 @@ change." Resuming sets `may_loop` to null and `workflows.resumed_at`; runs
 from before the resume no longer count. The server cannot
 tell a client that reacts by itself from a person asking it to, so this is a
 guess. Only changes logged as `mcp` are counted: a loop through the REST API
-or a webhook is not flagged, only held to 24 runs in 24 hours. `GET /workflows/writers?record=Task` answers `{"mcp_writers":
+or a webhook is not flagged, only held to 24 runs in 24 hours. In a shared
+workspace another member's change starts the workflow too, so the
+notification and `may_loop` can name that member's token; and a task a
+workflow made shows `created_by` `Workflow: <name>` to every member.
+`GET /workflows/writers?record=Task` answers `{"mcp_writers":
 [names]}`: the member's own tokens that are limited to scopes or to a
 workspace, are not an extension's, may write that record kind in this
 workspace, have not expired and were used in the last 30 days. The server
