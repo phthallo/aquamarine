@@ -428,10 +428,6 @@ select { appearance: auto; }
 .project-row .count { margin-left: auto; color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
 
 /* Task views (shared with the desktop app) */
-.vswitch { display: flex; gap: 2px; flex-wrap: wrap; margin-bottom: 16px; padding: 3px; background: var(--surface); border-radius: 999px; width: max-content; max-width: 100%; }
-.vswitch a, .vswitch button { padding: 5px 12px; border-radius: 999px; color: var(--ink-2); font-size: 13px; border: 0; background: none; cursor: pointer; }
-.vswitch a:hover, .vswitch button:hover { color: var(--ink); text-decoration: none; }
-.vswitch a[aria-current="page"], .vswitch button[aria-pressed="true"] { background: var(--bg); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); font-weight: 500; }
 .view { min-width: 0; }
 .vfilter { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: -8px 0 12px; }
 .vfilter input, .vfilter select { min-height: 30px; padding: 0 8px; font-size: 13px; width: auto; }
@@ -648,13 +644,8 @@ select { appearance: auto; }
 
 /* Settings */
 .settings { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: calc(var(--space) * 4); }
-.settings nav { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 24px; align-self: start; }
-.settings nav a { padding: 6px 8px; border-radius: var(--radius); color: var(--ink); }
-.settings nav a[aria-current="page"] { background: var(--accent-soft); color: var(--ink); font-weight: 500; }
-.settings nav a:hover { background: var(--surface); text-decoration: none; }
-.settings nav .group { font-size: 12px; color: var(--ink-3); margin: 10px 8px 2px; }
 .settings .pane { max-width: 640px; min-width: 0; }
-@media (max-width: 760px) { .settings { grid-template-columns: 1fr; } .settings nav { position: static; flex-direction: row; flex-wrap: wrap; } .settings nav .group { display: none; } }
+@media (max-width: 760px) { .settings { grid-template-columns: 1fr; } }
 .provider { display: grid; grid-template-columns: 1fr auto; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line); }
 .provider h3 { display: flex; gap: 8px; align-items: center; }
 .token { font-family: var(--font-mono); font-size: 13px; background: var(--surface); padding: 8px 10px; border-radius: var(--radius); word-break: break-all; user-select: all; }
