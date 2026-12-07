@@ -1,0 +1,134 @@
+import { For, Match, Show, Switch } from "solid-js";
+import type { ToolProperty, WorkflowTool } from "../../types";
+
+// What the form holds for each argument: an input's text, or a checkbox's state.
+export type ToolValues = Record<string, string | boolean>;
+
+type Kind = "select" | "checkbox" | "number" | "text" | "textarea" | "json";
+
+// As in the extension forms (`fieldKind` in extensions/ui.js).
+const LONG_TEXT = 200;
+
+function typeOf(prop: ToolProperty) {
+  const types = (Array.isArray(prop.type) ? prop.type : [prop.type]).filter((t) => t && t !== "null");
+  return types.length === 1 ? types[0] : undefined;
+}
+
+// A property the form has no input for is written as JSON.
+function kindOf(prop: ToolProperty): Kind {
+  if (Array.isArray(prop.enum)) return prop.enum.every((v) => ["string", "number", "boolean"].includes(typeof v)) ? "select" : "json";
+  const type = typeOf(prop);
+  if (type === "boolean") return "checkbox";
+  if (type === "integer" || type === "number") return "number";
+  if (type === "string") return prop["x-input"] === "textarea" || (prop.maxLength ?? 0) > LONG_TEXT ? "textarea" : "text";
+  return "json";
+}
+
+const labelOf = (key: string, prop: ToolProperty) => prop.title || (key.charAt(0).toUpperCase() + key.slice(1)).replace(/[_-]+/g, " ");
+
+function fieldsOf(tool: WorkflowTool) {
+  const required = new Set(tool.input_schema?.required ?? []);
+  return Object.entries(tool.input_schema?.properties ?? {}).map(([key, given]) => {
+    const prop: ToolProperty = given && typeof given === "object" ? given : {};
+    return { key, prop, kind: kindOf(prop), label: labelOf(key, prop), required: required.has(key) };
+  });
+}
+
+// The inputs' values for `saved` arguments, or for the schema's defaults.
+export function toolValues(tool: WorkflowTool, saved?: Record<string, unknown> | null): ToolValues {
+  const values: ToolValues = {};
+  for (const { key, prop, kind } of fieldsOf(tool)) {
+    const value = saved && key in saved ? saved[key] : prop.default;
+    if (kind === "checkbox") values[key] = value === true;
+    else if (kind === "json") values[key] = value === undefined ? "" : JSON.stringify(value, null, 2);
+    else if (kind === "select") values[key] = prop.enum!.includes(value) ? String(value) : "";
+    else values[key] = value == null ? "" : String(value);
+  }
+  return values;
+}
+
+// The arguments to save, typed as the schema says, or what is wrong with the
+// first input that can't be read. An optional input left empty is left out,
+// and so is an optional checkbox left unchecked unless it is on by default.
+export function toolArguments(tool: WorkflowTool, values: ToolValues): { arguments: Record<string, unknown> } | { error: string } {
+  const out: Record<string, unknown> = {};
+  for (const { key, prop, kind, label, required } of fieldsOf(tool)) {
+    if (kind === "checkbox") {
+      const on = values[key] === true;
+      if (on || required || prop.default === true) out[key] = on;
+      continue;
+    }
+    const text = String(values[key] ?? "").trim();
+    if (!text) {
+      if (required) return { error: `${label} is required.` };
+      continue;
+    }
+    if (kind === "number") {
+      const number = Number(text);
+      if (!Number.isFinite(number)) return { error: `${label} must be a number.` };
+      if (typeOf(prop) === "integer" && !Number.isInteger(number)) return { error: `${label} must be a whole number.` };
+      out[key] = number;
+    } else if (kind === "select") {
+      out[key] = prop.enum!.find((v) => String(v) === text);
+    } else if (kind === "json") {
+      try {
+        out[key] = JSON.parse(text);
+      } catch {
+        return { error: `${label} must be valid JSON.` };
+      }
+    } else {
+      out[key] = text;
+    }
+  }
+  return { arguments: out };
+}
+
+// One input for each argument of `tool`, in the schema's order.
+export function ToolFields(props: { tool: WorkflowTool; values: ToolValues; onChange: (key: string, value: string | boolean) => void }) {
+  const text = (key: string) => String(props.values[key] ?? "");
+  const fields = () => fieldsOf(props.tool);
+  return (
+    <Show when={fields().length}>
+      <div class="ai-fields">
+        <For each={fields()}>{(f) => {
+          const set = (e: { currentTarget: { value: string } }) => props.onChange(f.key, e.currentTarget.value);
+          const placeholder = f.required ? undefined : "Optional";
+          const hint = <Show when={f.prop.description}><span class="hint">{f.prop.description}</span></Show>;
+          return (
+            <Show when={f.kind !== "checkbox"} fallback={
+              <div class="field">
+                <label class="check"><input type="checkbox" checked={props.values[f.key] === true} onChange={(e) => props.onChange(f.key, e.currentTarget.checked)} />{f.label}</label>
+                {hint}
+              </div>
+            }>
+              <label class="field" classList={{ wide: f.kind === "textarea" || f.kind === "json" }}>
+                <span class="label">{f.label}</span>
+                <Switch>
+                  <Match when={f.kind === "select"}>
+                    <select required={f.required} value={text(f.key)} onChange={set}>
+                      <option value="">{f.required ? "" : "None"}</option>
+                      <For each={f.prop.enum}>{(v) => <option value={String(v)} selected={String(v) === text(f.key)}>{String(v)}</option>}</For>
+                    </select>
+                  </Match>
+                  <Match when={f.kind === "number"}>
+                    <input type="number" required={f.required} placeholder={placeholder} step={typeOf(f.prop) === "integer" ? 1 : "any"} min={f.prop.minimum} max={f.prop.maximum} value={text(f.key)} onInput={set} />
+                  </Match>
+                  <Match when={f.kind === "text"}>
+                    <input type="text" required={f.required} placeholder={placeholder} maxLength={f.prop.maxLength} value={text(f.key)} onInput={set} />
+                  </Match>
+                  <Match when={f.kind === "textarea"}>
+                    <textarea rows={4} required={f.required} placeholder={placeholder} maxLength={f.prop.maxLength} value={text(f.key)} onInput={set} />
+                  </Match>
+                  <Match when={f.kind === "json"}>
+                    <textarea rows={4} required={f.required} placeholder={f.required ? "JSON" : "JSON, optional"} spellcheck={false} value={text(f.key)} onInput={set} />
+                  </Match>
+                </Switch>
+                {hint}
+              </label>
+            </Show>
+          );
+        }}</For>
+      </div>
+    </Show>
+  );
+}

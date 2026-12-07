@@ -3,7 +3,7 @@ import type {
   SearchResults, StoredAttachment, TagUse, Task, Today, Webhook
 } from "./types";
 import type { GithubWebStart, Onboarding, OnboardingStep, OnboardingUpdate, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
-import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs } from "./types";
+import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowTool } from "./types";
 import type { Sealing } from "./sealing";
 import { filterParams, type SearchFilters } from "./search_filters";
 import type { SectionEdit } from "./extensions/sections";
@@ -566,6 +566,8 @@ export class Api {
   createWorkflow(attrs: WorkflowAttrs) { return this.post<Workflow>("/workflows", attrs); }
   updateWorkflow(id: string, attrs: Partial<WorkflowAttrs> & { enabled?: boolean }) { return this.patch<Workflow>(`/workflows/${id}`, attrs); }
   deleteWorkflow(id: string) { return this.delete(`/workflows/${id}`); }
+  // The tools a workflow may run by itself, with no AI.
+  workflowTools() { return this.get<WorkflowTool[]>("/workflows/tools"); }
   // Refused with 422 while a run of it has not finished, and when the run
   // could not start; that failed run is saved.
   runWorkflow(id: string) { return this.post<{ run_id: string }>(`/workflows/${id}/run`); }

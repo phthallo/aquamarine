@@ -162,16 +162,19 @@ describe("settings sections", () => {
     document.body.append(el);
     await wait();
     const form = () => el.querySelector<HTMLFormElement>("form:has(#workflow-name)")!;
+    // By its visible label, or by its name where it has no visible label.
     const field = <T extends HTMLElement = HTMLInputElement>(label: string) =>
-      [...form().querySelectorAll(".field")].find((f) => f.querySelector(".label")!.textContent === label)!.querySelector<T>("input, select, textarea")!;
+      form().querySelector<T>(`:is(input, select, textarea)[aria-label="${label}"]`)
+      ?? [...form().querySelectorAll(".field")].find((f) => f.querySelector(".label")?.textContent === label)?.querySelector<T>("input, select, textarea") as T;
     // The menu's item runs once the menu has closed, which jsdom never
-    // reports, so after the 400 ms fallback in ui/menu-defer.
+    // reports, so after the 400 ms fallback in ui/menu-defer. An earlier
+    // menu stays in the document for the same reason; the open one is last.
     const pick = async (name: string, item: string) => {
       const trigger = el.querySelector<HTMLElement>(`[aria-label="${name} actions"]`)!;
       trigger.focus();
       trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
       await wait();
-      const entry = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent === item)!;
+      const entry = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].filter((i) => i.textContent === item).at(-1)!;
       entry.focus();
       entry.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
       await wait(450);
@@ -224,7 +227,7 @@ describe("settings sections", () => {
         choose("Record", "CalendarEvent");
         choose("Change", "deleted");
       });
-      const plain = { saves: false, fetches: false, remote_server_ids: [], days: null, run_at: null, every_hours: null, on_record: null, on_action: null };
+      const plain = { saves: false, fetches: false, remote_server_ids: [], tool: null, tool_arguments: null, days: null, run_at: null, every_hours: null, on_record: null, on_action: null };
       expect(sent("POST", "/workflows")).toEqual([
         { ...plain, name: "By hand", instructions: "Do By hand", trigger: "manual" },
         { ...plain, name: "Mornings", instructions: "Do Mornings", trigger: "schedule", days: "MO,WE", run_at: "06:30", saves: true, fetches: true, remote_server_ids: ["s1"] },
@@ -407,6 +410,197 @@ describe("settings sections", () => {
       button(rowOf(el, "News"), "Runs").click();
       await wait();
       expect([...el.querySelectorAll(".ai-history-thread li")].map((li) => li.querySelector(".muted")?.textContent)).toEqual(["Waiting for one of your devices", "Added when you opened the app"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  const notion = { id: "s1", name: "Notion", url: "https://mcp.notion.com/mcp", enabled: true, auth_kind: "none", status: "ready", last_error: null, tools: [] };
+  const workflowTools = [
+    {
+      name: "routines_start", label: "Start a routine", description: "Starts a routine now.", server: null, server_id: null,
+      input_schema: {
+        type: "object",
+        properties: {
+          routine_id: { type: "string", title: "Routine", description: "The routine's id." },
+          count: { type: "integer" },
+          ratio: { type: "number" },
+          notify: { type: "boolean" },
+          mode: { type: "string", enum: ["quick", "full"] },
+          note: { type: "string", maxLength: 2000 },
+          options: { type: "object" }
+        },
+        required: ["routine_id"]
+      }
+    },
+    { name: "notion__search", label: "Search", description: "Searches Notion.", server: "Notion", server_id: "s1", input_schema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } }
+  ];
+  const stepForm = (form: () => HTMLFormElement, field: <T extends HTMLElement = HTMLInputElement>(label: string) => T) => ({
+    choose: (label: string, value: string) => {
+      const select = field<HTMLSelectElement>(label);
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    },
+    box: (label: string) => [...form().querySelectorAll("label")].find((l) => l.textContent === label)?.querySelector("input"),
+    hints: () => [...form().querySelectorAll(".hint")].map((h) => h.textContent)
+  });
+  const noteText = () => document.getElementById("note")?.textContent || "";
+
+  it("saves a workflow that runs one tool with its arguments typed as the tool's schema says, and sends only the chosen step", async () => {
+    vi.useFakeTimers();
+    try {
+      const { server, el, wait, form, field, pick } = await workflows({ ai: { servers: [notion] }, workflowTools });
+      const { choose, box, hints } = stepForm(form, field);
+      const posted = () => server.state.requests.filter((r) => r.method === "POST" && r.path === "/workflows").map((r) => r.body);
+      const plain = { saves: false, fetches: false, remote_server_ids: [], trigger: "manual", days: null, run_at: null, every_hours: null, on_record: null, on_action: null };
+
+      button(el, "Add workflow").click();
+      type(field("Name"), "Morning");
+      type(field("Instructions"), "Left behind");
+      box("Run one tool")!.click();
+      await wait();
+      expect(field("Instructions")).toBeUndefined();
+      expect(box("Fetch web pages")).toBeUndefined();
+      expect(box("Save at once")).toBeDefined();
+      expect([...field<HTMLSelectElement>("Tool").querySelectorAll("optgroup")].map((g) => [g.label, ...[...g.children].map((o) => o.textContent)])).toEqual([["Notion", "Search"]]);
+
+      choose("Tool", "routines_start");
+      expect(hints()).toContain("Starts a routine now.");
+      expect(field("Routine").required).toBe(true);
+      expect(field("Note").tagName).toBe("TEXTAREA");
+      type(field("Count"), "3");
+      type(field("Ratio"), "0.5");
+      box("Notify")!.click();
+      type(field("Options"), "{bad");
+      submit(form());
+      await wait();
+      expect(noteText()).toContain("Routine is required.");
+      type(field("Routine"), "r1");
+      submit(form());
+      await wait();
+      expect(noteText()).toContain("Options must be valid JSON.");
+      expect(posted()).toEqual([]);
+      type(field("Options"), '{"a":[1]}');
+      submit(form());
+      await wait();
+
+      // A remote tool brings its server, and nothing else of "Tools".
+      button(el, "Add workflow").click();
+      type(field("Name"), "Search");
+      box("Fetch web pages")!.click();
+      box("Run one tool")!.click();
+      await wait();
+      choose("Tool", "notion__search");
+      type(field("Query"), "plans");
+      submit(form());
+      await wait();
+
+      // Back on "Instructions" the server stays checked and the tool is not sent.
+      button(el, "Add workflow").click();
+      type(field("Name"), "Ask");
+      box("Run one tool")!.click();
+      await wait();
+      choose("Tool", "notion__search");
+      type(field("Query"), "plans");
+      box("Instructions")!.click();
+      expect(box("Notion")!.checked).toBe(true);
+      type(field("Instructions"), "Do it");
+      submit(form());
+      await wait();
+
+      expect(posted()).toEqual([
+        { ...plain, name: "Morning", instructions: null, tool: "routines_start", tool_arguments: { routine_id: "r1", count: 3, ratio: 0.5, notify: true, options: { a: [1] } } },
+        { ...plain, name: "Search", instructions: null, tool: "notion__search", tool_arguments: { query: "plans" }, remote_server_ids: ["s1"] },
+        { ...plain, name: "Ask", instructions: "Do it", tool: null, tool_arguments: null, remote_server_ids: ["s1"] }
+      ]);
+
+      // Its run has the tool's name, no reply and the one change.
+      await pick("Morning", "Run now");
+      button(rowOf(el, "Morning"), "Runs").click();
+      await wait();
+      const run = el.querySelector(".ai-history-thread .ai-run")!;
+      expect(run.querySelector(".ai-prompt")!.textContent).toBe("Start a routine");
+      expect(run.querySelector(".ai-reply")).toBeNull();
+      expect([...run.querySelectorAll(".ai-actions .summary")].map((s) => s.textContent)).toEqual(["Start a routine"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("fills the form from a saved tool and its arguments, and asks for another tool when the saved one is gone", async () => {
+    vi.useFakeTimers();
+    try {
+      const step = { ...saved, instructions: null, trigger: "manual" };
+      const { server, el, wait, form, field, pick } = await workflows({
+        workflowTools,
+        workflows: [
+          { ...step, id: "f1", name: "Morning", tool: "routines_start", tool_arguments: { routine_id: "r1", count: 2, notify: true, mode: "full", options: { a: 1 } } },
+          { ...step, id: "f2", name: "Old", tool: "gone_tool", tool_arguments: { x: 1 } }
+        ]
+      });
+      const { choose, box, hints } = stepForm(form, field);
+      const patched = (id: string) => server.state.requests.filter((r) => r.method === "PATCH" && r.path === `/workflows/${id}`).map((r) => r.body);
+
+      await pick("Morning", "Edit");
+      expect(box("Run one tool")!.checked).toBe(true);
+      expect(field<HTMLSelectElement>("Tool").value).toBe("routines_start");
+      expect(["Routine", "Count", "Ratio", "Mode", "Note"].map((label) => field(label).value)).toEqual(["r1", "2", "", "full", ""]);
+      expect(box("Notify")!.checked).toBe(true);
+      expect(JSON.parse(field("Options").value)).toEqual({ a: 1 });
+      expect(hints()).not.toContain("This tool is no longer available.");
+      type(field("Count"), "");
+      choose("Mode", "");
+      submit(form());
+      await wait();
+      expect(patched("f1").map((b) => [b.tool, b.tool_arguments])).toEqual([["routines_start", { routine_id: "r1", notify: true, options: { a: 1 } }]]);
+
+      await pick("Old", "Edit");
+      expect(field<HTMLSelectElement>("Tool").value).toBe("gone_tool");
+      expect(hints()).toContain("This tool is no longer available.");
+      submit(form());
+      await wait();
+      expect(noteText()).toContain("Choose another tool.");
+      expect(patched("f2")).toEqual([]);
+      choose("Tool", "routines_start");
+      expect(hints()).not.toContain("This tool is no longer available.");
+      type(field("Routine"), "r2");
+      submit(form());
+      await wait();
+      expect(patched("f2").map((b) => [b.tool, b.tool_arguments])).toEqual([["routines_start", { routine_id: "r2" }]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("with AI off, still adds, runs and resumes a workflow that runs one tool, and offers no instructions", async () => {
+    vi.useFakeTimers();
+    try {
+      const { server, el, wait, form, field, pick } = await workflows({
+        ai: { ai_enabled: false },
+        workflowTools,
+        workflows: [
+          { ...saved, id: "f1", name: "Fixed", trigger: "manual", instructions: null, tool: "routines_start", tool_arguments: { routine_id: "r1" }, enabled: false },
+          { ...saved, id: "a1", name: "Asks", trigger: "manual", tool: null, tool_arguments: null, enabled: false }
+        ]
+      });
+      const { box } = stepForm(form, field);
+      const sent = (method: string, path: string) => server.state.requests.filter((r) => r.method === method && r.path === path).map((r) => r.body);
+
+      button(el, "Add workflow").click();
+      await wait();
+      expect(box("Instructions")!.disabled).toBe(true);
+      expect(box("Instructions")!.closest("label")!.title).toBe("Turn on Use AI first.");
+      expect(box("Run one tool")!.checked).toBe(true);
+      expect(field("Tool")).toBeDefined();
+      button(el, "Cancel").click();
+
+      await pick("Fixed", "Resume");
+      expect(sent("PATCH", "/workflows/f1")).toEqual([{ enabled: true }]);
+      await pick("Fixed", "Run now");
+      expect(sent("POST", "/workflows/f1/run")).toHaveLength(1);
+
+      await pick("Asks", "Resume");
+      expect(sent("PATCH", "/workflows/a1")).toEqual([]);
     } finally {
       vi.useRealTimers();
     }
