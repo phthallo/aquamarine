@@ -326,7 +326,7 @@ function CalendarWidget(props: WidgetProps) {
       .flatMap(([d, list]) => list.map((item) => ({ day: d, ...item }))).slice(0, 8);
   };
   const dayName = (ymd: string) => { const [y, m, d] = ymd.split("-").map(Number); return `${fmtWeekday(new Date(y, m - 1, d))} ${d}`; };
-  const openDay = (ymd: string) => props.nav.open("tasks/list", { filter: { from: ymd, to: ymd } });
+  const openDay = (ymd: string) => props.nav.open("calendar", { filter: { date: ymd } });
   const cells = () => {
     const [y, m] = month().split("-").map(Number);
     const lead = (first().getDay() - weekStart() + 7) % 7;

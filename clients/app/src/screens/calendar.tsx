@@ -85,7 +85,9 @@ function storedZone() {
 }
 const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-export function CalendarView(props: { store: Store; nav: Nav }) {
+// `date`: the day to open on. `onDate` hears each day shown after it, or
+// null back on today, so the tab that opened it keeps the day it shows.
+export function CalendarView(props: { store: Store; nav: Nav; date?: string; onDate?: (date: string | null) => void }) {
   const store = useStore(props.store);
   const startsOnSunday = () => store().pref("week_start") === "sunday";
   const [picked, setPicked] = createSignal<Mode>(lastMode);
@@ -113,7 +115,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
       else localStorage.removeItem(ZONE_KEY);
     } catch { /* storage unavailable */ }
   };
-  const [anchor, setAnchor] = createSignal(store().today?.date || dayIn(new Date(), zone()));
+  const [anchor, setAnchor] = createSignal(props.date || store().today?.date || dayIn(new Date(), zone()));
   const [data, setData] = createSignal<Calendar | null>(null);
   const [error, setError] = createSignal("");
   const [version, setVersion] = createSignal(0);
@@ -147,6 +149,8 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
     }
   }));
   onCleanup(() => { generation++; });
+
+  createEffect(on(anchor, (day) => props.onDate?.(day === today() ? null : day), { defer: true }));
 
   const reload = () => setVersion((v) => v + 1);
   const step = (by: number) => setAnchor(addDays(range().from, by * DAYS[mode()]));
@@ -1025,6 +1029,6 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
 }
 
 
-export function calendarScreen(store: Store, nav: Nav): Screen {
-  return mountScreen(() => <CalendarView store={store} nav={nav} />, "page wide calendar-page");
+export function calendarScreen(store: Store, nav: Nav, date?: string, onDate?: (date: string | null) => void): Screen {
+  return mountScreen(() => <CalendarView store={store} nav={nav} date={date} onDate={onDate} />, "page wide calendar-page");
 }

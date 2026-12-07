@@ -27,6 +27,7 @@ import { Bug, Keyboard } from "lucide-solid";
 import { confirmLeave } from "./confirm";
 import { desktopKeys, inTauri, openExternal, reloadApp } from "../platform";
 import { screenFor } from "./routes";
+import { calendarScreen } from "./calendar";
 import { currentRoute } from "../merged_routes";
 import { projectEditor } from "./projects";
 import { tagRoute } from "./tag";
@@ -241,6 +242,9 @@ export function Shell(props: { store: Store }) {
         onFilter: (filter) => ws.setTabFilter(filter),
         onView: (view) => nav.replace(`tasks/${view}`)
       });
+    }
+    if (path === "calendar" && /^\d{4}-\d{2}-\d{2}$/.test(String(tab?.filter?.date))) {
+      return calendarScreen(s, nav, tab.filter.date, (date) => ws.setTabFilter(date ? { date } : undefined));
     }
     if (head === "page" && id === "new") {
       const title = pendingTitle;
