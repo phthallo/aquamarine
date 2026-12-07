@@ -623,7 +623,8 @@ export function fakeServer(options = {}) {
       if (w.fetches || w.remote_server_ids?.length) return [422, "A workflow that reads encrypted data can't fetch web pages or use remote servers."];
       if (g.saves !== w.saves) return [409, "This workflow's Changes setting changed since you confirmed. Confirm again."];
       const at = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(g.expires_at ?? "") ? Date.parse(g.expires_at) : NaN;
-      if (!(at > Date.now() && at <= Date.now() + 91 * 86_400_000)) return [422, "Expires at must be a time in UTC such as 2027-01-06T00:00:00Z, within the next 90 days"];
+      // The server allows 90 days and an hour (MAX_AHEAD).
+      if (!(at > Date.now() && at <= Date.now() + (90 * 24 + 1) * 3_600_000)) return [422, "Expires at must be a time in UTC such as 2027-01-06T00:00:00Z, within the next 90 days"];
       if (g.provider_host !== "api.anthropic.com") return [422, "Provider host must be api.anthropic.com, the host of your AI model"];
       if (g.web_search && g.search_host !== "api.search.brave.com") return [422, "Search host must be api.search.brave.com, the host of your web search"];
       if (!g.collections?.length) return [422, "Collections must list at least one collection"];
