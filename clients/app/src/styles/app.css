@@ -248,14 +248,15 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .wtab:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .drag-source { opacity: 0.5; }
 .widget-body { padding: 8px 12px; font-size: var(--text-sm); overflow: auto; min-height: 0; flex: 1; }
-.widget-body .empty { color: var(--ink-3); padding: 4px 0; font-size: var(--text-sm); }
+.widget-body .empty { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--ink-3); padding: 4px 0; font-size: var(--text-sm); }
+.widget-body:not(.screen) .empty a { padding: 0; color: var(--accent-text); }
 /* A whole screen in a pane: its own page padding, scaled down, in place of the widget's. */
 .widget-body.screen { padding: 0; font-size: inherit; container-type: size; scrollbar-gutter: stable; }
 .widget-body.screen > .page { padding: 16px 16px 48px; }
 .widget-body.screen > .page > header h1 { font-size: var(--text-xl); }
-/* Section labels in widgets; a note's own headings and a screen's keep their sizes. */
-.widget-body:not(.screen) h3:not(.prose *) { font-size: var(--text-2xs); font-weight: 600; color: var(--ink-3); margin: 8px 0 4px; text-transform: none; }
-.widget-body:not(.screen) h3:not(.prose *):first-child { margin-top: 0; }
+/* Section labels in widgets (WidgetHeading). */
+.widget-heading { font-size: var(--text-2xs); font-weight: 600; color: var(--ink-3); margin: 8px 0 4px; text-transform: none; }
+.widget-heading:first-child { margin-top: 0; }
 .widget-body:not(.screen) a { display: block; padding: 2px 0; color: var(--ink-2); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (hover: hover) and (pointer: fine) { .widget-body:not(.screen) a:hover { color: var(--ink); } }
 .widget-body:not(.screen) .prose a { display: inline; padding: 0; white-space: normal; }
@@ -265,7 +266,6 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .project-list .dot { flex: none; background: var(--c); }
 .project-list .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .project-list .count { flex: none; color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
-.project-empty { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .widget-body:not(.screen) a.missing { color: var(--ink-3); }
 .link-graph-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 28px; margin-bottom: 4px; }
 .link-graph-count { color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
@@ -379,8 +379,6 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 }
 .routine-widget .routine-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--text-sm); }
 .routine-widget .routine-foot .late { color: var(--warn); }
-.routine-widget .routine-empty { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; color: var(--ink-3); font-size: var(--text-sm); }
-.routine-widget .routine-empty a { color: var(--accent-text); }
 .widget-body .prose { font-size: var(--text-sm); line-height: 1.5; }
 .widget-body .prose > :first-child { margin-top: 0; }
 .widget-body .task { padding: 4px 0; }
@@ -393,7 +391,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 /* Task list: under a heading per day in a full tile; the detailed list's groups as columns. */
 .simple-tasks.grouped { max-width: 720px; }
 .simple-tasks.grouped section + section { margin-top: 12px; }
-.simple-tasks.grouped h3 { margin: 0 0 2px; }
+.simple-tasks.grouped .widget-heading { margin: 0 0 2px; }
 [data-tile="full"] > .widget-body .compact-views .vlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; align-items: start; }
 [data-tile="full"] > .widget-body .compact-views .vlist .vgroup { margin-bottom: 0; }
 /* Task widget: the title as heading, its date and tags, then notes and subtasks. */
@@ -2083,7 +2081,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 }
 .erow textarea { min-height: 36px; resize: none; overflow: hidden; }
 .erow .check { padding-left: 11px; white-space: nowrap; }
-.erow .range { display: flex; align-items: center; gap: 2px; }
+.erow .range { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; }
 .erow .range input { padding-right: 6px; }
 /* The sheet scrolls and would clip a floating list, so suggestions push
    the rows below them down instead. */
@@ -2134,11 +2132,11 @@ span.ai-due { cursor: default; line-height: 22px; }
 .task-editor .flag[data-level="1"] svg { color: var(--ink-2); }
 .task-editor .flag:is([data-level="2"], [data-level="3"]) :is(svg, select) { color: var(--warn); }
 .task-editor .flag[data-level="3"] svg { fill: currentColor; }
-.task-editor .te-add { display: flex; flex-wrap: wrap; gap: 2px 4px; margin: 6px 0 0 39px; }
-.task-editor .te-add button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 8px; border: 0; border-radius: var(--radius); background: none; font: inherit; font-size: var(--text-sm); color: var(--ink-3); cursor: pointer; transition: background-color var(--t-state) var(--ease-out), color var(--t-state) var(--ease-out); }
-.task-editor .te-add button:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
-.task-editor .te-add svg { width: 14px; height: 14px; }
-@media (hover: hover) { .task-editor .te-add button:hover { background: var(--state-hover); color: var(--ink); } }
+:is(.task-editor, .event-editor) .te-add { display: flex; flex-wrap: wrap; gap: 2px 4px; margin: 6px 0 0 39px; }
+:is(.task-editor, .event-editor) .te-add button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 8px; border: 0; border-radius: var(--radius); background: none; font: inherit; font-size: var(--text-sm); color: var(--ink-3); cursor: pointer; transition: background-color var(--t-state) var(--ease-out), color var(--t-state) var(--ease-out); }
+:is(.task-editor, .event-editor) .te-add button:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
+:is(.task-editor, .event-editor) .te-add svg { width: 14px; height: 14px; }
+@media (hover: hover) { :is(.task-editor, .event-editor) .te-add button:hover { background: var(--state-hover); color: var(--ink); } }
 .task-editor .linked-from { margin: 8px 0 0 36px; }
 .task-editor .te-actions { display: flex; align-items: center; gap: 4px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .task-editor .te-actions .end { margin-left: auto; font-size: var(--text-sm); }

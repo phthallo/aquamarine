@@ -4,6 +4,7 @@ import type { Store } from "../store";
 import type { Report } from "../types";
 import { Button } from "~/ui/button";
 import { Stepper } from "~/ui/stepper";
+import { WidgetEmpty, WidgetHeading } from "~/ui/widget";
 import { LoadState } from "./load_state";
 import { fmtDay, fmtDayMonth, fmtMinutes, fmtSecondsShort, fmtWeekday, isoDate } from "../format";
 
@@ -47,7 +48,7 @@ export function WeekCard(props: { store: Store; detailed?: boolean }) {
         </Stepper>
       </div>
       <Show when={data()} fallback={<LoadState error={error()} retry={load} />}>{(r) => (
-        <Show when={!r().empty} fallback={<p class="empty">Nothing recorded this week</p>}>
+        <Show when={!r().empty} fallback={<WidgetEmpty text="Nothing recorded this week" />}>
           <dl class="week-figures">
             <div><dt>Focused</dt><dd>{fmtMinutes(r().focus_minutes) || "0 min"}</dd></div>
             <div><dt>Flow sessions (25 min+)</dt><dd>{r().flow_sessions}</dd></div>
@@ -57,7 +58,7 @@ export function WeekCard(props: { store: Store; detailed?: boolean }) {
           </dl>
           <Show when={props.detailed !== false}>
           <section class="section">
-            <h3>By day</h3>
+            <WidgetHeading>By day</WidgetHeading>
             <div class="bars">
               <For each={r().by_day}>{(day) => (
                 <div class={day.date === r().peak_day ? "bar peak" : "bar"} title={`${fmtMinutes(day.focus_minutes) || "0 min"} focused, ${day.tasks_done} done`}>
@@ -71,7 +72,7 @@ export function WeekCard(props: { store: Store; detailed?: boolean }) {
           <div class="grid-2">
             <Show when={r().by_project.length}>
               <section class="section">
-                <h3>By project</h3>
+                <WidgetHeading>By project</WidgetHeading>
                 <table>
                   <tbody>
                     <For each={r().by_project}>{(row) => (
@@ -83,7 +84,7 @@ export function WeekCard(props: { store: Store; detailed?: boolean }) {
             </Show>
             <Show when={r().routine_runs.length}>
               <section class="section">
-                <h3>Routines</h3>
+                <WidgetHeading>Routines</WidgetHeading>
                 <table>
                   <tbody>
                     <For each={r().routine_runs}>{(run) => (

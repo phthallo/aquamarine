@@ -20,6 +20,7 @@ import { ROUTE_NAMES } from "./routes";
 import { currentRoute } from "../merged_routes";
 import { observeTile, type TileSize } from "~/ui/responsive";
 import { IconButton } from "~/ui/icon-button";
+import { WidgetBody, WidgetEmpty } from "~/ui/widget";
 
 // Lucide "puzzle", for every extension widget in the tray.
 const PUZZLE = "M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z";
@@ -574,7 +575,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
           <div class="drop-overlay" hidden />
           <Show when={widget()} keyed>{(w) => {
             const def = widgetByKind(w.kind);
-            return def ? <Dynamic component={def.component} store={store} nav={nav} config={w} view={view} tools={tools} size={size} head={head} /> : <div class="empty">Unknown widget</div>;
+            return def ? <Dynamic component={def.component} store={store} nav={nav} config={w} view={view} tools={tools} size={size} head={head} /> : <WidgetBody><WidgetEmpty text="Unknown widget" /></WidgetBody>;
           }}</Show>
         </div>
       </section>
