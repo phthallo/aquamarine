@@ -65,6 +65,162 @@ const LABELS: &[(&str, &str)] = &[
     ("projects_archive", "Archive a project"),
 ];
 
+/// Arguments of the workspace's tools that the form leaves out unless the
+/// tool requires them: record ids a person would have to look up, and
+/// confirmations meant for MCP clients. A step saved through the API may
+/// still hold them.
+const HIDDEN: &[&str] = &[
+    "confirm",
+    "confirm_takedown",
+    "domain_id",
+    "original_date",
+    "page_id",
+    "parent_id",
+    "project_id",
+    "record_refs",
+    "series_id",
+    "source_anchor",
+];
+
+const A_TIME: &str = "A date and time, such as 2026-12-08T09:00";
+
+/// The form's hint for an argument of the workspace's tools, in place of
+/// the one written for the model.
+const ARGUMENT_HINTS: &[(&str, &str)] = &[
+    (
+        "due_on",
+        "The day the task is for, such as 2026-12-08. Without one it shows on Today.",
+    ),
+    (
+        "date",
+        "In place of the note's id: the day of a daily note, such as 2026-12-08, or today. The note is made when missing.",
+    ),
+    (
+        "recurrence",
+        "How the event repeats, as an iCalendar RRULE such as FREQ=WEEKLY;BYDAY=MO,WE",
+    ),
+    (
+        "excluded_dates",
+        "The days of the occurrences the event skips, such as 2026-12-08. Replaces the whole list.",
+    ),
+    ("starts_at", A_TIME),
+    ("ends_at", A_TIME),
+    ("scheduled_at", A_TIME),
+    ("expires_at", A_TIME),
+    ("password", "4 to 72 characters"),
+];
+
+/// The form's description of a workspace tool whose own one speaks to the
+/// model.
+const TOOL_HINTS: &[(&str, &str)] = &[
+    (
+        "notes_append",
+        "Add Markdown to the end of a note, named by its id or by the day of a daily note.",
+    ),
+    (
+        "notes_publish",
+        "Publish a note, or republish it with its current text. It fails when links in it would not work for visitors.",
+    ),
+    (
+        "notes_unpublish",
+        "Take a published note offline. It fails when other published notes link to it.",
+    ),
+    ("notes_restore", "Bring back an archived page or folder."),
+    ("projects_create", "Create a project."),
+];
+
+/// A tool's description and input schema as the form shows them. A remote
+/// or extension tool's are as given; a workspace tool's lose [`HIDDEN`]
+/// arguments and speak to the person, not the model.
+fn for_form(tool: &Tool) -> (String, Value) {
+    if tool.server.is_some() || tool.extension.is_some() {
+        return (tool.description.clone(), tool.input_schema.clone());
+    }
+    let description = TOOL_HINTS
+        .iter()
+        .find(|(name, _)| *name == tool.name)
+        .map(|(_, hint)| (*hint).to_string())
+        .unwrap_or_else(|| {
+            let sealed = format!(" {}", toolbox::SEALED_WRITE_NOTE);
+            let own = tool.description.as_str();
+            own.strip_suffix(&sealed).unwrap_or(own).to_string()
+        });
+    let mut schema = tool.input_schema.clone();
+    let required: Vec<String> = schema
+        .get("required")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect();
+    if let Some(Value::Object(properties)) = schema.get_mut("properties") {
+        properties.retain(|key, _| required.contains(key) || !HIDDEN.contains(&key.as_str()));
+        for (key, hint) in ARGUMENT_HINTS {
+            if let Some(Value::Object(property)) = properties.get_mut(*key) {
+                property.insert("description".into(), json!(hint));
+            }
+        }
+    }
+    (description, schema)
+}
+
+/// What the form calls an argument: its schema's `title`, else its name with
+/// a capital and each run of `_` or `-` as a space, as `labelOf` in the
+/// client's `tool_fields.tsx` does.
+fn argument_label(schema: &Value, key: &str) -> String {
+    if let Some(title) = schema
+        .pointer(&format!(
+            "/properties/{}",
+            key.replace('~', "~0").replace('/', "~1")
+        ))
+        .and_then(|property| property.get("title"))
+        .and_then(Value::as_str)
+        .filter(|title| !title.is_empty())
+    {
+        return title.to_string();
+    }
+    let mut chars = key.chars();
+    let capital: String = match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    };
+    let mut out = String::new();
+    for c in capital.chars() {
+        if c == '_' || c == '-' {
+            if !out.ends_with(' ') {
+                out.push(' ');
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// A schema problem as `json_schema::problems` words it ("value at `/tags`
+/// is not an array"), with the argument named by its label.
+fn labelled(schema: &Value, problem: &str) -> String {
+    let Some(rest) = problem.strip_prefix("value at `/") else {
+        return problem.to_string();
+    };
+    let Some((pointer, what)) = rest.split_once("` ") else {
+        return problem.to_string();
+    };
+    let mut steps = pointer.split('/');
+    let key = steps
+        .next()
+        .unwrap_or_default()
+        .replace("~1", "/")
+        .replace("~0", "~");
+    let label = argument_label(schema, &key);
+    if steps.next().is_some() {
+        format!("{label} has a value that {what}")
+    } else {
+        format!("{label} {what}")
+    }
+}
+
 /// A short name for the form's select: the table's for a workspace tool,
 /// and the tool's own name in words for an extension's or another service's.
 fn label(tool: &Tool) -> String {
@@ -123,11 +279,12 @@ pub(crate) async fn listed(
         .await?
         .iter()
         .map(|tool| {
+            let (description, input_schema) = for_form(tool);
             json!({
                 "name": tool.name,
                 "label": label(tool),
-                "description": tool.description,
-                "input_schema": tool.input_schema,
+                "description": description,
+                "input_schema": input_schema,
                 "server": tool.server.as_ref().map(servers::Stored::name),
                 "server_id": tool.server.as_ref().map(|server| server.id.to_string()),
             })
@@ -203,11 +360,21 @@ fn arguments_problem(tool: &Tool, args: &Map<String, Value>) -> Option<String> {
             ));
         }
     }
-    Some(match toolbox::arguments_wrong(&tool.input_schema, args)? {
-        Wrong::Missing(names) => format!("Tool arguments must include {}", names.join(", ")),
-        Wrong::Invalid(problems) => {
-            format!("Tool arguments are not valid: {}", problems.join(", "))
+    let schema = &tool.input_schema;
+    Some(match toolbox::arguments_wrong(schema, args)? {
+        Wrong::Missing(names) => {
+            let labels: Vec<String> = names.iter().map(|n| argument_label(schema, n)).collect();
+            match labels.as_slice() {
+                [one] => format!("{one} is required"),
+                [first @ .., last] => format!("{} and {last} are required", first.join(", ")),
+                [] => "Tool arguments are missing".into(),
+            }
         }
+        Wrong::Invalid(problems) => problems
+            .iter()
+            .map(|problem| labelled(schema, problem))
+            .collect::<Vec<_>>()
+            .join(", "),
     })
 }
 
@@ -434,18 +601,96 @@ mod tests {
         let tool = workspace_tool("routines_start");
         let problem = |args: Value| arguments_problem(&tool, args.as_object().unwrap());
         assert_eq!(problem(json!({ "id": "r1", "finish_by": "18:00" })), None);
-        assert_eq!(
-            problem(json!({})).as_deref(),
-            Some("Tool arguments must include id")
-        );
+        assert_eq!(problem(json!({})).as_deref(), Some("Id is required"));
         assert_eq!(
             problem(json!({ "id": 7 })).as_deref(),
-            Some("Tool arguments are not valid: value at `/id` is not a string")
+            Some("Id is not a string")
         );
         assert_eq!(
             problem(json!({ "id": "r1", "when": "now" })).as_deref(),
             Some("Tool arguments can't include when")
         );
+    }
+
+    #[test]
+    fn argument_problems_name_the_field_as_the_form_labels_it() {
+        let tool = Tool {
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string" },
+                    "starts_at": { "type": "string" },
+                    "tags": { "type": "array", "items": { "type": "string" } },
+                    "x": { "type": "string", "title": "Where" },
+                },
+                "required": ["title", "starts_at", "x"],
+            }),
+            ..workspace_tool("events_create")
+        };
+        let problem = |args: Value| arguments_problem(&tool, args.as_object().unwrap());
+        assert_eq!(
+            problem(json!({ "tags": [] })).as_deref(),
+            Some("Title, Starts at and Where are required")
+        );
+        let given = json!({ "title": "a", "starts_at": "b", "x": "c" });
+        let with = |key: &str, value: Value| {
+            let mut args = given.clone();
+            args[key] = value;
+            problem(args)
+        };
+        assert_eq!(
+            with("tags", json!("work")).as_deref(),
+            Some("Tags is not an array")
+        );
+        assert_eq!(
+            with("tags", json!([1])).as_deref(),
+            Some("Tags has a value that is not a string")
+        );
+        assert_eq!(
+            argument_label(&tool.input_schema, "meeting__url-x"),
+            "Meeting url x"
+        );
+    }
+
+    #[test]
+    fn the_form_leaves_out_ids_and_confirmations_unless_required() {
+        let tools = super::super::workspace::tools();
+        let schema = |name: &str| {
+            let tool = tools.iter().find(|t| t.name == name).unwrap();
+            let tool = Tool {
+                description: tool.description.into(),
+                input_schema: tool.input_schema.clone(),
+                ..workspace_tool(name)
+            };
+            for_form(&tool)
+        };
+        let keys = |name: &str| -> Vec<String> {
+            schema(name).1["properties"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect()
+        };
+        for name in [
+            "tasks_create",
+            "events_update",
+            "notes_create",
+            "notes_publish",
+        ] {
+            let hidden: Vec<String> = keys(name)
+                .into_iter()
+                .filter(|key| HIDDEN.contains(&key.as_str()))
+                .collect();
+            assert!(hidden.is_empty(), "{name} shows {hidden:?}");
+        }
+        assert!(keys("events_update").contains(&"id".to_string()));
+        // Required, so kept.
+        assert!(keys("notes_move").contains(&"parent_id".to_string()));
+        let (_, tasks) = schema("tasks_create");
+        assert!(!tasks.to_string().contains("whenever the user"), "{tasks}");
+        let (described, _) = schema("notes_publish");
+        assert!(!described.contains("confirm"), "{described}");
     }
 
     #[test]

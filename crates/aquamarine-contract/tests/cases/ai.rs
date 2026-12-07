@@ -195,6 +195,18 @@ fn workflow_fixed_step(env: &Env) -> Outcome {
                 return Err(format!("{absent} is listed for a fixed step"));
             }
         }
+        // Ids a person would look up are left out of the form.
+        let task = listed("tasks_create").ok_or("tasks_create is not listed")?;
+        let fields = task["input_schema"]["properties"]
+            .as_object()
+            .ok_or("tasks_create has no properties")?;
+        if ["project_id", "page_id", "source_anchor", "record_refs"]
+            .iter()
+            .any(|key| fields.contains_key(*key))
+            || !fields.contains_key("title")
+        {
+            return Err(format!("tasks_create offers {:?}", fields.keys()));
+        }
 
         let step = |tool: &str, arguments: Value| json!({ "name": "Morning", "instructions": null, "tool": tool, "tool_arguments": arguments });
         for (sent, message) in [
@@ -206,10 +218,7 @@ fn workflow_fixed_step(env: &Env) -> Outcome {
                 step("notes_get", json!({ "id": routine })),
                 "The tool notes_get can't be run here",
             ),
-            (
-                step("routines_start", json!({})),
-                "Tool arguments must include id",
-            ),
+            (step("routines_start", json!({})), "Id is required"),
             (
                 step("routines_start", json!([routine])),
                 "Tool arguments must be an object",
@@ -4538,16 +4547,58 @@ fn workflow_pause_after_failures(env: &Env) -> Outcome {
         listed.same("/0/last_run/status", json!("failed"))?;
         listed.same("/0/last_run/error", done.at("/error").clone())?;
         let told = notified(&ws, &ws.token, "workflow_failed")?;
+        let error = done.at("/error").as_str().ok_or("the run has no error")?;
+        let (title, body) = if failures == 3 {
+            (
+                "News was paused after 3 failures".to_string(),
+                format!(
+                    "Resume it from its menu in Settings > Models and tools. Last error: {error}"
+                ),
+            )
+        } else {
+            ("News failed".to_string(), error.to_string())
+        };
         if told.len() != failures
-            || told
-                .iter()
-                .any(|n| n["title"] != json!("News failed") || &n["body"] != done.at("/error"))
+            || told[0]["title"] != json!(title)
+            || told[0]["body"] != json!(body)
         {
             return Err(format!("after {failures} failed runs: {told:?}"));
         }
     }
     if !notified(&ws, &lee, "workflow_failed")?.is_empty() {
         return Err("another member sees the failure notifications".into());
+    }
+    // A client that syncs learns of each one from the change feed, as
+    // GET /notifications shows it; another member's feed carries no record.
+    let fed = |token: &str| -> Result<Vec<Value>, String> {
+        let feed = ws.env.call(
+            "GET",
+            "/changes?since=0",
+            Some(token),
+            Some(&ws.account()),
+            Body::None,
+        )?;
+        feed.status(200)?;
+        Ok(feed
+            .at("/changes")
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|c| c["type"] == json!("Notification") && c["action"] == json!("created"))
+            .cloned()
+            .collect())
+    };
+    let told = notified(&ws, &ws.token, "workflow_failed")?;
+    let own = fed(&ws.token)?;
+    for notification in &told {
+        if !own.iter().any(|c| {
+            c["record_id"] == notification["id"] && c["record"]["title"] == notification["title"]
+        }) {
+            return Err(format!("the change feed lacks {notification}: {own:?}"));
+        }
+    }
+    if let Some(leaked) = fed(&lee)?.iter().find(|c| !c["record"].is_null()) {
+        return Err(format!("another member's feed shows {leaked}"));
     }
     let again = ws.post(&format!("{path}/run"), json!({}))?;
     again.status(201)?;
@@ -4556,6 +4607,11 @@ fn workflow_pause_after_failures(env: &Env) -> Outcome {
     let listed = ws.get("/workflows")?;
     listed.same("/0/failures", json!(4))?;
     listed.same("/0/enabled", json!(false))?;
+    // A workflow that was paused already is not paused by this failure.
+    let told = notified(&ws, &ws.token, "workflow_failed")?;
+    if told.len() != 4 || told[0]["title"] != json!("News failed") {
+        return Err(format!("after a fourth failed run: {told:?}"));
+    }
     let resumed = ws.patch(&path, json!({ "enabled": true }))?;
     resumed.same("/enabled", json!(true))?;
     resumed.same("/failures", json!(0))?;
@@ -6492,7 +6548,7 @@ fn workflow_key(env: &Env) -> Outcome {
         failed.same("/status", json!("failed"))?;
         failed.same(
             "/error",
-            json!("This server's encryption key changed, so this workflow's access to Notes no longer works. Confirm it again in Settings."),
+            json!("This server's encryption key changed, so this workflow's access to Notes no longer works. Confirm it again in Settings > Models and tools."),
         )?;
         if requests.lock().map_err(|e| e.to_string())?.len() != 2 {
             return Err("a copy with a changed expiry reached the model".into());
@@ -6514,7 +6570,7 @@ fn workflow_key(env: &Env) -> Outcome {
         refused.same("/status", json!("failed"))?;
         refused.same(
             "/error",
-            json!("This server's encryption key changed, so this workflow's access to Notes no longer works. Confirm it again in Settings."),
+            json!("This server's encryption key changed, so this workflow's access to Notes no longer works. Confirm it again in Settings > Models and tools."),
         )?;
         if keyed.key()?["expired"] != json!(true) {
             return Err("a copy the server's key no longer opens was deleted".into());
@@ -6636,9 +6692,8 @@ fn workflow_key_bound(env: &Env) -> Outcome {
             shown.same("/status", json!("failed"))?;
             shown.same("/error", json!(error))
         };
-        let other_provider =
-            "This workflow's access was given for 127.0.0.1:3962. Confirm it again in Settings.";
-        let redefined = "This workflow changed after it was given access to encrypted data. Confirm it again in Settings.";
+        let other_provider = "This workflow's access was given for 127.0.0.1:3962. Confirm it again in Settings > Models and tools.";
+        let redefined = "This workflow changed after it was given access to encrypted data. Confirm it again in Settings > Models and tools.";
 
         // Web search goes only to the search the copy was given with.
         ws.patch(

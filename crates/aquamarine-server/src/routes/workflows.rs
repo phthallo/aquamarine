@@ -50,6 +50,8 @@ const INSTRUCTIONS_LIMIT: usize = 4_000;
 const MAX_WORKFLOWS: i64 = 20;
 /// Consecutive failed runs after which a workflow is paused.
 const MAX_FAILURES: i32 = 3;
+/// The body of the notification that a failure paused a workflow.
+const RESUME_HINT: &str = "Resume it from its menu in Settings > Models and tools.";
 /// The kinds of trigger a workflow may have, which `GET /ai/settings`
 /// answers as `workflow_triggers`.
 pub(crate) const TRIGGERS: &[&str] = &["manual", "schedule", "interval", "change"];
@@ -2076,17 +2078,32 @@ async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
             ("workflow_review", title, None)
         }
         "failed" => {
-            sqlx::query(
-                "UPDATE workflows SET failures = failures + 1, \
-                 enabled = enabled AND failures + 1 < $2, \
-                 next_run_at = CASE WHEN failures + 1 < $2 THEN next_run_at END WHERE id = $1",
+            // `paused`: this failure paused it. "Run now" also fails a
+            // workflow that was paused already.
+            let paused: Option<bool> = sqlx::query_scalar(
+                "UPDATE workflows w SET failures = w.failures + 1, \
+                 enabled = w.enabled AND w.failures + 1 < $2, \
+                 next_run_at = CASE WHEN w.failures + 1 < $2 THEN w.next_run_at END \
+                 FROM (SELECT enabled FROM workflows WHERE id = $1 FOR UPDATE) old_row \
+                 WHERE w.id = $1 RETURNING old_row.enabled AND NOT w.enabled",
             )
             .bind(workflow)
             .bind(MAX_FAILURES)
-            .execute(&mut *conn)
+            .fetch_optional(&mut *conn)
             .await?;
+            let Some(paused) = paused else { return Ok(()) };
             let error: Option<String> = row.try_get("error")?;
-            ("workflow_failed", format!("{name} failed"), error)
+            if paused {
+                // The hint goes first: a long error is cut at 200 characters.
+                let body = match error {
+                    Some(error) => format!("{RESUME_HINT} Last error: {error}"),
+                    None => RESUME_HINT.to_string(),
+                };
+                let title = format!("{name} was paused after {MAX_FAILURES} failures");
+                ("workflow_failed", title, Some(body))
+            } else {
+                ("workflow_failed", format!("{name} failed"), error)
+            }
         }
         _ => return Ok(()),
     };

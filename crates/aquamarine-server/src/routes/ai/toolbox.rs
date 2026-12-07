@@ -54,7 +54,7 @@ const SEALED_TEXT_TOOLS: &[(&str, &str)] = &[
 /// app seals what they write when the change is accepted.
 pub(super) const SEALED_NOTE_TOOLS: &[&str] = &["notes_create", "notes_append"];
 
-const SEALED_WRITE_NOTE: &str = "Notes here are end-to-end encrypted: you cannot read or \
+pub(super) const SEALED_WRITE_NOTE: &str = "Notes here are end-to-end encrypted: you cannot read or \
     search the ones already saved, and one of the person's devices encrypts what you write \
     before it is saved.";
 
@@ -858,7 +858,7 @@ pub(super) async fn summary(
             let kind = match arg("kind").as_str() {
                 "folder" => "folder",
                 "section" => "section",
-                _ => "page",
+                _ => "note",
             };
             format!("Create {kind} {}{parent}", quoted(&arg("title")))
         }
@@ -962,7 +962,10 @@ pub(super) async fn summary(
         ),
         "tasks_create" => {
             let when = if has("due_on") {
-                format!(" on {}", arg("due_on"))
+                let due = arg("due_on");
+                let day = chrono::NaiveDate::parse_from_str(&due, "%Y-%m-%d")
+                    .map_or(due, |day| day.format("%-d %b").to_string());
+                format!(" on {day}")
             } else if has("scheduled_at") {
                 format!(" at {}", moment(&arg("scheduled_at"), zone))
             } else {

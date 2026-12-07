@@ -56,15 +56,15 @@ pub(crate) struct ForMember<'a> {
 }
 
 /// Saves a notification only `user` sees. A row without `user_id` is shown
-/// to every member ([`VISIBLE`]).
+/// to every member ([`VISIBLE`]). Call it in a transaction.
 pub(crate) async fn notify_member(
     conn: &mut PgConnection,
     notification: ForMember<'_>,
 ) -> Result<(), sqlx::Error> {
     let cut = |text: &str| text.chars().take(200).collect::<String>();
-    sqlx::query(
+    let id: Uuid = sqlx::query_scalar(
         "INSERT INTO notifications (account_id, user_id, kind, title, body, path, created_at, \
-         updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7)",
+         updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING id",
     )
     .bind(notification.account)
     .bind(notification.user)
@@ -73,8 +73,22 @@ pub(crate) async fn notify_member(
     .bind(notification.body.map(cut))
     .bind(notification.path)
     .bind(time::now())
-    .execute(&mut *conn)
+    .fetch_one(&mut *conn)
     .await?;
+    logged(conn, notification.account, id).await
+}
+
+/// Logs a new notification in `changes`, so that a client that syncs shows
+/// it without reloading. No workflow watches notifications.
+pub(crate) async fn logged(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: Uuid,
+) -> Result<(), sqlx::Error> {
+    let mut changes = Changes::new(account);
+    changes.created("Notification", id);
+    // A notification causes no webhook event and no provider push.
+    let _ = changes.save(conn).await?;
     Ok(())
 }
 

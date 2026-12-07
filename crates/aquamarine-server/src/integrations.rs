@@ -603,18 +603,20 @@ async fn notify_failure(
     provider: &str,
     message: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    let mut tx = pool.begin().await?;
+    let id: Uuid = sqlx::query_scalar(
         "INSERT INTO notifications (account_id, kind, title, body, path, created_at, updated_at) \
-         VALUES ($1, 'sync_error', $2, $3, $4, $5, $5)",
+         VALUES ($1, 'sync_error', $2, $3, $4, $5, $5) RETURNING id",
     )
     .bind(account_id)
     .bind(format!("{} sync failed", name(provider)))
     .bind(truncate(message, 200))
     .bind(format!("/{account_id}/settings/connections"))
     .bind(time::now())
-    .execute(pool)
+    .fetch_one(&mut *tx)
     .await?;
-    Ok(())
+    crate::routes::notifications::logged(&mut tx, account_id, id).await?;
+    tx.commit().await
 }
 
 /// Runs a provider's pull for a connection.

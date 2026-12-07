@@ -707,11 +707,11 @@ fn event_params(ws: &Ws, args: &Map<String, Value>) -> Result<Params, ApiError> 
             attrs.insert(key.into(), value.clone());
         }
     }
-    for key in ["starts_at", "ends_at"] {
+    for (key, label) in [("starts_at", "Starts at"), ("ends_at", "Ends at")] {
         if present(args, key) {
             let value = text(args, key);
             if time::parse_time(&value, ws.zone).is_none() {
-                return Err(refused(&format!("{key} is not a time")));
+                return Err(refused(&format!("{label} is not a time")));
             }
             attrs.insert(key.into(), Value::String(value));
         }

@@ -57,7 +57,7 @@ const CHANGED: &str = "This workflow's Changes setting changed since you confirm
 pub(crate) const REMOVED: &str = "Access to encrypted data was removed during the run.";
 /// A run's error when the workflow changed after the copy was given.
 pub(crate) const REDEFINED: &str = "This workflow changed after it was given access to encrypted \
-    data. Confirm it again in Settings.";
+    data. Confirm it again in Settings > Models and tools.";
 
 /// A run's error when its provider is reached over plain http.
 pub(crate) const PLAIN_HTTP: &str = "This workflow reads encrypted data, so its AI model must be \
@@ -70,7 +70,7 @@ const NOT_OPENED: &str =
 fn key_changed_message(labels: &str) -> String {
     format!(
         "This server's encryption key changed, so this workflow's access to {labels} no longer \
-         works. Confirm it again in Settings."
+         works. Confirm it again in Settings > Models and tools."
     )
 }
 
@@ -91,7 +91,9 @@ pub(crate) fn expired_message(labels: &str, expires_at: NaiveDateTime, zone: Tz)
 /// What a run's error says when its provider is not the one the copy was
 /// given for.
 pub(crate) fn other_host_message(host: &str) -> String {
-    format!("This workflow's access was given for {host}. Confirm it again in Settings.")
+    format!(
+        "This workflow's access was given for {host}. Confirm it again in Settings > Models and tools."
+    )
 }
 
 fn day(at: NaiveDateTime, zone: Tz) -> String {
