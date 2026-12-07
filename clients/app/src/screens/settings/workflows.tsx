@@ -25,7 +25,6 @@ const ACTIONS = [["created", "is added", "add"], ["updated", "is changed", "chan
 // The server pauses a workflow after this many failed runs in a row.
 const FAILURES_TO_PAUSE = 3;
 const RUNNING_POLL_MS = 3000;
-const ERROR_CHARS = 120;
 
 function startText(w: Workflow, timeFormat?: string) {
   if (w.trigger === "schedule") {
@@ -40,32 +39,26 @@ function startText(w: Workflow, timeFormat?: string) {
   return "Only when you run it";
 }
 
-function oneLine(error: string | null | undefined) {
-  const line = (error || "").trim().split("\n")[0];
-  return line.length > ERROR_CHARS ? `${line.slice(0, ERROR_CHARS)}…` : line;
-}
-
 // "today at 07:00", on the workspace's clock.
 const dayAndTime = (iso: string, timeFormat?: string, tz?: string) => `${fmtDay(dayOf(new Date(iso), tz), dayOf(new Date(), tz))} at ${fmtTime(iso, timeFormat, tz)}`;
 
 // When the workflow starts, how its last run went, then its next start. The
 // days and times are on the workspace's clock, as `run_at` is. `needsAi`: the
 // workflow follows instructions and AI is off, so its next start would fail.
+// A failed run's error is shown in the runs list, not here.
 function workflowHint(w: Workflow, needsAi: boolean, timeFormat?: string, tz?: string) {
   const run = w.last_run;
-  const error = oneLine(run?.error);
-  const because = (text: string) => (error ? `${text}: ${error}` : text);
   const loop = !w.enabled && w.may_loop?.client;
   if (loop) return `Paused: may be in a loop with ${loop}. Its last 5 runs each started from a change ${loop} made minutes after the previous run.`;
-  if (!w.enabled && w.failures >= FAILURES_TO_PAUSE) return because(`Paused after ${w.failures} failures`);
+  if (!w.enabled && w.failures >= FAILURES_TO_PAUSE) return `Paused after ${w.failures.toLocaleString()} failures`;
   const when = (iso: string) => dayAndTime(iso, timeFormat, tz);
   const at = () => when(run!.at);
   const status = !w.enabled ? "paused"
     : !run ? null
     : run.status === "running" ? "running"
-    : run.status === "failed" ? because(`failed ${at()}`)
+    : run.status === "failed" ? `failed ${at()}`
     : run.status === "cancelled" ? `stopped ${at()}`
-    : run.waiting ? `${run.waiting} ${run.waiting === 1 ? "change" : "changes"} to review`
+    : run.waiting ? `${run.waiting.toLocaleString()} ${run.waiting === 1 ? "change" : "changes"} to review`
     : `ran ${at()}`;
   // A start that is due stays in `next_run_at` until the server's job takes it.
   const upcoming = w.enabled && w.trigger !== "manual" && run?.status !== "running" && w.next_run_at && new Date(w.next_run_at).getTime() > Date.now();
@@ -279,6 +272,12 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     // A run that could not start is saved as failed.
     await refresh();
   }
+  // The server stops the run before its next request to the model.
+  async function stop(w: Workflow) {
+    const id = w.last_run?.id;
+    if (id && await attempt(() => api().cancelAiRun(id))) note(`Stopped ${w.name}`);
+    await refresh();
+  }
   const setEnabled = (w: Workflow, enabled: boolean) => attempt(async () => replace(await api().updateWorkflow(w.id, { enabled })));
 
   // The row goes at once and the DELETE is sent when the Undo window ends,
@@ -347,7 +346,10 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
               <div class="row">
                 <Button size="sm" variant="outline" aria-expanded={open() === id} onClick={() => (open() === id ? setOpen(null) : showRuns(id))}>Runs</Button>
                 <MoreMenu label={`${w().name} actions`} actions={[
-                  { label: "Run now", run: () => run(w()), ...needsAi(w()) },
+                  w().last_run?.status === "running"
+                    ? { label: "Run now", run: () => {}, disabled: true, title: "It is running now." }
+                    : { label: "Run now", run: () => run(w()), ...needsAi(w()) },
+                  w().last_run?.status === "running" && { label: "Stop", run: () => stop(w()) },
                   { label: "Edit", run: () => edit(w()) },
                   w().enabled
                     ? { label: "Pause", run: () => setEnabled(w(), false) }

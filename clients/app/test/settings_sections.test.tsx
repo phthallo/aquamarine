@@ -359,26 +359,53 @@ describe("settings sections", () => {
     try {
       const at = (day: number, hour: number) => new Date(2026, 11, day, hour, 0).toISOString();
       const daily = { ...saved, trigger: "schedule", days: "daily", run_at: "07:00" };
-      const run = (status: string) => ({ id: "r1", status, at: at(7, 7), error: null, waiting: 0 });
+      const run = (status: string, more = {}) => ({ id: "r1", status, at: at(7, 7), error: null, waiting: 0, ...more });
+      const overloaded = "The model stopped answering: 529 overloaded_error from https://api.anthropic.com/v1/messages after 3 attempts";
       const { pick, hint } = await workflows({
         workflows: [
           { ...daily, id: "n1", name: "New", next_run_at: at(8, 7) },
           { ...daily, id: "n2", name: "Ran", next_run_at: at(8, 7), last_run: run("done") },
-          { ...saved, id: "n3", name: "Often", trigger: "interval", every_hours: 6, next_run_at: at(7, 18), last_run: run("failed") },
+          // The error is shown in the runs list, not in the row.
+          { ...saved, id: "n3", name: "Often", trigger: "interval", every_hours: 6, next_run_at: at(7, 18), last_run: run("failed", { error: overloaded }) },
           { ...daily, id: "n4", name: "Due", next_run_at: at(7, 7) },
-          { ...daily, id: "n5", name: "Running", next_run_at: at(8, 7), last_run: run("running") }
+          { ...daily, id: "n5", name: "Running", next_run_at: at(8, 7), last_run: run("running") },
+          { ...daily, id: "n6", name: "Waiting", next_run_at: at(8, 7), last_run: run("done", { waiting: 1284 }) },
+          { ...daily, id: "n7", name: "Failing", enabled: false, failures: 3, last_run: run("failed", { error: overloaded }) }
         ]
       });
-      expect(["New", "Ran", "Often", "Due", "Running"].map(hint)).toEqual([
+      expect(["New", "Ran", "Often", "Due", "Running", "Waiting", "Failing"].map(hint)).toEqual([
         "Every day at 07:00 · next tomorrow at 07:00",
         "Every day at 07:00 · ran today at 07:00 · next tomorrow at 07:00",
         "Every 6 hours · failed today at 07:00 · next today at 18:00",
         "Every day at 07:00",
-        "Every day at 07:00 · running"
+        "Every day at 07:00 · running",
+        "Every day at 07:00 · 1,284 changes to review · next tomorrow at 07:00",
+        "Paused after 3 failures"
       ]);
 
       await pick("New", "Pause");
       expect(hint("New")).toBe("Every day at 07:00 · paused");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("offers Stop in place of Run now while a workflow runs, and Run now again once it has stopped", async () => {
+    vi.useFakeTimers();
+    try {
+      const running = { id: "r1", status: "running", at: new Date().toISOString(), error: null, waiting: 0 };
+      const { server, pick, hint } = await workflows({ workflows: [{ ...saved, id: "s1", name: "Long", trigger: "manual", last_run: running }] });
+      const sent = (path: string) => server.state.requests.filter((r) => r.method === "POST" && r.path === path);
+
+      await pick("Long", "Run now");
+      expect(sent("/workflows/s1/run")).toEqual([]);
+
+      await pick("Long", "Stop");
+      expect(sent("/ai/runs/r1/cancel")).toHaveLength(1);
+      expect(hint("Long")).toMatch(/^Only when you run it · stopped today at \d\d:\d\d$/);
+
+      await pick("Long", "Run now");
+      expect(sent("/workflows/s1/run")).toHaveLength(1);
     } finally {
       vi.useRealTimers();
     }
