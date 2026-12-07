@@ -10,6 +10,7 @@ import { openExtensionUrl } from "./open_url";
 import { PAGE_ID, prepareHtml, suggestions } from "./enhance";
 import { connectFrame, type Frame } from "./frame_host";
 import { LoadState } from "../screens/load_state";
+import { WidgetBody } from "~/ui/widget";
 
 const PURIFY = {
   FORBID_TAGS: ["img", "picture", "source", "video", "audio", "iframe", "object", "embed", "svg", "math", "link", "style", "form", "input", "textarea", "select"],
@@ -64,9 +65,9 @@ export function ExtensionWidget(props: WidgetProps) {
   onCleanup(() => frame?.destroy());
 
   return (
-    <div class="widget-body ext-frame-host">
+    <WidgetBody class="ext-frame-host">
       <Show when={error()}><LoadState error={error()} retry={() => setCommandsRun((n) => n + 1)} /></Show>
       <div ref={(el) => { slot = el; if (frame && frame.el.parentElement !== el) el.append(frame.el); }} class="ext-frame-slot" hidden={!!error()} />
-    </div>
+    </WidgetBody>
   );
 }

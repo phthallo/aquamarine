@@ -23,7 +23,7 @@ import { tagRoute } from "./tag";
 import { dayLabel, tagChipClass, taskDay, type ViewId } from "../views/task_views";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
-import { EmptyState } from "~/ui/empty-state";
+import { WidgetBody, WidgetEmpty, WidgetHeading } from "~/ui/widget";
 import { IconButton } from "~/ui/icon-button";
 import { glideTo } from "~/lib/glide";
 import { Stepper } from "~/ui/stepper";
@@ -153,8 +153,6 @@ export function pickRecord(store: Store, needs: "page" | "task" | "routine"): Pr
   });
 }
 
-const Empty = (props: { text: string }) => <EmptyState size="line" title={props.text} />;
-
 // The one way out of a widget to the screen it summarises: an icon in the
 // pane's header.
 function OpenButton(props: { head: () => HTMLElement | undefined; label: string; onOpen: () => void }) {
@@ -219,9 +217,9 @@ function TocWidget(props: WidgetProps) {
     if (heading) glideTo(heading);
   }
   return (
-    <div class="widget-body">
-      <Show when={page()} fallback={<Empty text="No note open" />}>{(p) => (
-        <Show when={heads().length} fallback={<Empty text={p().body == null ? "Loading" : "No headings yet"} />}>
+    <WidgetBody>
+      <Show when={page()} fallback={<WidgetEmpty text="No note open" />}>{(p) => (
+        <Show when={heads().length} fallback={<WidgetEmpty text={p().body == null ? "Loading" : "No headings yet"} />}>
           <nav class="toc" classList={{ long: heads().length > 8 }}>
             <For each={heads()}>{(h, i) => (
               <a href="#" class={`l${h.level}`} aria-current={i() === current() ? "location" : undefined} onClick={(e) => jump(e, i())}>{h.text}</a>
@@ -229,7 +227,7 @@ function TocWidget(props: WidgetProps) {
           </nav>
         </Show>
       )}</Show>
-    </div>
+    </WidgetBody>
   );
 }
 
@@ -253,15 +251,15 @@ function TagsWidget(props: WidgetProps) {
   const most = () => Math.max(1, ...counts().map(([, n]) => n));
   const weight = (n: number) => (!ranked() ? 1 : n / most() > 0.66 ? 3 : n / most() > 0.33 ? 2 : 1);
   return (
-    <div class="widget-body">
-      <Show when={counts().length} fallback={<Empty text="No tags yet" />}>
+    <WidgetBody>
+      <Show when={counts().length} fallback={<WidgetEmpty text="No tags yet" />}>
         <div class="tag-cloud">
           <For each={shown()}>{([name, n]) => (
             <button type="button" class={tagChipClass(store().tagColors[name])} data-weight={weight(n)} data-tag-menu={name} onClick={() => props.nav.open(tagRoute(name))} {...draggable({ type: "route", route: tagRoute(name) }, `#${name}`)}>{name}<span class="count">{n}</span></button>
           )}</For>
         </div>
       </Show>
-    </div>
+    </WidgetBody>
   );
 }
 
@@ -340,7 +338,7 @@ function CalendarWidget(props: WidgetProps) {
   };
   const names = () => (weekStart() === 0 ? ["S", "M", "T", "W", "T", "F", "S"] : ["M", "T", "W", "T", "F", "S", "S"]);
   return (
-    <div class="widget-body cal-widget">
+    <WidgetBody class="cal-widget">
       <OpenButton head={props.head} label="Open calendar" onOpen={() => props.nav.open("calendar")} />
       <div class="cal-month">
         <div class="cal-head">
@@ -380,7 +378,7 @@ function CalendarWidget(props: WidgetProps) {
           )}</For>
         </ul>
       </Show>
-    </div>
+    </WidgetBody>
   );
 }
 
@@ -424,7 +422,7 @@ function WeekWidget(props: WidgetProps) {
     [...(events().get(ymd) || []).map((event) => ({ event })), ...(tasks().get(ymd) || []).map((task) => ({ task }))]
       .sort((a, b) => (rank(a) < rank(b) ? -1 : rank(a) > rank(b) ? 1 : 0));
   return (
-    <div class="widget-body">
+    <WidgetBody>
     <OpenButton head={props.head} label="Open calendar" onOpen={() => props.nav.open("calendar")} />
     <div class="this-week">
       <For each={dates()}>{(ymd) => (
@@ -463,16 +461,16 @@ function WeekWidget(props: WidgetProps) {
         </section>
       )}</For>
     </div>
-    <Show when={loaded() && dates().every(empty)}><Empty text="Nothing planned this week" /></Show>
-    </div>
+    <Show when={loaded() && dates().every(empty)}><WidgetEmpty text="Nothing planned this week" /></Show>
+    </WidgetBody>
   );
 }
 
 function WeekReportWidget(props: WidgetProps) {
   return (
-    <div class="widget-body week-report">
+    <WidgetBody class="week-report">
       <WeekCard store={props.store} detailed={props.size() === "full"} />
-    </div>
+    </WidgetBody>
   );
 }
 
@@ -487,7 +485,7 @@ function TasksWidget(props: WidgetProps) {
     props.tools.save();
   };
   return (
-    <div class="widget-body tasks">
+    <WidgetBody class="tasks">
       <Show when={props.head()}>{(el) => (
         <Portal mount={el()}>
           <IconButton label={detailed() ? "Simple view" : "Detailed view"} onClick={toggle}>
@@ -499,7 +497,7 @@ function TasksWidget(props: WidgetProps) {
       <Show when={detailed()} fallback={<SimpleTasks store={props.store} nav={props.nav} filter={props.config.filter} grouped={props.size() === "full"} />}>
         <DetailedTasks {...props} />
       </Show>
-    </div>
+    </WidgetBody>
   );
 }
 
@@ -552,11 +550,11 @@ function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown; grouped?
   const time = (t: Task) => (t.scheduled_at && t.scheduled_at.length > 10 ? store().clock(t.scheduled_at) : "");
   return (
     <div class="simple-tasks" classList={{ grouped: props.grouped }}>
-      <Show when={rows().length} fallback={<Empty text="No open tasks" />}>
+      <Show when={rows().length} fallback={<WidgetEmpty text="No open tasks" />}>
         <Show when={props.grouped} fallback={<For each={rows()}>{(r) => <Row row={r} when={label(r.day)} />}</For>}>
           <For each={groups()}>{(g) => (
             <section>
-              <h3>{g.name}</h3>
+              <WidgetHeading>{g.name}</WidgetHeading>
               <For each={g.rows}>{(r) => <Row row={r} when={g.name === "Overdue" ? label(r.day) : time(r.task)} />}</For>
             </section>
           )}</For>
@@ -603,18 +601,18 @@ function NoteWidget(props: WidgetProps) {
     target ? props.nav.page(target.id) : props.nav.newPage(link.dataset.wiki);
   }
   return (
-    <div class="widget-body">
-      <Show when={page()} fallback={<Empty text="Note deleted" />}>{(p) => (
+    <WidgetBody>
+      <Show when={page()} fallback={<WidgetEmpty text="Note deleted" />}>{(p) => (
         <>
-          <Show when={p().body != null} fallback={<Empty text="Loading" />}>
-            <Show when={p().body!.trim()} fallback={<Empty text="Empty note" />}>
+          <Show when={p().body != null} fallback={<WidgetEmpty text="Loading" />}>
+            <Show when={p().body!.trim()} fallback={<WidgetEmpty text="Empty note" />}>
               <div class="prose" innerHTML={render(p().body!, { exists: (t) => linkTarget()(t) != null, attachment: store().attachments.lookup })} onClick={click} />
             </Show>
           </Show>
           <OpenButton head={props.head} label="Open note" onOpen={() => props.nav.page(p().id)} />
         </>
       )}</Show>
-    </div>
+    </WidgetBody>
   );
 }
 
@@ -636,8 +634,8 @@ function TaskWidget(props: WidgetProps) {
     else finishTask(props.store, t.id);
   };
   return (
-    <div class="widget-body task-widget">
-      <Show when={task()} fallback={<Empty text="Task deleted" />}>{(t) => {
+    <WidgetBody class="task-widget">
+      <Show when={task()} fallback={<WidgetEmpty text="Task deleted" />}>{(t) => {
         const day = () => taskDay(t(), store().pref("timezone"));
         return (
           <>
@@ -668,7 +666,7 @@ function TaskWidget(props: WidgetProps) {
           </>
         );
       }}</Show>
-    </div>
+    </WidgetBody>
   );
 }
 
@@ -701,12 +699,12 @@ function RoutineWidget(props: WidgetProps) {
   const total = (r: Routine) => r.predicted_seconds || (r.steps || []).reduce((sum, s) => sum + stepSeconds(s), 0);
   const open = (e: MouseEvent, r: Routine) => { e.preventDefault(); props.nav.routine(r.id); };
   return (
-    <div class="widget-body routine-widget">
-      <Show when={routine()} fallback={<Empty text="Routine deleted" />}>{(r) => (
+    <WidgetBody class="routine-widget">
+      <Show when={routine()} fallback={<WidgetEmpty text="Routine deleted" />}>{(r) => (
         <>
         <OpenButton head={props.head} label="Open routine" onOpen={() => props.nav.routine(r().id)} />
         <Show when={(r().steps || []).length} fallback={
-          <p class="routine-empty"><span>No steps yet</span><a href={`#/routines/${r().id}`} onClick={(e) => open(e, r())}>Add a step</a></p>
+          <WidgetEmpty text="No steps yet" action={<a href={`#/routines/${r().id}`} onClick={(e) => open(e, r())}>Add a step</a>} />
         }>
           <a class="routine-open" href={`#/routines/${r().id}`} aria-label={`Open ${r().name}`} onClick={(e) => open(e, r())}>
             <ol class="tl routine-tl">
@@ -731,7 +729,7 @@ function RoutineWidget(props: WidgetProps) {
         </Show>
         </>
       )}</Show>
-    </div>
+    </WidgetBody>
   );
 }
 
@@ -751,7 +749,7 @@ function CountsWidget(props: WidgetProps) {
     <button class="count" onClick={() => props.nav.open(p.route, p.filter ? { filter: p.filter } : {})} {...draggable({ type: "route", route: p.route, ...(p.filter ? { filter: p.filter } : {}) }, p.label)}><span>{p.label}</span><b>{p.n}</b></button>
   );
   return (
-    <div class="widget-body">
+    <WidgetBody>
       <div class="counts">
         <Count n={store().inbox.length} label="Unscheduled" route="tasks/list" filter={{ status: "inbox" }} />
         <Count n={dueToday()} label="Today" route="tasks/list" filter={{ from: today(), to: today() }} />
@@ -759,7 +757,7 @@ function CountsWidget(props: WidgetProps) {
         <Count n={open().length} label="Open" route="tasks/list" />
         <Count n={store().pageList.length} label="Notes" route="pages" />
       </div>
-    </div>
+    </WidgetBody>
   );
 }
 
@@ -769,9 +767,9 @@ function ProjectsWidget(props: WidgetProps) {
   const store = useStore(props.store);
   const add = () => projectEditor(props.store).then((id) => { if (id) props.nav.open("tasks/list", { filter: { project_id: id } }); });
   return (
-    <div class="widget-body">
+    <WidgetBody>
       <Show when={store().projectList.length} fallback={
-        <EmptyState size="line" class="project-empty" title="No projects yet" action={<Button size="sm" variant="outline" onClick={add}>New project</Button>} />
+        <WidgetEmpty text="No projects yet" action={<Button size="sm" variant="outline" onClick={add}>New project</Button>} />
       }>
         <ul class="project-list">
           <For each={store().projectList}>{(p) => {
@@ -796,7 +794,7 @@ function ProjectsWidget(props: WidgetProps) {
           }}</For>
         </ul>
       </Show>
-    </div>
+    </WidgetBody>
   );
 }
 
@@ -813,11 +811,11 @@ function RecentWidget(props: WidgetProps) {
   const columns = () => (props.size() === "full" ? 2 : 1);
   const pages = () => (store().pageList as Page[]).slice(0, columns() * rowsThatFit(box().height - BODY_PAD, ROW, 8));
   return (
-    <div class="widget-body recent-list" ref={setRoot}>
+    <WidgetBody class="recent-list" ref={setRoot}>
       <OpenButton head={props.head} label="Open notes" onOpen={() => props.nav.open("pages")} />
-      <For each={pages()} fallback={<Empty text="No notes yet" />}>{(p) => (
+      <For each={pages()} fallback={<WidgetEmpty text="No notes yet" />}>{(p) => (
         <a class="recent" href="#" onClick={(e) => { e.preventDefault(); props.nav.page(p.id); }} {...draggable({ type: "page", page_id: p.id }, p.title)}><span>{p.title}</span><span class="when">{fmtRelative(p.updated_at)}</span></a>
       )}</For>
-    </div>
+    </WidgetBody>
   );
 }
