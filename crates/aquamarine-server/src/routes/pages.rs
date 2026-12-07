@@ -1243,14 +1243,20 @@ async fn update(
     let page = save
         .run(&mut tx, account, &mut changes, keys.as_ref())
         .await?;
-    if page.sealed() && page.updated_at != saved_at {
-        // Undo of an earlier AI change is refused from here on, so the
-        // ciphertext kept for it goes now and not with the daily clean-up.
-        crate::routes::ai::actions::forget_page_undo_text(&mut tx, account, page.id).await?;
-    }
     let events = changes.save(&mut tx).await?;
     let out = serialize(&mut tx, &page, ctx.zone).await?;
     tx.commit().await?;
+    if page.sealed() && page.updated_at != saved_at {
+        // Undo of an earlier AI change is refused from here on, so the
+        // ciphertext kept for it goes now and not with the daily clean-up.
+        // The save stands if this fails; the clean-up deletes it then.
+        let forgot =
+            crate::routes::ai::actions::forget_page_undo_text(&state.pool, account, page.id).await;
+        if let Err(error) = forgot {
+            let page = page.id;
+            tracing::error!(%page, %error, "a saved note's Undo ciphertext could not be deleted");
+        }
+    }
     events.send(&state.pool);
     Ok(json_response(StatusCode::OK, out))
 }

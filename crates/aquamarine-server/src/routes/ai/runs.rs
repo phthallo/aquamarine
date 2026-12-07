@@ -17,7 +17,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::agent::{self, SELECTION_LIMIT};
-use super::{actions, blocks, providers, require_ai_enabled};
+use super::{actions, blocks, fixed_step, providers, require_ai_enabled};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
 use crate::routes::{tasks, workflows};
@@ -347,8 +347,28 @@ async fn show(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    require_ai_enabled(&ctx.user)?;
     let mut tx = state.pool.begin().await?;
+    // A fixed step's run reached no model, so its owner reads it with AI off.
+    if !ctx.user.ai_enabled {
+        let fixed = match Uuid::parse_str(&id) {
+            Ok(run) => {
+                sqlx::query_scalar(&format!(
+                    "SELECT EXISTS (SELECT 1 FROM ai_runs r WHERE r.id = $1 AND r.user_id = $2 \
+                     AND r.account_id = $3 AND r.workflow_id IS NOT NULL AND {})",
+                    fixed_step::RUN_IS_FIXED
+                ))
+                .bind(run)
+                .bind(ctx.user.id)
+                .bind(ctx.account.id)
+                .fetch_one(&mut *tx)
+                .await?
+            }
+            Err(_) => false,
+        };
+        if !fixed {
+            require_ai_enabled(&ctx.user)?;
+        }
+    }
     let mut run = find(&mut tx, ctx.user.id, ctx.account.id, &id).await?;
     if fail_stale(&mut tx, Stale::Run(run.id)).await? {
         run = find(&mut tx, ctx.user.id, ctx.account.id, &id).await?;
@@ -677,7 +697,7 @@ mod tests {
     #[test]
     fn a_client_cannot_ask_for_an_unattended_run() {
         let sent = json!({
-            "unattended": true, "saves": true, "fetches": true,
+            "unattended": true, "saves": true, "fetches": true, "fixed": true,
             "remote_servers": ["3f2b8c1e-6d1a-4c57-9a52-0e3f7b1d2c44"], "capture": true,
         });
         assert_eq!(

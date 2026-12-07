@@ -1046,12 +1046,15 @@ async fn begin(
             prompt
         }
     };
-    let context = json!({
+    let mut context = json!({
         "unattended": true,
         "saves": row.try_get::<bool, _>("saves")?,
         "remote_servers": servers,
         "fetches": row.try_get::<bool, _>("fetches")?,
     });
+    if tool.is_some() {
+        fixed_step::mark(&mut context);
+    }
     // `ai_enabled` is null when the owner is no longer a member.
     let ai_enabled: Option<bool> = sqlx::query_scalar(
         "SELECT u.ai_enabled FROM memberships m JOIN users u ON u.id = m.user_id \
@@ -1225,33 +1228,30 @@ async fn start_changed(pool: &PgPool, workflow: Uuid, now: NaiveDateTime) -> Res
     }
     .await;
     if tried.is_err() {
-        let mut tx = pool.begin().await?;
-        not_started(&mut tx, workflow, now).await?;
-        tx.commit().await?;
+        not_started(pool, workflow, now).await?;
     }
     tried
 }
 
-/// Counts a tick on which a workflow's changes could not start it, in a
-/// transaction of its own. On the `MAX_START_FAILURES`th in a row the
-/// workflow is moved past the changes that tick read, and a failed run is
-/// saved so that its owner is told: left where it was, it would fail the
-/// same way every minute.
-async fn not_started(
-    conn: &mut PgConnection,
-    workflow: Uuid,
-    now: NaiveDateTime,
-) -> Result<(), ApiError> {
+/// Counts a tick on which a workflow's changes could not start it. On the
+/// `MAX_START_FAILURES`th in a row the workflow is moved past the changes
+/// that tick read, and a failed run is saved so that its owner is told: left
+/// where it was, it would fail the same way every minute. The move is
+/// committed before the failed run is saved, which may fail for the reason
+/// the start did.
+async fn not_started(pool: &PgPool, workflow: Uuid, now: NaiveDateTime) -> Result<(), ApiError> {
+    let mut tx = pool.begin().await?;
     let row = sqlx::query(
         "UPDATE workflows SET start_failures = start_failures + 1 WHERE id = $1 \
          RETURNING start_failures, account_id, user_id, instructions, tool, on_record, \
          on_action, last_change_id",
     )
     .bind(workflow)
-    .fetch_optional(&mut *conn)
+    .fetch_optional(&mut *tx)
     .await?;
     let Some(row) = row else { return Ok(()) };
     if row.try_get::<i32, _>("start_failures")? < MAX_START_FAILURES {
+        tx.commit().await?;
         return Ok(());
     }
     let account: Uuid = row.try_get("account_id")?;
@@ -1260,44 +1260,73 @@ async fn not_started(
         row.try_get::<Option<String>, _>("on_action")?,
         row.try_get::<Option<i64>, _>("last_change_id")?,
     );
-    let read_to = match watched {
-        (Some(record), Some(action), Some(cursor)) => {
-            batch(&unhandled(conn, account, &record, &action, cursor).await?).0
+    if let (Some(record), Some(action), Some(cursor)) = watched {
+        sqlx::query("SAVEPOINT not_started")
+            .execute(&mut *tx)
+            .await?;
+        match unhandled(&mut tx, account, &record, &action, cursor).await {
+            Ok(rows) => {
+                if let Some(read_to) = batch(&rows).0 {
+                    read_on(&mut tx, workflow, read_to).await?;
+                }
+            }
+            // The rows cannot be read, so every change made so far is skipped.
+            Err(error) => {
+                tracing::error!(%workflow, %error, "the changes to skip could not be read");
+                sqlx::query("ROLLBACK TO SAVEPOINT not_started")
+                    .execute(&mut *tx)
+                    .await?;
+                read_from_now(&mut tx, workflow).await?;
+            }
         }
-        _ => None,
-    };
-    sqlx::query(
-        "UPDATE workflows SET start_failures = 0, \
-         last_change_id = COALESCE($2, last_change_id) WHERE id = $1",
-    )
-    .bind(workflow)
-    .bind(read_to)
-    .execute(&mut *conn)
-    .await?;
+        sqlx::query("RELEASE SAVEPOINT not_started")
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query("UPDATE workflows SET start_failures = 0 WHERE id = $1")
+        .bind(workflow)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
     let user: Uuid = row.try_get("user_id")?;
-    let prompt = match row.try_get::<Option<String>, _>("tool")? {
-        Some(tool) => fixed_step::prompt(conn, account, user, &tool).await?,
-        None => row
-            .try_get::<Option<String>, _>("instructions")?
-            .unwrap_or_default(),
-    };
-    let run = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO ai_runs (id, user_id, account_id, prompt, context, conversation_id, \
-         workflow_id, status, error, transcript, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $1, $6, 'failed', $7, '[]'::jsonb, $8, $8)",
-    )
-    .bind(run)
-    .bind(user)
-    .bind(account)
-    .bind(prompt)
-    .bind(json!({ "unattended": true }))
-    .bind(workflow)
-    .bind(NOT_STARTED)
-    .bind(now)
-    .execute(&mut *conn)
-    .await?;
-    ended(conn, run).await?;
+    let tool: Option<String> = row.try_get("tool")?;
+    let instructions: Option<String> = row.try_get("instructions")?;
+    let told = async {
+        let mut tx = pool.begin().await?;
+        let mut context = json!({ "unattended": true });
+        let prompt = match &tool {
+            Some(tool) => {
+                fixed_step::mark(&mut context);
+                fixed_step::prompt(&mut tx, account, user, tool).await?
+            }
+            None => instructions.unwrap_or_default(),
+        };
+        let run = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO ai_runs (id, user_id, account_id, prompt, context, conversation_id, \
+             workflow_id, status, error, transcript, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $1, $6, 'failed', $7, '[]'::jsonb, $8, $8)",
+        )
+        .bind(run)
+        .bind(user)
+        .bind(account)
+        .bind(prompt)
+        .bind(context)
+        .bind(workflow)
+        .bind(NOT_STARTED)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+        ended(&mut tx, run).await?;
+        tx.commit().await?;
+        Ok::<(), ApiError>(())
+    }
+    .await;
+    if let Err(error) = told {
+        let error = error.body();
+        tracing::error!(%workflow, %error, "the owner could not be told of the skipped changes");
+    }
     Ok(())
 }
 
@@ -1339,9 +1368,9 @@ struct Change {
     /// The MCP client's name.
     client: Option<String>,
     at: NaiveDateTime,
-    /// For a `sync` change: whether the change made to the same record just
-    /// before it, no more than `LOOP_WINDOW` earlier, was made here and not
-    /// pulled from a provider.
+    /// For a `sync` change: whether a change was made here, and not pulled
+    /// from a provider, to the same record no more than `LOOP_WINDOW`
+    /// earlier. A local edit may come back from the provider more than once.
     echo: bool,
 }
 
@@ -1357,10 +1386,10 @@ async fn unhandled(
 ) -> Result<Vec<Change>, sqlx::Error> {
     let rows = sqlx::query(
         "SELECT c.id, c.record_id, c.origin, c.client, c.created_at, \
-         c.origin IS NOT DISTINCT FROM 'sync' AND COALESCE((SELECT p.origin IS DISTINCT FROM 'sync' \
-         FROM changes p WHERE p.account_id = c.account_id AND p.record_id = c.record_id \
+         c.origin IS NOT DISTINCT FROM 'sync' AND EXISTS (SELECT 1 FROM changes p \
+         WHERE p.account_id = c.account_id AND p.record_id = c.record_id \
          AND p.record_type = c.record_type AND p.id < c.id AND p.created_at >= c.created_at - $5 \
-         ORDER BY p.id DESC LIMIT 1), false) AS echo \
+         AND p.origin IS DISTINCT FROM 'sync') AS echo \
          FROM changes c WHERE c.account_id = $1 AND c.record_type = $2 AND c.action = $3 \
          AND c.id > $4 AND c.origin IS DISTINCT FROM 'agent' ORDER BY c.id LIMIT $6",
     )

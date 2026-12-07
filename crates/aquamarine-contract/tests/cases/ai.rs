@@ -248,6 +248,17 @@ fn workflow_fixed_step(env: &Env) -> Outcome {
         let action = asked["actions"][0]["id"]
             .as_str()
             .ok_or("the change has no id")?;
+        // With AI off its owner still reads the run and edits its change.
+        let run_id = asked["id"].as_str().ok_or("the run has no id")?;
+        let shown = ws.get(&format!("/ai/runs/{run_id}"))?;
+        shown.status(200)?;
+        shown.same("/actions/0/id", json!(action))?;
+        let edited = ws.patch(
+            &format!("/ai/actions/{action}"),
+            json!({ "arguments": { "title": "Water the plants" } }),
+        )?;
+        edited.status(200)?;
+        edited.same("/status", json!("proposed"))?;
         let accepted = ws.post(&format!("/ai/actions/{action}/apply"), json!({}))?;
         accepted.same("/status", json!("applied"))?;
         accepted.same("/result/created_by", json!("Workflow: Morning"))?;
@@ -372,6 +383,27 @@ fn workflow_fixed_step(env: &Env) -> Outcome {
             return Err(format!("the model's run: {modelled}"));
         }
         ai(false)?;
+        // The model's change stays a model's when its workflow is then given
+        // a tool: with AI off it is not accepted, edited or read.
+        ws.patch(
+            &format!("/workflows/{by_model}"),
+            json!({ "instructions": null, "tool": "tasks_create", "tool_arguments": { "title": "Stretch" } }),
+        )?
+        .same("/tool", json!("tasks_create"))?;
+        let models = modelled["actions"][0]["id"]
+            .as_str()
+            .ok_or("the model's change has no id")?;
+        let models_run = modelled["id"].as_str().ok_or("the model's run has no id")?;
+        let ai_off = "Turn on AI in Settings > Assistant first.";
+        ws.post(&format!("/ai/actions/{models}/apply"), json!({}))?
+            .refused(403, ai_off)?;
+        ws.patch(
+            &format!("/ai/actions/{models}"),
+            json!({ "arguments": { "id": routine } }),
+        )?
+        .refused(403, ai_off)?;
+        ws.get(&format!("/ai/runs/{models_run}"))?
+            .refused(403, ai_off)?;
 
         super::keys::encrypt_pages(env, &ws)?;
         let diary = ws.create(
@@ -5233,9 +5265,11 @@ fn workflow_agent_origin(env: &Env) -> Outcome {
                 _ => Err(format!("{what} started the workflow")),
             }
         };
-        let by_agent = |what: &str, mark: i64| -> Outcome {
-            match changes_since(env, &note, mark)? {
-                (all, 0) if all >= 2 => Ok(()),
+        // At least `rows` rows were logged for `record` after `mark`, all as
+        // the agent's.
+        let by_agent = |what: &str, record: &str, mark: i64, rows: i64| -> Outcome {
+            match changes_since(env, record, mark)? {
+                (all, 0) if all >= rows => Ok(()),
                 (all, others) => Err(format!(
                     "{what} logged {all} rows for the note, {others} not as the agent's"
                 )),
@@ -5252,10 +5286,12 @@ fn workflow_agent_origin(env: &Env) -> Outcome {
         let publish = asked["actions"][0]["id"]
             .as_str()
             .ok_or("the run proposed nothing")?;
+        let mark = newest_change(env, &ws)?;
         ws.post(&format!("/ai/actions/{publish}/apply"), json!({}))?
             .same("/status", json!("applied"))?;
         ws.get(&format!("/pages/{note}/publication"))?
             .same("/live", json!(true))?;
+        by_agent("the accepted notes_publish", &note, mark, 1)?;
         quiet("the workflow's own accepted notes_publish", 1)?;
 
         // A person archives the note, which takes its page off the web: one
@@ -5301,14 +5337,16 @@ fn workflow_agent_origin(env: &Env) -> Outcome {
         accepted.same("/results/0/action/status", json!("applied"))?;
         accepted.same("/results/1/action/status", json!("applied"))?;
         // The restore puts the page back on the web, which logs a second row.
-        by_agent("the accepted restore of a published note", mark)?;
+        by_agent("the accepted restore of a published note", &note, mark, 2)?;
         quiet("AI bar changes accepted in a batch", 2)?;
 
+        let mark = newest_change(env, &ws)?;
         ws.post(
             "/ai/actions/batch",
             json!({ "ids": [proposed[1]], "decision": "undo" }),
         )?
         .same("/results/0/action/status", json!("undone"))?;
+        by_agent("Undo of an AI bar change", &other, mark, 1)?;
         quiet("Undo of an AI bar change", 2)?;
 
         let mark = newest_change(env, &ws)?;
@@ -5341,7 +5379,7 @@ fn workflow_agent_origin(env: &Env) -> Outcome {
 }
 
 /// A change pulled from a provider just after the same record was changed
-/// here is that change coming back: a person's edit and its echo start one
+/// here is that change coming back: a person's edit and its echoes start one
 /// run. A pulled change with no change here before it starts a run.
 fn workflow_sync_echo(env: &Env) -> Outcome {
     let ws = enabled(env)?;
@@ -5367,11 +5405,16 @@ fn workflow_sync_echo(env: &Env) -> Outcome {
     .status(200)?;
     workflows_job(env)?;
     step_run(&ws, &id, 1)?;
-    pulled(&edited)?;
-    age_runs(env, &id)?;
-    workflows_job(env)?;
-    if workflow_runs(&ws, &id)?.len() != 1 {
-        return Err("a person's edit coming back from a provider started a second run".into());
+    // The edit comes back twice: the second pulled row follows a pulled one.
+    for time in ["once", "twice"] {
+        pulled(&edited)?;
+        age_runs(env, &id)?;
+        workflows_job(env)?;
+        if workflow_runs(&ws, &id)?.len() != 1 {
+            return Err(format!(
+                "a person's edit coming back {time} from a provider started a second run"
+            ));
+        }
     }
 
     // This task was last changed here more than ten minutes ago.
@@ -5471,8 +5514,9 @@ fn workflow_change_kinds(env: &Env) -> Outcome {
 }
 
 /// A workflow whose changes cannot start it keeps them and tries again on
-/// the next two ticks. On the third it is moved past them and its owner is
-/// told with a failed run. The next change starts it as before.
+/// the next two ticks. On the third it is moved past them, also when the
+/// failed run that tells its owner cannot be saved either. When that run can
+/// be saved, the owner is told. The next change starts it as before.
 fn workflow_start_failures(env: &Env) -> Outcome {
     let ws = enabled(env)?;
     let id = ws.create("/workflows", watcher("Log", "Task", "created"))?;
@@ -5482,32 +5526,61 @@ fn workflow_start_failures(env: &Env) -> Outcome {
             sqlx::query_scalar("SELECT last_change_id FROM workflows WHERE id = $1").bind(workflow),
         )
     };
-    // The database refuses every run that would start for this workflow.
+    let drop_trigger = || {
+        env.exec(sqlx::query(
+            "DROP TRIGGER IF EXISTS contract_refuse_run ON ai_runs",
+        ))
+    };
     env.exec(sqlx::query(
         "CREATE OR REPLACE FUNCTION contract_refuse_run() RETURNS trigger AS \
          $$ BEGIN RAISE EXCEPTION 'contract: no run starts'; END $$ LANGUAGE plpgsql",
     ))?;
-    env.exec(sqlx::query(
-        "DROP TRIGGER IF EXISTS contract_refuse_run ON ai_runs",
-    ))?;
-    env.exec(sqlx::query(&format!(
-        "CREATE TRIGGER contract_refuse_run BEFORE INSERT ON ai_runs FOR EACH ROW \
-         WHEN (NEW.workflow_id = '{workflow}' AND NEW.status = 'running') \
-         EXECUTE FUNCTION contract_refuse_run()"
-    )))?;
-    let result = (|| {
+    // The database refuses the runs of this workflow that `refused` names.
+    // After three ticks the workflow has `saved` runs and is past the changes.
+    let three_ticks = |refused: &str, task: &str, saved: usize| -> Outcome {
+        drop_trigger()?;
+        env.exec(sqlx::query(&format!(
+            "CREATE TRIGGER contract_refuse_run BEFORE INSERT ON ai_runs FOR EACH ROW \
+             WHEN (NEW.workflow_id = '{workflow}'{refused}) \
+             EXECUTE FUNCTION contract_refuse_run()"
+        )))?;
         let before = cursor()?;
-        ws.create("/tasks", json!({ "title": "Buy seeds" }))?;
+        let runs = workflow_runs(&ws, &id)?.len();
+        ws.create("/tasks", json!({ "title": task }))?;
         for tick in 1..=2 {
             workflows_job(env)?;
-            if !workflow_runs(&ws, &id)?.is_empty() || cursor()? != before {
+            if workflow_runs(&ws, &id)?.len() != runs || cursor()? != before {
                 return Err(format!("tick {tick} gave up the changes"));
             }
         }
         workflows_job(env)?;
+        if cursor()? <= before {
+            return Err("the workflow was not moved past the changes".into());
+        }
+        workflows_job(env)?;
+        match workflow_runs(&ws, &id)?.len() {
+            found if found == saved => Ok(()),
+            found => Err(format!(
+                "after the skip and one more tick the workflow has {found} runs"
+            )),
+        }
+    };
+    let result = (|| {
+        // No run can be saved, the failed one included.
+        three_ticks("", "Buy seeds", 0)?;
+        let failures: i32 = env.scalar(
+            sqlx::query_scalar("SELECT start_failures FROM workflows WHERE id = $1").bind(workflow),
+        )?;
+        if failures != 0 {
+            return Err(format!("the count of failed starts is {failures}"));
+        }
+        if !notified(&ws, &ws.token, "workflow_failed")?.is_empty() {
+            return Err("the owner was told of a run that was not saved".into());
+        }
+
+        three_ticks(" AND NEW.status = 'running'", "Buy soil", 1)?;
         let runs = workflow_runs(&ws, &id)?;
-        if runs.len() != 1
-            || runs[0]["status"] != json!("failed")
+        if runs[0]["status"] != json!("failed")
             || runs[0]["error"]
                 != json!(
                     "This workflow could not be started 3 times in a row. The changes it had not read were skipped."
@@ -5515,22 +5588,13 @@ fn workflow_start_failures(env: &Env) -> Outcome {
         {
             return Err(format!("the runs after three ticks: {runs:?}"));
         }
-        if cursor()? <= before {
-            return Err("the workflow was not moved past the changes".into());
-        }
         let told = notified(&ws, &ws.token, "workflow_failed")?;
         if told.len() != 1 || told[0]["title"] != json!("Log failed") {
             return Err(format!("the owner was told {told:?}"));
         }
-        workflows_job(env)?;
-        if workflow_runs(&ws, &id)?.len() != 1 {
-            return Err("the skipped changes were tried again".into());
-        }
         Ok(())
     })();
-    env.exec(sqlx::query(
-        "DROP TRIGGER IF EXISTS contract_refuse_run ON ai_runs",
-    ))?;
+    drop_trigger()?;
     result?;
     ws.create("/tasks", json!({ "title": "Water the beds" }))?;
     workflows_job(env)?;
@@ -5548,7 +5612,8 @@ fn workflow_daily_limit(env: &Env) -> Outcome {
     let ws = enabled(env)?;
     let id = ws.create("/workflows", watcher("Log", "Task", "created"))?;
     let workflow = Uuid::parse_str(&id).map_err(|e| e.to_string())?;
-    // 24 runs that changes started, the oldest 22 and a half hours ago.
+    // 23 runs that changes started, the oldest 21 and a half hours ago. A
+    // change then starts the 24th.
     env.exec(
         sqlx::query(
             "INSERT INTO ai_runs (id, user_id, account_id, prompt, context, conversation_id, \
@@ -5556,7 +5621,7 @@ fn workflow_daily_limit(env: &Env) -> Outcome {
              SELECT run.id, $1, $2, 'Create a task', '{}'::jsonb, run.id, $3, 'done', '[]'::jsonb, \
              run.at, run.at, 'person', false FROM (SELECT gen_random_uuid() AS id, \
              (now() AT TIME ZONE 'UTC') - make_interval(mins => 30 + n * 55) AS at \
-             FROM generate_series(1, 24) AS n) run",
+             FROM generate_series(1, 23) AS n) run",
         )
         .bind(ws.user_id)
         .bind(ws.account_id)
@@ -5573,6 +5638,12 @@ fn workflow_daily_limit(env: &Env) -> Outcome {
                 .bind(workflow),
         )
     };
+    ws.create("/tasks", json!({ "title": "Buy pots" }))?;
+    workflows_job(env)?;
+    step_run(&ws, &id, 10)?;
+    if runs()? != 24 {
+        return Err("a change below the daily limit did not start the 24th run".into());
+    }
     let before = cursor()?;
     ws.create("/tasks", json!({ "title": "Buy seeds" }))?;
     for _ in 0..2 {
@@ -5594,7 +5665,7 @@ fn workflow_daily_limit(env: &Env) -> Outcome {
 
     env.exec(
         sqlx::query(
-            "UPDATE ai_runs SET created_at = created_at - interval '2 hours' WHERE workflow_id = $1",
+            "UPDATE ai_runs SET created_at = created_at - interval '3 hours' WHERE workflow_id = $1",
         )
         .bind(workflow),
     )?;

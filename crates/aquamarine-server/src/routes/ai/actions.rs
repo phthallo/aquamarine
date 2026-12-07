@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::executor::{self, Failure};
 use super::workspace::{SEALED_EVENT_FIELDS, SealedEvent, SealedPage};
-use super::{agent, require_ai_enabled, toolbox};
+use super::{agent, fixed_step, require_ai_enabled, toolbox};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Maker;
 use crate::params::{self, Params};
@@ -302,8 +302,10 @@ enum Step {
     Undo,
 }
 
-/// Accepting or skipping a change needs AI turned on, unless every change
-/// named is one a workflow's fixed step made: no model had a part in those.
+/// Accepting, skipping or editing a change needs AI turned on, unless every
+/// change named is one a workflow's fixed step made: no model had a part in
+/// those. The run says so, not the workflow, which may have had a tool put
+/// in place of its instructions since a model proposed the change.
 async fn require_ai(
     ctx: &Ctx<ActionsController>,
     state: &AppState,
@@ -320,11 +322,12 @@ async fn require_ai(
             Err(_) => return require_ai_enabled(&ctx.user),
         }
     }
-    let fixed: i64 = sqlx::query_scalar(
+    let fixed: i64 = sqlx::query_scalar(&format!(
         "SELECT COUNT(*) FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
-         JOIN workflows w ON w.id = r.workflow_id \
-         WHERE a.id = ANY($1) AND a.user_id = $2 AND a.account_id = $3 AND w.tool IS NOT NULL",
-    )
+         WHERE a.id = ANY($1) AND a.user_id = $2 AND a.account_id = $3 \
+         AND r.workflow_id IS NOT NULL AND {}",
+        fixed_step::RUN_IS_FIXED
+    ))
     .bind(&named)
     .bind(ctx.user.id)
     .bind(ctx.account.id)
@@ -615,7 +618,7 @@ async fn edit(
     Path(id): Path<String>,
     params: Params,
 ) -> Result<Response, ApiError> {
-    require_ai_enabled(&ctx.user)?;
+    require_ai(&ctx, &state, std::slice::from_ref(&id)).await?;
     let unprocessable = |message: String| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message);
     let Some(Value::Object(arguments)) = params.get("arguments") else {
         return Err(unprocessable("Arguments must be an object.".into()));
@@ -797,18 +800,21 @@ pub(crate) async fn forget_page_undo(
 /// After a device saved `page` itself: deletes the earlier ciphertexts kept
 /// for Undo, which that save put out of use. The rest of each record stays
 /// until it expires, so that Undo still answers that the note was edited.
+/// Run once the save has committed, never inside its transaction: Undo
+/// locks the action's row and then the page's, the other order.
 pub(crate) async fn forget_page_undo_text(
-    conn: &mut PgConnection,
+    pool: &sqlx::PgPool,
     account: Uuid,
     page: Uuid,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(&format!(
         "UPDATE ai_actions SET undo = undo - 'ciphertext' WHERE account_id = $1 \
-         AND undo ->> 'kind' = '{SEALED_PAGE_UNDO}' AND undo ->> 'id' = $2"
+         AND undo ->> 'kind' = '{SEALED_PAGE_UNDO}' AND undo ->> 'id' = $2 \
+         AND undo ? 'ciphertext'"
     ))
     .bind(account)
     .bind(page.to_string())
-    .execute(&mut *conn)
+    .execute(pool)
     .await?;
     Ok(())
 }

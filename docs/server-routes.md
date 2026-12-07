@@ -1418,10 +1418,10 @@ start each other. For each workflow found it reads up to 500 such rows,
 oldest first, until they name 50 different records, and starts one run for
 them. The run's prompt is the instructions followed by a note and a
 `<changed_records>` block with one line per record, `<kind> <id> <action>`,
-each record once. A `sync` row is left out when the change made to the same
-record just before it, no more than 10 minutes earlier, was not a `sync` row
-itself: a task or event changed here, by anyone, is pushed to the provider
-and pulled back (case `ai/workflows-sync-echo`). A change really made at the
+each record once. A `sync` row is left out when any change that is not a
+`sync` row was made to the same record no more than 10 minutes before it: a
+task or event changed here, by anyone, is pushed to the provider and pulled
+back, sometimes more than once (case `ai/workflows-sync-echo`). A change really made at the
 provider inside those 10 minutes is left out with it.
 `last_change_id` moves to the newest row read. What holds a start back, each
 checked before any row is read:
@@ -1440,10 +1440,12 @@ checked before any row is read:
   are read and the run is saved as failed.
 - Starting it fails with an error: `last_change_id` stays, and the next tick
   tries again. After 3 ticks in a row that fail (`workflows.start_failures`),
-  it moves past the rows that tick read and a failed run is saved with "This
-  workflow could not be started 3 times in a row. The changes it had not
-  read were skipped.", which tells the owner like any failed run (case
-  `ai/workflows-start-failures`).
+  it moves past the rows that tick read (past every change made so far when
+  those rows cannot be read) and commits that. Then, in a transaction of its
+  own, a failed run is saved with "This workflow could not be started 3 times
+  in a row. The changes it had not read were skipped.", which tells the owner
+  like any failed run. When that run cannot be saved either, the error is
+  logged and the skip stands (case `ai/workflows-start-failures`).
 
 A publication that changes logs a second `Page updated` row for its page
 (`announce` in `routes/pages.rs`). That row carries the origin of the change
@@ -1566,9 +1568,11 @@ category, date and tags it had then. It is refused with 409 when the note was
 saved since, when the pages moved to a new key, 24 hours after the accept, or
 after a later accepted change to the same note: each of the last three
 deletes the kept ciphertext, as deleting the note does. A device that saves
-the note itself (`PATCH /pages/:id`) deletes the kept ciphertext at once and
-leaves the rest of the record until it expires, so Undo still answers that
-the note was edited.
+the note itself (`PATCH /pages/:id`) deletes the kept ciphertext once its
+save has committed and leaves the rest of the record until it expires, so
+Undo still answers that the note was edited. The delete runs outside the
+save's transaction, and a failure of it is logged and leaves the save in
+place; the daily clean-up then deletes the ciphertext.
 
 The job that runs each minute does three things for these changes before it
 starts workflows, each in a savepoint, so that one that fails is logged and
@@ -1587,8 +1591,11 @@ null, and a database check holds that. Sending both is refused with
 can't be blank". A workflow with a `tool` runs that one tool with those
 arguments and reaches no model (`routes/ai/fixed_step.rs`), so creating,
 resuming and running it need neither AI turned on nor a model. Changing it to
-instructions needs none either; resuming or running it then does. Accepting or skipping a change needs AI turned on unless
-every change named was made by a run of a workflow that has a `tool`.
+instructions needs none either; resuming or running it then does. Accepting,
+skipping or editing a change needs AI turned on unless every change named was
+made by a run started as a fixed step (the marker in the run's context, not
+what the workflow holds now): a change a model proposed before its workflow
+was given a tool still needs AI on.
 
 `GET /workflows/tools` answers the tools that may be chosen, each as `{name,
 label, description, input_schema, server, server_id}`: the tools the app's AI
@@ -1613,16 +1620,28 @@ most 20,000 characters of JSON.
 A run of such a workflow is started and queued like any other. Its `prompt` is
 the tool's `label`, or the tool's own name in words when the tool is gone, and
 a change trigger adds no record list to it. Its change names the tool as every
-change does, a server's as `<server id>__<tool>`. The job
-reads the tool, the arguments, `saves` and the servers from the workflow's row,
-without a lock, and checks the tool and arguments again: a tool that is gone,
-or that no longer takes the arguments, fails the run with that reason and
-leaves no change. Otherwise the run leaves one change. In "Ask me first" it
-waits as a proposal. In "Save at once" it is applied under the change's own row
-lock, another service's tool and `routines_start` included; a tool whose name
-ends in `_delete`, `notes_archive`, `projects_archive`, `notes_publish` and
-`notes_unpublish` still wait, and a `notes_create` or `notes_append` where
-notes are end-to-end encrypted waits for a device with `auto_apply`. A run
+change does, a server's as `<server id>__<tool>`. `start` writes `"fixed":
+true` and `saves` into the run's context when the workflow has a `tool`, and
+`POST /ai/runs` drops `fixed` from what a client sends. Only a run with that
+marker is performed as a fixed step, and it saves or asks as its context says:
+a run queued for a workflow that is then given a tool in place of its
+instructions still goes to the model, a run whose workflow has lost its tool
+since fails ("This workflow was changed to follow instructions before the run
+began. Run it again."), and a switch between "Save at once" and "Ask me first"
+after the start does not change the run. The job reads the tool, the arguments
+and the servers from the workflow's row, without a lock, and checks the tool
+and arguments again: a tool that is gone, or that no longer takes the
+arguments, fails the run with that reason and leaves no change. Otherwise the
+run leaves one change. In "Ask me first" it waits as a proposal. In "Save at
+once" it is applied under the change's own row lock. Of the workspace's and
+its extensions' tools, only one whose name ends in `_delete`, `notes_archive`,
+`projects_archive`, `notes_publish` and `notes_unpublish` still wait; another
+service's tool runs whatever its name. So a fixed step saves at once five
+tools that an AI run leaves waiting: `routines_start`, `notes_move`,
+`routines_advance`, `routines_defer` and `routines_abandon`. A `notes_create`
+or `notes_append` where notes are end-to-end encrypted waits for a device with
+`auto_apply`. With AI off, the owner still reads a fixed step's run with `GET
+/ai/runs/:id` and changes its waiting change with `PATCH /ai/actions/:id`. A run
 whose tool failed ends `failed` with the tool's error; every other run ends
 `done`, with a reply that says whether the change was made or waits. An AI
 run's rule for what it saves at once is unchanged. What a fixed step saves is

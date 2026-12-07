@@ -4,7 +4,7 @@
 //! The tools listed for the form, the check when a workflow is saved and the
 //! run all resolve a tool here, so they agree on what may be chosen.
 use serde_json::{Map, Value, json};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::executor::{self, Failure};
@@ -255,7 +255,18 @@ fn missing_label(name: &str) -> String {
     in_words(name.split_once("__").map_or(name, |(_, tool)| tool))
 }
 
-/// A fixed step as its workflow's row holds it when the run is performed.
+/// SQL for whether the run `r` was started as a fixed step: `start` in
+/// `routes/workflows.rs` writes the marker, and `POST /ai/runs` drops it
+/// from what a client sends.
+pub(crate) const RUN_IS_FIXED: &str = "r.context @> '{\"fixed\": true}'::jsonb";
+
+/// The marker in the context of a run of a workflow that has a `tool`.
+pub(crate) fn mark(context: &mut Value) {
+    context["fixed"] = json!(true);
+}
+
+/// A fixed step: the tool, arguments and servers as the workflow's row
+/// holds them when the run is performed, and `saves` as the run was started.
 pub(super) struct Step {
     tool: String,
     arguments: Value,
@@ -263,27 +274,39 @@ pub(super) struct Step {
     servers: Vec<Uuid>,
 }
 
-/// The fixed step of the workflow that `run` is a run of; `None` for a run
-/// of a workflow with instructions and for a run that is no workflow's. The
-/// workflow's row says which, never the run's context, and it is read
-/// without a lock: the step may then call another service.
+const NO_LONGER_A_STEP: &str =
+    "This workflow was changed to follow instructions before the run began. Run it again.";
+
+/// The fixed step that `run` was started to perform; `None` for any other
+/// run, whatever its workflow holds now. `Err` when the workflow has had its
+/// tool taken away since. The run's context says whether it is a fixed step
+/// and whether it saves, so its changes' `auto_apply` and its reply agree.
+/// The workflow's row is read without a lock: the step may then call another
+/// service.
 pub(super) async fn of_run(
     conn: &mut PgConnection,
     run: Uuid,
-) -> Result<Option<Step>, sqlx::Error> {
-    let row: Option<(String, Option<Value>, bool, Vec<Uuid>)> = sqlx::query_as(
-        "SELECT w.tool, w.tool_arguments, w.saves, w.remote_server_ids FROM ai_runs r \
-         JOIN workflows w ON w.id = r.workflow_id WHERE r.id = $1 AND w.tool IS NOT NULL",
-    )
+) -> Result<Option<Result<Step, &'static str>>, sqlx::Error> {
+    let row = sqlx::query(&format!(
+        "SELECT w.tool, w.tool_arguments, r.context @> '{{\"saves\": true}}'::jsonb AS saves, \
+         w.remote_server_ids FROM ai_runs r JOIN workflows w ON w.id = r.workflow_id \
+         WHERE r.id = $1 AND {RUN_IS_FIXED}"
+    ))
     .bind(run)
     .fetch_optional(&mut *conn)
     .await?;
-    Ok(row.map(|(tool, arguments, saves, servers)| Step {
+    let Some(row) = row else { return Ok(None) };
+    let Some(tool) = row.try_get::<Option<String>, _>("tool")? else {
+        return Ok(Some(Err(NO_LONGER_A_STEP)));
+    };
+    Ok(Some(Ok(Step {
         tool,
-        arguments: arguments.unwrap_or_else(|| json!({})),
-        saves,
-        servers,
-    }))
+        arguments: row
+            .try_get::<Option<Value>, _>("tool_arguments")?
+            .unwrap_or_else(|| json!({})),
+        saves: row.try_get("saves")?,
+        servers: row.try_get("remote_server_ids")?,
+    })))
 }
 
 /// Runs a fixed step for the run `by` (its id, user and workspace) and

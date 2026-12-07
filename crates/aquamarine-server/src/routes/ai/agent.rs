@@ -370,7 +370,8 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     let mut shown = Vec::new();
     // A workflow's fixed step runs its one tool and reaches no model.
     let outcome = match step {
-        Some(step) => {
+        Some(Err(message)) => Err(Stop::Provider(message.into())),
+        Some(Ok(step)) => {
             let by = (run.id, run.user_id, run.account_id);
             match fixed_step::run(pool, by, step).await {
                 Ok(Ok(reply)) => Ok((reply, None)),

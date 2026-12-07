@@ -1633,7 +1633,23 @@
           ],
           "path": "/workflows",
           "scope": "full",
-          "description": "Adds a workflow from `name` (at most 80 characters), `instructions` (at most 4,000), `saves`, `enabled`, `remote_server_ids` (the member's own MCP servers) and `trigger`. A `manual` workflow starts only from `POST /workflows/:id/run`. A `schedule` starts on `days` (\"daily\", \"weekdays\", or day codes such as \"MO,WE\") at `run_at` (`HH:MM` in the workspace's time zone). An `interval` starts every `every_hours`, from 1 to 168. The fields of the other kinds are saved as null. A member has at most 20 in a workspace. Answers 201, 403 with AI off and 422 for an invalid workflow."
+          "description": "Adds a workflow from `name` (at most 80 characters), `saves`, `enabled`, `fetches`, `remote_server_ids` (the member's own MCP servers), `trigger` and what it does: either `instructions` (at most 4,000 characters) for the AI, or a `tool` from `GET /workflows/tools` with `tool_arguments`, an object that fits the tool's `input_schema` and takes at most 20,000 characters of JSON. A workflow with a `tool` runs that one tool with no AI. A `manual` workflow starts only from `POST /workflows/:id/run`. A `schedule` starts on `days` (\"daily\", \"weekdays\", or day codes such as \"MO,WE\") at `run_at` (`HH:MM` in the workspace's time zone). An `interval` starts every `every_hours`, from 1 to 168. A `change` starts when a record of the kind `on_record` (\"Task\", \"CalendarEvent\" or \"Page\") is `on_action` (\"created\", \"updated\" or \"deleted\"). The fields of the other kinds are saved as null. A member has at most 20 in a workspace. Answers 201 and 422 for an invalid workflow. A workflow with `instructions` answers 403 with AI off; one with a `tool` does not need AI."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/workflows/tools",
+          "scope": "full",
+          "description": "The tools a workflow may run by itself, each as `name`, `label`, `description`, `input_schema`, `server` and `server_id`: the workspace's and its extensions' tools that change something, then every tool of the member's own MCP servers that are turned on and signed in. `server` and `server_id` are null for a tool of the workspace. A server's tool may be saved only on a workflow whose `remote_server_ids` has its `server_id`."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/workflows/writers",
+          "scope": "full",
+          "description": "With `record` (\"Task\", \"CalendarEvent\" or \"Page\"), answers `mcp_writers`: the names of the member's own scoped tokens that may write that kind of record here and were used in the last 30 days. A workflow started by that kind of record may loop with one of them. Answers 422 for another `record`."
         },
         {
           "verbs": [
@@ -1641,7 +1657,7 @@
           ],
           "path": "/workflows/:id",
           "scope": "full",
-          "description": "Changes a workflow. `enabled: false` pauses it and clears `next_run_at`; `enabled: true` resumes it and sets `failures` to 0, and answers 403 with AI off. `next_run_at` is worked out again when the trigger's fields change or the workflow is resumed."
+          "description": "Changes a workflow. `enabled: false` pauses it and clears `next_run_at`; `enabled: true` resumes it and sets `failures` to 0, and answers 403 with AI off unless the workflow has a `tool`. `next_run_at` is worked out again when the trigger's fields change or the workflow is resumed. The `tool` and `tool_arguments` are checked when they or `remote_server_ids` change."
         },
         {
           "verbs": [
@@ -1657,7 +1673,7 @@
           ],
           "path": "/workflows/:id/run",
           "scope": "full",
-          "description": "Starts a run now and answers 201 with its `run_id`, which `GET /ai/runs/:id` reads. Answers 403 with AI off, 429 past 30 runs a minute, and 422 when a run of the workflow is still running. Without an AI model it answers 422 with the `run_id` of a run saved as failed."
+          "description": "Starts a run now and answers 201 with its `run_id`, which `GET /ai/runs/:id` reads. Answers 429 past 30 runs a minute, and 422 when a run of the workflow is still running. A workflow with `instructions` answers 403 with AI off, and without an AI model 422 with the `run_id` of a run saved as failed; one with a `tool` needs neither."
         },
         {
           "verbs": [
