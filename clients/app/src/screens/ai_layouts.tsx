@@ -8,6 +8,7 @@ import type { Nav } from "./shell";
 import type { Thread } from "../ai_session";
 import { groupLabel, hasContent, pastOfAll } from "../ai_session";
 import { useStore } from "../solid";
+import { fitText } from "../lib/fit_text";
 import { Answer, collectContext, ContextChips, describe, QueuedList, useContextParts } from "./ai_bar";
 import { BulkStatus, ProposalBar } from "./ai_inline";
 import { attrIs, contextAt, type Pointed } from "../point_context";
@@ -46,6 +47,8 @@ function useScreenContext(route: () => string): Accessor<AiContext> {
 function AskField(props: { placeholder: string; busy: boolean; send: (text: string) => Promise<boolean>; onEscape?: () => void; ref?: (el: HTMLTextAreaElement) => void; label?: string }) {
   const [text, setText] = createSignal("");
   let sending = false;
+  let field!: HTMLTextAreaElement;
+  createEffect(() => { text(); fitText(field); });
   return (
     <textarea
       class="ai-ask"
@@ -54,7 +57,7 @@ function AskField(props: { placeholder: string; busy: boolean; send: (text: stri
       aria-label={props.label || "Ask AI"}
       value={text()}
       aria-busy={props.busy ? "true" : undefined}
-      ref={props.ref}
+      ref={(el) => { field = el; props.ref?.(el); }}
       onInput={(e) => setText(e.currentTarget.value)}
       onKeyDown={async (e) => {
         if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {

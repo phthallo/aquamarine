@@ -1,7 +1,8 @@
-import { createSignal } from "solid-js"
+import { createEffect, createSignal } from "solid-js"
 import { ArrowUp } from "lucide-solid"
 
 import { Button } from "~/ui/button"
+import { fitText } from "~/lib/fit_text"
 import { cn } from "~/lib/utils"
 
 // A write box that grows with its text: Enter sends, Shift+Enter makes a
@@ -18,6 +19,7 @@ export function Composer(props: {
   const [text, setText] = createSignal("")
   let input!: HTMLTextAreaElement
   const changed = () => props.onChange?.(input.value, input.selectionStart ?? input.value.length)
+  createEffect(() => { text(); fitText(input) })
   function send() {
     const value = text()
     if (!value.trim()) return
