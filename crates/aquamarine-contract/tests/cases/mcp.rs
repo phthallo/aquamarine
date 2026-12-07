@@ -17,6 +17,7 @@ pub const CASES: &[Case] = &[
     case("mcp/scopes", scopes),
     case("mcp/tool-calls", tool_calls),
     case("mcp/tasks-list-limit", tasks_list_limit),
+    case("mcp/notes-list-query-is-literal-text", notes_list_query),
     case("mcp/writes-are-recorded", writes_are_recorded),
     case("mcp/resources", resources),
     case("mcp/publication-tools", publication_tools),
@@ -395,6 +396,33 @@ fn tasks_list_limit(env: &Env) -> Outcome {
     let listed = structured(&call_tool(&ws, "tasks_list", json!({}))?)?;
     if listed["items"].as_array().map(Vec::len) != Some(3) {
         return Err(format!("tasks_list answered {}", excerpt(&listed)));
+    }
+    Ok(())
+}
+
+/// `notes_list`'s query matches its text literally, and only its first 200
+/// characters are searched for.
+fn notes_list_query(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let long = "ferns".repeat(40);
+    let id = ws.create("/pages", json!({ "title": "Ferns", "body": long }))?;
+    let found = |query: String| -> Result<Vec<Value>, String> {
+        let listed = structured(&call_tool(&ws, "notes_list", json!({ "query": query }))?)?;
+        Ok(listed["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|p| p["id"].clone())
+            .collect())
+    };
+    for wildcard in ["%", "f_rn"] {
+        if !found(wildcard.into())?.is_empty() {
+            return Err(format!("{wildcard:?} matched as a wildcard"));
+        }
+    }
+    let over = format!("{long} and more words past the limit");
+    if found(over)? != vec![json!(id)] {
+        return Err("a query over 200 characters did not search its first 200".into());
     }
     Ok(())
 }

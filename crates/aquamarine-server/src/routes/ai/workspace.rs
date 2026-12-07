@@ -1163,6 +1163,16 @@ fn without_body(mut page: Value) -> Value {
     page
 }
 
+/// How much of a search query is searched for: a model can send any length.
+const QUERY_CHARS: usize = 200;
+
+/// An ILIKE pattern for text holding the first `QUERY_CHARS` characters of
+/// `query`, taken literally.
+fn holding(query: &str) -> String {
+    let query: String = params::strip(query).chars().take(QUERY_CHARS).collect();
+    format!("%{}%", like_escape(&query))
+}
+
 /// `Page.matching` on the plain columns: active pages whose title or body
 /// holds the query, newest first. A sealed page's text is not searched.
 async fn matching(
@@ -1172,7 +1182,7 @@ async fn matching(
     query: &str,
     limit: i64,
 ) -> Result<Vec<Value>, ApiError> {
-    let pattern = format!("%{}%", like_escape(params::strip(query)));
+    let pattern = holding(query);
     let ids: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM pages WHERE account_id = $1 AND archived_at IS NULL \
          AND (title ILIKE $2 OR body ILIKE $2) ORDER BY updated_at DESC LIMIT $3",
@@ -1202,8 +1212,7 @@ async fn result(
             if present(args, "query") && !archived {
                 Value::Array(matching(conn, ws, keys, &text(args, "query"), limit).await?)
             } else {
-                let pattern = present(args, "query")
-                    .then(|| format!("%{}%", like_escape(params::strip(&text(args, "query")))));
+                let pattern = present(args, "query").then(|| holding(&text(args, "query")));
                 let ids: Vec<Uuid> = sqlx::query_scalar(
                     "SELECT id FROM pages WHERE account_id = $1 AND (archived_at IS NOT NULL) = $3 \
                      AND ($4::text IS NULL OR title ILIKE $4 OR body ILIKE $4) \
@@ -1611,22 +1620,21 @@ pub(super) async fn search(
     } else {
         Vec::new()
     };
+    let pattern = holding(query);
     let tasks = if reads("read:tasks") {
-        let tasks_pattern = format!("%{}%", like_escape(params::strip(query)));
         let rows = sqlx::query(&format!(
             "SELECT {} FROM tasks WHERE account_id = $1 AND (title ILIKE $2 OR notes ILIKE $2) \
              ORDER BY status ASC, updated_at DESC LIMIT 20",
             tasks::COLUMNS
         ))
         .bind(account)
-        .bind(&tasks_pattern)
+        .bind(&pattern)
         .fetch_all(&mut *conn)
         .await?;
         task_values(conn, ws, &tasks::rows(&rows)?).await?
     } else {
         json!([])
     };
-    let pattern = format!("%{}%", like_escape(query));
     let projects: Vec<Value> = if reads("read:projects") {
         let rows = sqlx::query(&format!(
             "SELECT {} FROM projects WHERE account_id = $1 AND archived_at IS NULL AND name ILIKE $2 \
