@@ -248,7 +248,11 @@ export function fakeServer(options = {}) {
           const at = new Date(t.scheduled_at);
           return at.getFullYear() === d.getFullYear() && at.getMonth() === d.getMonth() && at.getDate() === d.getDate();
         });
-        days.push({ date, events: state.events.filter((e) => e.starts_at.startsWith(date)), scheduled, due: [] });
+        const starts = (e) => {
+          const at = new Date(e.starts_at);
+          return at.getFullYear() === d.getFullYear() && at.getMonth() === d.getMonth() && at.getDate() === d.getDate();
+        };
+        days.push({ date, events: state.events.filter(starts), scheduled, due: [] });
       }
       return json({ from, to, today, hours: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18], days });
     }

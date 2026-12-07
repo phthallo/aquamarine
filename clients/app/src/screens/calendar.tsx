@@ -752,12 +752,14 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   const ruleText = () => (repeat() ? formatRule(repeat()!) : null);
   const startDay = () => starts().slice(0, 10);
   // Moving the start to another weekday moves the weekday a weekly rule
-  // meets on with it.
+  // meets on with it. An event that already repeats keeps its rule here,
+  // because the move may be for this occurrence alone; the save moves the
+  // rule once it is known to be for more.
   const moveStart = (value: string) => {
     const rule = repeat();
     const [from, to] = [startDay(), value.slice(0, 10)];
     setStarts(value);
-    if (!rule?.days.length || !from || !to) return;
+    if (wasRepeating || !rule?.days.length || !from || !to) return;
     const [was, now] = [weekdayOf(from), weekdayOf(to)];
     if (was !== now && rule.days.includes(was) && !rule.days.includes(now)) {
       setRepeat({ ...rule, days: rule.days.map((d) => (d === was ? now : d)).sort((a, b) => a - b) });
@@ -778,6 +780,9 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   async function parseNow() {
     const raw = title().trim();
     if (external || !raw || parsed()?.raw === raw || unparsed(raw)) return;
+    // A saved title is not read again: "Weekly review" would lose its first
+    // word and start repeating on a save that changed something else.
+    if (existing && raw === (existing.title || "").trim()) return;
     // The parser reads the title in plain on the server.
     if (await props.store.api.sealing?.encrypts("calendar_events").catch(() => true)) return;
     let p: Parsed;
@@ -785,7 +790,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     if (title().trim() !== raw) return;
     setParsed({ raw, ...p });
     const named = parseRule(p.repeat);
-    if (named && !touched.has("repeat")) setRepeat(named);
+    if (named && !touched.has("repeat") && !existing?.series_id) setRepeat(named);
     if (!touched.has("time") && starts() && ends()) {
       const moved = parsedEventTimes(p, at(starts()), at(ends()), eventZone());
       if (moved) { setStarts(toInput(moved.start, eventZone())); setEnds(toInput(moved.end, eventZone())); }
@@ -855,7 +860,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       const later = scope === "following"
         ? (await changedOccurrences(props.store, existing.id)).filter((e) => (e.original_date || "") >= occurrenceDate(existing))
         : [];
-      const made = applySeries(props.store, existing.id, seriesChange(existing, { ...a, recurrence: ruleText() }, scope));
+      const made = applySeries(props.store, existing.id, seriesChange(existing, changedRule ? { ...a, recurrence: ruleText() } : a, scope));
       if (made) for (const one of later) props.store.updateEvent(one.id, { series_id: made });
     } else if (existing) props.store.updateEvent(existing.id, external ? a : withRule(a, repeat()));
     else {

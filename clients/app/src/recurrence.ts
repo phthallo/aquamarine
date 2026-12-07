@@ -235,10 +235,22 @@ function countBefore(rule: Rule, first: string, date: string): number {
   return ruleDays(rule, first, first, shiftDay(date, -1)).length;
 }
 
+// A rule moved `by` days with its event: the weekdays it names and its
+// last day move too.
+function shiftedRule(rule: Rule, by: number): Rule {
+  if (!by) return rule;
+  return {
+    ...rule,
+    days: rule.days.map((d) => (((d + by) % 7) + 7) % 7).sort((a, b) => a - b),
+    until: rule.until && shiftDay(rule.until, by)
+  };
+}
+
 // Saves `attrs`, edited on the occurrence `occurrence`, to that occurrence
 // alone, to it and the later ones, or to the whole event. `attrs.starts_at`
 // and `ends_at` are the occurrence's new times; `attrs.recurrence`, when
-// given, is the rule as edited.
+// given, is the rule as edited. Without it, an event moved to another day
+// takes its rule's weekdays, last day and skipped days with it.
 export function seriesChange(occurrence: CalendarEvent, attrs: Partial<CalendarEvent>, scope: Scope): SeriesWrites {
   const tz = zoneOf({ timezone: attrs.timezone ?? occurrence.timezone });
   const date = occurrenceDate(occurrence);
@@ -253,18 +265,22 @@ export function seriesChange(occurrence: CalendarEvent, attrs: Partial<CalendarE
       create: { ...copied(occurrence), ...attrs, starts_at: start.toISOString(), ends_at: end.toISOString(), recurrence: null, series_id: occurrence.id, original_date: date }
     };
   }
-  if (scope === "following" && date > first) {
+  const kept = !("recurrence" in attrs);
+  const earlier = countBefore(old, first, date);
+  if (scope === "following" && earlier > 0) {
+    const by = kept ? dayNumber(dayOf(start, tz)) - dayNumber(date) : 0;
     // A rule that still counts the whole series counts what is left of it.
-    const rule = edited && edited.count && edited.count === old.count
-      ? { ...edited, count: Math.max(1, edited.count - countBefore(old, first, date)) }
+    const left = edited && edited.count && edited.count === old.count
+      ? { ...edited, count: Math.max(1, edited.count - earlier) }
       : edited;
+    const rule = left && shiftedRule(left, by);
     return {
       update: { recurrence: endedBefore(old, date) },
       create: {
         ...copied(occurrence), ...attrs,
         ...aligned(rule, start, end, tz),
         recurrence: rule ? formatRule(rule) : null,
-        excluded_dates: (occurrence.excluded_dates || []).filter((d) => d >= date)
+        excluded_dates: (occurrence.excluded_dates || []).filter((d) => d >= date).map((d) => shiftDay(d, by))
       }
     };
   }
@@ -276,14 +292,8 @@ export function seriesChange(occurrence: CalendarEvent, attrs: Partial<CalendarE
   const length = wallMinutes(end, tz) - wallMinutes(start, tz);
   const s = wallClock(newStart, tz);
   const newEnd = instant(dayOf(newStart, tz), s.hour, s.minute + length, tz);
-  // Moved to another weekday without a word about the rule (a drag), the
-  // weekdays the rule names move with it.
-  let rule = edited;
-  const by = dayNumber(dayOf(newStart, tz)) - dayNumber(dayOf(from, tz));
-  if (rule && !("recurrence" in attrs) && rule.days.length) {
-    rule = { ...rule, days: rule.days.map((d) => (((d + by) % 7) + 7) % 7).sort((a, b) => a - b) };
-  }
-  // The skipped days move with the occurrences they skip.
+  const by = kept ? dayNumber(dayOf(newStart, tz)) - dayNumber(dayOf(from, tz)) : 0;
+  const rule = edited && shiftedRule(edited, by);
   const skipped = by && occurrence.excluded_dates?.length ? { excluded_dates: occurrence.excluded_dates.map((d) => shiftDay(d, by)) } : {};
   return { update: { ...attrs, ...aligned(rule, newStart, newEnd, tz), recurrence: rule ? formatRule(rule) : null, ...skipped } };
 }
@@ -293,7 +303,7 @@ export function seriesDelete(occurrence: CalendarEvent, scope: Scope): SeriesWri
   const date = occurrenceDate(occurrence);
   const rule = parseRule(occurrence.recurrence);
   const first = dayOf(new Date(seriesStart(occurrence)), zoneOf(occurrence));
-  if (!rule || scope === "all" || (scope === "following" && date <= first)) return { remove: true };
+  if (!rule || scope === "all" || (scope === "following" && !countBefore(rule, first, date))) return { remove: true };
   if (scope === "one") return { update: { excluded_dates: withDate(occurrence, date) } };
   return { update: { recurrence: endedBefore(rule, date) } };
 }
