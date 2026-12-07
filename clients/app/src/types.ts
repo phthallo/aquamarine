@@ -735,7 +735,11 @@ export type WorkflowTrigger = "manual" | "schedule" | "interval" | "change";
 // sent as null.
 export interface WorkflowAttrs {
   name: string;
-  instructions: string;
+  // Exactly one of `instructions` and `tool` is set. A workflow with a
+  // `tool` runs that one tool with `tool_arguments` and no AI.
+  instructions: string | null;
+  tool: string | null;
+  tool_arguments: Record<string, unknown> | null;
   // Changes that can be undone save without asking.
   saves: boolean;
   // May fetch web pages.
@@ -752,6 +756,30 @@ export interface WorkflowAttrs {
   on_record: string | null;
   // change: "created", "updated" or "deleted".
   on_action: string | null;
+}
+
+// One property of a tool's `input_schema`, as far as the workflow form reads it.
+export interface ToolProperty {
+  type?: string | string[];
+  title?: string;
+  description?: string;
+  enum?: unknown[];
+  default?: unknown;
+  minimum?: number;
+  maximum?: number;
+  maxLength?: number;
+  "x-input"?: string;
+}
+
+// A tool a workflow may run by itself. `server` and `server_id` name the
+// remote MCP server it belongs to, and are null for the workspace's own tools.
+export interface WorkflowTool {
+  name: string;
+  label: string;
+  description: string;
+  input_schema: { properties?: Record<string, ToolProperty>; required?: string[] };
+  server: string | null;
+  server_id: string | null;
 }
 
 // An automated job the member set up.

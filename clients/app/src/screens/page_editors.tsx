@@ -4,7 +4,7 @@ import { Bold, Code, Heading1, Heading2, Heading3, Info, Italic, Link, List, Lis
 import type { EditorView as RichView } from "prosemirror-view";
 import type { EditorView as SourceView } from "@codemirror/view";
 import { schema, fromMarkdown, toMarkdown, type Parsed } from "../editor/markdown_doc";
-import { active, createState, createView, markRange, runFormat, setLink, KEYS, type Format, type RichOptions } from "../editor/rich";
+import { active, createState, createView, markRange, replaceState, runFormat, setLink, KEYS, type Format, type RichOptions } from "../editor/rich";
 import { markPulse } from "../editor/pulse";
 import { createSource, syncSource } from "../editor/source";
 import { refreshRichSuggestions, refreshSourceSuggestions, richSuggestions, sourceSuggestions } from "../editor/suggest";
@@ -406,7 +406,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     if (r === rest || !view) return;
     rest = r;
     parsed = fromMarkdown(r);
-    view.updateState(createState(parsed.doc, options));
+    view.updateState(replaceState(view.state, parsed.doc, options));
   }, { defer: true }));
 
   onCleanup(() => view?.destroy());

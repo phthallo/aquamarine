@@ -23,6 +23,8 @@ export function fakeServer(options = {}) {
     // By record kind, the MCP clients GET /workflows/writers names, or
     // "fails" for a 500.
     workflowWriters: /** @type {Record<string, string[] | "fails">} */ (options.workflowWriters || {}),
+    // The tools GET /workflows/tools offers a workflow to run by itself.
+    workflowTools: /** @type {any[]} */ (options.workflowTools || []),
     events: options.events || [],
     devices: options.devices || [{ id: "d1", kind: "device", name: "This desktop", user_agent: null, ip_address: null, last_used_at: null, created_at: "2026-11-01T10:00:00Z", current: true }],
     webhooks: options.webhooks || [],
@@ -568,7 +570,23 @@ export function fakeServer(options = {}) {
     }
     // Workflows. A run ends at once, and no next start is worked out.
     if (path === "/workflows" && method === "GET") return json(state.workflows);
+    if (path === "/workflows/tools" && method === "GET") return json(state.workflowTools);
+    // A workflow has instructions or one tool to run, never both. The tool
+    // must be offered, with its required arguments, and a remote one's
+    // server must be among the workflow's servers.
+    const stepRefusal = (/** @type {any} */ w) => {
+      if ((w.instructions == null) === (w.tool == null)) return "Give instructions or a tool, not both";
+      if (w.tool == null) return w.tool_arguments == null ? null : "Arguments need a tool";
+      const tool = state.workflowTools.find((t) => t.name === w.tool);
+      if (!tool) return "Unknown tool";
+      if (tool.server_id && !(w.remote_server_ids || []).includes(tool.server_id)) return "The workflow can't use that server";
+      const missing = (tool.input_schema.required || []).find((key) => w.tool_arguments?.[key] === undefined);
+      return missing ? `${missing} is required` : null;
+    };
+    const stepSent = (/** @type {any} */ b) => ["instructions", "tool", "tool_arguments"].some((key) => key in b);
     if (path === "/workflows" && method === "POST") {
+      const refusal = stepRefusal(body);
+      if (refusal) return json({ error: refusal }, 422);
       const workflow = { id: `w${state.workflows.length + 1}`, enabled: true, failures: 0, last_run: null, next_run_at: null, ...body };
       state.workflows.push(workflow);
       return json(workflow, 201);
@@ -584,13 +602,23 @@ export function fakeServer(options = {}) {
       const runs = (state.workflowRuns[workflow.id] ||= []);
       if (workflowMatch[2] === "runs") return json(runs.slice(0, 10));
       if (workflowMatch[2] === "run") {
-        const run = { id: `wr${runs.length + 1}`, conversation_id: `wr${runs.length + 1}`, prompt: workflow.instructions, reply: "Done.", status: "done", error: null, question: null, actions: [], created_at: new Date().toISOString() };
+        const created_at = new Date().toISOString();
+        // A workflow with a tool runs it once, with no reply from a model.
+        const tool = state.workflowTools.find((t) => t.name === workflow.tool);
+        const step = tool
+          ? { prompt: tool.label, reply: null, actions: [{ id: `wa${runs.length + 1}`, tool: tool.name, summary: tool.label, arguments: workflow.tool_arguments, status: workflow.saves ? "applied" : "proposed", error: null, remote: !!tool.server, server: tool.server, undoable: false, client: null, created_at }] }
+          : { prompt: workflow.instructions, reply: "Done.", actions: [] };
+        const run = { id: `wr${runs.length + 1}`, conversation_id: `wr${runs.length + 1}`, ...step, status: "done", error: null, question: null, created_at };
         runs.unshift(run);
         workflow.last_run = { id: run.id, status: run.status, at: run.created_at, error: null, waiting: 0 };
         return json({ run_id: run.id }, 201);
       }
       // Pausing clears the next start; resuming clears a possible loop.
-      if (method === "PATCH") return json(Object.assign(workflow, body, body.enabled === false ? { next_run_at: null } : {}, body.enabled === true ? { may_loop: null } : {}));
+      if (method === "PATCH") {
+        const refusal = stepSent(body) && stepRefusal({ ...workflow, ...body });
+        if (refusal) return json({ error: refusal }, 422);
+        return json(Object.assign(workflow, body, body.enabled === false ? { next_run_at: null } : {}, body.enabled === true ? { may_loop: null } : {}));
+      }
       if (method === "DELETE") {
         state.workflows = state.workflows.filter((w) => w !== workflow);
         delete state.workflowRuns[workflow.id];

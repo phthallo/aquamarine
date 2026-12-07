@@ -595,6 +595,21 @@ export function createState(doc: Node, options: Pick<RichOptions, "placeholder">
   });
 }
 
+// A state for `doc`, which replaces the one in `before`. The text
+// selection stays where it was when the two documents are the same up to
+// its end, as when lines were added after it.
+export function replaceState(before: EditorState, doc: Node, options: Parameters<typeof createState>[1]) {
+  const next = createState(doc, options);
+  const { selection } = before;
+  const differs = before.doc.content.findDiffStart(doc.content);
+  if (!(selection instanceof TextSelection) || (differs != null && selection.to > differs)) return next;
+  try {
+    return next.apply(next.tr.setSelection(TextSelection.create(next.doc, selection.anchor, selection.head)));
+  } catch {
+    return next;
+  }
+}
+
 export function createView(parent: HTMLElement, state: EditorState, options: RichOptions) {
   const view: EditorView = new EditorView(parent, {
     state,

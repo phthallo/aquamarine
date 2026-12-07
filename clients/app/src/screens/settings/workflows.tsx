@@ -1,6 +1,7 @@
-import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
 import type { Store } from "../../store";
-import type { AiRun, AiServer, AiWebSearch, Workflow, WorkflowAttrs, WorkflowTrigger } from "../../types";
+import type { AiRun, AiServer, AiWebSearch, Workflow, WorkflowAttrs, WorkflowTool, WorkflowTrigger } from "../../types";
+import { ToolFields, toolArguments, toolValues, type ToolValues } from "./tool_fields";
 import { Button } from "~/ui/button";
 import { useStore } from "../../solid";
 import { attempt, deleteNote, note, undoWindow } from "../../notify";
@@ -51,7 +52,7 @@ function workflowHint(w: Workflow, timeFormat?: string, tz?: string) {
   const error = oneLine(run?.error);
   const because = (text: string) => (error ? `${text}: ${error}` : text);
   const loop = !w.enabled && w.may_loop?.client;
-  if (loop) return `Paused: may be in a loop with ${loop}. Its last 3 runs each started from a change ${loop} made minutes after the previous run.`;
+  if (loop) return `Paused: may be in a loop with ${loop}. Its last 5 runs each started from a change ${loop} made minutes after the previous run.`;
   if (!w.enabled && w.failures >= FAILURES_TO_PAUSE) return because(`Paused after ${w.failures} failures`);
   const when = (iso: string) => `${fmtDay(dayOf(new Date(iso), tz), dayOf(new Date(), tz))} at ${fmtTime(iso, timeFormat, tz)}`;
   const at = () => when(run!.at);
@@ -147,6 +148,13 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const [record, setRecord] = createSignal<string>("Task");
   const [action, setAction] = createSignal<string>("created");
   const [instructions, setInstructions] = createSignal("");
+  // A workflow follows instructions with AI, or runs one tool without it.
+  const [fixed, setFixed] = createSignal(false);
+  const [toolName, setToolName] = createSignal("");
+  const [values, setValues] = createSignal<ToolValues>({});
+  // Null until the form's list of tools has arrived.
+  const [tools, setTools] = createSignal<WorkflowTool[] | null>(null);
+  const tool = () => tools()?.find((t) => t.name === toolName());
   const [fetches, setFetches] = createSignal(false);
   const [servers, setServers] = createSignal<string[]>([]);
   const [saves, setSaves] = createSignal(false);
@@ -162,9 +170,34 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     void api().workflowWriters(record()).then((answer) => { if (current) setWriters(answer?.mcp_writers ?? []); }, () => {});
   });
 
+  // The saved arguments for the saved tool, the schema's defaults for another.
+  function chooseTool(name: string) {
+    const chosen = tools()?.find((t) => t.name === name);
+    const saved = editing()?.tool === name ? editing()!.tool_arguments : null;
+    batch(() => {
+      setToolName(name);
+      setValues(chosen ? toolValues(chosen, saved) : {});
+      // The server refuses a remote tool of a server the workflow was not given.
+      if (chosen?.server_id && !servers().includes(chosen.server_id)) setServers([...servers(), chosen.server_id]);
+    });
+  }
+  // Read once for each time the form is open, when "Run one tool" is first chosen.
+  createEffect(() => {
+    if (!(adding() || editing()) || !fixed() || untrack(tools)) return;
+    let current = true;
+    onCleanup(() => (current = false));
+    void attempt(async () => {
+      const list = await api().workflowTools();
+      if (!current) return;
+      setTools(list);
+      chooseTool(toolName());
+    });
+  });
+
   function fill(w: Workflow | null) {
     const custom = !!w?.days && w.days !== "daily" && w.days !== "weekdays";
     batch(() => {
+      setFixed(!!w?.tool);
       setName(w?.name ?? ""); setTrigger(w?.trigger ?? "manual");
       setDays(custom ? "chosen" : w?.days === "weekdays" ? "weekdays" : "daily");
       setChosen(new Set(custom ? w!.days!.split(",") : []));
@@ -172,25 +205,36 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       setRecord(w?.on_record ?? "Task"); setAction(w?.on_action ?? "created");
       setInstructions(w?.instructions ?? ""); setFetches(w?.fetches ?? false);
       setServers(w?.remote_server_ids ?? []); setSaves(w?.saves ?? false);
+      chooseTool(w?.tool ?? "");
     });
   }
   function reset() {
-    setAdding(false); setEditing(null); fill(null);
+    batch(() => { setAdding(false); setEditing(null); setTools(null); fill(null); });
+  }
+  function add() {
+    // With AI off a workflow can only run one tool.
+    batch(() => { setFixed(!props.enabled); setAdding(true); });
   }
   function edit(w: Workflow) {
-    setEditing(w); fill(w);
+    batch(() => { setEditing(w); fill(w); });
     requestAnimationFrame(() => document.getElementById("workflow-name")?.focus());
   }
   const toggled = (set: ReadonlySet<string>, value: string, on: boolean) => new Set([...set].filter((x) => x !== value).concat(on ? [value] : []));
 
-  function attrs(): WorkflowAttrs {
+  // `step`: the tool to run and its arguments, or null to follow the instructions.
+  function attrs(step: { tool: WorkflowTool; arguments: Record<string, unknown> } | null): WorkflowAttrs {
     const t = trigger();
     const schedule = t === "schedule";
     const change = t === "change";
     return {
-      name: name().trim(), instructions: instructions().trim(), saves: saves(), fetches: fetches(),
-      // A server removed since the workflow was saved is left out, or the save is refused.
-      remote_server_ids: servers().filter((id) => props.servers.some((s) => s.id === id)),
+      name: name().trim(), saves: saves(),
+      ...(step
+        ? { instructions: null, tool: step.tool.name, tool_arguments: step.arguments, fetches: false, remote_server_ids: step.tool.server_id ? [step.tool.server_id] : [] }
+        : {
+          instructions: instructions().trim(), tool: null, tool_arguments: null, fetches: fetches(),
+          // A server removed since the workflow was saved is left out, or the save is refused.
+          remote_server_ids: servers().filter((id) => props.servers.some((s) => s.id === id))
+        }),
       trigger: t,
       days: !schedule ? null : days() === "chosen" ? DAYS.map(([code]) => code).filter((code) => chosen().has(code)).join(",") : days(),
       run_at: schedule ? runAt() : null,
@@ -202,10 +246,19 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   async function save(e: SubmitEvent) {
     e.preventDefault();
     if (trigger() === "schedule" && days() === "chosen" && !chosen().size) return note("Choose at least one day.", "error");
+    let step = null;
+    if (fixed()) {
+      const chosenTool = tool();
+      if (!chosenTool) return note(toolName() ? "Choose another tool." : "Choose a tool.", "error");
+      const read = toolArguments(chosenTool, values());
+      if ("error" in read) return note(read.error, "error");
+      step = { tool: chosenTool, arguments: read.arguments };
+    }
+    const sent = attrs(step);
     const current = editing();
     const ok = await attempt(async () => {
-      if (current) replace(await api().updateWorkflow(current.id, attrs()));
-      else setList([...(loaded() ?? []), await api().createWorkflow(attrs())]);
+      if (current) replace(await api().updateWorkflow(current.id, sent));
+      else setList([...(loaded() ?? []), await api().createWorkflow(sent)]);
     });
     if (ok) reset();
   }
@@ -251,7 +304,18 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
 
   // The kind of the workflow being edited stays, so the form shows it.
   const starts = () => STARTS.filter((s) => (props.triggers ?? ["manual"]).includes(s.value) || s.value === editing()?.trigger);
-  const risky = () => saves() && fetches() && servers().some((id) => props.servers.some((s) => s.id === id));
+  const risky = () => !fixed() && saves() && fetches() && servers().some((id) => props.servers.some((s) => s.id === id));
+  // With AI off, only a workflow that already has instructions keeps them.
+  const instructionsOff = () => !props.enabled && !editing()?.instructions;
+  // A workflow that runs one tool needs no AI.
+  const needsAi = (w: Workflow) => (props.enabled || w.tool ? {} : { disabled: true, title: NEEDS_AI });
+  // The workspace's own tools, then each remote server's under its name.
+  const toolGroups = () => {
+    const groups = new Map<string, WorkflowTool[]>();
+    for (const t of tools() ?? []) groups.set(t.server ?? "", [...(groups.get(t.server ?? "") ?? []), t]);
+    return [...groups].sort(([a], [b]) => Number(!!a) - Number(!!b));
+  };
+  const toolOption = (t: WorkflowTool) => <option value={t.name} selected={t.name === toolName()}>{t.label}</option>;
 
   return (
     <div class="group workflows">
@@ -263,11 +327,11 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
               <div class="row">
                 <Button size="sm" variant="outline" aria-expanded={open() === id} onClick={() => (open() === id ? setOpen(null) : showRuns(id))}>Runs</Button>
                 <MoreMenu label={`${w().name} actions`} actions={[
-                  { label: "Run now", run: () => run(w()), disabled: !props.enabled, title: props.enabled ? undefined : NEEDS_AI },
+                  { label: "Run now", run: () => run(w()), ...needsAi(w()) },
                   { label: "Edit", run: () => edit(w()) },
                   w().enabled
                     ? { label: "Pause", run: () => setEnabled(w(), false) }
-                    : { label: "Resume", run: () => setEnabled(w(), true), disabled: !props.enabled, title: props.enabled ? undefined : NEEDS_AI },
+                    : { label: "Resume", run: () => setEnabled(w(), true), ...needsAi(w()) },
                   { label: "Delete", run: () => remove(w()) }
                 ]} />
               </div>
@@ -280,7 +344,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
           </>
         )}</Show>
       )}</SettingsList>
-      <AddForm label="Add workflow" open={adding() || editing() != null} onOpen={() => setAdding(true)} disabled={!props.enabled} title={props.enabled ? undefined : NEEDS_AI}>
+      <AddForm label="Add workflow" open={adding() || editing() != null} onOpen={add}>
         <form class="row block ai-form" onSubmit={save}>
           <Show when={editing()}>{(w) => <div class="form-title">Edit {w().name}</div>}</Show>
           <div class="ai-fields">
@@ -333,23 +397,47 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
             <div class="hint">Starts at most once every 5 minutes while the note is being edited.</div>
           </Show>
           <Show when={writers().length}><div class="hint">{writersHint(writers(), record(), action())}</div></Show>
-          <Field label="Instructions">
-            <textarea rows={5} required maxLength={4000} value={instructions()} onInput={(e) => setInstructions(e.currentTarget.value)} />
-          </Field>
-          <Show when={sealed()}><div class="hint">Notes here are end-to-end encrypted. A workflow can't read them, and what it writes is added when you next open the app.</div></Show>
-          <Show when={!props.webSearch}><div class="hint">Web search isn't set up, so a workflow can't search the web.</div></Show>
-          <div class="field" role="group" aria-labelledby="workflow-tools">
-            <span class="label" id="workflow-tools">Tools</span>
-            <div class="hint">{props.webSearch ? "Workspace and web search" : "Workspace"}</div>
-            <div class="check-list">
-              <label class="check"><input type="checkbox" checked={fetches()} onChange={(e) => setFetches(e.currentTarget.checked)} />Fetch web pages</label>
-              <For each={props.servers}>{(s) => (
-                <label class="check">
-                  <input type="checkbox" checked={servers().includes(s.id)} onChange={(e) => setServers([...toggled(new Set(servers()), s.id, e.currentTarget.checked)])} />{s.name}
-                </label>
-              )}</For>
-            </div>
+          <div class="checks" role="radiogroup" aria-label="Step">
+            <label title={instructionsOff() ? NEEDS_AI : undefined}>
+              <input type="radio" name="workflow-step" checked={!fixed()} disabled={instructionsOff()} onChange={() => setFixed(false)} />Instructions
+            </label>
+            <label><input type="radio" name="workflow-step" checked={fixed()} onChange={() => setFixed(true)} />Run one tool</label>
           </div>
+          <Show when={fixed()} fallback={
+            <textarea aria-label="Instructions" rows={5} required maxLength={4000} value={instructions()} onInput={(e) => setInstructions(e.currentTarget.value)} />
+          }>
+            <Field label="Tool">
+              <select required value={toolName()} onChange={(e) => chooseTool(e.currentTarget.value)}>
+                <option value="" />
+                <Show when={toolName() && !tool()}><option value={toolName()} selected>{toolName()}</option></Show>
+                <For each={toolGroups()}>{([server, list]) => (
+                  <Show when={server} fallback={<For each={list}>{toolOption}</For>}>
+                    <optgroup label={server}><For each={list}>{toolOption}</For></optgroup>
+                  </Show>
+                )}</For>
+              </select>
+              <Show when={tools() && toolName() && !tool()} fallback={<Show when={tool()?.description}><span class="hint">{tool()!.description}</span></Show>}>
+                <span class="hint">This tool is no longer available.</span>
+              </Show>
+            </Field>
+            <Show when={tool()}>{(t) => <ToolFields tool={t()} values={values()} onChange={(key, value) => setValues({ ...values(), [key]: value })} />}</Show>
+          </Show>
+          <Show when={sealed()}><div class="hint">Notes here are end-to-end encrypted. A workflow can't read them, and what it writes is added when you next open the app.</div></Show>
+          <Show when={!fixed()}>
+            <Show when={!props.webSearch}><div class="hint">Web search isn't set up, so a workflow can't search the web.</div></Show>
+            <div class="field" role="group" aria-labelledby="workflow-tools">
+              <span class="label" id="workflow-tools">Tools</span>
+              <div class="hint">{props.webSearch ? "Workspace and web search" : "Workspace"}</div>
+              <div class="check-list">
+                <label class="check"><input type="checkbox" checked={fetches()} onChange={(e) => setFetches(e.currentTarget.checked)} />Fetch web pages</label>
+                <For each={props.servers}>{(s) => (
+                  <label class="check">
+                    <input type="checkbox" checked={servers().includes(s.id)} onChange={(e) => setServers([...toggled(new Set(servers()), s.id, e.currentTarget.checked)])} />{s.name}
+                  </label>
+                )}</For>
+              </div>
+            </div>
+          </Show>
           <div class="field" role="radiogroup" aria-labelledby="workflow-changes">
             <span class="label" id="workflow-changes">Changes</span>
             <div class="check-list">
