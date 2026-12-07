@@ -466,7 +466,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
             <div class="check-list">
               <label class="check"><input type="radio" name="workflow-saves" checked={!saves()} onChange={() => setSaves(false)} />Ask me first</label>
               <label class="check"><input type="radio" name="workflow-saves" checked={saves()} onChange={() => setSaves(true)} />Save at once</label>
-              <div class="hint">Deletes, moves and publishing still ask.</div>
+              <div class="hint">{fixed() ? "Deletes and publishing still ask." : "Deletes, moves and publishing still ask."}</div>
             </div>
             <Show when={risky()}>
               <div class="hint">A fetched page could tell this workflow to send your data to a remote server, and nothing asks you first.</div>
