@@ -605,6 +605,46 @@ export function fakeServer(options = {}) {
       const writers = state.workflowWriters[u.searchParams.get("record")] ?? [];
       return writers === "fails" ? json({ error: "Server error" }, 500) : json({ mcp_writers: writers });
     }
+    // Workflow key copies, with the server's refusals (routes/workflow_keys.rs).
+    // `options.keyHolder` false answers as a server with no key of its own.
+    if (path === "/workflows/key_holder" && method === "GET") {
+      if (options.keyHolder === false) return json({ error: "This server has no encryption key of its own (AQUAMARINE_ENCRYPTION_PRIMARY_KEY), so it can't hold a key for a workflow." }, 422);
+      return json({ public_key: "holder-public-key", provider_host: "api.anthropic.com", search_host: options.ai?.web_search ? "api.search.brave.com" : null, ...options.keyHolder });
+    }
+    if (path === "/workflows/keys" && method === "GET") {
+      const own = state.workflows.filter((w) => w.key).map((w) => ({ workflow_id: w.id, workflow_name: w.name, owner_name: me.user.name, ...w.key, removable: true }));
+      return json([...own, ...(options.otherWorkflowKeys || [])]);
+    }
+    const keyLabel = (/** @type {string} */ e, /** @type {string} */ c) => (e === "aquamarine" ? (c === "pages" ? "Notes" : "Calendar") : `${e} ${c.replace(/_/g, " ")}`);
+    // [status, message] when the grant is refused, else the key's JSON.
+    const grantFor = (/** @type {any} */ w, /** @type {any} */ g) => {
+      if (state.members.length > 1 && !["owner", "admin"].includes(me.account.role)) return [403, "Ask an owner or admin: this gives the server a key to everyone's notes."];
+      if (w.tool != null) return [422, "A workflow that runs one tool can't read encrypted data."];
+      if (w.fetches || w.remote_server_ids?.length) return [422, "A workflow that reads encrypted data can't fetch web pages or use remote servers."];
+      if (g.saves !== w.saves) return [409, "This workflow's Changes setting changed since you confirmed. Confirm again."];
+      const at = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(g.expires_at ?? "") ? Date.parse(g.expires_at) : NaN;
+      if (!(at > Date.now() && at <= Date.now() + 91 * 86_400_000)) return [422, "Expires at must be a time in UTC such as 2027-01-06T00:00:00Z, within the next 90 days"];
+      if (g.provider_host !== "api.anthropic.com") return [422, "Provider host must be api.anthropic.com, the host of your AI model"];
+      if (g.web_search && g.search_host !== "api.search.brave.com") return [422, "Search host must be api.search.brave.com, the host of your web search"];
+      if (!g.collections?.length) return [422, "Collections must list at least one collection"];
+      return {
+        collections: g.collections.map((/** @type {any} */ c) => ({ extension_id: c.extension_id, collection: c.collection, key_version: c.key_version, label: keyLabel(c.extension_id, c.collection) })),
+        expires_at: g.expires_at, expired: false, web_search: !!g.web_search, provider_host: g.provider_host, search_host: g.web_search ? g.search_host : null
+      };
+    };
+    const keyMatch = path.match(/^\/workflows\/([^/]+)\/key$/);
+    if (keyMatch) {
+      const workflow = state.workflows.find((w) => w.id === keyMatch[1]);
+      if (!workflow) return json({ error: "Not found" }, 404);
+      if (method === "DELETE") {
+        workflow.key = null;
+        return json(null, 204);
+      }
+      const key = grantFor(workflow, body);
+      if (Array.isArray(key)) return json({ error: key[1] }, key[0]);
+      workflow.key = key;
+      return json(workflow);
+    }
     const workflowMatch = path.match(/^\/workflows\/([^/]+)(?:\/(run|runs))?$/);
     if (workflowMatch) {
       const workflow = state.workflows.find((w) => w.id === workflowMatch[1]);
@@ -626,9 +666,21 @@ export function fakeServer(options = {}) {
       }
       // Pausing clears the next start; resuming clears a possible loop.
       if (method === "PATCH") {
-        const refusal = stepSent(body) && stepRefusal({ ...workflow, ...body });
+        const { key: grant, ...attrs } = body;
+        const next = { ...workflow, ...attrs };
+        const refusal = stepSent(attrs) && stepRefusal(next);
         if (refusal) return json({ error: refusal }, 422);
-        return json(Object.assign(workflow, body, body.enabled === false ? { next_run_at: null } : {}, body.enabled === true ? { may_loop: null } : {}));
+        // Without a grant, a change to what the copies were given for deletes them.
+        let key = workflow.key ?? null;
+        if (grant) {
+          key = grantFor(next, grant);
+          if (Array.isArray(key)) return json({ error: key[1] }, key[0]);
+        } else if (key && (next.instructions !== workflow.instructions || next.saves !== workflow.saves || next.tool != null)) {
+          key = null;
+        } else if (key && (next.fetches || next.remote_server_ids?.length)) {
+          return json({ error: "A workflow that reads encrypted data can't fetch web pages or use remote servers." }, 422);
+        }
+        return json(Object.assign(workflow, attrs, { key }, attrs.enabled === false ? { next_run_at: null } : {}, attrs.enabled === true ? { may_loop: null } : {}));
       }
       if (method === "DELETE") {
         state.workflows = state.workflows.filter((w) => w !== workflow);

@@ -703,6 +703,8 @@ export interface AiRun {
   blocks?: AiBlock[];
   actions: AiAction[];
   created_at: string;
+  // A workflow run that read with the server's copy of a collection key.
+  keyed?: boolean;
 }
 
 export interface AiRecordItem {
@@ -796,7 +798,34 @@ export interface Workflow extends WorkflowAttrs {
   may_loop?: { client: string } | null;
   // `waiting`: the run's changes still to review.
   last_run: { id: string; status: AiRun["status"]; at: string; error: string | null; waiting: number } | null;
+  // The copies of collection keys the server holds for this workflow; an
+  // older server leaves it out.
+  key?: WorkflowKey | null;
 }
+
+// `expires_at` is on the workspace's clock with its offset. `expired`: the
+// copies no longer open; the row stays so that it can be renewed.
+export interface WorkflowKey {
+  collections: { extension_id: string; collection: string; key_version: number; label: string }[];
+  expires_at: string;
+  expired: boolean;
+  web_search: boolean;
+  provider_host: string;
+  search_host?: string | null;
+}
+
+// GET /workflows/keys: every workflow in the workspace whose runs can read
+// encrypted data. `removable`: this member may delete the copies.
+export interface WorkflowKeyEntry extends WorkflowKey {
+  workflow_id: string;
+  workflow_name: string;
+  owner_name: string;
+  removable: boolean;
+}
+
+// GET /workflows/key_holder. The hosts are null when no AI model or no web
+// search is set up.
+export interface WorkflowKeyHolder { public_key: string; provider_host: string | null; search_host: string | null }
 
 // The journal entry a task came from: the daily note and its HH:MM stamp.
 export interface JournalSource {

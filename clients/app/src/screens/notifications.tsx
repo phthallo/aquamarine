@@ -17,6 +17,7 @@ function target(path: string | null | undefined): ((nav: Pick<Nav, "go" | "task"
   if ((m = rest.match(/^tasks\/([^/]+)$/))) { const id = m[1]; return (nav) => nav.task(id); }
   // The server's "settings/ai" is the Models and tools section here.
   if ((m = rest.match(/^settings\/ai\?workflow=([^&]+)$/))) { const id = m[1]; return (nav) => nav.go(`settings/models-and-tools?workflow=${id}`); }
+  if (rest === "settings/encryption") return (nav) => nav.go("settings/encryption");
   if (rest.startsWith("settings")) return (nav) => nav.go("settings");
   if (["today", "tasks", "inbox"].includes(rest)) return (nav) => nav.go(rest);
   return null;
