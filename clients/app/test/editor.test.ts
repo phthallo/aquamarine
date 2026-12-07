@@ -3,7 +3,7 @@ import { NodeSelection, TextSelection, type EditorState } from "prosemirror-stat
 import { EditorView } from "prosemirror-view";
 import { undo } from "prosemirror-history";
 import { fromMarkdown, toMarkdown, schema } from "../src/editor/markdown_doc";
-import { createState, command, setLink, type Format } from "../src/editor/rich";
+import { createState, command, replaceState, setLink, type Format } from "../src/editor/rich";
 import { PULSE_MS } from "../src/editor/pulse";
 import { growSelection, shrinkSelection } from "../src/editor/scopes";
 import { apply, toggleInline, setHeading, toggleBlock, insertLink } from "../src/editor/format";
@@ -371,6 +371,19 @@ describe("structural selection", () => {
     shrinkSelection(view.state, view.dispatch);
     expect(selected()).toBe("two");
     view.destroy();
+  });
+});
+
+describe("a text replaced from outside the rich editor", () => {
+  it("keeps the caret when the new text only adds after it, and not when the text before it changed", () => {
+    const options = { placeholder: "" };
+    const before = createState(fromMarkdown("Lunch with Carl").doc, options);
+    const caret = before.apply(before.tr.setSelection(TextSelection.create(before.doc, 6)));
+    const at = (markdown: string) => replaceState(caret, fromMarkdown(markdown).doc, options).selection.head;
+
+    expect(at("Lunch with Carl\n\nNews: rain\n")).toBe(6);
+    expect(at("Lunch with Carl and Bo")).toBe(6);
+    expect(at("Dinner with Carl\n\nNews: rain\n")).not.toBe(6);
   });
 });
 

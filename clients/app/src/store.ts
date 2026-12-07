@@ -190,6 +190,18 @@ function appended(body: string, text: string) {
   return kept ? `${kept}\n\n${added}\n` : `${added}\n`;
 }
 
+// `mine` with the lines `theirs` added after `base`, when that is all
+// `theirs` changed: `theirs` is `base`, less the white space at its end,
+// followed by text that starts on a new line. A blank `base` counts, with
+// all of `theirs` as the added lines. Null for any other change.
+function withAddedLines(base: string, theirs: string, mine: string) {
+  const kept = base.trimEnd();
+  if (!theirs.startsWith(kept)) return null;
+  const added = kept ? theirs.slice(kept.length) : `\n\n${theirs.trimStart()}`;
+  if (!added.startsWith("\n") || !added.trim()) return null;
+  return mine.trim() ? `${mine.trimEnd()}${added}` : added.replace(/^\n+/, "");
+}
+
 // One store for the whole app: connection, the signed-in user, the
 // workspace's records, and the change-feed sync that keeps them current.
 //
@@ -1734,7 +1746,7 @@ export class Store extends EventTarget {
             await this.settleConflict(api, entry, (await api.sealing?.open(e.data.page)) ?? e.data.page);
           }
         }
-        this.rebase(page.id, page.updated_at, entry.attrs.body);
+        this.rebase(page.id, page.updated_at, entry.attrs.body ?? page.body);
         this.accept(this.pages, page);
         break;
       }
@@ -1742,7 +1754,7 @@ export class Store extends EventTarget {
       case "page.restore":
       case "page.favorite": {
         const page = await (entry.kind === "page.archive" ? api.archivePage(entry.id, entry.confirm_takedown) : entry.kind === "page.restore" ? api.restorePage(entry.id) : api.favoritePage(entry.id));
-        this.rebase(page.id, page.updated_at);
+        this.rebase(page.id, page.updated_at, page.body);
         this.accept(this.pages, page);
         break;
       }
@@ -1864,29 +1876,38 @@ export class Store extends EventTarget {
     if (refusal) throw refusal;
   }
 
-  // Edits queued behind a page write were made on top of what it sent, so
-  // that body and the server's updated_at for it are their base now.
-  private rebase(id: string, updatedAt: string | undefined, body?: string) {
+  // `body`: the page's body on the server after a write of it, when known.
+  // An edit queued behind that write and made on that body takes the
+  // server's updated_at for it as its base. One made on other text (the
+  // write was merged with lines added elsewhere, or the body is unknown)
+  // loses its stamp, so its send reads the server's body and settles first.
+  private rebase(id: string, updatedAt: string | undefined, body?: string | null) {
     for (const entry of this.outbox.slice(1)) {
       if (entry.kind !== "page.update" || entry.id !== id || entry.base_body == null) continue;
-      if (body != null) entry.base_body = body;
-      entry.base_updated_at = updatedAt;
+      if (body != null && entry.base_body === body) entry.base_updated_at = updatedAt;
+      else delete entry.base_updated_at;
     }
   }
 
-  // `current`: the page as the server has it now. A body changed elsewhere
-  // since the edit began is kept as a copy, and this device's version goes
-  // on the page. The edit is then based on the server's copy, so a retry
-  // after a failed send makes no second copy.
+  // `current`: the page as the server has it now. Lines added to the end
+  // of it elsewhere since the edit began (a workflow's append) are added to
+  // the end of this device's version. Any other change to the body is kept
+  // as a copy, and this device's version goes on the page. The edit is then
+  // based on the server's copy, so a retry after a failed send adds the
+  // lines once and makes no second copy.
   private async settleConflict(api: Api, entry: Extract<Entry, { kind: "page.update" }>, current: Page) {
     if (current.body != null && current.body !== entry.base_body && current.body !== entry.attrs.body) {
-      entry.copy_uid ??= crypto.randomUUID();
-      this.snapshot();
-      // 410: the copy was made by an attempt whose answer was lost, then deleted.
-      const copy = await api.createPage(`${current.title}${CONFLICT_COPY}`, current.body, undefined, "page", entry.copy_uid)
-        .catch((e) => { if (e instanceof ApiError && e.status === 410) return null; throw e; });
-      if (copy) this.pages.set(copy.id, copy);
-      delete entry.copy_uid;
+      const merged = entry.copy_uid ? null : withAddedLines(entry.base_body ?? "", current.body, entry.attrs.body ?? "");
+      if (merged != null) entry.attrs = { ...entry.attrs, body: merged };
+      else {
+        entry.copy_uid ??= crypto.randomUUID();
+        this.snapshot();
+        // 410: the copy was made by an attempt whose answer was lost, then deleted.
+        const copy = await api.createPage(`${current.title}${CONFLICT_COPY}`, current.body, undefined, "page", entry.copy_uid)
+          .catch((e) => { if (e instanceof ApiError && e.status === 410) return null; throw e; });
+        if (copy) this.pages.set(copy.id, copy);
+        delete entry.copy_uid;
+      }
     }
     if (current.body != null) entry.base_body = current.body;
     entry.base_updated_at = current.updated_at;

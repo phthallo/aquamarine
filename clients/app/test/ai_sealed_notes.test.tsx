@@ -89,6 +89,25 @@ describe("an agent's note writes in an encrypted workspace", () => {
     store.stop();
   });
 
+  it("adds the appended text to an edit that began while the accept was out, encrypted and with no conflict copy", async () => {
+    const { server, store, id, propose, start, race, opened, action } = await workspace();
+    await store.loadPage(id);
+    const notes = server.state.pages.length;
+    propose({ id: "w1", tool: "notes_append", arguments: { id, text: TEXT }, auto_apply: true });
+    race(() => { void store.updatePage(id, { body: "Lunch with Anna and Carl" }); });
+    await start();
+    await vi.waitFor(() => expect(action("w1").status).toBe("applied"));
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+
+    const merged = `Lunch with Anna and Carl\n\n${TEXT}\n`;
+    expect(await opened(server.state.pages.find((p: { id: string }) => p.id === id))).toEqual({ title: "Diary", body: merged });
+    expect(server.state.pages).toHaveLength(notes);
+    expect(JSON.stringify(server.state.pages)).not.toMatch(/rain|Carl/);
+    expect(store.pages.get(id)!.body).toBe(merged);
+    expect(errorShown()).toBeNull();
+    store.stop();
+  });
+
   it("reads the note again and retries once when another device saved it first", async () => {
     const { server, store, id, propose, start, race, seal, opened, accepts, action } = await workspace();
     propose({ id: "w1", tool: "notes_append", arguments: { id, text: TEXT }, auto_apply: true });
