@@ -2083,7 +2083,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 }
 .erow textarea { min-height: 36px; resize: none; overflow: hidden; }
 .erow .check { padding-left: 11px; white-space: nowrap; }
-.erow .range { display: flex; align-items: center; gap: 2px; }
+.erow .range { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; }
 .erow .range input { padding-right: 6px; }
 /* The sheet scrolls and would clip a floating list, so suggestions push
    the rows below them down instead. */
@@ -2134,11 +2134,11 @@ span.ai-due { cursor: default; line-height: 22px; }
 .task-editor .flag[data-level="1"] svg { color: var(--ink-2); }
 .task-editor .flag:is([data-level="2"], [data-level="3"]) :is(svg, select) { color: var(--warn); }
 .task-editor .flag[data-level="3"] svg { fill: currentColor; }
-.task-editor .te-add { display: flex; flex-wrap: wrap; gap: 2px 4px; margin: 6px 0 0 39px; }
-.task-editor .te-add button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 8px; border: 0; border-radius: var(--radius); background: none; font: inherit; font-size: var(--text-sm); color: var(--ink-3); cursor: pointer; transition: background-color var(--t-state) var(--ease-out), color var(--t-state) var(--ease-out); }
-.task-editor .te-add button:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
-.task-editor .te-add svg { width: 14px; height: 14px; }
-@media (hover: hover) { .task-editor .te-add button:hover { background: var(--state-hover); color: var(--ink); } }
+:is(.task-editor, .event-editor) .te-add { display: flex; flex-wrap: wrap; gap: 2px 4px; margin: 6px 0 0 39px; }
+:is(.task-editor, .event-editor) .te-add button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 8px; border: 0; border-radius: var(--radius); background: none; font: inherit; font-size: var(--text-sm); color: var(--ink-3); cursor: pointer; transition: background-color var(--t-state) var(--ease-out), color var(--t-state) var(--ease-out); }
+:is(.task-editor, .event-editor) .te-add button:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
+:is(.task-editor, .event-editor) .te-add svg { width: 14px; height: 14px; }
+@media (hover: hover) { :is(.task-editor, .event-editor) .te-add button:hover { background: var(--state-hover); color: var(--ink); } }
 .task-editor .linked-from { margin: 8px 0 0 36px; }
 .task-editor .te-actions { display: flex; align-items: center; gap: 4px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .task-editor .te-actions .end { margin-left: auto; font-size: var(--text-sm); }

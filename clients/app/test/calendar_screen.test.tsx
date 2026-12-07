@@ -206,6 +206,7 @@ describe("repeating events", () => {
 
   it("saves a change to one class as an event in its place", async () => {
     const { server, store, closed } = await open(tenth);
+    button(".event-editor .te-add", "Location").click();
     const place = document.querySelector<HTMLInputElement>(".event-editor #event-location")!;
     place.value = "Room 9";
     place.dispatchEvent(new Event("input", { bubbles: true }));
@@ -244,6 +245,7 @@ describe("repeating events", () => {
     // The fake parser takes "#work" out of a title, as the server takes "Weekly" out for a repeat.
     const review = { id: "e3", title: "Weekly review #work", starts_at: at(4, 9), ends_at: at(4, 10), all_day: false, source: "aquamarine" };
     const { server, store, closed } = await open(review);
+    button(".event-editor .te-add", "Location").click();
     type("event-location", "Room 9");
     button(".event-editor", "Save").click();
     expect(await closed).toBe(true);
@@ -256,6 +258,7 @@ describe("repeating events", () => {
     // Opened on Tuesday 3 November, before the class that was moved.
     const first = { ...lecture, series_starts_at: lecture.starts_at, series_ends_at: lecture.ends_at };
     const { server, store, closed } = await open({ ...first, starts_at: at(5, 10), ends_at: at(5, 11), excluded_dates: [] });
+    button(".event-editor .te-add", "Location").click();
     const place = document.querySelector<HTMLInputElement>(".event-editor #event-location")!;
     place.value = "Room 9";
     place.dispatchEvent(new Event("input", { bubbles: true }));

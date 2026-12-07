@@ -345,7 +345,7 @@ describe("event editor", () => {
   });
 
   it("saves only tags and linked records for an event from a connected calendar", async () => {
-    const event = { id: "e1", title: "Standup", starts_at: "2026-11-20T10:00:00.000Z", ends_at: "2026-11-20T10:15:00.000Z", timezone: "UTC", all_day: false, source: "google", tags: [], record_refs: [] };
+    const event = { id: "e1", title: "Standup", starts_at: "2026-11-20T10:00:00.000Z", ends_at: "2026-11-20T10:15:00.000Z", timezone: "UTC", all_day: false, source: "google", location: "Room 1", description: "Daily", tags: [], record_refs: [] };
     const server = fakeServer({ events: [event] });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
@@ -355,6 +355,9 @@ describe("event editor", () => {
     const dialog = document.querySelector<HTMLElement>(".event-editor")!;
 
     for (const id of ["#event-title", "#event-starts_at", "#event-ends_at", "#event-location", "#event-description"]) expect(q(dialog, id).matches(":disabled")).toBe(true);
+    // An empty field that belongs to the connected calendar cannot be added here.
+    expect([...dialog.querySelectorAll(".te-add button")].map((b) => b.textContent)).toEqual(["Links", "Tags"]);
+    button(dialog, "Tags").click();
     expect(q(dialog, "#event-tags").matches(":disabled")).toBe(false);
     expect(button(dialog, "Delete")).toBeUndefined();
 
