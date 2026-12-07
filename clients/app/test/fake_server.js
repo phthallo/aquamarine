@@ -575,13 +575,13 @@ export function fakeServer(options = {}) {
     // must be offered, with its required arguments, and a remote one's
     // server must be among the workflow's servers.
     const stepRefusal = (/** @type {any} */ w) => {
-      if ((w.instructions == null) === (w.tool == null)) return "Give instructions or a tool, not both";
-      if (w.tool == null) return w.tool_arguments == null ? null : "Arguments need a tool";
+      if (w.instructions != null && w.tool != null) return "Instructions and a tool can't both be set";
+      if (w.tool == null) return w.instructions?.trim() ? null : "Instructions can't be blank";
       const tool = state.workflowTools.find((t) => t.name === w.tool);
-      if (!tool) return "Unknown tool";
-      if (tool.server_id && !(w.remote_server_ids || []).includes(tool.server_id)) return "The workflow can't use that server";
-      const missing = (tool.input_schema.required || []).find((key) => w.tool_arguments?.[key] === undefined);
-      return missing ? `${missing} is required` : null;
+      if (!tool) return `The tool ${w.tool} ${w.tool.includes("__") ? "is no longer available" : "can't be run here"}`;
+      if (tool.server_id && !(w.remote_server_ids || []).includes(tool.server_id)) return `Remote servers must include ${tool.server} to run its tool`;
+      const missing = (tool.input_schema.required || []).filter((key) => w.tool_arguments?.[key] === undefined);
+      return missing.length ? `Tool arguments must include ${missing.join(", ")}` : null;
     };
     const stepSent = (/** @type {any} */ b) => ["instructions", "tool", "tool_arguments"].some((key) => key in b);
     if (path === "/workflows" && method === "POST") {
@@ -598,15 +598,16 @@ export function fakeServer(options = {}) {
     const workflowMatch = path.match(/^\/workflows\/([^/]+)(?:\/(run|runs))?$/);
     if (workflowMatch) {
       const workflow = state.workflows.find((w) => w.id === workflowMatch[1]);
-      if (!workflow) return json({ error: "Not found" }, 404);
+      if (!workflow) return json({ error: "not found" }, 404);
       const runs = (state.workflowRuns[workflow.id] ||= []);
       if (workflowMatch[2] === "runs") return json(runs.slice(0, 10));
       if (workflowMatch[2] === "run") {
         const created_at = new Date().toISOString();
-        // A workflow with a tool runs it once, with no reply from a model.
+        // A workflow with a tool runs it once with no model. The reply
+        // says whether the change was made or waits.
         const tool = state.workflowTools.find((t) => t.name === workflow.tool);
         const step = tool
-          ? { prompt: tool.label, reply: null, actions: [{ id: `wa${runs.length + 1}`, tool: tool.name, summary: tool.label, arguments: workflow.tool_arguments, status: workflow.saves ? "applied" : "proposed", error: null, remote: !!tool.server, server: tool.server, undoable: false, client: null, created_at }] }
+          ? { prompt: tool.label, reply: `${workflow.saves ? "Done" : "Waiting for you"}: ${tool.label}.`, actions: [{ id: `wa${runs.length + 1}`, tool: tool.name, summary: tool.label, arguments: workflow.tool_arguments, status: workflow.saves ? "applied" : "proposed", error: null, remote: !!tool.server, server: tool.server, undoable: false, client: null, created_at }] }
           : { prompt: workflow.instructions, reply: "Done.", actions: [] };
         const run = { id: `wr${runs.length + 1}`, conversation_id: `wr${runs.length + 1}`, ...step, status: "done", error: null, question: null, created_at };
         runs.unshift(run);
@@ -924,7 +925,7 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
   // Saves the note a device sealed. Answers why not, when the accept is
   // refused and the action keeps waiting.
   function saveSealedNote(a, sealed) {
-    if (!sealed?.ciphertext) return "The app saves it.";
+    if (!sealed?.ciphertext) return "Your notes are end-to-end encrypted. Accept this change in the Aquamarine app, which encrypts it.";
     const saved = { ciphertext: sealed.ciphertext, key_version: sealed.key_version, category: sealed.category, note_date: sealed.date, tags: sealed.tag_names };
     if (sealed.created) {
       const page = { id: sealed.id, kind: a.arguments.kind || "page", title: null, parent_id: sealed.parent_id || a.arguments.parent_id || null, links: [], ...saved, updated_at: server.stamp() };
@@ -934,8 +935,8 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
       return null;
     }
     const page = state.pages.find((p) => p.id === sealed.id);
-    if (!page) return "The note is gone.";
-    if (sealed.base_updated_at !== page.updated_at) return "The note changed since this device read it.";
+    if (!page) return "That day's note no longer exists. Read the day's note again.";
+    if (sealed.base_updated_at !== page.updated_at) return "This page changed since base_updated_at.";
     const before = { ciphertext: page.ciphertext, key_version: page.key_version };
     Object.assign(page, saved, { updated_at: server.stamp() });
     change("Page", page);
@@ -994,6 +995,12 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
       if (a.status !== "proposed") return [409, { error: `This change was already ${a.status}.`, action: a }];
       if (fail[a.id]) return [422, { error: fail[a.id] }];
       if (sealsNote(a)) {
+        // An append to a note named by id that is gone fails for good. One
+        // named by day is refused, and the device finds the day's note again.
+        if (sealed?.ciphertext && !sealed.created && a.arguments.id && !state.pages.some((p) => p.id === sealed.id)) {
+          stored.set(a.id, { ...a, status: "failed", error: "not found", arguments: { id: a.arguments.id }, result: null });
+          return [200, stored.get(a.id)];
+        }
         const refusal = saveSealedNote(a, sealed);
         if (refusal) return [409, { error: refusal, action: a }];
         // The written text is not kept once the note is saved.

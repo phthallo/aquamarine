@@ -514,13 +514,13 @@ describe("settings sections", () => {
         { ...plain, name: "Ask", instructions: "Do it", tool: null, tool_arguments: null, remote_server_ids: ["s1"] }
       ]);
 
-      // Its run has the tool's name, no reply and the one change.
+      // Its run has the tool's name, the server's reply and the one change.
       await pick("Morning", "Run now");
       button(rowOf(el, "Morning"), "Runs").click();
       await wait();
       const run = el.querySelector(".ai-history-thread .ai-run")!;
       expect(run.querySelector(".ai-prompt")!.textContent).toBe("Start a routine");
-      expect(run.querySelector(".ai-reply")).toBeNull();
+      expect(run.querySelector(".ai-reply")!.textContent!.trim()).toBe("Waiting for you: Start a routine.");
       expect([...run.querySelectorAll(".ai-actions .summary")].map((s) => s.textContent)).toEqual(["Start a routine"]);
     } finally {
       vi.useRealTimers();
