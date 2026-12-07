@@ -110,6 +110,14 @@ export function useContextParts() {
 
 const STATUS: Record<AiAction["status"], string> = { proposed: "", applied: "Done", rejected: "Dismissed", failed: "Failed", undone: "Undone", replaced: "Replaced" };
 
+// What became of a change in a past run. A write to an encrypted note that
+// a device applies without asking says which side of that it is on.
+function outcome(action: AiAction) {
+  if (action.auto_apply && action.status === "proposed") return "Waiting for one of your devices";
+  if (action.auto_apply && action.status === "applied") return "Added when you opened the app";
+  return STATUS[action.status];
+}
+
 // One message of a past conversation: what the user asked, the reply, and
 // what became of the changes it proposed. With `onUndo`, an applied change
 // that can be undone gets an Undo button. With `store`, each change shows
@@ -142,14 +150,14 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
                 <Show when={action().error}><span class="hint">{action().error}</span></Show>
                 <Show when={props.store} fallback={
                   <>
-                    <span class="muted">{STATUS[action().status] || "Dismissed"}</span>
+                    <span class="muted">{outcome(action()) || "Dismissed"}</span>
                     <Show when={props.onUndo && action().status === "applied" && action().undoable}>
                       <Button variant="ghost" size="sm" onClick={() => props.onUndo!(action())}>Undo</Button>
                     </Show>
                   </>
                 }>{(store) => (
                   <>
-                    <Show when={STATUS[action().status]}><span class="muted">{STATUS[action().status]}</span></Show>
+                    <Show when={outcome(action())}><span class="muted">{outcome(action())}</span></Show>
                     <Decide store={store()} action={action()} />
                   </>
                 )}</Show>

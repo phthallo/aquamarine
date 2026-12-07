@@ -151,21 +151,43 @@ describe("settings sections", () => {
     expect(rowOf(el, "Widget").textContent).toContain("limited to notes (read), calendar (read and change)");
   });
 
-  it("adds a workflow for each kind of start, runs it now, pauses it and deletes it with undo", async () => {
-    // The Undo window of a delete is 10 seconds.
-    vi.useFakeTimers();
+  // The Workflows group of Models and tools, under fake timers.
+  async function workflows(options: Record<string, unknown> = {}) {
     const wait = (ms = 20) => vi.advanceTimersByTimeAsync(ms);
-    const server = fakeServer({ ai: { servers: [{ id: "s1", name: "Notion", url: "https://mcp.notion.com/mcp", enabled: true, auth_kind: "none", status: "ready", last_error: null, tools: [] }] } });
+    const server = fakeServer({ ai: {}, ...options });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
     const screen = settingsScreen(store, "models-and-tools");
     const el = screen.el;
     document.body.append(el);
     await wait();
+    const form = () => el.querySelector<HTMLFormElement>("form:has(#workflow-name)")!;
+    const field = <T extends HTMLElement = HTMLInputElement>(label: string) =>
+      [...form().querySelectorAll(".field")].find((f) => f.querySelector(".label")!.textContent === label)!.querySelector<T>("input, select, textarea")!;
+    // The menu's item runs once the menu has closed, which jsdom never
+    // reports, so after the 400 ms fallback in ui/menu-defer.
+    const pick = async (name: string, item: string) => {
+      const trigger = el.querySelector<HTMLElement>(`[aria-label="${name} actions"]`)!;
+      trigger.focus();
+      trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await wait();
+      const entry = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent === item)!;
+      entry.focus();
+      entry.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await wait(450);
+    };
+    const hint = (name: string) => rowOf(el, name)?.querySelector(".hint")?.textContent;
+    const starts = () => [...field<HTMLSelectElement>("Starts").options].map((o) => o.textContent);
+    return { server, screen, el, wait, form, field, pick, hint, starts };
+  }
+
+  it("adds a workflow for each kind of start, runs it now, pauses it and deletes it with undo", async () => {
+    // The Undo window of a delete is 10 seconds.
+    vi.useFakeTimers();
     try {
-      const form = () => el.querySelector<HTMLFormElement>("form:has(#workflow-name)")!;
-      const field = <T extends HTMLElement = HTMLInputElement>(label: string) =>
-        [...form().querySelectorAll(".field")].find((f) => f.querySelector(".label")!.textContent === label)!.querySelector<T>("input, select, textarea")!;
+      const { server, screen, el, wait, form, field, pick, hint, starts } = await workflows({
+        ai: { servers: [{ id: "s1", name: "Notion", url: "https://mcp.notion.com/mcp", enabled: true, auth_kind: "none", status: "ready", last_error: null, tools: [] }] }
+      });
       const choose = (label: string, value: string) => {
         const select = field<HTMLSelectElement>(label);
         select.value = value;
@@ -180,22 +202,9 @@ describe("settings sections", () => {
         submit(form());
         await wait();
       };
-      // The menu's item runs once the menu has closed, which jsdom never
-      // reports, so after the 400 ms fallback in ui/menu-defer.
-      const pick = async (name: string, item: string) => {
-        const trigger = el.querySelector<HTMLElement>(`[aria-label="${name} actions"]`)!;
-        trigger.focus();
-        trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-        await wait();
-        const entry = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent === item)!;
-        entry.focus();
-        entry.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-        await wait(450);
-      };
       const sent = (method: string, path: string) => server.state.requests.filter((r) => r.method === method && r.path === path).map((r) => r.body);
-      const hint = (name: string) => rowOf(el, name)?.querySelector(".hint")?.textContent;
 
-      await add("By hand", () => {});
+      await add("By hand", () => expect(starts()).toEqual(["Only when I run it", "On days at a time", "Every few hours"]));
       await add("Mornings", () => {
         choose("Starts", "schedule");
         choose("Days", "chosen");
@@ -210,20 +219,14 @@ describe("settings sections", () => {
         choose("Starts", "interval");
         type(field("Hours"), "12");
       });
-      await add("On change", () => {
-        choose("Starts", "change");
-        choose("Record", "CalendarEvent");
-        choose("Change", "deleted");
-      });
       const plain = { saves: false, fetches: false, remote_server_ids: [], days: null, run_at: null, every_hours: null, on_record: null, on_action: null };
       expect(sent("POST", "/workflows")).toEqual([
         { ...plain, name: "By hand", instructions: "Do By hand", trigger: "manual" },
         { ...plain, name: "Mornings", instructions: "Do Mornings", trigger: "schedule", days: "MO,WE", run_at: "06:30", saves: true, fetches: true, remote_server_ids: ["s1"] },
-        { ...plain, name: "Often", instructions: "Do Often", trigger: "interval", every_hours: 12 },
-        { ...plain, name: "On change", instructions: "Do On change", trigger: "change", on_record: "CalendarEvent", on_action: "deleted" }
+        { ...plain, name: "Often", instructions: "Do Often", trigger: "interval", every_hours: 12 }
       ]);
       expect(form()).toBeNull();
-      expect(["By hand", "Mornings", "Often", "On change"].map(hint)).toEqual(["Only when you run it", "Mon, Wed at 06:30", "Every 12 hours", "When a calendar event is deleted"]);
+      expect(["By hand", "Mornings", "Often"].map(hint)).toEqual(["Only when you run it", "Mon, Wed at 06:30", "Every 12 hours"]);
 
       await pick("By hand", "Run now");
       expect(sent("POST", "/workflows/w1/run")).toHaveLength(1);
@@ -253,7 +256,90 @@ describe("settings sections", () => {
       await pick("Often", "Delete");
       screen.dispose?.();
       await wait();
-      expect(server.state.workflows.map((w: { name: string }) => w.name)).toEqual(["Mornings", "On change"]);
+      expect(server.state.workflows.map((w: { name: string }) => w.name)).toEqual(["Mornings"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  const saved = { instructions: "Do it", saves: false, fetches: false, remote_server_ids: [], enabled: true, failures: 0, last_run: null, next_run_at: null, days: null, run_at: null, every_hours: null, on_record: null, on_action: null };
+
+  it("offers only running by hand on a server that names no kinds of start, and keeps the kind of the workflow being edited", async () => {
+    vi.useFakeTimers();
+    try {
+      const { el, field, pick, starts } = await workflows({
+        ai: { workflow_triggers: undefined },
+        workflows: [{ ...saved, id: "c1", name: "On change", trigger: "change", on_record: "Task", on_action: "created" }]
+      });
+      button(el, "Add workflow").click();
+      expect(starts()).toEqual(["Only when I run it"]);
+      button(el, "Cancel").click();
+
+      await pick("On change", "Edit");
+      expect(starts()).toEqual(["Only when I run it", "When something changes"]);
+      expect(field<HTMLSelectElement>("Starts").value).toBe("change");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows a timed workflow's next start after how its last run went, and not once it is due, running or paused", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 7, 12, 0));
+    try {
+      const at = (day: number, hour: number) => new Date(2026, 11, day, hour, 0).toISOString();
+      const daily = { ...saved, trigger: "schedule", days: "daily", run_at: "07:00" };
+      const run = (status: string) => ({ id: "r1", status, at: at(7, 7), error: null, waiting: 0 });
+      const { pick, hint } = await workflows({
+        workflows: [
+          { ...daily, id: "n1", name: "New", next_run_at: at(8, 7) },
+          { ...daily, id: "n2", name: "Ran", next_run_at: at(8, 7), last_run: run("done") },
+          { ...saved, id: "n3", name: "Often", trigger: "interval", every_hours: 6, next_run_at: at(7, 18), last_run: run("failed") },
+          { ...daily, id: "n4", name: "Due", next_run_at: at(7, 7) },
+          { ...daily, id: "n5", name: "Running", next_run_at: at(8, 7), last_run: run("running") }
+        ]
+      });
+      expect(["New", "Ran", "Often", "Due", "Running"].map(hint)).toEqual([
+        "Every day at 07:00 · next tomorrow at 07:00",
+        "Every day at 07:00 · ran today at 07:00 · next tomorrow at 07:00",
+        "Every 6 hours · failed today at 07:00 · next today at 18:00",
+        "Every day at 07:00",
+        "Every day at 07:00 · running"
+      ]);
+
+      await pick("New", "Pause");
+      expect(hint("New")).toBe("Every day at 07:00 · paused");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows a workflow's last and next start on the workspace's clock", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-07T12:00:00+14:00"));
+    try {
+      const { hint } = await workflows({
+        preferences: { timezone: "Pacific/Kiritimati" },
+        workflows: [{
+          ...saved, id: "z1", name: "Far", trigger: "schedule", days: "daily", run_at: "07:00", next_run_at: "2026-12-08T07:00:00.000+14:00",
+          last_run: { id: "r1", status: "done", at: "2026-12-07T07:00:00.000+14:00", error: null, waiting: 0 }
+        }]
+      });
+      expect(hint("Far")).toBe("Every day at 07:00 · ran today at 07:00 · next tomorrow at 07:00");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says in a run whether a write to an encrypted note still waits for a device or was added", async () => {
+    vi.useFakeTimers();
+    try {
+      const write = (id: string, status: string) => ({ id, tool: "notes_append", summary: "Add to a note", arguments: { id: "n1" }, status, auto_apply: true, error: null, remote: false, server: null, undoable: false, client: null, created_at: "2026-12-07T07:00:00Z" });
+      const run = { id: "r1", conversation_id: "r1", prompt: "Add the news", reply: "", status: "done", error: null, question: null, actions: [write("x1", "proposed"), write("x2", "applied")], created_at: "2026-12-07T07:00:00Z" };
+      const { el, wait } = await workflows({ workflows: [{ ...saved, id: "e1", name: "News", trigger: "manual" }], workflowRuns: { e1: [run] } });
+      button(rowOf(el, "News"), "Runs").click();
+      await wait();
+      expect([...el.querySelectorAll(".ai-history-thread li")].map((li) => li.querySelector(".muted")?.textContent)).toEqual(["Waiting for one of your devices", "Added when you opened the app"]);
     } finally {
       vi.useRealTimers();
     }

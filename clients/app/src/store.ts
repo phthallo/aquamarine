@@ -1,5 +1,5 @@
 import { Api, ApiError, serverAddress, type SignInResult } from "./api";
-import type { Account, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, JournalSource, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
+import type { Account, AiAction, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, JournalSource, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
 import type { AutoplanPlacement, ImportResult, OnboardingStep, OnboardingUpdate, PagePublication, Publication, PublicationSettings } from "./types";
 import { fmtTime, isoDate, setDateFormat } from "./format";
 import { addDays } from "./calendar";
@@ -13,7 +13,7 @@ import { referencesIn } from "./references";
 import { batches, copyTitle, ImportStopped, readAttachments, readVault, rewriteNotes, type ImportPlanItem } from "./vault_import";
 import { inTauri } from "./platform";
 import { anyFilter, passes, type SearchFilters } from "./search_filters";
-import type { PublishedText } from "./api";
+import type { PublishedText, SealedNote } from "./api";
 import { AiSession } from "./ai_session";
 import { CaptureChat } from "./capture";
 import { Attachments, renameLinks, type Placed } from "./attachments";
@@ -27,6 +27,7 @@ const SYNC_EVERY = 30000;
 const REFRESH_EVERY = 24 * 60 * 60 * 1000;
 const CALENDARS_KEPT = 12;
 export const CONFLICT_COPY = " (conflict copy)";
+const UNSENT_NOTE = "Not added: this note has edits that haven't synced yet.";
 // A focus session started without a task or a length.
 export const FOCUS_MINUTES = 25;
 // A scheduled task without a length, as the calendar draws it.
@@ -180,6 +181,14 @@ const withApprovals = (current: unknown, changes: Record<string, unknown>) => {
 };
 // Page#rendered_body on the server.
 const renderTemplate = (body: string, title: string, date = isoDate(new Date())) => body.replaceAll("{{date}}", date).replaceAll("{{title}}", title);
+
+// `appended` in the server's routes/ai/workspace.rs: `body` with `text`
+// after it, a blank line between them.
+function appended(body: string, text: string) {
+  const kept = body.trimEnd();
+  const added = text.replace(/^\n+|\n+$/g, "");
+  return kept ? `${kept}\n\n${added}\n` : `${added}\n`;
+}
 
 // One store for the whole app: connection, the signed-in user, the
 // workspace's records, and the change-feed sync that keeps them current.
@@ -993,6 +1002,15 @@ export class Store extends EventTarget {
       this._refreshAgain = null;
       this.refresh().finally(again.done);
     }
+    // Not awaited: applying one may itself wait for a refresh.
+    if (!this.error) void this.ai.applyWaiting();
+  }
+
+  // Whether this device can encrypt a note right now, from the keys already
+  // loaded: false while the keychain is locked or the keys are not read yet.
+  get holdsNotesKey() {
+    const keys = loadedKeys(this);
+    return !this.keychainLocked && !!keys && keys.encrypted(CORE, "pages") && keys.holds(CORE, "pages");
   }
 
   private refreshLater(): Promise<void> {
@@ -2243,11 +2261,91 @@ export class Store extends EventTarget {
 
   // A template whose body was never fetched to this device starts the note blank.
   private makeDailyPage(date: string) {
-    const folder = [...this.pages.values()].find((p) => !p.archived_at && !p.parent_id && !p.template && p.kind === "folder" && p.title === DAILY_FOLDER)
-      || this.createPage(DAILY_FOLDER, "", null, "folder");
+    const folder = this.dailyFolder() || this.createPage(DAILY_FOLDER, "", null, "folder");
+    return this.createPage(date, this.dailyBody(date), folder.id);
+  }
+
+  private dailyFolder() {
+    return [...this.pages.values()].find((p) => !p.archived_at && !p.parent_id && !p.template && p.kind === "folder" && p.title === DAILY_FOLDER);
+  }
+
+  private dailyBody(date: string) {
     const template = this.pageList.find((p) => p.template && p.title === DAILY_TEMPLATE);
-    const body = template?.body ? renderTemplate(template.body, date, date) : "";
-    return this.createPage(date, body, folder.id);
+    return template?.body ? renderTemplate(template.body, date, date) : "";
+  }
+
+  // An agent's notes_create or notes_append in a workspace whose notes are
+  // end-to-end encrypted, built and encrypted here to send with the accept;
+  // null for any other change. An append is made to the note as the server
+  // has it, once this device's own waiting edits of it were sent. A note
+  // with an edit that could not be sent is refused as unreachable, so the
+  // append never replaces text typed here.
+  async sealedNote(action: AiAction): Promise<SealedNote | null> {
+    if (!(await this.sealsNoteOf(action))) return null;
+    const generation = this._generation;
+    const sealing = this.api.sealing!;
+    const arg = (key: string) => { const value = action.arguments[key]; return typeof value === "string" ? value : ""; };
+    if (action.tool === "notes_create") {
+      const tags = action.arguments.tags;
+      const names = Array.isArray(tags) ? tags.filter((t): t is string => typeof t === "string") : [];
+      return { ...(await sealing.note(crypto.randomUUID(), arg("title"), arg("body"), names)), created: true };
+    }
+    this.dispatchEvent(new Event("save-drafts"));
+    // An open editor queues its draft after this same check, so waiting for
+    // it here puts the draft in the outbox before the flush.
+    await this.writeBlocked("pages");
+    await this.flush();
+    if (this.stale(generation)) throw new ApiError(0, "The workspace changed while this request was out.");
+    let id = arg("id");
+    if (!id) {
+      const date = this.dailyDate(action);
+      // Titles are only known once the encrypted pages are open here. A
+      // note still unopened could be the day's note, so the load is tried
+      // again and its failure leaves the change waiting.
+      await this._encryptedLoad;
+      if (this.pageList.some((p) => p.body == null && !p.locked)) await this.loadEncryptedBodies(generation);
+      const known = this.pageByTitle(date);
+      if (!known || known.template) return this.sealedDailyNote(date, arg("text"));
+      id = known.id;
+    }
+    id = this.serverId(id);
+    if (this.unsent(id)) throw new ApiError(0, UNSENT_NOTE);
+    const page = await this.api.page(id);
+    if (page.locked || page.body == null) throw new ApiError(403, NO_PAGE_KEY, { locked: true });
+    return { ...(await sealing.note(id, page.title, appended(page.body, arg("text")), page.tags ?? [])), base_updated_at: page.updated_at };
+  }
+
+  // Whether accepting the change sends a note this device encrypts.
+  async sealsNoteOf(action: AiAction) {
+    return !action.remote && (action.tool === "notes_create" || action.tool === "notes_append") && (await this.encryptsPages());
+  }
+
+  private unsent(id: string) {
+    return isLocal(id) || this.outbox.some((e) => "id" in e && e.id === id);
+  }
+
+  // The day a notes_append names with `date`. "today" is the day the
+  // change was proposed, not the day a device applies it.
+  private dailyDate(action: AiAction) {
+    const date = String(action.arguments.date ?? "").trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(date)) return date;
+    if (date.toLowerCase() !== "today") throw new ApiError(422, "This change names no note.");
+    return dayOf(new Date(action.created_at), this.pref("timezone") || undefined);
+  }
+
+  // A day's daily note that does not exist yet, whole: the template, then
+  // `text`. The server makes it with the accept, so the folder it goes in
+  // must be on the server first.
+  private async sealedDailyNote(date: string, text: string): Promise<SealedNote> {
+    let folder = this.dailyFolder();
+    if (folder && this.unsent(folder.id)) throw new ApiError(0, UNSENT_NOTE);
+    if (!folder) {
+      folder = await this.api.createPage(DAILY_FOLDER, "", null, "folder");
+      this.pages.set(folder.id, folder);
+      this.changed();
+    }
+    const note = await this.api.sealing!.note(crypto.randomUUID(), date, appended(this.dailyBody(date), text), []);
+    return { ...note, created: true, parent_id: folder.id };
   }
 
   // An Obsidian vault: a zip or .md files. Folders become folders, and a note

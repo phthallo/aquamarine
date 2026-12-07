@@ -108,7 +108,7 @@ export function ModelsPanel(props: { store: Store; workflow?: string; children?:
     <Show when={state()} fallback={<Loading error={error()} retry={load} />}>{(s) => (
       <>
         <WatchEndpoints settings={s()} />
-        <Workflows store={props.store} enabled={s().ai_enabled} servers={s().servers} webSearch={s().web_search} focus={props.workflow} />
+        <Workflows store={props.store} enabled={s().ai_enabled} servers={s().servers} webSearch={s().web_search} triggers={s().workflow_triggers} focus={props.workflow} />
         <Providers store={props.store} providers={s().providers} enabled={s().ai_enabled} onChange={(providers) => setState({ ...state()!, providers })} reload={load} />
         <WebSearch store={props.store} search={s().web_search} enabled={s().ai_enabled} onChange={(web_search) => setState({ ...state()!, web_search })} />
         <Servers store={props.store} servers={s().servers} enabled={s().ai_enabled}

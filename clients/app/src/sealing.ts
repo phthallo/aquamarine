@@ -183,6 +183,15 @@ export class Sealing {
     return { ...rest, ...sealed, category: parsed.category, date: parsed.date, tag_names: [...new Set([...listed, ...parsed.tags])].join(",") };
   }
 
+  // A whole note sealed for the accept of an agent's note write, with what
+  // the server would have parsed from the body. Unlike `page`, it never
+  // answers plain text: a device that cannot seal is refused.
+  async note(id: string, title: string, body: string, tags: string[]) {
+    const { ciphertext, key_version } = await this.seal("pages", id, { title, body });
+    const parsed = derivedFields(body);
+    return { id, ciphertext, key_version, category: parsed.category, date: parsed.date, tag_names: [...new Set([...tags, ...parsed.tags])] };
+  }
+
   // The body of a suggestion decision's or note answer's write.
   async wrapped(id: string, data: unknown) {
     return this.seal("pages", id, { data });
