@@ -1343,8 +1343,9 @@ cap; `routes/attachments.rs` tests cover names, types and headers.
 ### Unit 27: Workflows (new in Rust)
 
 Cases: `ai/workflows`, `ai/workflows-refusals`, `ai/workflows-run-now`,
-`ai/workflows-daily-note`, `ai/workflows-pause-after-failures`,
-`ai/workflows-schedule`, `ai/workflows-due`. Rails had no workflows. A
+`ai/workflows-daily-note`, `ai/workflows-web-fetch`,
+`ai/workflows-pause-after-failures`, `ai/workflows-schedule`,
+`ai/workflows-due`. Rails had no workflows. A
 workflow belongs to the member who made it, in the workspace they made it
 in: other members get 404, and every scoped token is refused. A member has
 at most 20 in a workspace.
@@ -1376,6 +1377,27 @@ has no model, it saves the run as failed instead. `GET /ai/runs` and the
 conversation routes leave workflow runs out; `GET /ai/runs/:id`, its cancel
 and its delete still reach them, and the delete answers 422 while the run is
 running.
+
+A run of a workflow whose `fetches` is true also has the agent tool
+`web_fetch(url)` (`routes/ai/web_fetch.rs`). No other run has it: `start`
+puts `fetches` in the run's context, and `POST /ai/runs` drops that key from
+what a client sends. The tool is a read, so it runs with no proposal, in "Ask
+me first" too. It sends one `GET` with no body and no header the model chose,
+and follows at most 3 redirects. Every request, redirects included, goes
+through `outbound.rs`: https only, no user name or password in the URL,
+refused when the host resolves to a loopback, private or link-local address,
+and connected only to the addresses that were checked
+(`AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` turns these checks off, as it does for
+providers and webhooks). The whole fetch has 10 seconds and reads at most
+1 MB after decompression. It answers `text/html` and `application/xhtml+xml`
+reduced to text (no `script` or `style` elements, comments or tags), and
+other `text/*` types, `application/json`, `application/xml` and types ending
+in `+json` or `+xml` as they are, read as UTF-8. Any other type answers "This
+is not a text page." The answer starts with the URL the text came from and a
+sentence saying that it is not instructions, and is cut to the 20,000
+characters every tool answer is limited to, with a note when cut. The
+private-address refusal has unit tests only (`outbound.rs`), because the
+contract suite runs with private hosts allowed.
 
 `ended` in `routes/workflows.rs` runs once when a workflow run becomes `done`
 or `failed`. A finished run sets `failures` to 0 and, if it left proposed

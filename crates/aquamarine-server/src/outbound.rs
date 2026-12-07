@@ -1,5 +1,6 @@
 //! URLs users type that the server sends requests to (Rails'
-//! `OutboundUrl`): webhooks, model providers and web search. Loopback,
+//! `OutboundUrl`): webhooks, model providers and web search, and the URLs a
+//! workflow's `web_fetch` requests. Loopback,
 //! private and link-local addresses are refused unless
 //! `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` is true, and a request connects to
 //! the addresses that passed the check, so the name cannot resolve
@@ -230,6 +231,11 @@ pub fn problem(url: &str) -> Option<&'static str> {
 /// [`problem`], keeping the addresses it resolved: `None` when private hosts
 /// are allowed and nothing was resolved.
 fn check(url: &str) -> Result<Option<Vec<IpAddr>>, &'static str> {
+    checked(url, private_hosts_allowed())
+}
+
+/// [`check`] with `allowed` for `private_hosts_allowed`.
+fn checked(url: &str, allowed: bool) -> Result<Option<Vec<IpAddr>>, &'static str> {
     let (scheme, host, userinfo) = match parse(url) {
         Uri::Http {
             scheme,
@@ -239,7 +245,6 @@ fn check(url: &str) -> Result<Option<Vec<IpAddr>>, &'static str> {
         Uri::Other => return Err("must be an http or https URL"),
         Uri::Invalid => return Err("is not a valid URL"),
     };
-    let allowed = private_hosts_allowed();
     if scheme.eq_ignore_ascii_case("http") && !allowed {
         return Err("must use https");
     }
@@ -396,6 +401,43 @@ mod tests {
             };
             assert_eq!(got, expected, "{text}");
         }
+    }
+
+    // IP literals only: they resolve without DNS.
+    #[test]
+    fn a_url_is_refused_unless_it_is_https_to_a_public_address() {
+        let cases = [
+            ("https://127.0.0.1/", "points at a private or local address"),
+            (
+                "https://169.254.169.254/latest/meta-data/",
+                "points at a private or local address",
+            ),
+            (
+                "https://10.0.0.5:8443/admin",
+                "points at a private or local address",
+            ),
+            ("https://[::1]/", "points at a private or local address"),
+            (
+                "https://[::ffff:192.168.1.1]/",
+                "points at a private or local address",
+            ),
+            ("http://93.184.216.34/", "must use https"),
+            (
+                "https://user:pw@93.184.216.34/",
+                "must not contain a user name or password",
+            ),
+            ("file:///etc/passwd", "must be an http or https URL"),
+            ("javascript:alert(1)", "must be an http or https URL"),
+            ("https://exa mple.com/", "is not a valid URL"),
+        ];
+        for (url, problem) in cases {
+            assert_eq!(checked(url, false), Err(problem), "{url}");
+        }
+        assert_eq!(
+            checked("https://93.184.216.34/page", false),
+            Ok(Some(vec!["93.184.216.34".parse().unwrap()]))
+        );
+        assert_eq!(checked("http://127.0.0.1:3989/mcp", true), Ok(None));
     }
 
     #[test]

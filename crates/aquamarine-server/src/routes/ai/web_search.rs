@@ -396,8 +396,16 @@ fn clean(text: &str) -> String {
             _ => {}
         }
     }
-    let mut decoded = String::with_capacity(plain.len());
-    let mut rest = plain.as_str();
+    decoded(&plain)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `text` with its HTML entities decoded.
+pub(super) fn decoded(text: &str) -> String {
+    let mut decoded = String::with_capacity(text.len());
+    let mut rest = text;
     while let Some(at) = rest.find('&') {
         decoded.push_str(&rest[..at]);
         rest = &rest[at..];
@@ -417,7 +425,7 @@ fn clean(text: &str) -> String {
         }
     }
     decoded.push_str(rest);
-    decoded.split_whitespace().collect::<Vec<_>>().join(" ")
+    decoded
 }
 
 /// The character an HTML entity (without `&` and `;`) names.

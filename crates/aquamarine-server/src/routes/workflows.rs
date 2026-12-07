@@ -663,7 +663,7 @@ async fn begin(
     // row and then its workflow's, and the other order could deadlock.
     runs::fail_stale(conn, runs::Stale::Workflow(workflow_id)).await?;
     let row = sqlx::query(
-        "SELECT account_id, user_id, instructions, saves, remote_server_ids, \
+        "SELECT account_id, user_id, instructions, saves, remote_server_ids, fetches, \
          enabled AND next_run_at <= $2 AS due FROM workflows WHERE id = $1 FOR UPDATE",
     )
     .bind(workflow_id)
@@ -699,6 +699,7 @@ async fn begin(
         "unattended": true,
         "saves": row.try_get::<bool, _>("saves")?,
         "remote_servers": servers,
+        "fetches": row.try_get::<bool, _>("fetches")?,
     });
     // `ai_enabled` is null when the owner is no longer a member.
     let ai_enabled: Option<bool> = sqlx::query_scalar(
