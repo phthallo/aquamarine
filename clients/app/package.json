@@ -51,7 +51,7 @@
     "@tauri-apps/cli": "^2.12.6",
     "@testing-library/jest-dom": "^7.0.1",
     "@types/node": "^26.6.11",
-    "jsdom": "^26.1.0",
+    "jsdom": "^31.0.1",
     "oxlint": "^1.96.0",
     "oxlint-tsgolint": "^7.0.2009",
     "tailwindcss": "^4.3.4",
