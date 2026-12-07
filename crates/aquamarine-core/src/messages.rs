@@ -79,7 +79,9 @@ pub fn token_aad(public_key: &str) -> String {
 }
 
 // What a collection key wrapped for a workflow is bound to. `expires_at` is
-// UTC as `2027-01-06T00:00:00Z`.
+// UTC as `2027-01-06T00:00:00Z`. `search_host` is empty when `web_search` is
+// false.
+#[allow(clippy::too_many_arguments)]
 pub fn workflow_key_aad(
     account_id: &str,
     workflow_id: &str,
@@ -87,8 +89,54 @@ pub fn workflow_key_aad(
     collection: &str,
     version: u32,
     expires_at: &str,
+    provider_host: &str,
+    search_host: &str,
+    web_search: bool,
 ) -> String {
+    let web_search = u8::from(web_search);
     format!(
-        "workflow-key|{account_id}|{workflow_id}|{extension_id}|{collection}|{version}|{expires_at}"
+        "workflow-key|{account_id}|{workflow_id}|{extension_id}|{collection}|{version}|{expires_at}\
+         |{provider_host}|{search_host}|{web_search}"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_workflow_key_aad_names_the_hosts_and_web_search_last() {
+        let account = "5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5";
+        let workflow = "9a8b7c6d-5e4f-4a3b-9c2d-1e0f2a3b4c5d";
+        assert_eq!(
+            workflow_key_aad(
+                account,
+                workflow,
+                "aquamarine",
+                "pages",
+                1,
+                "2027-01-06T00:00:00Z",
+                "api.anthropic.com",
+                "api.search.brave.com",
+                true,
+            ),
+            "workflow-key|5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5|9a8b7c6d-5e4f-4a3b-9c2d-1e0f2a3b4c5d\
+             |aquamarine|pages|1|2027-01-06T00:00:00Z|api.anthropic.com|api.search.brave.com|1"
+        );
+        assert_eq!(
+            workflow_key_aad(
+                account,
+                workflow,
+                "aquamarine",
+                "calendar_events",
+                3,
+                "2027-01-06T00:00:00Z",
+                "127.0.0.1:11434",
+                "",
+                false,
+            ),
+            "workflow-key|5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5|9a8b7c6d-5e4f-4a3b-9c2d-1e0f2a3b4c5d\
+             |aquamarine|calendar_events|3|2027-01-06T00:00:00Z|127.0.0.1:11434||0"
+        );
+    }
 }

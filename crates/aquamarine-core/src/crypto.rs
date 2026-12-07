@@ -107,6 +107,12 @@ fn hkdf(ikm: &[u8], salt: &[u8], info: &str) -> Zeroizing<[u8; KEY_BYTES]> {
     okm
 }
 
+// 32 bytes that are the same every time for the same `secret` and `info`:
+// HKDF-SHA256 with no salt.
+pub fn derived_key(secret: &[u8], info: &str) -> Zeroizing<[u8; KEY_BYTES]> {
+    hkdf(secret, &[], info)
+}
+
 // A P-256 key that is the same every time for the same `secret` and `info`:
 // HKDF-SHA256 with no salt. About one output in 2^32 is not a valid scalar;
 // the next try appends "|1", "|2" and so on to `info`.

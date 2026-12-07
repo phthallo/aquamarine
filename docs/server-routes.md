@@ -1662,18 +1662,53 @@ logged with origin `agent`, so it starts no workflow.
 - [x] PUT /api/v1/workflows/:id/key
 - [x] DELETE /api/v1/workflows/:id/key
 
-Workflow key copies (case `ai/workflows-key`, `routes/workflow_keys.rs`). A
-member's desktop that holds the whole account key and a collection's current
-key may give the server a copy of that key for one of the member's own
-workflows, wrapped to the holder key `GET /workflows/key_holder` answers, with
-the AAD `workflow-key|<account>|<workflow>|<extension>|<collection>|<version>|<expires_at>`.
-The server checks only the shape of the wrapped key when it is given. A run
-of a workflow that holds a live copy is made with `context.keyed` (only
-`begin` sets it); its reads open the copy (`Keys::for_workflow`), its
-writes do not, it has no `web_fetch` or remote tools and `web_search` only
-when the grant allows it, and its transcript is written as `[]`. The
-one-minute job clears expired copies, tells each owner three days before a
-copy ends, and rejects a keyed run's changes that waited 30 days.
+Workflow key copies (cases `ai/workflows-key`, `ai/workflows-key-bound` and
+`ai/workflows-key-text`, `routes/workflow_keys.rs`). A member's desktop that
+holds the whole account key and a collection's current key may give the
+server a copy of that key for one of the member's own workflows, wrapped to
+the holder key `GET /workflows/key_holder` answers, with the AAD
+`workflow-key|<account>|<workflow>|<extension>|<collection>|<version>|<expires_at>|<provider_host>|<search_host>|<web_search>`.
+`<search_host>` is empty when web search is off and `<web_search>` is `1` or
+`0`. The `PUT` body, and the `key` object a `PATCH /workflows/:id` may carry,
+are `collections`, `expires_at` (UTC, at most 90 days ahead), `saves`,
+`provider_host`, `web_search` and `search_host`. `search_host` must be the
+host of the member's web search when `web_search` is true, and absent, null
+or empty otherwise. The server unwraps each key once when it is given and
+refuses one that does not open ("Wrapped key does not open for this
+workflow, collection, key version, expiry and hosts"). Outside the test
+environment, and unless private hosts are allowed, it refuses a model that
+is not reached over https ("Your AI model must be reached over https to read
+encrypted data"). The copy keeps an HMAC of the workflow's definition and
+one of the provider's id, address and key.
+
+A run of a workflow that holds a live copy is made with `context.keyed`
+(only `begin` sets it). Before its first read and before each turn, `drive`
+checks the run row and the copy again (`workflow_keys::for_run`) and fails
+the run, before any tool call, with:
+
+- "This workflow changed after it was given access to encrypted data.
+  Confirm it again in Settings." when the run's prompt is not one `begin`
+  builds or the definition's HMAC does not match;
+- "This workflow's access was given for <host>. Confirm it again in
+  Settings." when the provider is another one or its address or key changed;
+- "This workflow reads encrypted data, so its AI model must be reached over
+  https. Change the model's address in Settings > Models and tools." for a
+  plain http model;
+- "This workflow's access to <collections> ended on <date>. Renew it in
+  Settings > Models and tools." when the copy expired;
+- "This server's encryption key changed, so this workflow's access to
+  <collections> no longer works. Confirm it again in Settings." when the
+  copy no longer unwraps; the workflow's `key.expired` is then true;
+- "Access to encrypted data was removed during the run." when the copy was
+  removed or replaced.
+
+The run's reads open the copy (`Keys::for_workflow`) and its writes do not.
+It has no `web_fetch` or remote tools, and `web_search` only when the grant
+allows it and the search provider still has the copy's host. It is not given
+the member's own AI instructions or memory note. Its transcript is written as
+`[]`, and a change to a published note waits for the member in every mode.
+The one-minute job clears expired copies, tells each owner three days before
+a copy ends, and rejects a keyed run's changes that waited 30 days.
 
 ## Not yet covered by contract cases
 

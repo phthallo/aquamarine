@@ -2,9 +2,12 @@
 //! the server from a desktop, so that the workflow's runs can read that
 //! end-to-end encrypted collection while no device is on. The desktop wraps
 //! each key to the server's holder key (`key_ring`) with an AAD that binds
-//! the workspace, workflow, collection, key version and expiry; the server
-//! stores the wrapped copy and nothing that signs in anywhere. A keyed run
-//! opens it for reads only (`Keys::for_workflow`).
+//! the workspace, workflow, collection, key version, expiry, the provider's
+//! host and web search; the server stores the wrapped copy and nothing that
+//! signs in anywhere. A keyed run opens it for reads only
+//! (`Keys::for_workflow`), and only while the workflow, its owner, the
+//! provider and the run's own row are what the copy was given for
+//! ([`for_run`]).
 use std::collections::HashMap;
 
 use aquamarine_core::crypto;
@@ -35,9 +38,9 @@ pub fn router() -> Router<AppState> {
         .route("/workflows/{id}/key", put(update).delete(destroy))
 }
 
-/// The longest a copy may be kept: 90 days, with a day for the device's
+/// The longest a copy may be kept: 90 days, with an hour for the device's
 /// clock.
-const MAX_DAYS: i64 = 91;
+const MAX_AHEAD: TimeDelta = TimeDelta::hours(90 * 24 + 1);
 /// How long before a copy expires its workflow's owner is told.
 const ENDING_NOTICE: TimeDelta = TimeDelta::days(3);
 
@@ -55,6 +58,28 @@ pub(crate) const REMOVED: &str = "Access to encrypted data was removed during th
 /// A run's error when the workflow changed after the copy was given.
 pub(crate) const REDEFINED: &str = "This workflow changed after it was given access to encrypted \
     data. Confirm it again in Settings.";
+
+/// A run's error when its provider is reached over plain http.
+pub(crate) const PLAIN_HTTP: &str = "This workflow reads encrypted data, so its AI model must be \
+    reached over https. Change the model's address in Settings > Models and tools.";
+const NOT_OPENED: &str =
+    "Wrapped key does not open for this workflow, collection, key version, expiry and hosts";
+
+/// What a run's error says when the server can no longer open the copies,
+/// because its encryption key changed.
+fn key_changed_message(labels: &str) -> String {
+    format!(
+        "This server's encryption key changed, so this workflow's access to {labels} no longer \
+         works. Confirm it again in Settings."
+    )
+}
+
+/// Whether a provider reached over plain http may receive what a keyed run
+/// reads: only in tests, or where private hosts are allowed.
+fn plain_http_allowed() -> bool {
+    std::env::var("AQUAMARINE_ENV").is_ok_and(|env| env == "test")
+        || crate::outbound::private_hosts_allowed()
+}
 
 /// What a run's error says when its workflow's copies expired.
 pub(crate) fn expired_message(labels: &str, expires_at: NaiveDateTime, zone: Tz) -> String {
@@ -84,15 +109,38 @@ pub(crate) struct Definition<'a> {
     pub(crate) remote_servers: bool,
 }
 
-/// What a copy is given for: the instructions, the "Changes" mode and
-/// whether web search is allowed. A run whose workflow no longer matches
-/// does not read.
-pub(crate) fn digest(instructions: Option<&str>, saves: bool, web_search: bool) -> String {
-    let text = format!(
-        "workflow-definition|{}|{saves}|{web_search}",
-        instructions.unwrap_or_default()
-    );
-    crypto::sha256_hex(text.as_bytes())
+/// Where what a keyed run reads may go besides the workflow's owner.
+#[derive(Clone, Copy)]
+struct Hosts<'a> {
+    provider_host: &'a str,
+    search_host: &'a str,
+    web_search: bool,
+}
+
+/// What `definition_digest` seals: the workflow, its owner, its
+/// instructions, the "Changes" mode, web search and the hosts. A run whose
+/// workflow or copy no longer matches does not read.
+fn definition_parts(
+    workflow: Uuid,
+    owner: Uuid,
+    instructions: Option<&str>,
+    saves: bool,
+    hosts: &Hosts<'_>,
+) -> Vec<String> {
+    vec![
+        "workflow-definition".into(),
+        workflow.to_string(),
+        owner.to_string(),
+        saves.to_string(),
+        hosts.web_search.to_string(),
+        hosts.provider_host.into(),
+        hosts.search_host.into(),
+        instructions.unwrap_or_default().into(),
+    ]
+}
+
+fn as_strs(parts: &[String]) -> Vec<&str> {
+    parts.iter().map(String::as_str).collect()
 }
 
 /// The name a member sees for a collection.
@@ -114,14 +162,17 @@ fn labels(names: &[String]) -> String {
 }
 
 /// The collections a workflow's copies are for, as `(extension, collection,
-/// label)`, with the expiry, whether they still open, web search and the
-/// provider's host.
+/// label, version)`, with the earliest expiry, whether every copy is
+/// unexpired, whether the holder key opens every one, web search and the
+/// hosts.
 struct Copies {
     collections: Vec<(String, String, String, i32)>,
     expires_at: NaiveDateTime,
-    live: bool,
+    unexpired: bool,
+    opens: bool,
     web_search: bool,
     provider_host: String,
+    search_host: String,
 }
 
 impl Copies {
@@ -142,9 +193,11 @@ async fn copies(
     workflows: &[Uuid],
 ) -> Result<HashMap<Uuid, Copies>, ApiError> {
     let rows = sqlx::query(
-        "SELECT k.workflow_id, k.extension_id, k.collection, k.key_version, k.expires_at, \
-         k.wrapped_key IS NOT NULL AND k.expires_at > $2 AS live, k.web_search, k.provider_host, \
-         i.name AS install FROM workflow_keys k LEFT JOIN extension_installs i \
+        "SELECT k.workflow_id, k.account_id, k.extension_id, k.collection, k.key_version, \
+         k.expires_at, k.ephemeral_public_key, k.wrapped_key, \
+         k.wrapped_key IS NOT NULL AND k.expires_at > $2 AS unexpired, k.web_search, \
+         k.provider_host, k.search_host, i.name AS install FROM workflow_keys k \
+         LEFT JOIN extension_installs i \
          ON i.account_id = k.account_id AND i.extension_id = k.extension_id \
          WHERE k.workflow_id = ANY($1) ORDER BY k.extension_id = 'aquamarine' DESC, \
          k.extension_id, k.collection",
@@ -155,24 +208,48 @@ async fn copies(
     .await?;
     let mut out: HashMap<Uuid, Copies> = HashMap::new();
     for row in rows {
+        let workflow: Uuid = row.try_get("workflow_id")?;
         let extension_id: String = row.try_get("extension_id")?;
         let collection: String = row.try_get("collection")?;
         let install: Option<String> = row.try_get("install")?;
         let named = label(&extension_id, &collection, install.as_deref());
         let version: i32 = row.try_get("key_version")?;
         let expires_at: NaiveDateTime = row.try_get("expires_at")?;
-        let live: bool = row.try_get("live")?;
+        let unexpired: bool = row.try_get("unexpired")?;
         let web_search: bool = row.try_get("web_search")?;
         let provider_host: String = row.try_get("provider_host")?;
-        let copies = out.entry(row.try_get("workflow_id")?).or_insert(Copies {
+        let search_host: String = row.try_get("search_host")?;
+        let ephemeral: Option<String> = row.try_get("ephemeral_public_key")?;
+        let wrapped: Option<String> = row.try_get("wrapped_key")?;
+        // An expired copy has nothing left to open.
+        let opens = match (ephemeral, wrapped) {
+            (Some(ephemeral), Some(wrapped)) => key_ring::opens(&key_ring::StoredCopy {
+                account: row.try_get("account_id")?,
+                workflow,
+                extension_id: &extension_id,
+                collection: &collection,
+                version,
+                expires_at,
+                provider_host: &provider_host,
+                search_host: &search_host,
+                web_search,
+                ephemeral: &ephemeral,
+                wrapped: &wrapped,
+            })?,
+            _ => true,
+        };
+        let copies = out.entry(workflow).or_insert(Copies {
             collections: Vec::new(),
             expires_at,
-            live,
+            unexpired,
+            opens,
             web_search,
             provider_host,
+            search_host,
         });
         copies.expires_at = copies.expires_at.min(expires_at);
-        copies.live &= live;
+        copies.unexpired &= unexpired;
+        copies.opens &= opens;
         copies
             .collections
             .push((extension_id, collection, named, version));
@@ -205,60 +282,52 @@ pub(crate) async fn json_of(
             let key = json!({
                 "collections": collections,
                 "expires_at": time::json(copies.expires_at, zone),
-                "expired": !copies.live,
+                "expired": !(copies.unexpired && copies.opens),
                 "web_search": copies.web_search,
                 "provider_host": copies.provider_host,
+                "search_host": copies.web_search.then_some(copies.search_host),
             });
             (id, key)
         })
         .collect())
 }
 
-/// What a keyed run may read with: the collections whose copies still
-/// open, whether web search is allowed and the provider's host. `None`
-/// when the workflow has no copy that is unexpired.
+/// What a keyed run may read with: the collections of the copies, and
+/// whether web search is allowed and to which host.
 pub(crate) struct Held {
     pub(crate) collections: Vec<(String, String)>,
     pub(crate) web_search: bool,
-    pub(crate) provider_host: String,
+    pub(crate) search_host: String,
 }
 
-pub(crate) async fn held(
-    conn: &mut PgConnection,
-    workflow: Uuid,
-) -> Result<Option<Held>, ApiError> {
-    let found = copies(conn, &[workflow]).await?.remove(&workflow);
-    Ok(found.filter(|c| c.live).map(|copies| Held {
-        collections: copies
-            .collections
-            .into_iter()
-            .map(|(extension_id, collection, _, _)| (extension_id, collection))
-            .collect(),
-        web_search: copies.web_search,
-        provider_host: copies.provider_host,
-    }))
-}
-
-/// How a run that is starting stands with its workflow's copies.
+/// How a run stands with its workflow's copies.
 pub(crate) enum Start {
     /// No copies: the run is not keyed.
     None,
     /// The run reads with the copies.
-    Keyed,
+    Keyed(Held),
+    /// The copies were given for another workflow, owner, definition or
+    /// hosts.
+    Redefined,
     /// The run fails with this error.
     Refused(String),
 }
 
-/// For `begin`: whether a run of the workflow starting now is keyed. Copies
-/// given for another definition are deleted and the run fails.
-pub(crate) async fn at_start(
+/// Whether a run of `workflow` (owned by `owner` in `account`, defined as
+/// `definition`) with `provider` may read with its copies now. Each copy's
+/// seal must match the live workflow and its hosts, the copies must be
+/// unexpired, the provider must be the one they were given for, unchanged
+/// and reached over https, and the holder key must open them.
+pub(crate) async fn verdict(
     conn: &mut PgConnection,
-    workflow: Uuid,
+    (workflow, owner, account): (Uuid, Uuid, Uuid),
     definition: &Definition<'_>,
+    provider: Option<&providers::Stored>,
     zone: Tz,
 ) -> Result<Start, ApiError> {
     let rows = sqlx::query(
-        "SELECT DISTINCT definition_digest, web_search FROM workflow_keys WHERE workflow_id = $1",
+        "SELECT account_id, user_id, web_search, provider_host, search_host, provider_id, \
+         provider_seal, definition_digest FROM workflow_keys WHERE workflow_id = $1",
     )
     .bind(workflow)
     .fetch_all(&mut *conn)
@@ -267,30 +336,130 @@ pub(crate) async fn at_start(
         return Ok(Start::None);
     }
     for row in &rows {
-        let stored: String = row.try_get("definition_digest")?;
-        let web_search: bool = row.try_get("web_search")?;
-        if stored != digest(definition.instructions, definition.saves, web_search) {
-            delete_of_workflow(conn, workflow).await?;
-            return Ok(Start::Refused(REDEFINED.into()));
+        let provider_host: String = row.try_get("provider_host")?;
+        let search_host: String = row.try_get("search_host")?;
+        let hosts = Hosts {
+            provider_host: &provider_host,
+            search_host: &search_host,
+            web_search: row.try_get("web_search")?,
+        };
+        let parts = definition_parts(
+            workflow,
+            owner,
+            definition.instructions,
+            definition.saves,
+            &hosts,
+        );
+        let digest: String = row.try_get("definition_digest")?;
+        if row.try_get::<Uuid, _>("account_id")? != account
+            || row.try_get::<Uuid, _>("user_id")? != owner
+            || !key_ring::sealed(&digest, &as_strs(&parts))?
+        {
+            return Ok(Start::Redefined);
         }
     }
     let Some(copies) = copies(conn, &[workflow]).await?.remove(&workflow) else {
         return Ok(Start::None);
     };
-    if !copies.live {
+    if !copies.unexpired {
         return Ok(Start::Refused(expired_message(
             &copies.labels(),
             copies.expires_at,
             zone,
         )));
     }
-    Ok(Start::Keyed)
+    if let Some(provider) = provider {
+        for row in &rows {
+            let given: Uuid = row.try_get("provider_id")?;
+            let seal: String = row.try_get("provider_seal")?;
+            if provider.id != given || !provider.sealed_as(&seal)? {
+                return Ok(Start::Refused(other_host_message(&copies.provider_host)));
+            }
+        }
+        if !provider.https() && !plain_http_allowed() {
+            return Ok(Start::Refused(PLAIN_HTTP.into()));
+        }
+    }
+    if !copies.opens {
+        return Ok(Start::Refused(key_changed_message(&copies.labels())));
+    }
+    Ok(Start::Keyed(Held {
+        collections: copies
+            .collections
+            .into_iter()
+            .map(|(extension_id, collection, _, _)| (extension_id, collection))
+            .collect(),
+        web_search: copies.web_search,
+        search_host: copies.search_host,
+    }))
 }
 
-/// Whether the workflow still has a copy that opens, which a keyed run
-/// checks before each turn.
-pub(crate) async fn live(conn: &mut PgConnection, workflow: Uuid) -> Result<bool, ApiError> {
-    Ok(held(conn, workflow).await?.is_some())
+/// The keys of a keyed run's context: exactly those `begin` writes.
+const RUN_CONTEXT: &[&str] = &["unattended", "saves", "remote_servers", "fetches", "keyed"];
+
+/// The row of a keyed run, as `drive` read it.
+pub(crate) struct KeyedRun<'a> {
+    pub(crate) id: Uuid,
+    pub(crate) user: Uuid,
+    pub(crate) account: Uuid,
+    pub(crate) conversation: Uuid,
+    pub(crate) prompt: &'a str,
+    pub(crate) context: &'a Map<String, Value>,
+}
+
+/// For `drive`, before the run reads and before each turn: what the run may
+/// read with, or its error. The run's row is not trusted alone: it must be
+/// one that `begin` would have made from the workflow as it is now, and the
+/// copies must pass [`verdict`] with the run's provider.
+pub(crate) async fn for_run(
+    conn: &mut PgConnection,
+    workflow: Uuid,
+    run: &KeyedRun<'_>,
+    provider: &providers::Stored,
+    zone: Tz,
+) -> Result<Result<Held, String>, ApiError> {
+    let row = sqlx::query(
+        "SELECT account_id, user_id, instructions, saves, tool IS NOT NULL AS tool, fetches, \
+         cardinality(remote_server_ids) > 0 AS remote FROM workflows WHERE id = $1",
+    )
+    .bind(workflow)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(row) = row else {
+        return Ok(Err(REMOVED.into()));
+    };
+    let owner: Uuid = row.try_get("user_id")?;
+    let account: Uuid = row.try_get("account_id")?;
+    let instructions: Option<String> = row.try_get("instructions")?;
+    let saves: bool = row.try_get("saves")?;
+    let made_by_begin = run.user == owner
+        && run.account == account
+        && run.conversation == run.id
+        && super::workflows::begun_with(instructions.as_deref().unwrap_or_default(), run.prompt)
+        && run
+            .context
+            .keys()
+            .all(|key| RUN_CONTEXT.contains(&key.as_str()))
+        && run.context.get("saves") == Some(&Value::Bool(saves));
+    if !made_by_begin {
+        return Ok(Err(REDEFINED.into()));
+    }
+    let definition = Definition {
+        instructions: instructions.as_deref(),
+        saves,
+        tool: row.try_get("tool")?,
+        fetches: row.try_get("fetches")?,
+        remote_servers: row.try_get("remote")?,
+    };
+    let by = (workflow, owner, account);
+    Ok(
+        match verdict(conn, by, &definition, Some(provider), zone).await? {
+            Start::Keyed(held) => Ok(held),
+            Start::None => Err(REMOVED.into()),
+            Start::Redefined => Err(REDEFINED.into()),
+            Start::Refused(message) => Err(message),
+        },
+    )
 }
 
 /// Deletes the copies `rows` (ids of `workflow_keys`), fails the keyed runs
@@ -727,7 +896,7 @@ pub(crate) async fn grant(
         .get("expires_at")
         .and_then(Value::as_str)
         .and_then(|text| NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%SZ").ok())
-        .filter(|at| *at > now && *at <= now + TimeDelta::days(MAX_DAYS));
+        .filter(|at| *at > now && *at <= now + MAX_AHEAD);
     if expires_at.is_none() {
         errors.push(
             "Expires at must be a time in UTC such as 2027-01-06T00:00:00Z, within the next 90 days"
@@ -738,14 +907,40 @@ pub(crate) async fn grant(
         .get("provider_host")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    match providers::chosen_host(&mut *conn, ctx.user.id).await? {
+    let provider = match providers::chosen(&mut *conn, ctx.user.id).await? {
+        Some(id) => providers::load(&mut *conn, id).await?,
+        None => None,
+    };
+    match &provider {
         None => errors.push("Add an AI model in Settings > Models and tools first".into()),
-        Some(host) if host != provider_host => {
+        Some(provider) if provider.host() != provider_host => {
             errors.push(format!(
-                "Provider host must be {host}, the host of your AI model"
+                "Provider host must be {}, the host of your AI model",
+                provider.host()
             ));
         }
+        Some(provider) if !provider.https() && !plain_http_allowed() => {
+            errors.push("Your AI model must be reached over https to read encrypted data".into());
+        }
         Some(_) => {}
+    }
+    let search_host = match body.get("search_host") {
+        None | Some(Value::Null) => "",
+        Some(Value::String(host)) => host.as_str(),
+        Some(_) => return Err(keys::refuse("Search host must be a host name")),
+    };
+    if web_search {
+        match web_search::host(&mut *conn, ctx.user.id).await? {
+            None => {
+                errors.push("Add a web search provider in Settings > Models and tools first".into())
+            }
+            Some(host) if host != search_host => errors.push(format!(
+                "Search host must be {host}, the host of your web search"
+            )),
+            Some(_) => {}
+        }
+    } else if !search_host.is_empty() {
+        errors.push("Search host must be empty when web search is off".into());
     }
     let sent = match body.get("collections") {
         Some(Value::Array(items)) if !items.is_empty() => items.clone(),
@@ -826,20 +1021,49 @@ pub(crate) async fn grant(
         if !crypto::well_formed(&wrapped) {
             return Err(keys::refuse("Wrapped key is not an encrypted value"));
         }
+        let opens = key_ring::opens(&key_ring::StoredCopy {
+            account: ctx.account.id,
+            workflow,
+            extension_id: &extension_id,
+            collection: &collection,
+            version: current,
+            expires_at,
+            provider_host,
+            search_host,
+            web_search,
+            ephemeral: &ephemeral,
+            wrapped: &wrapped,
+        })?;
+        if !opens {
+            return Err(keys::refuse(NOT_OPENED));
+        }
         copies.push((extension_id, collection, current, ephemeral, wrapped));
     }
-    // Replaced, not removed: a run reading with the old copies goes on.
-    sqlx::query("DELETE FROM workflow_keys WHERE workflow_id = $1")
-        .bind(workflow)
-        .execute(&mut *conn)
-        .await?;
-    let definition_digest = digest(definition.instructions, definition.saves, web_search);
+    // The copies this replaces end, with any run reading with them.
+    let replaced = rows_of_workflow(conn, workflow).await?;
+    delete(conn, &replaced).await?;
+    let provider = provider.ok_or_else(ApiError::not_found)?;
+    let hosts = Hosts {
+        provider_host,
+        search_host,
+        web_search,
+    };
+    let parts = definition_parts(
+        workflow,
+        ctx.user.id,
+        definition.instructions,
+        definition.saves,
+        &hosts,
+    );
+    let definition_digest = key_ring::seal(&as_strs(&parts))?;
+    let provider_seal = provider.seal()?;
     for (extension_id, collection, version, ephemeral, wrapped) in &copies {
         sqlx::query(
             "INSERT INTO workflow_keys (workflow_id, account_id, user_id, extension_id, collection, \
              key_version, ephemeral_public_key, wrapped_key, expires_at, provider_host, web_search, \
-             definition_digest, granted_by_session_id, created_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
+             definition_digest, granted_by_session_id, created_at, search_host, provider_id, \
+             provider_seal) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
         )
         .bind(workflow)
         .bind(ctx.account.id)
@@ -855,6 +1079,9 @@ pub(crate) async fn grant(
         .bind(&definition_digest)
         .bind(session.id)
         .bind(now)
+        .bind(search_host)
+        .bind(provider.id)
+        .bind(&provider_seal)
         .execute(&mut *conn)
         .await?;
     }
@@ -934,14 +1161,55 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_digest_changes_with_the_instructions_the_mode_and_web_search() {
-        let base = digest(Some("Summarise my notes."), false, false);
-        assert_eq!(base, digest(Some("Summarise my notes."), false, false));
+    fn the_digest_seals_the_workflow_owner_definition_and_hosts() {
+        let (workflow, owner) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let hosts = |provider_host, search_host, web_search| Hosts {
+            provider_host,
+            search_host,
+            web_search,
+        };
+        let seal = |workflow, owner, instructions, saves, hosts: Hosts<'_>| {
+            let parts = definition_parts(workflow, owner, instructions, saves, &hosts);
+            key_ring::seal(&as_strs(&parts)).expect("sealed")
+        };
+        let text = Some("Summarise my notes.");
+        let given = hosts("api.anthropic.com", "api.search.brave.com", true);
+        let base = seal(workflow, owner, text, false, given);
+        let parts = definition_parts(
+            workflow,
+            owner,
+            text,
+            false,
+            &hosts("api.anthropic.com", "api.search.brave.com", true),
+        );
+        assert!(key_ring::sealed(&base, &as_strs(&parts)).expect("compared"));
         for other in [
-            digest(Some("Summarise my notes!"), false, false),
-            digest(Some("Summarise my notes."), true, false),
-            digest(Some("Summarise my notes."), false, true),
-            digest(None, false, false),
+            seal(Uuid::from_u128(9), owner, text, false, given),
+            seal(workflow, Uuid::from_u128(9), text, false, given),
+            seal(workflow, owner, Some("Summarise my notes!"), false, given),
+            seal(workflow, owner, None, false, given),
+            seal(workflow, owner, text, true, given),
+            seal(
+                workflow,
+                owner,
+                text,
+                false,
+                hosts("models.example.com", "api.search.brave.com", true),
+            ),
+            seal(
+                workflow,
+                owner,
+                text,
+                false,
+                hosts("api.anthropic.com", "search.example.com", true),
+            ),
+            seal(
+                workflow,
+                owner,
+                text,
+                false,
+                hosts("api.anthropic.com", "api.search.brave.com", false),
+            ),
         ] {
             assert_ne!(base, other);
         }

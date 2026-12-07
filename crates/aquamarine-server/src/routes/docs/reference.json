@@ -1697,7 +1697,7 @@
           ],
           "path": "/workflows/:id/key",
           "scope": "full",
-          "description": "Gives the server copies of collection keys for the member's own workflow, replacing any it had, and answers the workflow with `key`. The body has `collections` (each `extension_id`, `collection`, `key_version`, `ephemeral_public_key`, `wrapped_key`), `expires_at` (UTC, `YYYY-MM-DDTHH:MM:SSZ`, within 90 days), `provider_host`, `web_search` and `saves`, as the desktop's dialog showed them. Only a desktop session that holds the whole account key and the collection's current key may call it; in a shared workspace only an owner or admin, and every other member is notified. Refused for a workflow that runs one tool, fetches web pages or uses remote servers. `PATCH /workflows/:id` takes the same object as `key` to keep the copy across an edit of the instructions or Changes mode."
+          "description": "Gives the server copies of collection keys for the member's own workflow, replacing any it had, and answers the workflow with `key`. The body has `collections` (each `extension_id`, `collection`, `key_version`, `ephemeral_public_key`, `wrapped_key`), `expires_at` (UTC, `YYYY-MM-DDTHH:MM:SSZ`, at most 90 days ahead), `provider_host`, `web_search`, `search_host` and `saves`, as the desktop's dialog showed them. `search_host` must be the host of the member's web search when `web_search` is true, and absent, null or empty otherwise. Each key is wrapped with the AAD `workflow-key|<account>|<workflow>|<extension>|<collection>|<version>|<expires_at>|<provider_host>|<search_host>|<1 or 0>` and refused when it does not open with it. Refused when the AI model is not reached over https, except in tests or with private hosts allowed. Only a desktop session that holds the whole account key and the collection's current key may call it; in a shared workspace only an owner or admin, and every other member is notified. Refused for a workflow that runs one tool, fetches web pages or uses remote servers. Replacing a copy fails a run still reading with the old one. `PATCH /workflows/:id` takes the same object as `key` to keep the copy across an edit of the instructions or Changes mode."
         },
         {
           "verbs": [
@@ -1713,7 +1713,7 @@
           ],
           "path": "/workflows/keys",
           "scope": "full",
-          "description": "Every workflow in the workspace that holds key copies, for any member: `workflow_id`, `workflow_name`, `owner_name`, `collections` (with `label`), `expires_at`, `expired`, `web_search`, `provider_host` and `removable`. Never the instructions."
+          "description": "Every workflow in the workspace that holds key copies, for any member: `workflow_id`, `workflow_name`, `owner_name`, `collections` (with `label`), `expires_at`, `expired` (also true when the copy no longer opens because the server's encryption key changed), `web_search`, `provider_host`, `search_host` (null when web search is off) and `removable`. Never the instructions."
         }
       ]
     },

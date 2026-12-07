@@ -688,6 +688,7 @@ async fn reject_action(
         )));
     }
     set_status(conn, action.id, "rejected").await?;
+    forget_keyed(conn, &[action.id]).await?;
     if !action.remote()
         && let Some(tool) =
             toolbox::workspace_tool(conn, account, &action.tool, false, true).await?
@@ -777,22 +778,41 @@ pub(crate) async fn reject_old_keyed(conn: &mut PgConnection) -> Result<(), ApiE
     .bind(time::now() - SEALED_NOTE_WAITS)
     .fetch_all(&mut *conn)
     .await?;
-    for action in old {
-        set_status(conn, action, "rejected").await?;
-        let done = sqlx::query(&format!(
-            "UPDATE ai_actions SET arguments = CASE \
-             WHEN jsonb_typeof(arguments) = 'object' AND arguments ? 'id' \
-             THEN jsonb_build_object('id', arguments -> 'id') ELSE '{{}}'::jsonb END, \
-             summary = upper(left(replace(tool, '_', ' '), 1)) \
-             || substr(replace(tool, '_', ' '), 2), \
-             result = NULL, updated_at = $2 WHERE id = $1 AND {VALID}"
-        ))
-        .bind(action)
-        .bind(time::now())
-        .execute(&mut *conn)
-        .await?;
-        saved(&done)?;
+    for action in &old {
+        set_status(conn, *action, "rejected").await?;
     }
+    forget_keyed(conn, &old).await?;
+    Ok(())
+}
+
+/// A change of a keyed workflow run that was skipped, replaced or failed
+/// keeps nothing the run may have read from an encrypted collection: its
+/// arguments only the ids they name, its summary only the tool, and no
+/// result or error. Changes of other runs, and those still waiting or
+/// applied, are left as they are.
+pub(super) async fn forget_keyed(
+    conn: &mut PgConnection,
+    actions: &[Uuid],
+) -> Result<(), ApiError> {
+    if actions.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE ai_actions a SET arguments = CASE WHEN jsonb_typeof(a.arguments) = 'object' \
+         THEN (SELECT COALESCE(jsonb_object_agg(e.key, e.value), '{}'::jsonb) \
+               FROM jsonb_each(a.arguments) e \
+               WHERE e.key = 'id' OR e.key LIKE '%\\_id' OR e.key LIKE '%\\_ids') \
+         ELSE '{}'::jsonb END, \
+         summary = upper(left(replace(a.tool, '_', ' '), 1)) || substr(replace(a.tool, '_', ' '), 2), \
+         result = NULL, error = NULL, updated_at = $2 \
+         WHERE a.id = ANY($1) AND a.status IN ('rejected', 'replaced', 'failed') \
+         AND EXISTS (SELECT 1 FROM ai_runs r WHERE r.id = a.ai_run_id \
+                     AND r.context @> '{\"keyed\": true}'::jsonb)",
+    )
+    .bind(actions)
+    .bind(time::now())
+    .execute(&mut *conn)
+    .await?;
     Ok(())
 }
 

@@ -647,7 +647,11 @@ async fn finish(
     .bind(now)
     .execute(&mut *conn)
     .await?;
-    saved(&done)
+    saved(&done)?;
+    if status == "failed" {
+        super::actions::forget_keyed(conn, &[id]).await?;
+    }
+    Ok(())
 }
 
 /// `apply_remote`: the call goes to the user's server while the action is

@@ -27,17 +27,53 @@ pub(crate) enum KeySource<'a> {
 
 const PRIMARY_KEY: &str = "AQUAMARINE_ENCRYPTION_PRIMARY_KEY";
 const HOLDER_INFO: &str = "aquamarine workflow key holder v1";
+const SEAL_INFO: &str = "aquamarine workflow seal v1";
 
-/// The key pair the server holds workflow key copies with, derived from the
-/// at-rest primary key, so that it is never stored.
-fn holder_secret() -> Result<SecretKey, ApiError> {
-    let primary = at_rest::setting(PRIMARY_KEY).map_err(|_| {
+fn primary() -> Result<String, ApiError> {
+    at_rest::setting(PRIMARY_KEY).map_err(|_| {
         ApiError::new(
             axum::http::StatusCode::INTERNAL_SERVER_ERROR,
             "internal error",
         )
-    })?;
-    Ok(crypto::derived_secret(primary.as_bytes(), HOLDER_INFO))
+    })
+}
+
+/// The key pair the server holds workflow key copies with, derived from the
+/// at-rest primary key, so that it is never stored.
+fn holder_secret() -> Result<SecretKey, ApiError> {
+    Ok(crypto::derived_secret(primary()?.as_bytes(), HOLDER_INFO))
+}
+
+/// HMAC-SHA-256 of `parts`, as a JSON array so that no two lists of parts
+/// give the same input, in hex.
+fn mac(key: &[u8], parts: &[&str]) -> String {
+    use hmac::{Hmac, Mac};
+    let mut mac = <Hmac<sha2::Sha256> as Mac>::new_from_slice(key).expect("any key length");
+    mac.update(serde_json::to_string(parts).unwrap_or_default().as_bytes());
+    mac.finalize()
+        .into_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// What a workflow key copy stores of what it was given for, sealed with a
+/// key derived from the primary key, so that someone who can write to the
+/// database but cannot read that key cannot make a matching value.
+pub(crate) fn seal(parts: &[&str]) -> Result<String, ApiError> {
+    let key = crypto::derived_key(primary()?.as_bytes(), SEAL_INFO);
+    Ok(mac(key.as_ref(), parts))
+}
+
+/// Whether `stored` is [`seal`] of `parts`, compared in constant time.
+pub(crate) fn sealed(stored: &str, parts: &[&str]) -> Result<bool, ApiError> {
+    let fresh = seal(parts)?;
+    Ok(stored.len() == fresh.len()
+        && stored
+            .bytes()
+            .zip(fresh.bytes())
+            .fold(0u8, |diff, (a, b)| diff | (a ^ b))
+            == 0)
 }
 
 /// The holder key's public half, SPKI in base64url, which a desktop wraps
@@ -60,15 +96,18 @@ pub(crate) fn expiry_text(at: NaiveDateTime) -> String {
 }
 
 /// One stored workflow key copy, as `workflow_keys` holds it.
-struct StoredCopy<'a> {
-    account: Uuid,
-    workflow: Uuid,
-    extension_id: &'a str,
-    collection: &'a str,
-    version: i32,
-    expires_at: NaiveDateTime,
-    ephemeral: &'a str,
-    wrapped: &'a str,
+pub(crate) struct StoredCopy<'a> {
+    pub(crate) account: Uuid,
+    pub(crate) workflow: Uuid,
+    pub(crate) extension_id: &'a str,
+    pub(crate) collection: &'a str,
+    pub(crate) version: i32,
+    pub(crate) expires_at: NaiveDateTime,
+    pub(crate) provider_host: &'a str,
+    pub(crate) search_host: &'a str,
+    pub(crate) web_search: bool,
+    pub(crate) ephemeral: &'a str,
+    pub(crate) wrapped: &'a str,
 }
 
 /// The collection key in `copy`, unwrapped with an AAD built from what the
@@ -81,9 +120,20 @@ fn open_copy(holder: &SecretKey, copy: &StoredCopy<'_>) -> Option<Vec<u8>> {
         copy.collection,
         u32::try_from(copy.version).ok()?,
         &expiry_text(copy.expires_at),
+        copy.provider_host,
+        copy.search_host,
+        copy.web_search,
     );
     let key = crypto::unwrap(holder, copy.ephemeral, copy.wrapped, &aad).ok()?;
     Some(key.to_vec())
+}
+
+/// Whether the server's holder key opens `copy` for what the row says it is
+/// for. It does not once the primary key has changed.
+pub(crate) fn opens(copy: &StoredCopy<'_>) -> Result<bool, ApiError> {
+    Ok(open_copy(&holder_secret()?, copy)
+        .map(|mut key| key.fill(0))
+        .is_some())
 }
 
 /// The secret half of an aqm_ token, kept for the request it signs in.
@@ -217,8 +267,8 @@ impl Keys {
         collection: &str,
     ) -> Result<Option<Self>, ApiError> {
         let row = sqlx::query(
-            "SELECT w.key_version, w.ephemeral_public_key, w.wrapped_key, w.expires_at \
-             FROM workflow_keys w JOIN extension_installs i ON i.account_id = w.account_id \
+            "SELECT w.key_version, w.ephemeral_public_key, w.wrapped_key, w.expires_at, \
+             w.provider_host, w.search_host, w.web_search FROM workflow_keys w JOIN extension_installs i ON i.account_id = w.account_id \
              AND i.extension_id = w.extension_id \
              WHERE w.workflow_id = $1 AND w.account_id = $2 AND w.extension_id = $3 \
              AND w.collection = $4 AND w.wrapped_key IS NOT NULL AND w.expires_at > $5 \
@@ -236,6 +286,8 @@ impl Keys {
         let ephemeral: Option<String> = row.try_get("ephemeral_public_key")?;
         let wrapped: Option<String> = row.try_get("wrapped_key")?;
         let expires_at: NaiveDateTime = row.try_get("expires_at")?;
+        let provider_host: String = row.try_get("provider_host")?;
+        let search_host: String = row.try_get("search_host")?;
         let (Some(ephemeral), Some(wrapped)) = (ephemeral, wrapped) else {
             return Ok(None);
         };
@@ -246,6 +298,9 @@ impl Keys {
             collection,
             version,
             expires_at,
+            provider_host: &provider_host,
+            search_host: &search_host,
+            web_search: row.try_get("web_search")?,
             ephemeral: &ephemeral,
             wrapped: &wrapped,
         };
@@ -298,7 +353,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_copy_opens_only_for_the_workflow_collection_version_and_expiry_it_was_wrapped_for() {
+    fn a_copy_opens_only_for_everything_it_was_wrapped_for() {
         let holder = crypto::derived_secret(b"contract primary key", HOLDER_INFO);
         let (account, workflow) = (Uuid::from_u128(1), Uuid::from_u128(2));
         let expires_at = NaiveDateTime::parse_from_str("2027-01-06 00:00:00", "%Y-%m-%d %H:%M:%S")
@@ -311,6 +366,9 @@ mod tests {
             "pages",
             1,
             "2027-01-06T00:00:00Z",
+            "api.anthropic.com",
+            "api.search.brave.com",
+            true,
         );
         let (ephemeral, wrapped) =
             crypto::wrap(&key, &crypto::public_key_of(&holder), &aad).expect("wrapped");
@@ -321,6 +379,9 @@ mod tests {
             collection: "pages",
             version: 1,
             expires_at,
+            provider_host: "api.anthropic.com",
+            search_host: "api.search.brave.com",
+            web_search: true,
             ephemeral: &ephemeral,
             wrapped: &wrapped,
         };
@@ -350,11 +411,39 @@ mod tests {
                 expires_at: expires_at + chrono::TimeDelta::days(30),
                 ..stored
             },
+            StoredCopy {
+                provider_host: "models.example.com",
+                ..stored
+            },
+            StoredCopy {
+                search_host: "search.example.com",
+                ..stored
+            },
+            StoredCopy {
+                web_search: false,
+                ..stored
+            },
         ];
         for copy in &moved {
             assert!(open_copy(&holder, copy).is_none());
         }
         let other = crypto::derived_secret(b"another primary key", HOLDER_INFO);
         assert!(open_copy(&other, &stored).is_none());
+    }
+
+    #[test]
+    fn a_seal_depends_on_the_key_and_on_how_the_parts_are_split() {
+        let key = crypto::derived_key(b"contract primary key", SEAL_INFO);
+        let base = mac(key.as_ref(), &["Summarise|my notes.", "true"]);
+        assert_eq!(base.len(), 64);
+        let other = crypto::derived_key(b"another primary key", SEAL_INFO);
+        for changed in [
+            mac(other.as_ref(), &["Summarise|my notes.", "true"]),
+            mac(key.as_ref(), &["Summarise", "my notes.|true"]),
+            mac(key.as_ref(), &["Summarise|my notes.true"]),
+            crypto::sha256_hex(b"Summarise|my notes.|true"),
+        ] {
+            assert_ne!(base, changed);
+        }
     }
 }

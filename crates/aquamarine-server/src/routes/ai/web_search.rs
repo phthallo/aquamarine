@@ -79,6 +79,11 @@ impl Stored {
             .or_else(|| default_base_url(self.kind()).map(str::to_string))
     }
 
+    /// The host queries go to.
+    pub(super) fn host(&self) -> Option<String> {
+        self.endpoint().map(|url| super::providers::url_host(&url))
+    }
+
     pub(super) fn json(&self) -> WebSearch {
         WebSearch {
             kind: self.kind().into(),
@@ -138,10 +143,7 @@ pub(super) async fn find(conn: &mut PgConnection, user: Uuid) -> Result<Option<S
 
 /// The host the user's web search sends queries to, if they have one.
 pub(crate) async fn host(conn: &mut PgConnection, user: Uuid) -> Result<Option<String>, ApiError> {
-    Ok(find(conn, user)
-        .await?
-        .and_then(|search| search.endpoint())
-        .map(|url| super::providers::url_host(&url)))
+    Ok(find(conn, user).await?.and_then(|search| search.host()))
 }
 
 /// `PATCH` and `PUT /ai/web_search`: creates or replaces the search.

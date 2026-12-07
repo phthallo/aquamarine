@@ -186,15 +186,16 @@ pub(super) fn sealed_notes_sql(account: &str) -> String {
 /// SQL for whether the action `a` is one the app applies without asking:
 /// a note that a workflow run with "Save at once" (its context has
 /// `unattended` and `saves`) wrote where notes are end-to-end encrypted, so
-/// the server could not save it. Every other change such a run may save, the
-/// server saved itself; one of those still waiting waits for the member.
+/// the server could not save it, unless the run was keyed and the note is
+/// published (`waits_for_member`). Every other change such a run may save,
+/// the server saved itself; one of those still waiting waits for the member.
 pub(crate) fn auto_apply_sql() -> String {
     let tools: Vec<String> = toolbox::SEALED_NOTE_TOOLS
         .iter()
         .map(|name| format!("'{name}'"))
         .collect();
     format!(
-        "(a.remote_mcp_server_id IS NULL AND a.tool IN ({}) \
+        "(a.remote_mcp_server_id IS NULL AND NOT a.waits_for_member AND a.tool IN ({}) \
          AND EXISTS (SELECT 1 FROM ai_runs r WHERE r.id = a.ai_run_id \
          AND r.context @> '{{\"unattended\": true, \"saves\": true}}'::jsonb) AND {})",
         tools.join(", "),
@@ -534,20 +535,13 @@ async fn drive(
     if fetches {
         tools.fetching();
     }
-    // Last, so that nothing above adds a tool that sends data out.
+    // Last, so that nothing above adds a tool that sends data out, and
+    // before `opening`, which reads the run's row.
     let reads = match (keyed, run.workflow_id) {
         (false, _) => None,
         (true, None) => return Err(Stop::Broken("a keyed run has no workflow")),
         (true, Some(workflow)) => {
-            let held = workflow_keys::held(&mut conn, workflow)
-                .await?
-                .ok_or_else(|| Stop::Provider(workflow_keys::REMOVED.into()))?;
-            let host = provider.host();
-            if host != held.provider_host {
-                return Err(Stop::Provider(workflow_keys::other_host_message(
-                    &held.provider_host,
-                )));
-            }
+            let held = keyed_reads(&mut conn, run, workflow, &provider, ws.zone).await?;
             tools
                 .keyed(&mut conn, run.account_id, workflow, &held)
                 .await?;
@@ -556,12 +550,19 @@ async fn drive(
     };
     *loaded = tools.loaded().to_vec();
     *transcript = opening(&mut conn, &ws, run, &provider, previous).await?;
-    let instructions = super::settings::instructions(&mut conn, run.user_id).await?;
-    let memory = memory(&mut conn, run.account_id).await?;
+    // A keyed run follows its workflow's instructions only: the member's
+    // own instructions and memory note can be changed without a key.
+    let personal = if keyed {
+        String::new()
+    } else {
+        let instructions = super::settings::instructions(&mut conn, run.user_id).await?;
+        let memory = memory(&mut conn, run.account_id).await?;
+        personal_prompt(&instructions, memory.as_deref())
+    };
     drop(conn);
     let system = system_prompt(&account.name, &user_name, &timezone, &tools.services())
         + &mode_prompt(capture, unattended, saves)
-        + &personal_prompt(&instructions, memory.as_deref());
+        + &personal;
 
     // A model often writes its reply beside its last lists and buttons, then
     // ends with an empty turn.
@@ -572,9 +573,7 @@ async fn drive(
         still_running(pool, run.id).await?;
         if let Some(workflow) = reads {
             let mut conn = pool.acquire().await?;
-            if !workflow_keys::live(&mut conn, workflow).await? {
-                return Err(Stop::Provider(workflow_keys::REMOVED.into()));
-            }
+            keyed_reads(&mut conn, run, workflow, &provider, ws.zone).await?;
         }
         let definitions = tools.definitions();
         let turn = turn(
@@ -690,6 +689,27 @@ async fn drive(
         format!("I stopped after {steps} steps without finishing. Try a narrower request."),
         None,
     ))
+}
+
+/// What a keyed run may read with now, or the error that stops it.
+async fn keyed_reads(
+    conn: &mut PgConnection,
+    run: &Run,
+    workflow: Uuid,
+    provider: &Provider,
+    zone: Tz,
+) -> Result<workflow_keys::Held, Stop> {
+    let row = workflow_keys::KeyedRun {
+        id: run.id,
+        user: run.user_id,
+        account: run.account_id,
+        conversation: run.conversation_id,
+        prompt: &run.prompt,
+        context: &run.context,
+    };
+    workflow_keys::for_run(conn, workflow, &row, provider, zone)
+        .await?
+        .map_err(Stop::Provider)
 }
 
 /// Stops the run when the user cancelled it.
@@ -1583,11 +1603,11 @@ async fn handle(
         } else {
             ""
         };
-        replaced = sqlx::query_scalar(&format!(
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(&format!(
             "UPDATE ai_actions SET status = 'replaced', updated_at = $5{forget} \
              WHERE status = 'proposed' AND user_id = $1 AND tool = $2 AND arguments -> $3 = $4 \
              AND ai_run_id IN (SELECT id FROM ai_runs WHERE conversation_id = $6) AND ai_run_id <> $7 \
-             RETURNING summary"
+             RETURNING id, summary"
         ))
         .bind(run.user_id)
         .bind(tool.action_tool())
@@ -1598,6 +1618,9 @@ async fn handle(
         .bind(run.id)
         .fetch_all(&mut *conn)
         .await?;
+        let ids: Vec<Uuid> = rows.iter().map(|(id, _)| *id).collect();
+        actions::forget_keyed(conn, &ids).await?;
+        replaced = rows.into_iter().map(|(_, summary)| summary).collect();
     }
     let replaced = if replaced.is_empty() {
         String::new()
@@ -1607,8 +1630,18 @@ async fn handle(
             replaced.join("; ")
         )
     };
+    // What a keyed run writes to a published note waits for the member in
+    // every mode, the app's own saving of encrypted notes included.
+    let waits = mode(&run.context).keyed && published_note(conn, ws, tool, &args).await?;
+    let save = save.filter(|_| !waits);
     let by = (run.id, run.user_id, run.account_id);
     let action = propose(conn, by, tool, Value::Object(args), &summary, now).await?;
+    if waits {
+        sqlx::query("UPDATE ai_actions SET waits_for_member = true WHERE id = $1")
+            .bind(action)
+            .execute(&mut *conn)
+            .await?;
+    }
     // The server holds no key for the notes, so it never saves this itself.
     if sealed_note && save.is_some() && saves_at_once(tool) {
         return Ok(result(
@@ -1681,6 +1714,42 @@ async fn handle(
         ),
         false,
     ))
+}
+
+/// Whether `tool` changes the text of a note that has a live publication.
+/// An append named by day matches a published note with that day as its
+/// title, or any published note whose title is sealed, which the server
+/// cannot compare.
+async fn published_note(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    tool: &toolbox::Tool,
+    args: &Map<String, Value>,
+) -> Result<bool, sqlx::Error> {
+    let edits = ["notes_append", "notes_update", "notes_replace_section"];
+    if tool.server.is_some() || !edits.contains(&tool.action_tool().as_str()) {
+        return Ok(false);
+    }
+    let id = args
+        .get("id")
+        .and_then(|id| Uuid::parse_str(&params::to_s(id)).ok());
+    let day = args.get("date").map(params::to_s);
+    if id.is_none() && day.is_none() {
+        return Ok(false);
+    }
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM publications p JOIN pages g ON g.id = p.page_id \
+         WHERE p.account_id = $1 AND g.account_id = $1 AND p.taken_down_at IS NULL \
+         AND (p.expires_at IS NULL OR p.expires_at > $4) \
+         AND (g.id = $2 OR ($2 IS NULL AND (g.title = $3 \
+              OR COALESCE(g.ciphertext, '') <> ''))))",
+    )
+    .bind(ws.account_id)
+    .bind(id)
+    .bind(day)
+    .bind(time::now())
+    .fetch_one(&mut *conn)
+    .await
 }
 
 /// For a `notes_append` of the workspace: the day it names is stored in

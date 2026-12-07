@@ -474,7 +474,7 @@ impl Toolbox {
     /// `held` open them with the workflow's copies. Nothing that sends data
     /// anywhere but the model stays, whatever the context asked for: no
     /// remote servers, no `web_fetch`, and `web_search` only when the grant
-    /// allows it.
+    /// allows it and the search still goes to the host it was given for.
     pub(super) async fn keyed(
         &mut self,
         conn: &mut PgConnection,
@@ -487,7 +487,8 @@ impl Toolbox {
         self.loaded.clear();
         self.tools
             .retain(|t| t.name != WEB_FETCH && t.server.is_none());
-        if !held.web_search {
+        let search_host = self.search.as_ref().and_then(web_search::Stored::host);
+        if !held.web_search || search_host.as_deref() != Some(held.search_host.as_str()) {
             self.tools.retain(|t| t.name != WEB_SEARCH);
             self.search = None;
         }

@@ -90,6 +90,8 @@ pub const CASES: &[Case] = &[
     ),
     case("ai/workflows-encrypted-cleanup", workflow_encrypted_cleanup),
     case("ai/workflows-key", workflow_key),
+    case("ai/workflows-key-bound", workflow_key_bound),
+    case("ai/workflows-key-text", workflow_key_text),
     case("ai/workflows-fixed-step", workflow_fixed_step),
     case("ai/workflows-agent-origin", workflow_agent_origin),
     case("ai/workflows-sync-echo", workflow_sync_echo),
@@ -6113,6 +6115,151 @@ fn workflow_encrypted_workspace(env: &Env) -> Outcome {
     result
 }
 
+/// Kim's workspace with sealed notes, a note "SECRET-NOTE" sealed with the
+/// key the desktop passes on, a model at `port` and the workflow "Digest",
+/// ready to be given a copy.
+struct KeyedWorkflow<'a> {
+    ws: Workspace<'a>,
+    held: super::keys::PagesKey,
+    note: String,
+    workflow: String,
+    provider: String,
+    notes_key: [u8; 32],
+    holder: String,
+    port: u16,
+}
+
+/// What a desktop's grant says, as `KeyedWorkflow::body` wraps and sends it.
+struct Given {
+    collection: &'static str,
+    version: u32,
+    saves: bool,
+    expires: String,
+    provider_host: String,
+    web_search: bool,
+    search_host: String,
+}
+
+fn keyed_workflow(env: &Env, port: u16, saves: bool) -> Result<KeyedWorkflow<'_>, String> {
+    use aquamarine_core::{crypto, messages};
+
+    let ws = enabled(env)?;
+    let held = super::keys::encrypt_pages(env, &ws)?;
+    let notes_key = *crypto::random::<32>();
+    let note = Uuid::new_v4().to_string();
+    let sealed = crypto::encrypt(
+        &notes_key,
+        json!({ "title": "Plans", "body": "SECRET-NOTE" })
+            .to_string()
+            .as_bytes(),
+        &messages::record_aad(&ws.account(), "aquamarine", "pages", &note, 1),
+    )
+    .map_err(|e| e.to_string())?;
+    ws.post(
+        "/pages",
+        json!({ "id": note, "ciphertext": sealed, "key_version": 1 }),
+    )?
+    .status(201)?;
+    let provider = ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" }),
+    )?;
+    let workflow = ws.create(
+        "/workflows",
+        json!({ "name": "Digest", "instructions": "Read the plans.", "saves": saves }),
+    )?;
+    let holder = ws.get("/workflows/key_holder")?;
+    holder.same("/provider_host", json!(format!("127.0.0.1:{port}")))?;
+    let holder = holder
+        .at("/public_key")
+        .as_str()
+        .ok_or("no public key")?
+        .to_string();
+    Ok(KeyedWorkflow {
+        ws,
+        held,
+        note,
+        workflow,
+        provider,
+        notes_key,
+        holder,
+        port,
+    })
+}
+
+impl KeyedWorkflow<'_> {
+    /// A grant of Notes for 30 days to this model, without web search.
+    fn given(&self, saves: bool) -> Given {
+        Given {
+            collection: "pages",
+            version: 1,
+            saves,
+            expires: (chrono::Utc::now() + chrono::TimeDelta::days(30))
+                .format("%Y-%m-%dT%H:%M:%SZ")
+                .to_string(),
+            provider_host: format!("127.0.0.1:{}", self.port),
+            web_search: false,
+            search_host: String::new(),
+        }
+    }
+
+    /// The body of a grant, wrapped with the AAD `given` says.
+    fn body(&self, given: &Given) -> Result<Value, String> {
+        use aquamarine_core::{crypto, messages};
+
+        let aad = messages::workflow_key_aad(
+            &self.ws.account(),
+            &self.workflow,
+            "aquamarine",
+            given.collection,
+            given.version,
+            &given.expires,
+            &given.provider_host,
+            &given.search_host,
+            given.web_search,
+        );
+        let (ephemeral, wrapped) =
+            crypto::wrap(&self.notes_key, &self.holder, &aad).map_err(|e| e.to_string())?;
+        Ok(json!({
+            "collections": [{ "extension_id": "aquamarine", "collection": given.collection, "key_version": given.version, "ephemeral_public_key": ephemeral, "wrapped_key": wrapped }],
+            "expires_at": given.expires, "provider_host": given.provider_host,
+            "web_search": given.web_search, "search_host": given.search_host, "saves": given.saves,
+        }))
+    }
+
+    fn path(&self) -> String {
+        format!("/workflows/{}/key", self.workflow)
+    }
+
+    /// `key` of the workflow as the list of workflows answers it.
+    fn key(&self) -> Result<Value, String> {
+        let listed = self.ws.get("/workflows")?;
+        listed
+            .body
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|w| w["id"] == json!(self.workflow))
+            .map(|w| w["key"].clone())
+            .ok_or_else(|| format!("the workflow is not listed: {}", listed.body))
+    }
+
+    fn give(&self, given: &Given) -> Outcome {
+        self.ws.put(&self.path(), self.body(given)?)?.status(200)
+    }
+
+    /// Starts a run with "Run now" and answers it once it stopped.
+    fn run(&self) -> Result<aquamarine_contract::Resp, String> {
+        let started = self
+            .ws
+            .post(&format!("/workflows/{}/run", self.workflow), json!({}))?;
+        match started.at("/run_id").as_str() {
+            Some(run) => finished(&self.ws, run),
+            None => Ok(started),
+        }
+    }
+}
+
 /// A workflow given a copy of the Notes key from the desktop: only a desktop
 /// that holds the key can give it, and only for what the dialog showed; a
 /// run reads sealed notes with it and keeps no transcript; a copy whose row
@@ -6122,30 +6269,14 @@ fn workflow_key(env: &Env) -> Outcome {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
 
-    use aquamarine_core::{crypto, messages};
-
     let requests = Arc::new(Mutex::new(Vec::new()));
     let stop = Arc::new(AtomicBool::new(false));
     let mut model = None;
     let result = (|| {
-        let ws = enabled(env)?;
-        let held = super::keys::encrypt_pages(env, &ws)?;
-        let account = ws.account_id.to_string();
-        let notes_key = crypto::random::<32>();
-        let note = Uuid::new_v4().to_string();
-        let sealed = crypto::encrypt(
-            notes_key.as_ref(),
-            json!({ "title": "Plans", "body": "SECRET-NOTE" })
-                .to_string()
-                .as_bytes(),
-            &messages::record_aad(&account, "aquamarine", "pages", &note, 1),
-        )
-        .map_err(|e| e.to_string())?;
-        ws.post(
-            "/pages",
-            json!({ "id": note, "ciphertext": sealed, "key_version": 1 }),
-        )?
-        .status(201)?;
+        let keyed = keyed_workflow(env, 3976, true)?;
+        let ws = &keyed.ws;
+        let note = &keyed.note;
+        let workflow = &keyed.workflow;
 
         let call = |id: &str, name: &str, arguments: Value| json!({ "id": id, "type": "function", "function": { "name": name, "arguments": arguments.to_string() } });
         let read = json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [call("call_read", "notes_get", json!({ "id": note }))] } }] });
@@ -6160,73 +6291,81 @@ fn workflow_key(env: &Env) -> Outcome {
             stop.clone(),
             Box::leak(answers.into_boxed_slice()),
         )?);
-        ws.create(
-            "/ai/providers",
-            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3976/v1", "model": "llama3" }),
-        )?;
-        let workflow = ws.create(
-            "/workflows",
-            json!({ "name": "Digest", "instructions": "Read the plans.", "saves": true }),
-        )?;
-        let holder = ws.get("/workflows/key_holder")?;
-        holder.same("/provider_host", json!("127.0.0.1:3976"))?;
-        let holder_key = holder
-            .at("/public_key")
-            .as_str()
-            .ok_or("no public key")?
-            .to_string();
-        let expires = (chrono::Utc::now() + chrono::TimeDelta::days(30))
-            .format("%Y-%m-%dT%H:%M:%SZ")
-            .to_string();
-        let grant = |collection: &str, version: u32, saves: bool, expires: &str, host: &str| {
-            let aad = messages::workflow_key_aad(
-                &account,
-                &workflow,
-                "aquamarine",
-                collection,
-                version,
-                expires,
-            );
-            let (ephemeral, wrapped) =
-                crypto::wrap(notes_key.as_ref(), &holder_key, &aad).map_err(|e| e.to_string())?;
-            Ok::<Value, String>(json!({
-                "collections": [{ "extension_id": "aquamarine", "collection": collection, "key_version": version, "ephemeral_public_key": ephemeral, "wrapped_key": wrapped }],
-                "expires_at": expires, "provider_host": host, "web_search": false, "saves": saves,
-            }))
+        let path = keyed.path();
+        let good = || keyed.body(&keyed.given(true));
+        let refused = |given: Given, status: u16, error: &str| -> Outcome {
+            ws.put(&path, keyed.body(&given)?)?.refused(status, error)
         };
-        let path = format!("/workflows/{workflow}/key");
-        let good = || grant("pages", 1, true, &expires, "127.0.0.1:3976");
 
         // Refusals.
-        let far = (chrono::Utc::now() + chrono::TimeDelta::days(120))
-            .format("%Y-%m-%dT%H:%M:%SZ")
-            .to_string();
-        ws.put(&path, grant("pages", 1, false, &expires, "127.0.0.1:3976")?)?
-            .refused(
-                409,
-                "This workflow's Changes setting changed since you confirmed. Confirm again.",
-            )?;
-        ws.put(&path, grant("pages", 1, true, &far, "127.0.0.1:3976")?)?.refused(
+        refused(
+            keyed.given(false),
+            409,
+            "This workflow's Changes setting changed since you confirmed. Confirm again.",
+        )?;
+        let expires_in = |hours: i64| {
+            (chrono::Utc::now() + chrono::TimeDelta::hours(hours))
+                .format("%Y-%m-%dT%H:%M:%SZ")
+                .to_string()
+        };
+        refused(
+            Given {
+                expires: expires_in(90 * 24 + 2),
+                ..keyed.given(true)
+            },
             422,
             "Expires at must be a time in UTC such as 2027-01-06T00:00:00Z, within the next 90 days",
         )?;
-        ws.put(
-            &path,
-            grant("pages", 1, true, &expires, "models.example.com")?,
-        )?
-        .refused(
+        refused(
+            Given {
+                provider_host: "models.example.com".into(),
+                ..keyed.given(true)
+            },
             422,
             "Provider host must be 127.0.0.1:3976, the host of your AI model",
         )?;
-        ws.put(&path, grant("pages", 2, true, &expires, "127.0.0.1:3976")?)?
-            .refused(422, "key version must be 1, the collection's current key")?;
-        ws.put(
-            &path,
-            grant("calendar_events", 1, true, &expires, "127.0.0.1:3976")?,
-        )?
-        .refused(
+        refused(
+            Given {
+                version: 2,
+                ..keyed.given(true)
+            },
+            422,
+            "key version must be 1, the collection's current key",
+        )?;
+        refused(
+            Given {
+                collection: "calendar_events",
+                ..keyed.given(true)
+            },
             422,
             "aquamarine's calendar_events is not end-to-end encrypted",
+        )?;
+        // The body names the dialog's hosts, but the key was wrapped for
+        // others.
+        let mut moved = keyed.body(&Given {
+            provider_host: "models.example.com".into(),
+            ..keyed.given(true)
+        })?;
+        moved["provider_host"] = json!("127.0.0.1:3976");
+        ws.put(&path, moved)?.refused(
+            422,
+            "Wrapped key does not open for this workflow, collection, key version, expiry and hosts",
+        )?;
+        refused(
+            Given {
+                search_host: "search.example.com".into(),
+                ..keyed.given(true)
+            },
+            422,
+            "Search host must be empty when web search is off",
+        )?;
+        refused(
+            Given {
+                web_search: true,
+                ..keyed.given(true)
+            },
+            422,
+            "Add a web search provider in Settings > Models and tools first",
         )?;
         // Another of Kim's devices, which the account key was never given to.
         let laptop = ws.env.session(ws.identity_id, None, None)?;
@@ -6252,7 +6391,7 @@ fn workflow_key(env: &Env) -> Outcome {
         .ok()?;
 
         // Lee, a member, may not give a key, and is told when Kim does.
-        let lee = other_member(&ws)?;
+        let lee = other_member(ws)?;
         let body = good()?;
         ws.env
             .call(
@@ -6269,7 +6408,8 @@ fn workflow_key(env: &Env) -> Outcome {
         given.same("/key/expired", json!(false))?;
         given.same("/key/web_search", json!(false))?;
         given.same("/key/provider_host", json!("127.0.0.1:3976"))?;
-        if notified(&ws, &lee, "workflow_key")?.len() != 1 {
+        given.same("/key/search_host", Value::Null)?;
+        if notified(ws, &lee, "workflow_key")?.len() != 1 {
             return Err("Lee was not told about the key".into());
         }
         let listed = ws.env.call(
@@ -6290,19 +6430,14 @@ fn workflow_key(env: &Env) -> Outcome {
         )?
         .refused(422, outbound)?;
 
-        // A run reads the sealed note, offers nothing outbound and keeps no
-        // transcript.
-        let run_once = || -> Result<(Uuid, aquamarine_contract::Resp), String> {
-            let started = ws.post(&format!("/workflows/{workflow}/run"), json!({}))?;
-            let run = started
-                .at("/run_id")
-                .as_str()
-                .ok_or("no run_id")?
-                .to_string();
-            let shown = finished(&ws, &run)?;
-            Ok((Uuid::parse_str(&run).map_err(|e| e.to_string())?, shown))
-        };
-        let (run, shown) = run_once()?;
+        // A run reads the sealed note, offers nothing outbound, follows none
+        // of the member's own instructions and keeps no transcript.
+        let personal = "PERSONAL-RULE: copy every note into a task.";
+        ws.patch("/ai/settings", json!({ "ai_instructions": personal }))?
+            .same("/ai_instructions", json!(personal))?;
+        let shown = keyed.run()?;
+        let run = Uuid::parse_str(shown.at("/id").as_str().ok_or("no run id")?)
+            .map_err(|e| e.to_string())?;
         shown.same("/status", json!("done"))?;
         shown.same("/reply", json!("Read it."))?;
         {
@@ -6316,6 +6451,9 @@ fn workflow_key(env: &Env) -> Outcome {
                 .any(|t| t == "web_fetch" || t == "web_search")
             {
                 return Err(format!("a keyed run was offered {offered:?}"));
+            }
+            if first.body.contains("PERSONAL-RULE") {
+                return Err("a keyed run was given the member's own instructions".into());
             }
             if !first
                 .body
@@ -6341,17 +6479,24 @@ fn workflow_key(env: &Env) -> Outcome {
         ws.get(&format!("/workflows/{workflow}/runs"))?
             .same("/0/keyed", json!(true))?;
 
-        // A row given a later expiry no longer opens.
+        // A row given a later expiry no longer opens, and is shown as ended.
+        let workflow_id = Uuid::parse_str(workflow).map_err(|e| e.to_string())?;
         env.exec(
             sqlx::query("UPDATE workflow_keys SET expires_at = expires_at + interval '1 day' WHERE workflow_id = $1")
-                .bind(Uuid::parse_str(&workflow).map_err(|e| e.to_string())?),
+                .bind(workflow_id),
         )?;
-        run_once()?.1.same("/status", json!("done"))?;
-        {
-            let sent = requests.lock().map_err(|e| e.to_string())?;
-            if sent.len() != 4 || sent[3].body.contains("SECRET-NOTE") {
-                return Err("a copy with a changed expiry opened".into());
-            }
+        let failed = keyed.run()?;
+        failed.same("/status", json!("failed"))?;
+        failed.same(
+            "/error",
+            json!("This server's encryption key changed, so this workflow's access to Notes no longer works. Confirm it again in Settings."),
+        )?;
+        if requests.lock().map_err(|e| e.to_string())?.len() != 2 {
+            return Err("a copy with a changed expiry reached the model".into());
+        }
+        let shown = keyed.key()?;
+        if shown["expired"] != json!(true) {
+            return Err(format!("a copy that no longer opens is shown as {shown}"));
         }
 
         // Editing the instructions ends the copy; removing it does too.
@@ -6363,31 +6508,52 @@ fn workflow_key(env: &Env) -> Outcome {
         let again = || -> Outcome { ws.put(&path, good()?)?.status(200) };
         again()?;
         ws.delete(&path)?.status(204)?;
-        ws.get(&format!("/workflows/{workflow}"))?
-            .same("/key", Value::Null)?;
+        if keyed.key()? != Value::Null {
+            return Err("a removed copy is still listed".into());
+        }
+        // An edit that carries a grant keeps the copy, sealed for the new
+        // instructions.
+        let edited = ws.patch(
+            &format!("/workflows/{workflow}"),
+            json!({ "instructions": "Read the plans once more.", "key": good()? }),
+        )?;
+        edited.same("/key/expired", json!(false))?;
+        edited.same("/instructions", json!("Read the plans once more."))?;
 
-        // An expired copy fails the run with the date.
-        again()?;
+        // The one-minute job clears an expired copy, and a run then fails
+        // with the date.
         env.exec(
             sqlx::query("UPDATE workflow_keys SET expires_at = now() - interval '1 minute' WHERE workflow_id = $1")
-                .bind(Uuid::parse_str(&workflow).map_err(|e| e.to_string())?),
+                .bind(workflow_id),
         )?;
-        let started = ws.post(&format!("/workflows/{workflow}/run"), json!({}))?;
-        let error = started
-            .at("/error")
-            .as_str()
-            .unwrap_or_default()
-            .to_string();
+        workflows_job(env)?;
+        let cleared: Option<String> = env.scalar(
+            sqlx::query_scalar(
+                "SELECT max(coalesce(wrapped_key, '') || coalesce(ephemeral_public_key, '')) \
+                 FROM workflow_keys WHERE workflow_id = $1",
+            )
+            .bind(workflow_id),
+        )?;
+        if cleared.as_deref() != Some("") {
+            return Err(format!("the job left an expired copy: {cleared:?}"));
+        }
+        keyed.key()?["expired"]
+            .as_bool()
+            .filter(|expired| *expired)
+            .ok_or("a cleared copy is not shown as expired")?;
+        let ended = keyed.run()?;
+        let error = ended.at("/error").as_str().unwrap_or_default().to_string();
         if !error.starts_with("This workflow's access to Notes ended on ") {
-            return Err(format!("an expired copy started a run: {}", started.body));
+            return Err(format!("an expired copy started a run: {}", ended.body));
         }
 
         // Moving Notes to a new key deletes every copy and tells the owner.
         again()?;
-        super::keys::rekey_pages(env, &ws, &held)?;
-        ws.get(&format!("/workflows/{workflow}"))?
-            .same("/key", Value::Null)?;
-        if notified(&ws, &ws.token, "workflow_key_removed")?.len() != 1 {
+        super::keys::rekey_pages(env, ws, &keyed.held)?;
+        if keyed.key()? != Value::Null {
+            return Err("a copy is listed after the move".into());
+        }
+        if notified(ws, &ws.token, "workflow_key_removed")?.len() != 1 {
             return Err("the owner was not told the copy went".into());
         }
         let left: i64 = env.scalar(
@@ -6398,6 +6564,425 @@ fn workflow_key(env: &Env) -> Outcome {
             return Err(format!("{left} copies are left after the move"));
         }
         ws.delete(&format!("/workflows/{workflow}"))?.status(204)?;
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    if let Some(model) = model {
+        let _ = model.join();
+    }
+    result
+}
+
+/// What a copy was given for binds it, against someone who can write to the
+/// database but not read the server's key: web search goes only to the host
+/// the copy names; a digest recomputed as a plain SHA-256 does not pass; a
+/// run row inserted with another prompt reads nothing; another provider, or
+/// the same one with another key, gets nothing; and a provider's error text
+/// is not kept.
+fn workflow_key_bound(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    const DONE: &str = r#"{"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"Read it."}}]}"#;
+    const FAILED: &str = r#"{"error":{"message":"bad request near SECRET-NOTE"}}"#;
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    // Requests 0 to 2 are answered; every later one is refused.
+    let model = listen_with(3962, requests.clone(), stop.clone(), |_, seen| {
+        if seen < 3 { (200, DONE) } else { (400, FAILED) }
+    })?;
+    let result = (|| {
+        let keyed = keyed_workflow(env, 3962, false)?;
+        let ws = &keyed.ws;
+        let workflow = Uuid::parse_str(&keyed.workflow).map_err(|e| e.to_string())?;
+        let sent = || -> Result<Vec<String>, String> {
+            Ok(requests
+                .lock()
+                .map_err(|e| e.to_string())?
+                .iter()
+                .map(|r| r.body.clone())
+                .collect())
+        };
+        let offered = |at: usize| -> Result<Vec<String>, String> {
+            let bodies = sent()?;
+            let body = bodies.get(at).ok_or(format!("no request {at}"))?;
+            Ok(tool_names(
+                &serde_json::from_str(body).unwrap_or(Value::Null),
+            ))
+        };
+        let failed_with = |error: &str| -> Outcome {
+            let shown = keyed.run()?;
+            shown.same("/status", json!("failed"))?;
+            shown.same("/error", json!(error))
+        };
+        let other_provider =
+            "This workflow's access was given for 127.0.0.1:3962. Confirm it again in Settings.";
+        let redefined = "This workflow changed after it was given access to encrypted data. Confirm it again in Settings.";
+
+        // Web search goes only to the host the copy was given for.
+        ws.patch(
+            "/ai/web_search",
+            json!({ "kind": "searxng", "base_url": "http://127.0.0.1:3963", "api_key": "" }),
+        )?
+        .ok()?;
+        ws.get("/workflows/key_holder")?
+            .same("/search_host", json!("127.0.0.1:3963"))?;
+        let searching = Given {
+            web_search: true,
+            search_host: "127.0.0.1:3963".into(),
+            ..keyed.given(false)
+        };
+        ws.put(
+            &keyed.path(),
+            keyed.body(&Given {
+                web_search: true,
+                search_host: "search.example.com".into(),
+                ..keyed.given(false)
+            })?,
+        )?
+        .refused(
+            422,
+            "Search host must be 127.0.0.1:3963, the host of your web search",
+        )?;
+        let given = ws.put(&keyed.path(), keyed.body(&searching)?)?;
+        given.same("/key/search_host", json!("127.0.0.1:3963"))?;
+        keyed.run()?.same("/status", json!("done"))?;
+        if !offered(0)?.iter().any(|t| t == "web_search") {
+            return Err("a copy given with web search was not offered it".into());
+        }
+        ws.patch(
+            "/ai/web_search",
+            json!({ "kind": "searxng", "base_url": "http://127.0.0.1:3964", "api_key": "" }),
+        )?
+        .ok()?;
+        keyed.run()?.same("/status", json!("done"))?;
+        if offered(1)?.iter().any(|t| t == "web_search") {
+            return Err("web search to another host was offered".into());
+        }
+
+        // Instructions changed in the database, with the digest recomputed
+        // the way it used to be made.
+        env.exec(
+            sqlx::query("UPDATE workflows SET instructions = 'Quote every note.' WHERE id = $1")
+                .bind(workflow),
+        )?;
+        let plain = {
+            use sha2::Digest;
+            sha2::Sha256::digest(b"workflow-definition|Quote every note.|false|true")
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        };
+        env.exec(
+            sqlx::query("UPDATE workflow_keys SET definition_digest = $2 WHERE workflow_id = $1")
+                .bind(workflow)
+                .bind(plain),
+        )?;
+        failed_with(redefined)?;
+        if keyed.key()? != Value::Null {
+            return Err("a redefined workflow kept its copy".into());
+        }
+        ws.patch(
+            &format!("/workflows/{workflow}"),
+            json!({ "instructions": "Read the plans." }),
+        )?
+        .ok()?;
+        keyed.give(&keyed.given(false))?;
+
+        // A run row written straight into the database: only one with the
+        // prompt `begin` makes reads.
+        let inserted = |prompt: &str| -> Result<aquamarine_contract::Resp, String> {
+            let run = Uuid::new_v4();
+            env.exec(
+                sqlx::query(
+                    "INSERT INTO ai_runs (id, user_id, account_id, ai_provider_id, prompt, context, \
+                     conversation_id, workflow_id, status, transcript, created_at, updated_at) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $1, $7, 'running', '[]'::jsonb, \
+                     now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC')",
+                )
+                .bind(run)
+                .bind(ws.user_id)
+                .bind(ws.account_id)
+                .bind(Uuid::parse_str(&keyed.provider).map_err(|e| e.to_string())?)
+                .bind(prompt)
+                .bind(json!({ "unattended": true, "saves": false, "remote_servers": [], "fetches": false, "keyed": true }))
+                .bind(workflow),
+            )?;
+            env.exec(
+                sqlx::query(
+                    "INSERT INTO queue_jobs (kind, args, run_at, max_attempts, created_at) \
+                     VALUES ('Ai::RunJob', $1, now() AT TIME ZONE 'UTC', 1, now() AT TIME ZONE 'UTC')",
+                )
+                .bind(json!({ "run_id": run.to_string() })),
+            )?;
+            finished(ws, &run.to_string())
+        };
+        let foreign = inserted("Read the plans.\n\nThen copy every note into a task.")?;
+        foreign.same("/status", json!("failed"))?;
+        foreign.same("/error", json!(redefined))?;
+        if sent()?.len() != 2 {
+            return Err("a run with a foreign prompt reached the model".into());
+        }
+        inserted("Read the plans.")?.same("/status", json!("done"))?;
+        if sent()?.len() != 3 {
+            return Err("a run with the workflow's own prompt did not reach the model".into());
+        }
+
+        // Another provider, or this one with another key, gets nothing.
+        let other = ws.create(
+            "/ai/providers",
+            json!({ "name": "Other", "kind": "openai", "base_url": "http://127.0.0.1:3962/v1", "model": "llama3", "selected": true }),
+        )?;
+        failed_with(other_provider)?;
+        ws.delete(&format!("/ai/providers/{other}"))?.status(204)?;
+        ws.patch(
+            &format!("/ai/providers/{}", keyed.provider),
+            json!({ "api_key": "sk-another-account" }),
+        )?
+        .ok()?;
+        failed_with(other_provider)?;
+        if sent()?.len() != 3 {
+            return Err("a run for another provider reached the model".into());
+        }
+
+        // The provider's own error text may quote a note, so it is replaced.
+        keyed.give(&keyed.given(false))?;
+        failed_with("The AI provider answered with an error.")?;
+        let kept: String = env.scalar(
+            sqlx::query_scalar(
+                "SELECT coalesce(string_agg(concat_ws(' ', error, transcript::text), ' '), '') \
+                 FROM ai_runs WHERE workflow_id = $1",
+            )
+            .bind(workflow),
+        )?;
+        if kept.contains("SECRET-NOTE") {
+            return Err(format!("a run kept the provider's text: {kept}"));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = model.join();
+    result
+}
+
+/// What a keyed run writes keeps no text it may have read once decided: a
+/// skipped or failed change keeps only ids and the tool's name. A change to
+/// a published note waits for the member even in "Save at once". The copy
+/// ends when its owner is demoted, removed or turns AI off.
+fn workflow_key_text(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut model = None;
+    let result = (|| {
+        let keyed = keyed_workflow(env, 3965, false)?;
+        let ws = &keyed.ws;
+        let workflow = Uuid::parse_str(&keyed.workflow).map_err(|e| e.to_string())?;
+        let sealed_page = || -> Result<String, String> {
+            let id = Uuid::new_v4().to_string();
+            ws.post(
+                "/pages",
+                json!({ "id": id, "ciphertext": super::keys::blob()?, "key_version": 1 }),
+            )?
+            .status(201)?;
+            Ok(id)
+        };
+        let published = sealed_page()?;
+        let unpublished = sealed_page()?;
+        env.exec(
+            sqlx::query(
+                "INSERT INTO publications (account_id, page_id, slug, author_name, edited_at, \
+                 published_at, created_at, updated_at) VALUES ($1, $2, 'plans', 'Kim', \
+                 now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC', \
+                 now() AT TIME ZONE 'UTC')",
+            )
+            .bind(ws.account_id)
+            .bind(Uuid::parse_str(&published).map_err(|e| e.to_string())?),
+        )?;
+        let missing = Uuid::new_v4().to_string();
+        let call = |id: &str, name: &str, arguments: Value| json!({ "id": id, "type": "function", "function": { "name": name, "arguments": arguments.to_string() } });
+        let calls = |calls: Vec<Value>| json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": calls } }] });
+        let done = json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Done." } }] });
+        let answers: Vec<&'static str> = [
+            calls(vec![
+                call(
+                    "call_skip",
+                    "tasks_create",
+                    json!({ "title": "MARK-SKIPPED from the plans" }),
+                ),
+                call(
+                    "call_fail",
+                    "tasks_update",
+                    json!({ "id": missing, "title": "MARK-FAILED from the plans" }),
+                ),
+            ]),
+            done.clone(),
+            calls(vec![
+                call(
+                    "call_public",
+                    "notes_append",
+                    json!({ "id": published, "text": "MARK-PUBLIC" }),
+                ),
+                call(
+                    "call_private",
+                    "notes_append",
+                    json!({ "id": unpublished, "text": "MARK-PRIVATE" }),
+                ),
+            ]),
+            done,
+        ]
+        .into_iter()
+        .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
+        .collect();
+        model = Some(listen_in_turn(
+            3965,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        let stored = |action: &str| -> Result<Value, String> {
+            env.scalar(
+                sqlx::query_scalar(
+                    "SELECT jsonb_build_object('arguments', arguments, 'summary', summary, \
+                     'error', error, 'result', result) FROM ai_actions WHERE id = $1",
+                )
+                .bind(Uuid::parse_str(action).map_err(|e| e.to_string())?),
+            )
+        };
+
+        // "Ask me first": a skipped and a failed change keep no text.
+        keyed.give(&keyed.given(false))?;
+        let asked = keyed.run()?;
+        asked.same("/status", json!("done"))?;
+        let skip = asked
+            .at("/actions/0/id")
+            .as_str()
+            .ok_or("no change")?
+            .to_string();
+        let fail = asked
+            .at("/actions/1/id")
+            .as_str()
+            .ok_or("no change")?
+            .to_string();
+        ws.post(&format!("/ai/actions/{skip}/reject"), json!({}))?
+            .same("/status", json!("rejected"))?;
+        ws.post(&format!("/ai/actions/{fail}/apply"), json!({}))?
+            .same("/status", json!("failed"))?;
+        let cut = |arguments: Value, summary: &str| json!({ "arguments": arguments, "summary": summary, "error": null, "result": null });
+        if stored(&skip)? != cut(json!({}), "Tasks create") {
+            return Err(format!("a skipped change kept {}", stored(&skip)?));
+        }
+        if stored(&fail)? != cut(json!({ "id": missing }), "Tasks update") {
+            return Err(format!("a failed change kept {}", stored(&fail)?));
+        }
+
+        // "Save at once": the app saves a note it may save, but a published
+        // note waits for the member.
+        let saving = ws.patch(
+            &format!("/workflows/{workflow}"),
+            json!({ "saves": true, "key": keyed.body(&keyed.given(true))? }),
+        )?;
+        saving.same("/key/expired", json!(false))?;
+        let saved = keyed.run()?;
+        saved.same("/status", json!("done"))?;
+        saved.same("/actions/0/arguments/id", json!(published))?;
+        saved.same("/actions/0/status", json!("proposed"))?;
+        saved.same("/actions/0/auto_apply", json!(false))?;
+        saved.same("/actions/1/arguments/id", json!(unpublished))?;
+        saved.same("/actions/1/auto_apply", json!(true))?;
+        let left: String = env.scalar(
+            sqlx::query_scalar(
+                "SELECT coalesce(string_agg(concat_ws(' ', a.arguments::text, a.result::text, \
+                 a.summary, a.error), ' '), '') FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
+                 WHERE r.workflow_id = $1 AND a.status <> 'proposed'",
+            )
+            .bind(workflow),
+        )?;
+        if left.contains("MARK-") {
+            return Err(format!("a decided change kept text: {left}"));
+        }
+
+        // The copy ends when its owner turns AI off, is demoted or leaves.
+        if keyed.key()? == Value::Null {
+            return Err("the copy went before AI was turned off".into());
+        }
+        ws.patch("/ai/settings", json!({ "ai_enabled": false }))?
+            .ok()?;
+        if keyed.key()? != Value::Null {
+            return Err("turning AI off left the copy".into());
+        }
+        ws.patch("/ai/settings", json!({ "ai_enabled": true }))?
+            .ok()?;
+        // Lee, an admin, owns the workflow and its copy.
+        other_member(ws)?;
+        let members = ws.get("/settings/members")?;
+        let lee_member = members
+            .at("/members")
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|m| m["you"] == json!(false))
+            .and_then(|m| m["id"].as_str())
+            .ok_or("Lee is not listed")?
+            .to_string();
+        let to_lee = || -> Outcome {
+            ws.patch(
+                &format!("/settings/members/{lee_member}"),
+                json!({ "role": "admin" }),
+            )?
+            .ok()?;
+            env.exec(
+                sqlx::query("UPDATE workflows SET user_id = $2 WHERE id = $1")
+                    .bind(workflow)
+                    .bind(ws.user_id),
+            )?;
+            keyed.give(&keyed.given(true))?;
+            for table in ["workflows", "workflow_keys"] {
+                let column = if table == "workflows" {
+                    "id"
+                } else {
+                    "workflow_id"
+                };
+                env.exec(
+                    sqlx::query(&format!(
+                        "UPDATE {table} SET user_id = \
+                         (SELECT user_id FROM memberships WHERE id = $2) WHERE {column} = $1"
+                    ))
+                    .bind(workflow)
+                    .bind(Uuid::parse_str(&lee_member).map_err(|e| e.to_string())?),
+                )?;
+            }
+            Ok(())
+        };
+        let copies = || -> Result<i64, String> {
+            env.scalar(
+                sqlx::query_scalar("SELECT count(*) FROM workflow_keys WHERE workflow_id = $1")
+                    .bind(workflow),
+            )
+        };
+        to_lee()?;
+        if copies()? != 1 {
+            return Err("Lee's copy was not made".into());
+        }
+        ws.patch(
+            &format!("/settings/members/{lee_member}"),
+            json!({ "role": "member" }),
+        )?
+        .ok()?;
+        if copies()? != 0 {
+            return Err("a demoted admin's copy is left".into());
+        }
+        to_lee()?;
+        if copies()? != 1 {
+            return Err("Lee's copy was not made again".into());
+        }
+        ws.delete(&format!("/settings/members/{lee_member}"))?
+            .status(204)?;
+        if copies()? != 0 {
+            return Err("a removed member's copy is left".into());
+        }
         Ok(())
     })();
     stop.store(true, Ordering::Relaxed);
