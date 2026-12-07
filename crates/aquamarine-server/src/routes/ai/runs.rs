@@ -45,6 +45,10 @@ const RATE: u32 = 30;
 const RATE_WINDOW: Duration = Duration::from_secs(60);
 const PROMPT_LIMIT: usize = 8_000;
 const STALE_AFTER_MINUTES: i64 = 15;
+/// How long past its time limit a run's job may stay taken in the queue
+/// before the run counts as stopped: the queue ends a job at the limit and
+/// then saves how it ended.
+const JOB_MARGIN: TimeDelta = TimeDelta::minutes(5);
 // `light`: a question about a quote in a note, answered with read-only
 // tools, the page around the quote and a few steps. `timezone`: the zone the
 // calendar on screen shows, used over the workspace's. `capture`: the user
@@ -211,17 +215,21 @@ pub(crate) enum Stale {
 
 /// Fails the runs left `running` for longer than a run's job may take, and
 /// says whether there were any. A workflow's run is left alone while its job
-/// is still in the queue, waiting or working: the scheduler looks at every
-/// such run each minute, the time counts from when the run was made, and the
-/// queue ends that job's run itself (`agent::discarded`). Nothing else ends
-/// a run whose job is gone.
+/// is in the queue, waiting or taken no longer ago than a job may run: the
+/// scheduler looks at every such run each minute, the time counts from when
+/// the run was made, and the queue ends that job's run itself
+/// (`agent::discarded`). Nothing else ends a run whose job is gone, or whose
+/// job stays taken because the queue could not save how it ended.
 pub(crate) async fn fail_stale(conn: &mut PgConnection, which: Stale) -> Result<bool, sqlx::Error> {
     let (scope, id) = match which {
-        Stale::Run(id) => ("id = $3", Some(id)),
-        Stale::Workflow(id) => ("workflow_id = $3", Some(id)),
+        Stale::Run(id) => ("id = $4", Some(id)),
+        Stale::Workflow(id) => ("workflow_id = $4", Some(id)),
         Stale::Workflows => ("workflow_id IS NOT NULL", None),
     };
     let now = time::now();
+    let job_limit = TimeDelta::from_std(crate::jobs::timeout(crate::jobs::AI_RUN))
+        .unwrap_or(TimeDelta::minutes(STALE_AFTER_MINUTES))
+        + JOB_MARGIN;
     // Nobody made a request for a workflow's run.
     let sql = format!(
         "UPDATE ai_runs SET status = 'failed', updated_at = $1, error = CASE \
@@ -229,13 +237,15 @@ pub(crate) async fn fail_stale(conn: &mut PgConnection, which: Stale) -> Result<
          ELSE 'The run stopped before it finished.' END \
          WHERE {scope} AND status = 'running' AND created_at < $2 \
          AND (workflow_id IS NULL OR NOT EXISTS (SELECT 1 FROM queue_jobs q \
-         WHERE q.kind = '{}' AND q.args ->> 'run_id' = ai_runs.id::text AND q.failed_at IS NULL)) \
+         WHERE q.kind = '{}' AND q.args ->> 'run_id' = ai_runs.id::text AND q.failed_at IS NULL \
+         AND (q.claimed_at IS NULL OR q.claimed_at > $3))) \
          RETURNING id",
         crate::jobs::AI_RUN
     );
     let mut query = sqlx::query_scalar(&sql)
         .bind(now)
-        .bind(now - TimeDelta::minutes(STALE_AFTER_MINUTES));
+        .bind(now - TimeDelta::minutes(STALE_AFTER_MINUTES))
+        .bind(now - job_limit);
     if let Some(id) = id {
         query = query.bind(id);
     }

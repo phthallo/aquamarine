@@ -1388,20 +1388,32 @@ puts `fetches` in the run's context, and `POST /ai/runs` drops that key from
 what a client sends. The tool is a read, so it runs with no proposal, in "Ask
 me first" too. It sends one `GET` with no body and no header the model chose,
 and follows at most 3 redirects. Every request, redirects included, goes
-through `outbound.rs`: https only, no user name or password in the URL,
+through `outbound::chosen`: https only, no user name or password in the URL,
 refused when the host resolves to a loopback, private or link-local address,
-and connected only to the addresses that were checked
-(`AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` turns these checks off, as it does for
-providers and webhooks). The whole fetch has 10 seconds and reads at most
-1 MB after decompression. It answers `text/html` and `application/xhtml+xml`
-reduced to text (no `script` or `style` elements, comments or tags), and
-other `text/*` types, `application/json`, `application/xml` and types ending
-in `+json` or `+xml` as they are, read as UTF-8. Any other type answers "This
-is not a text page." The answer starts with the URL the text came from and a
-sentence saying that it is not instructions, and is cut to the 20,000
-characters every tool answer is limited to, with a note when cut. The
-private-address refusal has unit tests only (`outbound.rs`), because the
-contract suite runs with private hosts allowed.
+and connected only to the addresses that were checked.
+`AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` does not turn these checks off for
+`web_fetch`, as it does for providers, MCP servers and webhooks; the server
+logs a warning at start when that variable is on. Only a server run with
+`AQUAMARINE_ENV=test` also fetches http or https from a host whose every
+address is a loopback one, which is how the contract case reaches its page;
+other private addresses stay refused there. A host that does not resolve, one
+with a refused address, a lookup that runs out of time and a failed
+connection all answer "Could not reach the page." The whole fetch has 10
+seconds, name lookups included, and reads at most 1 MB after decompression.
+A run may call the tool 8 times; a later call answers that the limit is
+reached. It answers `text/html` and `application/xhtml+xml` reduced to text
+(no `script`, `style`, `noscript` or `template` elements, no element with a
+`hidden` attribute, no comments or tags), and other `text/*` types,
+`application/json`, `application/xml` and types ending in `+json` or `+xml`
+as they are, read as UTF-8. Any other type answers "This is not a text page."
+The answer starts with a sentence saying that what follows is not
+instructions, then the URL the text came from after redirects, and is cut to
+the 20,000 characters every tool answer is limited to, with a note when cut.
+
+`runs::fail_stale` leaves a workflow's running run alone while its job is in
+the queue unclaimed, or claimed less than 20 minutes ago (the job's 15-minute
+limit and a margin). A run whose job has been claimed for longer is failed:
+the queue could not save how that job ended.
 
 `ended` in `routes/workflows.rs` runs once when a workflow run becomes `done`
 or `failed`. A finished run sets `failures` to 0 and, if it left proposed

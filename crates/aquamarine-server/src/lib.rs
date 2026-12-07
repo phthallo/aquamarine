@@ -56,6 +56,17 @@ pub struct AppState {
     pub files: Arc<files::Files>,
 }
 
+/// Logs, once at start, a setting that lets the server request addresses
+/// inside its own network.
+pub fn warn_of_private_hosts() {
+    if outbound::private_hosts_allowed() {
+        tracing::warn!(
+            "AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS is on: model providers, web search, MCP servers \
+             and webhooks may use http and local or private addresses"
+        );
+    }
+}
+
 /// In production, deletes unused attachment bytes at start and then daily
 /// (`routes::attachments::sweep`). Elsewhere the files folder may be shared
 /// with another database, whose files would look unused.

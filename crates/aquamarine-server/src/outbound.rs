@@ -4,8 +4,10 @@
 //! private and link-local addresses are refused unless
 //! `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` is true, and a request connects to
 //! the addresses that passed the check, so the name cannot resolve
-//! somewhere else in between.
+//! somewhere else in between. A URL a model chose ([`chosen`]) is checked
+//! whatever that variable says.
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -257,6 +259,74 @@ fn checked(url: &str, allowed: bool) -> Result<Option<Vec<IpAddr>>, &'static str
     resolve(host).map(Some).map_err(|refused| refused.problem())
 }
 
+/// Why a URL a model chose is not requested.
+#[derive(Debug, PartialEq)]
+pub enum Unusable {
+    /// What is wrong with the URL's text, as [`problem`] says it.
+    Url(&'static str),
+    /// The host has no address, has a blocked one, or took longer than
+    /// allowed to look up. One answer for the three, so that a model
+    /// cannot learn which names exist inside the server's network.
+    Host,
+}
+
+/// The addresses to connect to for `url`, a URL a model chose rather than
+/// the user: https to public addresses only, and
+/// `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` is not read. `loopback` also takes
+/// http or https to a host whose every address is a loopback one, which the
+/// contract suite needs. The lookup blocks for at most `within`.
+pub fn chosen(url: &str, loopback: bool, within: Duration) -> Result<Vec<IpAddr>, Unusable> {
+    let (scheme, host, userinfo) = match parse(url) {
+        Uri::Http {
+            scheme,
+            host,
+            userinfo,
+        } => (scheme, host, userinfo),
+        Uri::Other => return Err(Unusable::Url("must be an http or https URL")),
+        Uri::Invalid => return Err(Unusable::Url("is not a valid URL")),
+    };
+    let http = scheme.eq_ignore_ascii_case("http");
+    if http && !loopback {
+        return Err(Unusable::Url("must use https"));
+    }
+    if userinfo {
+        return Err(Unusable::Url("must not contain a user name or password"));
+    }
+    let addresses = addresses_within(hostname(host), within);
+    if addresses.is_empty() {
+        return Err(Unusable::Host);
+    }
+    if loopback && addresses.iter().all(IpAddr::is_loopback) {
+        return Ok(addresses);
+    }
+    if http {
+        return Err(Unusable::Url("must use https"));
+    }
+    if addresses.iter().any(|ip| blocked(*ip)) {
+        return Err(Unusable::Host);
+    }
+    Ok(addresses)
+}
+
+/// The addresses of `host`, or none when the lookup takes longer than
+/// `within`. An IP address needs no lookup. A lookup that ran out of time
+/// cannot be stopped: its thread ends when the system resolver answers.
+fn addresses_within(host: &str, within: Duration) -> Vec<IpAddr> {
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return vec![ip];
+    }
+    let (found, answer) = std::sync::mpsc::channel();
+    let host = host.to_string();
+    std::thread::spawn(move || {
+        let addresses: Vec<IpAddr> = (host.as_str(), 0)
+            .to_socket_addrs()
+            .map(|found| found.take(16).map(|a| a.ip()).collect())
+            .unwrap_or_default();
+        let _ = found.send(addresses);
+    });
+    answer.recv_timeout(within).unwrap_or_default()
+}
+
 /// An agent for one request to `url`, after `OutboundUrl.check!` and
 /// `pin!`: refused with Rails' message, or connecting only to the checked
 /// addresses. Blocks on DNS.
@@ -438,6 +508,48 @@ mod tests {
             Ok(Some(vec!["93.184.216.34".parse().unwrap()]))
         );
         assert_eq!(checked("http://127.0.0.1:3989/mcp", true), Ok(None));
+    }
+
+    // IP literals only: they resolve without DNS.
+    #[test]
+    fn a_url_a_model_chose_is_checked_whatever_the_setting() {
+        let host = || Err(Unusable::Host);
+        let url = |problem| Err(Unusable::Url(problem));
+        let public = || Ok(vec!["93.184.216.34".parse().unwrap()]);
+        let local = |ip: &str| Ok(vec![ip.parse().unwrap()]);
+        let cases = [
+            ("https://93.184.216.34/page", false, public()),
+            ("https://93.184.216.34/page", true, public()),
+            ("http://93.184.216.34/page", false, url("must use https")),
+            ("http://93.184.216.34/page", true, url("must use https")),
+            ("https://127.0.0.1/", false, host()),
+            ("http://127.0.0.1:3983/feed", false, url("must use https")),
+            ("http://127.0.0.1:3983/feed", true, local("127.0.0.1")),
+            ("https://[::1]/", true, local("::1")),
+            ("https://10.0.0.5/", true, host()),
+            ("http://10.0.0.5/", true, url("must use https")),
+            ("https://169.254.169.254/latest", true, host()),
+            ("https://[::ffff:127.0.0.1]/", true, host()),
+            ("https://0.0.0.0/", true, host()),
+            (
+                "https://user:pw@127.0.0.1/",
+                true,
+                url("must not contain a user name or password"),
+            ),
+            (
+                "file:///etc/passwd",
+                true,
+                url("must be an http or https URL"),
+            ),
+            ("https://exa mple.com/", true, url("is not a valid URL")),
+        ];
+        for (text, loopback, want) in cases {
+            assert_eq!(
+                chosen(text, loopback, Duration::from_secs(1)),
+                want,
+                "{text} with loopback {loopback}"
+            );
+        }
     }
 
     #[test]

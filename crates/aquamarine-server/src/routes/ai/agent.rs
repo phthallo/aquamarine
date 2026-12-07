@@ -1427,6 +1427,12 @@ async fn handle(
         return Ok(result(&call.id, "The arguments were not valid JSON.", true));
     }
     if !tool.write {
+        if tool.server.is_none() && tool.name == toolbox::WEB_FETCH {
+            if seen.fetches >= MAX_FETCHES {
+                return Ok(result(&call.id, FETCH_LIMIT, true));
+            }
+            seen.fetches += 1;
+        }
         let (text, error) = tools.call(conn, ws, tool, &input).await?;
         if !error && tool.server.is_none() && tool.name == "notes_get" {
             seen.notes.read(&input);
@@ -1636,12 +1642,19 @@ const SECTIONS_ONLY_REFUSED: &str = "You read only sections of this note, so a n
 struct NoteReads(HashMap<String, bool>);
 
 /// What a run's earlier calls did that its later ones depend on: the notes
-/// read, and the saved checkbox tasks a `tasks_create` already matched.
+/// read, the saved checkbox tasks a `tasks_create` already matched, and how
+/// many `web_fetch` calls were made.
 #[derive(Default)]
 struct Seen {
     notes: NoteReads,
     quick: Vec<Uuid>,
+    fetches: usize,
 }
+
+/// `web_fetch` calls one run may make, failed ones included.
+const MAX_FETCHES: usize = 8;
+const FETCH_LIMIT: &str =
+    "This run has reached its limit of 8 web pages. Carry on with what you have read.";
 
 impl NoteReads {
     fn read(&mut self, input: &Value) {
