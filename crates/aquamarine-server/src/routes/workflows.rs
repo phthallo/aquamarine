@@ -8,7 +8,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
-use chrono::{Datelike, NaiveDateTime, NaiveTime, TimeDelta};
+use chrono::{Datelike, NaiveDateTime, NaiveTime, TimeDelta, Timelike};
 use chrono_tz::Tz;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -544,14 +544,36 @@ async fn destroy(
 ) -> Result<StatusCode, ApiError> {
     let mut tx = state.pool.begin().await?;
     let (workflow, _) = find(&mut tx, &ctx, &id).await?;
-    delete(&mut tx, &[workflow.id]).await?;
-    tx.commit().await?;
+    match delete(&mut tx, &[workflow.id]).await {
+        Ok(()) => tx.commit().await?,
+        Err(error) if deadlock(&error) => {
+            let _ = tx.rollback().await;
+            let mut tx = state.pool.begin().await?;
+            delete(&mut tx, &[workflow.id]).await?;
+            tx.commit().await?;
+        }
+        Err(error) => return Err(error.into()),
+    }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Postgres stopped this transaction to end a deadlock.
+fn deadlock(error: &sqlx::Error) -> bool {
+    error
+        .as_database_error()
+        .and_then(|error| error.code())
+        .as_deref()
+        == Some("40P01")
 }
 
 /// Deletes workflows, their runs first. A run that finishes locks its own
 /// row and then its workflow's, so deleting the workflow first, which
-/// cascades to the run, could deadlock with it.
+/// cascades to the run, would take those locks in the other order. That
+/// order is still taken for a run started between the two statements: the
+/// second one cascades to it, and can deadlock with that run finishing.
+/// Postgres then stops one of the two transactions. `destroy` tries once
+/// more when it was this one; when it was the run's, the run's job fails and
+/// the run goes with its workflow.
 async fn delete(conn: &mut PgConnection, workflows: &[Uuid]) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM ai_runs WHERE workflow_id = ANY($1)")
         .bind(workflows)
@@ -782,20 +804,40 @@ pub(crate) async fn run_due(pool: &PgPool) -> Result<(), Failure> {
     Ok(())
 }
 
+/// The start of the minute `at` is in. The job starts some seconds into its
+/// minute; an interval counted from that would start later each time, so
+/// next starts are counted from this.
+fn minute(at: NaiveDateTime) -> NaiveDateTime {
+    at.with_second(0)
+        .and_then(|at| at.with_nanosecond(0))
+        .unwrap_or(at)
+}
+
 /// Starts one due workflow and moves its next start on, whether a run
-/// started, could not, or was left out because one is still running.
+/// started, could not, or was left out because one is still running. When
+/// starting it fails, the next start still moves on, in a transaction of its
+/// own: left in the past, the workflow would fail the same way every minute.
 async fn start_due(pool: &PgPool, workflow: Uuid, now: NaiveDateTime) -> Result<(), ApiError> {
-    let mut tx = pool.begin().await?;
-    let started = match begin(&mut tx, workflow, now, None, true).await {
-        // Deleted since the job read it.
-        Err(error) if error.status() == StatusCode::NOT_FOUND => return Ok(()),
-        other => other?,
-    };
-    if started.is_some() {
-        reschedule(&mut tx, "w.id = $1", workflow, now).await?;
+    let tried = async {
+        let mut tx = pool.begin().await?;
+        let started = match begin(&mut tx, workflow, now, None, true).await {
+            // Deleted since the job read it.
+            Err(error) if error.status() == StatusCode::NOT_FOUND => return Ok(()),
+            other => other?,
+        };
+        if started.is_some() {
+            reschedule(&mut tx, "w.id = $1", workflow, minute(now)).await?;
+        }
+        tx.commit().await?;
+        Ok::<(), ApiError>(())
     }
-    tx.commit().await?;
-    Ok(())
+    .await;
+    if tried.is_err() {
+        let mut tx = pool.begin().await?;
+        reschedule(&mut tx, "w.id = $1", workflow, minute(now)).await?;
+        tx.commit().await?;
+    }
+    tried
 }
 
 /// Sets when the enabled workflows matching `scope` (which reads `$1`)
@@ -966,6 +1008,25 @@ mod tests {
             after("SU", "00:00", "UTC", "2026-12-06 00:01"),
             utc("2026-12-13 00:00")
         );
+        // Los Angeles is then at -08:00: just past midnight UTC on Tuesday it
+        // is still Monday afternoon there.
+        let los_angeles = "America/Los_Angeles";
+        assert_eq!(
+            after("daily", "17:00", los_angeles, "2026-12-08 00:05"),
+            utc("2026-12-08 01:00")
+        );
+        assert_eq!(
+            after("daily", "07:00", los_angeles, "2026-12-08 00:05"),
+            utc("2026-12-08 15:00")
+        );
+        assert_eq!(
+            after("MO", "17:00", los_angeles, "2026-12-08 00:05"),
+            utc("2026-12-08 01:00")
+        );
+        assert_eq!(
+            after("TU", "07:00", los_angeles, "2026-12-08 00:05"),
+            utc("2026-12-08 15:00")
+        );
     }
 
     #[test]
@@ -1000,6 +1061,19 @@ mod tests {
                 utc("2026-12-07 21:15")
             ),
             utc("2026-12-08 03:15")
+        );
+    }
+
+    #[test]
+    fn an_interval_counted_from_the_jobs_minute_does_not_drift() {
+        let started =
+            NaiveDateTime::parse_from_str("2026-12-07 21:00:04.250", "%Y-%m-%d %H:%M:%S%.f")
+                .unwrap();
+        assert_eq!(minute(started), utc("2026-12-07 21:00"));
+        assert_eq!(minute(utc("2026-12-07 21:00")), utc("2026-12-07 21:00"));
+        assert_eq!(
+            next_run(&Timing::Hours(1), time::zone("UTC"), minute(started)),
+            utc("2026-12-07 22:00")
         );
     }
 

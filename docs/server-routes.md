@@ -1362,17 +1362,20 @@ later, and one that it repeats runs once.
 
 The job `WorkflowsDueJob` (`run_due` in `routes/workflows.rs`) runs each
 minute in production. It fails every workflow run left running for more than
-15 minutes, then starts each enabled workflow whose `next_run_at` has come
-and sets its next start from the current time, so a workflow that missed
-several starts runs once. When a run of the workflow is still running, none
-starts and the next start still moves on.
+15 minutes whose `Ai::RunJob` is no longer in the queue; a run whose job is
+still waiting or working is left to the queue, which ends it itself. It then
+starts each enabled workflow whose `next_run_at` has come and sets its next
+start from the start of the current minute, so a workflow that missed
+several starts runs once and an interval keeps to the same minute. When a
+run of the workflow is still running, none starts and the next start still
+moves on. It also moves on when starting the workflow fails.
 
 A run is an `ai_runs` row with `workflow_id`, made by `start` in
 `routes/workflows.rs` and driven by the agent's unattended mode
 (`routes/ai/agent.rs`) as the owner, on their AI model, with only the MCP
 servers the workflow names. `start` refuses a second run while one is
 running, after it has failed any run of the workflow left running for more
-than 15 minutes. When the owner has left the workspace, has AI turned off or
+than 15 minutes with no job in the queue. When the owner has left the workspace, has AI turned off or
 has no model, it saves the run as failed instead. `GET /ai/runs` and the
 conversation routes leave workflow runs out; `GET /ai/runs/:id`, its cancel
 and its delete still reach them, and the delete answers 422 while the run is

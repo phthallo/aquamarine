@@ -210,8 +210,11 @@ pub(crate) enum Stale {
 }
 
 /// Fails the runs left `running` for longer than a run's job may take, and
-/// says whether there were any. Nothing else ends such a run: its job is
-/// gone.
+/// says whether there were any. A workflow's run is left alone while its job
+/// is still in the queue, waiting or working: the scheduler looks at every
+/// such run each minute, the time counts from when the run was made, and the
+/// queue ends that job's run itself (`agent::discarded`). Nothing else ends
+/// a run whose job is gone.
 pub(crate) async fn fail_stale(conn: &mut PgConnection, which: Stale) -> Result<bool, sqlx::Error> {
     let (scope, id) = match which {
         Stale::Run(id) => ("id = $3", Some(id)),
@@ -224,7 +227,11 @@ pub(crate) async fn fail_stale(conn: &mut PgConnection, which: Stale) -> Result<
         "UPDATE ai_runs SET status = 'failed', updated_at = $1, error = CASE \
          WHEN workflow_id IS NULL THEN 'The request took too long and was stopped.' \
          ELSE 'The run stopped before it finished.' END \
-         WHERE {scope} AND status = 'running' AND created_at < $2 RETURNING id"
+         WHERE {scope} AND status = 'running' AND created_at < $2 \
+         AND (workflow_id IS NULL OR NOT EXISTS (SELECT 1 FROM queue_jobs q \
+         WHERE q.kind = '{}' AND q.args ->> 'run_id' = ai_runs.id::text AND q.failed_at IS NULL)) \
+         RETURNING id",
+        crate::jobs::AI_RUN
     );
     let mut query = sqlx::query_scalar(&sql)
         .bind(now)

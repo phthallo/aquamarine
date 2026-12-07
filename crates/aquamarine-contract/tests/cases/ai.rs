@@ -3754,6 +3754,7 @@ fn workflow_run_now(env: &Env) -> Outcome {
             "/workflows",
             json!({ "name": "Weather", "instructions": "Note the weather.", "saves": true }),
         )?;
+        let before = chrono::Utc::now().date_naive();
         let started = ws.post(&format!("/workflows/{saves}/run"), json!({}))?;
         let saved = started
             .at("/run_id")
@@ -3762,7 +3763,7 @@ fn workflow_run_now(env: &Env) -> Outcome {
             .to_string();
         let done = finished(&ws, &saved)?;
         done.same("/status", json!("done"))?;
-        let today = chrono::Utc::now().date_naive();
+        let today = day_of_run(&done, before)?;
         done.same("/actions/0/tool", json!("notes_append"))?;
         done.same("/actions/0/status", json!("applied"))?;
         done.same(
@@ -3779,11 +3780,17 @@ fn workflow_run_now(env: &Env) -> Outcome {
         done.same("/actions/0/undoable", json!(true))?;
         done.same("/actions/1/tool", json!("events_delete"))?;
         done.same("/actions/1/status", json!("proposed"))?;
-        let daily = ws.get("/pages/daily")?;
-        daily.status(200)?;
-        daily.same("/created", json!(false))?;
-        daily.same("/title", json!(today.format("%Y-%m-%d").to_string()))?;
-        daily.same("/body", json!("- Rain\n"))?;
+        let daily = page_titled(&ws, &today.format("%Y-%m-%d").to_string())?;
+        if daily.as_ref().map(|page| &page["body"]) != Some(&json!("- Rain\n")) {
+            return Err(format!("the daily note: {daily:?}"));
+        }
+        // It is the note the daily route opens, unless the day has changed.
+        let opened = ws.get("/pages/daily")?;
+        if opened.at("/title") == &json!(today.format("%Y-%m-%d").to_string()) {
+            opened.status(200)?;
+            opened.same("/created", json!(false))?;
+            opened.same("/body", json!("- Rain\n"))?;
+        }
         ws.get(&format!("/calendar_events/{event}"))?.status(200)?;
         let review = notified(&ws, &ws.token, "workflow_review")?;
         if !review
@@ -3985,6 +3992,39 @@ fn workflow_web_fetch(env: &Env) -> Outcome {
     result
 }
 
+/// The day a workflow run's first action meant by "today": the UTC date
+/// `before` the run started or, when midnight passed during it, the next.
+fn day_of_run(
+    done: &aquamarine_contract::Resp,
+    before: chrono::NaiveDate,
+) -> Result<chrono::NaiveDate, String> {
+    let date = done.at("/actions/0/arguments/date");
+    let day = date
+        .as_str()
+        .and_then(|date| chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok())
+        .filter(|day| *day == before || Some(*day) == before.succ_opt())
+        .ok_or_else(|| format!("a run started on {before} meant {date} by today"))?;
+    Ok(day)
+}
+
+/// The note titled `title` as `GET /pages/:id` answers it, or `None` when
+/// the workspace has none.
+fn page_titled(ws: &Workspace, title: &str) -> Result<Option<Value>, String> {
+    let pages = ws.get("/pages")?;
+    pages.status(200)?;
+    let id = pages
+        .body
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|page| page["title"] == json!(title))
+        .and_then(|page| page["id"].as_str());
+    match id {
+        Some(id) => Ok(Some(ws.get(&format!("/pages/{id}"))?.body)),
+        None => Ok(None),
+    }
+}
+
 /// A proposed append to a daily note keeps the day it meant, and accepting
 /// it makes the note. Undoing it removes the note it made. A date that is
 /// not one is refused to the model and proposes nothing.
@@ -4009,6 +4049,7 @@ fn workflow_daily_note(env: &Env) -> Outcome {
             "/workflows",
             json!({ "name": "Weather", "instructions": "Note the weather." }),
         )?;
+        let before = chrono::Utc::now().date_naive();
         let started = ws.post(&format!("/workflows/{id}/run"), json!({}))?;
         let run = started
             .at("/run_id")
@@ -4017,10 +4058,7 @@ fn workflow_daily_note(env: &Env) -> Outcome {
             .to_string();
         let done = finished(&ws, &run)?;
         done.same("/status", json!("done"))?;
-        let today = chrono::Utc::now()
-            .date_naive()
-            .format("%Y-%m-%d")
-            .to_string();
+        let today = day_of_run(&done, before)?.format("%Y-%m-%d").to_string();
         done.same("/actions/0/status", json!("proposed"))?;
         done.same(
             "/actions/0/arguments",
@@ -4040,17 +4078,17 @@ fn workflow_daily_note(env: &Env) -> Outcome {
         let action = done.at("/actions/0/id").as_str().ok_or("no action id")?;
         ws.post(&format!("/ai/actions/{action}/apply"), json!({}))?
             .same("/status", json!("applied"))?;
-        let daily = ws.get("/pages/daily")?;
-        daily.status(200)?;
-        daily.same("/title", json!(today))?;
-        daily.same("/body", json!("- Rain\n"))?;
+        let daily = page_titled(&ws, &today)?;
+        if daily.as_ref().map(|page| &page["body"]) != Some(&json!("- Rain\n")) {
+            return Err(format!("the daily note: {daily:?}"));
+        }
 
         ws.post(&format!("/ai/actions/{action}/undo"), json!({}))?
             .same("/status", json!("undone"))?;
-        // The note is gone, so asking for today's note makes a new one.
-        let fresh = ws.get("/pages/daily")?;
-        fresh.status(201)?;
-        fresh.same("/body", json!(""))
+        match page_titled(&ws, &today)? {
+            None => Ok(()),
+            Some(page) => Err(format!("undo left the note it made: {page}")),
+        }
     })();
     stop.store(true, Ordering::Relaxed);
     let _ = model.join();
@@ -4142,6 +4180,7 @@ fn workflow_schedule(env: &Env) -> Outcome {
         "/workflow_triggers",
         json!(["manual", "schedule", "interval"]),
     )?;
+    let before = chrono::Utc::now();
     let made = ws.post(
         "/workflows",
         json!({
@@ -4154,10 +4193,10 @@ fn workflow_schedule(env: &Env) -> Outcome {
     made.same("/days", json!("daily"))?;
     made.same("/run_at", json!("07:00"))?;
     made.same("/every_hours", Value::Null)?;
-    let now = chrono::Utc::now();
+    // The server read its clock between `before` and now.
     let next = next_start(&made.body)?;
-    if next <= now
-        || next > now + chrono::TimeDelta::days(1)
+    if next <= before
+        || next > chrono::Utc::now() + chrono::TimeDelta::days(1)
         || next.format("%H:%M:%S").to_string() != "07:00:00"
     {
         return Err(format!("a daily schedule at 07:00 UTC next starts {next}"));
@@ -4182,6 +4221,7 @@ fn workflow_schedule(env: &Env) -> Outcome {
         return Err(format!("after the move to Sydney it next starts {local:?}"));
     }
 
+    let before = chrono::Utc::now();
     let hourly = ws.patch(
         &path,
         json!({ "trigger": "interval", "days": null, "run_at": null, "every_hours": 6 }),
@@ -4189,10 +4229,10 @@ fn workflow_schedule(env: &Env) -> Outcome {
     hourly.same("/days", Value::Null)?;
     hourly.same("/run_at", Value::Null)?;
     hourly.same("/every_hours", json!(6))?;
-    let now = chrono::Utc::now();
     let next = next_start(&hourly.body)?;
     let six = chrono::TimeDelta::hours(6);
-    if next > now + six || next < now + six - chrono::TimeDelta::minutes(1) {
+    // The answer has milliseconds, so it can be just under `before` + 6 hours.
+    if next > chrono::Utc::now() + six || next < before + six - chrono::TimeDelta::seconds(1) {
         return Err(format!("an interval of 6 hours next starts {next}"));
     }
     ws.patch(&path, json!({ "name": "News" }))?
@@ -4206,7 +4246,9 @@ fn workflow_schedule(env: &Env) -> Outcome {
 /// The job that runs each minute starts an enabled workflow whose time has
 /// come and moves its next start on. It leaves a paused workflow alone,
 /// starts nothing beside a run that is still going, and fails a run left
-/// running past the limit.
+/// running past the limit unless its job is still in the queue. A workflow
+/// that missed several starts runs once, and one whose owner has no model
+/// gets a failed run and a later next start. Next starts are on the minute.
 fn workflow_due(env: &Env) -> Outcome {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -4263,10 +4305,40 @@ fn workflow_due(env: &Env) -> Outcome {
         overdue(&busy, 5)?;
         let stuck = make("Stuck")?;
         let stale = running(&stuck, 16)?;
+        // As old, but its job is still waiting for a queue thread. The job
+        // is dated a day ahead so that no thread takes it during the case.
+        let queued = make("Queued")?;
+        let waiting = running(&queued, 16)?;
+        env.exec(
+            sqlx::query(
+                "INSERT INTO queue_jobs (kind, args, run_at, max_attempts, created_at) \
+                 VALUES ('Ai::RunJob', jsonb_build_object('run_id', $1::text), \
+                 now() AT TIME ZONE 'UTC' + interval '1 day', 1, now() AT TIME ZONE 'UTC')",
+            )
+            .bind(&waiting),
+        )?;
+        // Its owner has AI on and no model.
+        let lee = other_member(&ws)?;
+        let as_lee = |method: &str, path: &str, body: Body| {
+            env.call(method, path, Some(&lee), Some(&ws.account()), body)
+        };
+        let broke = as_lee(
+            "POST",
+            "/workflows",
+            Body::Json(
+                &json!({ "name": "Broke", "instructions": "Go", "trigger": "interval", "every_hours": 1 }),
+            ),
+        )?;
+        broke.status(201)?;
+        let broke = aquamarine_contract::id_of(&broke.body)?;
+        overdue(&broke, 60)?;
+        // Three starts missed.
+        let due = make("Due")?;
+        overdue(&due, 180)?;
         // The job takes the workflows in the order they came due, so this
         // one's run shows that it is done with the others.
-        let due = make("Due")?;
-        overdue(&due, 1)?;
+        let last = make("Last")?;
+        overdue(&last, 1)?;
 
         env.exec(sqlx::query(
             "INSERT INTO queue_jobs (kind, args, run_at, max_attempts, created_at) \
@@ -4274,18 +4346,21 @@ fn workflow_due(env: &Env) -> Outcome {
         ))?;
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
         let run = loop {
-            if let Some(run) = runs(&due)?.at("/0/id").as_str() {
+            if let Some(run) = runs(&last)?.at("/0/id").as_str() {
                 break run.to_string();
             }
             if std::time::Instant::now() > deadline {
-                return Err("the due workflow was not started".into());
+                return Err("the last due workflow was not started".into());
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         };
-        let done = finished(&ws, &run)?;
+        finished(&ws, &run)?.same("/status", json!("done"))?;
+        let once = runs(&due)?;
+        let run = once.at("/0/id").as_str().ok_or("Due was not started")?;
+        let done = finished(&ws, run)?;
         done.same("/status", json!("done"))?;
         done.same("/prompt", json!("Go"))?;
-        runs(&due)?.same("/1", Value::Null)?;
+        once.same("/1", Value::Null)?;
 
         let listed = ws.get("/workflows")?;
         let named = |name: &str| {
@@ -4300,12 +4375,36 @@ fn workflow_due(env: &Env) -> Outcome {
         };
         let now = chrono::Utc::now();
         let hour = chrono::TimeDelta::hours(1);
-        for name in ["Due", "Busy"] {
-            let next = next_start(&named(name)?)?;
-            if next > now + hour || next < now + hour - chrono::TimeDelta::minutes(1) {
+        // An hour after the start of the minute the job ran in.
+        let moved_on = |name: &str, workflow: &Value| {
+            let next = next_start(workflow)?;
+            if next > now + hour
+                || next < now + hour - chrono::TimeDelta::minutes(2)
+                || next.timestamp_subsec_nanos() != 0
+                || next.timestamp() % 60 != 0
+            {
                 return Err(format!("{name} next starts {next}"));
             }
+            Ok(())
+        };
+        for name in ["Due", "Busy", "Last"] {
+            moved_on(name, &named(name)?)?;
         }
+        let of_lee = as_lee("GET", "/workflows", Body::None)?;
+        of_lee.same("/0/last_run/status", json!("failed"))?;
+        of_lee.same(
+            "/0/last_run/error",
+            json!("The workflow's owner has no AI model. Add one in Settings > Models and tools."),
+        )?;
+        of_lee.same("/0/failures", json!(1))?;
+        moved_on("Broke", of_lee.at("/0"))?;
+        let kept = runs(&queued)?;
+        kept.same("/0/id", json!(waiting))?;
+        kept.same("/0/status", json!("running"))?;
+        named("Queued")?
+            .get("failures")
+            .filter(|f| **f == json!(0))
+            .ok_or("a run whose job is still queued was counted as a failure")?;
         runs(&paused)?.same("", json!([]))?;
         if next_start(&named("Paused")?)? > now {
             return Err("the paused workflow's next start moved".into());
@@ -4324,11 +4423,17 @@ fn workflow_due(env: &Env) -> Outcome {
             .ok_or("the stopped run was not counted as a failure")?;
 
         // Left behind, they would come due again in a later run of the suite.
-        ws.post(&format!("/ai/runs/{going}/cancel"), json!({}))?
-            .status(200)?;
-        for id in [&paused, &busy, &stuck, &due] {
+        env.exec(
+            sqlx::query("DELETE FROM queue_jobs WHERE args ->> 'run_id' = $1").bind(&waiting),
+        )?;
+        for run in [&going, &waiting] {
+            ws.post(&format!("/ai/runs/{run}/cancel"), json!({}))?
+                .status(200)?;
+        }
+        for id in [&paused, &busy, &stuck, &queued, &due, &last] {
             ws.delete(&format!("/workflows/{id}"))?.status(204)?;
         }
+        as_lee("DELETE", &format!("/workflows/{broke}"), Body::None)?.status(204)?;
         Ok(())
     })();
     stop.store(true, Ordering::Relaxed);
