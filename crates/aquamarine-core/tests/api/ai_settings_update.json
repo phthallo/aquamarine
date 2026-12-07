@@ -15,6 +15,7 @@
     "decision_format": "system_one",
     "decision_base_url": null,
     "decision_model": null,
-    "decision_key_set": false
+    "decision_key_set": false,
+    "workflow_triggers": ["manual", "schedule", "interval"]
   }
 }

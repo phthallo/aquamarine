@@ -79,6 +79,8 @@ pub const CASES: &[Case] = &[
         "ai/workflows-pause-after-failures",
         workflow_pause_after_failures,
     ),
+    case("ai/workflows-schedule", workflow_schedule),
+    case("ai/workflows-due", workflow_due),
 ];
 
 /// Tool arguments and results: each tool has its own shape.
@@ -3485,8 +3487,32 @@ fn workflow_refusals(env: &Env) -> Outcome {
             "Instructions is too long (maximum is 4000 characters)",
         ),
         (
-            json!({ "name": "News", "instructions": "Go", "trigger": "schedule" }),
+            json!({ "name": "News", "instructions": "Go", "trigger": "change" }),
             "Trigger is not included in the list",
+        ),
+        (
+            json!({ "name": "News", "instructions": "Go", "trigger": "schedule", "run_at": "07:00" }),
+            "Days must be daily, weekdays or day codes such as MO,WE",
+        ),
+        (
+            json!({ "name": "News", "instructions": "Go", "trigger": "schedule", "days": "MO,MO", "run_at": "07:00" }),
+            "Days must be daily, weekdays or day codes such as MO,WE",
+        ),
+        (
+            json!({ "name": "News", "instructions": "Go", "trigger": "schedule", "days": "daily", "run_at": "7am" }),
+            "Run at must be a time such as 07:00",
+        ),
+        (
+            json!({ "name": "News", "instructions": "Go", "trigger": "interval", "every_hours": 0 }),
+            "Every hours must be a whole number from 1 to 168",
+        ),
+        (
+            json!({ "name": "News", "instructions": "Go", "trigger": "interval", "every_hours": 169 }),
+            "Every hours must be a whole number from 1 to 168",
+        ),
+        (
+            json!({ "name": "News", "instructions": "Go", "trigger": "interval", "days": "daily", "run_at": "07:00" }),
+            "Every hours must be a whole number from 1 to 168",
         ),
         (
             json!({ "name": "News", "instructions": "Go", "remote_server_ids": ["tools"] }),
@@ -3580,10 +3606,7 @@ fn workflow_refusals(env: &Env) -> Outcome {
     listed.same("/0/id", next.at("/run_id").clone())?;
     listed.same("/2/id", json!(stale))?;
     listed.same("/2/status", json!("failed"))?;
-    listed.same(
-        "/2/error",
-        json!("The request took too long and was stopped."),
-    )?;
+    listed.same("/2/error", json!("The run stopped before it finished."))?;
     ws.get("/workflows")?.same("/0/failures", json!(3))
 }
 
@@ -3891,7 +3914,7 @@ fn workflow_pause_after_failures(env: &Env) -> Outcome {
     )?;
     let id = ws.create(
         "/workflows",
-        json!({ "name": "News", "instructions": "Summarise the news." }),
+        json!({ "name": "News", "instructions": "Summarise the news.", "trigger": "interval", "every_hours": 1 }),
     )?;
     let path = format!("/workflows/{id}");
     for failures in 1..=3 {
@@ -3907,6 +3930,12 @@ fn workflow_pause_after_failures(env: &Env) -> Outcome {
         let listed = ws.get("/workflows")?;
         listed.same("/0/failures", json!(failures))?;
         listed.same("/0/enabled", json!(failures < 3))?;
+        if listed.at("/0/next_run_at").is_null() != (failures == 3) {
+            return Err(format!(
+                "after {failures} failed runs it next starts {}",
+                listed.at("/0/next_run_at")
+            ));
+        }
         listed.same("/0/last_run/status", json!("failed"))?;
         listed.same("/0/last_run/error", done.at("/error").clone())?;
         let told = notified(&ws, &ws.token, "workflow_failed")?;
@@ -3930,5 +3959,223 @@ fn workflow_pause_after_failures(env: &Env) -> Outcome {
     listed.same("/0/enabled", json!(false))?;
     let resumed = ws.patch(&path, json!({ "enabled": true }))?;
     resumed.same("/enabled", json!(true))?;
-    resumed.same("/failures", json!(0))
+    resumed.same("/failures", json!(0))?;
+    if resumed.at("/next_run_at").is_null() {
+        return Err("a resumed workflow has no next start".into());
+    }
+    Ok(())
+}
+
+/// When a workflow's answer says it next starts.
+fn next_start(workflow: &Value) -> Result<chrono::DateTime<chrono::Utc>, String> {
+    let text = workflow["next_run_at"]
+        .as_str()
+        .ok_or_else(|| format!("no next_run_at: {workflow}"))?;
+    chrono::DateTime::parse_from_rfc3339(text)
+        .map(|at| at.to_utc())
+        .map_err(|e| format!("next_run_at {text:?}: {e}"))
+}
+
+/// A workflow started by a schedule or an interval answers when it next
+/// starts. A paused one has no next start, a change of the workspace's time
+/// zone moves a schedule to its time on the new clock, and a change that
+/// leaves the trigger alone leaves the next start alone.
+fn workflow_schedule(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    ws.get("/ai/settings")?.same(
+        "/workflow_triggers",
+        json!(["manual", "schedule", "interval"]),
+    )?;
+    let made = ws.post(
+        "/workflows",
+        json!({
+            "name": "Morning news", "instructions": "Summarise the news.",
+            "trigger": "schedule", "days": "daily", "run_at": "07:00", "every_hours": null,
+        }),
+    )?;
+    made.status(201)?;
+    made.same("/trigger", json!("schedule"))?;
+    made.same("/days", json!("daily"))?;
+    made.same("/run_at", json!("07:00"))?;
+    made.same("/every_hours", Value::Null)?;
+    let now = chrono::Utc::now();
+    let next = next_start(&made.body)?;
+    if next <= now
+        || next > now + chrono::TimeDelta::days(1)
+        || next.format("%H:%M:%S").to_string() != "07:00:00"
+    {
+        return Err(format!("a daily schedule at 07:00 UTC next starts {next}"));
+    }
+    let path = format!("/workflows/{}", aquamarine_contract::id_of(&made.body)?);
+
+    ws.patch(&path, json!({ "days": "WE,MO" }))?
+        .same("/days", json!("MO,WE"))?;
+    ws.patch(&path, json!({ "enabled": false }))?
+        .same("/next_run_at", Value::Null)?;
+    let resumed = ws.patch(&path, json!({ "enabled": true }))?;
+    next_start(&resumed.body)?;
+
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "timezone": "Australia/Sydney" } }),
+    )?
+    .status(200)?;
+    let moved = ws.get("/workflows")?;
+    let local = moved.at("/0/next_run_at").as_str().unwrap_or_default();
+    if !local.contains("T07:00:00.000+1") {
+        return Err(format!("after the move to Sydney it next starts {local:?}"));
+    }
+
+    let hourly = ws.patch(
+        &path,
+        json!({ "trigger": "interval", "days": null, "run_at": null, "every_hours": 6 }),
+    )?;
+    hourly.same("/days", Value::Null)?;
+    hourly.same("/run_at", Value::Null)?;
+    hourly.same("/every_hours", json!(6))?;
+    let now = chrono::Utc::now();
+    let next = next_start(&hourly.body)?;
+    let six = chrono::TimeDelta::hours(6);
+    if next > now + six || next < now + six - chrono::TimeDelta::minutes(1) {
+        return Err(format!("an interval of 6 hours next starts {next}"));
+    }
+    ws.patch(&path, json!({ "name": "News" }))?
+        .same("/next_run_at", hourly.at("/next_run_at").clone())?;
+
+    let manual = ws.patch(&path, json!({ "trigger": "manual" }))?;
+    manual.same("/every_hours", Value::Null)?;
+    manual.same("/next_run_at", Value::Null)
+}
+
+/// The job that runs each minute starts an enabled workflow whose time has
+/// come and moves its next start on. It leaves a paused workflow alone,
+/// starts nothing beside a run that is still going, and fails a run left
+/// running past the limit.
+fn workflow_due(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let model = listen_in_turn(3986, requests, stop.clone(), REPLY)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3986/v1", "model": "llama3" }),
+        )?;
+        let make = |name: &str| {
+            ws.create(
+                "/workflows",
+                json!({ "name": name, "instructions": "Go", "trigger": "interval", "every_hours": 1 }),
+            )
+        };
+        let uuid = |id: &str| Uuid::parse_str(id).map_err(|e| e.to_string());
+        // As if its time came `minutes` ago.
+        let overdue = |id: &str, minutes: i32| {
+            env.exec(
+                sqlx::query(
+                    "UPDATE workflows SET next_run_at = now() AT TIME ZONE 'UTC' - make_interval(mins => $2) WHERE id = $1",
+                )
+                .bind(uuid(id)?)
+                .bind(minutes),
+            )
+        };
+        let running = |id: &str, minutes: i32| -> Result<String, String> {
+            let run = Uuid::new_v4();
+            env.exec(
+                sqlx::query(
+                    "INSERT INTO ai_runs (id, user_id, account_id, conversation_id, workflow_id, prompt, status, created_at, updated_at) \
+                     VALUES ($1, $2, $3, $1, $4, 'Go', 'running', now() AT TIME ZONE 'UTC' - make_interval(mins => $5), now())",
+                )
+                .bind(run)
+                .bind(ws.user_id)
+                .bind(ws.account_id)
+                .bind(uuid(id)?)
+                .bind(minutes),
+            )?;
+            Ok(run.to_string())
+        };
+        let runs = |id: &str| ws.get(&format!("/workflows/{id}/runs"));
+
+        let paused = make("Paused")?;
+        ws.patch(&format!("/workflows/{paused}"), json!({ "enabled": false }))?
+            .status(200)?;
+        overdue(&paused, 10)?;
+        let busy = make("Busy")?;
+        let going = running(&busy, 0)?;
+        overdue(&busy, 5)?;
+        let stuck = make("Stuck")?;
+        let stale = running(&stuck, 16)?;
+        // The job takes the workflows in the order they came due, so this
+        // one's run shows that it is done with the others.
+        let due = make("Due")?;
+        overdue(&due, 1)?;
+
+        env.exec(sqlx::query(
+            "INSERT INTO queue_jobs (kind, args, run_at, max_attempts, created_at) \
+             VALUES ('WorkflowsDueJob', '{}'::jsonb, now() AT TIME ZONE 'UTC', 1, now() AT TIME ZONE 'UTC')",
+        ))?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let run = loop {
+            if let Some(run) = runs(&due)?.at("/0/id").as_str() {
+                break run.to_string();
+            }
+            if std::time::Instant::now() > deadline {
+                return Err("the due workflow was not started".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        };
+        let done = finished(&ws, &run)?;
+        done.same("/status", json!("done"))?;
+        done.same("/prompt", json!("Go"))?;
+        runs(&due)?.same("/1", Value::Null)?;
+
+        let listed = ws.get("/workflows")?;
+        let named = |name: &str| {
+            listed
+                .body
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|w| w["name"] == json!(name))
+                .cloned()
+                .ok_or_else(|| format!("no workflow named {name}"))
+        };
+        let now = chrono::Utc::now();
+        let hour = chrono::TimeDelta::hours(1);
+        for name in ["Due", "Busy"] {
+            let next = next_start(&named(name)?)?;
+            if next > now + hour || next < now + hour - chrono::TimeDelta::minutes(1) {
+                return Err(format!("{name} next starts {next}"));
+            }
+        }
+        runs(&paused)?.same("", json!([]))?;
+        if next_start(&named("Paused")?)? > now {
+            return Err("the paused workflow's next start moved".into());
+        }
+        let beside = runs(&busy)?;
+        beside.same("/0/id", json!(going))?;
+        beside.same("/0/status", json!("running"))?;
+        beside.same("/1", Value::Null)?;
+        let stopped = runs(&stuck)?;
+        stopped.same("/0/id", json!(stale))?;
+        stopped.same("/0/status", json!("failed"))?;
+        stopped.same("/0/error", json!("The run stopped before it finished."))?;
+        named("Stuck")?
+            .get("failures")
+            .filter(|f| **f == json!(1))
+            .ok_or("the stopped run was not counted as a failure")?;
+
+        // Left behind, they would come due again in a later run of the suite.
+        ws.post(&format!("/ai/runs/{going}/cancel"), json!({}))?
+            .status(200)?;
+        for id in [&paused, &busy, &stuck, &due] {
+            ws.delete(&format!("/workflows/{id}"))?.status(204)?;
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = model.join();
+    result
 }

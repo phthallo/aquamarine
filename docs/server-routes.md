@@ -1236,6 +1236,7 @@ Cases: `auth/session-code-mails-the-code`,
 - [x] `Ai::RunJob`
 - [x] `DailyReportJob`, `WeeklyReportJob` and
       `SessionCleanupJob`, scheduled as `config/recurring.yml` says
+- [x] `WorkflowsDueJob`, each minute (new in Rust; see unit 27)
 
 Files: `queue.rs` (worker and scheduler), `jobs.rs` (job names and
 dispatch, `SessionCleanupJob`), `mailer.rs`, `reports.rs` (the report data
@@ -1342,12 +1343,28 @@ cap; `routes/attachments.rs` tests cover names, types and headers.
 ### Unit 27: Workflows (new in Rust)
 
 Cases: `ai/workflows`, `ai/workflows-refusals`, `ai/workflows-run-now`,
-`ai/workflows-daily-note`, `ai/workflows-pause-after-failures`. Rails had no
-workflows. A workflow
-belongs to the member who made it, in the workspace they made it in: other
-members get 404, and every scoped token is refused. A member has at most 20
-in a workspace. Only `trigger: "manual"` is accepted so far, so a workflow
-runs when its owner presses "Run now".
+`ai/workflows-daily-note`, `ai/workflows-pause-after-failures`,
+`ai/workflows-schedule`, `ai/workflows-due`. Rails had no workflows. A
+workflow belongs to the member who made it, in the workspace they made it
+in: other members get 404, and every scoped token is refused. A member has
+at most 20 in a workspace.
+
+A workflow's `trigger` is `manual` (it runs when its owner presses "Run
+now"), `schedule` (`days` is `daily`, `weekdays` or day codes such as
+`MO,WE`, and `run_at` is `HH:MM` on the workspace's clock) or `interval`
+(`every_hours`, 1 to 168). `GET /ai/settings` answers these kinds as
+`workflow_triggers`. `next_run_at` holds the next start in UTC. It is null
+for a manual or paused workflow, set when the trigger's fields change or the
+workflow is resumed, and set again for every schedule of a workspace whose
+`timezone` preference changes. A time that a clock change skips runs an hour
+later, and one that it repeats runs once.
+
+The job `WorkflowsDueJob` (`run_due` in `routes/workflows.rs`) runs each
+minute in production. It fails every workflow run left running for more than
+15 minutes, then starts each enabled workflow whose `next_run_at` has come
+and sets its next start from the current time, so a workflow that missed
+several starts runs once. When a run of the workflow is still running, none
+starts and the next start still moves on.
 
 A run is an `ai_runs` row with `workflow_id`, made by `start` in
 `routes/workflows.rs` and driven by the agent's unattended mode
@@ -1363,8 +1380,8 @@ running.
 `ended` in `routes/workflows.rs` runs once when a workflow run becomes `done`
 or `failed`. A finished run sets `failures` to 0 and, if it left proposed
 changes, saves a `workflow_review` notification. A failed run adds 1 to
-`failures`, pauses the workflow at 3 and saves a `workflow_failed`
-notification. Both are for the owner only. Resuming a workflow sets
+`failures`, pauses the workflow at 3 (which clears `next_run_at`) and saves a
+`workflow_failed` notification. Both are for the owner only. Resuming a workflow sets
 `failures` to 0. Creating, resuming and running need AI turned on; listing,
 changing, pausing and deleting do not. Deleting a workflow deletes its runs
 and their actions; what those runs saved stays. Removing a member from a

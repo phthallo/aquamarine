@@ -205,27 +205,34 @@ pub(crate) enum Stale {
     Run(Uuid),
     /// Every run of this workflow.
     Workflow(Uuid),
+    /// Every run of every workflow.
+    Workflows,
 }
 
 /// Fails the runs left `running` for longer than a run's job may take, and
 /// says whether there were any. Nothing else ends such a run: its job is
 /// gone.
 pub(crate) async fn fail_stale(conn: &mut PgConnection, which: Stale) -> Result<bool, sqlx::Error> {
-    let (column, id) = match which {
-        Stale::Run(id) => ("id", id),
-        Stale::Workflow(id) => ("workflow_id", id),
+    let (scope, id) = match which {
+        Stale::Run(id) => ("id = $3", Some(id)),
+        Stale::Workflow(id) => ("workflow_id = $3", Some(id)),
+        Stale::Workflows => ("workflow_id IS NOT NULL", None),
     };
     let now = time::now();
-    let stopped: Vec<Uuid> = sqlx::query_scalar(&format!(
-        "UPDATE ai_runs SET status = 'failed', error = $2, updated_at = $3 \
-         WHERE {column} = $1 AND status = 'running' AND created_at < $4 RETURNING id"
-    ))
-    .bind(id)
-    .bind("The request took too long and was stopped.")
-    .bind(now)
-    .bind(now - TimeDelta::minutes(STALE_AFTER_MINUTES))
-    .fetch_all(&mut *conn)
-    .await?;
+    // Nobody made a request for a workflow's run.
+    let sql = format!(
+        "UPDATE ai_runs SET status = 'failed', updated_at = $1, error = CASE \
+         WHEN workflow_id IS NULL THEN 'The request took too long and was stopped.' \
+         ELSE 'The run stopped before it finished.' END \
+         WHERE {scope} AND status = 'running' AND created_at < $2 RETURNING id"
+    );
+    let mut query = sqlx::query_scalar(&sql)
+        .bind(now)
+        .bind(now - TimeDelta::minutes(STALE_AFTER_MINUTES));
+    if let Some(id) = id {
+        query = query.bind(id);
+    }
+    let stopped: Vec<Uuid> = query.fetch_all(&mut *conn).await?;
     for run in &stopped {
         agent::forget_sealed_text(conn, *run).await?;
         workflows::ended(conn, *run).await?;

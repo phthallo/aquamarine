@@ -19,6 +19,8 @@ pub(crate) const DAILY_REPORT: &str = "DailyReportJob";
 pub(crate) const WEEKLY_REPORT: &str = "WeeklyReportJob";
 pub(crate) const SESSION_CLEANUP: &str = "SessionCleanupJob";
 pub(crate) const CHECK_PUBLISHING_DOMAIN: &str = "CheckPublishingDomainJob";
+/// Not from Rails: starts the workflows whose time has come.
+pub(crate) const WORKFLOWS_DUE: &str = "WorkflowsDueJob";
 /// `deliver_later` of each mailer method.
 pub(crate) const MAGIC_LINK_MAIL: &str = "MagicLinkMailer#sign_in";
 pub(crate) const INVITATION_MAIL: &str = "InvitationMailer#invite";
@@ -54,6 +56,7 @@ pub(crate) async fn perform(pool: &PgPool, kind: &str, args: Value) -> Result<()
         WEEKLY_REPORT => reports::weekly(pool).await,
         SESSION_CLEANUP => session_cleanup(pool).await,
         CHECK_PUBLISHING_DOMAIN => routes::publishing_domains::perform_check(pool, &args).await,
+        WORKFLOWS_DUE => routes::workflows::run_due(pool).await,
         MAGIC_LINK_MAIL | INVITATION_MAIL | DAILY_REPORT_MAIL | WEEKLY_REPORT_MAIL => {
             mailer::deliver(pool, kind, &args).await
         }

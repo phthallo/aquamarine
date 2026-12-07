@@ -1351,7 +1351,7 @@
           ],
           "path": "/ai/settings",
           "scope": "full",
-          "description": "The signed-in user's AI settings: whether AI is on and ready, their providers, their MCP servers and their decision model. The decision model is `decision_format` (`system_one` or `cloudflare`), `decision_base_url` and `decision_model` (null for the format's default), and `decision_key_set` when they saved a key. The key itself is never returned."
+          "description": "The signed-in user's AI settings: whether AI is on and ready, their providers, their MCP servers and their decision model. The decision model is `decision_format` (`system_one` or `cloudflare`), `decision_base_url` and `decision_model` (null for the format's default), and `decision_key_set` when they saved a key. The key itself is never returned. `workflow_triggers` lists the kinds of trigger this server accepts for a workflow."
         },
         {
           "verbs": [
@@ -1625,7 +1625,7 @@
           ],
           "path": "/workflows",
           "scope": "full",
-          "description": "The signed-in member's own workflows in this workspace, each with its `last_run` (`id`, `status`, `at`, `error` and `waiting`, the number of changes that run left to review), or null before the first run."
+          "description": "The signed-in member's own workflows in this workspace, each with its `last_run` (`id`, `status`, `at`, `error` and `waiting`, the number of changes that run left to review), or null before the first run. `next_run_at` is when a schedule or an interval next starts it, and null while it is paused."
         },
         {
           "verbs": [
@@ -1633,7 +1633,7 @@
           ],
           "path": "/workflows",
           "scope": "full",
-          "description": "Adds a workflow from `name` (at most 80 characters), `instructions` (at most 4,000), `saves`, `enabled`, `remote_server_ids` (the member's own MCP servers) and `trigger`, which must be \"manual\". A member has at most 20 in a workspace. Answers 201, 403 with AI off and 422 for an invalid workflow."
+          "description": "Adds a workflow from `name` (at most 80 characters), `instructions` (at most 4,000), `saves`, `enabled`, `remote_server_ids` (the member's own MCP servers) and `trigger`. A `manual` workflow starts only from `POST /workflows/:id/run`. A `schedule` starts on `days` (\"daily\", \"weekdays\", or day codes such as \"MO,WE\") at `run_at` (`HH:MM` in the workspace's time zone). An `interval` starts every `every_hours`, from 1 to 168. The fields of the other kinds are saved as null. A member has at most 20 in a workspace. Answers 201, 403 with AI off and 422 for an invalid workflow."
         },
         {
           "verbs": [
@@ -1641,7 +1641,7 @@
           ],
           "path": "/workflows/:id",
           "scope": "full",
-          "description": "Changes a workflow. `enabled: false` pauses it; `enabled: true` resumes it and sets `failures` to 0, and answers 403 with AI off."
+          "description": "Changes a workflow. `enabled: false` pauses it and clears `next_run_at`; `enabled: true` resumes it and sets `failures` to 0, and answers 403 with AI off. `next_run_at` is worked out again when the trigger's fields change or the workflow is resumed."
         },
         {
           "verbs": [

@@ -8,19 +8,20 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
-use chrono::NaiveDateTime;
+use chrono::{Datelike, NaiveDateTime, NaiveTime, TimeDelta};
 use chrono_tz::Tz;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::postgres::PgRow;
-use sqlx::{PgConnection, Row};
+use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::ai::{agent, providers, require_ai_enabled, runs};
 use super::notifications::{self, ForMember};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params, Patch};
-use crate::{ApiError, AppState, time};
+use crate::queue::Failure;
+use crate::{ApiError, AppState, preferences, time};
 
 pub struct WorkflowsController;
 
@@ -44,17 +45,35 @@ const INSTRUCTIONS_LIMIT: usize = 4_000;
 const MAX_WORKFLOWS: i64 = 20;
 /// Consecutive failed runs after which a workflow is paused.
 const MAX_FAILURES: i32 = 3;
-const TRIGGERS: &[&str] = &["manual"];
+/// The kinds of trigger a workflow may have, which `GET /ai/settings`
+/// answers as `workflow_triggers`.
+pub(crate) const TRIGGERS: &[&str] = &["manual", "schedule", "interval"];
+/// The codes `days` may list, Monday first.
+const DAY_CODES: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+/// An interval is at least an hour and at most a week.
+const MAX_EVERY_HOURS: i64 = 168;
+
+/// What [`Workflow::from`] reads, of `workflows w`.
+macro_rules! columns {
+    () => {
+        "w.id, w.name, w.instructions, w.saves, w.enabled, w.remote_server_ids, w.fetches, \
+         w.failures, w.trigger, w.days, w.run_at, w.every_hours, w.next_run_at"
+    };
+}
+const COLUMNS: &str = columns!();
 
 /// A workflow with its latest run.
-const SELECT: &str = "SELECT w.id, w.name, w.instructions, w.saves, w.enabled, \
-     w.remote_server_ids, w.fetches, w.failures, w.trigger, r.id AS run_id, \
-     r.status AS run_status, r.created_at AS run_at, r.error AS run_error, \
+const SELECT: &str = concat!(
+    "SELECT ",
+    columns!(),
+    ", r.id AS run_id, \
+     r.status AS run_status, r.created_at AS run_started_at, r.error AS run_error, \
      (SELECT COUNT(*) FROM ai_actions a WHERE a.ai_run_id = r.id AND a.status = 'proposed') \
      AS run_waiting \
      FROM workflows w LEFT JOIN LATERAL (SELECT id, status, created_at, error FROM ai_runs \
      WHERE workflow_id = w.id ORDER BY created_at DESC, id DESC LIMIT 1) r ON true \
-     WHERE w.account_id = $1 AND w.user_id = $2";
+     WHERE w.account_id = $1 AND w.user_id = $2"
+);
 
 #[derive(Clone)]
 struct Workflow {
@@ -67,6 +86,14 @@ struct Workflow {
     fetches: bool,
     failures: i32,
     trigger: String,
+    /// `schedule`: `daily`, `weekdays`, or day codes in week order.
+    days: Option<String>,
+    /// `schedule`: `HH:MM` on the workspace's clock.
+    run_at: Option<String>,
+    /// `interval`.
+    every_hours: Option<i64>,
+    /// UTC. None for a paused workflow and for one no time starts.
+    next_run_at: Option<NaiveDateTime>,
 }
 
 impl Workflow {
@@ -81,19 +108,113 @@ impl Workflow {
             fetches: row.try_get("fetches")?,
             failures: row.try_get("failures")?,
             trigger: row.try_get("trigger")?,
+            days: row.try_get("days")?,
+            run_at: row
+                .try_get::<Option<NaiveTime>, _>("run_at")?
+                .map(|at| at.format("%H:%M").to_string()),
+            every_hours: row.try_get::<Option<i32>, _>("every_hours")?.map(i64::from),
+            next_run_at: row.try_get("next_run_at")?,
         })
+    }
+
+    /// When time starts the workflow; `None` for a manual one. `Err` is
+    /// what is wrong with the fields of its trigger.
+    fn timing(&self) -> Result<Option<Timing>, &'static str> {
+        match self.trigger.as_str() {
+            "schedule" => {
+                let days = self
+                    .days
+                    .as_deref()
+                    .and_then(parse_days)
+                    .ok_or("Days must be daily, weekdays or day codes such as MO,WE")?;
+                let at = self
+                    .run_at
+                    .as_deref()
+                    .and_then(parse_clock)
+                    .ok_or("Run at must be a time such as 07:00")?;
+                Ok(Some(Timing::Days { days, at }))
+            }
+            "interval" => match self.every_hours {
+                Some(hours) if (1..=MAX_EVERY_HOURS).contains(&hours) => {
+                    Ok(Some(Timing::Hours(hours)))
+                }
+                _ => Err("Every hours must be a whole number from 1 to 168"),
+            },
+            _ => Ok(None),
+        }
+    }
+
+    /// When the workflow next starts, counted from `after`: never while it
+    /// is paused or its trigger is not a time.
+    fn next_run(&self, zone: Tz, after: NaiveDateTime) -> Option<NaiveDateTime> {
+        let timing = self.timing().ok().flatten().filter(|_| self.enabled)?;
+        Some(next_run(&timing, zone, after))
     }
 }
 
-/// A workflow as the API answers it. The schedule, change and fixed-step
-/// fields have no columns yet and are answered null.
+/// When time starts a workflow.
+enum Timing {
+    /// On the days of the week marked, Monday first, at a time on the
+    /// workspace's clock.
+    Days { days: [bool; 7], at: NaiveTime },
+    /// Every so many hours.
+    Hours(i64),
+}
+
+/// `daily`, `weekdays`, or one to seven different day codes.
+fn parse_days(text: &str) -> Option<[bool; 7]> {
+    match text {
+        "daily" => return Some([true; 7]),
+        "weekdays" => return Some([true, true, true, true, true, false, false]),
+        _ => {}
+    }
+    let mut days = [false; 7];
+    for code in text.split(',') {
+        let day = DAY_CODES.iter().position(|known| *known == code)?;
+        if days[day] {
+            return None;
+        }
+        days[day] = true;
+    }
+    Some(days)
+}
+
+/// `HH:MM`, both of two digits.
+fn parse_clock(text: &str) -> Option<NaiveTime> {
+    let (hour, minute) = text.split_once(':')?;
+    let two_digits = |part: &str| part.len() == 2 && part.bytes().all(|b| b.is_ascii_digit());
+    if !two_digits(hour) || !two_digits(minute) {
+        return None;
+    }
+    NaiveTime::from_hms_opt(hour.parse().ok()?, minute.parse().ok()?, 0)
+}
+
+/// The first start after `after`, in UTC. A schedule's time is on the clock
+/// of `zone`: a time that a clock change skips runs an hour later, and one
+/// that it repeats runs the first time only, as [`time::local`] reads them.
+fn next_run(timing: &Timing, zone: Tz, after: NaiveDateTime) -> NaiveDateTime {
+    match timing {
+        Timing::Hours(hours) => after + TimeDelta::hours(*hours),
+        Timing::Days { days, at } => time::date_in(after, zone)
+            .iter_days()
+            // A week and a day reaches every weekday after today's slot.
+            .take(8)
+            .filter(|date| days[date.weekday().num_days_from_monday() as usize])
+            .map(|date| time::local(zone, date.and_time(*at)))
+            .find(|slot| *slot > after)
+            .unwrap_or(after + TimeDelta::days(1)),
+    }
+}
+
+/// A workflow as the API answers it. The change and fixed-step fields have
+/// no columns yet and are answered null.
 fn json(row: &PgRow, zone: Tz) -> Result<Value, sqlx::Error> {
     let workflow = Workflow::from(row)?;
     let last_run = match row.try_get::<Option<Uuid>, _>("run_id")? {
         Some(id) => json!({
             "id": id.to_string(),
             "status": row.try_get::<String, _>("run_status")?,
-            "at": time::json(row.try_get::<NaiveDateTime, _>("run_at")?, zone),
+            "at": time::json(row.try_get::<NaiveDateTime, _>("run_started_at")?, zone),
             "error": row.try_get::<Option<String>, _>("run_error")?,
             "waiting": row.try_get::<i64, _>("run_waiting")?,
         }),
@@ -113,14 +234,14 @@ fn json(row: &PgRow, zone: Tz) -> Result<Value, sqlx::Error> {
         "remote_server_ids": servers,
         "fetches": workflow.fetches,
         "trigger": workflow.trigger,
-        "days": null,
-        "run_at": null,
-        "every_hours": null,
+        "days": workflow.days,
+        "run_at": workflow.run_at,
+        "every_hours": workflow.every_hours,
         "on_record": null,
         "on_action": null,
         "tool": null,
         "tool_arguments": null,
-        "next_run_at": null,
+        "next_run_at": workflow.next_run_at.map(|at| time::json(at, zone)),
         "failures": workflow.failures,
         "last_run": last_run,
     }))
@@ -153,12 +274,17 @@ struct WorkflowPatch {
     enabled: Patch<bool>,
     fetches: Patch<bool>,
     trigger: Patch<String>,
+    days: Patch<String>,
+    run_at: Patch<String>,
+    every_hours: Patch<i64>,
     remote_server_ids: Option<Vec<Value>>,
 }
 
 impl Workflow {
     /// The sent fields assigned. A null changes nothing for a column that
-    /// cannot hold one, except the two texts, which it blanks.
+    /// cannot hold one, except the two texts, which it blanks. The fields of
+    /// the trigger kinds the workflow does not have are cleared, and `days`
+    /// is put in week order.
     fn assign(&mut self, params: &Params) -> Result<(), ApiError> {
         let p: WorkflowPatch = params.parse()?;
         if let Some(name) = p.name.sent() {
@@ -192,6 +318,26 @@ impl Workflow {
             }
             self.remote_server_ids = servers;
         }
+        p.days.set(&mut self.days);
+        p.run_at.set(&mut self.run_at);
+        p.every_hours.set(&mut self.every_hours);
+        if self.trigger != "schedule" {
+            self.days = None;
+            self.run_at = None;
+        }
+        if self.trigger != "interval" {
+            self.every_hours = None;
+        }
+        if let Some(days) = self.days.as_deref().and_then(parse_days)
+            && !matches!(self.days.as_deref(), Some("daily" | "weekdays"))
+        {
+            let codes: Vec<&str> = DAY_CODES
+                .into_iter()
+                .zip(days)
+                .filter_map(|(code, chosen)| chosen.then_some(code))
+                .collect();
+            self.days = Some(codes.join(","));
+        }
         Ok(())
     }
 
@@ -215,6 +361,9 @@ impl Workflow {
         }
         if !TRIGGERS.contains(&self.trigger.as_str()) {
             errors.push("Trigger is not included in the list".to_string());
+        }
+        if let Err(message) = self.timing() {
+            errors.push(message.to_string());
         }
         let own: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM remote_mcp_servers WHERE user_id = $1 AND id = ANY($2)",
@@ -269,8 +418,14 @@ async fn create(
         fetches: false,
         failures: 0,
         trigger: "manual".into(),
+        days: None,
+        run_at: None,
+        every_hours: None,
+        next_run_at: None,
     };
     workflow.assign(&params)?;
+    let now = time::now();
+    workflow.next_run_at = workflow.next_run(ctx.zone, now);
     let mut tx = state.pool.begin().await?;
     workflow.validate(&mut tx, ctx.user.id).await?;
     // Two creates at once would each count 19 and each add one.
@@ -292,8 +447,9 @@ async fn create(
     }
     sqlx::query(
         "INSERT INTO workflows (id, account_id, user_id, name, instructions, saves, enabled, \
-         remote_server_ids, fetches, trigger, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)",
+         remote_server_ids, fetches, trigger, days, run_at, every_hours, next_run_at, \
+         created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15)",
     )
     .bind(workflow.id)
     .bind(ctx.account.id)
@@ -305,7 +461,11 @@ async fn create(
     .bind(&workflow.remote_server_ids)
     .bind(workflow.fetches)
     .bind(&workflow.trigger)
-    .bind(time::now())
+    .bind(&workflow.days)
+    .bind(workflow.run_at.as_deref().and_then(parse_clock))
+    .bind(workflow.every_hours.and_then(|h| i32::try_from(h).ok()))
+    .bind(workflow.next_run_at)
+    .bind(now)
     .execute(&mut *tx)
     .await?;
     let (_, out) = find(&mut tx, &ctx, &workflow.id.to_string()).await?;
@@ -314,7 +474,9 @@ async fn create(
 }
 
 /// `PATCH /workflows/:id`. Pausing and resuming are `enabled`; resuming
-/// starts the count of failed runs again.
+/// starts the count of failed runs again. The next start is worked out
+/// again only when the trigger changes or the workflow is resumed, so that
+/// renaming a workflow does not put off an interval.
 async fn update(
     ctx: Ctx<WorkflowsController>,
     State(state): State<AppState>,
@@ -338,10 +500,19 @@ async fn update(
         workflow.failures = 0;
     }
     workflow.validate(&mut tx, ctx.user.id).await?;
+    let now = time::now();
+    let same_trigger = workflow.trigger == before.trigger
+        && workflow.days == before.days
+        && workflow.run_at == before.run_at
+        && workflow.every_hours == before.every_hours;
+    if !workflow.enabled || resumed || !same_trigger {
+        workflow.next_run_at = workflow.next_run(ctx.zone, now);
+    }
     sqlx::query(
         "UPDATE workflows SET name = $2, instructions = $3, saves = $4, enabled = $5, \
          remote_server_ids = $6, fetches = $7, trigger = $8, \
-         failures = CASE WHEN $9 THEN 0 ELSE failures END, updated_at = $10 WHERE id = $1",
+         failures = CASE WHEN $9 THEN 0 ELSE failures END, updated_at = $10, days = $11, \
+         run_at = $12, every_hours = $13, next_run_at = $14 WHERE id = $1",
     )
     .bind(workflow.id)
     .bind(&workflow.name)
@@ -352,7 +523,11 @@ async fn update(
     .bind(workflow.fetches)
     .bind(&workflow.trigger)
     .bind(resumed)
-    .bind(time::now())
+    .bind(now)
+    .bind(&workflow.days)
+    .bind(workflow.run_at.as_deref().and_then(parse_clock))
+    .bind(workflow.every_hours.and_then(|h| i32::try_from(h).ok()))
+    .bind(workflow.next_run_at)
     .execute(&mut *tx)
     .await?;
     let (_, out) = find(&mut tx, &ctx, &id).await?;
@@ -461,24 +636,44 @@ pub(crate) enum Started {
 
 /// Starts a run of a workflow. Every trigger calls this, inside its own
 /// transaction, which the caller commits whatever the answer. `extra_prompt`
-/// follows the instructions in the run's prompt.
+/// follows the instructions in the run's prompt. A paused workflow starts
+/// too: only the scheduler leaves those out. Answers 404 when the workflow
+/// is gone.
 pub(crate) async fn start(
     conn: &mut PgConnection,
     workflow_id: Uuid,
     now: NaiveDateTime,
     extra_prompt: Option<String>,
 ) -> Result<Started, ApiError> {
+    begin(conn, workflow_id, now, extra_prompt, false)
+        .await?
+        .ok_or_else(ApiError::not_found)
+}
+
+/// [`start`]. With `only_if_due`, `None` for a workflow that, once its row
+/// is locked, is paused or not due at `now`: another process started it.
+async fn begin(
+    conn: &mut PgConnection,
+    workflow_id: Uuid,
+    now: NaiveDateTime,
+    extra_prompt: Option<String>,
+    only_if_due: bool,
+) -> Result<Option<Started>, ApiError> {
     // Before the workflow's row is locked: a run that finishes locks its own
     // row and then its workflow's, and the other order could deadlock.
     runs::fail_stale(conn, runs::Stale::Workflow(workflow_id)).await?;
     let row = sqlx::query(
-        "SELECT account_id, user_id, instructions, saves, remote_server_ids FROM workflows \
-         WHERE id = $1 FOR UPDATE",
+        "SELECT account_id, user_id, instructions, saves, remote_server_ids, \
+         enabled AND next_run_at <= $2 AS due FROM workflows WHERE id = $1 FOR UPDATE",
     )
     .bind(workflow_id)
+    .bind(now)
     .fetch_optional(&mut *conn)
     .await?
     .ok_or_else(ApiError::not_found)?;
+    if only_if_due && row.try_get::<Option<bool>, _>("due")? != Some(true) {
+        return Ok(None);
+    }
     let running: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM ai_runs WHERE workflow_id = $1 AND status = 'running')",
     )
@@ -486,7 +681,7 @@ pub(crate) async fn start(
     .fetch_one(&mut *conn)
     .await?;
     if running {
-        return Ok(Started::AlreadyRunning);
+        return Ok(Some(Started::AlreadyRunning));
     }
     let account: Uuid = row.try_get("account_id")?;
     let user: Uuid = row.try_get("user_id")?;
@@ -550,16 +745,99 @@ pub(crate) async fn start(
     match provider {
         Ok(_) => {
             agent::enqueue(conn, run).await?;
-            Ok(Started::Run(run))
+            Ok(Some(Started::Run(run)))
         }
         Err(error) => {
             ended(conn, run).await?;
-            Ok(Started::Failed {
+            Ok(Some(Started::Failed {
                 run,
                 error: error.into(),
-            })
+            }))
         }
     }
+}
+
+/// The `WORKFLOWS_DUE` job, once a minute: fails the workflow runs left
+/// running too long, which nothing else would end because nobody polls them,
+/// then starts each enabled workflow whose time has come. A workflow that
+/// missed several starts while no server ran starts once.
+pub(crate) async fn run_due(pool: &PgPool) -> Result<(), Failure> {
+    let mut tx = pool.begin().await?;
+    runs::fail_stale(&mut tx, runs::Stale::Workflows).await?;
+    tx.commit().await?;
+    let now = time::now();
+    let due: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM workflows WHERE enabled AND next_run_at <= $1 ORDER BY next_run_at, id",
+    )
+    .bind(now)
+    .fetch_all(pool)
+    .await?;
+    for workflow in due {
+        if let Err(error) = start_due(pool, workflow, now).await {
+            let error = error.body();
+            tracing::error!(%workflow, %error, "a due workflow could not be started");
+        }
+    }
+    Ok(())
+}
+
+/// Starts one due workflow and moves its next start on, whether a run
+/// started, could not, or was left out because one is still running.
+async fn start_due(pool: &PgPool, workflow: Uuid, now: NaiveDateTime) -> Result<(), ApiError> {
+    let mut tx = pool.begin().await?;
+    let started = match begin(&mut tx, workflow, now, None, true).await {
+        // Deleted since the job read it.
+        Err(error) if error.status() == StatusCode::NOT_FOUND => return Ok(()),
+        other => other?,
+    };
+    if started.is_some() {
+        reschedule(&mut tx, "w.id = $1", workflow, now).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Sets when the enabled workflows matching `scope` (which reads `$1`)
+/// next start, counted from `after`. A paused workflow has no next start.
+async fn reschedule(
+    conn: &mut PgConnection,
+    scope: &str,
+    id: Uuid,
+    after: NaiveDateTime,
+) -> Result<(), sqlx::Error> {
+    let rows = sqlx::query(&format!(
+        "SELECT {COLUMNS}, a.preferences FROM workflows w JOIN accounts a ON a.id = w.account_id \
+         WHERE w.enabled AND {scope} FOR UPDATE OF w"
+    ))
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await?;
+    for row in rows {
+        let workflow = Workflow::from(&row)?;
+        let zone = time::zone(
+            preferences::get(&row.try_get("preferences")?, "timezone")
+                .as_str()
+                .unwrap_or("UTC"),
+        );
+        sqlx::query("UPDATE workflows SET next_run_at = $2 WHERE id = $1")
+            .bind(workflow.id)
+            .bind(workflow.next_run(zone, after))
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
+}
+
+/// After the workspace's time zone changes, its schedules start at their
+/// time on the new clock.
+pub(crate) async fn rezone(conn: &mut PgConnection, account: Uuid) -> Result<(), sqlx::Error> {
+    reschedule(
+        conn,
+        "w.account_id = $1 AND w.trigger = 'schedule'",
+        account,
+        time::now(),
+    )
+    .await
 }
 
 /// What follows a workflow run reaching `done` or `failed`; nothing for a
@@ -613,7 +891,8 @@ async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
         "failed" => {
             sqlx::query(
                 "UPDATE workflows SET failures = failures + 1, \
-                 enabled = enabled AND failures + 1 < $2 WHERE id = $1",
+                 enabled = enabled AND failures + 1 < $2, \
+                 next_run_at = CASE WHEN failures + 1 < $2 THEN next_run_at END WHERE id = $1",
             )
             .bind(workflow)
             .bind(MAX_FAILURES)
@@ -636,4 +915,110 @@ async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
         },
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn utc(text: &str) -> NaiveDateTime {
+        NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").unwrap()
+    }
+
+    /// The next start of a schedule after `after`, both in UTC.
+    fn after(days: &str, at: &str, zone: &str, after: &str) -> NaiveDateTime {
+        let timing = Timing::Days {
+            days: parse_days(days).unwrap(),
+            at: parse_clock(at).unwrap(),
+        };
+        next_run(&timing, time::zone(zone), utc(after))
+    }
+
+    // 7 December 2026 is a Monday, and Sydney is then at +11:00.
+    #[test]
+    fn a_schedule_starts_at_its_time_on_the_workspace_clock_on_its_days() {
+        let sydney = "Australia/Sydney";
+        assert_eq!(
+            after("daily", "07:00", sydney, "2026-12-06 19:00"),
+            utc("2026-12-06 20:00")
+        );
+        // Exactly at the time: that start is this one, so the next is tomorrow's.
+        assert_eq!(
+            after("daily", "07:00", sydney, "2026-12-06 20:00"),
+            utc("2026-12-07 20:00")
+        );
+        // From Friday morning, after the time, to Monday.
+        assert_eq!(
+            after("weekdays", "07:00", sydney, "2026-12-10 21:00"),
+            utc("2026-12-13 20:00")
+        );
+        assert_eq!(
+            after("MO,TH", "09:30", "UTC", "2026-12-07 10:00"),
+            utc("2026-12-10 09:30")
+        );
+        assert_eq!(
+            after("MO,TH", "09:30", "UTC", "2026-12-10 10:00"),
+            utc("2026-12-14 09:30")
+        );
+        // One day a week, asked just after its time.
+        assert_eq!(
+            after("SU", "00:00", "UTC", "2026-12-06 00:01"),
+            utc("2026-12-13 00:00")
+        );
+    }
+
+    #[test]
+    fn a_time_the_clock_skips_runs_an_hour_later_and_a_repeated_one_runs_once() {
+        let sydney = "Australia/Sydney";
+        // On 4 October 2026 the clock goes from 02:00 to 03:00.
+        assert_eq!(
+            after("daily", "02:30", sydney, "2026-10-03 03:00"),
+            utc("2026-10-03 16:30")
+        );
+        assert_eq!(
+            after("daily", "02:30", sydney, "2026-10-03 16:30"),
+            utc("2026-10-04 15:30")
+        );
+        // On 4 April 2027 the clock goes from 03:00 back to 02:00.
+        assert_eq!(
+            after("daily", "02:30", sydney, "2027-04-03 00:00"),
+            utc("2027-04-03 15:30")
+        );
+        assert_eq!(
+            after("daily", "02:30", sydney, "2027-04-03 15:30"),
+            utc("2027-04-04 16:30")
+        );
+    }
+
+    #[test]
+    fn an_interval_starts_that_many_hours_later() {
+        assert_eq!(
+            next_run(
+                &Timing::Hours(6),
+                time::zone("UTC"),
+                utc("2026-12-07 21:15")
+            ),
+            utc("2026-12-08 03:15")
+        );
+    }
+
+    #[test]
+    fn days_and_times_are_read_strictly() {
+        assert_eq!(parse_days("daily"), Some([true; 7]));
+        assert_eq!(
+            parse_days("weekdays"),
+            Some([true, true, true, true, true, false, false])
+        );
+        assert_eq!(
+            parse_days("MO,WE"),
+            Some([true, false, true, false, false, false, false])
+        );
+        for refused in ["", "MO,MO", "mo", "MO, WE", "MO,", "Daily", "XX"] {
+            assert_eq!(parse_days(refused), None, "{refused:?}");
+        }
+        assert_eq!(parse_clock("07:05"), NaiveTime::from_hms_opt(7, 5, 0));
+        for refused in ["7:05", "24:00", "07:60", "07:05:00", "0705", "+7:05", ""] {
+            assert_eq!(parse_clock(refused), None, "{refused:?}");
+        }
+    }
 }
