@@ -204,7 +204,7 @@ describe("settings sections", () => {
       };
       const sent = (method: string, path: string) => server.state.requests.filter((r) => r.method === method && r.path === path).map((r) => r.body);
 
-      await add("By hand", () => expect(starts()).toEqual(["Only when I run it", "On days at a time", "Every few hours"]));
+      await add("By hand", () => expect(starts()).toEqual(["Only when I run it", "On days at a time", "Every few hours", "When something changes"]));
       await add("Mornings", () => {
         choose("Starts", "schedule");
         choose("Days", "chosen");
@@ -219,14 +219,20 @@ describe("settings sections", () => {
         choose("Starts", "interval");
         type(field("Hours"), "12");
       });
+      await add("On change", () => {
+        choose("Starts", "change");
+        choose("Record", "CalendarEvent");
+        choose("Change", "deleted");
+      });
       const plain = { saves: false, fetches: false, remote_server_ids: [], days: null, run_at: null, every_hours: null, on_record: null, on_action: null };
       expect(sent("POST", "/workflows")).toEqual([
         { ...plain, name: "By hand", instructions: "Do By hand", trigger: "manual" },
         { ...plain, name: "Mornings", instructions: "Do Mornings", trigger: "schedule", days: "MO,WE", run_at: "06:30", saves: true, fetches: true, remote_server_ids: ["s1"] },
-        { ...plain, name: "Often", instructions: "Do Often", trigger: "interval", every_hours: 12 }
+        { ...plain, name: "Often", instructions: "Do Often", trigger: "interval", every_hours: 12 },
+        { ...plain, name: "On change", instructions: "Do On change", trigger: "change", on_record: "CalendarEvent", on_action: "deleted" }
       ]);
       expect(form()).toBeNull();
-      expect(["By hand", "Mornings", "Often"].map(hint)).toEqual(["Only when you run it", "Mon, Wed at 06:30", "Every 12 hours"]);
+      expect(["By hand", "Mornings", "Often", "On change"].map(hint)).toEqual(["Only when you run it", "Mon, Wed at 06:30", "Every 12 hours", "When a calendar event is deleted"]);
 
       await pick("By hand", "Run now");
       expect(sent("POST", "/workflows/w1/run")).toHaveLength(1);
@@ -256,7 +262,7 @@ describe("settings sections", () => {
       await pick("Often", "Delete");
       screen.dispose?.();
       await wait();
-      expect(server.state.workflows.map((w: { name: string }) => w.name)).toEqual(["Mornings"]);
+      expect(server.state.workflows.map((w: { name: string }) => w.name)).toEqual(["Mornings", "On change"]);
     } finally {
       vi.useRealTimers();
     }
@@ -278,6 +284,67 @@ describe("settings sections", () => {
       await pick("On change", "Edit");
       expect(starts()).toEqual(["Only when I run it", "When something changes"]);
       expect(field<HTMLSelectElement>("Starts").value).toBe("change");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("warns under the trigger fields when MCP clients can write the kind of record a workflow watches, and says nothing when none can or the request fails", async () => {
+    vi.useFakeTimers();
+    try {
+      const { server, el, wait, form, field } = await workflows({ workflowWriters: { Task: ["Claude"], CalendarEvent: ["Claude", "Cursor", "Zed"], Page: "fails" } });
+      const choose = async (label: string, value: string) => {
+        const select = field<HTMLSelectElement>(label);
+        select.value = value;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+        await wait();
+      };
+      const warning = () => [...form().querySelectorAll(".hint")].map((h) => h.textContent!).filter((text) => text.includes("may loop"));
+
+      button(el, "Add workflow").click();
+      expect(warning()).toEqual([]);
+      await choose("Starts", "change");
+      expect(warning()).toEqual(["Claude can also add tasks here. If it reacts to this workflow by itself, the two may loop."]);
+      // The fields stay in order: the warning follows them, before Instructions.
+      const hintEl = [...form().querySelectorAll(".hint")].find((h) => h.textContent!.includes("may loop"))!;
+      expect(hintEl.compareDocumentPosition(field("Record")) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+      expect(hintEl.compareDocumentPosition(field("Instructions")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+      await choose("Change", "deleted");
+      await choose("Record", "CalendarEvent");
+      expect(warning()).toEqual(["Claude, Cursor and Zed can also delete calendar events here. If one of them reacts to this workflow by itself, they may loop."]);
+
+      await choose("Record", "Page");
+      expect(warning()).toEqual([]);
+      expect(document.getElementById("note")?.textContent || "").toBe("");
+      type(field("Name"), "Notes");
+      type(field("Instructions"), "Do it");
+      submit(form());
+      await wait();
+      expect(server.state.workflows.map((w: { name: string }) => w.name)).toEqual(["Notes"]);
+
+      server.state.workflowWriters.Task = [];
+      button(el, "Add workflow").click();
+      await choose("Starts", "change");
+      expect(server.state.requests.filter((r) => r.path === "/workflows/writers").map((r) => r.query)).toEqual(["?record=Task", "?record=CalendarEvent", "?record=Page", "?record=Task"]);
+      expect(warning()).toEqual([]);
+      await choose("Starts", "manual");
+      expect(warning()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says a workflow paused as a possible loop may be in one, until it is resumed", async () => {
+    vi.useFakeTimers();
+    try {
+      const { pick, hint } = await workflows({
+        workflows: [{ ...saved, id: "l1", name: "Sort", trigger: "change", on_record: "Task", on_action: "created", enabled: false, may_loop: { client: "Claude" } }]
+      });
+      expect(hint("Sort")).toBe("Paused: may be in a loop with Claude. Its last 3 runs each started from a change Claude made minutes after the previous run.");
+
+      await pick("Sort", "Resume");
+      expect(hint("Sort")).toBe("When a task is added");
     } finally {
       vi.useRealTimers();
     }

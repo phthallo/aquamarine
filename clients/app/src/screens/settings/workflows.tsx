@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { AiRun, AiServer, AiWebSearch, Workflow, WorkflowAttrs, WorkflowTrigger } from "../../types";
 import { Button } from "~/ui/button";
@@ -18,8 +18,8 @@ const STARTS: { value: WorkflowTrigger; label: string }[] = [
 ];
 
 const DAYS = [["MO", "Mon"], ["TU", "Tue"], ["WE", "Wed"], ["TH", "Thu"], ["FR", "Fri"], ["SA", "Sat"], ["SU", "Sun"]] as const;
-const RECORDS = [["Task", "Task", "a task"], ["CalendarEvent", "Calendar event", "a calendar event"], ["Page", "Note", "a note"]] as const;
-const ACTIONS = [["created", "is added"], ["updated", "is changed"], ["deleted", "is deleted"]] as const;
+const RECORDS = [["Task", "Task", "a task", "tasks"], ["CalendarEvent", "Calendar event", "a calendar event", "calendar events"], ["Page", "Note", "a note", "notes"]] as const;
+const ACTIONS = [["created", "is added", "add"], ["updated", "is changed", "change"], ["deleted", "is deleted", "delete"]] as const;
 
 // The server pauses a workflow after this many failed runs in a row.
 const FAILURES_TO_PAUSE = 3;
@@ -50,6 +50,8 @@ function workflowHint(w: Workflow, timeFormat?: string, tz?: string) {
   const run = w.last_run;
   const error = oneLine(run?.error);
   const because = (text: string) => (error ? `${text}: ${error}` : text);
+  const loop = !w.enabled && w.may_loop?.client;
+  if (loop) return `Paused: may be in a loop with ${loop}. Its last 3 runs each started from a change ${loop} made minutes after the previous run.`;
   if (!w.enabled && w.failures >= FAILURES_TO_PAUSE) return because(`Paused after ${w.failures} failures`);
   const when = (iso: string) => `${fmtDay(dayOf(new Date(iso), tz), dayOf(new Date(), tz))} at ${fmtTime(iso, timeFormat, tz)}`;
   const at = () => when(run!.at);
@@ -63,6 +65,18 @@ function workflowHint(w: Workflow, timeFormat?: string, tz?: string) {
   // A start that is due stays in `next_run_at` until the server's job takes it.
   const upcoming = w.enabled && w.trigger !== "manual" && run?.status !== "running" && w.next_run_at && new Date(w.next_run_at).getTime() > Date.now();
   return [startText(w, timeFormat), status, upcoming && `next ${when(w.next_run_at!)}`].filter(Boolean).join(" · ");
+}
+
+// "Claude", "Claude and Cursor", "Claude, Cursor and Zed".
+const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+
+// MCP clients that write the kind of record a workflow watches may answer
+// its changes with their own, which start it again.
+function writersHint(names: string[], record: string, action: string) {
+  const noun = RECORDS.find(([value]) => value === record)?.[3] ?? "records";
+  const verb = ACTIONS.find(([value]) => value === action)?.[2] ?? "change";
+  const loops = names.length > 1 ? "If one of them reacts to this workflow by itself, they may loop." : "If it reacts to this workflow by itself, the two may loop.";
+  return `${listed(names)} can also ${verb} ${noun} here. ${loops}`;
 }
 
 // The member's own workflows: jobs that start at a time, on an interval, on
@@ -137,15 +151,28 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const [servers, setServers] = createSignal<string[]>([]);
   const [saves, setSaves] = createSignal(false);
 
+  // The MCP clients that can write the chosen kind of record, asked for
+  // when the kind is chosen. No answer shows nothing.
+  const [writers, setWriters] = createSignal<string[]>([]);
+  createEffect(() => {
+    setWriters([]);
+    if (trigger() !== "change") return;
+    let current = true;
+    onCleanup(() => (current = false));
+    void api().workflowWriters(record()).then((answer) => { if (current) setWriters(answer?.mcp_writers ?? []); }, () => {});
+  });
+
   function fill(w: Workflow | null) {
     const custom = !!w?.days && w.days !== "daily" && w.days !== "weekdays";
-    setName(w?.name ?? ""); setTrigger(w?.trigger ?? "manual");
-    setDays(custom ? "chosen" : w?.days === "weekdays" ? "weekdays" : "daily");
-    setChosen(new Set(custom ? w!.days!.split(",") : []));
-    setRunAt(w?.run_at ?? "07:00"); setHours(w?.every_hours ?? 6);
-    setRecord(w?.on_record ?? "Task"); setAction(w?.on_action ?? "created");
-    setInstructions(w?.instructions ?? ""); setFetches(w?.fetches ?? false);
-    setServers(w?.remote_server_ids ?? []); setSaves(w?.saves ?? false);
+    batch(() => {
+      setName(w?.name ?? ""); setTrigger(w?.trigger ?? "manual");
+      setDays(custom ? "chosen" : w?.days === "weekdays" ? "weekdays" : "daily");
+      setChosen(new Set(custom ? w!.days!.split(",") : []));
+      setRunAt(w?.run_at ?? "07:00"); setHours(w?.every_hours ?? 6);
+      setRecord(w?.on_record ?? "Task"); setAction(w?.on_action ?? "created");
+      setInstructions(w?.instructions ?? ""); setFetches(w?.fetches ?? false);
+      setServers(w?.remote_server_ids ?? []); setSaves(w?.saves ?? false);
+    });
   }
   function reset() {
     setAdding(false); setEditing(null); fill(null);
@@ -305,6 +332,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
           <Show when={trigger() === "change" && record() === "Page" && action() === "updated"}>
             <div class="hint">Starts at most once every 5 minutes while the note is being edited.</div>
           </Show>
+          <Show when={writers().length}><div class="hint">{writersHint(writers(), record(), action())}</div></Show>
           <Field label="Instructions">
             <textarea rows={5} required maxLength={4000} value={instructions()} onInput={(e) => setInstructions(e.currentTarget.value)} />
           </Field>

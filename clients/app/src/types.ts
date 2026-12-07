@@ -589,6 +589,8 @@ export interface AiAction {
   // A "Save at once" workflow run proposed it for an encrypted note: a
   // device that holds the notes key applies it without asking.
   auto_apply?: boolean;
+  // The workflow whose run made the change; left out for any other run.
+  workflow_name?: string;
 }
 
 export type AiSuggestionKind = "task" | "event" | "note" | "person" | "link";
@@ -761,6 +763,9 @@ export interface Workflow extends WorkflowAttrs {
   // The next start by time, with its offset. Null for a paused workflow and
   // for one no time starts.
   next_run_at?: string | null;
+  // Set while the server has paused the workflow because its last runs each
+  // followed a change this MCP client made. Resuming clears it.
+  may_loop?: { client: string } | null;
   // `waiting`: the run's changes still to review.
   last_run: { id: string; status: AiRun["status"]; at: string; error: string | null; waiting: number } | null;
 }

@@ -20,6 +20,9 @@ export function fakeServer(options = {}) {
     // id, newest first.
     workflows: options.workflows || [],
     workflowRuns: /** @type {Record<string, any[]>} */ (options.workflowRuns || {}),
+    // By record kind, the MCP clients GET /workflows/writers names, or
+    // "fails" for a 500.
+    workflowWriters: /** @type {Record<string, string[] | "fails">} */ (options.workflowWriters || {}),
     events: options.events || [],
     devices: options.devices || [{ id: "d1", kind: "device", name: "This desktop", user_agent: null, ip_address: null, last_used_at: null, created_at: "2026-11-01T10:00:00Z", current: true }],
     webhooks: options.webhooks || [],
@@ -561,7 +564,7 @@ export function fakeServer(options = {}) {
     }
     // `options.ai`: the member's AI settings; without it the route is missing.
     if (path === "/ai/settings" && method === "GET" && options.ai) {
-      return json({ ai_enabled: true, ready: true, providers: [], servers: [], web_search: null, ai_instructions: "", decision_format: "system_one", decision_base_url: null, decision_model: null, decision_key_set: false, workflow_triggers: ["manual", "schedule", "interval"], ...options.ai });
+      return json({ ai_enabled: true, ready: true, providers: [], servers: [], web_search: null, ai_instructions: "", decision_format: "system_one", decision_base_url: null, decision_model: null, decision_key_set: false, workflow_triggers: ["manual", "schedule", "interval", "change"], ...options.ai });
     }
     // Workflows. A run ends at once, and no next start is worked out.
     if (path === "/workflows" && method === "GET") return json(state.workflows);
@@ -569,6 +572,10 @@ export function fakeServer(options = {}) {
       const workflow = { id: `w${state.workflows.length + 1}`, enabled: true, failures: 0, last_run: null, next_run_at: null, ...body };
       state.workflows.push(workflow);
       return json(workflow, 201);
+    }
+    if (path === "/workflows/writers" && method === "GET") {
+      const writers = state.workflowWriters[u.searchParams.get("record")] ?? [];
+      return writers === "fails" ? json({ error: "Server error" }, 500) : json({ mcp_writers: writers });
     }
     const workflowMatch = path.match(/^\/workflows\/([^/]+)(?:\/(run|runs))?$/);
     if (workflowMatch) {
@@ -582,8 +589,8 @@ export function fakeServer(options = {}) {
         workflow.last_run = { id: run.id, status: run.status, at: run.created_at, error: null, waiting: 0 };
         return json({ run_id: run.id }, 201);
       }
-      // Pausing clears the next start.
-      if (method === "PATCH") return json(Object.assign(workflow, body, body.enabled === false ? { next_run_at: null } : {}));
+      // Pausing clears the next start; resuming clears a possible loop.
+      if (method === "PATCH") return json(Object.assign(workflow, body, body.enabled === false ? { next_run_at: null } : {}, body.enabled === true ? { may_loop: null } : {}));
       if (method === "DELETE") {
         state.workflows = state.workflows.filter((w) => w !== workflow);
         delete state.workflowRuns[workflow.id];
