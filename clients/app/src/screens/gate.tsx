@@ -1,7 +1,7 @@
 import { createSignal, onCleanup, Show, Switch, Match, For, type JSX } from "solid-js";
 import { useStore } from "../solid";
 import type { Store } from "../store";
-import { secureAddress } from "../api";
+import { serverAddress, unencrypted, UNENCRYPTED } from "../api";
 import type { GithubWebStart } from "../types";
 import { Button } from "~/ui/button";
 import { TextField, TextFieldInput, TextFieldLabel, TextFieldErrorMessage } from "~/ui/text-field";
@@ -98,7 +98,7 @@ export function Setup(props: { store: Store }) {
   async function save() {
     if (busy()) return;
     const address = url().trim();
-    if (!secureAddress(address)) {
+    if (!serverAddress(address)) {
       setError("Enter the address of your Aquamarine server, starting with https://");
       return;
     }
@@ -122,6 +122,7 @@ export function Setup(props: { store: Store }) {
         <TextFieldLabel>Server</TextFieldLabel>
         <TextFieldInput type="url" spellcheck={false} autocomplete="off" ref={focusOnMount} onKeyDown={onEnter(save)} />
         <TextFieldErrorMessage>{error()}</TextFieldErrorMessage>
+        <Show when={!error() && unencrypted(url().trim())}><p class="unencrypted-note">{UNENCRYPTED}</p></Show>
       </TextField>
       <Button onClick={save} disabled={busy()}>Continue</Button>
     </Gate>

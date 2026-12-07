@@ -37,6 +37,18 @@ afterEach(() => {
 });
 
 describe("app", () => {
+  it("connects to a plain http server on another host and says it isn't encrypted", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage({}), { fetch: server.fetch });
+    const { container } = render(() => <App store={store} />);
+
+    type(container, "Server", "http://notes.example.test");
+    expect(container.textContent).toContain("Not encrypted");
+    fireEvent.click(button(container, "Continue"));
+    await wait();
+    expect(container.textContent).toContain("Sign in with GitHub");
+  });
+
   it("walks from the server address through an email code to the workspace", async () => {
     const server = fakeServer();
     const store = new Store(memoryStorage({}), { fetch: server.fetch });
