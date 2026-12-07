@@ -17,7 +17,7 @@ import { Segmented } from "~/ui/segmented";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { NARROW_WIDTH, SHORT_HEIGHT, TILE_WIDTHS, useBox } from "~/ui/responsive";
 
-const NO_LINKS = "No links yet. Type [[ in the note to link one.";
+const NO_LINKS = "No links";
 const BAR = 32;
 const MIN_HEIGHT = 200;
 

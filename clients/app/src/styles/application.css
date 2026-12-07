@@ -76,6 +76,8 @@
   --font: var(--font-sans);
   --space: 8px;
   --row: 40px;
+  /* One row of a list in a pane widget, with --text-sm text. */
+  --row-widget: 32px;
   /* One button scale for .btn* and the solid-ui Button (src/ui/button.tsx). */
   --btn-h: 34px;
   --btn-h-sm: 30px;
@@ -463,7 +465,7 @@ button.chip[data-tone="neutral"]:not([aria-pressed="true"]):hover {background: c
 .vcard .vtitle { font-size: var(--text-base); line-height: 1.35; display: flex; gap: 6px; align-items: baseline; }
 .vcard.done .vtitle { color: var(--ink-3); text-decoration: line-through; }
 .vcard .vmeta { display: flex; gap: 8px; flex-wrap: wrap; font-size: var(--text-xs); color: var(--ink-2); margin-top: 3px; align-items: center; }
-.vcard .late { color: var(--danger); }
+.vcard .late { color: var(--ink); font-weight: 600; }
 .vcard.compact { padding: 2px 6px; gap: 6px; border-radius: var(--radius); font-size: var(--text-xs); }
 .vcard.compact .check-btn { width: 14px; height: 14px; font-size: calc(var(--text-2xs) - 2px); margin-top: 3px; }
 .vcard.compact .vtitle { font-size: var(--text-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
@@ -657,8 +659,9 @@ button.chip[data-tone="neutral"]:not([aria-pressed="true"]):hover {background: c
 .stat .l { font-size: var(--text-sm); color: var(--ink-2); }
 .bars { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; align-items: end; height: 140px; }
 .bars .bar { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; gap: 4px; font-size: var(--text-xs); color: var(--ink-2); }
-.bars .bar > i { width: 100%; max-width: 40px; background: var(--accent); border-radius: var(--radius-sm) var(--radius-sm) 0 0; min-height: 2px; }
-.bars .bar.peak > i { background: var(--ok); }
+/* The peak day is the full accent; the other days a lighter tint of it. */
+.bars .bar > i { width: 100%; max-width: 40px; background: color-mix(in srgb, var(--accent) 45%, var(--surface-2)); border-radius: var(--radius-sm) var(--radius-sm) 0 0; min-height: 2px; }
+.bars .bar.peak > i { background: var(--accent); }
 
 /* Settings */
 .provider { display: grid; grid-template-columns: 1fr auto; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line); }

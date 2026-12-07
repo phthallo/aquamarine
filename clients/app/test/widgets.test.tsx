@@ -12,13 +12,14 @@ const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 async function mountWidget(kind: string, options: Record<string, unknown>, config: Record<string, unknown> = {}) {
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: fakeServer(options).fetch });
   await store.refresh();
-  const nav = { openTab: vi.fn(), go: vi.fn(), open: vi.fn(), task: vi.fn(), routine: vi.fn() } as unknown as Nav;
+  const nav = { openTab: vi.fn(), go: vi.fn(), open: vi.fn(), task: vi.fn(), routine: vi.fn(), page: vi.fn() } as unknown as Nav;
+  const head = document.body.appendChild(document.createElement("header"));
   const { container, unmount } = render(() => (
     <Dynamic component={widgetByKind(kind)!.component} store={store} nav={nav} config={{ kind, ...config }}
-      view={() => ({ route: "today", pageId: null })} tools={{ save: () => {} }} size={() => "full" as const} head={() => undefined} />
+      view={() => ({ route: "today", pageId: null })} tools={{ save: () => {} }} size={() => "full" as const} head={() => head} />
   ));
   await wait();
-  return { store, nav, container, done: () => { unmount(); store.stop(); } };
+  return { store, nav, container, head, done: () => { unmount(); store.stop(); } };
 }
 
 afterEach(() => { document.body.innerHTML = ""; vi.useRealTimers(); });
@@ -117,6 +118,15 @@ describe("routine widget", () => {
     expect([...container.querySelectorAll("button")].some((b) => b.textContent === "Start")).toBe(false);
     [...container.querySelectorAll("a")].find((a) => a.textContent === "Add a step")!.click();
     expect(nav.routine).toHaveBeenCalledWith("r1");
+    done();
+  });
+});
+
+describe("note widget", () => {
+  it("opens the note from the pane header", async () => {
+    const { nav, head, done } = await mountWidget("note", { pages: [{ id: "p1", title: "Trip", body: "## Packing" }] }, { page_id: "p1" });
+    head.querySelector<HTMLButtonElement>('[aria-label="Open note"]')!.click();
+    expect(nav.page).toHaveBeenCalledWith("p1");
     done();
   });
 });

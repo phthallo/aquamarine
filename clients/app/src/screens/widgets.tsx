@@ -13,7 +13,7 @@ import { wallClock } from "../zone";
 import { render, outline } from "../markdown";
 import { byDue } from "./tasks";
 import { filterTasks } from "../views/task_filters";
-import { List as ListIcon, SlidersHorizontal } from "lucide-solid";
+import { ArrowUpRight, List as ListIcon, SlidersHorizontal } from "lucide-solid";
 import { projectEditor, projectTasks } from "./projects";
 import { WeekCard } from "./week_card";
 import { eventEditor } from "./calendar";
@@ -154,6 +154,18 @@ export function pickRecord(store: Store, needs: "page" | "task" | "routine"): Pr
 }
 
 const Empty = (props: { text: string }) => <EmptyState size="line" title={props.text} />;
+
+// The one way out of a widget to the screen it summarises: an icon in the
+// pane's header.
+function OpenButton(props: { head: () => HTMLElement | undefined; label: string; onOpen: () => void }) {
+  return (
+    <Show when={props.head()}>{(el) => (
+      <Portal mount={el()}>
+        <IconButton label={props.label} title={props.label} onClick={props.onOpen}><ArrowUpRight size={14} /></IconButton>
+      </Portal>
+    )}</Show>
+  );
+}
 
 // Loads the page body once so the outline and links can read it. The
 // store's change event re-runs whatever reads the page.
@@ -327,6 +339,7 @@ function CalendarWidget(props: WidgetProps) {
   const names = () => (weekStart() === 0 ? ["S", "M", "T", "W", "T", "F", "S"] : ["M", "T", "W", "T", "F", "S", "S"]);
   return (
     <div class="widget-body cal-widget">
+      <OpenButton head={props.head} label="Open calendar" onOpen={() => props.nav.open("calendar")} />
       <div class="cal-month">
         <div class="cal-head">
           <span class="cal-title">{fmtMonth(first())} {first().getFullYear()}</span>
@@ -410,6 +423,7 @@ function WeekWidget(props: WidgetProps) {
       .sort((a, b) => (rank(a) < rank(b) ? -1 : rank(a) > rank(b) ? 1 : 0));
   return (
     <div class="widget-body">
+    <OpenButton head={props.head} label="Open calendar" onOpen={() => props.nav.open("calendar")} />
     <div class="this-week">
       <For each={dates()}>{(ymd) => (
         <section class="wday" classList={{ today: ymd === today(), free: empty(ymd) }}>
@@ -478,6 +492,7 @@ function TasksWidget(props: WidgetProps) {
           </IconButton>
         </Portal>
       )}</Show>
+      <OpenButton head={props.head} label="Open list" onOpen={() => props.nav.open("tasks/list", props.config.filter ? { filter: props.config.filter } : {})} />
       <Show when={detailed()} fallback={<SimpleTasks store={props.store} nav={props.nav} filter={props.config.filter} grouped={props.size() === "full"} />}>
         <DetailedTasks {...props} />
       </Show>
@@ -586,14 +601,14 @@ function NoteWidget(props: WidgetProps) {
   }
   return (
     <div class="widget-body">
-      <Show when={page()} fallback={<Empty text="This note was deleted." />}>{(p) => (
+      <Show when={page()} fallback={<Empty text="Note deleted" />}>{(p) => (
         <>
           <Show when={p().body != null} fallback={<Empty text="Loading" />}>
             <Show when={p().body!.trim()} fallback={<Empty text="Empty note" />}>
               <div class="prose" innerHTML={render(p().body!, { exists: (t) => linkTarget()(t) != null, attachment: store().attachments.lookup })} onClick={click} />
             </Show>
           </Show>
-          <a class="open" href="#" onClick={(e) => { e.preventDefault(); props.nav.page(p().id); }}>Open</a>
+          <OpenButton head={props.head} label="Open note" onOpen={() => props.nav.page(p().id)} />
         </>
       )}</Show>
     </div>
@@ -619,10 +634,11 @@ function TaskWidget(props: WidgetProps) {
   };
   return (
     <div class="widget-body task-widget">
-      <Show when={task()} fallback={<Empty text="This task is done or was deleted." />}>{(t) => {
+      <Show when={task()} fallback={<Empty text="Task deleted" />}>{(t) => {
         const day = () => taskDay(t(), store().pref("timezone"));
         return (
           <>
+            <OpenButton head={props.head} label="Open task" onOpen={() => props.nav.task(t().id)} />
             <div class="task-head">
               <CheckButton done={t().status === "done"} onCheck={(e) => check(e, t())} />
               <button type="button" class="task-title" onClick={() => props.nav.task(t().id)} {...draggable({ type: "task", task_id: t().id }, t().title)}>{t().title}</button>
@@ -683,9 +699,11 @@ function RoutineWidget(props: WidgetProps) {
   const open = (e: MouseEvent, r: Routine) => { e.preventDefault(); props.nav.routine(r.id); };
   return (
     <div class="widget-body routine-widget">
-      <Show when={routine()} fallback={<Empty text="This routine was deleted." />}>{(r) => (
+      <Show when={routine()} fallback={<Empty text="Routine deleted" />}>{(r) => (
+        <>
+        <OpenButton head={props.head} label="Open routine" onOpen={() => props.nav.routine(r().id)} />
         <Show when={(r().steps || []).length} fallback={
-          <p class="routine-empty">No steps yet. <a href={`#/routines/${r().id}`} onClick={(e) => open(e, r())}>Add a step</a></p>
+          <p class="routine-empty"><span>No steps yet</span><a href={`#/routines/${r().id}`} onClick={(e) => open(e, r())}>Add a step</a></p>
         }>
           <a class="routine-open" href={`#/routines/${r().id}`} aria-label={`Open ${r().name}`} onClick={(e) => open(e, r())}>
             <ol class="tl routine-tl">
@@ -708,6 +726,7 @@ function RoutineWidget(props: WidgetProps) {
             <Button size="sm" onClick={() => props.nav.routine(r().id, true)}>Start</Button>
           </div>
         </Show>
+        </>
       )}</Show>
     </div>
   );
@@ -792,6 +811,7 @@ function RecentWidget(props: WidgetProps) {
   const pages = () => (store().pageList as Page[]).slice(0, columns() * rowsThatFit(box().height - BODY_PAD, ROW, 8));
   return (
     <div class="widget-body recent-list" ref={setRoot}>
+      <OpenButton head={props.head} label="Open notes" onOpen={() => props.nav.open("pages")} />
       <For each={pages()} fallback={<Empty text="No notes yet" />}>{(p) => (
         <a class="recent" href="#" onClick={(e) => { e.preventDefault(); props.nav.page(p.id); }} {...draggable({ type: "page", page_id: p.id }, p.title)}><span>{p.title}</span><span class="when">{fmtRelative(p.updated_at)}</span></a>
       )}</For>
