@@ -610,7 +610,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     divider.setPointerCapture(e.pointerId);
     divider.classList.add("dragging");
     const move = (ev: PointerEvent) => {
-      if (!total) return;
+      if (!total || ev.pointerId !== e.pointerId) return;
       const delta = (row ? ev.clientX - start.x : ev.clientY - start.y) / total;
       split.sizes[a] = start.a;
       split.sizes[b] = start.b;
@@ -620,7 +620,8 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     // On the window, so the drag still ends if the divider leaves the DOM
     // and takes its pointer capture with it.
     const win = divider.ownerDocument.defaultView!;
-    const up = () => {
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
       resizing = false;
       divider.classList.remove("dragging");
       win.removeEventListener("pointermove", move);

@@ -340,7 +340,7 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
     const x1 = from.left + from.width / 2, y1 = from.top + from.height / 2;
     const x0 = e.clientX, y0 = e.clientY;
     const move = (ev: PointerEvent) => {
-      if (!ghost && Math.hypot(ev.clientX - x0, ev.clientY - y0) < DRAG_START) return;
+      if (ev.pointerId !== e.pointerId || (!ghost && Math.hypot(ev.clientX - x0, ev.clientY - y0) < DRAG_START)) return;
       if (!ghost) { ghost = document.createElementNS("http://www.w3.org/2000/svg", "path"); ghost.setAttribute("class", "ghost"); wires.appendChild(ghost); }
       ghost.setAttribute("d", curve(x1, y1, ev.clientX, ev.clientY));
       mark(pickAt(ev.clientX, ev.clientY)?.el || null);
@@ -357,6 +357,7 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
       endDrag = null;
     };
     const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
       const dragged = !!ghost;
       end();
       if (!dragged) return;
@@ -446,8 +447,9 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
     const box = card.parentElement!.getBoundingClientRect();
     const dx = e.clientX - box.left, dy = e.clientY - box.top;
     card.setPointerCapture?.(e.pointerId);
-    const move = (ev: PointerEvent) => props.drag(ev.clientX - dx, ev.clientY - dy);
-    const up = () => {
+    const move = (ev: PointerEvent) => { if (ev.pointerId === e.pointerId) props.drag(ev.clientX - dx, ev.clientY - dy); };
+    const up = (ev: Event) => {
+      if ((ev as PointerEvent).pointerId !== e.pointerId) return;
       card.removeEventListener("pointermove", move);
       for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) card.removeEventListener(type, up);
     };

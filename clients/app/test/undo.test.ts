@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { deleteNote, redoLast, undoLast, undoNote } from "../src/notify";
+import { describe, it, expect, vi } from "vitest";
+import { deleteNote, note, redoLast, undoLast, undoNote } from "../src/notify";
 
 const shown = () => document.getElementById("note")!.firstChild!.textContent;
 
@@ -63,5 +63,25 @@ describe("undo list", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(undone).toBe("");
     expect(shown()).toBe("It was already deleted, so it can't be brought back.");
+  });
+
+  it("keeps a note shown while the tab is hidden, and hides it after its time once the tab shows", () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    try {
+      note("Saved");
+      vi.advanceTimersByTime(60000);
+      expect(document.getElementById("note")!.hidden).toBe(false);
+
+      hidden.mockReturnValue(false);
+      document.dispatchEvent(new Event("visibilitychange"));
+      vi.advanceTimersByTime(2000);
+      expect(document.getElementById("note")!.hidden).toBe(false);
+      vi.advanceTimersByTime(1000);
+      expect(document.getElementById("note")!.hidden).toBe(true);
+    } finally {
+      hidden.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });
