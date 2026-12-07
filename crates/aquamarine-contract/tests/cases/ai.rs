@@ -71,6 +71,13 @@ pub const CASES: &[Case] = &[
         "ai/suggestions-of-collection-entries",
         suggestions_of_collection_entries,
     ),
+    case("ai/workflows", workflows),
+    case("ai/workflows-refusals", workflow_refusals),
+    case("ai/workflows-run-now", workflow_run_now),
+    case(
+        "ai/workflows-pause-after-failures",
+        workflow_pause_after_failures,
+    ),
 ];
 
 /// Tool arguments and results: each tool has its own shape.
@@ -3287,4 +3294,486 @@ fn suggestion_references(env: &Env) -> Outcome {
     stop.store(true, Ordering::Relaxed);
     let _ = listener.join();
     result
+}
+
+/// A second member of `ws`'s workspace, with AI on: their token.
+fn other_member(ws: &Workspace) -> Result<String, String> {
+    let (_, user, _, token) = ws.env.identity("lee", Some("Lee"))?;
+    let user = user.ok_or("the identity has no user")?;
+    ws.env.member(ws.account_id, user, 0)?;
+    ws.env
+        .exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(user))?;
+    Ok(token)
+}
+
+/// A workflow as the API answers it before its first run.
+fn workflow_json(id: &str, name: &str, saves: bool, enabled: bool, servers: Value) -> Value {
+    json!({
+        "id": id, "name": name, "instructions": "Summarise the news.",
+        "saves": saves, "enabled": enabled, "remote_server_ids": servers, "fetches": false,
+        "trigger": "manual", "days": null, "run_at": null, "every_hours": null,
+        "on_record": null, "on_action": null, "tool": null, "tool_arguments": null,
+        "next_run_at": null, "failures": 0, "last_run": null,
+    })
+}
+
+/// The notifications of `kind` that the member with `token` sees.
+fn notified(ws: &Workspace, token: &str, kind: &str) -> Result<Vec<Value>, String> {
+    let list = ws.env.call(
+        "GET",
+        "/notifications",
+        Some(token),
+        Some(&ws.account()),
+        Body::None,
+    )?;
+    list.status(200)?;
+    Ok(list
+        .body
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|n| n["kind"] == json!(kind))
+        .cloned()
+        .collect())
+}
+
+/// A member makes, lists, changes, pauses, resumes and deletes their own
+/// workflows. Another member of the workspace reaches none of them, a
+/// scoped token is refused, and a workflow may only name its owner's MCP
+/// servers.
+fn workflows(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let lee = other_member(&ws)?;
+    let as_lee = |method: &str, path: &str, body: Option<&Value>| {
+        let body = body.map_or(Body::None, Body::Json);
+        env.call(method, path, Some(&lee), Some(&ws.account()), body)
+    };
+    let server = ws.create(
+        "/ai/servers",
+        json!({ "name": "Local tools", "url": "http://127.0.0.1:9/mcp" }),
+    )?;
+    let made = ws.post(
+        "/workflows",
+        json!({ "name": "  Morning news ", "instructions": "Summarise the news.\n", "remote_server_ids": [server, server] }),
+    )?;
+    made.status(201)?;
+    let id = aquamarine_contract::id_of(&made.body)?;
+    made.same(
+        "",
+        workflow_json(&id, "Morning news", false, true, json!([server])),
+    )?;
+    ws.get("/workflows")?.same(
+        "",
+        json!([workflow_json(
+            &id,
+            "Morning news",
+            false,
+            true,
+            json!([server])
+        )]),
+    )?;
+    let path = format!("/workflows/{id}");
+    ws.patch(
+        &path,
+        json!({ "name": "Evening news", "saves": true, "remote_server_ids": [] }),
+    )?
+    .same(
+        "",
+        workflow_json(&id, "Evening news", true, true, json!([])),
+    )?;
+    ws.patch(&path, json!({ "enabled": false }))?
+        .same("/enabled", json!(false))?;
+    ws.patch(&path, json!({ "enabled": true }))?
+        .same("/enabled", json!(true))?;
+
+    as_lee("GET", "/workflows", None)?.same("", json!([]))?;
+    as_lee("PATCH", &path, Some(&json!({ "name": "Mine" })))?.refused(404, "not found")?;
+    as_lee("POST", &format!("{path}/run"), Some(&json!({})))?.refused(404, "not found")?;
+    as_lee("GET", &format!("{path}/runs"), None)?.refused(404, "not found")?;
+    as_lee("DELETE", &path, None)?.refused(404, "not found")?;
+    let theirs = as_lee(
+        "POST",
+        "/ai/servers",
+        Some(&json!({ "name": "Lee's tools", "url": "http://127.0.0.1:9/mcp" })),
+    )?;
+    let theirs = aquamarine_contract::id_of(&theirs.body)?;
+    ws.patch(&path, json!({ "remote_server_ids": [theirs] }))?
+        .refused(422, "Remote servers can only name your own MCP servers")?;
+
+    let token = ws.scoped(&[
+        "read:settings",
+        "write:settings",
+        "read:notes",
+        "write:notes",
+    ])?;
+    for (method, path) in [
+        ("GET", "/workflows"),
+        ("POST", "/workflows"),
+        ("DELETE", &path),
+    ] {
+        env.call(method, path, Some(&token), Some(&ws.account()), Body::None)?
+            .refused(403, "this token cannot use workflows")?;
+    }
+
+    ws.get("/workflows")?
+        .same("/0/name", json!("Evening news"))?;
+    ws.delete(&path)?.status(204)?;
+    ws.get("/workflows")?.same("", json!([]))
+}
+
+/// What a workflow write and "Run now" refuse. A refused write saves
+/// nothing; a run that cannot start because its owner has no model is
+/// saved as failed.
+fn workflow_refusals(env: &Env) -> Outcome {
+    let off = env.workspace()?;
+    let body = json!({ "name": "News", "instructions": "Summarise the news." });
+    off.post("/workflows", body.clone())?
+        .refused(403, "Turn on AI in Settings > Assistant first.")?;
+
+    let ws = enabled(env)?;
+    for (sent, message) in [
+        (
+            json!({ "name": " ", "instructions": "" }),
+            "Name can't be blank and Instructions can't be blank",
+        ),
+        (
+            json!({ "name": "a".repeat(81), "instructions": "Go" }),
+            "Name is too long (maximum is 80 characters)",
+        ),
+        (
+            json!({ "name": "News", "instructions": "a".repeat(4_001) }),
+            "Instructions is too long (maximum is 4000 characters)",
+        ),
+        (
+            json!({ "name": "News", "instructions": "Go", "trigger": "schedule" }),
+            "Trigger is not included in the list",
+        ),
+        (
+            json!({ "name": "News", "instructions": "Go", "remote_server_ids": ["tools"] }),
+            "Remote servers can only name your own MCP servers",
+        ),
+        (
+            json!({ "name": "News", "instructions": "Go", "remote_server_ids": [Uuid::new_v4().to_string()] }),
+            "Remote servers can only name your own MCP servers",
+        ),
+        (
+            json!({ "name": 7, "instructions": "Go" }),
+            "Name has the wrong type",
+        ),
+    ] {
+        ws.post("/workflows", sent)?.refused(422, message)?;
+    }
+    ws.get("/workflows")?.same("", json!([]))?;
+
+    let id = ws.create("/workflows", body.clone())?;
+    let path = format!("/workflows/{id}");
+    ws.patch(&path, json!({ "name": "" }))?
+        .refused(422, "Name can't be blank")?;
+    for _ in 0..19 {
+        ws.create("/workflows", body.clone())?;
+    }
+    ws.post("/workflows", body)?
+        .refused(422, "You can have at most 20 workflows. Delete one first.")?;
+
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = false WHERE id = $1").bind(ws.user_id))?;
+    ws.post(&format!("{path}/run"), json!({}))?
+        .refused(403, "Turn on AI in Settings > Assistant first.")?;
+    ws.patch(&path, json!({ "enabled": false }))?
+        .same("/enabled", json!(false))?;
+    ws.patch(&path, json!({ "enabled": true }))?
+        .refused(403, "Turn on AI in Settings > Assistant first.")?;
+    ws.get(&format!("{path}/runs"))?.same("", json!([]))?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
+
+    let failed = ws.post(&format!("{path}/run"), json!({}))?;
+    failed.refused(
+        422,
+        "The workflow's owner has no AI model. Add one in Settings > AI.",
+    )?;
+    let listed = ws.get(&format!("{path}/runs"))?;
+    listed.same("/0/id", failed.at("/run_id").clone())?;
+    listed.same("/0/status", json!("failed"))?;
+    listed.same(
+        "/0/error",
+        json!("The workflow's owner has no AI model. Add one in Settings > AI."),
+    )?;
+
+    env.exec(
+        sqlx::query(
+            "INSERT INTO ai_runs (id, user_id, account_id, conversation_id, workflow_id, prompt, status, created_at, updated_at) \
+             VALUES ($1, $2, $3, $1, $4, 'Go', 'running', now(), now())",
+        )
+        .bind(Uuid::new_v4())
+        .bind(ws.user_id)
+        .bind(ws.account_id)
+        .bind(Uuid::parse_str(&id).map_err(|e| e.to_string())?),
+    )?;
+    ws.post(&format!("{path}/run"), json!({}))?
+        .refused(422, "This workflow is already running.")?;
+    let listed = ws.get(&format!("{path}/runs"))?;
+    if listed.at("").as_array().map(Vec::len) != Some(2) {
+        return Err("a refused run was saved".into());
+    }
+    Ok(())
+}
+
+/// "Run now" in both modes, against a local model. In "Ask me first" the
+/// change waits and only the owner is told there is something to review.
+/// In "Save at once" an append to today's daily note makes the note and is
+/// saved, and a delete still waits. A workflow's run is listed with its
+/// workflow and not among the member's conversations, nobody can reply to
+/// it, it has no question tool and only the MCP servers its workflow
+/// allows, and deleting the workflow removes its runs and their changes.
+fn workflow_run_now(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let mcp_requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mcp = super::settings::listen_answering(mcp_requests, stop.clone(), MCP_ANSWER)?;
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let mut model = None;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let lee = other_member(&ws)?;
+        let event = ws.create(
+            "/calendar_events",
+            json!({ "title": "Dentist", "starts_at": "2026-11-02T09:00:00Z", "ends_at": "2026-11-02T10:00:00Z" }),
+        )?;
+        let call = |id: &str, name: &str, arguments: Value| json!({ "id": id, "type": "function", "function": { "name": name, "arguments": arguments.to_string() } });
+        let calls = |calls: Value| json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": calls } }] });
+        let reply = |text: &str| json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": text } }] });
+        let answers: Vec<&'static str> = [
+            calls(json!([call(
+                "call_make",
+                "tasks_create",
+                json!({ "title": "Weed" })
+            )])),
+            reply("Proposed a weeding task."),
+            calls(json!([
+                call(
+                    "call_append",
+                    "notes_append",
+                    json!({ "date": "today", "text": "- Rain" })
+                ),
+                call("call_delete", "events_delete", json!({ "id": event })),
+            ])),
+            reply("Added the weather."),
+        ]
+        .into_iter()
+        .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
+        .collect();
+        model = Some(listen_in_turn(
+            3984,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3984/v1", "model": "llama3" }),
+        )?;
+        let mut servers = Vec::new();
+        for name in ["Allowed tools", "Other tools"] {
+            let server = ws.create(
+                "/ai/servers",
+                json!({ "name": name, "url": "http://127.0.0.1:3989/mcp", "auth_kind": "header", "header_name": "X-Key", "header_value": "contract-key" }),
+            )?;
+            ws.post(&format!("/ai/servers/{server}/refresh"), json!({}))?
+                .same("/status", json!("ready"))?;
+            servers.push(server);
+        }
+
+        let asks = ws.create(
+            "/workflows",
+            json!({ "name": "Garden", "instructions": "Plan the garden.", "remote_server_ids": [servers[0]] }),
+        )?;
+        let started = ws.post(&format!("/workflows/{asks}/run"), json!({}))?;
+        started.status(201)?;
+        let run = started
+            .at("/run_id")
+            .as_str()
+            .ok_or("the answer has no run_id")?
+            .to_string();
+        let done = finished(&ws, &run)?;
+        done.same("/status", json!("done"))?;
+        done.same("/reply", json!("Proposed a weeding task."))?;
+        done.same("/prompt", json!("Plan the garden."))?;
+        done.same("/actions/0/tool", json!("tasks_create"))?;
+        done.same("/actions/0/status", json!("proposed"))?;
+        done.same("/actions/0/workflow_name", json!("Garden"))?;
+        ws.get("/tasks")?.same("", json!([]))?;
+        ws.get("/ai/actions?status=proposed")?
+            .same("/0/workflow_name", json!("Garden"))?;
+
+        let review = notified(&ws, &ws.token, "workflow_review")?;
+        let [review] = review.as_slice() else {
+            return Err(format!(
+                "the owner has {} review notifications",
+                review.len()
+            ));
+        };
+        if review["title"] != json!("Garden has 1 change to review")
+            || review["path"] != json!(format!("/{}/settings/ai?workflow={asks}", ws.account()))
+        {
+            return Err(format!("the review notification: {review}"));
+        }
+        if !notified(&ws, &lee, "workflow_review")?.is_empty() {
+            return Err("another member sees the review notification".into());
+        }
+
+        let listed = ws.get(&format!("/workflows/{asks}/runs"))?;
+        listed.same("/0/id", json!(run))?;
+        listed.same("/0/actions/0/status", json!("proposed"))?;
+        listed.same("/1", Value::Null)?;
+        let last = ws.get("/workflows")?;
+        last.same("/0/last_run/id", json!(run))?;
+        last.same("/0/last_run/status", json!("done"))?;
+        last.same("/0/last_run/error", Value::Null)?;
+        last.same("/0/last_run/waiting", json!(1))?;
+        ws.get("/ai/runs")?.same("", json!([]))?;
+        ws.get(&format!("/ai/runs/{run}/conversation"))?
+            .refused(404, "not found")?;
+        ws.post(
+            "/ai/runs",
+            json!({ "prompt": "And then?", "conversation_id": run }),
+        )?
+        .refused(404, "not found")?;
+
+        let saves = ws.create(
+            "/workflows",
+            json!({ "name": "Weather", "instructions": "Note the weather.", "saves": true }),
+        )?;
+        let started = ws.post(&format!("/workflows/{saves}/run"), json!({}))?;
+        let saved = started
+            .at("/run_id")
+            .as_str()
+            .ok_or("the answer has no run_id")?
+            .to_string();
+        let done = finished(&ws, &saved)?;
+        done.same("/status", json!("done"))?;
+        let today = chrono::Utc::now().date_naive();
+        done.same("/actions/0/tool", json!("notes_append"))?;
+        done.same("/actions/0/status", json!("applied"))?;
+        done.same(
+            "/actions/0/arguments",
+            json!({ "date": today.format("%Y-%m-%d").to_string(), "text": "- Rain" }),
+        )?;
+        done.same(
+            "/actions/0/summary",
+            json!(format!(
+                "Add to the daily note for {}",
+                today.format("%-d %b")
+            )),
+        )?;
+        done.same("/actions/0/undoable", json!(true))?;
+        done.same("/actions/1/tool", json!("events_delete"))?;
+        done.same("/actions/1/status", json!("proposed"))?;
+        let daily = ws.get("/pages/daily")?;
+        daily.status(200)?;
+        daily.same("/created", json!(false))?;
+        daily.same("/title", json!(today.format("%Y-%m-%d").to_string()))?;
+        daily.same("/body", json!("- Rain\n"))?;
+        ws.get(&format!("/calendar_events/{event}"))?.status(200)?;
+        let review = notified(&ws, &ws.token, "workflow_review")?;
+        if !review
+            .iter()
+            .any(|n| n["title"] == json!("Weather has 1 change to review"))
+        {
+            return Err(format!("the review notifications: {review:?}"));
+        }
+
+        let bodies: Vec<Value> = requests
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|r| serde_json::from_str(&r.body).unwrap_or(Value::Null))
+            .collect();
+        let [first, _, third, _] = bodies.as_slice() else {
+            return Err(format!("the model took {} requests", bodies.len()));
+        };
+        let system = |request: &Value| {
+            request["messages"][0]["content"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        };
+        if tool_names(first).contains(&"ask_user".to_string())
+            || !system(first).contains("- Allowed tools (")
+            || system(first).contains("Other tools")
+        {
+            return Err(format!(
+                "the first run's request: {}",
+                aquamarine_contract::excerpt(first)
+            ));
+        }
+        if system(third).contains("- Allowed tools (") {
+            return Err("a workflow with no servers allowed was offered one".into());
+        }
+
+        ws.delete(&format!("/workflows/{asks}"))?.status(204)?;
+        ws.get(&format!("/ai/runs/{run}"))?
+            .refused(404, "not found")?;
+        let waiting = ws.get("/ai/actions?status=proposed")?;
+        if waiting.pluck("", "tool") != [json!("events_delete")] {
+            return Err(format!(
+                "after deleting the workflow: {}",
+                aquamarine_contract::excerpt(&waiting.body)
+            ));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = mcp.join();
+    if let Some(model) = model {
+        let _ = model.join();
+    }
+    result
+}
+
+/// Each failed run tells the owner, and the third in a row pauses the
+/// workflow. Resuming it starts the count again.
+fn workflow_pause_after_failures(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let lee = other_member(&ws)?;
+    // Nothing listens on port 9, so each run fails when it calls the model.
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3" }),
+    )?;
+    let id = ws.create(
+        "/workflows",
+        json!({ "name": "News", "instructions": "Summarise the news." }),
+    )?;
+    let path = format!("/workflows/{id}");
+    for failures in 1..=3 {
+        let started = ws.post(&format!("{path}/run"), json!({}))?;
+        started.status(201)?;
+        let run = started
+            .at("/run_id")
+            .as_str()
+            .ok_or("the answer has no run_id")?
+            .to_string();
+        let done = finished(&ws, &run)?;
+        done.same("/status", json!("failed"))?;
+        let listed = ws.get("/workflows")?;
+        listed.same("/0/failures", json!(failures))?;
+        listed.same("/0/enabled", json!(failures < 3))?;
+        listed.same("/0/last_run/status", json!("failed"))?;
+        listed.same("/0/last_run/error", done.at("/error").clone())?;
+        let told = notified(&ws, &ws.token, "workflow_failed")?;
+        if told.len() != failures
+            || told
+                .iter()
+                .any(|n| n["title"] != json!("News failed") || &n["body"] != done.at("/error"))
+        {
+            return Err(format!("after {failures} failed runs: {told:?}"));
+        }
+    }
+    if !notified(&ws, &lee, "workflow_failed")?.is_empty() {
+        return Err("another member sees the failure notifications".into());
+    }
+    let resumed = ws.patch(&path, json!({ "enabled": true }))?;
+    resumed.same("/enabled", json!(true))?;
+    resumed.same("/failures", json!(0))
 }
