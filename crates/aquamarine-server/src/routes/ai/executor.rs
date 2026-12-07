@@ -10,8 +10,8 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::actions::{
-    Action, SEALED_PAGE_UNDO, VALID, forget_sealed_note, forget_sealed_record, forget_sealed_text,
-    saved,
+    Action, SEALED_PAGE_UNDO, VALID, forget_page_undo, forget_sealed_note, forget_sealed_record,
+    forget_sealed_text, saved,
 };
 use super::extension_tools;
 use super::toolbox::{RESULT_LIMIT, Tool, seals_note, workspace_tool};
@@ -22,7 +22,7 @@ use crate::changes::Changes;
 use crate::params::{self, Params};
 use crate::routes::pages::publications::Publisher;
 use crate::routes::pages::{
-    Restored, announce, archive_page, create_sealed, find_or_create_daily, replace_sealed,
+    Earlier, Restored, announce, archive_page, create_sealed, find_or_create_daily, replace_sealed,
     restore_page, restore_sealed, save_page,
 };
 use crate::routes::sealed;
@@ -317,6 +317,8 @@ async fn apply_workspace(
     Ok(done)
 }
 
+const DAILY_NOTE_GONE: &str = "That day's note no longer exists. Read the day's note again.";
+
 /// A `notes_create` or `notes_append` in a workspace whose notes are
 /// end-to-end encrypted, saved as the page the app sealed. The server
 /// cannot read `sealed`, so it checks only that the page is the one the
@@ -414,6 +416,9 @@ async fn apply_sealed_note(
                     "id": id,
                     "ciphertext": was.ciphertext?,
                     "key_version": was.key_version?,
+                    "category": was.category,
+                    "date": was.date,
+                    "tag_names": was.tag_names,
                     "updated_at": at_text(was.updated_at),
                 }))
             })
@@ -426,6 +431,9 @@ async fn apply_sealed_note(
                 .execute(&mut *conn)
                 .await?;
             return match error.status() {
+                // The device read the day's note and it is gone since, so
+                // it finds or makes the note again and retries.
+                StatusCode::NOT_FOUND if daily => Err(Failure::Refused(DAILY_NOTE_GONE.into())),
                 // The note, or the folder a new note goes in, is gone.
                 StatusCode::NOT_FOUND => {
                     finish(conn, action.id, "failed", None, None, Some("not found")).await?;
@@ -452,6 +460,9 @@ async fn apply_sealed_note(
         let digest = stamp(conn, ws, &Value::Object(fields.clone())).await?;
         fields.insert("stamp".into(), json!(digest));
     }
+    // An earlier change to this note can no longer be undone: the note was
+    // saved since. Its kept ciphertext goes now, not when its day is up.
+    forget_page_undo(conn, account, sealed.id).await?;
     finish(conn, action.id, "applied", None, undo, None).await?;
     forget_sealed_note(conn, action.id, Some(sealed.id)).await?;
     Ok(events)
@@ -1129,16 +1140,24 @@ async fn revert(
             let (Some(page), Some(saved_at), Some(ciphertext), Some(key_version)) = kept else {
                 return Err(refused("This change cannot be undone."));
             };
-            let restored = restore_sealed(
-                conn,
-                account,
-                changes,
-                page,
-                saved_at,
+            let text = |key: &str| undo.get(key).and_then(Value::as_str).map(str::to_string);
+            let earlier = Earlier {
                 ciphertext,
                 key_version,
-            )
-            .await?;
+                category: text("category"),
+                date: text("date"),
+                tag_names: undo
+                    .get("tag_names")
+                    .and_then(Value::as_array)
+                    .map(|names| {
+                        names
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    }),
+            };
+            let restored = restore_sealed(conn, account, changes, page, saved_at, earlier).await?;
             match restored {
                 Restored::Done => {}
                 Restored::Edited => return Err(refused(EDITED_SINCE)),

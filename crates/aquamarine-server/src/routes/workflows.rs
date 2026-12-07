@@ -1014,8 +1014,21 @@ async fn begin(
 pub(crate) async fn run_due(pool: &PgPool) -> Result<(), Failure> {
     let mut tx = pool.begin().await?;
     runs::fail_stale(&mut tx, runs::Stale::Workflows).await?;
-    actions::forget_expired_undo(&mut tx).await?;
-    notify_waiting(&mut tx).await?;
+    savepoint(&mut tx).await?;
+    let done = actions::forget_expired_undo(&mut tx).await;
+    settle(
+        &mut tx,
+        "forget_expired_undo",
+        done.map_err(|e| e.to_string()),
+    )
+    .await?;
+    savepoint(&mut tx).await?;
+    let done = actions::reject_old_sealed_notes(&mut tx).await;
+    let done = done.map_err(|e| e.body().to_string());
+    settle(&mut tx, "reject_old_sealed_notes", done).await?;
+    savepoint(&mut tx).await?;
+    let done = notify_waiting(&mut tx).await;
+    settle(&mut tx, "notify_waiting", done.map_err(|e| e.to_string())).await?;
     tx.commit().await?;
     let now = time::now();
     let due: Vec<Uuid> = sqlx::query_scalar(
@@ -1047,6 +1060,32 @@ pub(crate) async fn run_due(pool: &PgPool) -> Result<(), Failure> {
             tracing::error!(%workflow, %error, "a workflow could not be started by a change");
         }
     }
+    Ok(())
+}
+
+async fn savepoint(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+    sqlx::query("SAVEPOINT workflows_upkeep")
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+/// Ends the savepoint around one step of the job's upkeep. A step that
+/// failed is undone and logged, so that the workflows still start.
+async fn settle(
+    conn: &mut PgConnection,
+    step: &str,
+    done: Result<(), String>,
+) -> Result<(), sqlx::Error> {
+    if let Err(error) = done {
+        tracing::error!(step, %error, "a step of the workflows job failed");
+        sqlx::query("ROLLBACK TO SAVEPOINT workflows_upkeep")
+            .execute(&mut *conn)
+            .await?;
+    }
+    sqlx::query("RELEASE SAVEPOINT workflows_upkeep")
+        .execute(&mut *conn)
+        .await?;
     Ok(())
 }
 
@@ -1444,7 +1483,8 @@ const WAITING_AFTER: TimeDelta = TimeDelta::days(1);
 /// Tells a workflow's owner once that changes it saves at once have waited
 /// `WAITING_AFTER` for a device to apply them, as happens with notes that
 /// are end-to-end encrypted. A change that began waiting after the last such
-/// notification is told about again.
+/// notification is told about again, once the owner has read that one: a
+/// workflow has at most one unread.
 async fn notify_waiting(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
     // Two runs of the job at once would each find nothing told yet.
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('workflows:waiting', 0))")
@@ -1457,7 +1497,8 @@ async fn notify_waiting(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
          AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.account_id = w.account_id \
          AND n.user_id = w.user_id AND n.kind = 'workflow_waiting' \
          AND n.path = '/' || w.account_id::text || '/settings/ai?workflow=' || w.id::text \
-         AND n.created_at >= a.created_at)",
+         AND (n.created_at >= a.created_at OR NOT EXISTS (SELECT 1 FROM notification_reads r \
+         WHERE r.notification_id = n.id AND r.user_id = w.user_id)))",
         agent::auto_apply_sql()
     ))
     .bind(time::now() - WAITING_AFTER)

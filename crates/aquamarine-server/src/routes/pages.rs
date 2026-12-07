@@ -1082,7 +1082,20 @@ pub(crate) async fn create_sealed(
 pub(crate) struct Replaced {
     pub(crate) ciphertext: Option<String>,
     pub(crate) key_version: Option<i32>,
+    pub(crate) category: Option<String>,
+    pub(crate) date: Option<String>,
+    pub(crate) tag_names: Vec<String>,
     pub(crate) updated_at: NaiveDateTime,
+}
+
+/// What [`restore_sealed`] puts back.
+pub(crate) struct Earlier<'a> {
+    pub(crate) ciphertext: &'a str,
+    pub(crate) key_version: i32,
+    pub(crate) category: Option<String>,
+    pub(crate) date: Option<String>,
+    /// `None` leaves the page's tags as they are.
+    pub(crate) tag_names: Option<Vec<String>>,
 }
 
 /// The title and body of page `id` replaced by what a device sealed, as
@@ -1110,6 +1123,12 @@ pub(crate) async fn replace_sealed(
     }
     let ciphertext = page.ciphertext.clone();
     let key_version = page.key_version;
+    let category = page.category.clone();
+    let date = page.note_date.clone();
+    let tag_names = tags::names(conn, "Page", &[page.id])
+        .await?
+        .remove(&page.id)
+        .unwrap_or_default();
     let mut save = Save::update(page);
     save.assign_sealed(sealed)?;
     if !save.client_sealed {
@@ -1119,6 +1138,9 @@ pub(crate) async fn replace_sealed(
     Ok(Replaced {
         ciphertext,
         key_version,
+        category,
+        date,
+        tag_names,
         updated_at: saved.updated_at,
     })
 }
@@ -1132,16 +1154,15 @@ pub(crate) enum Restored {
 }
 
 /// Puts back the ciphertext a page held before the write saved at
-/// `saved_at`. The page's category, date and tags stay as that write left
-/// them: they come from the text, which only a device can read.
+/// `saved_at`, with the category, date and tags it had then: they come from
+/// the text, which only a device can read.
 pub(crate) async fn restore_sealed(
     conn: &mut PgConnection,
     account: Uuid,
     changes: &mut Changes,
     id: Uuid,
     saved_at: NaiveDateTime,
-    ciphertext: &str,
-    key_version: i32,
+    earlier: Earlier<'_>,
 ) -> Result<Restored, ApiError> {
     let page = find_for_update(conn, account, id).await?;
     if page.updated_at != saved_at {
@@ -1149,13 +1170,16 @@ pub(crate) async fn restore_sealed(
     }
     // Checked here because `Save::run` answers an older key as locked.
     let current = sealed::current_version(conn, account, SEALED).await?;
-    if current != Some(i64::from(key_version)) {
+    if current != Some(i64::from(earlier.key_version)) {
         return Ok(Restored::Rekeyed);
     }
     let mut save = Save::update(page);
     save.client_sealed = true;
-    save.page.ciphertext = Some(ciphertext.into());
-    save.page.key_version = Some(key_version);
+    save.page.ciphertext = Some(earlier.ciphertext.into());
+    save.page.key_version = Some(earlier.key_version);
+    save.page.category = earlier.category;
+    save.page.note_date = earlier.date;
+    save.tag_names = earlier.tag_names.map(|names| names.join(", "));
     save.run(conn, account, changes, None).await?;
     Ok(Restored::Done)
 }
@@ -1470,6 +1494,7 @@ async fn destroy(
         .execute(&mut *tx)
         .await?;
     tags::remove_all(&mut tx, "Page", page.id).await?;
+    crate::routes::ai::actions::forget_page_undo(&mut tx, account, page.id).await?;
     sqlx::query("DELETE FROM pages WHERE id = $1")
         .bind(page.id)
         .execute(&mut *tx)

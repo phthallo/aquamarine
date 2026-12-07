@@ -88,6 +88,7 @@ pub const CASES: &[Case] = &[
         "ai/workflows-encrypted-workspace",
         workflow_encrypted_workspace,
     ),
+    case("ai/workflows-encrypted-cleanup", workflow_encrypted_cleanup),
 ];
 
 /// Tool arguments and results: each tool has its own shape.
@@ -3772,6 +3773,8 @@ fn workflow_run_now(env: &Env) -> Outcome {
         let today = day_of_run(&done, before)?;
         done.same("/actions/0/tool", json!("notes_append"))?;
         done.same("/actions/0/status", json!("applied"))?;
+        // Only a note for a workspace with encrypted notes is left to the app.
+        done.same("/actions/0/auto_apply", json!(false))?;
         done.same(
             "/actions/0/arguments",
             json!({ "date": today.format("%Y-%m-%d").to_string(), "text": "- Rain" }),
@@ -4855,7 +4858,8 @@ fn workflow_encrypted_workspace(env: &Env) -> Outcome {
             ws.post("/pages", body)?.status(201)?;
             Ok((id, ciphertext))
         };
-        let (ideas, ideas_before) = sealed_page(json!({}))?;
+        let (ideas, ideas_before) =
+            sealed_page(json!({ "tag_names": "seed", "category": "garden" }))?;
         let (log, _) = sealed_page(json!({}))?;
         let (folder, _) = sealed_page(json!({ "kind": "folder" }))?;
 
@@ -5037,6 +5041,7 @@ fn workflow_encrypted_workspace(env: &Env) -> Outcome {
         let saved = page(&ideas)?;
         saved.same("/ciphertext", json!(ideas_after))?;
         saved.same("/tags", json!(["garden", "plans"]))?;
+        saved.same("/category", Value::Null)?;
         // The device saved it for the workflow's run, so the change is the
         // agent's and starts no workflow.
         let origin: Option<String> = env.scalar(
@@ -5063,14 +5068,27 @@ fn workflow_encrypted_workspace(env: &Env) -> Outcome {
             .map(|undo| undo.keys().map(String::as_str).collect())
             .unwrap_or_default();
         kept.sort_unstable();
-        if kept != ["ciphertext", "id", "key_version", "kind", "updated_at"]
+        if kept
+            != [
+                "category",
+                "ciphertext",
+                "date",
+                "id",
+                "key_version",
+                "kind",
+                "tag_names",
+                "updated_at",
+            ]
             || undo["ciphertext"] != json!(ideas_before)
         {
             return Err(format!("the undo record: {undo}"));
         }
         ws.post(&format!("/ai/actions/{to_ideas}/undo"), json!({}))?
             .same("/status", json!("undone"))?;
-        page(&ideas)?.same("/ciphertext", json!(ideas_before))?;
+        let undone = page(&ideas)?;
+        undone.same("/ciphertext", json!(ideas_before))?;
+        undone.same("/tags", json!(["seed"]))?;
+        undone.same("/category", json!("garden"))?;
 
         // A note saved after the change keeps its Undo from being used.
         apply(
@@ -5164,6 +5182,21 @@ fn workflow_encrypted_workspace(env: &Env) -> Outcome {
         )?;
         waited(1)?;
         waited(1)?;
+        // A change that began waiting after the notification brings no
+        // second one while the first is unread.
+        env.exec(
+            sqlx::query(
+                "UPDATE notifications SET created_at = created_at - interval '2 days' \
+                 WHERE account_id = $1 AND kind = 'workflow_waiting'",
+            )
+            .bind(ws.account_id),
+        )?;
+        waited(1)?;
+        let first = notified(&ws, &ws.token, "workflow_waiting")?;
+        let first = first[0]["id"].as_str().ok_or("a notification has no id")?;
+        ws.patch(&format!("/notifications/{first}"), json!({ "read": true }))?
+            .status(200)?;
+        waited(2)?;
         if !notified(&ws, &lee, "workflow_waiting")?.is_empty() {
             return Err("another member sees the waiting notification".into());
         }
@@ -5188,21 +5221,346 @@ fn workflow_encrypted_workspace(env: &Env) -> Outcome {
             .0,
         )?
         .refused(422, "Parent is not a page of this workspace")?;
-        apply(
+        let saved = apply(
             to_daily,
             written(&daily, json!({ "created": true, "parent_id": folder }))?.0,
-        )?
-        .same("/status", json!("applied"))?;
+        )?;
+        saved.same("/status", json!("applied"))?;
+        // With the page's id beside it, the day would be the note's title.
+        saved.same("/summary", json!("Add to a note"))?;
+        saved.same("/arguments", json!({ "id": daily }))?;
         page(&daily)?.same("/parent_id", json!(folder))?;
 
         let left: String = env.scalar(
             sqlx::query_scalar(
                 "SELECT COALESCE(string_agg(concat_ws(' ', a.arguments::text, a.result::text, \
                  a.summary, a.undo::text, a.error), ' '), '') || \
-                 (SELECT transcript::text FROM ai_runs WHERE id = $1) \
+                 (SELECT concat_ws(' ', transcript::text, reply, blocks::text) FROM ai_runs \
+                 WHERE id = $1) \
                  FROM ai_actions a WHERE a.ai_run_id = $1",
             )
             .bind(run_id),
+        )?;
+        if left.contains("MARK-") {
+            return Err(format!("the server kept what was written: {left}"));
+        }
+        ws.delete(&format!("/workflows/{workflow}"))?.status(204)?;
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    if let Some(model) = model {
+        let _ = model.join();
+    }
+    result
+}
+
+/// What the server holds of a note written for an encrypted workspace goes
+/// when it can no longer be used: the earlier ciphertext kept for Undo when
+/// the note is changed again, deleted, or moved to a new key, and the text of
+/// a change that waited 30 days or was replaced in its conversation. Only the
+/// member who owns a change accepts it, only a note takes a date-named
+/// append, and a day's note that is gone leaves the change to be retried. A
+/// task the same run saved is not left to the app.
+fn workflow_encrypted_cleanup(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut model = None;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let held = super::keys::encrypt_pages(env, &ws)?;
+        let lee = other_member(&ws)?;
+        let sealed_page = |extra: Value| -> Result<String, String> {
+            let id = Uuid::new_v4().to_string();
+            let mut body =
+                json!({ "id": id, "ciphertext": super::keys::blob()?, "key_version": 1 });
+            if let (Some(body), Some(extra)) = (body.as_object_mut(), extra.as_object()) {
+                body.extend(extra.clone());
+            }
+            ws.post("/pages", body)?.status(201)?;
+            Ok(id)
+        };
+        let note = sealed_page(json!({}))?;
+        let gone = sealed_page(json!({}))?;
+        let folder = sealed_page(json!({ "kind": "folder" }))?;
+
+        let call = |id: &str, name: &str, arguments: Value| json!({ "id": id, "type": "function", "function": { "name": name, "arguments": arguments.to_string() } });
+        let calls = |calls: Vec<Value>| json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": calls } }] });
+        let says = |text: &str| json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": text } }] });
+        let answers: Vec<&'static str> = [
+            calls(vec![
+                call(
+                    "call_one",
+                    "notes_append",
+                    json!({ "id": note, "text": "MARK-ONE" }),
+                ),
+                call(
+                    "call_two",
+                    "notes_append",
+                    json!({ "id": note, "text": "MARK-TWO" }),
+                ),
+                call(
+                    "call_three",
+                    "notes_append",
+                    json!({ "id": note, "text": "MARK-THREE" }),
+                ),
+                call(
+                    "call_daily",
+                    "notes_append",
+                    json!({ "date": "today", "text": "MARK-DAILY" }),
+                ),
+                call(
+                    "call_gone",
+                    "notes_append",
+                    json!({ "id": gone, "text": "MARK-GONE" }),
+                ),
+                call(
+                    "call_late",
+                    "notes_append",
+                    json!({ "id": gone, "text": "MARK-LATE" }),
+                ),
+                call(
+                    "call_task",
+                    "tasks_create",
+                    json!({ "title": "Water the beans" }),
+                ),
+                call("call_old", "notes_create", json!({ "title": "MARK-OLD" })),
+            ]),
+            says("Wrote it down."),
+            calls(vec![call(
+                "call_first",
+                "notes_create",
+                json!({ "title": "MARK-SAME", "body": "MARK-FIRST" }),
+            )]),
+            says("Proposed."),
+            calls(vec![call(
+                "call_second",
+                "notes_create",
+                json!({ "title": "MARK-SAME", "body": "MARK-SECOND" }),
+            )]),
+            says("Proposed again."),
+        ]
+        .into_iter()
+        .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
+        .collect();
+        model = Some(listen_in_turn(
+            3979,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3979/v1", "model": "llama3" }),
+        )?;
+        let workflow = ws.create(
+            "/workflows",
+            json!({ "name": "Diary", "instructions": "Write the notes.", "saves": true }),
+        )?;
+        let started = ws.post(&format!("/workflows/{workflow}/run"), json!({}))?;
+        let run = started
+            .at("/run_id")
+            .as_str()
+            .ok_or("the answer has no run_id")?
+            .to_string();
+        let done = finished(&ws, &run)?;
+        done.same("/status", json!("done"))?;
+        let mut ids = Vec::new();
+        for at in 0..8 {
+            // The task is saved by the server; the notes wait for the app.
+            let (status, auto_apply) = if at == 6 {
+                ("applied", false)
+            } else {
+                ("proposed", true)
+            };
+            done.same(&format!("/actions/{at}/status"), json!(status))?;
+            done.same(&format!("/actions/{at}/auto_apply"), json!(auto_apply))?;
+            let id = done.at(&format!("/actions/{at}/id"));
+            ids.push(id.as_str().ok_or("an action has no id")?.to_string());
+        }
+        let [one, two, three, daily, to_gone, late, _, old] = ids.as_slice() else {
+            return Err("the run made other changes".into());
+        };
+
+        let apply = |action: &str, sealed: Value| {
+            ws.post(
+                &format!("/ai/actions/{action}/apply"),
+                json!({ "sealed": sealed }),
+            )
+        };
+        let base = |id: &str| -> Result<Value, String> {
+            Ok(ws.get(&format!("/pages/{id}"))?.at("/updated_at").clone())
+        };
+        let written = |id: &str, extra: Value| -> Result<Value, String> {
+            let mut sealed = json!({
+                "id": id, "ciphertext": super::keys::blob()?, "key_version": 1,
+                "category": null, "date": null, "tag_names": [],
+            });
+            if let (Some(sealed), Some(extra)) = (sealed.as_object_mut(), extra.as_object()) {
+                sealed.extend(extra.clone());
+            }
+            Ok(sealed)
+        };
+        let appended = |action: &str, page: &str, extra: Value| -> Outcome {
+            let mut extra = extra;
+            extra["base_updated_at"] = base(page)?;
+            apply(action, written(page, extra)?)?.same("/status", json!("applied"))
+        };
+        let kept = |action: &str| -> Result<bool, String> {
+            let undo: Option<Value> = env.scalar(
+                sqlx::query_scalar("SELECT undo FROM ai_actions WHERE id = $1")
+                    .bind(Uuid::parse_str(action).map_err(|e| e.to_string())?),
+            )?;
+            Ok(undo.is_some_and(|undo| !undo.is_null()))
+        };
+        let no_undo = |action: &str| -> Outcome {
+            ws.post(&format!("/ai/actions/{action}/undo"), json!({}))?
+                .refused(409, "This change cannot be undone.")
+        };
+
+        // Another member of the workspace does not reach the change.
+        let sealed = written(&note, json!({ "base_updated_at": base(&note)? }))?;
+        env.call(
+            "POST",
+            &format!("/ai/actions/{one}/apply"),
+            Some(&lee),
+            Some(&ws.account()),
+            Body::Json(&json!({ "sealed": sealed })),
+        )?
+        .refused(404, "not found")?;
+
+        // A later change to the note ends the Undo of the one before.
+        appended(one, &note, json!({}))?;
+        if !kept(one)? {
+            return Err("an accepted append kept no earlier ciphertext".into());
+        }
+        appended(two, &note, json!({}))?;
+        if kept(one)? || !kept(two)? {
+            return Err("the earlier ciphertext of a note changed again was kept".into());
+        }
+        no_undo(one)?;
+
+        // A date-named append takes a note only, and one that is gone
+        // leaves the change waiting for the app to read the day again.
+        let template = sealed_page(json!({ "template": true }))?;
+        let archived = sealed_page(json!({}))?;
+        ws.post(&format!("/pages/{archived}/archive"), json!({}))?
+            .status(200)?;
+        for page in [&folder, &template, &archived] {
+            apply(
+                daily,
+                written(page, json!({ "base_updated_at": base(page)? }))?,
+            )?
+            .refused(422, "Page is not a daily note")?;
+        }
+        let missing = apply(
+            daily,
+            written(
+                &Uuid::new_v4().to_string(),
+                json!({ "base_updated_at": "2020-01-01T00:00:00.000Z" }),
+            )?,
+        )?;
+        missing.refused(
+            409,
+            "That day's note no longer exists. Read the day's note again.",
+        )?;
+        missing.same("/action/status", json!("proposed"))?;
+        missing.same("/action/arguments/text", json!("MARK-DAILY"))?;
+
+        // A deleted note keeps no earlier ciphertext, and a change that
+        // names it fails.
+        appended(to_gone, &gone, json!({}))?;
+        if !kept(to_gone)? {
+            return Err("an accepted append kept no earlier ciphertext".into());
+        }
+        ws.post(&format!("/pages/{gone}/archive"), json!({}))?
+            .status(200)?;
+        ws.delete(&format!("/pages/{gone}"))?.status(204)?;
+        if kept(to_gone)? {
+            return Err("the earlier ciphertext of a deleted note was kept".into());
+        }
+        let failed = apply(
+            late,
+            written(
+                &gone,
+                json!({ "base_updated_at": "2020-01-01T00:00:00.000Z" }),
+            )?,
+        )?;
+        failed.same("/status", json!("failed"))?;
+        failed.same("/arguments", json!({ "id": gone }))?;
+
+        // A new key drops the earlier ciphertext, and takes no page sealed
+        // under the old one.
+        super::keys::rekey_pages(env, &ws, &held)?;
+        if kept(two)? {
+            return Err("the earlier ciphertext outlived its key".into());
+        }
+        no_undo(two)?;
+        let under_old = apply(
+            three,
+            written(&note, json!({ "base_updated_at": base(&note)? }))?,
+        )?;
+        under_old.refused(403, "sealed under key 1; the current key is 2")?;
+        ws.get(&format!("/ai/runs/{run}"))?
+            .same("/actions/2/arguments/text", json!("MARK-THREE"))?;
+        appended(three, &note, json!({ "key_version": 2 }))?;
+
+        // A note nobody decided in 30 days is skipped, and its text goes.
+        env.exec(
+            sqlx::query(
+                "UPDATE ai_actions SET created_at = created_at - interval '31 days' WHERE id = $1",
+            )
+            .bind(Uuid::parse_str(old).map_err(|e| e.to_string())?),
+        )?;
+        workflows_job(env)?;
+        // The run lists its changes oldest first, so the aged one is first.
+        let later = ws.get(&format!("/ai/runs/{run}"))?;
+        later.same("/actions/0/id", json!(old))?;
+        later.same("/actions/0/status", json!("rejected"))?;
+        later.same("/actions/0/arguments", json!({}))?;
+        later.same("/actions/4/id", json!(daily))?;
+        later.same("/actions/4/status", json!("proposed"))?;
+
+        // The day's note exists: the append replaces what it holds, as one
+        // named by id does.
+        let dated = apply(
+            daily,
+            written(
+                &note,
+                json!({ "key_version": 2, "base_updated_at": base(&note)? }),
+            )?,
+        )?;
+        dated.same("/status", json!("applied"))?;
+        dated.same("/summary", json!("Add to a note"))?;
+        dated.same("/arguments", json!({ "id": note }))?;
+        if !kept(daily)? || kept(three)? {
+            return Err("only the last change to a note keeps an earlier ciphertext".into());
+        }
+
+        // A note proposed again in the same conversation replaces the first,
+        // whose text goes.
+        let first = ws.post("/ai/runs", json!({ "prompt": "Draft the note" }))?;
+        let first = aquamarine_contract::id_of(&first.body)?;
+        finished(&ws, &first)?.same("/actions/0/status", json!("proposed"))?;
+        let second = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "Longer", "conversation_id": first }),
+        )?;
+        let second = aquamarine_contract::id_of(&second.body)?;
+        finished(&ws, &second)?.same("/actions/0/arguments/body", json!("MARK-SECOND"))?;
+        let replaced = ws.get(&format!("/ai/runs/{first}"))?;
+        replaced.same("/actions/0/status", json!("replaced"))?;
+        replaced.same("/actions/0/arguments", json!({}))?;
+
+        let left: String = env.scalar(
+            sqlx::query_scalar(
+                "SELECT COALESCE(string_agg(concat_ws(' ', a.arguments::text, a.result::text, \
+                 a.summary, a.undo::text, a.error), ' '), '') FROM ai_actions a \
+                 WHERE a.account_id = $1 AND a.status <> 'proposed'",
+            )
+            .bind(ws.account_id),
         )?;
         if left.contains("MARK-") {
             return Err(format!("the server kept what was written: {left}"));

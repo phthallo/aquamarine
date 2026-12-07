@@ -115,15 +115,13 @@ pub(crate) async fn forget_sealed_text(
     let Some(Value::Object(context)) = context else {
         return Ok(());
     };
-    const SEALED_NOTES: &str = "EXISTS (SELECT 1 FROM extension_installs i \
-         WHERE i.account_id = r.account_id AND i.extension_id = 'aquamarine' \
-         AND COALESCE(i.encrypted_collections -> 'pages', 'null'::jsonb) <> 'null'::jsonb)";
+    let sealed_notes = sealed_notes_sql("r.account_id");
     // An unattended run keeps its prompt, which is its workflow's
     // instructions. Its transcript holds what it wrote to notes.
     if unattended(&context) {
         sqlx::query(&format!(
             "UPDATE ai_runs r SET transcript = '[]'::jsonb \
-             WHERE r.id = $1 AND r.status <> 'running' AND {SEALED_NOTES}"
+             WHERE r.id = $1 AND r.status <> 'running' AND {sealed_notes}"
         ))
         .bind(run)
         .execute(&mut *conn)
@@ -137,7 +135,7 @@ pub(crate) async fn forget_sealed_text(
         "UPDATE ai_runs r SET prompt = '', context = r.context - 'selection', \
          transcript = '[]'::jsonb, question = CASE WHEN jsonb_typeof(r.question) = 'object' \
          THEN r.question - 'results' - 'call_id' ELSE r.question END \
-         WHERE r.id = $1 AND r.status <> 'running' AND {SEALED_NOTES}"
+         WHERE r.id = $1 AND r.status <> 'running' AND {sealed_notes}"
     ))
     .bind(run)
     .execute(&mut *conn)
@@ -165,17 +163,32 @@ fn saves_at_once(tool: &toolbox::Tool) -> bool {
     tool.server.is_none() && !name.ends_with("_delete") && !WAITS.contains(&name.as_str())
 }
 
-/// SQL for whether the action `a` is one a workflow run with "Save at once"
-/// makes without asking: [`saves_at_once`] for its tool, in a run whose
-/// context has `unattended` and `saves`.
-pub(crate) fn auto_apply_sql() -> String {
-    let waits: Vec<String> = WAITS.iter().map(|name| format!("'{name}'")).collect();
+/// SQL for whether the notes of the workspace `account` (a column) are
+/// end-to-end encrypted, as `sealed::current_version` answers it.
+pub(super) fn sealed_notes_sql(account: &str) -> String {
     format!(
-        "(a.remote_mcp_server_id IS NULL AND position('__' in a.tool) = 0 \
-         AND a.tool NOT LIKE '%\\_delete' AND a.tool NOT IN ({}) \
+        "EXISTS (SELECT 1 FROM extension_installs i \
+         WHERE i.account_id = {account} AND i.extension_id = 'aquamarine' \
+         AND COALESCE(i.encrypted_collections -> 'pages', 'null'::jsonb) <> 'null'::jsonb)"
+    )
+}
+
+/// SQL for whether the action `a` is one the app applies without asking:
+/// a note that a workflow run with "Save at once" (its context has
+/// `unattended` and `saves`) wrote where notes are end-to-end encrypted, so
+/// the server could not save it. Every other change such a run may save, the
+/// server saved itself; one of those still waiting waits for the member.
+pub(crate) fn auto_apply_sql() -> String {
+    let tools: Vec<String> = toolbox::SEALED_NOTE_TOOLS
+        .iter()
+        .map(|name| format!("'{name}'"))
+        .collect();
+    format!(
+        "(a.remote_mcp_server_id IS NULL AND a.tool IN ({}) \
          AND EXISTS (SELECT 1 FROM ai_runs r WHERE r.id = a.ai_run_id \
-         AND r.context @> '{{\"unattended\": true, \"saves\": true}}'::jsonb))",
-        waits.join(", ")
+         AND r.context @> '{{\"unattended\": true, \"saves\": true}}'::jsonb) AND {})",
+        tools.join(", "),
+        sealed_notes_sql("a.account_id")
     )
 }
 

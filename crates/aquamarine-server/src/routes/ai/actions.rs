@@ -667,7 +667,10 @@ async fn reject_action(
 
 /// A decided note change in a workspace whose notes are end-to-end
 /// encrypted keeps only the note's id: `page` when the change made or found
-/// it, else the id it named. Its summary never held the text.
+/// it, else the id it named. Its summary never held the text. An append
+/// that named its note by date said that date in its summary; with the
+/// page's id beside it, the two would give the title of a sealed daily
+/// note, so the summary then becomes the one of an append by id.
 pub(super) async fn forget_sealed_note(
     conn: &mut PgConnection,
     action: Uuid,
@@ -678,6 +681,8 @@ pub(super) async fn forget_sealed_note(
          WHEN $2::text IS NOT NULL THEN jsonb_build_object('id', $2::text) \
          WHEN jsonb_typeof(arguments) = 'object' AND arguments ? 'id' \
          THEN jsonb_build_object('id', arguments -> 'id') ELSE '{{}}'::jsonb END, \
+         summary = CASE WHEN $2::text IS NOT NULL AND tool = 'notes_append' \
+         THEN 'Add to a note' ELSE summary END, \
          result = NULL, updated_at = $3 WHERE id = $1 AND {VALID}"
     ))
     .bind(action)
@@ -688,19 +693,66 @@ pub(super) async fn forget_sealed_note(
     saved(&done)
 }
 
+/// How long a note written for a workspace whose notes are end-to-end
+/// encrypted may wait undecided, its text in plain on the server.
+const SEALED_NOTE_WAITS: chrono::TimeDelta = chrono::TimeDelta::days(30);
+
+/// Skips the notes that have waited `SEALED_NOTE_WAITS` for a device in a
+/// workspace whose notes are end-to-end encrypted, so that their text goes.
+pub(crate) async fn reject_old_sealed_notes(conn: &mut PgConnection) -> Result<(), ApiError> {
+    let tools: Vec<String> = toolbox::SEALED_NOTE_TOOLS
+        .iter()
+        .map(|name| format!("'{name}'"))
+        .collect();
+    let old: Vec<Uuid> = sqlx::query_scalar(&format!(
+        "SELECT a.id FROM ai_actions a WHERE a.status = 'proposed' AND a.created_at <= $1 \
+         AND a.remote_mcp_server_id IS NULL AND a.tool IN ({}) AND {} FOR UPDATE OF a",
+        tools.join(", "),
+        agent::sealed_notes_sql("a.account_id")
+    ))
+    .bind(time::now() - SEALED_NOTE_WAITS)
+    .fetch_all(&mut *conn)
+    .await?;
+    for action in old {
+        set_status(conn, action, "rejected").await?;
+        forget_sealed_note(conn, action, None).await?;
+    }
+    Ok(())
+}
+
 /// Deletes the earlier ciphertext kept for Undo from the changes applied
 /// more than `UNDO_KEPT` ago, which the app no longer offers to undo.
 pub(crate) async fn forget_expired_undo(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "UPDATE ai_actions SET undo = NULL \
-         WHERE status = 'applied' AND undo ->> 'kind' = $1 AND applied_at <= $2",
-    )
-    .bind(SEALED_PAGE_UNDO)
+    // The kind is written into the SQL so that the partial index on it fits.
+    sqlx::query(&format!(
+        "UPDATE ai_actions SET undo = NULL WHERE status = 'applied' \
+         AND undo ->> 'kind' = '{SEALED_PAGE_UNDO}' AND applied_at <= $1"
+    ))
     .bind(time::now() - UNDO_KEPT)
     .execute(&mut *conn)
     .await?;
     Ok(())
 }
+
+/// Deletes the earlier ciphertexts of `page` kept for Undo: after a later
+/// change to the page only that one can be undone, and a deleted page has
+/// nothing to put back.
+pub(crate) async fn forget_page_undo(
+    conn: &mut PgConnection,
+    account: Uuid,
+    page: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(&format!(
+        "UPDATE ai_actions SET undo = NULL WHERE account_id = $1 \
+         AND undo ->> 'kind' = '{SEALED_PAGE_UNDO}' AND undo ->> 'id' = $2"
+    ))
+    .bind(account)
+    .bind(page.to_string())
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
 pub(super) async fn set_status(
     conn: &mut PgConnection,
     id: Uuid,

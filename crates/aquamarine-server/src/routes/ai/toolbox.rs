@@ -50,7 +50,7 @@ const SEALED_TEXT_TOOLS: &[(&str, &str)] = &[
 /// The note tools that stay available where notes are end-to-end encrypted.
 /// They need none of the old text, and the server never applies them: the
 /// app seals what they write when the change is accepted.
-const SEALED_NOTE_TOOLS: &[&str] = &["notes_create", "notes_append"];
+pub(super) const SEALED_NOTE_TOOLS: &[&str] = &["notes_create", "notes_append"];
 
 const SEALED_WRITE_NOTE: &str = "Notes here are end-to-end encrypted: you cannot read or \
     search the ones already saved, and one of the person's devices encrypts what you write \

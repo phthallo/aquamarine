@@ -1503,11 +1503,14 @@ changing, pausing and deleting do not. Deleting a workflow deletes its runs
 and their actions; what those runs saved stays. Removing a member from a
 workspace deletes the workflows they made in it.
 
-Notes that are end-to-end encrypted (case `ai/workflows-encrypted-workspace`).
+Notes that are end-to-end encrypted (cases `ai/workflows-encrypted-workspace`
+and `ai/workflows-encrypted-cleanup`).
 There the assistant is offered `notes_create` and `notes_append` only, and
 the server never applies either, in any mode: the change stays `proposed`. An
-action answers `auto_apply: true` when a workflow run with "Save at once"
-made it with a tool such a run saves; `GET /ai/actions?auto_apply=1` lists the
+action answers `auto_apply: true` only when it is a `notes_create` or
+`notes_append` that a workflow run with "Save at once" made in a workspace
+whose notes are end-to-end encrypted. Every other action answers false, in
+any workspace. `GET /ai/actions?auto_apply=1` lists the
 member's waiting ones, oldest first, and `ended` does not count them as
 changes to review. A device accepts one with
 `POST /ai/actions/:id/apply {sealed: {id, ciphertext, key_version, category,
@@ -1517,15 +1520,31 @@ makes the page in the accept's transaction: a `notes_create` takes
 send the `parent_id` of a page of the workspace. Otherwise `base_updated_at`
 is required and `id` must be the note the action names. Refusals that leave
 the action `proposed` with its text: 409 `{error, action}` when the page was
-saved since `base_updated_at`, when the id is taken, or when no `sealed` was
-sent; 422 when `sealed` is not the page the action names; the pages route's
-own errors for a ciphertext under another key. A second accept answers 409
-"This change was already applied." with the action. A missing note fails the
-action. Undo of an accepted append puts the note's earlier ciphertext back;
-it is refused with 409 when the note was saved since, when the pages moved to
-a new key, or 24 hours after the accept, when the kept ciphertext is deleted.
-The job that runs each minute also saves one `workflow_waiting` notification
-for the owner when such a change has waited a day for a device.
+saved since `base_updated_at`, when the id is taken, when no `sealed` was
+sent, or when an append named by `date` is sent a page that no longer exists
+("That day's note no longer exists. Read the day's note again."); 422 when
+`sealed` is not the page the action names, or when an append named by `date`
+is sent a folder, a section, a template or an archived page; the pages
+route's own errors for a ciphertext under another key (403 for an older
+one). A second accept answers 409 "This change was already applied." with
+the action. An append that names a missing note by id fails the action. An
+accepted append named by `date` then has the summary "Add to a note".
+
+Undo of an accepted append puts back the note's earlier ciphertext with the
+category, date and tags it had then. It is refused with 409 when the note was
+saved since, when the pages moved to a new key, 24 hours after the accept, or
+after a later accepted change to the same note: each of the last three
+deletes the kept ciphertext, as deleting the note does.
+
+The job that runs each minute does three things for these changes before it
+starts workflows, each in a savepoint, so that one that fails is logged and
+the workflows still start. It deletes the kept ciphertexts that are 24 hours
+old. It rejects every `notes_create` and `notes_append` that has waited 30
+days undecided in a workspace whose notes are encrypted, from a workflow run
+or the AI bar, and deletes its text. It saves a `workflow_waiting`
+notification for the owner when a change has waited a day for a device: one
+for a workflow, and another only for a change that began waiting after it,
+once the owner has read it.
 
 - [x] GET /api/v1/workflows
 - [x] GET /api/v1/workflows/writers
