@@ -1679,23 +1679,29 @@ logged with origin `agent`, so it starts no workflow.
 - [x] PUT /api/v1/workflows/:id/key
 - [x] DELETE /api/v1/workflows/:id/key
 
-Workflow key copies (cases `ai/workflows-key`, `ai/workflows-key-bound` and
-`ai/workflows-key-text`, `routes/workflow_keys.rs`). A member's desktop that
+Workflow key copies (cases `ai/workflows-key`, `ai/workflows-key-bound`,
+`ai/workflows-key-text` and `ai/workflows-key-after-read`,
+`routes/workflow_keys.rs`). A member's desktop that
 holds the whole account key and a collection's current key may give the
 server a copy of that key for one of the member's own workflows, wrapped to
 the holder key `GET /workflows/key_holder` answers, with the AAD
-`workflow-key|<account>|<workflow>|<extension>|<collection>|<version>|<expires_at>|<provider_host>|<search_host>|<web_search>`.
-`<search_host>` is empty when web search is off and `<web_search>` is `1` or
-`0`. Giving a copy is refused with 403 "Only the app on a desktop that holds
+`workflow-key|<account>|<workflow>|<extension>|<collection>|<version>|<expires_at>|<provider_host>|<search_host>|<web_search>|<search_after_read>|<save_after_read>`.
+`<search_host>` is empty when web search is off and the last three are `1`
+or `0`. Giving a copy is refused with 403 "Only the app on a desktop that holds
 the whole account key can give the server a key." for any other session (an
 extension's, a key token, or one without a full grant of the current account
 key), and with 403 "Ask an owner or admin: this gives the server a key to
 everyone's notes." for a member who is not an owner or admin in a workspace
 with more than one member. The `PUT` body, and the `key` object a `PATCH /workflows/:id` may carry,
 are `collections`, `expires_at` (UTC, at most 90 days ahead), `saves`,
-`provider_host`, `web_search` and `search_host`. `search_host` must be the
+`provider_host`, `web_search`, `search_host`, `search_after_read` and
+`save_after_read`. `search_host` must be the
 host of the member's web search when `web_search` is true, and absent, null
-or empty otherwise. The server unwraps each key once when it is given and
+or empty otherwise. `search_after_read` and `save_after_read` are false when
+absent; true is refused with 422 "Search after read needs web search"
+without `web_search`, and "Save after read needs a workflow that saves at
+once" without `saves`. Both appear in `key` and in each item of
+`GET /workflows/keys`. The server unwraps each key once when it is given and
 refuses one that does not open ("Wrapped key does not open for this
 workflow, collection, key version, expiry and hosts"). Outside the test
 environment, and unless private hosts are allowed, it refuses a model that
@@ -1714,7 +1720,10 @@ not deleted:
 
 - "This workflow changed after it was given access to encrypted data.
   Confirm it again in Settings > Models and tools." when the run's prompt is
-  not one `begin` builds or the definition's HMAC does not match;
+  not one `begin` builds or the definition's HMAC does not match, including a
+  copy whose permissions after reading were changed in the database (while
+  the provider's seal still matches, a copy that does not open is not taken
+  for a changed server key);
 - "This workflow's access was given for <host>. Confirm it again in
   Settings > Models and tools." when the provider is another one or its
   kind, address, key or model changed;
@@ -1733,7 +1742,17 @@ not deleted:
 The run's reads open the copy (`Keys::for_workflow`) and its writes do not.
 It has no `web_fetch` or remote tools, and `web_search` only when the grant
 allows it and the search provider is still the one the copy was given with
-(same host and seal). It is not given
+(same host and seal). From the first tool call that opens a copy, the run
+has read encrypted data for the rest of the run: `web_search` answers "This
+run has read encrypted data, so it can no longer search the web. Search
+before reading encrypted records." and is no longer offered, and a change
+outside encrypted collections that "Save at once" would save waits for the
+member instead, and the reply ends "Waits for you: this run read encrypted
+data."; `notes_create` and `notes_append` that a device seals are still
+saved by the app. A turn's reads run before its other calls, so a search or
+change asked for beside a read counts as after it. `search_after_read` and
+`save_after_read` on the grant lift each rule; the system prompt tells the
+model the rule that applies. It is not given
 the member's own AI instructions or memory note. Its transcript is written as
 `[]`, and a change to a published note waits for the member in every mode.
 An append named by `date` waits too whenever any encrypted note in the
@@ -1756,6 +1775,18 @@ Notifications of key copies, each with `user_id` set:
 - `workflow_key_removed`, to the owner when the collection moves to a new key
   and the copy is deleted: "<name> can no longer read <collection>: they
   moved to a new key.", no body, path `/<account>/settings/ai?workflow=<id>`.
+- `workflow_key_search`, to the owner once per run that searches the web
+  after reading encrypted data under `search_after_read`, before the query
+  is sent: "<name> searched the web after reading encrypted data".
+- `workflow_key_saved`, to the owner once per run that saves changes outside
+  encrypted collections after reading under `save_after_read`, in the
+  transaction that saves the first one and retitled for each later one:
+  "<name> saved <n> change(s) outside encrypted data after reading it".
+
+  Both have the body "Its runs are listed in Settings > Models and tools,
+  where editing the workflow can turn this permission off." and the path
+  `/<account>/settings/ai?workflow=<id>`, and hold neither the query nor any
+  record's text.
 
 ## Not yet covered by contract cases
 
