@@ -572,8 +572,9 @@ export class Api {
   // The last 10 runs, newest first.
   workflowRuns(id: string) { return this.get<AiRun[]>(`/workflows/${id}/runs`); }
   // A proposed event on an encrypted calendar is encrypted here, under an id this device picks.
-  // `record`: a proposed extension record the extension host sealed.
-  async applyAiAction(action: AiAction, record: SealedRecord | null = null) {
+  // `record`: a proposed extension record the extension host sealed, or a
+  // note write sealed with the pages key.
+  async applyAiAction(action: AiAction, record: SealedRecord | SealedNote | null = null) {
     if (record) return this.post<AiAction>(`/ai/actions/${action.id}/apply`, { sealed: record });
     if (action.tool !== "events_create" || !(await this.sealing?.encrypts("calendar_events"))) {
       return this.post<AiAction>(`/ai/actions/${action.id}/apply`);
@@ -601,6 +602,9 @@ export class Api {
   aiProposals() { return this.get<AiAction[]>("/ai/actions?status=proposed"); }
   // Changes applied in the last day that can still be undone.
   aiUndoable() { return this.get<AiAction[]>("/ai/actions?status=undoable"); }
+  // Note writes of "Save at once" workflow runs that wait for a device to
+  // encrypt them, oldest first.
+  aiAutoApply() { return this.get<AiAction[]>("/ai/actions?auto_apply=1"); }
   rejectAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/reject`); }
   undoAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/undo`); }
   mcpChanges() { return this.get<AiAction[]>("/ai/actions"); }
@@ -613,6 +617,20 @@ export class Api {
 }
 
 export interface SealedRecord { id: string; ciphertext: string; key_version: number }
+
+// An agent's note write, encrypted on this device and sent with the accept.
+// `created`: the note does not exist yet and the server makes it with the
+// accept. Otherwise `base_updated_at` is the note's updated_at as this
+// device read it, and the server answers 409 when the note changed since.
+// `parent_id`: the folder a new daily note goes in.
+export interface SealedNote extends SealedRecord {
+  category: string | null;
+  date: string | null;
+  tag_names: string[];
+  base_updated_at?: string;
+  created?: true;
+  parent_id?: string;
+}
 
 // `plan` sends pages and relationships without body or summary and answers
 // the ids to open; `write` sends those with them and answers the changes.

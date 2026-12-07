@@ -82,7 +82,8 @@ export class AiSession {
   find(id: string | undefined): Thread | undefined { return this.threads.find((t) => t.id === id); }
 
   // Undecided workspace changes; another service's actions stay in the bar.
-  get proposals(): AiAction[] { return [...this.actions.values()].filter((a) => a.status === "proposed" && !a.remote); }
+  // One a device applies without asking is not the member's to review.
+  get proposals(): AiAction[] { return [...this.actions.values()].filter((a) => a.status === "proposed" && !a.remote && !a.auto_apply); }
   // Accepted workspace changes that can still be taken back.
   get undoable(): AiAction[] { return [...this.actions.values()].filter((a) => a.status === "applied" && a.undoable && !a.remote); }
   latest(action: AiAction) { return this.actions.get(action.id) || action; }
@@ -259,21 +260,88 @@ export class AiSession {
   async decide(action: AiAction, verb: Verb): Promise<boolean> {
     const api = this.store.api;
     try {
-      this.set(await (verb === "apply" ? api.applyAiAction(action, await this.sealedRecord(action)) : verb === "reject" ? api.rejectAiAction(action.id) : api.undoAiAction(action.id)));
+      this.set(await (verb === "apply" ? this.accept(action) : verb === "reject" ? api.rejectAiAction(action.id) : api.undoAiAction(action.id)));
     } catch (e) {
       // A change decided elsewhere comes back as it now stands. A note
       // edited since the change was proposed is fetched again, so the
       // change shows against what the note says now.
-      if (e instanceof ApiError && e.status === 409 && e.data?.action) {
-        this.set(e.data.action);
-        if (verb === "apply" && NOTE_EDITS.has(action.tool)) await this.reload([action]);
-      }
+      const now: AiAction | undefined = e instanceof ApiError && e.status === 409 ? e.data?.action : undefined;
+      if (now) this.set(now);
+      // One of the member's devices applied it while this one asked.
+      const done = verb === "apply" && action.auto_apply && now?.status === "applied";
+      if (now && verb === "apply" && (done || NOTE_EDITS.has(action.tool))) await this.reload([action]);
+      if (done) return true;
       note((e as Error).message || "That didn't work. Try again.", "error");
       return false;
     }
     if (verb !== "reject" && !action.remote) await this.reload([action]);
     return true;
   }
+
+  // Accepts one change. An agent's write to an end-to-end encrypted note is
+  // built and encrypted here and sent with the accept. Refused with 409
+  // while the change still waits, the note changed since this device read
+  // it: it is read and encrypted again, once.
+  private async accept(action: AiAction, earlier: ProposedRecord[] = []): Promise<AiAction> {
+    const { store } = this;
+    const generation = store.generation;
+    const seal = async () => {
+      const sealed = await store.sealedNote(action);
+      if (store.stale(generation)) throw new ApiError(0, "The workspace changed while this request was out.");
+      return sealed;
+    };
+    let sealed = await seal();
+    if (!sealed) return store.api.applyAiAction(action, await this.sealedRecord(action, earlier));
+    let applied: AiAction;
+    try {
+      applied = await store.api.applyAiAction(action, sealed);
+    } catch (e) {
+      if (sealed.created || !(e instanceof ApiError && e.status === 409 && e.data?.action?.status === "proposed")) throw e;
+      sealed = await seal();
+      if (!sealed) throw e;
+      applied = await store.api.applyAiAction(action, sealed);
+    }
+    this.notePages.set(action.id, sealed.id);
+    if (!store.stale(generation)) await store.loadPage(sealed.id).catch(() => {});
+    return applied;
+  }
+
+  // By action id, the note an accepted write to an encrypted note changed
+  // or made. The action itself may name only a date.
+  private notePages = new Map<string, string>();
+
+  // Applies the note writes that "Save at once" workflow runs left waiting
+  // for a device that holds the notes key, oldest first, without asking.
+  // One the server refuses is not tried again in this session. One that
+  // could not be sent, or whose note has an edit not yet sent, waits for
+  // the next sync.
+  async applyWaiting() {
+    const { store } = this;
+    if (this.applying || !store.aiEnabled || !store.holdsNotesKey) return;
+    this.applying = true;
+    const generation = store.generation;
+    try {
+      for (const action of await store.api.aiAutoApply()) {
+        if (store.stale(generation) || !store.holdsNotesKey) return;
+        if (this.refused.has(action.id) || action.status !== "proposed") continue;
+        try {
+          this.set(await this.accept(action));
+        } catch (e) {
+          if (store.stale(generation)) return;
+          const now: AiAction | undefined = e instanceof ApiError && e.status === 409 ? e.data?.action : undefined;
+          // Another of the member's devices applied or dismissed it first.
+          if (now && now.status !== "proposed") this.set(now);
+          else if (!(e instanceof ApiError && e.status === 0)) this.refused.add(action.id);
+        }
+      }
+    } catch {
+      // The next sync asks again.
+    } finally {
+      this.applying = false;
+    }
+  }
+  private applying = false;
+  private refused = new Set<string>();
 
   // A record for an end-to-end encrypted extension collection, encrypted
   // here before it is accepted. `earlier`: the records sealed before it in
@@ -350,10 +418,18 @@ export class AiSession {
       const unsealed: Bulk["failed"] = [];
       for (const action of actions.slice(i, i + BATCH)) {
         try {
+          // Each is built on the note as the one before left it, so these
+          // are accepted one at a time.
+          if (decision === "accept" && (await this.store.sealsNoteOf(action))) {
+            this.actions.set(action.id, await this.accept(action));
+            update({ done: state.done + 1 });
+            continue;
+          }
           const record = decision === "accept" ? await this.sealedRecord(action, proposed) : null;
           if (record) records[action.id] = record;
           chunk.push(action);
         } catch (e) {
+          if (e instanceof ApiError && e.status === 409 && e.data?.action) this.actions.set(action.id, e.data.action);
           unsealed.push({ action, error: (e as Error).message || "That didn't work." });
         }
       }
@@ -386,9 +462,8 @@ export class AiSession {
   async reload(actions: AiAction[]) {
     await this.store.refresh();
     for (const action of actions) {
-      if (NOTE_EDITS.has(action.tool) && typeof action.arguments.id === "string" && this.store.pages.has(action.arguments.id)) {
-        await this.store.loadPage(action.arguments.id).catch(() => {});
-      }
+      const id = this.notePages.get(action.id) ?? (NOTE_EDITS.has(action.tool) ? action.arguments.id : null);
+      if (typeof id === "string" && this.store.pages.has(id)) await this.store.loadPage(id).catch(() => {});
     }
   }
 
@@ -416,6 +491,8 @@ export class AiSession {
     this.loaded = false;
     this.actions.clear();
     this.bulks.clear();
+    this.notePages.clear();
+    this.refused.clear();
   }
 }
 

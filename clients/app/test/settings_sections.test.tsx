@@ -331,6 +331,20 @@ describe("settings sections", () => {
     }
   });
 
+  it("says in a run whether a write to an encrypted note still waits for a device or was added", async () => {
+    vi.useFakeTimers();
+    try {
+      const write = (id: string, status: string) => ({ id, tool: "notes_append", summary: "Add to a note", arguments: { id: "n1" }, status, auto_apply: true, error: null, remote: false, server: null, undoable: false, client: null, created_at: "2026-12-07T07:00:00Z" });
+      const run = { id: "r1", conversation_id: "r1", prompt: "Add the news", reply: "", status: "done", error: null, question: null, actions: [write("x1", "proposed"), write("x2", "applied")], created_at: "2026-12-07T07:00:00Z" };
+      const { el, wait } = await workflows({ workflows: [{ ...saved, id: "e1", name: "News", trigger: "manual" }], workflowRuns: { e1: [run] } });
+      button(rowOf(el, "News"), "Runs").click();
+      await wait();
+      expect([...el.querySelectorAll(".ai-history-thread li")].map((li) => li.querySelector(".muted")?.textContent)).toEqual(["Waiting for one of your devices", "Added when you opened the app"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows a new webhook's secret once", async () => {
     const { el, server, show } = await open();
     await show("Developer");

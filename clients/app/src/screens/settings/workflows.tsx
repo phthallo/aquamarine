@@ -308,7 +308,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
           <Field label="Instructions">
             <textarea rows={5} required maxLength={4000} value={instructions()} onInput={(e) => setInstructions(e.currentTarget.value)} />
           </Field>
-          <Show when={sealed()}><div class="hint">Notes here are end-to-end encrypted, so a workflow can't read or change them.</div></Show>
+          <Show when={sealed()}><div class="hint">Notes here are end-to-end encrypted. A workflow can't read them, and what it writes is added when you next open the app.</div></Show>
           <Show when={!props.webSearch}><div class="hint">Web search isn't set up, so a workflow can't search the web.</div></Show>
           <div class="field" role="group" aria-labelledby="workflow-tools">
             <span class="label" id="workflow-tools">Tools</span>

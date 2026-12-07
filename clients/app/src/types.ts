@@ -586,6 +586,9 @@ export interface AiAction {
   // The device token's name when an MCP client made the change.
   client: string | null;
   created_at: string;
+  // A "Save at once" workflow run proposed it for an encrypted note: a
+  // device that holds the notes key applies it without asking.
+  auto_apply?: boolean;
 }
 
 export type AiSuggestionKind = "task" | "event" | "note" | "person" | "link";

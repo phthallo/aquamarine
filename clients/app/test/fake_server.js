@@ -458,6 +458,7 @@ export function fakeServer(options = {}) {
     const pageMatch = path.match(/^\/pages\/([^/]+)$/);
     if (pageMatch && method === "GET") {
       const page = state.pages.find((p) => p.id === pageMatch[1]);
+      if (!page) return json({ error: "not found" }, 404);
       return json(page.ciphertext ? { ...page, body: null } : { ...page, body: page.body ?? "# Hello\n\nSee [[Other]]" });
     }
     if (pageMatch && method === "PATCH") {
@@ -833,17 +834,22 @@ export function fakeServer(options = {}) {
     state.changes.push({ id: state.cursor, type, record_id: record.id, record: action === "deleted" || type === "Account" ? null : record, action });
   }
 
-  return { fetch, state, change, me };
+  return { fetch, state, change, me, stamp };
 }
 
 // The /ai routes over a fake server: one run that proposes `actions`, and
 // apply, reject and undo that change the server's records the way the
 // tools do. Actions whose id is in `fail` are refused on apply.
 // `saved`: the proposals were made before the app started.
-export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, blocks = /** @type {unknown[] | undefined} */ (undefined) } = {}) {
+// `beforeApply`: runs when an apply arrives, before it is decided, so a test
+// can play another device that got there first.
+export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, blocks = /** @type {unknown[] | undefined} */ (undefined), beforeApply = /** @type {((action: any, stored: Map<string, any>) => void) | undefined} */ (undefined) } = {}) {
   const { state, change } = server;
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-  const stored = new Map(actions.map((a) => [a.id, { error: null, remote: false, server: null, undoable: true, result: null, ...a, status: "proposed" }]));
+  const stored = new Map();
+  // An action an agent run left waiting.
+  const propose = (a) => stored.set(a.id, { error: null, remote: false, server: null, undoable: true, result: null, ...a, status: "proposed" });
+  actions.forEach(propose);
   const undo = new Map();
   const requests = [];
   let prompt = "";
@@ -877,12 +883,35 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
     }
     return { id: a.id };
   }
+  // In a workspace whose pages are end-to-end encrypted the server cannot
+  // apply these; a device sends the note's ciphertext with the accept.
+  const sealsNote = (a) => (a.tool === "notes_create" || a.tool === "notes_append") && !!state.encrypted.aquamarine?.pages;
+  // Saves the note a device sealed. Answers why not, when the accept is
+  // refused and the action keeps waiting.
+  function saveSealedNote(a, sealed) {
+    if (!sealed?.ciphertext) return "The app saves it.";
+    const saved = { ciphertext: sealed.ciphertext, key_version: sealed.key_version, category: sealed.category, note_date: sealed.date, tags: sealed.tag_names };
+    if (sealed.created) {
+      const page = { id: sealed.id, kind: a.arguments.kind || "page", title: null, parent_id: sealed.parent_id || a.arguments.parent_id || null, links: [], ...saved, updated_at: server.stamp() };
+      state.pages.push(page);
+      change("Page", page, "created");
+      undo.set(a.id, () => { state.pages.splice(state.pages.indexOf(page), 1); change("Page", page, "deleted"); });
+      return null;
+    }
+    const page = state.pages.find((p) => p.id === sealed.id);
+    if (sealed.base_updated_at !== page.updated_at) return "The note changed since this device read it.";
+    const before = { ciphertext: page.ciphertext, key_version: page.key_version };
+    Object.assign(page, saved, { updated_at: server.stamp() });
+    change("Page", page);
+    undo.set(a.id, () => { Object.assign(page, before, { updated_at: server.stamp() }); change("Page", page); });
+    return null;
+  }
   const fetch = async (input, init = {}) => {
     const url = String(input);
     const path = new URL(url).pathname.replace(/^\/api\/v1/, "");
     if (!path.startsWith("/ai/")) return server.fetch(url, init);
     const method = init.method || "GET";
-    requests.push({ method, path, body: init.body ? JSON.parse(init.body) : null });
+    requests.push({ method, path, query: new URL(url).search, body: init.body ? JSON.parse(init.body) : null });
     if (path === "/ai/settings") return json({ ai_enabled: true, ready: true, providers: [], servers: [], ai_instructions: "" });
     if (path === "/ai/runs" && method === "POST") {
       const body = JSON.parse(init.body);
@@ -896,6 +925,10 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
     if (polled) { listed = true; return json(run("done", polled[1])); }
     if (path === "/ai/actions" && new URL(url).searchParams.get("status") === "proposed") {
       return json([...stored.values()].filter((a) => a.status === "proposed" && listed).reverse());
+    }
+    // Oldest first.
+    if (path === "/ai/actions" && new URL(url).searchParams.get("auto_apply") === "1") {
+      return json([...stored.values()].filter((a) => a.status === "proposed" && a.auto_apply));
     }
     if (path === "/ai/actions/batch") {
       const { ids, decision } = JSON.parse(init.body);
@@ -914,15 +947,24 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
       return json(stored.get(a.id));
     }
     const m = path.match(/^\/ai\/actions\/([^/]+)\/(apply|reject|undo)$/);
-    const [status, body] = m ? decide(m[1], m[2]) : [404, { error: "not found" }];
+    const [status, body] = m ? decide(m[1], m[2], init.body ? JSON.parse(init.body).sealed : undefined) : [404, { error: "not found" }];
     return json(body, status);
   };
-  function decide(id, verb) {
+  function decide(id, verb, sealed) {
+    if (verb === "apply" && stored.has(id)) beforeApply?.(stored.get(id), stored);
     const a = stored.get(id);
     if (!a) return [404, { error: "not found" }];
     if (verb === "apply") {
+      if (a.status !== "proposed") return [409, { error: `This change was already ${a.status}.`, action: a }];
       if (fail[a.id]) return [422, { error: fail[a.id] }];
-      stored.set(a.id, { ...a, status: "applied", result: apply(a) });
+      if (sealsNote(a)) {
+        const refusal = saveSealedNote(a, sealed);
+        if (refusal) return [409, { error: refusal, action: a }];
+        // The written text is not kept once the note is saved.
+        stored.set(a.id, { ...a, status: "applied", arguments: { id: sealed.id }, result: null });
+      } else {
+        stored.set(a.id, { ...a, status: "applied", result: apply(a) });
+      }
     } else if (verb === "reject") {
       stored.set(a.id, { ...a, status: "rejected" });
     } else {
@@ -933,7 +975,7 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
   }
   // Proposals list once a run made them, as the server lists them after a reload.
   let listed = saved;
-  return { fetch, requests };
+  return { fetch, requests, propose };
 }
 
 export function memoryStorage(initial = {}) {
