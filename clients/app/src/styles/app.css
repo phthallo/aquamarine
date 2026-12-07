@@ -796,8 +796,9 @@ button.event:not(.block):hover { background: var(--state-hover); }
 .page:has(> .today-timeline) { --page-max: 672px; }
 .page > header.tl-head { justify-content: flex-start; gap: 10px; }
 .tl-head .day-nav { display: flex; gap: 2px; align-self: center; }
-:is(.tl-head .day-nav, .page > header .title-group .stepper) .icon-btn { width: 28px; height: 28px; }
-.tl-head .tl-head-menu { margin-left: auto; }
+:is(.tl-head .day-nav, .calendar-page > header .actions > .stepper) .icon-btn { width: 28px; height: 28px; }
+.tl-head .tl-head-menu { flex: none; margin-left: auto; }
+.tl-head h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Narrow, the link takes a row of its own so the day's name and the menu keep theirs. */
 [data-tile="compact"] .page > header.tl-head:has(.back-today) { flex-wrap: wrap; row-gap: 4px; }
 [data-tile="compact"] .tl-head .back-today { order: 1; flex-basis: 100%; justify-content: flex-start; }
@@ -2414,7 +2415,14 @@ span.ai-due { cursor: default; line-height: 22px; }
 .widget-body.screen > .calendar-page { padding-bottom: 12px; }
 .calendar-page > header { flex: none; }
 .calendar-page > header.compact { flex-wrap: nowrap; }
-.calendar-page > header.compact h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The title group's basis, not the title, decides when the header wraps,
+   so a longer date never pushes the actions (and the arrows) to a new row.
+   Wrapped, the actions keep to the right edge. */
+.calendar-page > header .title-group { flex: 1 1 18rem; }
+.calendar-page > header .actions { flex: none; margin-left: auto; }
+.calendar-page > header h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Short of room, the zone gives way before the dates. */
+.calendar-page > header .zone-chip { flex-shrink: 100; }
 .calendar-page > header .zone-chip { max-width: 16em; }
 .calendar-page > header.compact .zone-chip { max-width: 8em; }
 .zone-dialog .zone { width: 100%; }
@@ -2483,8 +2491,8 @@ span.ai-due { cursor: default; line-height: 22px; }
    secondary actions, the More menu and the one filled primary action. */
 :is(.page > header, .ext-html > header) .actions > :not(:first-child):is(.overflow-menu, .ext-overflow) { padding-left: 8px; margin-left: 2px; border-left: 1px solid var(--line); }
 .page > header .title-group { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.page > header .title-group .stepper { display: flex; align-items: center; gap: 2px; }
-.page > header .title-group .today-btn { margin-inline: 2px; }
+.calendar-page > header .actions > .stepper { display: flex; align-items: center; gap: 2px; }
+.calendar-page > header .today-btn { margin-inline: 2px; }
 .zone-chip { min-width: 0; }
 .zone-chip span { overflow: hidden; text-overflow: ellipsis; }
 .view-picker .chev { color: var(--ink-3); margin-left: -2px; }

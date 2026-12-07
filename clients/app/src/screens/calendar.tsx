@@ -28,7 +28,7 @@ import { OverflowMenu } from "~/ui/overflow-menu";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
 import { coreRef } from "../links";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
-import { atMost, useTileSize } from "~/ui/responsive";
+import { atMost, useTileSize, WIDE_WIDTH, type TileSize } from "~/ui/responsive";
 import { fmtDate, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, parseTime } from "../format";
 import { HOUR_HEIGHT, addDays, blockStyle, isShort, lanes, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, type Timed } from "../calendar";
 import { dayOf as dayIn, fromInput, instant, showCalendarZone, toInput, validTimezone } from "../zone";
@@ -98,6 +98,9 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
   let head: HTMLElement | undefined;
   const size = useTileSize(() => head);
   const compact = () => atMost(size(), "medium");
+  // Below this the header has no room for Autoplan and Focus beside the
+  // dates and would wrap, so they move into the More menu.
+  const secondary = (): TileSize => (width() && width() < WIDE_WIDTH ? "full" : "medium");
   const workspaceZone = () => validTimezone(store().pref("timezone")) || deviceZone();
   const [pickedZone, setPickedZone] = createSignal(storedZone());
   const zone = () => pickedZone() || workspaceZone();
@@ -454,11 +457,6 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
       <header ref={measure} classList={{ compact: compact() }}>
         <div class="title-group">
           <h1>{title()}</h1>
-          <Stepper unit={STEP_LABEL[mode()]} onStep={step}>
-            <Show when={!compact()}>
-              <Button size="sm" variant="outline" class="today-btn" onClick={() => setAnchor(today())}>Today</Button>
-            </Show>
-          </Stepper>
           <Show when={pickedZone()}>{(z) => (
             <Chip tone="warn" class="zone-chip" title="Change the timezone the calendar is shown in" onClick={() => setZoneOpen(true)}>
               <Globe size={12} aria-hidden="true" /><span>Shown in {z()}</span>
@@ -492,11 +490,17 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
             </DropdownMenuContent>
           </DropdownMenu>
           <OverflowMenu actions={[
-            { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into the free time of the days shown", disabled: store().offline || planning(), run: planRange },
-            { label: "Focus", icon: Timer, collapse: "medium", title: "Focus on the task scheduled now", run: focusNow },
+            { label: "Autoplan", icon: CalendarClock, collapse: secondary(), title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into the free time of the days shown", disabled: store().offline || planning(), run: planRange },
+            { label: "Focus", icon: Timer, collapse: secondary(), title: "Focus on the task scheduled now", run: focusNow },
             { label: "Calendars", icon: CalendarCog, collapse: "full", title: "Connected calendars", run: () => setSourcesOpen(true) },
             { label: "New event", icon: Plus, primary: true, run: newEvent }
           ]} />
+          {/* Last, so the arrows keep their place when the title changes length. */}
+          <Stepper unit={STEP_LABEL[mode()]} onStep={step}>
+            <Show when={!compact()}>
+              <Button size="sm" variant="outline" class="today-btn" onClick={() => setAnchor(today())}>Today</Button>
+            </Show>
+          </Stepper>
         </div>
       </header>
       <Dialog open={zoneOpen()} onOpenChange={setZoneOpen}>
