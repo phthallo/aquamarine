@@ -99,7 +99,7 @@ Pressing "Create" sends one request with the name only. The app's form has no sc
 
 **Permissions.** Making or signing out a token needs a signed-in session, or a token with `write:settings`. A token acts with the member's rights, narrowed by its scopes. Scopes are checked before any request reaches the data. Whether a role (owner or member) limits making tokens, and what happens to a removed member's tokens, are not confirmed.
 
-**Encryption.** A normal token never sees the content of an encrypted collection; the server cannot read it either. A token with keys, made on the desktop app by a full session that holds the account key, carries the keys of the chosen collections so an MCP client can read (and optionally change) them. It reaches only pages, calendar events and extension records. Revoke and re-key replaces the keys of those collections so the old token's copy no longer works.
+**Encryption.** A normal token never sees the content of an encrypted collection; the server cannot read it either, except while a member has given it a key copy of the collection for one workflow, which lets it read the collection during that workflow's runs ([workflows](../workflows.md#key-copies)). A token with keys, made on the desktop app by a full session that holds the account key, carries the keys of the chosen collections so an MCP client can read (and optionally change) them. It reaches only pages, calendar events and extension records. Revoke and re-key replaces the keys of those collections so the old token's copy no longer works.
 
 **Offline and sync.** Token management needs the server. A client using a token has no outbox of the app's kind; a failed call is the client's to retry ([records and sync](../foundations/records-and-sync.md)).
 

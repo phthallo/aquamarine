@@ -771,6 +771,8 @@ export interface ToolProperty {
   maximum?: number;
   maxLength?: number;
   "x-input"?: string;
+  // An array's elements.
+  items?: ToolProperty;
 }
 
 // A tool a workflow may run by itself. `server` and `server_id` name the
@@ -801,6 +803,9 @@ export interface Workflow extends WorkflowAttrs {
   // The copies of collection keys the server holds for this workflow; an
   // older server leaves it out.
   key?: WorkflowKey | null;
+  // "Save at once" writes to encrypted notes that wait for one of the
+  // member's devices; a server that does not count them leaves it out.
+  waiting_for_device?: number;
 }
 
 // `expires_at` is on the workspace's clock with its offset. `expired`: the

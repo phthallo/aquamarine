@@ -51,7 +51,8 @@ The heading "Notifications" has a "Mark all read" button, shown only while somet
   - `routines/<id>` opens that routine: the run in progress if there is one, otherwise the Start view, which starts a run only on "Start" ([routine runs](../routines/routine-runs.md#starting)).
   - `pages/<id>` opens that note.
   - `tasks/<id>` opens that task.
-  - `settings/ai?workflow=<id>` (a workflow notification) opens Settings, "Models and tools", with that workflow's runs open.
+  - `settings/ai?workflow=<id>` (a workflow notification) opens Settings, "Models and tools", with that workflow's runs open. The notice before a workflow's key copy ends and the notice that a copy was removed because a collection moved to a new key use it too.
+  - `settings/encryption` opens Settings, "Encryption". The notification a member gets when another member gives a workflow a key copy uses it ([workflows](../workflows.md#key-copies)).
   - any other address beginning with `settings` opens Settings (the root, whatever follows).
   - `today` or `tasks` open that screen. `inbox` opens the Tasks list view filtered to the status "Unscheduled".
   - any other address opens nothing: the row is plain text, and "Mark read" marks it.

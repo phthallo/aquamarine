@@ -1074,8 +1074,16 @@ pub fn keys_workflow_key(app: AppHandle, state: State<Keys>, request: workflow_k
             held(&inner, &request.account_id, extension_id, collection, *version)?;
         }
     }
+    let pins: workflow_key::Pins = store::read(&app, workflow_key::PINS_NAME)?
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    let pin = workflow_key::pin(&pins, &request.server, &request.holder_public_key);
     let (title, text) = workflow_key::statement(&grant);
-    ask(&app, &title, text, "Give the server the key")?;
+    ask(&app, &title, workflow_key::warned(text, &pin), "Give the server the key")?;
+    if pin != workflow_key::Pin::Same {
+        let json = serde_json::to_vec(&workflow_key::pinned(pins, &request.server, &request.holder_public_key)).map_err(Error::other)?;
+        store::write(&app, workflow_key::PINS_NAME, &json)?;
+    }
     let inner = lock(&state)?;
     signer_of(&inner)?;
     let collections = request
@@ -1095,7 +1103,7 @@ pub fn keys_workflow_key(app: AppHandle, state: State<Keys>, request: workflow_k
                 grant.search_host.is_some(),
             );
             let (ephemeral_public_key, wrapped_key) = crypto::wrap(key, &request.holder_public_key, &aad)?;
-            Ok(workflow_key::Copy { extension_id: extension_id.clone(), collection: collection.clone(), key_version: *version, ephemeral_public_key, wrapped_key })
+            Ok(workflow_key::WrappedCopy { extension_id: extension_id.clone(), collection: collection.clone(), key_version: *version, ephemeral_public_key, wrapped_key })
         })
         .collect::<Result<Vec<_>>>()?;
     Ok(workflow_key::Body {

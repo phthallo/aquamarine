@@ -4,7 +4,8 @@ import type { ToolProperty, WorkflowTool } from "../../types";
 // What the form holds for each argument: an input's text, or a checkbox's state.
 export type ToolValues = Record<string, string | boolean>;
 
-type Kind = "select" | "checkbox" | "number" | "text" | "textarea" | "json";
+// "list": an array of strings, typed as one line separated by commas.
+type Kind = "select" | "checkbox" | "number" | "text" | "textarea" | "list" | "json";
 
 // As in the extension forms (`fieldKind` in extensions/ui.js).
 const LONG_TEXT = 200;
@@ -21,17 +22,23 @@ function kindOf(prop: ToolProperty): Kind {
   if (type === "boolean") return "checkbox";
   if (type === "integer" || type === "number") return "number";
   if (type === "string") return prop["x-input"] === "textarea" || (prop.maxLength ?? 0) > LONG_TEXT ? "textarea" : "text";
+  if (type === "array" && prop.items && typeof prop.items === "object" && typeOf(prop.items) === "string" && !prop.items.enum) return "list";
   return "json";
 }
 
 const labelOf = (key: string, prop: ToolProperty) => prop.title || (key.charAt(0).toUpperCase() + key.slice(1)).replace(/[_-]+/g, " ");
 
+// The required arguments first, in the order `required` lists them, then the
+// others in the properties' order: a server may list the properties
+// alphabetically, which puts "ends_at" before "starts_at".
 function fieldsOf(tool: WorkflowTool) {
-  const required = new Set(tool.input_schema?.required ?? []);
-  return Object.entries(tool.input_schema?.properties ?? {}).map(([key, given]) => {
+  const required = tool.input_schema?.required ?? [];
+  const fields = Object.entries(tool.input_schema?.properties ?? {}).map(([key, given]) => {
     const prop: ToolProperty = given && typeof given === "object" ? given : {};
-    return { key, prop, kind: kindOf(prop), label: labelOf(key, prop), required: required.has(key) };
+    return { key, prop, kind: kindOf(prop), label: labelOf(key, prop), required: required.includes(key) };
   });
+  const rank = (key: string) => required.indexOf(key);
+  return [...fields.filter((f) => f.required).sort((a, b) => rank(a.key) - rank(b.key)), ...fields.filter((f) => !f.required)];
 }
 
 // The inputs' values for `saved` arguments, or for the schema's defaults.
@@ -40,6 +47,7 @@ export function toolValues(tool: WorkflowTool, saved?: Record<string, unknown> |
   for (const { key, prop, kind } of fieldsOf(tool)) {
     const value = saved && key in saved ? saved[key] : prop.default;
     if (kind === "checkbox") values[key] = value === true;
+    else if (kind === "list") values[key] = Array.isArray(value) ? value.join(", ") : "";
     else if (kind === "json") values[key] = value === undefined ? "" : JSON.stringify(value, null, 2);
     else if (kind === "select") values[key] = prop.enum!.includes(value) ? String(value) : "";
     else values[key] = value == null ? "" : String(value);
@@ -68,6 +76,8 @@ export function toolArguments(tool: WorkflowTool, values: ToolValues): { argumen
       if (!Number.isFinite(number)) return { error: `${label} must be a number.` };
       if (typeOf(prop) === "integer" && !Number.isInteger(number)) return { error: `${label} must be a whole number.` };
       out[key] = number;
+    } else if (kind === "list") {
+      out[key] = text.split(",").map((item) => item.trim()).filter(Boolean);
     } else if (kind === "select") {
       out[key] = prop.enum!.find((v) => String(v) === text);
     } else if (kind === "json") {
@@ -83,7 +93,7 @@ export function toolArguments(tool: WorkflowTool, values: ToolValues): { argumen
   return { arguments: out };
 }
 
-// One input for each argument of `tool`, in the schema's order.
+// One input for each argument of `tool`, the required ones first.
 export function ToolFields(props: { tool: WorkflowTool; values: ToolValues; onChange: (key: string, value: string | boolean) => void }) {
   const text = (key: string) => String(props.values[key] ?? "");
   const fields = () => fieldsOf(props.tool);
@@ -118,6 +128,9 @@ export function ToolFields(props: { tool: WorkflowTool; values: ToolValues; onCh
                   </Match>
                   <Match when={f.kind === "text"}>
                     <input type="text" id={id} aria-describedby={described} required={f.required} placeholder={placeholder} maxLength={f.prop.maxLength} value={text(f.key)} onInput={set} />
+                  </Match>
+                  <Match when={f.kind === "list"}>
+                    <input type="text" id={id} aria-describedby={described} required={f.required} placeholder={f.required ? "Separate with commas" : "Optional, separate with commas"} value={text(f.key)} onInput={set} />
                   </Match>
                   <Match when={f.kind === "textarea"}>
                     <textarea id={id} aria-describedby={described} rows={4} required={f.required} placeholder={placeholder} maxLength={f.prop.maxLength} value={text(f.key)} onInput={set} />

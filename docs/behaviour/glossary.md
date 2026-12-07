@@ -152,6 +152,8 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Account key.** The key that lets this person's devices open an encrypted workspace's records. A device must be approved before it holds it.
 
+**Key copy.** A copy of an encrypted collection's key that a member gives the server for one workflow, from the desktop app, so that the workflow's runs can read that collection while no device is on. It ends on a date the member chooses (7, 30 or 90 days) and on other events. While it exists, the server can read the whole collection. See [workflows](workflows.md#key-copies).
+
 **Workspace folder.** The folder on disk where the desktop app keeps a Markdown copy of the workspace's notes and task lists, which the user may also edit with other tools. Desktop only. Never called a vault in these documents.
 
 **Token scope.** What an API token may do (for example read pages, write tasks). Tokens for the API, MCP clients and the browser extension carry scopes.

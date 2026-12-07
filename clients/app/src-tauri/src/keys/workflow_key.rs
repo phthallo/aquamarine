@@ -3,11 +3,14 @@
 // webview chooses every argument, so the statement is built here from the
 // same values that are wrapped or sent, and names each of them.
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 pub const DAYS: [u32; 3] = [7, 30, 90];
 
 #[derive(Deserialize)]
 pub struct Request {
+    // The server the webview talks to, as its origin; holder keys are pinned per server.
+    pub server: String,
     pub account_id: String,
     pub workflow_id: String,
     pub workflow_name: String,
@@ -26,7 +29,7 @@ pub struct Request {
 }
 
 #[derive(Serialize)]
-pub struct Copy {
+pub struct WrappedCopy {
     pub extension_id: String,
     pub collection: String,
     pub key_version: u32,
@@ -37,7 +40,7 @@ pub struct Copy {
 // What the webview sends as the grant, beside the workflow's own fields.
 #[derive(Serialize)]
 pub struct Body {
-    pub collections: Vec<Copy>,
+    pub collections: Vec<WrappedCopy>,
     pub expires_at: String,
     pub provider_host: String,
     pub web_search: bool,
@@ -226,6 +229,46 @@ pub fn statement(grant: &Grant) -> (String, String) {
     (format!("Give the server a key to {titles}?"), text)
 }
 
+// The holder key each server used the last time this device gave it a
+// workflow key, by server origin. The webview names the holder key, so a
+// changed one is stated before anything is wrapped to it.
+pub type Pins = BTreeMap<String, String>;
+
+pub const PINS_NAME: &str = "workflow_holder_keys";
+
+pub const HOLDER_CHANGED: &str = "This server's key for holding workflow keys has changed since you last did this. Continue only if you expect that, for example after the server was reinstalled.";
+
+#[derive(Debug, PartialEq)]
+pub enum Pin {
+    First,
+    Same,
+    Changed,
+}
+
+// "https://Example.com/" and "https://example.com" are one server.
+pub fn origin(server: &str) -> String {
+    server.trim().trim_end_matches('/').to_ascii_lowercase()
+}
+
+pub fn pin(pins: &Pins, server: &str, holder_public_key: &str) -> Pin {
+    match pins.get(&origin(server)) {
+        None => Pin::First,
+        Some(known) if known == holder_public_key => Pin::Same,
+        Some(_) => Pin::Changed,
+    }
+}
+
+// The statement with the warning first when the holder key changed.
+pub fn warned(text: String, pin: &Pin) -> String {
+    if *pin == Pin::Changed { format!("{HOLDER_CHANGED}\n\n{text}") } else { text }
+}
+
+// The pins after the person said yes: the server's entry is now this key.
+pub fn pinned(mut pins: Pins, server: &str, holder_public_key: &str) -> Pins {
+    pins.insert(origin(server), holder_public_key.to_string());
+    pins
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{crypto, messages};
@@ -238,6 +281,7 @@ mod tests {
 
     fn request(collections: &[(&str, &str)]) -> Request {
         Request {
+            server: "https://aquamarine.example".into(),
             account_id: "a1".into(),
             workflow_id: "w1".into(),
             workflow_name: "Morning news".into(),
@@ -365,6 +409,21 @@ If you did not ask for this, cancel."
         assert!(body.contains("runs of \"News • Nothing leaves this device.\" can read"));
         assert!(body.contains("your AI model at api.anthropic.com ok."));
         assert!(!body.contains('\0') && !body.contains('\r'));
+    }
+
+    #[test]
+    fn warns_first_when_a_servers_holder_key_changed_and_pins_per_server() {
+        let pins = pinned(Pins::new(), "https://Aquamarine.example/", "K1");
+        assert_eq!(pin(&Pins::new(), "https://aquamarine.example", "K1"), Pin::First);
+        assert_eq!(pin(&pins, "https://aquamarine.example", "K1"), Pin::Same);
+        assert_eq!(pin(&pins, "https://aquamarine.example", "K2"), Pin::Changed);
+        assert_eq!(pin(&pins, "https://other.example", "K2"), Pin::First);
+        assert_eq!(warned("Body".into(), &Pin::Same), "Body");
+        assert_eq!(warned("Body".into(), &Pin::First), "Body");
+        assert_eq!(warned("Body".into(), &Pin::Changed), format!("{HOLDER_CHANGED}\n\nBody"));
+        let moved = pinned(pins, "https://aquamarine.example", "K2");
+        assert_eq!(pin(&moved, "https://aquamarine.example", "K2"), Pin::Same);
+        assert_eq!(moved.len(), 1);
     }
 
     #[test]

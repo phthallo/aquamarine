@@ -31,17 +31,19 @@ function wrapped(request: WorkflowKeyRequest): WorkflowKeyGrant {
 // Settings with Notes end-to-end encrypted in workspace a1. `desktop`: the
 // app runs on a desktop that holds the whole account key and the Notes key,
 // and its native dialog answers with `dialog`.
-async function open(options: Record<string, unknown> & { desktop?: boolean; dialog?: (r: WorkflowKeyRequest) => Promise<WorkflowKeyGrant>; section?: string } = {}) {
-  const { desktop, dialog, section = "models-and-tools", ...rest } = options;
+// `calendar`: Calendar is end-to-end encrypted too; `held`: the collections
+// the desktop holds keys for, every one when left out.
+async function open(options: Record<string, unknown> & { desktop?: boolean; dialog?: (r: WorkflowKeyRequest) => Promise<WorkflowKeyGrant>; section?: string; calendar?: boolean; held?: string[] } = {}) {
+  const { desktop, dialog, section = "models-and-tools", calendar, held, ...rest } = options;
   const server = fakeServer({ ai: {}, ...rest });
-  server.state.encrypted[CORE] = { pages: 1 };
+  server.state.encrypted[CORE] = calendar ? { pages: 1, calendar_events: 1 } : { pages: 1 };
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
   const keys = keysFor(store);
   const backend = (keys as unknown as { backend: KeyBackend }).backend;
   const command = vi.fn(dialog ?? (async (r: WorkflowKeyRequest) => wrapped(r)));
   if (desktop) {
-    vi.spyOn(keys, "holds").mockReturnValue(true);
+    vi.spyOn(keys, "holds").mockImplementation((_e: string, c: string) => !held || held.includes(c));
     vi.spyOn(keys, "grantsWorkflowKeys", "get").mockReturnValue(true);
     backend.workflowKey = command;
   }
@@ -58,22 +60,23 @@ async function open(options: Record<string, unknown> & { desktop?: boolean; dial
     field.dispatchEvent(new Event("input", { bubbles: true }));
   };
   const submit = async () => { form().dispatchEvent(new Event("submit", { cancelable: true })); await wait(); };
-  const edit = async (name: string) => {
+  const pick = async (name: string, action: string) => {
     const trigger = el.querySelector<HTMLElement>(`[aria-label="${name} actions"]`)!;
     trigger.focus();
     trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await wait();
-    const entry = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].filter((i) => i.textContent === "Edit").at(-1)!;
+    const entry = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].filter((i) => i.textContent === action).at(-1)!;
     entry.focus();
     entry.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await wait(450);
   };
+  const edit = (name: string) => pick(name, "Edit");
   const answer = async (action: string) => {
     const ask = document.querySelector<HTMLElement>(".confirm")!;
     button(ask, action).click();
     await wait();
   };
-  return { server, store, el, form, box, sent, section: section_, type, submit, edit, answer, command };
+  return { server, store, el, form, box, sent, section: section_, type, submit, edit, pick, answer, command };
 }
 
 describe("a workflow's key to encrypted data", () => {
@@ -99,7 +102,7 @@ describe("a workflow's key to encrypted data", () => {
     await submit();
 
     expect(command.mock.calls.map(([r]) => r)).toEqual([{
-      account_id: "a1", workflow_id: "w1", workflow_name: "Morning news", collections: [[CORE, "pages", 1]], days: 7,
+      server: "https://s", account_id: "a1", workflow_id: "w1", workflow_name: "Morning news", collections: [[CORE, "pages", 1]], days: 7,
       provider_host: "api.anthropic.com", holder_public_key: "holder-public-key", web_search: true, search_host: "api.search.brave.com", saves: false, shared: false
     }]);
     expect(sent("POST", "/workflows")[0]).toMatchObject({ name: "Morning news", fetches: false, remote_server_ids: [] });
@@ -205,5 +208,40 @@ describe("a workflow's key to encrypted data", () => {
     await submit();
     expect(sent("PATCH", "/workflows/w1")[0].key).toBeUndefined();
     expect(rowOf(el, "Morning news").querySelector(".hint")!.textContent).toBe("Only when you run it");
+  });
+
+  it("on Renew of a key this desktop does not hold, warns that saving removes the copy and asks nothing", async () => {
+    const calendarKey = { ...notesKey("2027-01-06T11:00:00.000+11:00"), collections: [{ extension_id: CORE, collection: "calendar_events", key_version: 1, label: "Calendar" }] };
+    const { form, box, type, edit, submit, section, sent, command } = await open({ desktop: true, calendar: true, held: ["pages"], workflows: [{ ...saved, id: "w1", name: "Morning news", key: calendarKey }] });
+    await edit("Morning news");
+    button(section()!, "Renew").click();
+    await wait();
+    expect(box("Notes")!.checked).toBe(false);
+    type("textarea", "Summarise this week's notes");
+    expect(form().textContent).toContain("Saving removes the server's copy of the key");
+    await submit();
+    expect(command).not.toHaveBeenCalled();
+    expect(sent("PATCH", "/workflows/w1")[0].key).toBeUndefined();
+  });
+
+  it("says a new workflow was made without a key when the server refuses the grant", async () => {
+    const { el, box, type, submit, server } = await open({ desktop: true, dialog: async (r) => ({ ...wrapped(r), saves: !r.saves }) });
+    button(el, "Add workflow").click();
+    await wait();
+    type("#workflow-name", "Morning news");
+    type("textarea", "Summarise yesterday's notes");
+    box("Notes")!.click();
+    await submit();
+    expect(server.state.workflows.map((w: { name: string; key?: unknown }) => [w.name, w.key ?? null])).toEqual([["Morning news", null]]);
+    expect(document.body.textContent).toContain("Created Morning news. It can't read encrypted data: This workflow's Changes setting changed since you confirmed. Confirm again.");
+  });
+
+  it("says on delete that changes waiting for a device are discarded", async () => {
+    const { pick } = await open({ workflows: [{ ...saved, id: "w1", name: "Diary", saves: true, waiting_for_device: 2 }, { ...saved, id: "w2", name: "Digest" }] });
+    await pick("Diary", "Delete");
+    expect(document.body.textContent).toContain("Deleted Diary. Its run history goes with it. Its 2 changes waiting for one of your devices are discarded.");
+    await pick("Digest", "Delete");
+    expect(document.body.textContent).toContain("Deleted Digest. Its run history goes with it.");
+    expect(document.body.textContent).not.toContain("Digest. Its run history goes with it. Its");
   });
 });

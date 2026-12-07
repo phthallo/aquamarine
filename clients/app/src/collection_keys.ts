@@ -394,13 +394,13 @@ export class CollectionKeys {
 
   // Asks in a native dialog, then answers the grant for a workflow, with the
   // collections' current key versions.
-  async workflowKey(request: Omit<WorkflowKeyRequest, "account_id" | "collections"> & { collections: [string, string][] }) {
+  async workflowKey(request: Omit<WorkflowKeyRequest, "server" | "account_id" | "collections"> & { collections: [string, string][] }) {
     const collections = request.collections.map(([extensionId, collection]): [string, string, number] => {
       const version = this.version(extensionId, collection);
       if (version == null) throw new Error(`${extensionId}'s ${collection} are not end-to-end encrypted`);
       return [extensionId, collection, version];
     });
-    return this.backend.workflowKey({ ...request, account_id: this.accountId(), collections });
+    return this.backend.workflowKey({ ...request, server: new URL(this.api.server).origin, account_id: this.accountId(), collections });
   }
 
   encryptedCollections(): [string, string][] {

@@ -112,6 +112,8 @@ export interface KeyTokenBody { secret: string; secret_digest: string; public_ke
 // What keys_workflow_key is asked for; see `Request` in
 // src-tauri/src/keys/workflow_key.rs.
 export interface WorkflowKeyRequest {
+  // The server's origin: the app pins the holder key per server.
+  server: string;
   account_id: string; workflow_id: string; workflow_name: string;
   collections: [string, string, number][];
   days: number; provider_host: string; holder_public_key: string;

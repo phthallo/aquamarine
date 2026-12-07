@@ -445,20 +445,38 @@ describe("settings sections", () => {
     }
   });
 
+  it("shows a run's error once when it is the error of one of its changes", async () => {
+    vi.useFakeTimers();
+    try {
+      const failed = { id: "x1", tool: "events_create", summary: "Create event", arguments: {}, status: "failed", auto_apply: false, error: "starts_at is not a time", remote: false, server: null, undoable: false, client: null, created_at: "2026-12-07T07:00:00Z" };
+      const run = { id: "r1", conversation_id: "r1", prompt: "Create an event", reply: null, status: "failed", error: "starts_at is not a time", question: null, actions: [failed], created_at: "2026-12-07T07:00:00Z" };
+      const other = { ...run, id: "r2", error: "Local returned an error (500).", actions: [] };
+      const { el, wait } = await workflows({ workflows: [{ ...saved, id: "e1", name: "Event", trigger: "manual" }], workflowRuns: { e1: [run, other] } });
+      button(rowOf(el, "Event"), "Runs").click();
+      await wait();
+      expect(el.querySelector(".ai-history-thread")!.textContent!.split("starts_at is not a time")).toHaveLength(2);
+      expect([...el.querySelectorAll(".ai-history-thread .ai-error")].map((p) => p.textContent)).toEqual(["Local returned an error (500)."]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   const notion = { id: "s1", name: "Notion", url: "https://mcp.notion.com/mcp", enabled: true, auth_kind: "none", status: "ready", last_error: null, tools: [] };
+  // The server lists properties alphabetically, so the required one is last.
   const workflowTools = [
     {
       name: "routines_start", label: "Start a routine", description: "Starts a routine now.", server: null, server_id: null,
       input_schema: {
         type: "object",
         properties: {
-          routine_id: { type: "string", title: "Routine", description: "The routine's id." },
           count: { type: "integer" },
-          ratio: { type: "number" },
-          notify: { type: "boolean" },
           mode: { type: "string", enum: ["quick", "full"] },
           note: { type: "string", maxLength: 2000 },
-          options: { type: "object" }
+          notify: { type: "boolean" },
+          options: { type: "object" },
+          ratio: { type: "number" },
+          routine_id: { type: "string", title: "Routine", description: "The routine's id." },
+          tags: { type: "array", items: { type: "string" } }
         },
         required: ["routine_id"]
       }
@@ -501,9 +519,13 @@ describe("settings sections", () => {
       expect(described(field("Tool"))).toEqual(["Tool", "Starts a routine now."]);
       expect(described(field("Routine"))).toEqual(["Routine", "The routine's id."]);
       expect(field("Routine").required).toBe(true);
+      // The required argument comes first, whatever the schema's order.
+      expect([...field("Routine").closest(".ai-fields")!.querySelectorAll(".field > .label, .field > label.check")].map((l) => l.textContent))
+        .toEqual(["Routine", "Count", "Mode", "Note", "Notify", "Options", "Ratio", "Tags"]);
       expect(field("Note").tagName).toBe("TEXTAREA");
       type(field("Count"), "3");
       type(field("Ratio"), "0.5");
+      type(field("Tags"), " morning, ,gym ");
       box("Notify")!.click();
       type(field("Options"), "{bad");
       submit(form());
@@ -543,7 +565,7 @@ describe("settings sections", () => {
       await wait();
 
       expect(posted()).toEqual([
-        { ...plain, name: "Morning", instructions: null, tool: "routines_start", tool_arguments: { routine_id: "r1", count: 3, ratio: 0.5, notify: true, options: { a: [1] } } },
+        { ...plain, name: "Morning", instructions: null, tool: "routines_start", tool_arguments: { routine_id: "r1", count: 3, notify: true, options: { a: [1] }, ratio: 0.5, tags: ["morning", "gym"] } },
         { ...plain, name: "Search", instructions: null, tool: "notion__search", tool_arguments: { query: "plans" }, remote_server_ids: ["s1"] },
         { ...plain, name: "Ask", instructions: "Do it", tool: null, tool_arguments: null, remote_server_ids: ["s1"] }
       ]);
@@ -568,7 +590,7 @@ describe("settings sections", () => {
       const { server, el, wait, form, field, pick } = await workflows({
         workflowTools,
         workflows: [
-          { ...step, id: "f1", name: "Morning", tool: "routines_start", tool_arguments: { routine_id: "r1", count: 2, notify: true, mode: "full", options: { a: 1 } } },
+          { ...step, id: "f1", name: "Morning", tool: "routines_start", tool_arguments: { routine_id: "r1", count: 2, notify: true, mode: "full", options: { a: 1 }, tags: ["a", "b"] } },
           { ...step, id: "f2", name: "Old", tool: "gone_tool", tool_arguments: { x: 1 } }
         ]
       });
@@ -578,7 +600,7 @@ describe("settings sections", () => {
       await pick("Morning", "Edit");
       expect(box("Run one tool")!.checked).toBe(true);
       expect(field<HTMLSelectElement>("Tool").value).toBe("routines_start");
-      expect(["Routine", "Count", "Ratio", "Mode", "Note"].map((label) => field(label).value)).toEqual(["r1", "2", "", "full", ""]);
+      expect(["Routine", "Count", "Ratio", "Mode", "Note", "Tags"].map((label) => field(label).value)).toEqual(["r1", "2", "", "full", "", "a, b"]);
       expect(box("Notify")!.checked).toBe(true);
       expect(JSON.parse(field("Options").value)).toEqual({ a: 1 });
       expect(hints()).not.toContain("This tool is no longer available.");
@@ -586,7 +608,7 @@ describe("settings sections", () => {
       choose("Mode", "");
       submit(form());
       await wait();
-      expect(patched("f1").map((b) => [b.tool, b.tool_arguments])).toEqual([["routines_start", { routine_id: "r1", notify: true, options: { a: 1 } }]]);
+      expect(patched("f1").map((b) => [b.tool, b.tool_arguments])).toEqual([["routines_start", { routine_id: "r1", notify: true, options: { a: 1 }, tags: ["a", "b"] }]]);
 
       await pick("Old", "Edit");
       expect(field<HTMLSelectElement>("Tool").value).toBe("gone_tool");
