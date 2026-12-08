@@ -299,6 +299,21 @@ async fn save(
     let account = ctx.account.id;
     let mut tx = state.pool.begin().await?;
     lock(&mut tx, account, &stored.sha256).await?;
+    // Bytes the workspace stores already take no more room.
+    let kept: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM attachments WHERE account_id = $1 AND sha256 = $2)",
+    )
+    .bind(account)
+    .bind(&stored.sha256)
+    .fetch_one(&mut *tx)
+    .await?;
+    reserve(
+        &mut tx,
+        &state.files,
+        account,
+        if kept { 0 } else { stored.size },
+    )
+    .await?;
     // A plain name is sealed data too, so a plain upload fails once pages
     // are encrypted.
     let (ciphertext, key_version) = match kind {
@@ -408,6 +423,64 @@ fn too_large(files: &Files) -> ApiError {
             files.max_bytes / (1024 * 1024)
         ),
     )
+}
+
+/// The bytes a workspace's files take: each distinct attachment once (a
+/// file uploaded twice is stored once), sealed or not, plus its extension
+/// files' ciphertext. Counted against `Files::workspace_bytes`.
+pub(crate) async fn stored_bytes(
+    conn: &mut PgConnection,
+    account: Uuid,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT (SELECT COALESCE(sum(size), 0) FROM \
+           (SELECT DISTINCT ON (sha256) size FROM attachments WHERE account_id = $1) a)::bigint \
+         + (SELECT COALESCE(sum(byte_size), 0) FROM extension_files WHERE account_id = $1)::bigint",
+    )
+    .bind(account)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+/// Takes the workspace's file quota lock until the transaction ends, so
+/// uploads that would each fit alone are counted one after another, and
+/// answers the 413 when `adding` more bytes would pass the limit.
+pub(crate) async fn reserve(
+    tx: &mut PgConnection,
+    files: &Files,
+    account: Uuid,
+    adding: u64,
+) -> Result<(), ApiError> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+        .bind(format!("workspace-files:{account}"))
+        .execute(&mut *tx)
+        .await?;
+    let used = stored_bytes(tx, account).await?;
+    check_quota(used, adding, files.workspace_bytes)
+}
+
+/// The 413 for a workspace whose files, `used` bytes, would pass `limit`
+/// with `adding` more.
+fn check_quota(used: i64, adding: u64, limit: u64) -> Result<(), ApiError> {
+    if u64::try_from(used).unwrap_or(0).saturating_add(adding) <= limit {
+        return Ok(());
+    }
+    const MB: u64 = 1024 * 1024;
+    let size = if limit % (1024 * MB) == 0 {
+        format!("{} GB", limit / (1024 * MB))
+    } else {
+        format!("{} MB", limit / MB)
+    };
+    Err(ApiError::with(
+        StatusCode::PAYLOAD_TOO_LARGE,
+        json!({
+            "error": format!(
+                "This workspace's files would pass its {size} limit. Delete some files to make room."
+            ),
+            "used": used,
+            "limit": limit,
+        }),
+    ))
 }
 
 fn store_error(e: object_store::Error) -> ApiError {

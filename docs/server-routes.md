@@ -41,7 +41,12 @@ Attachments go to an S3-compatible bucket when `AQUAMARINE_S3_BUCKET`,
 (`AQUAMARINE_S3_ENDPOINT` for MinIO, `AQUAMARINE_S3_REGION` defaults to
 `us-east-1`), and otherwise to `AQUAMARINE_FILES_DIR`, default
 `storage/files` under the working directory. `AQUAMARINE_ATTACHMENT_MAX_MB`
-caps each file, default 25.
+caps each file, default 25. `AQUAMARINE_WORKSPACE_FILES_MB` caps what one
+workspace's attachments (each distinct file once, sealed or not) and
+extension files' ciphertext hold together, default 5120 (5 GB); an upload
+that would pass it answers 413 with `error`, `used` and `limit`, checked
+under a per-workspace advisory lock so concurrent uploads cannot pass it.
+`GET /settings/members` answers both as `files`.
 
 Run the suite once the server answers `GET /up`:
 

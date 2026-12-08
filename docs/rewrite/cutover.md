@@ -74,6 +74,7 @@ Optional, with the default when unset:
 | `AQUAMARINE_S3_ACCESS_KEY_ID`, `AQUAMARINE_S3_SECRET_ACCESS_KEY` | Required when the bucket is set. The key needs get, put, delete and copy on the bucket. |
 | `AQUAMARINE_FILES_DIR` | Attachments without S3. Default `storage/files`, relative to the working directory; the image sets `/app/storage/files`. The server makes it at start and refuses to start if it cannot. |
 | `AQUAMARINE_ATTACHMENT_MAX_MB` | Largest attachment, in MB. Default 25. |
+| `AQUAMARINE_WORKSPACE_FILES_MB` | What one workspace's attachments and extension files may hold together, in MB. Default 5120 (5 GB). |
 
 Copy the provider and GitHub values from the Rails environment. Providers
 left blank answer "not set up", as in Rails.

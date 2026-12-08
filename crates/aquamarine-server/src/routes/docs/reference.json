@@ -1297,7 +1297,7 @@
           "scope": [
             "write:notes"
           ],
-          "description": "Stores the request body as a file, at most 25 MB unless the server sets another limit. Query: `id` (a UUID the device picks; sending it again answers the file already made) and `name`; the `Content-Type` header is the file's type. A name already used gets a number, as in `photo 1.png`. While notes are end-to-end encrypted, the body is encrypted on the device and `ciphertext` and `key_version` replace the name. Answers 201."
+          "description": "Stores the request body as a file, at most 25 MB unless the server sets another limit. Query: `id` (a UUID the device picks; sending it again answers the file already made) and `name`; the `Content-Type` header is the file's type. A name already used gets a number, as in `photo 1.png`. While notes are end-to-end encrypted, the body is encrypted on the device and `ciphertext` and `key_version` replace the name. Answers 201. A file that would take the workspace's attachments and extension files past their limit (5 GB unless the server sets another) answers 413 with `error`, `used` and `limit` in bytes; a file the workspace holds already takes no room."
         },
         {
           "verbs": [
@@ -1330,7 +1330,7 @@
           ],
           "path": "/extensions/:extension_id/files",
           "scope": "full",
-          "description": "Stores a file the device encrypted, from `id` (a UUID the ciphertext is bound to) and `ciphertext`, at most 1 MB before encryption. Answers 201. Needs `write:extensions`, unless the token is the extension's own."
+          "description": "Stores a file the device encrypted, from `id` (a UUID the ciphertext is bound to) and `ciphertext`, at most 1 MB before encryption. Answers 201. The ciphertext counts toward the workspace's file limit as attachments do (413 with `error`, `used` and `limit`). Needs `write:extensions`, unless the token is the extension's own."
         },
         {
           "verbs": [
@@ -1881,7 +1881,7 @@
           "scope": [
             "read:settings"
           ],
-          "description": "Members and pending invitations."
+          "description": "Members and pending invitations, and `files`: the bytes the workspace's attachments and extension files take (`used`) and their `limit`. The other member and invitation routes answer the same."
         },
         {
           "verbs": [

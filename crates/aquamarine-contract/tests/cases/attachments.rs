@@ -9,6 +9,7 @@ pub const CASES: &[Case] = &[
     case("attachments/upload-and-download", upload_and_download),
     case("attachments/scoped-to-the-workspace", scoped),
     case("attachments/size-limit", size_limit),
+    case("attachments/workspace-limit", workspace_limit),
 ];
 
 pub(super) const PNG: &[u8] = b"\x89PNG\r\n\x1a\nnot really an image";
@@ -216,4 +217,68 @@ fn size_limit(env: &Env) -> Outcome {
         exact,
     )?
     .status(201)
+}
+
+/// A workspace's attachments and extension files together hold at most
+/// 5 GB. Rows seeded in SQL stand for the bytes no case can upload.
+fn workspace_limit(env: &Env) -> Outcome {
+    const LIMIT: i64 = 5 * 1024 * 1024 * 1024;
+    let ws = env.workspace()?;
+    let account = Uuid::parse_str(&ws.account()).map_err(|e| e.to_string())?;
+    ws.get("/settings/members")?
+        .same("/files", json!({ "used": 0, "limit": LIMIT }))?;
+    upload(
+        &ws,
+        &Uuid::new_v4().to_string(),
+        "a.txt",
+        "text/plain",
+        b"abc",
+    )?
+    .status(201)?;
+    env.exec(
+        sqlx::query(
+            "INSERT INTO attachments (id, account_id, name, content_type, size, sha256, sealed, \
+             created_by, created_at) VALUES ($1, $2, 'seed.bin', 'application/octet-stream', $3, \
+             'seeded', false, $4, now())",
+        )
+        .bind(Uuid::new_v4())
+        .bind(account)
+        .bind(LIMIT - 1003)
+        .bind(ws.user_id),
+    )?;
+    env.exec(
+        sqlx::query(
+            "INSERT INTO extension_files (account_id, extension_id, ciphertext, byte_size, \
+             created_at, updated_at) VALUES ($1, 'seeded', 'seeded', 1000, now(), now())",
+        )
+        .bind(account),
+    )?;
+    ws.get("/settings/members")?
+        .same("/files", json!({ "used": LIMIT, "limit": LIMIT }))?;
+    // Bytes the workspace holds already take no room.
+    upload(
+        &ws,
+        &Uuid::new_v4().to_string(),
+        "again.txt",
+        "text/plain",
+        b"abc",
+    )?
+    .status(201)?;
+    let refused = upload(
+        &ws,
+        &Uuid::new_v4().to_string(),
+        "b.txt",
+        "text/plain",
+        b"x",
+    )?;
+    refused.status(413)?;
+    refused.same(
+        "",
+        json!({
+            "error": "This workspace's files would pass its 5 GB limit. Delete some files to make room.",
+            "used": LIMIT,
+            "limit": LIMIT,
+        }),
+    )?;
+    ws.get("/attachments")?.same("/attachments/3", Value::Null)
 }

@@ -150,6 +150,13 @@ async fn create(
     if !errors.is_empty() {
         return Err(params::invalid(&errors));
     }
+    super::attachments::reserve(
+        &mut tx,
+        &state.files,
+        access.ctx.account.id,
+        ciphertext.len() as u64,
+    )
+    .await?;
     let byte_size = i32::try_from(ciphertext.len()).map_err(|_| params::bad_request())?;
     let now = time::now();
     // The id is the primary key across every workspace, as in Rails.

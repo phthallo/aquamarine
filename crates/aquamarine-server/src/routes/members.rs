@@ -58,8 +58,13 @@ static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-/// `Settings::BaseController#members_payload`.
-async fn payload<C>(conn: &mut PgConnection, ctx: &Ctx<C>) -> Result<Value, ApiError> {
+/// `Settings::BaseController#members_payload`, with the bytes the
+/// workspace's files take and its limit.
+async fn payload<C>(
+    conn: &mut PgConnection,
+    ctx: &Ctx<C>,
+    files: &crate::files::Files,
+) -> Result<Value, ApiError> {
     let rows = sqlx::query(
         "SELECT m.id, m.role, m.user_id, m.created_at, u.name, i.email_address FROM memberships m \
          JOIN users u ON u.id = m.user_id JOIN identities i ON i.id = u.identity_id \
@@ -97,7 +102,12 @@ async fn payload<C>(conn: &mut PgConnection, ctx: &Ctx<C>) -> Result<Value, ApiE
             "created_at": time::json(row.try_get("created_at")?, ctx.zone),
         }));
     }
-    Ok(json!({ "members": members, "invitations": invitations }))
+    let used = super::attachments::stored_bytes(conn, ctx.account.id).await?;
+    Ok(json!({
+        "members": members,
+        "invitations": invitations,
+        "files": { "used": used, "limit": files.workspace_bytes },
+    }))
 }
 
 /// `GET /settings/members`: any member may list them.
@@ -106,7 +116,7 @@ async fn index(
     State(state): State<AppState>,
 ) -> Result<Json<Value>, ApiError> {
     let mut conn = state.pool.acquire().await?;
-    Ok(Json(payload(&mut conn, &ctx).await?))
+    Ok(Json(payload(&mut conn, &ctx, &state.files).await?))
 }
 
 /// `Account#lock!` / `with_lock`: a re-key holds this row while it checks
@@ -263,7 +273,7 @@ async fn update_member(
             super::workflow_keys::delete_of_member(&mut tx, account, user).await?;
         }
     }
-    let out = payload(&mut tx, &ctx).await?;
+    let out = payload(&mut tx, &ctx, &state.files).await?;
     tx.commit().await?;
     Ok(Json(out))
 }
@@ -361,7 +371,7 @@ async fn invite(
             queue::enqueue(&mut tx, job).await?;
         }
     }
-    let out = payload(&mut tx, &ctx).await?;
+    let out = payload(&mut tx, &ctx, &state.files).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(out)).into_response())
 }
