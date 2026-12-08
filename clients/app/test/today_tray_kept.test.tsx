@@ -91,6 +91,29 @@ describe("today's tray when the daily note can't be written", () => {
     second.stop();
   });
 
+  it("keeps the written mark and Undo of an entry in a daily note made offline once the note is sent", async () => {
+    const server = fakeServer({ today: "2026-11-03", pages: [] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    server.state.down = true;
+    await store.captureChat.send("lunch with Sam");
+    const local = store.captureChat.messages[0].pageId!;
+    server.state.down = false;
+    await store.sync();
+    await store.flush();
+    expect(store.serverId(local)).not.toBe(local);
+
+    render(() => <DayTray store={store} nav={nav} date="2026-11-03" offset={0} />);
+    fireEvent.click(await screen.findByRole("button", { name: "In today's note" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    await vi.waitFor(() => expect(screen.queryByRole("button", { name: "In today's note" })).toBeNull());
+    await store.flush();
+    const note = server.state.pages.find((p: { title: string }) => p.title === "2026-11-03");
+    expect(note.body).not.toContain("lunch with Sam");
+    expect(server.state.pages.filter((p: { title: string }) => p.title === "2026-11-03")).toHaveLength(1);
+    store.stop();
+  });
+
   it("keeps nothing in plain text while notes are encrypted and this device can't seal, and warns on close", async () => {
     const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "", updated_at: "2026-11-03T10:00:00Z" }] });
     const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) =>

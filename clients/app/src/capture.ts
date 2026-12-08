@@ -585,19 +585,19 @@ export class CaptureChat {
   async unjournal(id: string, openNote?: (pageId: string) => void) {
     const message = this.live.get(id);
     if (!message?.pageId || !message.written) return;
-    const pageId = message.pageId;
+    // A note made on this device has its server id once its create is sent.
+    const pageId = this.store.serverId(message.pageId);
     const body = await this.body(pageId);
     const next = body == null ? null : withoutJournalEntry(body, message.written);
     if (next == null) {
       note("Couldn't remove it because it was edited in today's note.", "error", openNote && { label: "Open note", run: () => openNote(pageId) });
       return;
     }
-    await this.store.updatePage(message.pageId, { body: next });
+    await this.store.updatePage(pageId, { body: next });
     // Tasks made from the entry would otherwise link to one that is gone.
-    const page = this.store.serverId(message.pageId);
     const anchor = entryAnchor(message.written);
     for (const task of [...this.store.tasks.values()]) {
-      if (anchor && task.source_anchor === anchor && task.page_id && this.store.serverId(task.page_id) === page) {
+      if (anchor && task.source_anchor === anchor && task.page_id && this.store.serverId(task.page_id) === pageId) {
         await this.store.updateTask(task.id, { page_id: null, source_anchor: null });
       }
     }
@@ -698,11 +698,12 @@ export class CaptureChat {
       // An entry edited in the note stays there, so there's nothing to keep.
       if (request && held && !message.written) message.leftOut = true;
     } else if (addition && message.pageId && message.written) {
-      const body = await this.body(message.pageId);
+      const pageId = store.serverId(message.pageId);
+      const body = await this.body(pageId);
       const added = aiNote(addition.text);
       const next = body == null ? null : withAddition(body, message.written, added);
       if (next != null) {
-        await store.updatePage(message.pageId, { body: next });
+        await store.updatePage(pageId, { body: next });
         message.written = `${message.written}\n\n${added}`;
       }
     }
