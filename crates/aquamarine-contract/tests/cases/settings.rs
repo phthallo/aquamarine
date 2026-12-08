@@ -1037,6 +1037,23 @@ fn device_refusals(env: &Env) -> Outcome {
         403,
         "only the app's own sessions can make a token that carries keys",
     )?;
+    // Without scopes an extension's token would reach everything.
+    let unscoped = "An extension's token needs its scopes and extension_id";
+    ws.post(
+        "/settings/devices",
+        json!({ "kind": "extension", "extension_id": "people" }),
+    )?
+    .refused(422, unscoped)?;
+    ws.post(
+        "/settings/devices",
+        json!({ "kind": "extension", "scopes": ["read:notes"] }),
+    )?
+    .refused(422, unscoped)?;
+    ws.post(
+        "/settings/devices",
+        json!({ "kind": "extension", "extension_id": "people", "scopes": [] }),
+    )?
+    .same("/kind", json!("extension"))?;
     ws.post("/settings/devices", json!({ "key_token": "x" }))?
         .refused(
             403,

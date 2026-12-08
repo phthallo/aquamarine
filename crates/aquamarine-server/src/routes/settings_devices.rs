@@ -256,6 +256,12 @@ async fn create(
         requested_kind,
         requested_extension,
     )?;
+    // Without scopes an extension's token would be a full one.
+    if kind == "extension" && (scopes.is_none() || extension_id.is_none()) {
+        return Err(params::invalid(&[
+            "An extension's token needs its scopes and extension_id".to_string(),
+        ]));
+    }
     let expires_at = child_ends_at(
         session.unrestricted(),
         session.ends_at(),
