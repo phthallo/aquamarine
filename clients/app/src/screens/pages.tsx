@@ -27,7 +27,7 @@ import { KINDS, noteContext, type Kind } from "../note_context";
 import { QUIET_BELOW } from "../suggest_policy";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuGroupLabel, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { forgetDecision, noteDecisions } from "../suggest_decisions";
-import { OFFLINE } from "../sealing";
+import { waitingForKeys as waitingFor } from "../sealing";
 import type { SuggestionVerdict } from "../types";
 import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
 import { openExternal } from "../platform";
@@ -472,7 +472,7 @@ function PageEditor(props: PageViewProps) {
   check();
   // Keys that could not load for want of the server: the note stays
   // read-only until they do.
-  const waitingForKeys = () => blocked() === OFFLINE.pages;
+  const waitingForKeys = () => waitingFor(blocked());
   const online = () => { if (waitingForKeys()) check(); };
   window.addEventListener("online", online);
   // A server that answered with an error fires no "online"; a sync does.

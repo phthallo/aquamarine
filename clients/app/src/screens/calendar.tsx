@@ -33,7 +33,7 @@ import { fmtDate, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, par
 import { HOUR_HEIGHT, addDays, blockStyle, isShort, lanes, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, type Timed } from "../calendar";
 import { dayOf as dayIn, fromInput, instant, showCalendarZone, toInput, validTimezone } from "../zone";
 import { TimezonePicker } from "./timezone_picker";
-import { OFFLINE } from "../sealing";
+import { waitingForKeys as waitingFor } from "../sealing";
 
 type Mode = "day" | "three" | "week";
 const DAYS: Record<Mode, number> = { day: 1, three: 3, week: 7 };
@@ -773,12 +773,25 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   const [tags, setTags] = createSignal((existing?.tags || []).join(", "));
   const [status, setStatus] = createSignal("");
   const [blocked, setBlocked] = createSignal("");
-  const waitingForKeys = () => blocked() === OFFLINE.calendar_events;
-  const showBlocked = (problem: string | null) => setBlocked(!problem || problem === OFFLINE.calendar_events ? problem ?? "" : `Not saved. ${problem}`);
-  // Said before anything is typed, as Save would refuse it.
+  const waitingForKeys = () => waitingFor(blocked());
+  const showBlocked = (problem: string | null) => setBlocked(!problem || waitingFor(problem) ? problem ?? "" : `Not saved. ${problem}`);
+  // Said before anything is typed, as Save would refuse it, and checked
+  // again once the network or a sync is back.
   let open = true;
-  onCleanup(() => { open = false; });
-  if (!external) props.store.writeBlocked("calendar_events").then((problem) => { if (open && problem) showBlocked(problem); }, () => {});
+  const check = () => {
+    if (!external) props.store.writeBlocked("calendar_events").then((problem) => { if (open && (problem || waitingForKeys())) showBlocked(problem); }, () => {});
+  };
+  check();
+  const online = () => { if (waitingForKeys()) check(); };
+  window.addEventListener("online", online);
+  let synced = props.store.syncedAt?.getTime();
+  const stopSync = props.store.subscribe(() => {
+    const now = props.store.syncedAt?.getTime();
+    if (now === synced) return;
+    synced = now;
+    online();
+  });
+  onCleanup(() => { open = false; window.removeEventListener("online", online); stopSync(); });
   const [parsed, setParsed] = createSignal<(Parsed & { raw: string }) | null>(null);
   // An event that repeated when it was opened is one occurrence of it: a
   // save or delete asks which occurrences it applies to.

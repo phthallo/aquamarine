@@ -37,7 +37,11 @@ interface KeyIndex {
 interface ToRekey { extension_id: string; collection: string; reason?: string }
 
 // The store: its API client, its storage and the open workspace.
-export interface KeyOwner { api: Api; accountId: string | null; read(key: string): string | null; write(key: string, value: unknown): void }
+// `deviceCopy`: what this device's saved copy of the open workspace says
+// about its encryption, for a workspace with no `encrypted_collections`
+// entry yet: "sealed" when it holds sealed text, "plain" when it was
+// synced and holds none, null when there is no copy.
+export interface KeyOwner { api: Api; accountId: string | null; read(key: string): string | null; write(key: string, value: unknown): void; deviceCopy?(): "sealed" | "plain" | null }
 
 // Where versions before the keychain kept the private key, as PKCS8.
 const LEGACY_DEVICE_KEY = "collection_device_key";
@@ -138,14 +142,20 @@ export class CollectionKeys {
     this.pins = this.storedPins(account);
   }
 
+  // With no entry, the device copy decides: one holding sealed text counts
+  // both core collections as encrypted until the keys load (version 0 is
+  // never stored, and a load replaces it), a synced plain one as plain.
   private storedPins(account: string | null): Record<string, number> | null {
     if (!account) return null;
+    let pins: unknown = null;
     try {
-      const pins = JSON.parse(this.owner.read(PINNED) || "{}")?.[account];
-      return pins && typeof pins === "object" ? { ...pins } : null;
-    } catch {
-      return null;
-    }
+      pins = JSON.parse(this.owner.read(PINNED) || "{}")?.[account];
+    } catch { /* read as missing */ }
+    if (pins && typeof pins === "object") return { ...(pins as Record<string, number>) };
+    const copy = this.owner.deviceCopy?.() ?? null;
+    if (copy === "plain") return {};
+    if (copy === "sealed") return { [`${CORE}|pages`]: 0, [`${CORE}|calendar_events`]: 0 };
+    return null;
   }
 
   // Uses the workspace and API it started with, even if they change while
@@ -257,6 +267,8 @@ export class CollectionKeys {
   // encrypted is not known.
   get stateUnknown() {
     this.current();
+    // A load that wrote the entry and then failed, or another tab, may have recorded it since.
+    if (this.installs == null && this.pins == null) this.pins = this.storedPins(this.stateFor ?? null);
     return this.installs == null && this.pins == null;
   }
 
@@ -278,7 +290,15 @@ export class CollectionKeys {
       }
     }
     // Written even with nothing encrypted: the workspace's state is then known here.
-    if (changed || !all[account]) this.owner.write(PINNED, JSON.stringify({ ...all, [account]: pins }));
+    if (changed || !all[account]) {
+      try {
+        this.owner.write(PINNED, JSON.stringify({ ...all, [account]: pins }));
+      } catch (e) {
+        // A full storage: kept for this session, written again by the next load.
+        console.warn("The encrypted collections could not be saved", e);
+      }
+    }
+    if (account === this.stateFor) this.pins = { ...pins };
     return pins;
   }
 

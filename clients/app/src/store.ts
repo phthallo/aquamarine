@@ -410,6 +410,13 @@ export class Store extends EventTarget {
     }
   }
 
+  // See KeyOwner.deviceCopy.
+  deviceCopy(): "sealed" | "plain" | null {
+    if (!this._snapshot || !this.read("refreshed_at") || !this.accountId || this.me?.account?.id !== this.accountId) return null;
+    // A record this device could not open was sealed too.
+    return this._sealedAtRest || this._snapshot.includes('"locked":true') ? "sealed" : "plain";
+  }
+
   get server() { return this.read("server"); }
   get token() { return this._keychainToken !== undefined ? this._keychainToken : this.read("token"); }
   get accountId() { return this.read("account"); }

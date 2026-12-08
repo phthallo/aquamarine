@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
 import { CORE, keysFor } from "../src/collection_keys";
-import { OFFLINE } from "../src/sealing";
+import { NOT_SET_UP, OFFLINE, SERVER_ERROR } from "../src/sealing";
 import * as cc from "../src/collection_crypto";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { encryptPages, grant, identityIndex, identityKey, person } from "./account_key_fixture";
@@ -105,7 +105,11 @@ describe("workspace switch and encryption keys", () => {
 
 describe("start without the server", () => {
   // Restarted with no network, so the workspace's keys cannot load.
-  async function restartOffline(encrypt: boolean, storage = memoryStorage(signedIn)) {
+  // `fromBefore`: the device copy was made by a version that recorded no
+  // encryption state for a plain workspace. `failing`: the server answers
+  // every request with an error instead of being out of reach.
+  async function restartOffline(encrypt: boolean, { fromBefore = false, failing = false } = {}) {
+    const storage = memoryStorage(signedIn);
     const server = fakeServer();
     const first = new Store(storage, { fetch: server.fetch });
     await first.refresh();
@@ -114,8 +118,10 @@ describe("start without the server", () => {
     await vi.waitFor(() => expect(JSON.parse(storage.getItem("encrypted_collections") ?? "{}").a1).toBeDefined());
     await first.saveNow();
     first.stop();
+    if (fromBefore) storage.removeItem("encrypted_collections");
     server.state.down = true;
-    return Store.load(storage, { fetch: server.fetch });
+    const fetch = failing ? async () => new Response(JSON.stringify({ error: "Server error" }), { status: 503 }) : server.fetch;
+    return Store.load(storage, { fetch });
   }
 
   it("refuses new note writes up front in a workspace this device saw encrypted, or never saw at all", async () => {
@@ -123,14 +129,36 @@ describe("start without the server", () => {
     unseen.state.down = true;
     const cases = [
       ["encrypted", await restartOffline(true), OFFLINE.pages],
-      ["never opened online", Store.load(memoryStorage(signedIn), { fetch: unseen.fetch }), OFFLINE.pages],
-      ["seen plain", await restartOffline(false), null]
+      ["encrypted, copy from an earlier version", await restartOffline(true, { fromBefore: true }), OFFLINE.pages],
+      ["encrypted, server failing", await restartOffline(true, { failing: true }), SERVER_ERROR],
+      ["never opened online", Store.load(memoryStorage(signedIn), { fetch: unseen.fetch }), NOT_SET_UP],
+      ["seen plain", await restartOffline(false), null],
+      ["plain, copy from an earlier version", await restartOffline(false, { fromBefore: true }), null]
     ] as const;
     for (const [name, store, expected] of cases) {
       expect(await store.writeBlocked("pages"), name).toBe(expected);
       expect(store.writeBlockedNow("pages"), name).toBe(expected);
       store.stop();
     }
+  });
+});
+
+describe("full local storage", () => {
+  it("still sends a plain workspace's notes when the encrypted collections cannot be saved on this device", async () => {
+    const server = fakeServer();
+    const storage = memoryStorage(signedIn);
+    const setItem = storage.setItem;
+    storage.setItem = (k: string, v: string) => {
+      if (k === "encrypted_collections") throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      return setItem(k, v);
+    };
+    const store = new Store(storage, { fetch: server.fetch });
+    await store.refresh();
+    store.createPage("Plans", "Dinner with Bob");
+    await store.flush();
+    expect(server.state.pages.map((p: { title: string }) => p.title)).toContain("Plans");
+    expect(store.pending).toBe(0);
+    store.stop();
   });
 });
 

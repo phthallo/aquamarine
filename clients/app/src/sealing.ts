@@ -37,6 +37,14 @@ export const OFFLINE = {
   pages: "Go online to unlock your notes.",
   calendar_events: "Go online to unlock your calendar events."
 } as const;
+// A workspace this device has never seen online: which text it encrypts is not known.
+export const NOT_SET_UP = "Go online once to finish setting up this workspace.";
+export const SERVER_ERROR = "The server didn't answer, so this device can't check this workspace's encryption. Try again in a moment.";
+
+// A refusal that ends once the keys load, with nothing to change in Settings.
+export function waitingForKeys(problem: string | null | undefined) {
+  return problem === NOT_SET_UP || problem === SERVER_ERROR || problem === OFFLINE.pages || problem === OFFLINE.calendar_events;
+}
 
 const UNREAD_PAGE = "Not saved: this note's current version could not be opened on this device.";
 export const NO_PAGE_KEY ="This note is end-to-end encrypted and this device has no key for it. Approve this device in Settings > Encryption.";
@@ -144,8 +152,11 @@ export class Sealing {
   // seen, is refused: a write queued now could be kept only in memory.
   private unloaded(collection: "pages" | "calendar_events", e: unknown): string | null {
     const keys = this.keys;
-    if (!keys.encrypted(CORE, collection) && !keys.stateUnknown) return null;
-    return e instanceof ApiError && e.unreachable ? OFFLINE[collection] : keyProblem(collection, e);
+    const unknown = keys.stateUnknown;
+    if (!unknown && !keys.encrypted(CORE, collection)) return null;
+    if (!(e instanceof ApiError) || !e.unreachable) return keyProblem(collection, e);
+    if (e.status !== 0) return SERVER_ERROR;
+    return unknown ? NOT_SET_UP : OFFLINE[collection];
   }
 
   private lastBlocked = new Map<string, string | null>();
