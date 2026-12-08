@@ -34,6 +34,8 @@ When several extensions claim the same prefix, the list first reads "Several kin
 
 The app also keeps the keywords "note:", "task:" and "event:" for its own notes, tasks and events. An extension that uses the same keyword is offered alongside them. Words that start links, such as "https", cannot be keywords.
 
+The record field in an extension's form (`ui.recordPicker`) and the "Linked" field of tasks and calendar events list the same extension records, then the notes, tasks, events, projects and routines on this device whose name matches, at most 8 in all. Archived projects and routines are not offered. A chip shows the current name with the kind's icon. Opening a linked project shows its task list, and opening a linked routine shows the routine's page. A note's local graph draws a linked project or routine as a record.
+
 ### Ending at once
 
 Moving the cursor away, deleting the typed text, or typing a character that cannot be part of the name closes the list and leaves the text as typed.
@@ -119,6 +121,6 @@ The person is left in the note with the typed text, or with the pill inserted.
 
 - Not confirmed: whether the search works while the server is unreachable.
 - Not confirmed: how a published page shows an extension reference.
-- Kept tests in `clients/app/test/extensions.test.tsx`: "inserts the record picked after @, people: or task: and shows it as a pill with the claim's icon", "refuses a reference claim the editor could not offer", "shows a reference whose record cannot be read as not available", "saves the kind of record, not its name, when a plain note links an encrypted record", "lists the notes, tasks, events and records that link a record in the extension's view without the extension reading them", "finds mentions in encrypted bodies on this device and never sends which records a note refers to".
+- Kept tests in `clients/app/test/extensions.test.tsx`: "inserts the record picked after @, people: or task: and shows it as a pill with the claim's icon", "refuses a reference claim the editor could not offer", "shows a reference whose record cannot be read as not available", "saves the kind of record, not its name, when a plain note links an encrypted record", "lists the notes, tasks, events and records that link a record in the extension's view without the extension reading them", "finds mentions in encrypted bodies on this device and never sends which records a note refers to", "offers projects and routines in the record picker, names them and opens their screens".
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

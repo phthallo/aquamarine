@@ -1,7 +1,8 @@
 // Links between records, each written "<extension>/<record id>". The app's
-// own notes, tasks and events use the extension id "aquamarine", which no
-// extension may take: "aquamarine/note-<id>", "aquamarine/task-<id>",
-// "aquamarine/event-<id>".
+// own notes, tasks, events, projects and routines use the extension id
+// "aquamarine", which no extension may take: "aquamarine/note-<id>",
+// "aquamarine/task-<id>", "aquamarine/event-<id>", "aquamarine/project-<id>",
+// "aquamarine/routine-<id>".
 import type { Store } from "./store";
 import type { Page } from "./types";
 import { hostFor, type ReferenceEntry, type ReferenceMatch } from "./extensions/host";
@@ -10,8 +11,9 @@ import { keysFor } from "./collection_keys";
 import { linkIndexFor } from "./link_index";
 
 export const CORE = "aquamarine";
-export type CoreKind = "note" | "task" | "event";
-const CORE_REF = /^aquamarine\/(note|task|event)-([\w-]{1,57})$/;
+export type CoreKind = "note" | "task" | "event" | "project" | "routine";
+const CORE_REF = /^aquamarine\/(note|task|event|project|routine)-([\w-]{1,57})$/;
+const CORE_ICONS: Record<CoreKind, string> = { note: "file", task: "check-square", event: "calendar", project: "folder", routine: "refresh" };
 const SUGGESTIONS = 8;
 
 export function coreRef(kind: CoreKind, id: string) {
@@ -24,10 +26,11 @@ export function parseCoreRef(ref: string): { kind: CoreKind; id: string } | null
 }
 
 // A record that links to another. `kind` "record" is an extension's.
-export interface Backlink { ref: string; label: string; kind: CoreKind | "record" }
+// Projects and routines hold no links, so they never link to a record.
+export interface Backlink { ref: string; label: string; kind: Exclude<CoreKind, "project" | "routine"> | "record" }
 
-// The current title of a note, task or event, or null when it is gone or
-// its text is encrypted under a key this device lacks.
+// The current title of a note, task, event, project or routine, or null when
+// it is gone or its text is encrypted under a key this device lacks.
 export async function coreLabel(store: Store, kind: CoreKind, id: string): Promise<string | null> {
   if (kind === "note") {
     const page = store.pages.get(id);
@@ -37,14 +40,22 @@ export async function coreLabel(store: Store, kind: CoreKind, id: string): Promi
     const task = store.tasks.get(id) ?? await store.api.task(id).catch(() => null);
     return task?.title || null;
   }
+  if (kind === "project") {
+    const project = store.projects.get(id) ?? await store.api.project(id).catch(() => null);
+    return project?.name || null;
+  }
+  if (kind === "routine") {
+    const routine = store.routines.get(id) ?? await store.api.routine(id).catch(() => null);
+    return routine?.name || null;
+  }
   const event = store.cachedEvents().find((e) => e.id === id) ?? await store.api.event(id).catch(() => null);
   return event?.title || null;
 }
 
 // The app's own claims, so "note:", "task:" and "event:" in a note pick a
 // note, task or event. They have no prefix character.
-export const CORE_CLAIMS: ReferenceEntry[] = ([["note", "Notes", "file"], ["task", "Tasks", "check-square"], ["event", "Calendar", "calendar"]] as const)
-  .map(([kind, name, icon]) => ({ prefix: "", keyword: kind, icon, collection: kind, title: "title", subtitle: null, view: "", extensionId: CORE, extensionName: name }));
+export const CORE_CLAIMS: ReferenceEntry[] = ([["note", "Notes"], ["task", "Tasks"], ["event", "Calendar"]] as const)
+  .map(([kind, name]) => ({ prefix: "", keyword: kind, icon: CORE_ICONS[kind], collection: kind, title: "title", subtitle: null, view: "", extensionId: CORE, extensionName: name }));
 
 // Notes, tasks or events whose title matches `query`, for the note picker,
 // with ids written as "<kind>-<id>". `pageId` is the note being edited,
@@ -83,7 +94,7 @@ export async function referencePill(store: Store, extensionId: string, recordId:
 // before the record's current name is read.
 export function savedPill(store: Store, extensionId: string, recordId: string, label: string): Pill {
   const core = parseCoreRef(`${extensionId}/${recordId}`);
-  if (core) return { text: label, icon: CORE_CLAIMS.find((c) => c.keyword === core.kind)!.icon };
+  if (core) return { text: label, icon: CORE_ICONS[core.kind] };
   const claim = hostFor(store)?.referenceFor(extensionId, label);
   return claim?.icon && label.startsWith(claim.prefix) ? { text: label.slice(claim.prefix.length), icon: claim.icon } : { text: label, icon: null };
 }
@@ -96,11 +107,11 @@ export function linkPill(store: Store, ref: string): Promise<Pill | null> {
 
 export interface Pill { text: string; icon: string | null }
 
-// Notes, tasks and events on this device whose title matches `text`, to link.
-// Events are only those of the days last shown.
+// Notes, tasks, events, projects and routines on this device whose title
+// matches `text`, to link. Events are only those of the days last shown.
 export function coreSuggestions(store: Store, text: string, exclude: string[]) {
-  return (["note", "task", "event"] as const)
-    .flatMap((kind) => coreOfKind(store, kind, text).map((s) => ({ value: coreRef(kind, s.id), label: s.label, icon: CORE_CLAIMS.find((c) => c.keyword === kind)!.icon })))
+  return (["note", "task", "event", "project", "routine"] as const)
+    .flatMap((kind) => coreOfKind(store, kind, text).map((s) => ({ value: coreRef(kind, s.id), label: s.label, icon: CORE_ICONS[kind] })))
     .filter((s) => !exclude.includes(s.value)).slice(0, SUGGESTIONS);
 }
 
@@ -109,6 +120,8 @@ function coreOfKind(store: Store, kind: CoreKind, text: string): { id: string; l
   const hit = (title: string | null | undefined): title is string => !!title && (!needle || title.toLowerCase().includes(needle));
   if (kind === "note") return store.pageList.filter((p) => (p.kind ?? "page") === "page" && !p.archived_at && hit(p.title)).map((p) => ({ id: p.id, label: p.title! }));
   if (kind === "task") return [...store.tasks.values()].filter((t) => t.status !== "done" && hit(t.title)).map((t) => ({ id: t.id, label: t.title }));
+  if (kind === "project") return store.projectList.filter((p) => hit(p.name)).map((p) => ({ id: p.id, label: p.name }));
+  if (kind === "routine") return store.routineList.filter((r) => hit(r.name)).map((r) => ({ id: r.id, label: r.name }));
   return store.cachedEvents().filter((e) => hit(e.title)).map((e) => ({ id: e.id, label: e.title }));
 }
 

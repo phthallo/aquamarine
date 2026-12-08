@@ -256,9 +256,11 @@ view's `render({ path })` gets the id as its path. Your list rows should
 link to `<record id>` for the same reason.
 
 Every linkable thing has a ref, `<extension>/<record id>`. The app's own
-notes, tasks and calendar events are linkable too, as
-`aquamarine/note-<id>`, `aquamarine/task-<id>` and `aquamarine/event-<id>`.
-`ui.recordPicker` suggests notes, tasks and events after extension records.
+notes, tasks, calendar events, projects and routines are linkable too, as
+`aquamarine/note-<id>`, `aquamarine/task-<id>`, `aquamarine/event-<id>`,
+`aquamarine/project-<id>` and `aquamarine/routine-<id>`. `ui.recordPicker`
+suggests notes, tasks, events, projects and routines after extension
+records. A project opens as its task list, and a routine on its own page.
 Tasks and calendar events have a "Linked" field that links any of these.
 
 To show records of your extension that hold refs on the linked record's

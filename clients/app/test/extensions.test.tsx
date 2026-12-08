@@ -29,7 +29,8 @@ import { EditorView } from "@codemirror/view";
 import { fillHostParts, prepareHtml, suggestions } from "../src/extensions/enhance";
 import { connectFrame, inlineFrame } from "../src/extensions/frame_host";
 import { drawIcons } from "../src/extensions/icons";
-import { linkedFrom } from "../src/links";
+import { linkPill, linkedFrom } from "../src/links";
+import { openRecord } from "../src/screens/open_reference";
 import spec from "../src/extensions/spec.json";
 import { Extensions, watchAutoEnable } from "../src/screens/settings/extensions";
 import { render } from "solid-js/web";
@@ -1656,6 +1657,26 @@ describe("extension tabs", () => {
     await host.disable("people");
     const orphan = (await shown("recipes", bread)).querySelector(".ext-ref")!;
     expect([orphan.textContent, orphan.classList.contains("unavailable")]).toEqual(["Unavailable", true]);
+  });
+
+  it("offers projects and routines in the record picker, names them and opens their screens", async () => {
+    const { store, server } = await running("");
+    server.state.projects.push(
+      { id: "pr1", name: "Garden", color: "gray", keyword: null, archived_at: null, position: 0 },
+      { id: "pr2", name: "Garden shed", color: "gray", keyword: null, archived_at: "2026-11-01T10:00:00Z", position: 1 }
+    );
+    server.state.routines.push({ id: "ro1", name: "Morning stretch", color: "blue", days: [], steps: [], archived_at: null, position: 0 });
+    await store.refresh();
+    const drawn = (found: { value: string; label: string; svg?: string }[]) => found.map((s) => [s.value, s.label, s.svg?.startsWith("<svg")]);
+    expect(drawn(await suggestions(store, "record", "garden", []))).toEqual([["aquamarine/project-pr1", "Garden", true]]);
+    expect(drawn(await suggestions(store, "record", "stretch", []))).toEqual([["aquamarine/routine-ro1", "Morning stretch", true]]);
+    expect(await linkPill(store, "aquamarine/project-pr1")).toEqual({ text: "Garden", icon: "folder" });
+    expect(await linkPill(store, "aquamarine/routine-ro1")).toEqual({ text: "Morning stretch", icon: "refresh" });
+
+    const nav = { go: vi.fn() };
+    openRecord(store, nav, "aquamarine", "project-pr1");
+    openRecord(store, nav, "aquamarine", "routine-ro1");
+    expect(nav.go.mock.calls).toEqual([["project/pr1"], ["routines/ro1"]]);
   });
 
   it("keeps the people extension's log with each person and turns a date into a task", async () => {
