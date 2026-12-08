@@ -658,14 +658,19 @@ export function WorkflowBlocksForm(props: Props) {
     </div>
   );
 
+  // A "Days of the week" card's menu, once chosen: ticking Mon to Fri under
+  // "Chosen days" keeps the boxes rather than turning into "Weekdays".
+  const [dayModes, setDayModes] = createStore<Record<number, string>>({});
+  const dayMode = (x: ConditionCard) => dayModes[x.key] ?? (clockDays(x.c.days) === "weekdays" ? "weekdays" : clockDays(x.c.days) === "weekends" ? "weekends" : "chosen");
   const clockCard = (x: ConditionCard, i: () => number) => (
     <div class="wf-card" data-card={x.key} role="group" aria-label={`Clock condition ${i() + 1}`}>
       <div class="wf-fields">
         <Show when={x.c.kind === "time_between"} fallback={
           <Show when={x.c.kind === "day_in"} fallback={<span class="hint">{conditionPhrase(x.c, names(), props.store.timeFormat)}</span>}>
             <Field label="Days">
-              <select value={clockDays(x.c.days) === "weekdays" ? "weekdays" : clockDays(x.c.days) === "weekends" ? "weekends" : "chosen"} onChange={(e) => {
+              <select value={dayMode(x)} onChange={(e) => {
                 const v = e.currentTarget.value;
+                setDayModes(x.key, v);
                 patch(x.key, { days: v === "weekdays" ? WEEKDAYS : v === "weekends" ? WEEKEND : [] });
               }}>
                 <option value="weekdays">Weekdays</option>
@@ -683,7 +688,7 @@ export function WorkflowBlocksForm(props: Props) {
           </Field>
         </Show>
       </div>
-      <Show when={x.c.kind === "day_in" && !["weekdays", "weekends"].includes(clockDays(x.c.days))}>
+      <Show when={x.c.kind === "day_in" && dayMode(x) === "chosen"}>
         <DayChecks codes={(x.c.days as string[] | undefined) ?? []} values={DAYS.map(([, label, name]) => [name, label])} onChange={(days) => patch(x.key, { days: DAY_NAMES_IN_ORDER.filter((d) => days.includes(d)) })} />
       </Show>
       {remove(removeLabel(x), () => removeCondition(x.key))}

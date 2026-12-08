@@ -379,6 +379,34 @@ describe("settings sections", () => {
     }
   });
 
+  it.each([["Mon to Fri", ["Mon", "Tue", "Wed", "Thu", "Fri"]], ["Sat and Sun", ["Sat", "Sun"]]])("keeps Chosen days and its boxes when %s are ticked one by one", async (_case, ticks) => {
+    vi.useFakeTimers();
+    try {
+      const { el, wait, card, inCard, choose, formButton } = await workflows();
+      button(el, "Add workflow").click();
+      await wait();
+      formButton("Add start")[0].click();
+      await wait();
+      formButton("Add condition")[0].click();
+      await wait();
+      choose(inCard("Condition 1", "Field"), "day_in");
+      await wait();
+      choose(inCard("Clock condition 1", "Days"), "chosen");
+      await wait();
+      const box = (day: string) => [...card("Clock condition 1").querySelectorAll("label")].find((l) => l.textContent === day)!.querySelector("input")!;
+      for (const day of ticks) {
+        box(day).focus();
+        box(day).click();
+        await wait();
+      }
+      expect(inCard("Clock condition 1", "Days").value).toBe("chosen");
+      expect(ticks.map((day) => box(day)?.checked)).toEqual(ticks.map(() => true));
+      expect(document.activeElement).toBe(box(ticks.at(-1)!));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("builds starts and conditions as cards, sends them, names them in the row, and keeps focus in the list", async () => {
     vi.useFakeTimers();
     try {
