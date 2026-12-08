@@ -126,6 +126,12 @@ const UNDO_KEPT = 100;
 const undos: Change[] = [];
 const redos: Change[] = [];
 
+// After a workspace switch or sign-out nothing from before can be undone.
+export function clearUndo() {
+  undos.length = 0;
+  redos.length = 0;
+}
+
 // The note's Undo button undoes the change it was shown for, which may no
 // longer be the newest by the time it is pressed.
 function offerUndo(text: string, change: Change) {

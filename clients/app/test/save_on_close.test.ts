@@ -23,6 +23,7 @@ async function sealedWorkspace() {
 // Where a store without IndexedDB keeps the outbox of "https://s", workspace a1, person u1.
 const keptOutbox = (text: string | null | undefined) => JSON.parse(text ?? "null")?.outbox;
 const OUTBOX = "outbox:https://s|a1|u1";
+const SNAPSHOT = "snapshot:https://s|a1";
 
 const leave = () => {
   const e = new Event("beforeunload", { cancelable: true });
@@ -43,14 +44,14 @@ afterEach(() => {
 describe("saving on close", () => {
   it("resolves saveNow once the queued edit is stored sealed", async () => {
     const { store, id } = await sealedWorkspace();
-    const before = store.read("snapshot");
+    const before = store.read(SNAPSHOT);
     await store.updatePage(id, { body: "Dinner with Bob" });
     expect(store.unsaved).toBe(true);
-    expect(store.read("snapshot")).toBe(before);
+    expect(store.read(SNAPSHOT)).toBe(before);
 
     await store.saveNow();
     expect(store.unsaved).toBe(false);
-    expect(store.read("snapshot")).not.toMatch(/Dinner|Lunch|Diary/);
+    expect(store.read(SNAPSHOT)).not.toMatch(/Dinner|Lunch|Diary/);
     const kept = store.read(OUTBOX)!;
     expect(kept).not.toMatch(/Dinner|Lunch|Diary/);
     expect(keptOutbox(kept)).toEqual([expect.objectContaining({ kind: "page.update", id, sealed: expect.any(Object) })]);
@@ -117,7 +118,7 @@ describe("saving on close", () => {
 
       store.createPage("Plans", "Dinner with Bob");
       await store.saveNow();
-      expect(JSON.stringify([store.read("snapshot"), store.read(OUTBOX)])).not.toContain("Dinner");
+      expect(JSON.stringify([store.read(SNAPSHOT), store.read(OUTBOX)])).not.toContain("Dinner");
       expect(warned).toBe(1);
       await emit("tauri://close-requested");
       await vi.waitFor(() => expect(asked).toBe(1));

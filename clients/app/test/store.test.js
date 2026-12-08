@@ -100,7 +100,7 @@ describe("sign-in", () => {
       await store.flush();
       await vi.waitFor(() => expect(store.signedIn).toBe(false));
       expect(store.tasks.size).toBe(0);
-      expect(store.read("snapshot")).toBeNull();
+      expect(store.read("snapshot:https://s|a1")).toBeNull();
       expect(store.heldWrites).toBe(2);
 
       server.state.unauthorized = false;
@@ -168,7 +168,7 @@ describe("sign-in", () => {
     let release;
     server.state.hold = new Promise((r) => { release = r; });
     const pending = store.refresh();
-    store.switchWorkspace("a2");
+    await store.switchWorkspace("a2");
     expect(store.accountId).toBe("a2");
     server.state.hold = null;
     release();
@@ -176,7 +176,7 @@ describe("sign-in", () => {
     await tick();
     const accounts = server.state.requests.filter((r) => r.path === "/me").map((r) => r.headers["X-Aquamarine-Account"]);
     expect(accounts).toEqual(["a1", "a2"]);
-    expect(store.read("cursor")).toBe("3");
+    expect(store.read("cursor:https://s|a2")).toBe("3");
     expect(store.syncing).toBe(false);
     expect(store.tasks.size).toBe(1);
     store.stop();
@@ -208,7 +208,7 @@ describe("sign-in", () => {
     await vi.waitFor(() => expect(server.state.tasks.map((t) => t.title)).toContain("Pack"));
     await tick();
     expect([...store.tasks.values()].map((t) => t.title)).not.toContain("Pack");
-    expect(store.read("snapshot")).not.toContain("Pack");
+    expect(store.read("snapshot:https://s|a2")).not.toContain("Pack");
 
     await store.switchWorkspace("a1");
     const creates = () => server.state.requests.filter((r) => r.method === "POST" && r.path === "/tasks");
@@ -222,7 +222,7 @@ describe("sign-in", () => {
     server.state.unauthorized = true;
     await store.signOut();
     expect(store.signedIn).toBe(false);
-    expect(store.read("snapshot")).toBeNull();
+    expect([store.read("snapshot"), store.read("snapshot:https://s|a1")]).toEqual([null, null]);
     expect(store.server).toBe("https://s");
   });
 
@@ -488,7 +488,7 @@ describe("sync", () => {
     expect(recent.inbox.map((t) => t.id)).toContain("t9");
     await vi.waitFor(() => expect(recent.attachments.find("map.png")?.id).toBe("f1"));
 
-    store.storage.setItem("refreshed_at", String(Date.now() - 2 * 24 * 60 * 60 * 1000));
+    store.storage.setItem("refreshed_at:https://s|a1", String(Date.now() - 2 * 24 * 60 * 60 * 1000));
     await relaunch();
     expect(paths()).toContain("/tasks");
   });
@@ -787,7 +787,7 @@ describe("outbox", () => {
     server.state.down = true;
     await store.capture("Call mum");
     await store.saveNow();
-    store.storage.removeItem("snapshot");
+    store.storage.removeItem("snapshot:https://s|a1");
     server.state.down = false;
     const again = new Store(store.storage, { fetch: server.fetch });
     await again.refresh();

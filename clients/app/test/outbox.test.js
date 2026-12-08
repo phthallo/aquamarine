@@ -47,6 +47,8 @@ describe("kept outbox", () => {
     const storage = memoryStorage(signedIn);
     const first = new Store(storage, { fetch: server.fetch });
     await first.refresh();
+    await first.saveNow();
+    first.stop();
     storage.removeItem("token");
 
     let locked = true;

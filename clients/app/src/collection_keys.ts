@@ -143,8 +143,8 @@ export class CollectionKeys {
   }
 
   // With no entry, the device copy decides: one holding sealed text counts
-  // both core collections as encrypted until the keys load (version 0 is
-  // never stored, and a load replaces it), a synced plain one as plain.
+  // both core collections as encrypted (as version 0 until a load finds the
+  // real one, and kept by that load), a synced plain one as plain.
   private storedPins(account: string | null): Record<string, number> | null {
     if (!account) return null;
     let pins: unknown = null;
@@ -162,8 +162,8 @@ export class CollectionKeys {
   // it runs; ready() then discards the result.
   private async load(needDevice: boolean, account: string | null): Promise<Loaded> {
     const api = this.api;
-    // Another tab opened `account` while this one's requests still go to
-    // its own workspace: what they answer must not be recorded as its.
+    // This tab opened `account` while the last workspace's Api is still in
+    // use: what it answers must not be recorded as `account`'s.
     if (api.account !== account) throw new Superseded();
     const list = await api.get<Install[]>("/extensions");
     const installs = new Map(list.map((i) => [i.extension_id, i]));
@@ -270,7 +270,7 @@ export class CollectionKeys {
   // encrypted is not known.
   get stateUnknown() {
     this.current();
-    // A load that wrote the entry and then failed, or another tab, may have recorded it since.
+    // A load that wrote the entry and then failed, or another tab in the same workspace, may have recorded it since.
     if (this.installs == null && this.pins == null) this.pins = this.storedPins(this.stateFor ?? null);
     return this.installs == null && this.pins == null;
   }
@@ -283,7 +283,8 @@ export class CollectionKeys {
     if (!account) return {};
     let all: Record<string, Record<string, number>> = {};
     try { all = JSON.parse(this.owner.read(PINNED) || "{}") || {}; } catch { /* starts over */ }
-    const pins = { ...(all[account] || {}) };
+    // With no entry yet, what the device copy showed sealed stays sealed.
+    const pins = { ...(all[account] ?? (account === this.stateFor ? this.pins : null) ?? {}) };
     // Never dropped: uninstalling keeps the records, encrypted, on the server.
     let changed = false;
     for (const install of installs.values()) {

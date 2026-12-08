@@ -53,7 +53,8 @@ describe("graphAround", () => {
       { id: "n", title: "N", body: "[@Anna](aquamarine:people/p1) and [Call](aquamarine:aquamarine/task-t1) and [x](aquamarine:aquamarine/note-m) and [Yard](aquamarine:aquamarine/project-pr1)" },
       { id: "m", title: "M" }
     ], {
-      link_index: JSON.stringify({ account: "a1", sources: { "aquamarine/calendar_events": { e9: { at: "1", refs: ["aquamarine/note-n"], target: "aquamarine/event-e9", label: "Sealed dinner" } } } })
+      server: "https://s",
+      "link_index:https://s|a1": JSON.stringify({ sources: { "aquamarine/calendar_events": { e9: { at: "1", refs: ["aquamarine/note-n"], target: "aquamarine/event-e9", label: "Sealed dinner" } } } })
     });
     store.tasks.set("t1", { id: "t1", title: "Call the bank", tags: [] } as unknown as Task);
     store.tasks.set("t2", { id: "t2", title: "Read N", tags: [], record_refs: ["aquamarine/note-n"] } as unknown as Task);

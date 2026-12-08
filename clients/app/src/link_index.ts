@@ -20,9 +20,9 @@ export interface IndexSource {
   entry(id: string, data: Record<string, unknown>): Omit<IndexEntry, "at"> | null;
 }
 
-const STORAGE_KEY = "link_index";
 const BATCH = 100;
 
+// `account`: the workspace it is kept for, in memory only.
 interface Saved { account: string | null; sources: Record<string, Record<string, IndexEntry>> }
 
 const INDEXES = new WeakMap<Store, LinkIndex>();
@@ -44,28 +44,36 @@ class LinkIndex {
 
   constructor(store: Store) {
     this.store = store;
-    this.saved = { account: store.accountId, sources: {} };
+    this.saved = this.read();
+  }
+
+  // The index kept for the open workspace.
+  private read(): Saved {
+    const account = this.store.accountId;
     try {
-      const raw = JSON.parse(store.read(STORAGE_KEY) || "null") as Saved | null;
-      if (raw && raw.account === store.accountId && raw.sources && typeof raw.sources === "object") this.saved = raw;
+      const raw = JSON.parse((account && this.store.read(this.store.copyKey("link_index"))) || "null") as Saved | null;
+      if (raw?.sources && typeof raw.sources === "object") return { account, sources: raw.sources };
     } catch { /* an unreadable index is rebuilt */ }
+    return { account, sources: {} };
+  }
+
+  private current() {
+    if (this.saved.account === this.store.accountId) return this.saved;
+    this.looks.clear();
+    return (this.saved = this.read());
   }
 
   // The rows of `source` that link `ref`, once the index has caught up.
   async linking(source: IndexSource, ref: string): Promise<IndexEntry[]> {
-    if (this.saved.account !== this.store.accountId) {
-      this.saved = { account: this.store.accountId, sources: {} };
-      this.looks.clear();
-    }
+    this.current();
     await this.update(source);
-    return Object.values(this.saved.sources[source.key] || {}).filter((e) => e.refs.includes(ref));
+    return Object.values(this.current().sources[source.key] || {}).filter((e) => e.refs.includes(ref));
   }
 
   // The rows of every source that linked `ref` when the index last caught
   // up, read without asking the server or opening any row.
   known(ref: string): IndexEntry[] {
-    if (this.saved.account !== this.store.accountId) return [];
-    return Object.values(this.saved.sources).flatMap((rows) => Object.values(rows).filter((e) => e.refs.includes(ref)));
+    return Object.values(this.current().sources).flatMap((rows) => Object.values(rows).filter((e) => e.refs.includes(ref)));
   }
 
   // Looks at the same source share one request while it runs.
@@ -77,9 +85,11 @@ class LinkIndex {
     return done;
   }
 
+  // Lands in the index of the workspace it started in, even after a switch.
   private async catchUp(source: IndexSource) {
+    const saved = this.saved;
     const stamps = await source.api.get<{ id: string; updated_at: string }[]>(source.path, { stamps: "1" });
-    const old = this.saved.sources[source.key] || {};
+    const old = saved.sources[source.key] || {};
     const next: Record<string, IndexEntry> = {};
     const stale: { id: string; updated_at: string }[] = [];
     for (const s of stamps) {
@@ -97,8 +107,8 @@ class LinkIndex {
         if (entry) next[row.id] = { ...entry, at: at.get(row.id)! };
       }
     }
-    this.saved.sources[source.key] = next;
-    try { this.store.write(STORAGE_KEY, JSON.stringify(this.saved)); } catch { /* storage full: kept for this session */ }
+    saved.sources[source.key] = next;
+    this.store.writeCopy("link_index", JSON.stringify({ sources: saved.sources }), saved.account);
   }
 }
 
