@@ -42,6 +42,7 @@ import { activePane, inAi, isTyping, listKey, screenKey } from "../keys";
 import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
 import { SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
 import { BottomNav, trackHeight } from "./bottom_nav";
+import { trackTyping } from "../ui/body-class";
 
 // The web page has <base href="/client/">, which a bare "#/route" would
 // resolve against, leaving an address the server does not serve.
@@ -119,6 +120,8 @@ const captureKeys = () => (desktopKeys() ? "Mod+N" : "Alt+N");
 export function Shell(props: { store: Store }) {
   const s = props.store;
   const store = useStore(s);
+  // `typing` on <body> hides the capture button behind the keyboard toolbar.
+  trackTyping();
   const offline = createMemo(() => store().offline);
   createEffect(on(offline, (now, before) => {
     // One note: while writes are held only in memory, the usual promise is false.

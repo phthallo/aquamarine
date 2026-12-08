@@ -32,6 +32,7 @@ import { ExtensionSources, Extensions } from "./settings/extensions";
 import { ThemeEditor } from "./settings/theme";
 import { Domains } from "./settings/domains";
 import { About, Diagnostics } from "./settings/about";
+import { holdBodyClass } from "~/ui/body-class";
 
 export const SETTINGS_GROUPS = [
   { name: "You", tabs: ["General", "Appearance", "Workday"] },
@@ -309,6 +310,8 @@ function SectionList(props: { pick: (e: MouseEvent, name: SettingsTab) => void }
 // `section` is true when the route names a section; otherwise the section
 // list opens first where there is no room for the tabs.
 export function Settings(props: { store: Store; extension?: string; workflow?: string; section?: boolean }) {
+  // The capture button would cover the last field or button of a form.
+  holdBodyClass("capture-hidden");
   let head!: HTMLElement;
   let backLink: HTMLAnchorElement | undefined;
   const tile = useTileSize(() => head);
